@@ -1,75 +1,37 @@
-# DeepSeek Harness
+# LittleWhale
 
-DeepSeek Harness (`dsh`) is an open-source agent harness developed by [DeepSeek AI](https://deepseek.com).
+LittleWhale is an agent harness for small models: the runtime, tools, and interface an agent needs, tuned for models that run on modest hardware.
 
-It is built on an **everything-is-a-plugin** architecture and powered by [Cordis](https://github.com/cordiverse/cordis), whose design is described in [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512).
+It is built by reusing open-source work rather than starting from nothing. The first piece is [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), whose agent runtime, Host, SDKs, and Desktop shell live under [`vendor/deepseek`](vendor/deepseek/README.md). Pieces from other projects, such as Unsloth, will join it under `vendor/` as they are adopted.
 
-Documentation: [https://deepseek-harness.github.io/deepseek-harness/](https://deepseek-harness.github.io/deepseek-harness/)
+## Status
 
-## Developer preview
+Early development. The Web interface is being rebuilt from scratch; until it lands, `dsh web` opens a placeholder page while the Host, its API, and the agent run normally.
 
-DeepSeek Harness is in _developer preview_ and iterating rapidly. **THERE WILL BE COMPATIBILITY-BREAKING CHANGES.**
+## Repository layout
 
-Review the [safety notice](SAFETY.md) before running the project.
+| Path | Contents |
+|---|---|
+| [`vendor/deepseek/`](vendor/deepseek/README.md) | DeepSeek Harness monorepo, kept as a self-contained pnpm workspace |
+| [`.agents/notes/`](.agents/notes/README.md) | Development log |
+| [`AGENTS.md`](AGENTS.md) | Instructions for coding agents working in this repository |
 
-## Run
+LittleWhale's own packages and applications will live at the root, next to `vendor/`.
 
-### Run from `npm`
-
-Install `Node.js`, then run:
-
-```sh
-npx @deepseek-ai/dsh web
-```
-
-The command starts the Web UI at `http://127.0.0.1:3080` by default and opens it in the default browser for a local launch. An SSH launch only prints the host URL because the SSH client or editor owns the local forwarded address. Pass `--no-open` to run the server without opening a browser. See [Web UI guide](docs/user/guide/index.md).
-
-### Run from source
-
-To run from a repository checkout:
+## Run from source
 
 ```sh
 git clone https://github.com/ddonofrio/LittleWhale.git
-cd LittleWhale
+cd LittleWhale/vendor/deepseek
 pnpm install
 pnpm run build
 pnpm dsh web
 ```
 
-`pnpm run build` prepares the repository artifacts. `pnpm dsh web` uses those built artifacts without rebuilding.
-
-## Community and support
-
-- Submit feedback or bug reports through [GitHub Discussions](https://github.com/deepseek-ai/deepseek-harness/discussions).
-- Add the [`dsh-plugin`](https://github.com/topics/dsh-plugin) topic to your plugin repository for discoverability.
-- Join <a href="https://discord.gg/4MrtZUhpxg">DeepSeek Harness Discord community</a>.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Development
-
-Start with the [development guide](docs/development.md) and [architecture documentation](docs/architecture.md).
-
-`pnpm run dev:web` builds, serves, and rebuilds client bundles on source edits in one terminal, and `make help` lists the matching Make targets for Web and Desktop; the guide's application commands section owns the full table.
-
-For agents, follow [AGENTS.md](AGENTS.md).
-
-## Citation
-
-```bibtex
-@misc{deepseek-harness2026,
-  title={DeepSeek Harness: Everything is a Plugin},
-  author={DeepSeek-AI},
-  year={2026},
-  publisher={GitHub},
-  howpublished={\url{https://github.com/deepseek-ai/deepseek-harness}},
-}
-```
+Node.js `^24.22.3` or `>=26.13.1` and pnpm are required.
 
 ## License
 
-[MIT](LICENSE)
+LittleWhale is licensed under the [GNU Affero General Public License v3.0](LICENSE). Copyright (c) 2026 Diego Lucio D'Onofrio.
 
-Third-party dependencies and their licenses are disclosed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Vendored code keeps its original license, found in each directory under `vendor/`: [`vendor/deepseek`](vendor/deepseek/LICENSE) is MIT, Copyright (c) 2026 DeepSeek.

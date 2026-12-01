@@ -1,0 +1,35 @@
+# Git hooks (lefthook). Keep these local checkpoints fast; CI owns the full
+# repository-wide gate matrix.
+# Install: `node scripts/install-lefthook.mjs` (runs automatically via postinstall).
+# LittleWhale's root lefthook.yml extends this file; `root` runs each job from
+# this workspace and makes {staged_files} relative to it, while `glob` and
+# `exclude` still match paths from the Git root.
+
+pre-commit:
+  jobs:
+    - name: lint (staged)
+      root: vendor/deepseek/
+      glob: '*.{ts,tsx,mts,cts,mjs}'
+      exclude:
+        - 'vendor/deepseek/vendor/*/src/**'
+      run: scripts/git-hook-env.sh node_modules/.bin/tsx scripts/run-oxlint.ts --config .oxlintrc.staged.json --fix --no-error-on-unmatched-pattern {staged_files}
+      stage_fixed: true
+
+    - name: whitespace (staged)
+      root: vendor/deepseek/
+      run: scripts/git-hook-env.sh git diff --cached --check
+
+    - name: pi-ai provider metadata
+      root: vendor/deepseek/
+      glob: 'vendor/deepseek/{pnpm-lock.yaml,packages/llm/llm-pi-ai/package.json,packages/llm/llm-pi-ai/scripts/gen-provider-data.ts,packages/llm/llm-pi-ai/src/provider-data.generated.ts}'
+      run: scripts/git-hook-env.sh node_modules/.bin/tsx packages/llm/llm-pi-ai/scripts/gen-provider-data.ts --check --cached
+
+    - name: vendor manifest guard
+      root: vendor/deepseek/
+      run: scripts/git-hook-env.sh scripts/check-vendor-manifest.sh
+
+pre-push:
+  jobs:
+    - name: typecheck
+      root: vendor/deepseek/
+      run: pnpm run typecheck
