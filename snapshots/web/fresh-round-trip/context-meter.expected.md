@@ -1,0 +1,10 @@
+- dialog "of context used":
+  - text: 6% of context used ~7.9K / 128K
+  - slider "Auto-compaction threshold": "75"
+  - text: Auto-compaction threshold 75%
+  - term: System prompt
+  - definition: ~1.7K
+  - term: Tool definitions
+  - definition: ~8.1K
+  - term: Messages
+  - definition: ~829

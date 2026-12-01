@@ -30,7 +30,7 @@ describe('repository link policy', () => {
     ])
   })
 
-  it('preserves frozen archived Agent Notes', () => {
+  it('preserves frozen archived design decisions', () => {
     const unavailableRepository = ['deepseek-ai', 'deepseek-harness-sdk'].join('/')
 
     expect(findUnavailableRepositoryReferences(

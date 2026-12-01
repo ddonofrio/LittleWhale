@@ -16,14 +16,14 @@ import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { gfm } from 'micromark-extension-gfm'
 import type { Nodes } from 'mdast'
-import { docsPages, localeCollections, orderedPages, type DocsLocale, type DocsPage } from '../website/docs.ts'
+import { docsCollections, docsPages, orderedPages, type DocsPage } from '../website/docs.ts'
 import {
   isExternalOrAbsoluteMarkdownUrl,
   markdownDestination,
   splitMarkdownUrlTarget,
 } from './markdown.ts'
 
-const REPOSITORY_URL = 'https://github.com/ddonofrio/LittleWhale'
+const REPOSITORY_URL = 'https://github.com/deepseek-ai/deepseek-harness'
 const root = resolve(import.meta.dirname, '..')
 const generatedRoot = resolve(root, 'website/.generated')
 
@@ -47,7 +47,6 @@ type RewritableNode = Extract<Nodes, { type: 'link' | 'image' | 'definition' }>
 
 /** Inputs for rewriting one canonical Markdown page. */
 export interface RewriteMarkdownOptions {
-  locale: DocsLocale
   sourcePath: string
   route: string
   pages: DocsPage[]
@@ -87,16 +86,14 @@ function routeTarget(fromRoute: string, toRoute: string, suffix: string): string
   return `${target.startsWith('.') ? target : `./${target}`}${suffix}`
 }
 
-function sourceMap(pages: DocsPage[]): Map<string, Map<DocsLocale, DocsPage>> {
-  const map = new Map<string, Map<DocsLocale, DocsPage>>()
+function sourceMap(pages: DocsPage[]): Map<string, DocsPage> {
+  const map = new Map<string, DocsPage>()
   for (const page of pages) {
     for (const source of [page.source, ...(page.sourceAliases ?? [])]) {
-      const localized = map.get(source) ?? new Map<DocsLocale, DocsPage>()
-      if (localized.has(page.locale)) {
-        throw new Error(`project-doc-site: duplicate source or alias ${JSON.stringify(source)} for locale ${JSON.stringify(page.locale)}.`)
+      if (map.has(source)) {
+        throw new Error(`project-doc-site: duplicate source or alias ${JSON.stringify(source)}.`)
       }
-      localized.set(page.locale, page)
-      map.set(source, localized)
+      map.set(source, page)
     }
   }
   return map
@@ -159,7 +156,7 @@ export function rewriteMarkdown(source: string, options: RewriteMarkdownOptions)
     if (path === '') return
     const { absPath, line } = resolveRepositoryTarget(sourceAbs, path, options.repoRoot)
     const targetPath = repoPath(absPath, options.repoRoot)
-    const page = published.get(targetPath)?.get(options.locale)
+    const page = published.get(targetPath)
     const nextUrl = page !== undefined
       ? routeTarget(options.route, page.route, suffix)
       : node.type === 'image' && options.placeImage !== undefined
@@ -192,15 +189,16 @@ export function rewriteMarkdown(source: string, options: RewriteMarkdownOptions)
 }
 
 /**
- * Record the canonical edit target in VitePress frontmatter.
+ * Record canonical edit and raw-Markdown targets in VitePress frontmatter.
  *
  * @param markdown Projected Markdown content.
  * @param page Publication manifest entry for the content.
  * @returns Markdown with projection-owned frontmatter fields.
  */
-export function addProjectionFrontmatter(markdown: string, page: Pick<DocsPage, 'source' | 'outline'>): string {
+export function addProjectionFrontmatter(markdown: string, page: Pick<DocsPage, 'source' | 'outline' | 'route' | 'sidebar'>): string {
   const fields = [
     `editSource: ${JSON.stringify(page.source)}`,
+    ...(page.sidebar === null ? [] : [`rawMarkdownPath: ${JSON.stringify(page.route)}`]),
     ...(page.outline === undefined ? [] : [`outline: ${JSON.stringify(page.outline)}`]),
   ].join('\n')
   if (markdown.startsWith('---\n')) return markdown.replace('---\n', `---\n${fields}\n`)
@@ -211,10 +209,13 @@ export function addProjectionFrontmatter(markdown: string, page: Pick<DocsPage, 
 const REPOSITORY_BADGE = /^\[!\[[^\]]*\]\(https:\/\/img\.shields\.io\/[^)]*\)\]\([^)]*\)$/
 
 /**
- * Drop the repository badge that addresses a canonical page's GitHub reader.
+ * Drop the lines that address a canonical page's GitHub reader.
+ *
+ * The site links the repository from every page, so projecting the badge would
+ * repeat it.
  *
  * @param markdown Rewritten canonical Markdown content.
- * @returns The content without the switcher line or the repository badge.
+ * @returns The content without the repository badge.
  */
 function withoutRepositoryChrome(markdown: string): string {
   const lines = markdown.split('\n')
@@ -230,7 +231,7 @@ function withoutRepositoryChrome(markdown: string): string {
  *
  * @param markdown Rewritten canonical Markdown content.
  * @param page Publication manifest entry for the content.
- * @returns Full Markdown for ordinary pages or frontmatter-only Markdown for the home page.
+ * @returns Full Markdown for ordinary pages or frontmatter-only Markdown for the site home page.
  */
 export function projectedPageContent(markdown: string, page: DocsPage): string {
   if (page.sidebar !== null) return withoutRepositoryChrome(markdown)
@@ -272,7 +273,6 @@ function referencedImages(): string[] {
     if (!existsSync(sourceAbs)) continue
     rewriteMarkdown(readFileSync(sourceAbs, 'utf8'), {
       sourcePath: page.source,
-      locale: page.locale,
       route: page.route,
       pages: docsPages,
       repoRoot: root,
@@ -364,7 +364,6 @@ function projectPagesInto(
     const markdown = readFileSync(sourceAbs, 'utf8')
     const projected = rewriteMarkdown(markdown, {
       sourcePath: page.source,
-      locale: page.locale,
       route: page.route,
       pages: context.pages,
       repoRoot: context.repoRoot,
@@ -377,9 +376,8 @@ function projectPagesInto(
             + ' which is not a regular file inside the repository.',
           )
         }
-        // Beside the page that references it, under its own basename: each
-        // locale's route tree gets its own copy, so one relative URL is correct
-        // from both.
+        // Beside the page that references it, under its own basename, so one
+        // relative URL is correct from the rendered page and its raw twin.
         const name = basename(real)
         const target = resolve(dirname(output), name)
         claim(target, real)
@@ -420,7 +418,7 @@ function withoutFrontmatter(markdown: string, source: string): string {
 /**
  * The raw-Markdown twin of one published page.
  *
- * Frontmatter is VitePress rendering configuration and is dropped. A locale
+ * Frontmatter is VitePress rendering configuration and is dropped. The site
  * home page therefore keeps its body here, while the rendered site truncates
  * it to the frontmatter redirect.
  *
@@ -463,7 +461,8 @@ export function rawMarkdownFiles(pages: DocsPage[] = docsPages): string[] {
  * projected over the alias route so its relative links stay correct.
  * Referenced images are copied beside the pages, keeping the same relative
  * URLs valid in both trees. Existing build files stay in place, and a name
- * collision with one fails the emission.
+ * collision with one fails the emission. Markdown files carry a UTF-8 BOM so
+ * browser navigation decodes them even when static hosting omits a charset.
  *
  * @param outDir Build output directory to emit into.
  * @param context Manifest and repository inputs, defaulting to this repository.
@@ -476,7 +475,7 @@ export function emitRawMarkdownPages(outDir: string, context: ProjectionContext 
   projectPagesInto(
     outDir,
     context,
-    (markdown, page) => rawMarkdownPageContent(markdown, page.source),
+    (markdown, page) => `\uFEFF${rawMarkdownPageContent(markdown, page.source)}`,
     [...context.pages, ...aliases],
   )
 }
@@ -497,7 +496,6 @@ export function rawMarkdownRoute(route: string, context: ProjectionContext = def
   const markdown = readFileSync(resolve(context.repoRoot, page.source), 'utf8')
   return rawMarkdownPageContent(rewriteMarkdown(markdown, {
     sourcePath: page.source,
-    locale: page.locale,
     route: page.route,
     pages: context.pages,
     repoRoot: context.repoRoot,
@@ -516,18 +514,22 @@ export interface LlmsTxtSite {
   description: string
 }
 
-/** The single locale group llms.txt lists. */
-const llmsTxtLocales: readonly { heading: string; locale: DocsLocale }[] = [{ heading: 'English', locale: 'en' }]
+/** llms.txt section headings, one per sidebar collection. */
+const llmsTxtHeadings = {
+  guide: 'Guide',
+  develop: 'Development',
+  reference: 'Reference',
+} as const satisfies Record<(typeof docsCollections)[number], string>
 
 /**
  * The llms.txt index of every published page's raw-Markdown twin.
  *
  * Links are site-absolute so an agent resolves them against the host it
- * fetched llms.txt from; locale home pages stay out because this file is the
+ * fetched llms.txt from; the home page stays out because this file is the
  * agent-facing entry point itself.
  *
  * @param site Site identity and base path.
- * @returns llms.txt content listing the English route tree.
+ * @returns llms.txt content listing every sidebar collection in navigation order.
  */
 export function llmsTxt(site: LlmsTxtSite): string {
   const lines = [
@@ -537,12 +539,10 @@ export function llmsTxt(site: LlmsTxtSite): string {
     '',
     'Drop any trailing slash and append `.md` to a page URL for its raw Markdown (the site root is `/index.md`); the list below carries the exact addresses.',
   ]
-  for (const { heading, locale } of llmsTxtLocales) {
-    lines.push('', `## ${heading}`, '')
-    for (const collection of localeCollections[locale]) {
-      for (const page of orderedPages(locale, collection)) {
-        lines.push(`- [${page.label}](${site.base}${page.route}): ${page.section}`)
-      }
+  for (const collection of docsCollections) {
+    lines.push('', `## ${llmsTxtHeadings[collection]}`, '')
+    for (const page of orderedPages(collection)) {
+      lines.push(`- [${page.label}](${site.base}${page.route}): ${page.section}`)
     }
   }
   return `${lines.join('\n')}\n`

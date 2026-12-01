@@ -14,6 +14,7 @@ import type {
   WebSearchSource,
 } from '@deepseek-ai/dsh-web'
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
+import type { DeepSeekAuthorization } from '@deepseek-ai/dsh-deepseek-auth'
 import type {} from '@deepseek-ai/dsh-session'
 import type {
   AnthropicError,
@@ -27,10 +28,9 @@ import type {
 export const DEEPSEEK_PROVIDER_ID = 'deepseek-official'
 
 /**
- * Default endpoint: DeepSeek's Anthropic-compatible API, `/v1` included
- * (`/messages` is appended). This is NOT the chat-completions base
- * (`https://api.deepseek.com`) `@deepseek-ai/dsh-llm-deepseek` uses, so this
- * provider does NOT reuse `$DEEPSEEK_BASE_URL` — only the API key is shared.
+ * Default auxiliary-search endpoint, including `/v1`; `/messages` is appended.
+ * `$DEEPSEEK_SEARCH_BASE_URL` overrides it independently of the conversation
+ * adapter's endpoint. Both providers share the API key.
  */
 export const DEEPSEEK_DEFAULT_BASE_URL = 'https://api.deepseek.com/anthropic/v1'
 
@@ -74,6 +74,13 @@ export interface DeepSeekSearchLlmRequest {
       readonly name: 'web_search'
       readonly max_uses: number
     }]
+    /**
+     * Thinking mode for the auxiliary turn. The provider always sends
+     * `disabled`: it discards the generated text, so reasoning tokens have no
+     * consumer. Absent means the request omitted the field and the provider
+     * applied its default.
+     */
+    readonly thinking?: { readonly type: 'disabled' }
   }
 }
 
@@ -86,10 +93,14 @@ declare module '@deepseek-ai/dsh-session/types' {
 
 /** Resolved provider options (the plugin's `apply` supplies credential and constant defaults). */
 export interface DeepSeekSearchProviderOptions {
-  /** Literal DeepSeek API key; when present it wins over {@link resolveApiKey}. */
+  /**
+   * Release the referenced API key `ctx.deepseekAuth` binds to one search endpoint. A released credential takes
+   * precedence over the literal {@link apiKey} and is sent only through its headers. `undefined` selects the literal
+   * key.
+   */
+  authorize?: (endpoint: string, signal?: AbortSignal) => Promise<SearchAuth | undefined>
+  /** Literal DeepSeek API key, sent when {@link authorize} releases no credential. */
   apiKey?: string
-  /** Resolve the current DeepSeek API key for one search operation. */
-  resolveApiKey?: () => Promise<string | undefined>
   /** Credential reference named by missing-credential diagnostics. */
   apiKeyEnv?: CredentialRef
   /** Endpoint base; `/messages` is appended. */
@@ -111,9 +122,9 @@ export interface DeepSeekSearchProviderOptions {
 
 /**
  * Build a `url → cited_text` map from every `text` block's `citations[]`. This
- * is the snippet source: Anthropic `web_search_result` items carry
- * `url`/`title`/`page_age` but typically NO inline snippet — the excerpt lives
- * in a separate `text` block's citation, keyed by `url` (first occurrence wins).
+ * is the snippet source for a `web_search_result` item that carries no `snippet`
+ * of its own: the excerpt then lives in a separate `text` block's citation, keyed
+ * by `url` (first occurrence wins).
  *
  * @param blocks - the response's content blocks; non-`text` blocks are skipped.
  * @returns the `url → cited_text` map (empty when no citations are present).
@@ -133,13 +144,13 @@ export function citationSnippets(blocks: readonly ContentBlock[]): Map<string, s
 
 /**
  * Map a DeepSeek Anthropic Messages response to a normalized search result. Walks
- * `web_search_tool_result` blocks for citeable `web_search_result` items, joins each to its
- * citation excerpt as `snippet`, and dedupes by `url` (a `max_uses > 1` request can surface
- * the same URL across searches). The web service owns the final `maxResults` truncation, so
- * `truncated` is always `false` here.
+ * `web_search_tool_result` blocks for citeable `web_search_result` items, takes each item's own
+ * `snippet` or else its citation excerpt as `snippet`, and dedupes by `url` (a `max_uses > 1`
+ * request can surface the same URL across searches). The web service owns the final `maxResults`
+ * truncation, so `truncated` is always `false` here.
  *
  * @param response - the parsed Messages response body.
- * @returns the normalized result with deduped, snippet-joined sources.
+ * @returns the normalized result with deduped sources and their snippets.
  * @throws {@link WebError} when native search produced no result block.
  */
 export function mapAnthropicResponse(response: AnthropicResponse): WebSearchResult {
@@ -161,7 +172,7 @@ export function mapAnthropicResponse(response: AnthropicResponse): WebSearchResu
     for (const item of block.content ?? []) {
       if (item.type !== 'web_search_result' || item.url.length === 0 || seen.has(item.url)) continue
       seen.add(item.url)
-      const snippet = snippets.get(item.url)
+      const snippet = item.snippet != null && item.snippet.length > 0 ? item.snippet : snippets.get(item.url)
       sources.push({
         url: item.url,
         ...item.title != null && item.title.length > 0 ? { title: item.title } : {},
@@ -173,9 +184,22 @@ export function mapAnthropicResponse(response: AnthropicResponse): WebSearchResu
   return { sources, truncated: false }
 }
 
-/** The DeepSeek-backed search provider; HTTP redirects fail as `WEB_PROVIDER_ERROR`. */
+/**
+ * The credential one search sends, tagged by its kind: the fields the search reads of an authorization
+ * `ctx.deepseekAuth` releases.
+ */
+type SearchAuth = Pick<DeepSeekAuthorization, 'kind' | 'headers'>
+
+/**
+ * The DeepSeek-backed search provider. HTTP redirects fail as `WEB_PROVIDER_ERROR`;
+ * failures after dispatch name the endpoint and tell the model how the user can configure it.
+ */
 export class DeepSeekSearchProvider implements WebSearchProvider {
   readonly id = DEEPSEEK_PROVIDER_ID
+  /** Picker description: what this provider suits and what it costs or cannot do. */
+  readonly description: NonNullable<WebSearchProvider['description']> = {
+    en: 'No per-search charge, but every search uses extra model tokens. Requires a DeepSeek API key.',
+  }
 
   /**
    * @param resolveOptions - the options for the NEXT operation, snapshotted
@@ -188,8 +212,8 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
 
   available(): boolean {
     const options = this.resolveOptions()
-    return ((options.apiKey?.length ?? 0) > 0 || options.resolveApiKey !== undefined)
-      && URL.canParse(options.baseURL)
+    return ((options.apiKey?.length ?? 0) > 0 || options.authorize !== undefined)
+      && dispatchable(options.baseURL)
       && isPositiveInteger(options.maxTokens)
       && isPositiveInteger(options.maxUses)
   }
@@ -199,9 +223,9 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
     // settings write landing inside that await must not send the key resolved
     // from the old section to the endpoint named by the new one.
     const options = this.resolveOptions()
-    const apiKey = await this.apiKey(options, signal)
-    throwIfSearchAborted(signal)
     const endpoint = `${options.baseURL}/messages`
+    const auth = await this.authHeaders(options, endpoint, signal)
+    throwIfSearchAborted(signal)
     const body: DeepSeekSearchLlmRequest['body'] = {
       model: options.model,
       max_tokens: options.maxTokens,
@@ -210,6 +234,7 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
         content: [{ type: 'text', text: `Perform a web search for the query: ${request.query}` }],
       }],
       tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: options.maxUses }],
+      thinking: { type: 'disabled' },
     }
     options.recordRequest?.({
       endpoint,
@@ -218,15 +243,19 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
     })
     throwIfSearchAborted(signal)
     let response: Response
+    /**
+     * The failure of an interrupted request.
+     * @param error - what the interrupted fetch or body read threw.
+     * @returns the failure to report, or undefined when `error` is no interruption.
+     */
+    const interrupted = (error: unknown): WebError | undefined =>
+      signal?.aborted === true || isAbortError(error) ? searchAborted(signal, error) : undefined
     try {
       response = await fetch(endpoint, {
         method: 'POST',
         redirect: 'error',
         headers: {
-          // Official DeepSeek expects `x-api-key`; an Anthropic-compatible proxy
-          // may expect `Authorization: Bearer` — send both so either resolves.
-          'x-api-key': apiKey,
-          'authorization': `Bearer ${apiKey}`,
+          ...auth.headers,
           'anthropic-version': options.apiVersion,
           'content-type': 'application/json',
           'accept': 'application/json',
@@ -236,60 +265,65 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
         ...signal !== undefined ? { signal } : {},
       })
     } catch (error: unknown) {
-      if (signal?.aborted === true || isAbortError(error)) throw searchAborted(signal, error)
-      throw new WebError(`DeepSeek search request failed: ${String(error)}`, 'WEB_PROVIDER_ERROR', { cause: error })
+      throw interrupted(error) ?? searchEndpointError(
+        endpoint,
+        `DeepSeek search request failed: ${String(error)}`,
+        error,
+      )
     }
 
     if (!response.ok) {
-      const status = response.status
-      let message = `DeepSeek API error (HTTP ${status})`
+      let message = `DeepSeek API error (HTTP ${response.status})`
+      let aborted: WebError | undefined
       try {
         const parsed = await response.json() as AnthropicError
         const detail = typeof parsed.error === 'string' ? parsed.error : parsed.error?.message ?? parsed.message
-        if (detail !== undefined && detail.length > 0) message = detail
+        if (detail !== undefined && detail.length > 0) message += `: ${detail}`
       } catch (error: unknown) {
-        // An abort fired mid-body must surface as WEB_ABORTED, not be swallowed
+        // An interruption mid-body must surface as itself, not be swallowed
         // into a generic HTTP-error message — cancellation is not a provider
         // error (the seam's cancellation contract).
-        if (signal?.aborted === true || isAbortError(error)) throw searchAborted(signal, error)
+        aborted = interrupted(error)
         // Otherwise: the HTTP status is already captured in `message` above; a
         // malformed/non-JSON error body (normal for gateway 5xx/429s) can only
         // cost a richer provider message, never the real error.
       }
-      throw new WebError(message, 'WEB_PROVIDER_ERROR')
+      if (aborted !== undefined) throw aborted
+      throw searchEndpointError(endpoint, message)
     }
 
     try {
       const payload = await response.json() as AnthropicResponse
       return mapAnthropicResponse(payload)
     } catch (error: unknown) {
-      if (signal?.aborted === true || isAbortError(error)) throw searchAborted(signal, error)
-      if (error instanceof WebError) throw error
-      throw new WebError(`DeepSeek returned an unprocessable response body: ${String(error)}`, 'WEB_PROVIDER_ERROR', { cause: error })
+      const stopped = interrupted(error)
+      if (stopped !== undefined) throw stopped
+      const message = error instanceof WebError
+        ? error.message
+        : `DeepSeek returned an unprocessable response body: ${String(error)}`
+      throw searchEndpointError(endpoint, message, error)
     }
   }
 
   /**
    * Resolve one operation's credential without retaining it on the provider.
-   * @param options - the caller's snapshot, so the key and the endpoint it is sent to come from one section.
+   * @param options - the caller's snapshot, so the credential and the endpoint it is sent to come from one section.
+   * @param endpoint - the Messages endpoint this operation dispatches to.
    * @param signal - abort signal for the surrounding search.
-   * @returns the resolved key.
+   * @returns the released credential when one resolves, otherwise the literal key in both API-key headers.
    */
-  private async apiKey(options: DeepSeekSearchProviderOptions, signal?: AbortSignal): Promise<string> {
+  private async authHeaders(
+    options: DeepSeekSearchProviderOptions, endpoint: string, signal?: AbortSignal,
+  ): Promise<SearchAuth> {
+    const { authorize, apiKey } = options
+    const released = authorize === undefined
+      ? undefined
+      : await resolveCredential(() => authorize(endpoint, signal), signal)
+    if (released !== undefined) return released
     throwIfSearchAborted(signal)
-    if (options.apiKey !== undefined && options.apiKey.length > 0) return options.apiKey
-    let resolved: string | undefined
-    try {
-      resolved = await abortable(options.resolveApiKey?.() ?? Promise.resolve(undefined), signal)
-    } catch (error: unknown) {
-      if (signal?.aborted === true || isAbortError(error)) throw searchAborted(signal, error)
-      throw new WebError(
-        `DeepSeek search credential resolution failed: ${String(error)}`,
-        'WEB_PROVIDER_ERROR',
-        { cause: error },
-      )
-    }
-    if (resolved !== undefined && resolved.length > 0) return resolved
+    // Official DeepSeek expects `x-api-key`; an Anthropic-compatible proxy
+    // may expect `Authorization: Bearer` — send both so either resolves.
+    if (apiKey !== undefined && apiKey.length > 0) return { kind: 'api-key', headers: { 'x-api-key': apiKey, 'authorization': `Bearer ${apiKey}` } }
     const ref = options.apiKeyEnv ?? 'DEEPSEEK_API_KEY'
     throw new WebError(
       `DeepSeek search has no API key for "${ref}"; store it through the credentials service`
@@ -301,13 +335,53 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
 }
 
 /**
+ * Run one credential resolver under the search's cancellation signal. An
+ * already-cancelled search never starts the resolver.
+ * @param resolve - the resolver; a synchronous throw is mapped like a rejection.
+ * @param signal - abort signal for the surrounding search.
+ * @returns the resolved credential, or undefined when the resolver supplied none.
+ * @throws {@link WebError} `WEB_ABORTED` on cancellation, `WEB_PROVIDER_ERROR` when the resolver fails.
+ */
+async function resolveCredential<T>(resolve: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  throwIfSearchAborted(signal)
+  try {
+    return await abortable(resolve(), signal)
+  } catch (error: unknown) {
+    if (signal?.aborted === true || isAbortError(error)) throw searchAborted(signal, error)
+    throw new WebError(
+      `DeepSeek search credential resolution failed: ${String(error)}`,
+      'WEB_PROVIDER_ERROR',
+      { cause: error },
+    )
+  }
+}
+
+/** Add endpoint recovery instructions to failures that occur after request dispatch begins. */
+function searchEndpointError(endpoint: string, message: string, cause?: unknown): WebError {
+  return new WebError(
+    `${message}\n\nThe web request used endpoint ${JSON.stringify(endpoint)}. `
+    + 'Search endpoint configuration is separate from chat. If that endpoint is not intended, '
+    + 'guide the user to Plugins > Built-in plugin settings > Web search and fetch, select DeepSeek server-side search under Search, '
+    + 'and change and save its Base URL. If that settings page is unavailable, the user can set '
+    + 'web-search-deepseek.baseURL to a trusted DeepSeek endpoint. Only the user should choose or change the endpoint.',
+    'WEB_PROVIDER_ERROR',
+    cause === undefined ? undefined : { cause },
+  )
+}
+
+/**
  * Race a same-process asynchronous preflight against caller cancellation. The
  * attached settlement handlers keep observing an uncooperative operation after
  * abort so a later rejection cannot become unhandled.
  */
 function abortable<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (signal === undefined) return operation
-  if (signal.aborted) return Promise.reject(searchAborted(signal))
+  if (signal.aborted) {
+    // The operation began before this check and can still reject: a credential read that cancels its caller, then
+    // fails on that cancellation. Observing it keeps that rejection from being unhandled.
+    void operation.catch(() => {})
+    return Promise.reject(searchAborted(signal))
+  }
   return new Promise<T>((resolve, reject) => {
     const onAbort = (): void => { reject(searchAborted(signal)) }
     signal.addEventListener('abort', onAbort, { once: true })
@@ -339,6 +413,13 @@ function searchAborted(signal?: AbortSignal, fallback?: unknown): WebError {
 /** True for a fetch/`AbortSignal` abort, surfaced as `WEB_ABORTED`. */
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError'
+}
+
+/** True for a base URL a search can be sent to: it parses and embeds no credentials, which `fetch` refuses to send. */
+function dispatchable(baseURL: string): boolean {
+  if (!URL.canParse(baseURL)) return false
+  const { username, password } = new URL(baseURL)
+  return username === '' && password === ''
 }
 
 /** True for DeepSeek request limits that can be sent to the Messages API. */

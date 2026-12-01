@@ -56,7 +56,7 @@ Event order and its current-request consequence are caller-visible behavior, not
 
 **Over-trimmed:** “Worker realm support.”
 
-**Balanced:** “Owns the worker realm and its host bridge. Realm initialization is single-shot; disposal terminates the worker and rejects later calls. See the architecture documentation for the protocol rationale.”
+**Balanced:** “Owns the worker realm and its host bridge. Realm initialization is single-shot; disposal terminates the worker and rejects later calls. See the worker-isolation design decision for the protocol rationale.”
 
 **Over-detailed:** A paragraph-by-paragraph preview of the classes and helper functions below.
 
@@ -84,17 +84,17 @@ Keep mapping details that explain where an adapter drops or changes information.
 
 ## Link rationale while keeping the local contract
 
-**Over-trimmed:** “Disposal is documented elsewhere.”
+**Over-trimmed:** “Disposal is documented in the lifecycle design decision.”
 
-**Balanced:** “Disposal aborts the run and waits for provider quiescence. See the lifecycle documentation for ownership and race handling.”
+**Balanced:** “Disposal aborts the run and waits for provider quiescence. See the lifecycle design decision for ownership and race handling.”
 
-**Over-detailed:** Repeating promise choreography and rejected ownership models beside every disposer.
+**Over-detailed:** Repeating the design decision's promise choreography and rejected ownership models beside every disposer.
 
 Keep the behavior and completion guarantee where callers need them. Link aggressively for the algorithm and rationale; a link cannot replace the local contract.
 
-## Verification contracts retain their coverage
+## Implemented design decisions retain verification contracts
 
-**Over-trimmed:** Deleting the entire Testing section because the implementation has shipped.
+**Over-trimmed:** Deleting the entire Testing section because the design decision has already shipped.
 
 **Balanced:** “Unit tests cover cancellation before and after publication, disposal quiescence, and provider reload. A built-entry smoke covers the real loader path; snapshot coverage is deferred because the transport is process-specific.”
 
@@ -146,6 +146,8 @@ Keep the consequence of order, a surprising scope rule, or a security boundary. 
 
 Wording that reaches a model is behavior, but duplication still drifts. Exactness belongs at the owner.
 
+A prose-only audit may identify suspect wording but must not silently change it when no owning runnable snapshot exists. Leave it unchanged and report the deferral, or expand the authorized change to include the owner scenario and required GUI evidence.
+
 ## Generated summaries must stand alone
 
 **Over-trimmed:** “Approval request and policy service.” The owner explains policy order and audit logging later, but the catalog exports only its first sentence.
@@ -162,6 +164,6 @@ Know what the generator extracts. That fragment must preserve the contract neede
 
 **Over-detailed:** Listing private helper cleanup and unused test-only accessors with no caller or maintainer consequence.
 
-**Balanced:** “Provider selection is cached for the plugin lifetime; installing or repairing a provider requires reload.” Keep ordinary cleanup in its TODO or package documentation.
+**Balanced:** “Provider selection is cached for the plugin lifetime; installing or repairing a provider requires reload.” Keep ordinary cleanup in its TODO or design decision.
 
 Retain gaps and non-obvious constraints that affect use or safe maintenance. A package README is not a backlog dump.

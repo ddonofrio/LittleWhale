@@ -1,134 +1,57 @@
-/**
- * Opt-in SQLite persistence provider. Logical sessions remain unchanged;
- * the physical backend packs eligible chunk runs into schema-17 rows.
- * @module @deepseek-ai/dsh-session-persistence-sqlite
- */
-
-import { Context, Service } from '@deepseek-ai/cordis'
+/** SQLite Session persistence and event storage. @module */
+import { Context, type Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type {
-  SessionEvent,
-  SessionHeader,
-  SessionId,
-  SessionPreparation,
-} from '@deepseek-ai/dsh-session'
-import {
-  DEFAULT_PREPARED_SESSION_CACHE_SIZE,
-  DEFAULT_WRITE_BATCH_MAX_DELAY_MS,
-  MAX_WRITE_BATCH_DELAY_MS,
-  PersistenceCoordinator,
-  SessionPersistence,
-  type SessionInspection,
-  type SessionLocation,
-  type SessionPersistenceSnapshot,
-} from '@deepseek-ai/dsh-session-persistence'
-import type { JournalMode } from './schema.ts'
-import { SqliteStore } from './store.ts'
+import { JsonlCompressionSchema, JsonlSessionPersistence } from '@deepseek-ai/dsh-session-persistence-jsonl'
+import type { Config as JsonlConfigOptions } from '@deepseek-ai/dsh-session-persistence-jsonl'
+import { SqliteSessionPersistence } from './persistence.ts'
 
-export { SCHEMA_VERSION } from './schema.ts'
-
-/** Default wait for another SQLite connection's write reservation. */
-export const DEFAULT_BUSY_TIMEOUT_MS = 5_000
-/** Largest busy timeout accepted by SQLite's signed millisecond interface. */
-export const MAX_BUSY_TIMEOUT_MS = 2_147_483_647
-
-/** Plugin configuration. */
-export interface Config {
-  /** SQLite database path, or `:memory:` for an in-process database. */
-  path: string
-  /** Durable SQLite journal mode; defaults to `wal`. */
-  journalMode?: JournalMode
-  /** Maximum wait for another SQLite connection's lock; defaults to 5,000 ms. */
-  busyTimeoutMs?: number
-  /** Maximum cold Session preparations retained for history-to-resume reuse. */
-  preparedSessionCacheSize?: number
-  /** Fixed live-event coalescing window; not a backend completion deadline. */
-  writeBatchMaxDelayMs?: number
-}
+/** Loader label for the SQLite Session persistence provider. */
+export const name = 'session-persistence-sqlite'
 
 /**
- * SQLite `SessionPersistence` provider with a schema-owned physical codec.
+ * Default events per stored frame. Imported histories reach this cap; a live
+ * batch rarely does. Larger frames compress a few percent better and cost
+ * proportionally more to decode for a tail read.
  */
-export class SqliteSessionPersistence extends SessionPersistence {
-  override readonly supportsRawArtifacts = false
-  override readonly name = 'session-persistence-sqlite'
+const DEFAULT_FRAME_EVENTS = 64
 
-  static inject = ['sessions']
-
-  static Config: z<Config> = z.object({
-    path: z.string().required(),
-    journalMode: z.union(['wal', 'delete', 'truncate', 'persist'] as const).default('wal'),
-    busyTimeoutMs: z.number().step(1).min(0).max(MAX_BUSY_TIMEOUT_MS).default(DEFAULT_BUSY_TIMEOUT_MS),
-    preparedSessionCacheSize: z.number().step(1).min(1).default(DEFAULT_PREPARED_SESSION_CACHE_SIZE),
-    writeBatchMaxDelayMs: z.number().step(1).min(1).max(MAX_WRITE_BATCH_DELAY_MS)
-      .default(DEFAULT_WRITE_BATCH_MAX_DELAY_MS),
-  })
-
-  private readonly store: SqliteStore
-  private readonly coordinator: PersistenceCoordinator<number>
-
-  constructor(ctx: Context, public config: Config) {
-    super(ctx)
-    const preparedSessionCacheSize = config.preparedSessionCacheSize
-      ?? DEFAULT_PREPARED_SESSION_CACHE_SIZE
-    const writeBatchMaxDelayMs = config.writeBatchMaxDelayMs
-      ?? DEFAULT_WRITE_BATCH_MAX_DELAY_MS
-    this.store = new SqliteStore({
-      path: config.path,
-      journalMode: config.journalMode ?? 'wal',
-      busyTimeoutMs: config.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS,
-    })
-    this.coordinator = new PersistenceCoordinator(this.ctx, this.store, {
-      preparedSessionCacheSize,
-      writeBatchMaxDelayMs,
-    })
-  }
-
-  /** Reject self-contained path and ownership failures without loading Node SQLite. */
-  protected async [Service.init](): Promise<void> {
-    await this.store.validatePath()
-  }
-
-  /** SQLite has one database, not an independent per-session artifact. */
-  locate(_meta: SessionHeader): SessionLocation | undefined {
-    return undefined
-  }
-
-  create(meta: SessionHeader): Promise<void> {
-    return this.coordinator.create(meta)
-  }
-
-  append(id: SessionId, events: readonly SessionEvent[]): Promise<void> {
-    return this.coordinator.append(id, events)
-  }
-
-  override prepare(id: SessionId, signal?: AbortSignal): Promise<SessionPreparation> {
-    return this.coordinator.prepare(id, signal)
-  }
-
-  load(id: SessionId): Promise<SessionInspection> {
-    return this.coordinator.load(id)
-  }
-
-  inspect(id: SessionId, signal?: AbortSignal): Promise<SessionInspection> {
-    return this.coordinator.inspect(id, signal)
-  }
-
-  readFrom(
-    id: SessionId,
-    fromSeq: number,
-    signal?: AbortSignal,
-  ): Promise<{ meta: SessionHeader; events: SessionEvent[] }> {
-    return this.coordinator.readFrom(id, fromSeq, signal)
-  }
-
-  list(signal?: AbortSignal): Promise<SessionHeader[]> {
-    return this.store.list(signal)
-  }
-
-  listSnapshots(signal?: AbortSignal): Promise<SessionPersistenceSnapshot[]> {
-    return this.store.listSnapshots(signal)
-  }
+/** Storage root, JSONL settings used when importing legacy Sessions, and the frame size for new writes. */
+export interface Config extends JsonlConfigOptions {
+  /**
+   * Maximum events stored per frame. One frame is the unit of compression and
+   * of decoding, so this bounds both the compression ratio and the cost of
+   * reading a slice; stored frames keep the size they were written with.
+   */
+  frameEvents?: number
 }
 
-export default SqliteSessionPersistence
+/** Validate the storage root, legacy JSONL reader settings, and frame size. */
+export const Config: z<Config> = z.object({
+  root: z.string().required(),
+  compression: JsonlCompressionSchema,
+  listConcurrency: z.natural().min(1).default(3),
+  frameEvents: z.natural().min(1).default(DEFAULT_FRAME_EVENTS),
+})
+
+/**
+ * Provide SQLite persistence and retain storage resources through consumer unload.
+ * @param ctx - plugin context owning the provider and its resources.
+ * @param config - storage root and legacy JSONL reader settings.
+ * @returns resolves after the persistence service is registered.
+ */
+export async function apply(ctx: Context, config: Config): Promise<void> {
+  let service!: Fiber
+  ctx.effect(function* () {
+    const resources = ctx.plugin({ name: 'session-segment-resources', apply() {} })
+    yield resources.dispose
+    service = ctx.plugin({
+      name: 'session-persistence-sqlite-service',
+      apply(serviceCtx: Context) {
+        const legacy = new JsonlSessionPersistence(serviceCtx.isolate('sessionPersistence'), config)
+        new SqliteSessionPersistence(serviceCtx, resources.ctx, config, legacy)
+      },
+    })
+    yield service.dispose
+  }, 'session-persistence-sqlite resources')
+  await service.await()
+}

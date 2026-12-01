@@ -7,18 +7,18 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
-import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
-import type { PlanProjection } from '@ddonofrio/littlewhale-plan-mode/client'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import type { PlanProjection } from '@deepseek-ai/dsh-plan-mode/client'
 import { PlanChip, type PlanChipProps } from '../src/client/PlanModeControl.tsx'
-import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
-import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
-import { zh } from '../src/client/locales.ts'
+import css from '../src/client/PlanModeControl.module.css'
+import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
+import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
-// The framework-injected t seat, stubbed over the zh dictionaries (the default locale).
-const t: PlanChipProps['t'] = makeTranslate(zh, commonZh)
+// The framework-injected t seat, stubbed over the en dictionaries (the default locale).
+const t: PlanChipProps['t'] = makeTranslate(en, commonEn)
 
 function setup(
   plan: PlanProjection | undefined,
@@ -33,7 +33,7 @@ function setup(
   return { store, exitPlanMode, view }
 }
 
-const chip = () => screen.getByRole('button', { name: 'plan mode 已开启，按下关闭' })
+const chip = () => screen.getByRole('button', { name: 'Plan mode on, press to turn off' })
 
 describe('PlanChip', () => {
   it('renders nothing for an absent capability or a default-mode target', () => {
@@ -55,6 +55,21 @@ describe('PlanChip', () => {
     expect(chip().textContent).toBe('Plan')
   })
 
+  it('leads with the plan glyph and swaps in the circled close only while hovered', () => {
+    setup({ active: true, pending: false })
+    // Glyph-then-label like the sibling access-mode trigger; the two glyphs
+    // share one slot and CSS shows exactly one of them, so no trailing cross.
+    const glyphs = chip().querySelectorAll('svg')
+    expect(glyphs).toHaveLength(2)
+    const slot = glyphs[0]!.parentElement!
+    expect(slot).toBe(chip().firstElementChild)
+    expect(slot.getAttribute('aria-hidden')).toBe('true')
+    expect(glyphs[0]!.classList.contains(css.restGlyph!)).toBe(true)
+    expect(glyphs[1]!.classList.contains(css.hoverGlyph!)).toBe(true)
+    expect(glyphs[1]!.parentElement).toBe(slot)
+    expect(chip().lastChild?.textContent).toBe('Plan')
+  })
+
   it('executes /plan off once and follows the projection down', async () => {
     let resolve!: (value: string | null) => void
     const exitPlanMode = vi.fn(() => new Promise<string | null>((done) => { resolve = done }))
@@ -66,7 +81,7 @@ describe('PlanChip', () => {
     resolve(null)
     store.set({ value: { active: true, pending: true } })
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'plan mode 已开启，按下关闭' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Plan mode on, press to turn off' })).toBeNull()
     })
   })
 
@@ -82,7 +97,7 @@ describe('PlanChip', () => {
       .mockRejectedValueOnce('socket closed')
     setup({ active: true, pending: false }, exitPlanMode)
     fireEvent.click(chip())
-    expect((await screen.findByText('failed to exit plan mode')).getAttribute('title')).toBe('host said no')
+    expect((await screen.findByText('Failed to exit plan mode')).getAttribute('title')).toBe('host said no')
     expect(chip()).toBeTruthy()
 
     fireEvent.click(chip())

@@ -6,52 +6,51 @@
  * policy enforce restrictions independently and do not read or write plan
  * state.
  *
- * The state in force is folded from the session log (`plan/mode`, last one
- * wins), with the startup setting used before the first mode event. Resume and
- * fork restore logged state without a live mirror. User selections remain
- * pending until the next accepted in-turn pre-step. The service includes the
- * selected state in the proposed step assembly, then appends `plan/mode` from
- * `agent/pre-step` only when the step is accepted. Same-step request retries
- * reuse their assembly.
+ * The `plan` projection folds the session log, so resume and fork restore the
+ * state. User selections remain pending until the next accepted in-turn
+ * pre-step. The service includes the selected state in the proposed step
+ * assembly, then appends `plan/mode` from `agent/pre-step` only when the step
+ * is accepted. Same-step request retries reuse their assembly.
  *
- * The exit tool remains registered while plan mode is inactive, so entering
- * or leaving plan mode changes only the prompt section, not the request tool
- * catalog.
+ * The exit tool is disclosed progressively: it is admitted from the first step
+ * whose selected state is active and stays admitted for the rest of the
+ * Session, so leaving plan mode changes only the guidance section. Native
+ * declarations, PTC bindings, and execution share that admission.
  *
- * Agent Note:
- * - .agents/notes/implemented/simplification/2026-07-22-plan-specific-collaboration-state.md
+ * See packages/plan/plan-mode/README.md.
  *
- * @module @ddonofrio/littlewhale-plan-mode
+ * @module @deepseek-ai/dsh-plan-mode
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { z as zod } from 'zod'
 import type { ZodType } from 'zod'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { Session, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
-import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
-import z from '@deepseek-ai/schemastery'
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type {} from '@ddonofrio/littlewhale'
-import { UserQuestionError } from '@deepseek-ai/dsh-user-questions'
-// Type-only edge: resolves `ctx.commands` for the optional command child.
-import type { CommandId } from '@deepseek-ai/dsh-commands'
-// Type-only: resolves ctx.sessionProjections for the optional unit child.
+import type { ContextFormed } from '@deepseek-ai/dsh-llm'
+import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
+import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
+import { UserQuestionError, type AskUserQuestionAnswer } from '@deepseek-ai/dsh-user-questions'
+import type { CommandDefinitionId, CommandId } from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-session-projection'
-import type { PlanProjection } from './types.ts'
-// The `plan` projection-key declaration lives in src/types.ts (its one home);
-// this re-export projects the type face onto the package root AND keeps the
-// module edge in the emitted index.d.ts, so aggregate programs consuming the
-// declarations still receive the SessionProjectionMap merge.
+import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import type { PlanProjection, PlanUnitState } from './types.ts'
+import { PlanModeError } from './error.ts'
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    'plan-mode': { kind: 'plan-mode' } & ContextFormed
+  }
+}
 export type * from './types.ts'
+export { PlanModeError, type PlanModeErrorCode } from './error.ts'
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     /**
      * Whether plan mode is in force from this point on: log-only, non-surface,
      * whole-value replace. The last `plan/mode` wins; a log with none folds to
-     * the configured startup default through {@link foldPlanMode}.
+     * inactive through the projection unit's fold.
      */
     'plan/mode': { active: boolean }
   }
@@ -63,36 +62,14 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/**
- * The model-facing exit tool's name. It stays registered while plan mode is
- * inactive so the request tool catalog is stable across transitions.
- */
+/** The model-facing exit tool's name, admitted once the Session enters plan mode. */
 export const EXIT_PLAN_MODE = 'exit_plan_mode'
 
 /** Deployment-owned plan guidance. */
 export interface PlanModeConfig {
   /** Guidance rendered as the `plan:policy` prompt section while plan mode is active. */
   section: string
-  /** Whether new chats start in plan mode when no user setting overrides it. */
-  startInPlanMode?: boolean
 }
-
-/** User-selectable plan-mode startup settings. */
-export interface PlanModeSettings {
-  /** Whether a new chat starts in plan mode. */
-  startInPlanMode: boolean
-}
-
-/** Settings namespace exposed on the General settings surface. */
-export const PLAN_MODE_SETTINGS_NAMESPACE = settingsNamespace('plan-mode')
-
-/** Whether new chats start in plan mode when no user override exists. */
-export const DEFAULT_START_IN_PLAN_MODE = false
-
-/** Schema for the user-owned General settings section. */
-export const PLAN_MODE_SETTINGS_SCHEMA: z<PlanModeSettings> = z.object({
-  startInPlanMode: z.boolean().default(DEFAULT_START_IN_PLAN_MODE),
-})
 
 /** The review question's id, echoed in the answer this tool reads. */
 const REVIEW_ID = 'plan-review'
@@ -105,7 +82,6 @@ const KEEP_PLANNING_LABEL = 'Keep planning'
 
 const EXIT_DESCRIPTION
   = 'Use only in plan mode. Present your plan for the user\'s review and, on approval, leave plan mode. '
-  + 'Send the COMPLETE plan as markdown, starting with a # heading that names it. '
   + 'The user may approve (carry out the plan from your next step) or keep '
   + 'planning — their feedback comes back in the tool result; revise and present again.'
 
@@ -125,7 +101,7 @@ function firstHeading(plan: string): string | undefined {
  * @param config Raw plugin config.
  * @returns A detached validated config.
  */
-export function resolveConfig(config: PlanModeConfig): PlanModeConfig & { startInPlanMode: boolean } {
+export function resolveConfig(config: PlanModeConfig): PlanModeConfig {
   const section = (config as Partial<PlanModeConfig>).section
   if (typeof section !== 'string') {
     throw new Error('PlanModeConfig needs a string `section`')
@@ -133,59 +109,11 @@ export function resolveConfig(config: PlanModeConfig): PlanModeConfig & { startI
   if (section.trim() === '') {
     throw new Error('PlanModeConfig needs a non-empty `section`')
   }
-  const startInPlanMode = (config as Partial<PlanModeConfig>).startInPlanMode ?? DEFAULT_START_IN_PLAN_MODE
-  if (typeof startInPlanMode !== 'boolean') {
-    throw new Error('PlanModeConfig needs a boolean `startInPlanMode`')
-  }
-  const unknown = Object.keys(config).filter(key => key !== 'section' && key !== 'startInPlanMode')
+  const unknown = Object.keys(config).filter(key => key !== 'section')
   if (unknown.length > 0) {
-    throw new Error(`PlanModeConfig has unknown key(s) ${unknown.join(', ')} — config is { section, startInPlanMode? }`)
+    throw new Error(`PlanModeConfig has unknown key(s) ${unknown.join(', ')} — config is { section }`)
   }
-  return { section, startInPlanMode }
-}
-
-/**
- * Whether plan mode is active after the first `end` events. The last
- * `plan/mode` wins; a prefix with none uses the supplied startup default.
- *
- * @param events The session log or any prefix of it.
- * @param end Fold `events[0, end)`; defaults to the whole log.
- * @param defaultActive Whether an unlogged prefix starts in plan mode.
- * @returns Whether plan mode is active.
- */
-export function foldPlanMode(
-  events: readonly SessionEvent[],
-  end = events.length,
-  defaultActive = DEFAULT_START_IN_PLAN_MODE,
-): boolean {
-  let active = defaultActive
-  let index = 0
-  for (const event of events) {
-    if (index >= end) break
-    index++
-    if (event.type === 'plan/mode') active = event.data.active
-  }
-  return active
-}
-
-/**
- * Projection unit state: the logged mode, the latest successful `/plan`
- * selection not yet resolved by a `plan/mode` commit, and an execution whose
- * paired `command/done` has not settled. Plain JSON (persisted-cache
- * precondition).
- */
-interface PlanUnitState {
-  active: boolean
-  /** The selection's target mode; null when no selection is outstanding. */
-  wanted: boolean | null
-  /** The latest plan command awaiting its paired settlement. */
-  running: { commandId: CommandId; wanted: boolean } | null
-}
-
-declare module '@deepseek-ai/dsh-session-projection/types' {
-  interface SessionProjectionStateMap {
-    plan: PlanUnitState
-  }
+  return { section }
 }
 
 const planUnitStateSchema: ZodType<PlanUnitState> = zod.object({
@@ -195,6 +123,7 @@ const planUnitStateSchema: ZodType<PlanUnitState> = zod.object({
     commandId: zod.string() as unknown as ZodType<CommandId>,
     wanted: zod.boolean(),
   }).strict().nullable(),
+  entered: zod.boolean(),
 }).strict()
 
 /** Wire payload schema of the `plan` projection. */
@@ -203,41 +132,51 @@ const planProjectionSchema: ZodType<PlanProjection> = zod.object({
   pending: zod.boolean(),
 })
 
-/** Whether the log holds an opened turn without its closing `turn/end`. */
-function hasOpenTurn(events: readonly SessionEvent[]): boolean {
-  let open = false
-  for (const event of events) {
-    if (event.type === 'turn/start') open = true
-    else if (event.type === 'turn/end') open = false
-  }
-  return open
-}
-
-/** Plan state at the last logged request header, or `undefined` before the first header. */
-function planModeAtLastHeader(events: readonly SessionEvent[], defaultActive: boolean): boolean | undefined {
-  let lastHeader = -1
-  let index = 0
-  for (const event of events) {
-    if (event.type === 'request/header') lastHeader = index
-    index++
-  }
-  if (lastHeader < 0) return undefined
-  return foldPlanMode(events, lastHeader + 1, defaultActive)
-}
+/** Projection of logged plan selections and committed mode. */
+export const planProjectionDefinition = {
+  key: 'plan',
+  stateVersion: 5,
+  stateSchema: planUnitStateSchema,
+  init: () => ({ active: false, wanted: null, running: null, entered: false }),
+  apply: (state, event) => {
+    if (event.type === 'command/run' && event.data.name === 'plan') {
+      if (event.data.args === undefined) return state
+      const wanted = event.data.args.trim() !== 'off'
+      return { ...state, running: { commandId: event.data.commandId, wanted } }
+    }
+    if (event.type === 'command/done' && event.data.commandId === state.running?.commandId) {
+      const wanted = event.data.kind === 'success' && state.running.wanted !== state.active
+        ? state.running.wanted
+        : null
+      return { ...state, wanted, running: null }
+    }
+    if (event.type === 'plan/mode') {
+      return { ...state, active: event.data.active, wanted: null, entered: state.entered || event.data.active }
+    }
+    return state
+  },
+  wire: {
+    viewSchema: planProjectionSchema,
+    view: (state) => {
+      const wanted = state.running?.wanted ?? state.wanted
+      return { active: state.active, pending: wanted !== null && wanted !== state.active }
+    },
+  },
+} satisfies ProjectionDefinition<'plan', PlanUnitState>
 
 /**
  * `ctx.planMode`: owns logged plan state, applies and narrates selected state at step start,
- * the `plan:policy` section, the `/plan` command, and the stable exit tool.
- * UIs observe committed flips through `session/event`; there is no live mirror.
+ * the `plan:policy` section, the `/plan` command, and the conditional exit tool.
+ * Client carriers expose the projection's cropped `{ active, pending }` view.
+ * Agent prompt assembly fails while the projection reader is not ready;
+ * callers must await plugin activation before running an agent.
  */
 export class PlanModeController extends Service {
-  static inject = ['tools', 'systemPrompt']
+  static inject = ['tools', 'systemPrompt', 'sessionProjections', 'agents']
 
   /** Validated deployment-owned guidance. */
   private readonly section: string
-
-  /** Current new-chat preference, including the user settings layer. */
-  private startInPlanMode: () => boolean
+  private planProjectionHandle: ProjectionHandle<PlanUnitState> | undefined
 
   /**
    * Latest selection per session awaiting the next accepted in-turn pre-step.
@@ -248,15 +187,40 @@ export class PlanModeController extends Service {
 
   constructor(ctx: Context, config: PlanModeConfig = { section: '' }) {
     super(ctx, 'planMode')
-    const resolved = resolveConfig(config)
-    this.section = resolved.section
-    this.startInPlanMode = () => resolved.startInPlanMode
-    installSettingsSection(ctx, PLAN_MODE_SETTINGS_NAMESPACE, PLAN_MODE_SETTINGS_SCHEMA, {
-      startInPlanMode: resolved.startInPlanMode,
-    }, {
-      setSource: (current) => { this.startInPlanMode = () => current().startInPlanMode },
-      onChange: () => {},
+    this.section = resolveConfig(config).section
+  }
+
+  protected async [Service.init](): Promise<void> {
+    const ctx = this.ctx
+    ctx.systemPrompt.section({
+      name: 'plan:policy',
+      retirement: 'Plan mode is no longer available. Its instructions no longer apply.',
+      order: ctx.systemPrompt.getSectionOrder('PLAN_POLICY'),
+      text: (context) => {
+        if (context.agent === undefined) return ''
+        const pending = this.pendingIntents.get(context.agent.session)
+        const state = this.planState(context.agent.session)
+        return state.entered || pending?.active === true
+          ? `The following instructions apply only while plan mode is active.\n\n${this.section}`
+          : ''
+      },
     })
+    ctx.systemPrompt.section({
+      name: 'plan:status',
+      retirement: 'Plan mode is inactive.',
+      order: ctx.systemPrompt.getSectionOrder('PLAN_POLICY') + 1,
+      replacement: '',
+      text: (context) => {
+        if (context.agent === undefined) return ''
+        const state = this.planState(context.agent.session)
+        const active = this.pendingIntents.get(context.agent.session)?.active ?? state.active
+        if (!state.entered && !active) return ''
+        return active
+          ? 'Plan mode is active. Follow the plan-mode instructions.'
+          : 'Plan mode is inactive. The plan-mode instructions no longer apply.'
+      },
+    })
+    this.planProjectionHandle = await ctx.sessionProjections.register(planProjectionDefinition)
     let disposed = false
     // Pre-step is outside Session.append publication, so it can append the
     // log-only mode event inside an open turn without re-entering the session.
@@ -267,82 +231,31 @@ export class PlanModeController extends Service {
       next,
     ): Promise<PreStepDecision> => {
       const decision = await next()
-      const pending = this.pendingIntents.get(agent.session)
-      if (decision.kind === 'reject' || signal.aborted || pending === undefined) return decision
-      const narration = this.narration(agent.session, pending.active)
+      if (decision.kind === 'reject' || signal.aborted) return decision
+      let narration: UserMessage | undefined
       try {
-        this.onBoundary(agent.session)
+        narration = this.onBoundary(agent.session)
       } catch (error) {
         ctx.logger.warn('dsh-plan-mode: failed to append selected plan mode at step start: %o', error)
         return decision
       }
-      return !pending.narrate || narration === undefined
+      return narration === undefined
         ? decision
         : { ...decision, messages: [...decision.messages, narration] }
     })
     ctx.effect(() => () => { disposed = true }, 'dsh-plan-mode: close service lifetime')
 
-    ctx.systemPrompt.section({
-      name: 'plan:policy',
-      order: 50,
-      text: (context) => {
-        if (context.agent === undefined) return ''
-        const pending = this.pendingIntents.get(context.agent.session)
-        return (pending?.active ?? this.fold(context.agent.session.events)) ? this.section : ''
-      },
-    })
-
-    // The plan projection unit (session-projection RFC): a pure event fold
-    // serving clients the whole {active, pending} value. `command/run`
-    // records the user's logged /plan selection, its paired `command/done`
-    // keeps only successful selections, and `plan/mode` records that
-    // selection and clears it. Pending is thereby a pure
-    // replay quantity: host restarts, other tabs, and cold reads all recover
-    // it from the log alone. The unit child activates only when a projection
-    // registry is composed (headless assemblies stay unaffected).
-    ctx.inject(['sessionProjections'], (projectionCtx) => {
-      projectionCtx.sessionProjections.register<'plan', PlanUnitState>({
-        key: 'plan',
-        stateSchema: planUnitStateSchema,
-        init: () => ({ active: this.startInPlanMode(), wanted: null, running: null }),
-        apply: (state, event) => {
-          if (event.type === 'command/run' && event.data.name === 'plan') {
-            if (event.data.args === undefined) return state
-            const wanted = event.data.args.trim() !== 'off'
-            return { ...state, running: { commandId: event.data.commandId, wanted } }
-          }
-          if (event.type === 'command/done' && event.data.commandId === state.running?.commandId) {
-            const wanted = event.data.kind === 'success' && state.running.wanted !== state.active
-              ? state.running.wanted
-              : null
-            return { ...state, wanted, running: null }
-          }
-          if (event.type === 'plan/mode') {
-            return { ...state, active: event.data.active, wanted: null }
-          }
-          return state
-        },
-        wire: {
-          viewSchema: planProjectionSchema,
-          view: (state) => {
-            const wanted = state.running?.wanted ?? state.wanted
-            return { active: state.active, pending: wanted !== null && wanted !== state.active }
-          },
-        },
-        stateVersion: 2,
-      })
-    })
-
     // The command child activates only when a command registry is composed.
     ctx.inject(['commands'], (commandCtx) => {
       commandCtx.commands.register({
+        definitionId: brandString<CommandDefinitionId>('@deepseek-ai/dsh-plan-mode'),
         name: 'plan',
         description: 'Enter or leave plan mode',
-        input: { hint: '[off|message]', images: true },
+        input: { hint: '[off|message]', attachments: true },
         handler: ({ agent, rawInput, attachments }) => {
           const message = rawInput.trim()
           if (message === 'off' && attachments.length > 0) {
-            return { kind: 'error', text: 'Image attachments cannot accompany /plan off.' }
+            return { kind: 'error', text: 'Attachments cannot accompany /plan off.' }
           }
           if (message === 'off') {
             switch (this.set(agent, false)) {
@@ -356,7 +269,7 @@ export class PlanModeController extends Service {
                 // Repeat the queued wording while an exit still awaits the
                 // next accepted pre-step; only a truly inactive session reads
                 // idempotent.
-                return this.fold(agent.session.events)
+                return this.loggedActive(agent.session)
                   ? { kind: 'success', text: 'Leaving plan mode (applies from the next step).' }
                   : { kind: 'success', text: 'Plan mode is already inactive.' }
             }
@@ -392,65 +305,80 @@ export class PlanModeController extends Service {
           type: 'object',
           additionalProperties: false,
           properties: {
-            approved: { type: 'boolean', const: true, required: true },
+            approved: { type: 'boolean', required: true },
           },
         },
-        render: () => [{ type: 'text', text: 'Plan approved — plan mode exited; carry out the plan starting with your next step.' }],
+        render: (_args, { approved }) => [{
+          type: 'text',
+          text: approved
+            ? 'Plan approved — plan mode exited; carry out the plan starting with your next step.'
+            : 'The user dismissed the plan review to reply in their own words; plan mode remains active.',
+        }],
       },
       execute: async (args, exec) => {
         const agent = exec.agent
-        if (agent === undefined) throw new Error(`${EXIT_PLAN_MODE} requires a calling agent (no session to switch)`)
-        if (!this.fold(agent.session.events)) {
-          throw new Error(`${EXIT_PLAN_MODE} is only available in plan mode`)
+        // Admission outlives plan mode and follows the selected state, so check the committed state.
+        if (agent === undefined) {
+          throw new ToolContextUnavailableError(`${EXIT_PLAN_MODE} requires a calling agent`)
+        }
+        if (!this.loggedActive(agent.session)) {
+          throw new PlanModeError(`${EXIT_PLAN_MODE} is only available in plan mode`, 'PLAN_NOT_ACTIVE')
         }
         if (!/^#\s+\S/.test(args.plan.trim())) {
-          throw new Error(`${EXIT_PLAN_MODE} requires a non-empty markdown plan starting with a # heading`)
+          throw new ToolArgsError([`${EXIT_PLAN_MODE} requires a non-empty markdown plan starting with a # heading`])
         }
         const interaction = ctx.get('userQuestions')
         if (interaction === undefined) {
-          throw new Error('no user-questions channel is available to review the plan; ask the user to switch the session mode instead')
+          throw new ToolContextUnavailableError(
+            'no user-questions channel is available to review the plan; ask the user to switch the session mode instead',
+          )
         }
-        const answer = await interaction.ask({
-          questions: [{
-            id: REVIEW_ID,
-            header: 'Plan review',
-            question: 'Approve this plan and leave plan mode?',
-            detail: args.plan,
-            options: [
-              { label: APPROVE_LABEL, description: 'Leave plan mode; the plan is carried out from the next step.' },
-              { label: KEEP_PLANNING_LABEL, description: 'Stay in plan mode; feedback goes back to the model.' },
-            ],
-            // Presentation only: a capable UI renders the plan as a review
-            // decision instead of a generic question, and answers with one of
-            // the labels above either way.
-            intent: { kind: 'plan-review', approve: APPROVE_LABEL },
-          }],
-          agent,
-          signal: exec.signal,
-        }).catch((cause: unknown) => {
+        let answer: AskUserQuestionAnswer
+        try {
+          answer = await interaction.ask({
+            questions: [{
+              id: REVIEW_ID,
+              header: 'Plan review',
+              question: 'Approve this plan and leave plan mode?',
+              detail: args.plan,
+              options: [
+                { label: APPROVE_LABEL, description: 'Leave plan mode; the plan is carried out from the next step.' },
+                { label: KEEP_PLANNING_LABEL, description: 'Stay in plan mode; feedback goes back to the model.' },
+              ],
+              // Presentation only: a capable UI renders the plan as a review
+              // decision instead of a generic question, and answers with one of
+              // the labels above either way.
+              intent: { kind: 'plan-review', approve: APPROVE_LABEL, callId: exec.callId },
+            }],
+            agent,
+            signal: exec.signal,
+          })
+        } catch (cause: unknown) {
           // A dismissed review is not a failed one: the user took the turn back
-          // to say something the two options do not cover. Say so, because the
-          // generic channel message names ask_user_question, which the model
-          // never called. An abort (turn cancel, provider teardown) keeps its
-          // own message — there is no user to wait for.
+          // to say something the two options do not cover, so the turn ends
+          // here instead of spending a model request on waiting. An abort (turn
+          // cancel, provider teardown) keeps its own failure.
           if (cause instanceof UserQuestionError && cause.code === 'ASK_CANCELLED') {
-            throw new Error('The user dismissed the plan review to speak instead; '
-              + 'stay in plan mode, stop here, and wait for their message.')
+            exec.concludeTurn()
+            return { approved: false }
           }
           throw cause
-        })
+        }
         // A review may outlive this plugin fiber. Without its pre-step listener,
         // an approved selection could never be appended, so fail and keep planning.
         if (disposed) {
-          throw new Error('the plan-mode service was reloaded while the plan was under review; present the plan again')
+          throw new PlanModeError(
+            'the plan-mode service was reloaded while the plan was under review; present the plan again',
+            'PLAN_REVIEW_INTERRUPTED',
+          )
         }
         const reviewItems = answer.answers.filter(entry => entry.id === REVIEW_ID)
         const item = reviewItems.length === 1 ? reviewItems[0] : undefined
         if (item?.selected.length !== 1 || item.selected[0] !== APPROVE_LABEL || item.custom !== undefined) {
           const feedback = item?.custom ?? ''
-          throw new Error(feedback === ''
+          throw new PlanModeError(feedback === ''
             ? 'The user chose to keep planning; revise the plan and present it again.'
-            : `The user chose to keep planning; their feedback: ${feedback}`)
+            : `The user chose to keep planning; their feedback: ${feedback}`, 'PLAN_REVISION_REQUESTED')
         }
         // Keep plan guidance for the rest of this assistant tool batch. The
         // silent selection is appended at the next accepted in-turn pre-step,
@@ -469,7 +397,27 @@ export class PlanModeController extends Service {
         title: 'Plan review',
         content: result.content,
       }),
-    }))
+    }), { when: ({ agent }) => this.selectedActive(agent.session) || this.planState(agent.session).entered })
+  }
+
+  private loggedActive(session: Session): boolean {
+    return this.planState(session).active
+  }
+
+  /** The state a proposed step presents: a pending selection, else the logged state. */
+  private selectedActive(session: Session): boolean {
+    return this.pendingIntents.get(session)?.active ?? this.loggedActive(session)
+  }
+
+  private hasOpenTurn(session: Session): boolean {
+    return this.ctx.agents.turnBoundaryOf(session).openTurnStartSeq !== null
+  }
+
+  private planState(session: Session): PlanUnitState {
+    if (this.planProjectionHandle === undefined) {
+      throw new PlanModeError('plan mode is not ready; await plugin activation before running an agent', 'PLAN_STATE_UNAVAILABLE')
+    }
+    return this.planProjectionHandle.stateOf(session)
   }
 
   /**
@@ -480,7 +428,7 @@ export class PlanModeController extends Service {
    * @returns Current logged state plus a pending selection, when present.
    */
   get(agent: Agent): { active: boolean; pending?: boolean } {
-    const active = this.fold(agent.session.events)
+    const active = this.loggedActive(agent.session)
     const pending = this.pendingIntents.get(agent.session)
     return pending === undefined ? { active } : { active, pending: pending.active }
   }
@@ -493,6 +441,7 @@ export class PlanModeController extends Service {
    * further in-turn pre-step runs. During an open turn the selection remains
    * pending until the next accepted in-turn pre-step. Repeated selection of
    * the current or already-pending state is a no-op.
+   * Each committed user selection contributes a user-switch notice.
    *
    * @param agent The agent to switch.
    * @param active Whether plan mode should be active.
@@ -504,31 +453,30 @@ export class PlanModeController extends Service {
   set(agent: Agent, active: boolean): 'committed' | 'queued' | 'cancelled' | 'noop' {
     const session = agent.session
     const pending = this.pendingIntents.get(session)
-    const target = pending?.active ?? this.fold(session.events)
+    const target = pending?.active ?? this.loggedActive(session)
     if (active === target) return 'noop'
-    if (hasOpenTurn(session.events)) {
+    if (this.hasOpenTurn(session)) {
       this.pendingIntents.set(session, { active, narrate: true })
-      return this.fold(session.events) === active ? 'cancelled' : 'queued'
+      return this.loggedActive(session) === active ? 'cancelled' : 'queued'
     }
     // No open turn: commit now. Delete only after append succeeds so a
     // failed durable write leaves the selection retryable, not dropped.
-    if (active === this.fold(session.events)) {
+    if (active === this.loggedActive(session)) {
       this.pendingIntents.delete(session)
       return 'cancelled'
     }
     session.append('plan/mode', { active })
     this.pendingIntents.delete(session)
-    const narration = this.narration(session, active)
-    if (narration !== undefined) agent.inject(narration)
+    agent.inject(this.narration(active))
     return 'committed'
   }
 
-  /** Append one pending selection before the next request assembly. */
-  private onBoundary(session: Session): void {
+  /** Commit a pending transition and return its notice for user selections. */
+  private onBoundary(session: Session): UserMessage | undefined {
     const pending = this.pendingIntents.get(session)
     if (pending === undefined) return
     const target = pending.active
-    if (target === this.fold(session.events)) {
+    if (target === this.loggedActive(session)) {
       this.pendingIntents.delete(session)
       return
     }
@@ -536,25 +484,19 @@ export class PlanModeController extends Service {
     // Delete only after append succeeds so a later accepted in-turn pre-step
     // can retry a failed durable write.
     this.pendingIntents.delete(session)
+    if (pending.narrate) return this.narration(target)
   }
 
-  /** Build a user-switch notice when the last logged header described the other mode. */
-  private narration(session: Session, target: boolean): UserMessage | undefined {
-    const told = planModeAtLastHeader(session.events, this.startInPlanMode())
-    if (told === undefined || told === target) return
+  /** Build the notice accompanying a committed user-selected transition. */
+  private narration(target: boolean): UserMessage {
     const text = target
       ? 'The user switched this session to plan mode.'
-      : 'The user switched this session out of plan mode.'
+      : 'The user switched this session back to the default mode.'
     return createUserMessage({
       content: [{ type: 'text', text }],
       // The narration is already one sentence, so it is its own summary.
-      source: { kind: 'plugin', plugin: 'plan-mode', form: 'notice', summary: text },
+      source: { kind: 'plan-mode', form: 'notice', summary: text },
     })
-  }
-
-  /** Fold one session prefix using the current new-chat preference. */
-  private fold(events: readonly SessionEvent[], end = events.length): boolean {
-    return foldPlanMode(events, end, this.startInPlanMode())
   }
 }
 

@@ -5,8 +5,8 @@
  */
 import { createElement } from 'react'
 import type { ReactElement } from 'react'
-import type { DirectoryListing } from '@deepseek-ai/dsh-client-runtime/client'
-import type { Translate } from '@deepseek-ai/dsh-client-locale/client'
+import type { DirectoryListing } from '@deepseek-ai/dsh-api-remotes/client'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: the owner contract of the directory-flow holes.
 import type { DirectoryFlowOwnerProps } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { DirectoryBrowser } from './DirectoryBrowser.tsx'
@@ -18,7 +18,7 @@ export interface BrowseFlowInjected {
   /** Create one child directory under an existing parent. */
   createDirectory: (path: string, name: string) => Promise<string>
   /** Localized dialog copy (this package's namespace). */
-  t: Translate
+  t: TranslateNS<'directory-browser'>
 }
 
 /**

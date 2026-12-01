@@ -1,0 +1,32 @@
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- insert:
+    - id: agent-preset-registry
+      name: '@deepseek-ai/dsh-agent-preset-registry'
+      config:
+        default: pair
+    - id: preset-pair
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: pair
+        plugins:
+          - id: tool-subagent
+            name: '@deepseek-ai/dsh-tool-subagent'
+            inject: [sessionProjections]
+            config:
+              provider: spawn
+              codingPair: true
+          - id: tool-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
+            config:
+              interrupt: false
+    - id: select-pair
+      name: '../../../packages/test-support/session-snapshot/tests/fixtures/parent-agent-preset.ts'
+      config:
+        presets: [pair]

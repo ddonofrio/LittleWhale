@@ -3,11 +3,12 @@
  */
 
 import { z } from 'zod'
-import type { TokenUsage } from '@deepseek-ai/dsh-llm'
+import { lastAssistantStreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm-retry/types'
+import { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type { ContextPressureProjection, TokenUsageProjection } from './projection.ts'
-import { estimateHeader } from './estimate.ts'
 import { foldSurfaceProjection } from './surface-projection.ts'
 
 const zeroBuckets = (): TokenUsageProjection => ({
@@ -64,16 +65,10 @@ const tokenUsageStateSchema = z.object({
 type TokenUsageState = z.infer<typeof tokenUsageStateSchema>
 
 const pressureSchema: z.ZodType<ContextPressureProjection> = z.object({
-  provider: z.string().optional(),
-  model: z.string().optional(),
   pressureTokens: z.number().int().nonnegative().optional(),
   projectedTokens: z.number().int().nonnegative().optional(),
   contextWindow: z.number().int().positive().optional(),
-}).strict().transform(({ provider, model, pressureTokens, projectedTokens, contextWindow }) => ({
-  // Route identity is paired with capacity so browser controls can resolve
-  // the same per-model compaction policy as the Host backend.
-  ...provider === undefined ? {} : { provider },
-  ...model === undefined ? {} : { model },
+}).strict().transform(({ pressureTokens, projectedTokens, contextWindow }) => ({
   ...pressureTokens === undefined ? {} : { pressureTokens },
   ...projectedTokens === undefined ? {} : { projectedTokens },
   ...contextWindow === undefined ? {} : { contextWindow },
@@ -83,69 +78,54 @@ const pressureSchema: z.ZodType<ContextPressureProjection> = z.object({
 const pressureFrom = (usage: TokenUsage): number =>
   usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
 
-/** The usage a chunk or finalized message reports for its step, if any. */
-const usageOf = (event: SessionEvent): TokenUsage | undefined =>
-  event.type === 'assistant/chunk' && event.data.chunk.type === 'usage'
-    ? event.data.chunk.usage
-    : event.type === 'assistant/message'
-      ? event.data.usage
-      : undefined
-
-declare module '@deepseek-ai/dsh-session-projection/types' {
-  interface SessionProjectionStateMap {
-    tokenUsage: TokenUsageState
-    contextPressure: ContextPressureState
-  }
+/** The usage one durable Assistant settlement reports for its attempt, if any. */
+function usageOf(event: SessionEvent): TokenUsage | undefined {
+  if (event.type === 'assistant/message' && event.data.usage !== undefined) return event.data.usage
+  if (event.type !== 'assistant/message' && event.type !== 'assistant/attempt') return undefined
+  return lastAssistantStreamChunk(event.data.stream, 'usage')?.usage
 }
 
 /** The context-pressure state schema and source of its inferred type. */
 const contextPressureStateSchema = z.object({
-  route: z.object({
-    provider: z.string(),
-    model: z.string(),
-  }).optional(),
   contextWindow: z.number().int().positive().optional(),
   pressureTokens: z.number().int().nonnegative().optional(),
-  headerTokens: z.number().int().nonnegative(),
   surfaceTokens: z.number().int().nonnegative(),
-  sampledHeaderTokens: z.number().int().nonnegative().optional(),
   sampledSurfaceTokens: z.number().int().nonnegative().optional(),
   claim: z.object({
-    start: z.number().int().nonnegative(),
-    end: z.number().int().nonnegative(),
+    start: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).transform(SessionSeq),
+    end: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).transform(SessionSeq),
     tokens: z.number().int().nonnegative(),
   }).optional(),
 }).strict()
 
-type ContextPressureState = z.infer<typeof contextPressureStateSchema>
+/** Host fold state for provider pressure and surface adjustments. */
+export type ContextPressureState = z.infer<typeof contextPressureStateSchema>
 
 /**
  * Token-meter's session projection unit.
  *
- * Usage chunks provide an early sample that survives a later request failure;
- * an assistant message provides the final sample for the same turn/step. A
- * repeated sample replaces that step's earlier value instead of double
- * counting it. The single `last` slot relies on the session-log invariant
- * that usage reports for one turn/step are adjacent: once a later step begins,
- * a legal log never reports usage for an earlier step again.
+ * Each v2 Assistant settlement contributes the last usage sample embedded in
+ * its stream. `llm/retry-started` closes the replacement slot so the retried
+ * attempt adds to the total.
  */
 export const tokenUsageProjectionDefinition = {
   key: 'tokenUsage',
-  stateVersion: 1,
+  stateVersion: 2,
   stateSchema: tokenUsageStateSchema,
   init: () => ({ totals: zeroBuckets(), last: null }),
   apply: (state, event) => {
-    let turn: number
-    let step: number
-    let usage: TokenUsage
-    if (event.type === 'assistant/chunk' && event.data.chunk.type === 'usage') {
-      ;({ turn, step } = event.data)
-      usage = event.data.chunk.usage
-    } else if (event.type === 'assistant/message' && event.data.usage !== undefined) {
-      ;({ turn, step, usage } = event.data)
-    } else {
+    if (event.type === 'llm/retry-started') {
+      return state.last?.turn === event.data.turn && state.last.step === event.data.step
+        ? { ...state, last: null }
+        : state
+    }
+    if (event.type !== 'assistant/message' && event.type !== 'assistant/attempt') {
       return state
     }
+    const sample = usageOf(event)
+    if (sample === undefined) return state
+    const { turn, step } = event.data
+    const usage: TokenUsage = sample
 
     const buckets = bucketsFrom(usage)
     const previous = state.last !== null
@@ -166,52 +146,34 @@ export const tokenUsageProjectionDefinition = {
 /**
  * Token-meter's context-occupancy projection unit.
  *
- * The newest provider usage anchors prompt pressure. The fold prices system
- * prompt and tool-schema changes as well as surface movement after that
- * sample, so `projectedTokens` follows the next request's complete envelope.
- * A routed model change clears the old sample rather than pairing it with a
- * new capacity.
+ * Independent last-wins slots: the newest usage sample supplies the provider
+ * numerator, the newest `request/context` record the denominator. Both are
+ * whole values, so replay order alone decides the result and no cross-field
+ * consistency is claimed — the pair is explicitly not one atomic request
+ * observation (see {@link ContextPressureProjection}).
  *
  * `pressureTokens` is prompt-side only, so it holds still while a turn streams
  * and steps forward once the next request reports its usage. Because nothing
  * but a request reports usage, it also cannot see a compaction: the fold
- * therefore carries running envelope and surface totals alongside it and
- * publishes `projectedTokens` for the next request. The total rides
- * {@link foldSurfaceProjection}, so the state stays O(1) and a replacement
- * shrinks it by its logged shadow price. A replacement without a claim
- * preserves the previous total. A usage sample is stamped BEFORE the same
- * event joins the surface, so an `assistant/message` anchors against the
- * surface its own request saw.
+ * therefore carries a running surface total alongside it and publishes
+ * `projectedTokens` — the sample plus the surface's signed movement since it
+ * was taken — so occupancy answers for the next request rather than the last
+ * one. The total rides {@link foldSurfaceProjection}, so the state stays O(1)
+ * and a replacement shrinks it by its logged shadow price. A replacement
+ * without a claim preserves the previous total. A usage sample is stamped
+ * BEFORE the same event joins the surface, so an `assistant/message` anchors
+ * against the surface its own request saw.
  */
 export const contextPressureProjectionDefinition = {
   key: 'contextPressure',
   stateVersion: 6,
   stateSchema: contextPressureStateSchema,
-  init: () => ({ headerTokens: 0, surfaceTokens: 0 }),
+  init: () => ({ surfaceTokens: 0 }),
   apply: (state, event) => {
     const fold = foldSurfaceProjection(state.claim, event)
     let next = state
-    if (event.type === 'request/header') {
-      const headerTokens = estimateHeader(event.data.header)
-      if (headerTokens !== next.headerTokens) next = { ...next, headerTokens }
-    }
     if (event.type === 'request/context') {
       const contextWindow = event.data.contextWindow
-      const routeChanged = next.route === undefined
-        || next.route.provider !== event.data.provider
-        || next.route.model !== event.data.model
-      if (routeChanged) {
-        const {
-          pressureTokens: _pressureTokens,
-          sampledHeaderTokens: _sampledHeaderTokens,
-          sampledSurfaceTokens: _sampledSurfaceTokens,
-          ...withoutSample
-        } = next
-        next = withoutSample
-      }
-      if (routeChanged || next.route === undefined) {
-        next = { ...next, route: { provider: event.data.provider, model: event.data.model } }
-      }
       if (contextWindow !== state.contextWindow) {
         if (contextWindow !== undefined) {
           next = { ...next, contextWindow }
@@ -224,15 +186,8 @@ export const contextPressureProjectionDefinition = {
     const usage = usageOf(event)
     if (usage !== undefined) {
       const pressureTokens = pressureFrom(usage)
-      if (pressureTokens !== next.pressureTokens
-        || next.sampledHeaderTokens !== next.headerTokens
-        || next.sampledSurfaceTokens !== next.surfaceTokens) {
-        next = {
-          ...next,
-          pressureTokens,
-          sampledHeaderTokens: next.headerTokens,
-          sampledSurfaceTokens: next.surfaceTokens,
-        }
+      if (pressureTokens !== next.pressureTokens || next.sampledSurfaceTokens !== next.surfaceTokens) {
+        next = { ...next, pressureTokens, sampledSurfaceTokens: next.surfaceTokens }
       }
     }
     if (fold.deltaTokens !== 0) {
@@ -246,22 +201,13 @@ export const contextPressureProjectionDefinition = {
   },
   wire: {
     viewSchema: pressureSchema,
-    view: ({
-      route, contextWindow, pressureTokens, headerTokens, surfaceTokens, sampledHeaderTokens, sampledSurfaceTokens,
-    }) => ({
-      ...route === undefined ? {} : { provider: route.provider, model: route.model },
+    view: ({ contextWindow, pressureTokens, surfaceTokens, sampledSurfaceTokens }) => ({
       ...contextWindow === undefined ? {} : { contextWindow },
       ...pressureTokens === undefined ? {} : { pressureTokens },
-      ...pressureTokens === undefined
-        || sampledHeaderTokens === undefined
-        || sampledSurfaceTokens === undefined
+      ...pressureTokens === undefined || sampledSurfaceTokens === undefined
         ? {}
-        : {
-          projectedTokens: Math.max(
-            0,
-            pressureTokens + headerTokens + surfaceTokens - sampledHeaderTokens - sampledSurfaceTokens,
-          ),
-        },
+        : { projectedTokens: Math.max(0, pressureTokens + surfaceTokens - sampledSurfaceTokens) },
     }),
+    summary: false,
   },
 } satisfies ProjectionDefinition<'contextPressure', ContextPressureState>

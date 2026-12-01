@@ -1,0 +1,14 @@
+version: 1
+scenario: pair-of-coders
+profile: headless
+composition: default
+recording: authored
+workspace:
+  final: true
+header:
+  class: pair-of-coders
+  pin: true
+  changes: 1
+  promptChanges: 0
+  childSystemPrompts: [1]
+  childToolSchemas: [1]

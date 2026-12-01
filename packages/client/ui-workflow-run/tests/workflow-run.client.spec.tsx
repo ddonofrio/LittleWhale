@@ -1,33 +1,66 @@
 // @vitest-environment jsdom
-import { Context, Service } from '@deepseek-ai/cordis'
+import { contextMenuHook } from '@deepseek-ai/dsh-client-test-runtime'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
+import { Context } from '@deepseek-ai/cordis'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  ConversationEventRegistry, ConversationNodeAssembler, SlotRegistry,
-} from '@deepseek-ai/dsh-client-runtime/client'
+  ConversationNodeAssembler, UiConversation,
+} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {
-  ChatConversationViewNode, ConversationEventInput, ConversationMatch, ConversationNodeDefinition,
-  ConversationViewDefinition, SessionId, SessionListState,
-} from '@deepseek-ai/dsh-client-runtime/client'
+  ConversationMatch, ConversationNodeDefinition, ConversationStartMatch,
+  ConversationViewDefinition,
+} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ChatConversationViewNode } from '@deepseek-ai/dsh-client-ui-chat/client'
+import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {
+  SessionListState, SessionLiveEventEntry,
+} from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq } from '@deepseek-ai/dsh-session'
 import { apply as applyLocale, inject as localeInject } from '@deepseek-ai/dsh-client-locale/client'
-import { makeTranslate, stubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
+import {
+  allowAllAccess, chatSnapshot as emptyChatSnapshot, conversationSnapshot, makeTranslate, sessionSnapshot,
+  stubConfigForm, TestSessions, workspaceSnapshot,
+} from '@deepseek-ai/dsh-client-test-runtime'
 import {
   WorkflowRunPanel, type WorkflowRunInjected, type WorkflowRunPanelProps,
 } from '../src/client/WorkflowRunPanel.tsx'
 import { apply, inject } from '../src/client/index.ts'
-import { zh } from '../src/client/locales.ts'
+import { en } from '../src/client/locales.ts'
 import {
   workflowRunDefinition, type WorkflowRunChatData,
 } from '../src/client/workflow-definition.ts'
 import { apply as applyNode } from '../src/index.ts'
-import { apply as applyInvariant } from '../src/invariant.ts'
 import type {} from '../src/client/index.ts'
 
+// Every session-scope fixture carries the resource hook the resources plugin merges into GlobalStandardProps.
+const useResource = (() => ({ status: 'none' as const, value: undefined, failure: undefined, reload: () => {} })) as GlobalStandardProps['useResource']
+const usePanelInfo: GlobalStandardProps['usePanelInfo'] = selector => selector({ activePanelId: null })
+
 afterEach(cleanup)
+
 
 const PARENT_ID = 'parent' as SessionId
 const CHILD_ID = 'child-1' as SessionId
 const SECOND_ID = 'child-2' as SessionId
+
+type TrajectoryState = Parameters<Parameters<WorkflowRunPanelProps['useTrajectory']>[0]>[0]
+
+const panelSession = sessionSnapshot(PARENT_ID)
+const panelAttention = new Map<SessionId, never>()
+const panelWorkspace = workspaceSnapshot()
+const panelConversation = conversationSnapshot()
+const panelChat = emptyChatSnapshot()
+const panelTrajectory: TrajectoryState = {
+  eventNodes: [],
+  eventLocations: new Map(),
+  requests: [],
+  callSchemas: new Map(),
+  partial: null,
+  runningCalls: [],
+}
 
 interface ChatSnapshot {
   readonly nodes: ReadonlyMap<string, ChatConversationViewNode>
@@ -62,18 +95,20 @@ const chatViewDefinition: ConversationViewDefinition<ChatConversationViewNode, C
   },
 }
 
-function at(seq: number, type: string, data: unknown): ConversationEventInput {
-  return { event: { seq, time: seq * 100, type, data } as ConversationEventInput['event'], view: undefined }
+function at(seq: number, type: string, data: unknown): SessionLiveEventEntry {
+  return { type: 'event', event: { seq, time: seq * 100, type, data } as SessionEvent }
 }
 
-function matched(input: ConversationEventInput, role: ConversationMatch['role']): ConversationMatch {
-  return { ...input, role, location: { kind: 'unresolved' } }
+function matched(input: SessionLiveEventEntry, role: 'start'): ConversationStartMatch
+function matched(input: SessionLiveEventEntry, role: 'update'): ConversationMatch
+function matched(input: SessionLiveEventEntry, role: ConversationMatch['role']): ConversationMatch {
+  return { event: input.event, role, location: { kind: 'unresolved' } }
 }
 
-function assembler(entries: readonly ConversationEventInput[], hasMore = false): ConversationNodeAssembler {
+function assembler(entries: readonly SessionLiveEventEntry[], hasMore = false): ConversationNodeAssembler {
   const value = new ConversationNodeAssembler(new TestEventDefinitions(), new TestViewDefinitions())
   value.replaceWindow(entries, hasMore)
-  value.flush()
+  value.activateTarget('chat')
   return value
 }
 
@@ -82,7 +117,7 @@ function workflowData(value: ConversationNodeAssembler): WorkflowRunChatData | u
   return [...snapshot.nodes.values()][0]?.data as WorkflowRunChatData | undefined
 }
 
-function completeEvents(): ConversationEventInput[] {
+function completeEvents(): SessionLiveEventEntry[] {
   return [
     at(1, 'turn/start', { turn: 1 }),
     at(2, 'step/start', { turn: 1, step: 1 }),
@@ -141,23 +176,47 @@ describe('workflow-run Conversation Definition', () => {
     expect(workflowData(value)).toEqual(workflowData(assembler(events)))
   })
 
-  it('shows missing terminal facts as interrupted only after the owning Location closes', () => {
+  it('keeps a background run running after its Tool Step and Turn end normally', () => {
     const value = assembler([
       at(1, 'turn/start', { turn: 1 }),
       at(2, 'step/start', { turn: 1, step: 1 }),
       at(3, 'tool-workflow/run-start', { runId: 'run-1', name: 'audit' }),
-      at(4, 'tool-workflow/agent-start', {
+      at(4, 'step/end', { turn: 1, step: 1 }),
+      at(5, 'turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } }),
+      at(6, 'tool-workflow/agent-start', {
         runId: 'run-1', seq: 1, label: 'worker', childId: 'child-1',
       }),
     ])
-    expect(workflowData(value)?.status).toBe('running')
-    value.append(at(5, 'step/end', { turn: 1, step: 1 }))
-    value.flush()
     expect(workflowData(value)).toMatchObject({
-      status: 'interrupted',
-      phases: [{ members: [{ status: 'interrupted' }] }],
+      status: 'running',
+      phases: [{ members: [{ status: 'running' }] }],
     })
+    value.append(at(7, 'tool-workflow/agent-end', { runId: 'run-1', seq: 1, outcome: 'completed' }))
+    value.append(at(8, 'tool-workflow/run-end', { runId: 'run-1', stopReason: 'completed' }))
+    value.flush()
+    expect(workflowData(value)?.status).toBe('completed')
   })
+
+  it.each(['interrupted', 'forked'] as const)(
+    'shows missing terminal facts as interrupted once a %s closer ends the owning Turn',
+    (kind) => {
+      const value = assembler([
+        at(1, 'turn/start', { turn: 1 }),
+        at(2, 'step/start', { turn: 1, step: 1 }),
+        at(3, 'tool-workflow/run-start', { runId: 'run-1', name: 'audit' }),
+        at(4, 'tool-workflow/agent-start', {
+          runId: 'run-1', seq: 1, label: 'worker', childId: 'child-1',
+        }),
+      ])
+      expect(workflowData(value)?.status).toBe('running')
+      value.append(at(5, 'turn/end', { turn: 1, reason: { kind } }))
+      value.flush()
+      expect(workflowData(value)).toMatchObject({
+        status: 'interrupted',
+        phases: [{ members: [{ status: 'interrupted' }] }],
+      })
+    },
+  )
 
   it('retains a zero-member run as its own completed node', () => {
     const value = assembler([
@@ -196,7 +255,7 @@ describe('workflow-run Conversation Definition', () => {
       at(3, 'tool-workflow/agent-start', {
         runId: 'turn', seq: 1, label: 'open', childId: 'child-1',
       }),
-      at(4, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+      at(4, 'turn/end', { turn: 1, reason: { kind: 'interrupted' } }),
     ])
     expect(workflowData(interruptedTurn)?.status).toBe('interrupted')
   })
@@ -263,18 +322,17 @@ const listState = (overrides: Partial<SessionListState> = {}): SessionListState 
   ids: [PARENT_ID, CHILD_ID],
   byId: {
     [PARENT_ID]: {
-      id: PARENT_ID, displayTitle: 'parent', running: true, blank: false, updatedAt: 0,
+      id: PARENT_ID, displayTitle: 'parent', running: true, retainedBy: {}, blank: false, updatedAt: 0,
     },
     [CHILD_ID]: {
       id: CHILD_ID, displayTitle: 'child', parentId: PARENT_ID, origin: 'subagent',
-      running: true, blank: false, updatedAt: 0,
+      running: true, retainedBy: {}, blank: false, updatedAt: 0,
     },
   },
-  current: PARENT_ID,
   phase: 'ready',
-  subagentsByParent: {},
-  jobsBySession: {},
-  currentAddress: undefined,
+  projectionsBySession: { [CHILD_ID]: { state: 'ready', error: null, values: {
+    subagent: { mode: 'one-shot', seq: SessionSeq(0) },
+  } } },
   ...overrides,
 })
 
@@ -283,21 +341,38 @@ function panelProps(data: WorkflowRunChatData, sessions = listState(), openSessi
     node: node(data),
     sessionId: PARENT_ID,
     useSessions: selector => selector(sessions),
-    useSession: (() => undefined) as WorkflowRunPanelProps['useSession'],
+    usePanelInfo, useResource,
+    useSessionStatus: selector => selector(panelAttention),
+    useSessionRetainInfo: () => undefined,
+    useSession: selector => selector(panelSession),
     useProjection: () => undefined,
+    useConversation: selector => selector(panelConversation),
+    useChat: selector => selector(panelChat),
+    useTrajectory: selector => selector(panelTrajectory),
     useInput: () => { throw new Error('unused') },
-    inputActions: { setDraft: () => {}, submit: () => {} } as unknown as WorkflowRunPanelProps['inputActions'],
-    useWorkspaces: (() => undefined) as WorkflowRunPanelProps['useWorkspaces'],
+    inputActions: {
+      insertQuote: () => false,
+      captureInsertion: () => ({ start: 0, end: 0, draftRev: 0 }),
+      insertText: () => false,
+      setDraft: () => {},
+      persistDraft: () => {},
+      addAttachments: () => false,
+      removeAttachment: () => {},
+      pruneAttachments: () => {},
+      submit: () => {},
+    },
+    useWorkspaces: selector => selector(panelWorkspace),
+    ...allowAllAccess,
+    useContextMenu: contextMenuHook(),
     useTurnData: () => undefined,
-    selectedCallId: undefined,
-    cwd: undefined,
+    useDisclosure: () => { throw new Error('unused') },
+    useGroupAction: () => { throw new Error('unused') },
     openFile: () => {},
     inspectCall: () => {},
     forkAt: () => {},
-    renderMessageImages: () => null,
-    fileMentions: () => undefined,
+    loadImage: () => Promise.reject(new Error('not used')),
     openSession,
-    t: makeTranslate(zh),
+    t: makeTranslate(en),
   }
 }
 
@@ -336,7 +411,7 @@ describe('WorkflowRunPanel', () => {
     fireEvent.keyDown(runHeader, { key: ' ' })
     const updatedPhase = screen.getByRole('button', { name: /Research/ })
     expect(updatedPhase.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.getByText('运行中 2')).toBeTruthy()
+    expect(screen.getByText('Running 2')).toBeTruthy()
     fireEvent.keyDown(updatedPhase, { key: 'Enter' })
     expect(screen.getByText('worker')).toBeTruthy()
     expect(screen.getByText('second')).toBeTruthy()
@@ -353,7 +428,7 @@ describe('WorkflowRunPanel', () => {
       name: 'audit', status: 'running', phases: [phase()],
     }
     const view = render(<WorkflowRunPanel {...panelProps(running)} />)
-    const runningPhase = screen.getByRole('button', { name: /未分阶段/ })
+    const runningPhase = screen.getByRole('button', { name: /Unphased/ })
     fireEvent.click(runningPhase)
     fireEvent.keyDown(runningPhase, { key: 'Enter' })
     expect(screen.getByText('worker')).toBeTruthy()
@@ -367,7 +442,7 @@ describe('WorkflowRunPanel', () => {
       })],
     }
     view.rerender(<WorkflowRunPanel {...panelProps(phaseCompleted)} />)
-    const phaseHeader = screen.getByRole('button', { name: /未分阶段/ })
+    const phaseHeader = screen.getByRole('button', { name: /Unphased/ })
     expect(phaseHeader.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText('done')).toBeNull()
     fireEvent.click(phaseHeader)
@@ -384,7 +459,7 @@ describe('WorkflowRunPanel', () => {
     view.rerender(<WorkflowRunPanel {...panelProps(cleanUpdate)} />)
     expect(screen.getByText('reviewed')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: /未分阶段/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Unphased/ }))
     const runHeader = screen.getByRole('button', { name: /^audit/ })
     fireEvent.click(runHeader)
     const renewed: WorkflowRunChatData = {
@@ -398,7 +473,7 @@ describe('WorkflowRunPanel', () => {
     }
     view.rerender(<WorkflowRunPanel {...panelProps(renewed)} />)
     expect(screen.getByRole('button', { name: /^audit/ }).getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByRole('button', { name: /未分阶段/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('button', { name: /Unphased/ }).getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByText('new')).toBeTruthy()
 
     const renewedPhaseCompleted: WorkflowRunChatData = {
@@ -412,8 +487,8 @@ describe('WorkflowRunPanel', () => {
     }
     view.rerender(<WorkflowRunPanel {...panelProps(renewedPhaseCompleted)} />)
     expect(screen.getByRole('button', { name: /^audit/ }).getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByRole('button', { name: /未分阶段/ }).getAttribute('aria-expanded')).toBe('false')
-    fireEvent.click(screen.getByRole('button', { name: /未分阶段/ }))
+    expect(screen.getByRole('button', { name: /Unphased/ }).getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(screen.getByRole('button', { name: /Unphased/ }))
 
     view.rerender(<WorkflowRunPanel {...panelProps({
       ...renewedPhaseCompleted,
@@ -421,7 +496,7 @@ describe('WorkflowRunPanel', () => {
     })} />)
     expect(screen.getByRole('button', { name: /^audit/ }).getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: /^audit/ }))
-    expect(screen.getByRole('button', { name: /未分阶段/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('button', { name: /Unphased/ }).getAttribute('aria-expanded')).toBe('true')
   })
 
   it('refolds a phase when a complete activity cycle arrives as one clean update', () => {
@@ -433,7 +508,7 @@ describe('WorkflowRunPanel', () => {
       phases: [phase({ members: [firstMember] })],
     }
     const phaseView = render(<WorkflowRunPanel {...panelProps(phaseClean)} />)
-    fireEvent.click(screen.getByRole('button', { name: /未分阶段/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Unphased/ }))
     expect(screen.getByText('first')).toBeTruthy()
     const runHeader = screen.getByRole('button', { name: /^phase-cycle/ })
     fireEvent.click(runHeader)
@@ -445,7 +520,7 @@ describe('WorkflowRunPanel', () => {
       }] })],
     })} />)
     expect(runHeader.getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByRole('button', { name: /未分阶段/ }).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('button', { name: /Unphased/ }).getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText('first')).toBeNull()
     expect(screen.queryByText('second')).toBeNull()
 
@@ -459,7 +534,7 @@ describe('WorkflowRunPanel', () => {
       }] })],
     })} />)
     expect(runHeader.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByRole('button', { name: /未分阶段/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Unphased/ })).toBeNull()
   })
 
   it('initializes a newly observed phase before it becomes interactive', () => {
@@ -488,13 +563,13 @@ describe('WorkflowRunPanel', () => {
     const running: WorkflowRunChatData = { name: 'empty', status: 'running', phases: [] }
     const view = render(<WorkflowRunPanel {...panelProps(running)} />)
     expect(screen.getByRole('button', { name: /^empty/ }).getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByText('没有启动成员')).toBeTruthy()
+    expect(screen.getByText('No members started')).toBeTruthy()
     view.rerender(<WorkflowRunPanel {...panelProps({ ...running, status: 'completed' })} />)
     const header = screen.getByRole('button', { name: /^empty/ })
     expect(header.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByText('没有启动成员')).toBeNull()
+    expect(screen.queryByText('No members started')).toBeNull()
     fireEvent.click(header)
-    expect(screen.getByText('没有启动成员')).toBeTruthy()
+    expect(screen.getByText('No members started')).toBeTruthy()
   })
 
   it.each(['failed', 'cancelled', 'interrupted'] as const)(
@@ -507,7 +582,7 @@ describe('WorkflowRunPanel', () => {
         })],
       })} />)
       const runHeader = screen.getByRole('button', { name: /^member-outcome/ })
-      const phaseHeader = screen.getByRole('button', { name: /未分阶段/ })
+      const phaseHeader = screen.getByRole('button', { name: /Unphased/ })
       expect(runHeader.getAttribute('aria-expanded')).toBe('true')
       expect(phaseHeader.getAttribute('aria-expanded')).toBe('true')
       expect(screen.getByText(status)).toBeTruthy()
@@ -522,7 +597,7 @@ describe('WorkflowRunPanel', () => {
       name: 'audit', status: 'running', phases: [phase()],
     }
     const view = render(<WorkflowRunPanel {...panelProps(running)} />)
-    fireEvent.click(screen.getByRole('button', { name: /未分阶段/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Unphased/ }))
     fireEvent.click(screen.getByRole('button', { name: /^audit/ }))
 
     const failed: WorkflowRunChatData = {
@@ -533,8 +608,8 @@ describe('WorkflowRunPanel', () => {
     }
     view.rerender(<WorkflowRunPanel {...panelProps(failed)} />)
     expect(screen.getByRole('button', { name: /^audit/ }).getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByRole('button', { name: /未分阶段/ }).getAttribute('aria-expanded')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: /未分阶段/ }))
+    expect(screen.getByRole('button', { name: /Unphased/ }).getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: /Unphased/ }))
     fireEvent.click(screen.getByRole('button', { name: /^audit/ }))
 
     view.rerender(<WorkflowRunPanel {...panelProps({
@@ -548,8 +623,8 @@ describe('WorkflowRunPanel', () => {
     })} />)
     expect(screen.getByRole('button', { name: /^audit/ }).getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: /^audit/ }))
-    expect(screen.getByRole('button', { name: /未分阶段/ }).getAttribute('aria-expanded')).toBe('false')
-    expect(screen.getByText('失败 1 · 已取消 1')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Unphased/ }).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByText('Failed 1 · Cancelled 1')).toBeTruthy()
   })
 
   it('keeps clean sibling phases independent and preserves empty versus absent names', () => {
@@ -566,24 +641,24 @@ describe('WorkflowRunPanel', () => {
     })} />)
     const runHeader = screen.getByRole('button', { name: /^audit/ })
     expect(runHeader.getAttribute('aria-expanded')).toBe('true')
-    const cleanPhase = screen.getByRole('button', { name: /空阶段名/ })
+    const cleanPhase = screen.getByRole('button', { name: /Empty phase name/ })
     expect(cleanPhase.getAttribute('aria-expanded')).toBe('false')
-    const activePhase = screen.getByRole('button', { name: /未分阶段/ })
+    const activePhase = screen.getByRole('button', { name: /Unphased/ })
     expect(activePhase.getAttribute('aria-expanded')).toBe('true')
-    expect(screen.queryByText('空成员名')).toBeNull()
+    expect(screen.queryByText('Empty member name')).toBeNull()
     expect(screen.getByText('second')).toBeTruthy()
     fireEvent.click(cleanPhase)
-    expect(screen.getByText('空成员名')).toBeTruthy()
+    expect(screen.getByText('Empty member name')).toBeTruthy()
     expect(screen.getByText('second')).toBeTruthy()
     fireEvent.click(activePhase)
     expect(screen.queryByText('second')).toBeNull()
-    expect(screen.getByText('空成员名')).toBeTruthy()
+    expect(screen.getByText('Empty member name')).toBeTruthy()
     fireEvent.click(runHeader)
     fireEvent.click(runHeader)
-    expect(screen.getByRole('button', { name: /空阶段名/ }).getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByRole('button', { name: /未分阶段/ }).getAttribute('aria-expanded')).toBe('false')
-    fireEvent.click(screen.getByRole('button', { name: /空阶段名/ }))
-    expect(screen.queryByText('空成员名')).toBeNull()
+    expect(screen.getByRole('button', { name: /Empty phase name/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('button', { name: /Unphased/ }).getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(screen.getByRole('button', { name: /Empty phase name/ }))
+    expect(screen.queryByText('Empty member name')).toBeNull()
   })
 
   it('renders mixed and interrupted aggregate status while attention stays visible', () => {
@@ -597,7 +672,7 @@ describe('WorkflowRunPanel', () => {
       })],
     }
     const mixedView = render(<WorkflowRunPanel {...panelProps(mixed)} />)
-    expect(screen.getByText('失败 1 · 已取消 1')).toBeTruthy()
+    expect(screen.getByText('Failed 1 · Cancelled 1')).toBeTruthy()
     expect([...mixedView.container.querySelectorAll('[data-member-status]')]
       .map(row => row.getAttribute('data-member-status'))).toEqual(['failed', 'cancelled'])
     expect(mixedView.container.querySelectorAll('[data-state="error"]')).toHaveLength(2)
@@ -613,7 +688,7 @@ describe('WorkflowRunPanel', () => {
         ],
       })],
     })} />)
-    expect(screen.getByText('已完成 1 · 已中断 1')).toBeTruthy()
+    expect(screen.getByText('Completed 1 · Interrupted 1')).toBeTruthy()
     expect(interruptedView.container.querySelector('[data-run-status="interrupted"]')).toBeTruthy()
     expect(interruptedView.container.querySelectorAll('[data-state="warning"]')).toHaveLength(2)
   })
@@ -621,6 +696,10 @@ describe('WorkflowRunPanel', () => {
   it('defers normal completion collapse until focused member content loses focus', () => {
     const sessions = listState({
       ids: [PARENT_ID, CHILD_ID, SECOND_ID],
+      projectionsBySession: {
+        [CHILD_ID]: { state: 'ready', error: null, values: { subagent: { mode: 'one-shot', seq: SessionSeq(0) } } },
+        [SECOND_ID]: { state: 'ready', error: null, values: { subagent: { mode: 'one-shot', seq: SessionSeq(0) } } },
+      },
       byId: {
         ...listState().byId,
         [SECOND_ID]: {
@@ -638,10 +717,10 @@ describe('WorkflowRunPanel', () => {
       })],
     }
     const view = render(<WorkflowRunPanel {...panelProps(running, sessions)} />)
-    const member = screen.getByRole('button', { name: '打开 worker' })
-    const second = screen.getByRole('button', { name: '打开 second' })
+    const member = screen.getByRole('button', { name: 'Open worker' })
+    const second = screen.getByRole('button', { name: 'Open second' })
     const runHeader = screen.getByRole('button', { name: /^audit/ })
-    const phaseHeader = screen.getByRole('button', { name: /未分阶段/ })
+    const phaseHeader = screen.getByRole('button', { name: /Unphased/ })
     member.focus()
     expect(document.activeElement).toBe(member)
     fireEvent.blur(member, { relatedTarget: second })
@@ -677,10 +756,10 @@ describe('WorkflowRunPanel', () => {
     expect(document.activeElement).toBe(outside)
     expect(runHeader.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(runHeader)
-    const completedPhase = screen.getByRole('button', { name: /未分阶段/ })
+    const completedPhase = screen.getByRole('button', { name: /Unphased/ })
     expect(completedPhase.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(completedPhase)
-    expect(screen.queryByRole('button', { name: '打开 worker' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open worker' })).toBeNull()
     expect(screen.getByText('worker')).toBeTruthy()
     outside.remove()
   })
@@ -690,7 +769,7 @@ describe('WorkflowRunPanel', () => {
       name: 'audit', status: 'running', phases: [phase()],
     }
     const view = render(<WorkflowRunPanel {...panelProps(running)} />)
-    const member = screen.getByRole('button', { name: '打开 worker' })
+    const member = screen.getByRole('button', { name: 'Open worker' })
     member.focus()
     view.rerender(<WorkflowRunPanel {...panelProps({
       name: 'audit', status: 'completed',
@@ -699,7 +778,7 @@ describe('WorkflowRunPanel', () => {
       })],
     })} />)
     const retained = screen.getByRole('button', { name: 'worker' })
-    const phaseHeader = screen.getByRole('button', { name: /未分阶段/ })
+    const phaseHeader = screen.getByRole('button', { name: /Unphased/ })
     const runHeader = screen.getByRole('button', { name: /^audit/ })
 
     expect(fireEvent.mouseDown(retained)).toBe(true)
@@ -719,7 +798,7 @@ describe('WorkflowRunPanel', () => {
       name: 'audit', status: 'running', phases: [phase()],
     }
     const view = render(<WorkflowRunPanel {...panelProps(running)} />)
-    const member = screen.getByRole('button', { name: '打开 worker' })
+    const member = screen.getByRole('button', { name: 'Open worker' })
     member.focus()
     view.rerender(<WorkflowRunPanel {...panelProps({
       ...running,
@@ -728,7 +807,7 @@ describe('WorkflowRunPanel', () => {
       })],
     })} />)
     const retained = screen.getByRole('button', { name: 'worker' })
-    const phaseHeader = screen.getByRole('button', { name: /未分阶段/ })
+    const phaseHeader = screen.getByRole('button', { name: /Unphased/ })
     const runHeader = screen.getByRole('button', { name: /^audit/ })
     fireEvent.blur(retained, { relatedTarget: phaseHeader })
     phaseHeader.focus()
@@ -753,7 +832,7 @@ describe('WorkflowRunPanel', () => {
       name: 'audit', status: 'running', phases: [phase()],
     }
     const view = render(<WorkflowRunPanel {...panelProps(running)} />)
-    const member = screen.getByRole('button', { name: '打开 worker' })
+    const member = screen.getByRole('button', { name: 'Open worker' })
     member.focus()
     view.rerender(<WorkflowRunPanel {...panelProps({
       ...running,
@@ -762,11 +841,11 @@ describe('WorkflowRunPanel', () => {
       })],
     })} />)
     const runHeader = screen.getByRole('button', { name: /^audit/ })
-    expect(screen.getByRole('button', { name: /未分阶段/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('button', { name: /Unphased/ }).getAttribute('aria-expanded')).toBe('true')
     fireEvent.click(runHeader)
     expect(runHeader.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(runHeader)
-    expect(screen.getByRole('button', { name: /未分阶段/ }).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('button', { name: /Unphased/ }).getAttribute('aria-expanded')).toBe('false')
   })
 
   it('reinitializes manual choices from durable facts after a renderer remount', () => {
@@ -774,48 +853,66 @@ describe('WorkflowRunPanel', () => {
       name: 'audit', status: 'running', phases: [phase()],
     }
     const view = render(<WorkflowRunPanel {...panelProps(data)} />)
-    fireEvent.click(screen.getByRole('button', { name: /未分阶段/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Unphased/ }))
     fireEvent.click(screen.getByRole('button', { name: /^audit/ }))
     view.unmount()
     render(<WorkflowRunPanel {...panelProps(data)} />)
     expect(screen.getByRole('button', { name: /^audit/ }).getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByRole('button', { name: /未分阶段/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('button', { name: /Unphased/ }).getAttribute('aria-expanded')).toBe('true')
   })
 
-  it('opens only a running ordinary-list subagent proven to have this parent', () => {
+  it.each(['one-shot', 'continuable'] as const)('opens a running %s member from its own identity without a parent catalog', (mode) => {
     const data: WorkflowRunChatData = {
       name: 'audit', status: 'running', phases: [phase()],
     }
     const openSession = vi.fn()
-    render(<WorkflowRunPanel {...panelProps(data, listState(), openSession)} />)
-    fireEvent.click(screen.getByRole('button', { name: '打开 worker' }))
-    expect(openSession).toHaveBeenCalledWith('child-1')
+    const sessions = listState({ projectionsBySession: { [CHILD_ID]: { state: 'ready', error: null, values: {
+      subagent: { mode, label: 'worker', seq: SessionSeq(0) },
+    } } } })
+    render(<WorkflowRunPanel {...panelProps(data, sessions, openSession)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open worker' }))
+    expect(openSession).toHaveBeenCalledWith({
+      parentSessionId: PARENT_ID,
+      childSessionId: CHILD_ID,
+      mode,
+    })
   })
 
-  it('promotes a running member when its ordinary Session row arrives', () => {
+  it('uses observed running state for a member absent from the visible list', () => {
+    const data: WorkflowRunChatData = { name: 'audit', status: 'running', phases: [phase()] }
+    const sessions = listState({
+      ids: [PARENT_ID],
+      byId: { ...listState().byId, [CHILD_ID]: { ...listState().byId[CHILD_ID]!, running: false } },
+    })
+    const openSession = vi.fn()
+    let statuses = new Map([[CHILD_ID, { running: true, pendingInteraction: undefined, completionUnread: false, completionFailed: false }]])
+    const props: WorkflowRunPanelProps = { ...panelProps(data, sessions, openSession),
+      useSessionStatus: select => select(statuses),
+    }
+    const view = render(<WorkflowRunPanel {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open worker' }))
+    expect(openSession).toHaveBeenCalledWith({ parentSessionId: PARENT_ID, childSessionId: CHILD_ID, mode: 'one-shot' })
+    statuses = new Map([[CHILD_ID, { running: false, pendingInteraction: undefined, completionUnread: false, completionFailed: false }]])
+    view.rerender(<WorkflowRunPanel {...props} />)
+    expect(screen.queryByRole('button', { name: 'Open worker' })).toBeNull()
+  })
+
+  it('promotes a running member when its own identity arrives', () => {
     const data: WorkflowRunChatData = {
       name: 'audit', status: 'running', phases: [phase()],
     }
-    const view = render(<WorkflowRunPanel {...panelProps(data, listState({ ids: [PARENT_ID] }))} />)
-    expect(screen.queryByRole('button', { name: '打开 worker' })).toBeNull()
+    const view = render(<WorkflowRunPanel {...panelProps(data, listState({ projectionsBySession: {} }))} />)
+    expect(screen.queryByRole('button', { name: 'Open worker' })).toBeNull()
     view.rerender(<WorkflowRunPanel {...panelProps(data, listState())} />)
-    expect(screen.getByRole('button', { name: '打开 worker' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Open worker' })).toBeTruthy()
   })
 
   it.each([
-    ['not in ordinary list', listState({ ids: [PARENT_ID] }), 'running'],
-    ['remote row', listState({ byId: {
-      ...listState().byId,
-      [CHILD_ID]: { ...listState().byId[CHILD_ID]!, origin: undefined },
-    } }), 'running'],
-    ['wrong parent', listState({ byId: {
-      ...listState().byId,
-      [CHILD_ID]: { ...listState().byId[CHILD_ID]!, parentId: 'other' as SessionId },
-    } }), 'running'],
-    ['list terminal', listState({ byId: {
-      ...listState().byId,
-      [CHILD_ID]: { ...listState().byId[CHILD_ID]!, running: false },
-    } }), 'running'],
+    ['external execution', listState({ ids: [PARENT_ID], byId: { [PARENT_ID]: listState().byId[PARENT_ID]! }, projectionsBySession: {} }), 'running'],
+    ['identity absent', listState({ projectionsBySession: {} }), 'running'],
+    ['identity invalid', listState({ projectionsBySession: { [CHILD_ID]: { state: 'ready', error: null, values: { subagent: null } } } }), 'running'],
+    ['wrong parent', listState({ byId: { ...listState().byId, [CHILD_ID]: { ...listState().byId[CHILD_ID]!, parentId: 'other' as SessionId } } }), 'running'],
+    ['child inactive', listState({ byId: { ...listState().byId, [CHILD_ID]: { ...listState().byId[CHILD_ID]!, running: false } } }), 'running'],
     ['member terminal', listState(), 'completed'],
   ] as const)('does not navigate when %s', (_name, sessions, memberStatus) => {
     const data: WorkflowRunChatData = {
@@ -827,16 +924,10 @@ describe('WorkflowRunPanel', () => {
       })],
     }
     render(<WorkflowRunPanel {...panelProps(data, sessions)} />)
-    expect(screen.queryByRole('button', { name: '打开 worker' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open worker' })).toBeNull()
     cleanup()
   })
 })
-
-class TestSessions extends Service {
-  readonly opened: SessionId[] = []
-  constructor(ctx: Context) { super(ctx, 'sessions') }
-  open(id: SessionId): void { this.opened.push(id) }
-}
 
 describe('plugin lifecycle', () => {
   it('registers and removes the Definition and keyed renderer with its fiber', async () => {
@@ -844,9 +935,13 @@ describe('plugin lifecycle', () => {
     await ctx.plugin(SlotRegistry).await()
     ctx.provide('connection', { api: { settings: {} }, isLoopback: false } as never)
     ctx.provide('remote', { $on: () => () => {} } as never)
-    ctx.provide('settingsScope', { bind: () => stubSettingsScope().scope } as never)
-    await ctx.plugin(ConversationEventRegistry).await()
-    await ctx.plugin(TestSessions).await()
+    ctx.provide('configForms', { developerTools: { enabled: createSnapshotStore(true) }, get: () => stubConfigForm().scope } as never)
+    const sessions = new TestSessions(async (action) => { await action() }, ctx)
+    ctx.provide('sessions', sessions)
+    const openSession = vi.fn(async () => {})
+    ctx.provide('uiWorkspace', { openSession } as never)
+    ctx.provide('uiSession.sessionStatus', createSnapshotStore(new Map()) as never)
+    const conversationEvents = new UiConversation(ctx, ctx.sessions).events
     ctx.slots.register({
       name: 'root',
       children: { 'conversation.chat.node': { kind: 'keyed', scope: 'session' } },
@@ -854,32 +949,24 @@ describe('plugin lifecycle', () => {
     await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
     const fiber = ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
-    expect(ctx.conversationEvents.entries().map(entry => entry.kind)).toEqual(['workflow-run'])
+    expect(conversationEvents.entries().map(entry => entry.kind)).toEqual(['workflow-run'])
     expect(ctx.slots.entries('conversation.chat.node')).toHaveLength(1)
     const entry = ctx.slots.entries('conversation.chat.node')[0]!
     const face = entry.inject?.() as unknown as WorkflowRunInjected
     face.openSession(CHILD_ID)
-    expect((ctx.sessions as unknown as TestSessions).opened).toEqual([CHILD_ID])
+    expect(openSession).toHaveBeenCalledExactlyOnceWith(CHILD_ID)
     await fiber.dispose()
-    expect(ctx.conversationEvents.entries()).toEqual([])
+    expect(conversationEvents.entries()).toEqual([])
     expect(ctx.slots.entries('conversation.chat.node')).toEqual([])
 
     const replacement = ctx.plugin({ inject: [...inject], apply })
     await replacement.await()
-    expect(ctx.conversationEvents.entries().map(entry => entry.kind)).toEqual(['workflow-run'])
+    expect(conversationEvents.entries().map(entry => entry.kind)).toEqual(['workflow-run'])
     expect(ctx.slots.entries('conversation.chat.node')).toHaveLength(1)
     await replacement.dispose()
   })
 
-  it('keeps the node half inert and registers invariant ownership', async () => {
+  it('keeps the node half inert', () => {
     applyNode()
-    const registered: string[] = []
-    const ctx = new Context()
-    ctx.provide('invariants')
-    ctx.set('invariants', {
-      register: (pkg: string) => { registered.push(pkg); return () => {} },
-    } as never)
-    await applyInvariant(ctx)
-    expect(registered).toEqual(['@deepseek-ai/dsh-client-ui-workflow-run'])
   })
 })

@@ -2,24 +2,28 @@
 // call/result slice.
 
 import { describe, expect, it } from 'vitest'
-import type { RunningToolCall, ToolResultNode } from '@deepseek-ai/dsh-client-runtime/client'
+import type { StartedToolCall, ToolResultNode } from '@deepseek-ai/dsh-client-ui-chat/client'
+import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 import { cordisActionCard, cordisDefineCard } from '../src/client/card-model.ts'
 
-const ARGS = '{"name":"clock","purpose":"顶栏时钟","code":{"client":"return {}","host":"harness.handle(\'now\', () => Date.now())"}}'
+const ARGS = '{"name":"clock","purpose":"top bar clock","code":{"client":"return {}","host":"harness.handle(\'now\', () => Date.now())"}}'
 
-function running(over: Partial<RunningToolCall> = {}): RunningToolCall {
+function running(over: Partial<StartedToolCall> = {}): StartedToolCall {
+  const argsRaw = over.argsRaw ?? ARGS
   return {
-    callId: 'call-1', name: 'cordis_define', argsRaw: ARGS, turn: 1, step: 1, time: 1_000,
-    callView: null, subCalls: [], ...over,
+    phase: 'start' as const, args: PartialArguments.fromText(argsRaw), callId: 'call-1', name: 'cordis_define', argsRaw, turn: 1, step: 1, time: 1_000,
+    subCalls: [], ...over,
   }
 }
 
 function settled(over: Partial<ToolResultNode> = {}): ToolResultNode {
+  const call = over.call === undefined ? { name: 'cordis_define', argsRaw: ARGS } : over.call
   return {
     kind: 'tool-result', seq: 2, time: 2_000, callId: 'call-1',
-    call: { name: 'cordis_define', argsRaw: ARGS }, callTime: 1_000,
+    name: call?.name ?? '', args: call === null ? PartialArguments.EMPTY : PartialArguments.fromText(call.argsRaw),
+    call, callTime: 1_000,
     content: [{ type: 'text', text: 'defined dyn-1' }], isError: false,
-    meta: { pluginId: 'dyn-1', packageId: 'pkg-1' }, callView: null, resultView: null, subCalls: [], ...over,
+    meta: { pluginId: 'dyn-1', packageId: 'pkg-1' }, subCalls: [], ...over,
   }
 }
 
@@ -27,7 +31,7 @@ describe('cordisDefineCard', () => {
   it('reads name, purpose and both code halves off the call arguments', () => {
     const card = cordisDefineCard(running())
     expect(card).toMatchObject({
-      name: 'clock', purpose: '顶栏时钟', clientCode: 'return {}', state: 'running', output: null,
+      name: 'clock', purpose: 'top bar clock', clientCode: 'return {}', state: 'running', output: null,
     })
     expect(card.hostCode).toContain('harness.handle')
     // The host mints the id during define, so an unsettled call has none and the
@@ -74,8 +78,8 @@ describe('cordisDefineCard', () => {
   })
 
   it('keeps the raw first line as the name when the arguments carry none', () => {
-    expect(cordisDefineCard(running({ argsRaw: '{"purpose":"顶栏时钟"}' })).name).toBe('{"purpose":"顶栏时钟"}')
-    expect(cordisDefineCard(running({ argsRaw: '{"name":"","purpose":"顶栏时钟"}' })).name).toBe('{"name":"","purpose":"顶栏时钟"}')
+    expect(cordisDefineCard(running({ argsRaw: '{"purpose":"top bar clock"}' })).name).toBe('{"purpose":"top bar clock"}')
+    expect(cordisDefineCard(running({ argsRaw: '{"name":"","purpose":"top bar clock"}' })).name).toBe('{"name":"","purpose":"top bar clock"}')
   })
 
   it('reports an unknown name when the event window cut the call head', () => {

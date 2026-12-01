@@ -1,3 +1,0 @@
-name: Minimal mode
-description: Coding agent with only the persistent bash and str_replace_editor tools.
-order: 3

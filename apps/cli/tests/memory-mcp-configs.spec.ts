@@ -11,7 +11,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { boot, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
-import SystemPrompt from '@ddonofrio/littlewhale'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as McpClient from '@deepseek-ai/dsh-mcp-client/src/index.ts'
 
@@ -30,7 +31,7 @@ interface InsertedRow {
 }
 
 const root = resolve(import.meta.dirname, '../../..')
-const exampleDir = resolve(root, 'examples/mcp-memory')
+const exampleDir = resolve(root, 'apps/cli/config/examples/mcp-memory')
 const baseConfig = resolve(import.meta.dirname, 'fixtures/memory-mcp-base.cordis.yml')
 const fixtureServer = resolve(root, 'packages/mcp/mcp-client/tests/fixture-server.ts')
 
@@ -122,6 +123,7 @@ describe('third-party memory MCP example overlays', () => {
       [...patches, fixturePatch],
       (ctx) => {
         liveContexts.add(ctx)
+        ctx.loader.builtins['memory-test-session-projection'] = SessionProjectionRegistry
         ctx.loader.builtins['memory-test-system-prompt'] = SystemPrompt
         ctx.loader.builtins['memory-test-tools'] = ToolRuntime
         ctx.loader.builtins['memory-test-mcp-client'] = McpClient

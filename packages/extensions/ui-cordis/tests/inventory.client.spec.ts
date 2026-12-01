@@ -3,11 +3,13 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { createCordisInventory } from '../src/client/inventory.ts'
+import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import type { CordisDynamicPort, CordisInventoryRow } from '../src/client/dynamic-port.ts'
+import type { CordisDynamicPluginId } from '../src/client/events.ts'
 
-const ROW = {
-  id: 'dyn-1', name: 'clock', purpose: '顶栏时钟', agentId: 'sess-1', running: true,
-} as unknown as CordisInventoryRow
+const ROW: CordisInventoryRow = {
+  pluginId: 'dyn-1' as CordisDynamicPluginId, agentId: 'sess-1' as SessionId, packages: [],
+}
 
 /** A port whose inventory answer the test controls. */
 function port(answer: () => Promise<readonly CordisInventoryRow[]>): { port: CordisDynamicPort; reads: () => number } {

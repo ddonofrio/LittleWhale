@@ -1,16 +1,15 @@
 // @vitest-environment jsdom
-// TerminalBlock: the prompt label's cwd shortening, the running/empty/settled
-// arms, the prompt line's run-state dot, the exit-status pill, the head/tail height cap and its expand control,
-// and the copy control writing the raw output on both the accepted and the
-// refused clipboard paths. writeClipboard's own return contract is pinned here
-// too, since it is the return contract both copy controls in this package share; the
-// resolution of ANSI runs into styles is pinned in ansi.spec.ts, so only its
-// DOM consequence (which runs get a span wrapper) is asserted here.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { DEFAULT_TERMINAL_MAX_LINES, TerminalBlock } from '../src/index.ts'
+import type { ComponentProps } from 'react'
+import { DEFAULT_TERMINAL_MAX_LINES, TerminalBlock as LocalizedTerminalBlock } from '../src/index.ts'
 import { writeClipboard } from '../src/clipboard.ts'
+import { terminalBlockLabels } from './labels.client.ts'
+
+function TerminalBlock(props: Omit<ComponentProps<typeof LocalizedTerminalBlock>, 'labels'>) {
+  return <LocalizedTerminalBlock {...props} labels={terminalBlockLabels} />
+}
 
 const ESC = '\u001b'
 
@@ -20,12 +19,10 @@ beforeEach(() => {
   vi.useRealTimers()
 })
 
-/** The rendered output rows, one string per visible line (CSS-module class prefix). */
 function outputLines(container: HTMLElement): string[] {
   return [...container.querySelectorAll('[class^="_line_"]')].map(row => row.textContent ?? '')
 }
 
-/** The prompt line's run-state dot: its StateDot state plus the hidden text label beside it. */
 function runStateOf(container: HTMLElement): { state: string | null; label: string | undefined } {
   const dot = container.querySelector('[class*="_runState_"][data-state]')
   return {
@@ -34,12 +31,10 @@ function runStateOf(container: HTMLElement): { state: string | null; label: stri
   }
 }
 
-/** The prompt rows as `<label><command>`, one per command line (the visual gap is CSS). */
 function promptRows(container: HTMLElement): string[] {
   return [...container.querySelectorAll('[class^="_promptLine_"]')].map(row => (row.textContent ?? '').trim())
 }
 
-/** `count` numbered output lines, without the terminating newline. */
 function body(count: number): string {
   return Array.from({ length: count }, (_value, index) => `line ${index + 1}`).join('\n')
 }
@@ -94,34 +89,105 @@ describe('TerminalBlock prompt label', () => {
 })
 
 describe('TerminalBlock states', () => {
-  it('running shows the command line only: no output, no placeholder, no copy', () => {
-    const view = render(<TerminalBlock command="sleep 5" running output="partial" />)
+  it.each([
+    { output: undefined, running: false, exitCode: undefined },
+    { output: 'launch acknowledgement', running: false, exitCode: 7, signal: 'SIGTERM' },
+    { output: 'launch acknowledgement', running: false, exitCode: 0 },
+    { output: '', running: false, exitCode: 0 },
+  ])('background suppresses execution presentation for %j', (execution) => {
+    const view = render(<TerminalBlock command={'worker --watch\nprintf ready\n'} cwd="/workspace/app" background {...execution} />)
+    expect(promptRows(view.container)).toEqual(['appworker --watch', '$printf ready'])
+    expect(runStateOf(view.container)).toEqual({ state: null, label: undefined })
+    expect(outputLines(view.container)).toEqual([])
+    expect(view.queryByText('launch acknowledgement')).toBeNull()
+    expect(view.queryByText('No output')).toBeNull()
+    expect(view.queryByText('signal SIGTERM')).toBeNull()
+    expect(view.queryByRole('button')).toBeNull()
+    expect(view.container.firstElementChild?.hasAttribute('data-running')).toBe(false)
+    expect(view.container.firstElementChild?.hasAttribute('data-body')).toBe(false)
+  })
+
+  it('keeps command and prompt DOM when a background launch returns', () => {
+    const view = render(<TerminalBlock command="worker --watch" cwd="/workspace/app" background running />)
+    const command = view.container.querySelector('[data-command-text]')
+    expect(runStateOf(view.container).state).toBe('ongoing')
+    view.rerender(<TerminalBlock command="worker --watch" cwd="/workspace/app" background />)
+    expect(view.container.querySelector('[data-command-text]')).toBe(command)
+    expect(runStateOf(view.container)).toEqual({ state: null, label: undefined })
+    expect(view.queryByText('No output')).toBeNull()
+    expect(view.queryByRole('button')).toBeNull()
+  })
+
+  it('keeps an explicit copyText override available in background mode', () => {
+    const view = render(<TerminalBlock command="worker" background copyText="explicit copy" />)
+    expect(view.getByRole('button', { name: 'Copy' })).toBeTruthy()
+    expect(view.queryByText('No output')).toBeNull()
+    expect(runStateOf(view.container)).toEqual({ state: null, label: undefined })
+  })
+
+  it('running with no output shows the command line only: no output box, no placeholder, no copy', () => {
+    const view = render(<TerminalBlock command="sleep 5" running />)
     expect(view.getByText('sleep 5')).toBeTruthy()
-    expect(view.queryByText('partial')).toBeNull()
-    expect(view.queryByText('无输出')).toBeNull()
+    expect(outputLines(view.container)).toEqual([])
+    expect(view.queryByText('No output')).toBeNull()
     expect(view.queryByRole('button')).toBeNull()
     expect(view.container.firstElementChild?.getAttribute('data-running')).toBe('')
+    // Banner-only: no body, so no banner divider either.
+    expect(view.container.firstElementChild?.getAttribute('data-body')).toBeNull()
+  })
+
+  it('copyText overrides the copy payload and keeps the control before any output', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const view = render(<TerminalBlock command="npm run build --verbose" running copyText="npm run build --verbose" />)
+    // No output yet, but the command is already copyable.
+    const button = view.getByRole('button', { name: 'Copy' })
+    await act(async () => { fireEvent.click(button) })
+    expect(writeText).toHaveBeenCalledWith('npm run build --verbose')
+  })
+
+  it('omits the run-state dot and its assistive label when the host carries the state', () => {
+    const view = render(<TerminalBlock command="sleep 5" running output="partial" runStateDot={false} />)
+    expect(view.container.querySelector('[class*="runState"]')).toBeNull()
+    expect(view.queryByText('running')).toBeNull()
+  })
+
+  it('running with supplied output streams the live text without a default copy control', () => {
+    const view = render(<TerminalBlock command="sleep 5" running output="partial" />)
+    expect(view.getByText('partial')).toBeTruthy()
+    expect(view.queryByText('No output')).toBeNull()
+    expect(view.queryByRole('button', { name: 'Copy' })).toBeNull()
+    expect(view.container.firstElementChild?.getAttribute('data-running')).toBe('')
+    // Live output renders a body, so the banner divider returns.
+    expect(view.container.firstElementChild?.getAttribute('data-body')).toBe('')
+  })
+
+  it('running with an empty live stream draws neither output nor placeholder', () => {
+    const view = render(<TerminalBlock command="tail -f log" running output="" />)
+    expect(outputLines(view.container)).toEqual([])
+    expect(view.queryByText('No output')).toBeNull()
+    expect(view.queryByRole('button')).toBeNull()
   })
 
   it('running still shows a settled-looking status pill when one is supplied', () => {
     render(<TerminalBlock command="sleep 5" running signal="SIGINT" />)
-    expect(screen.getByText('信号 SIGINT')).toBeTruthy()
+    expect(screen.getByText('signal SIGINT')).toBeTruthy()
   })
 
   it('settled with whitespace-only output shows the dimmed placeholder', () => {
     const view = render(<TerminalBlock command="true" output={'  \n '} exitCode={0} />)
-    expect(view.getByText('无输出')).toBeTruthy()
-    expect(view.queryByRole('button', { name: '复制' })).toBeNull()
+    expect(view.getByText('No output')).toBeTruthy()
+    expect(view.queryByRole('button', { name: 'Copy' })).toBeNull()
   })
 
   it('settled with absent output shows the placeholder', () => {
     render(<TerminalBlock command="true" exitCode={0} />)
-    expect(screen.getByText('无输出')).toBeTruthy()
+    expect(screen.getByText('No output')).toBeTruthy()
   })
 
   it('settled with an empty string shows the placeholder', () => {
     render(<TerminalBlock command="true" output="" exitCode={0} />)
-    expect(screen.getByText('无输出')).toBeTruthy()
+    expect(screen.getByText('No output')).toBeTruthy()
   })
 
   it('treats output that renders nothing visible as empty', () => {
@@ -129,10 +195,10 @@ describe('TerminalBlock states', () => {
     // to nothing. Judging emptiness on the raw text drew a box of blank rows
     // plus a copy control for invisible bytes, and hid the placeholder.
     const view = render(<TerminalBlock command="true" output={`${ESC}[0m`} exitCode={0} />)
-    expect(view.getByText('无输出')).toBeTruthy()
-    expect(view.queryByText('复制')).toBeNull()
+    expect(view.getByText('No output')).toBeTruthy()
+    expect(view.queryByText('Copy')).toBeNull()
     view.rerender(<TerminalBlock command="true" output={`${ESC}]0;title${ESC}\\`} exitCode={0} />)
-    expect(view.getByText('无输出')).toBeTruthy()
+    expect(view.getByText('No output')).toBeTruthy()
   })
 
   it('merges className onto the wrapper', () => {
@@ -178,50 +244,56 @@ describe('TerminalBlock states', () => {
 describe('TerminalBlock status pill', () => {
   it('renders no pill for a clean exit', () => {
     const view = render(<TerminalBlock command="true" output="a" exitCode={0} />)
-    expect(view.queryByText(/退出码|信号/u)).toBeNull()
+    expect(view.queryByText(/^(exit \d+|signal \w+)$/u)).toBeNull()
   })
 
   it('renders no pill while the exit status is unknown', () => {
     const view = render(<TerminalBlock command="ls" output="a" />)
-    expect(view.queryByText(/退出码|信号/u)).toBeNull()
+    expect(view.queryByText(/^(exit \d+|signal \w+)$/u)).toBeNull()
   })
 
   it('renders the exit-code pill for a non-zero exit', () => {
     render(<TerminalBlock command="false" output="a" exitCode={1} />)
-    expect(screen.getByText('退出码 1')).toBeTruthy()
+    expect(screen.getByText('exit 1')).toBeTruthy()
+  })
+
+  it('renders the no-exit-code pill and the error dot for a command that settled without one', () => {
+    const view = render(<TerminalBlock command="pnpm add x" output="spawn pnpm ENOENT" exitCode={null} />)
+    expect(view.getByText('no exit code')).toBeTruthy()
+    expect(runStateOf(view.container)).toEqual({ state: 'error', label: 'failed' })
   })
 
   it('renders the signal pill, which outranks the exit code', () => {
     render(<TerminalBlock command="sleep 9" output="a" exitCode={0} signal="SIGKILL" />)
-    expect(screen.getByText('信号 SIGKILL')).toBeTruthy()
-    expect(screen.queryByText(/退出码/u)).toBeNull()
+    expect(screen.getByText('signal SIGKILL')).toBeTruthy()
+    expect(screen.queryByText(/^exit \d+$/u)).toBeNull()
   })
 })
 
 describe('TerminalBlock run-state dot', () => {
   it('shows the running chase and its running label while the command runs', () => {
     const view = render(<TerminalBlock command="sleep 5" running />)
-    expect(runStateOf(view.container)).toEqual({ state: 'ongoing', label: '运行中' })
+    expect(runStateOf(view.container)).toEqual({ state: 'ongoing', label: 'running' })
   })
 
   it('shows the done dot for a clean settled exit', () => {
     const view = render(<TerminalBlock command="true" output="a" exitCode={0} />)
-    expect(runStateOf(view.container)).toEqual({ state: 'done', label: '已完成' })
+    expect(runStateOf(view.container)).toEqual({ state: 'done', label: 'done' })
   })
 
   it('counts a settled command with no exit status as a clean settle', () => {
     const view = render(<TerminalBlock command="ls" output="a" />)
-    expect(runStateOf(view.container)).toEqual({ state: 'done', label: '已完成' })
+    expect(runStateOf(view.container)).toEqual({ state: 'done', label: 'done' })
   })
 
   it('shows the error dot for a non-zero exit', () => {
     const view = render(<TerminalBlock command="false" output="a" exitCode={1} />)
-    expect(runStateOf(view.container)).toEqual({ state: 'error', label: '失败' })
+    expect(runStateOf(view.container)).toEqual({ state: 'error', label: 'failed' })
   })
 
   it('shows the error dot for a signal, whatever the exit code says', () => {
     const view = render(<TerminalBlock command="sleep 9" output="a" exitCode={0} signal="SIGKILL" />)
-    expect(runStateOf(view.container)).toEqual({ state: 'error', label: '失败' })
+    expect(runStateOf(view.container)).toEqual({ state: 'error', label: 'failed' })
   })
 
   // The dot precedes the prompt label, which is what makes it read as the
@@ -265,7 +337,7 @@ describe('TerminalBlock run-state dot', () => {
     const view = render(<TerminalBlock command={'true\nfalse\ntrue'} output="x" exitCode={1} />)
     expect(view.container.querySelectorAll('[class*="_runState_"][data-state]')).toHaveLength(1)
     expect(view.container.querySelectorAll('[class^="_runStateLabel_"]')).toHaveLength(1)
-    expect(runStateOf(view.container)).toEqual({ state: 'error', label: '失败' })
+    expect(runStateOf(view.container)).toEqual({ state: 'error', label: 'failed' })
     const rows = view.container.querySelectorAll('[class^="_promptLine_"]')
     expect(rows[0]!.querySelector('[data-state]')).not.toBeNull()
     expect(rows[1]!.querySelector('[data-state]')).toBeNull()
@@ -274,7 +346,7 @@ describe('TerminalBlock run-state dot', () => {
 
   it('keeps the running dot even while a settled-looking status pill is supplied', () => {
     const view = render(<TerminalBlock command="sleep 5" running signal="SIGINT" />)
-    expect(runStateOf(view.container)).toEqual({ state: 'ongoing', label: '运行中' })
+    expect(runStateOf(view.container)).toEqual({ state: 'ongoing', label: 'running' })
   })
 })
 
@@ -295,15 +367,15 @@ describe('TerminalBlock height cap', () => {
     const view = render(<TerminalBlock command="ls" output={body(10)} maxLines={4} />)
     // maxLines 4: head = ceil(4/2) = 2, tail = 4 - 2 = 2, 6 hidden.
     expect(outputLines(view.container)).toEqual(['line 1', 'line 2', 'line 9', 'line 10'])
-    const toggle = view.getByRole('button', { name: '展开其余 6 行输出' })
+    const toggle = view.getByRole('button', { name: 'Show 6 more output lines' })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(toggle.textContent).toBe('… 其余 6 行')
+    expect(toggle.textContent).toBe('… 6 more lines')
 
     fireEvent.click(toggle)
     expect(outputLines(view.container)).toHaveLength(10)
-    const collapse = view.getByRole('button', { name: '收起输出' })
+    const collapse = view.getByRole('button', { name: 'Collapse output' })
     expect(collapse.getAttribute('aria-expanded')).toBe('true')
-    expect(collapse.textContent).toBe('收起')
+    expect(collapse.textContent).toBe('Collapse')
 
     fireEvent.click(collapse)
     expect(outputLines(view.container)).toEqual(['line 1', 'line 2', 'line 9', 'line 10'])
@@ -312,13 +384,13 @@ describe('TerminalBlock height cap', () => {
   it('renders the head slice alone when the cap leaves no tail', () => {
     const view = render(<TerminalBlock command="ls" output={body(5)} maxLines={1} />)
     expect(outputLines(view.container)).toEqual(['line 1'])
-    expect(view.getByRole('button', { name: '展开其余 4 行输出' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Show 4 more output lines' })).toBeTruthy()
   })
 
   it('caps at the documented default when maxLines is absent', () => {
     const view = render(<TerminalBlock command="ls" output={body(DEFAULT_TERMINAL_MAX_LINES + 1)} />)
     expect(outputLines(view.container)).toHaveLength(DEFAULT_TERMINAL_MAX_LINES)
-    expect(view.getByRole('button', { name: '展开其余 1 行输出' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Show 1 more output lines' })).toBeTruthy()
   })
 })
 
@@ -329,18 +401,18 @@ describe('TerminalBlock copy', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     const output = `${ESC}[31mbad${ESC}[39m\n`
     render(<TerminalBlock command="make" cwd="/Users/me/app" output={output} exitCode={2} />)
-    fireEvent.click(screen.getByRole('button', { name: '复制' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
     // Escape codes, the newline terminator, and nothing of the chrome around them.
     expect(writeText).toHaveBeenCalledWith(output)
     await act(async () => {
       await Promise.resolve()
     })
-    expect(screen.getByRole('button', { name: '复制成功' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy()
     // While the ok label is showing, further clicks are no-ops.
-    fireEvent.click(screen.getByRole('button', { name: '复制成功' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copied' }))
     expect(writeText).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1000)
-    expect(screen.getByRole('button', { name: '复制' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
   })
 
   it('copies the whole output while the height cap hides its middle', async () => {
@@ -348,9 +420,9 @@ describe('TerminalBlock copy', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     const output = `${body(10)}\n`
     render(<TerminalBlock command="ls" output={output} maxLines={4} exitCode={0} />)
-    fireEvent.click(screen.getByRole('button', { name: '复制' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
     expect(writeText).toHaveBeenCalledWith(output)
-    expect(await screen.findByRole('button', { name: '复制成功' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy()
   })
 
   it('does not claim success when the host refuses the write', async () => {
@@ -359,12 +431,12 @@ describe('TerminalBlock copy', () => {
       value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
     })
     render(<TerminalBlock command="ls" output="a" />)
-    fireEvent.click(screen.getByRole('button', { name: '复制' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
     await act(async () => {
       await Promise.resolve()
     })
-    expect(screen.getByRole('button', { name: '复制' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '复制成功' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull()
   })
 })
 
@@ -376,12 +448,30 @@ describe('writeClipboard', () => {
     expect(writeText).toHaveBeenCalledWith('payload')
   })
 
-  it('reports false when the Clipboard API rejects', async () => {
+  it('reports false when the Clipboard API rejects and no fallback exists', async () => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
     })
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: undefined })
     await expect(writeClipboard('payload')).resolves.toBe(false)
+  })
+
+  it('falls back to execCommand when the Clipboard API rejects', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+    })
+    let selected: string | undefined
+    const exec = vi.fn(() => {
+      selected = document.querySelector<HTMLTextAreaElement>('textarea[readonly]')?.value
+      return true
+    })
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: exec })
+    await expect(writeClipboard('payload')).resolves.toBe(true)
+    expect(exec).toHaveBeenCalledWith('copy')
+    expect(selected).toBe('payload')
+    expect(document.querySelector('textarea')).toBeNull()
   })
 
   it('selects a detached textarea for the execCommand fallback and removes it after', async () => {
@@ -396,6 +486,25 @@ describe('writeClipboard', () => {
     expect(exec).toHaveBeenCalledWith('copy')
     expect(selected).toBe('payload')
     expect(document.querySelector('textarea')).toBeNull()
+  })
+
+  it('returns focus to the copy control after the execCommand fallback', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: vi.fn(() => true) })
+    const button = document.createElement('button')
+    document.body.appendChild(button)
+    button.focus()
+    await expect(writeClipboard('payload')).resolves.toBe(true)
+    expect(document.activeElement).toBe(button)
+    button.remove()
+  })
+
+  it('copies through the fallback when nothing had focus', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: vi.fn(() => true) })
+    const activeElement = vi.spyOn(document, 'activeElement', 'get').mockReturnValue(null)
+    await expect(writeClipboard('payload')).resolves.toBe(true)
+    activeElement.mockRestore()
   })
 
   it('reports execCommand\'s own refusal verbatim', async () => {

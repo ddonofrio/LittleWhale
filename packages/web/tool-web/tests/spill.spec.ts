@@ -1,22 +1,27 @@
 /**
  * Showcase integration: the real `web_fetch` tool + the real spill stack
  * (`dsh-spill-local` backend + `dsh-spill-policy`), exercised through
- * `ctx.tools.execute()`. Proves the Agent Note's default local-backend path — a large
+ * `executeToolFixture()`. Proves the design decision's default local-backend path — a large
  * formatted fetch result is automatically retained and spilled with NO
  * tool-specific spill code, and the model-facing text changes ONLY by the
  * deliberate spill notice (the full formatted result lands in the spill file).
  */
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { AddressInfo } from 'node:net'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { CallId } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
-import SystemPrompt from '@ddonofrio/littlewhale'
+import { estimateContent } from '@deepseek-ai/dsh-token-meter/estimate'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm/types'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 
@@ -36,7 +41,7 @@ let spillRoot: string
 let ctx: Context
 
 const BODY = 'X'.repeat(4000) // formatted result is well over the policy cap
-const MAX_INLINE_BYTES = 1000 // leaves room for a head/tail preview beside the notice
+const MAX_INLINE_TOKENS = 250 // leaves room for a head/tail preview beside the notice
 
 beforeEach(async () => {
   handler = (_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(BODY) }
@@ -46,27 +51,40 @@ beforeEach(async () => {
   spillRoot = mkdtempSync(join(tmpdir(), 'dsh-spill-web-'))
 
   ctx = new Context()
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolExecutor)
   await ctx.plugin(WebRuntime, { fetchProvider: WebFetchLocal.LOCAL_FETCH_PROVIDER_ID })
   // Provider cap generous so the tool returns a large formatted result; the
-  // policy cap is what triggers the spill (the Agent Note's separation of concerns).
+  // policy cap is what triggers the spill (the design decision's separation of concerns).
   await ctx.plugin(WebFetchLocal, { maxBodyChars: 500_000 })
   await ctx.plugin(LocalSpillStore, { root: spillRoot })
-  await ctx.plugin(SpillPolicy, { maxInlineBytes: MAX_INLINE_BYTES })
+  await ctx.plugin(SpillPolicy, { maxInlineTokens: MAX_INLINE_TOKENS })
   await ctx.plugin(ToolWeb)
 })
 
 afterEach(async () => {
+  vi.restoreAllMocks()
+  await ctx.fiber.dispose()
   await new Promise<void>(resolve => server.close(() => { resolve() }))
   rmSync(spillRoot, { recursive: true, force: true })
 })
 
-/** A web_fetch call carrying a session owner (so the policy can scope the spill). */
-function fetchCall(): Promise<{ isError: boolean; content: { type: string; text?: string }[] }> {
-  const agent = { session: { header: { id: SessionId('web-sess') } } }
-  const exec = { callId: CallId('call-1'), name: 'web_fetch', arguments: { url: base }, agent, signal: testToolSignal } as unknown as ToolExecution
-  return ctx.tools.execute(exec)
+/**
+ * A web_fetch call carrying a session owner (so the policy can scope the spill), run inside that
+ * owner's step admission because web_fetch is a conditional registration.
+ */
+async function fetchCall(): Promise<{ isError: boolean; content: { type: string; text?: string }[] }> {
+  const agent = { session: { header: { id: brandString<SessionId>('web-sess') } } }
+  const exec = { callId: brandString<ToolCallId>('call-1'), name: 'web_fetch', arguments: { url: base }, agent, signal: testToolSignal } as ToolExecution
+  if (exec.agent === undefined) throw new Error('the spill fixture call needs its session owner')
+  const toolSet = await ctx.tools.resolve({ agent: exec.agent, modelSelection: { provider: 'test', model: 'test' }, signal: exec.signal })
+  try {
+    return await executeToolFixture(ctx, { ...exec, toolSet })
+  } finally {
+    toolSet.dispose()
+  }
 }
 
 describe('web_fetch spill showcase', () => {
@@ -77,7 +95,7 @@ describe('web_fetch spill showcase', () => {
 
     // Model-facing text is a preview + notice within the cap, NOT the full body.
     expect(text.length).toBeLessThan(BODY.length)
-    expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(MAX_INLINE_BYTES)
+    expect(estimateContent([{ type: 'text', text }])).toBeLessThanOrEqual(MAX_INLINE_TOKENS)
     expect(text).toContain(`Fetched ${base}`) // the head of the formatted result survives
     expect(text).toContain('Full formatted result stored at:')
     expect(text).toContain('Use read with offset/limit, or grep this path')

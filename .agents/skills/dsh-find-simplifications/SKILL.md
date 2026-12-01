@@ -1,64 +1,63 @@
 ---
 name: dsh-find-simplifications
-description: Use when working in the Little Whale repo to find non-obvious simplification candidates, add focused inline TODO/FIXME/XXX notes, or assess worthwhile simplification ideas from another PR; especially for dead, duplicated, speculative, over-built, added-then-removed, or hand-rolled-where-a-dependency-exists surfaces.
+description: Find evidence-backed simplifications in DeepSeek Harness code, APIs, configuration, tests, and prose; write or consolidate proposals, identify small inline cleanups, or assess simplifications from another branch. Use for removing dead, duplicated, speculative, or unnecessarily maintained behavior and infrastructure.
 ---
 
-# Finding Little Whale Simplifications
+# Finding DeepSeek Harness Simplifications
 
-Turn broad simplification requests into evidence-backed candidates that remove or collapse existing product surface. Follow the code, keep judgment active, and prefer a few well-proven candidates over a pile of thin guesses.
+Find changes that remove maintained obligations: APIs, representations, lifecycle states, configuration paths, dependencies, tests, or documentation. Prefer a few well-supported candidates over a count of deletions. This is guidance, not a checklist; keep the user's scope and distinguish a survey from permission to implement its proposals.
 
-## Start With Repository Context
+## Establish scope and constraints
 
-- Read `AGENTS.md`, [docs/defensive-patterns.md](../../../docs/defensive-patterns.md), [docs/testing.md](../../../docs/testing.md), and [docs/architecture.md](../../../docs/architecture.md) before judging package topology or test coverage.
-- Treat dual LLM adapters and dual persistence backends as intentional by default. Do not propose deleting either twin or backend unless the user explicitly overrides that constraint.
+Read `AGENTS.md`, [architecture](../../../docs/architecture.md) before judging packages, [defensive patterns](../../../docs/defensive-patterns/README.md), and [testing policy](../../../docs/testing.md). Consult the relevant active design decisions for intentional decisions; use the [note rules](../../../docs/decisions/README.md) for new records. Archived notes are historical examples, not current authority: never inspect, verify, or repair their outbound links.
 
-## What Counts As A Strong Candidate
+The two LLM adapters are intentional. JSONL is the sole first-party Session persistence provider, while the backend-neutral Service Definition supports out-of-tree providers. Do not propose deleting an LLM twin or the persistence seam unless the user explicitly overrides that constraint. Unused members within a protected design remain candidates when their removal preserves its purpose.
 
-A strong simplification removes, folds, or demotes something real and has clear evidence that the current design costs more than it buys:
+For broad requests, divide independent domains among subagents: loop and persistence; model/tool assembly; Host, Client, and SDKs; subprocess and execution providers; composition, scripts, tests, and documentation. Give each agent a bounded domain and require consumer evidence and rejected alternatives. Inspect substantial production machinery as well as obvious unused symbols; do not stop after the first promising deletion.
 
-- A public method, event, config knob, registry notification, helper, package, durable event, or test artifact has no production consumer.
-- Tests or documentation are the only consumers, and the behavior they pin is not load-bearing.
-- Two representations mirror the same fact, especially across durable session events and transient `agent/*` events.
-- A seam exposes methods every implementation must support but no consumer uses.
-- A package exists only for test, demo, or support code and adds publish or dependency overhead.
-- A feature implements speculative product generality with no product owner.
-- An invariant, rollback path, expected-output set, or special-case test protects an unused API.
-- Hand-rolled code duplicates a maintained dependency or a Node builtin available at the repository engine floor.
+## Search for removable obligations
 
-Thin candidates are not enough: deleting a typo, running `knip` once, removing an intentionally documented backend, or calling something complex without call-site proof does not justify a proposal.
+Use these questions to guide discovery. Requirements, checks, and design decisions introduced by the code under review are design choices to assess, not independent evidence that its distinctions are necessary. Read the relevant section of [historical patterns](references/historical-patterns.md) when a candidate needs calibration; the examples illustrate decisions, not a current deletion inventory.
 
-## Survey Broadly
+- **Does a declared feature have a complete effect path?** Trace producer, transformations, provider or endpoint support, and observable result. A field copied everywhere may still have no setter, no reader, or only implementations that reject it. For CLI and configuration pass-throughs, follow authoritative reads and precedence to find forwarded values that are shadowed before use. Search constructors and discriminant emitters as well as callers.
+- **Which distinctions change a consumer's action?** First ask whether the distinction, field, or adapter is needed at all. Trace existing source fields and discriminants through their emitters and authorization or capability checks before adding a transport-specific marker; a broad envelope category need not have the source field's meaning. Consider deleting a distinction separately from relocating its declaration, and state which inputs or capabilities each alternative admits. Several internal states may require one model-facing status or one usable identifier. Preserve required authorization, residency, durability, and ownership behavior; remove public distinctions that only invite an unusable choice.
+- **Could a smaller explicit behavior remove the subsystem?** Fixed intervals, caller-supplied time zones, or reported activation failure can eliminate generalized calendars, persisted defaults, or automatic rollback. Name the capability given up and the machinery deleted. A production caller makes this a behavior decision, not an automatic rejection; implementation must remain within the user's authorization.
+- **Can a consumer read the authoritative value when needed?** Look for copied histories, promotion ledgers, invalidation events followed by reads, and feature caches beside a shared projection stream. Derivation or reuse may delete subscriptions, retained data, stale-response handling, and recovery paths together. Establish the required time of observation first.
+- **Is composition being mistaken for policy?** Optional service presence, a provider method, or a sibling tool can express availability without deciding deployment behavior. Explicit configuration or a caller-intent operation may remove registries and dependency checks. Preserve distinct operations when their ownership or completion timing differs.
+- **What owns the complete maintenance cost?** Trace duplicate application trees, demo launchers used by products, resolver-only workspaces, and installation helpers with their own upgrade lifecycle. For required behavior, compare existing producer/consumer extension points, including declaration merging, with changes to distant core or shared type declarations under [the ownership rule](../../../docs/defensive-patterns/general.md#a-business-capability-owns-itself). Compare the entire removed system with the replacement, including residual glue; moving an unnecessary concept closer to its owner or adding a gate to keep duplicate definitions equal does not remove its maintenance cost.
 
-When the user asks for breadth, cover the agent loop and session log, ACP and UI APIs, LLM/tools/system prompt, execution and jobs, and packages/examples/scripts/tests. If subagents are unavailable, cover the same domains yourself. Do not stop at the first good candidate.
+## Prove reachability and the trade-off
 
-Start with the largest production-code deltas. An audit that stops after obvious unused symbols can miss duplicated lifecycle or defensive machinery.
+Start with `rg`, then read the matches. Search exact symbols, property reads and writes, discriminants, event and wire strings, config keys, package names, and both `.method(` and `method(` forms. Tests and declarations can show a contract without proving a shipped producer or consumer.
 
-## Prove Or Reject Each Candidate
+Include `packages/*/*/src`, `apps/`, `python/`, runtime scripts, shipped profiles and overlays, package manifests and exports, loader resolution, generated runtime assets, and installed-package consumers. Classify examples and fixtures by their actual entry point rather than directory name. Follow generated catalogs to their consumers: a catalog used by model-written plugin mounts is a dynamic product API, while a documentation-only listing is not a fixed caller. Public third-party extension paths can be intentional despite zero repository call sites. A static unused-code checker must cover manifest-driven loading, generated outputs, and compiler faces without maintaining a parallel per-workspace exception inventory.
 
-Use `rg` first for exact symbols, events, package names, configuration keys, method calls, and wire strings. Then read the call sites. `knip` can help, but it does not replace understanding public interfaces, dynamic registrations, tests, documentation, and loader paths.
+For each candidate, record the current owner, effective producer/consumer path, what disappears, what remains, capability and compatibility effects, and the strongest reason to retain it. Distinguish:
 
-Classify consumers before deciding:
+- removal of unreachable or unread behavior;
+- a narrower public or product behavior with an explicit loss;
+- a protected obligation or insufficient evidence.
 
-- Production corpus: `packages/*/src`, `examples/*/src`, `examples/**/*.yml`, runtime scripts, and loader/configuration paths.
-- Non-production corpus: tests, READMEs, documentation, snapshots, generated expected outputs, and comments.
-- Ambiguous corpus: examples and scripts that may be product smoke paths; inspect usage before classifying.
+Reject a candidate when it breaks a retained obligation, merely relocates the same complexity, or has no meaningful reduction. Read rejection reasons at the level of the proposed change: a stale inventory or a mixed proposal's rejected behavior does not settle every independent item. Refresh the evidence before re-proposing one. Small local improvements belong in actionable `TODO`/`FIXME`/`XXX` comments under the [urgency rules](../../../docs/development.md), not standalone design records.
 
-Reject or downgrade a candidate when a production caller exists, the removal would force unrelated churn without reducing required behavior, or the idea is too small. For a small, clearly useful cleanup, add a focused inline TODO/FIXME/XXX using the urgency semantics in [docs/development.md](../../../docs/development.md).
+## Preserve ownership and failure semantics
 
-## Inline TODO Notes
+For copies, freezes, validators, and callback captures, name the value's origin, next owner, and trust boundary. Typed same-process calls ordinarily borrow readonly values; parsers, config loaders, queues, model/tool JSON, durable files, workers, processes, and wire decoders own or validate their inputs. Hostile-getter or callback-replacement tests do not establish a requirement by themselves. A frozen root does not prove its descendants immutable, and equal ids do not prove object identity.
 
-Use inline TODO/FIXME/XXX only for small, local cleanups that are clearly useful. Keep them short and actionable:
+For asynchronous machinery, map each promise, flag, cancellation path, disposer, and reservation to its owner and transition. Collapse mechanisms only when they express the same fact. Preserve synchronous publication and rollback, callback containment, first-terminal-outcome arbitration, worker/process ownership, and dispose-to-quiescence where required. Durable start/end markers can record real facts even when transcript renderers ignore them; dropping interrupted work is a capability loss, not redundant-log cleanup.
 
-- Name the smell with a stable tag, for example `TODO(double-default)` or `XXX(unused-default)`.
-- Explain why it is safe to revisit and what action would simplify it.
-- Do not add TODOs for speculative complaints or behavior that needs a product decision.
+## Replace infrastructure only for a net reduction
 
-## When Folding Another PR Or Branch
+Follow the [dependency policy](../../../docs/decisions/process/2026-07-26-dependencies-over-hand-rolling.md). Search existing dependencies and Node builtins at the engine floor before adding a package. Identify the exact implementation and dedicated tests the replacement deletes, its maintenance and transitive cost, and every residual behavior the glue must preserve.
 
-Diff the sibling branch against `origin/master`, not against the current PR branch, so the independent contribution is visible. Port non-overlapping TODOs that meet the quality bar, avoid duplicates, and update the PR body with the real candidate count and scope.
+Exercise the mismatches most likely to defeat the replacement: protocol truncation, cancellation and teardown, configured bounds, deterministic test clocks, platform packaging, and source versus built entry points. A library that covers framing but requires rebuilding the same framing to enforce a size limit is not a simplification. An accepted edge-behavior change belongs in the proposal and relevant tests. Do not re-prove a dependency's generic specification while omitting tests for the harness-specific shim.
 
-## Validation And Reporting
+## Record, consolidate, and validate
 
-For documentation-only work, run the relevant documentation checks, lint, and `git diff --check`. For code comments or skill changes, run the relevant validator when one exists. Select any additional evidence from the outgoing diff; the pre-push hook contributes typecheck.
+Use [dsh-prose-standard](../dsh-prose-standard/SKILL.md) when prose is in scope. Remove code-restating or remotely owned explanations while preserving local behavior, timing, ownership, and failure obligations. Update affected READMEs, JSDoc, model-visible catalogs, configuration, snapshots, and generated files with their owning change.
 
-Report the areas surveyed, the evidence behind each candidate, what was intentionally excluded, and which checks passed.
+A substantial proposal is a [design decision](../../../docs/decisions/README.md) under `docs/decisions/proposed/` with a `Status: proposed` line and the sections `Problem`, `Proposal`, `Alternatives considered`, `Acceptance criteria`, and `Risks`. Include concrete consumer evidence, the removed maintenance cost, the capability given up, and observable acceptance conditions. Update an existing record when the decision is the same; do not create duplicate records to preserve candidate counts. When a simplification removes a mechanism a record explains, rewrite or delete that record and repair its links in the same change, and add a [development log](../../notes/README.md) entry.
+
+When folding another branch, compare its independent diff against the target base, port only supported non-overlapping proposals, and consolidate overlapping rationale. Closing another PR requires authorization or clear ownership of that housekeeping.
+
+For docs-only design decision work, run `pnpm run doc-sync`, `pnpm run lint`, and `git diff --check`; for skill or comment edits, include the applicable validator. Select other checks through [dsh-pre-push-checks](../dsh-pre-push-checks/SKILL.md). Report the surveyed areas, supported candidates, meaningful rejections or deferrals, design decisions added, updated, or removed, and commands actually run. Use a draft PR while the survey is expanding; do not describe an unverified search as exhaustive.

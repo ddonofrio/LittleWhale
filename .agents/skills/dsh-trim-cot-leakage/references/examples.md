@@ -8,7 +8,7 @@ Distilled from the 2026-08 repo-wide purge and its review rounds. Use them to id
 
 **Leaked:** "Slash input resolves against the visible catalog (decision 21)."
 
-**Fixed:** "Slash input resolves against the visible catalog — the plain-text-reference decision, owned by [the web input-machine note](../../../notes/implemented/architecture/2026-07-25-web-input-machine-and-slash-pipeline.md)."
+**Fixed:** "Slash input resolves against the visible catalog — the plain-text-reference decision, owned by the web input-machine note."
 
 The ordinal resolves nowhere at HEAD; the decision's name and owning note path do. Name the owning note's path at least once per file — as a link where the surface supports one — and later mentions may use the searchable name alone.
 
@@ -70,7 +70,7 @@ A README outlives every PR; state the mechanism as current fact.
 
 **Fixed:** "Colors come from the alias tokens; an undefined token renders the fallbacks."
 
-Both live facts survive — the current mechanism and the standing failure behavior — restated in the present. The bug's biography belongs to the PR and its Agent Note.
+Both live facts survive — the current mechanism and the standing failure behavior — restated in the present. The bug's biography belongs to the PR and its design decision.
 
 ### Removal narration
 
@@ -94,7 +94,7 @@ The regression pin survives as a present-tense counterfactual that names the gua
 
 **Fixed:** "Batch rendering is synchronous." (The deferral lives in `TODO(widget-batch):` at the call site.)
 
-"This cut" / "v1" / "today" go stale the moment they merge. A historical stage name inside an Agent Note's change-story section ("the first cut shipped X") is current-state-safe; the indexical form never is.
+"This cut" / "v1" / "today" go stale the moment they merge. A historical stage name inside a design decision's change-story section ("the first cut shipped X") is current-state-safe; the indexical form never is.
 
 ## Review choreography
 
@@ -102,7 +102,7 @@ The regression pin survives as a present-tense counterfactual that names the gua
 
 **Leaked:** "Rejected in review: caching the resolved spec. We keep resolution per-call."
 
-**Fixed (in an Agent Note's Alternatives considered):** "**Caching the resolved spec.** Rejected: the spec depends on per-call cwd, so a cache keyed by request would serve stale roots."
+**Fixed (in a design decision's Alternatives considered):** "**Caching the resolved spec.** Rejected: the spec depends on per-call cwd, so a cache keyed by request would serve stale roots."
 
 The alternatives-considered genre is the sanctioned home; the reviewer and the round are not part of the rationale.
 
@@ -170,11 +170,27 @@ Replace the hedge with the actual bound and the failure behavior when it is exce
 
 ## Authoring-language slips
 
-**Leaked:** "The renderer runs on the client 端; see the 设计稿 for spacing. ---- 私有 ----"
+**Leaked:** "The renderer runs on the client <untranslated word for "side">; see the <untranslated phrase for "design draft"> for spacing. ---- <untranslated word for "private"> ----"
 
 **Fixed:** "The renderer runs on the client side; spacing follows the Figma frame `widget-badges`."
 
-Working-language fragments and session separators are transcription residue. The Figma frame name stays: external provenance that resolves outside the repo by design.
+Working-language fragments and session separators are transcription residue. The Figma frame name stays: an external source that resolves outside the repo by design.
+
+### Authoring-language slip inside a verbatim fence
+
+**Leaked:** `// <untranslated "update this"> before returning` inside a verbatim code block.
+
+**Fixed:** `// Update this before returning.`
+
+Correct the owning source first when the fence is a verbatim paste, then re-paste the block byte-for-byte.
+
+## Behavior-visible candidates
+
+**Suspect:** An exported JSDoc sentence says "available for now," and a generator copies that sentence into a model-visible catalog.
+
+**Wrong:** Rewrite only the source sentence during a prose-only purge, or hand-edit only the generated catalog.
+
+**Right:** Trace the source's generated fan-out, update the owner, regenerate every derivative, and update the owning runnable snapshot. For a GUI string, include the repository-required behavior evidence. If the authorized scope has no owning scenario, leave the wording unchanged and report the deferral.
 
 ## Keeps
 
@@ -182,7 +198,7 @@ Working-language fragments and session separators are transcription residue. The
 
 **Keep:** "The cap applies to the complete rendered value, wrappers included (issue #1470 owns the follow-up)."
 
-An unaided pass deleted this, reasoning that issue citations belong in Agent Notes. Wrong direction: issues resolve at HEAD from any surface, and "#N owns the follow-up" is the sanctioned home for deferred work in a README. What Agent Notes and postmortems additionally sanction is citing *merged PRs* as evidence.
+An unaided pass deleted this, reasoning that issue citations belong in design decisions. Wrong direction: issues resolve at HEAD from any surface, and "#N owns the follow-up" is the sanctioned home for deferred work in a README. What design decisions and postmortems additionally sanction is citing *merged PRs* as evidence.
 
 ### Dead name-drops are not "naming the owner"
 
@@ -200,13 +216,19 @@ The justification clause is required prose. When the stated reason is false (the
 
 **Keep:** "Depth cap (measured: 512 nests ≈ 0.15s synchronous; 4096 blocks the loop)."
 
-The measurement pins the constant against uninformed retuning, and "measured" is the provenance that distinguishes data from a guess.
+The measurement pins the constant against uninformed retuning, and "measured" identifies data rather than a guess.
 
 ### Runtime old/new is not change history
 
 **Keep:** "The old connection drains before the new one accepts."
 
 "Old" and "new" here name two live runtime objects during handover, not repository states. The change-narration ban is about repo history, not lifecycle vocabulary.
+
+### Runtime natural time is not a version stamp
+
+**Keep:** "What is today's date?"
+
+The prompt asks about the runtime clock; "today" does not contrast repository states. Because the text reaches a model, any rewrite still requires its owning behavior evidence.
 
 ## Overcorrection traps
 
@@ -242,7 +264,7 @@ Deleting the future-marker alone turns a design illustration into a claim that t
 
 Half the sentence was narration; the other half was a load-bearing coupling. Delete clauses, not sentences, when propositions share a line.
 
-### Dropping provenance while keeping the number
+### Dropping the measurement source while keeping the number
 
 **Original:** "The 4 MiB ceiling is measured: the largest generated `py-types` module is 3.1 MiB."
 

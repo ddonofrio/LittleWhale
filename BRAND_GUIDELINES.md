@@ -1,33 +1,10 @@
-# Little Whale brand guidelines
+# DeepSeek Harness Brand Asset Usage Guidelines
 
-Little Whale has its own product identity while clearly acknowledging the DeepSeek Harness project from which it is derived.
+To maintain the long\-term healthy development of the DeepSeek Harness ecosystem, avoid user confusion, and facilitate the retrieval and identification of related resources, we have established these specifications and hope that everyone will adhere to them:
 
-## Name
+- In your project's descriptive text, you may use "DeepSeek Harness" to truthfully and accurately describe your project's relationship with DeepSeek Harness, for example, "built on DeepSeek Harness" or "compatible with DeepSeek Harness\." Such descriptions comply with license requirements and help users understand your project's positioning\.
+- If you wish your project name to reflect its association with the DeepSeek Harness ecosystem, we recommend using the abbreviated "DSH" designation for naming, which is both clear and facilitates communication within the community\.
+- When naming your project, please avoid using the full "DeepSeek Harness" trademark directly\. "DeepSeek Harness" is a registered trademark of DeepSeek\. Unauthorized use in project names can easily lead to user misunderstanding and confusion, thereby affecting the clarity of the entire ecosystem\. It may also involve trademark infringement\.
+- Additionally, please avoid using official brand materials in your promotions or presentations in a way that could cause misunderstanding, so as not to give users the false impression of official endorsement, cooperation, or authorization\.
 
-- Write the product name as **Little Whale**.
-- Do not use **DeepSeek Harness**, **dsh**, or an upstream package name as the public product name.
-- Use inherited identifiers such as `dsh`, `DSH_*`, and `@deepseek-ai/*` only when documenting an actual command, environment variable, package, or compatibility contract.
-
-## Official assets
-
-| Asset | Path | Use |
-|---|---|---|
-| Whale mark | `apps/web/public/little-whale-logo.png` | Square product icon and compact surfaces |
-| Wordmark | `apps/web/public/little-whale-logo-text.png` | README, website headers, and wide layouts |
-| Text mark | `apps/web/public/little-whale-text.png` | Layouts that already contain the whale mark |
-| Favicon | `apps/web/public/favicon.png` | Browser and application icon |
-
-Use the supplied assets without stretching, recolouring, outlining, or combining them with the DeepSeek logo.
-
-## Product copy
-
-- Describe Little Whale as an agentic coding assistant for small local models.
-- Present local inference as the normal product path.
-- Keep technical claims specific and verifiable.
-- Keep upstream acknowledgement factual and separate from product promotion.
-
-## Relationship with DeepSeek
-
-Little Whale is an independent fork of DeepSeek Harness. It is not an official DeepSeek product and is not affiliated with or endorsed by DeepSeek.
-
-Do not use DeepSeek trademarks, logos, or visual elements in a way that suggests sponsorship, partnership, certification, or official compatibility. Attribution belongs in documentation and legal notices; it must not be presented as Little Whale branding.
+We believe that a clear and orderly community environment will make every developer's efforts more visible and more readily recognized\. For the few cases that do not comply with the above specifications, we may contact the relevant parties to make appropriate adjustments in order to maintain the overall order of the ecosystem\. Thank you for your understanding and support—let us work together to build a more friendly and sustainable open\-source community\.

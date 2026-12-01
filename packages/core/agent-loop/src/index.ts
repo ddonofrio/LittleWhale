@@ -4,31 +4,38 @@
  *
  * @module @deepseek-ai/dsh-agent-loop
  */
+import type { Volatile } from '@deepseek-ai/cosmokit'
 
 import { Context, FiberState, Service } from '@deepseek-ai/cordis'
 import { randomUUID } from 'node:crypto'
 import z from '@deepseek-ai/schemastery'
-import { emitAgentEvent } from '@deepseek-ai/dsh-agent'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import type {
   Agent,
   AgentFactory,
   AgentHandle,
   AgentOptions,
-  LoopDetectionOptions,
   AgentSetup,
   CreateAgentOptions,
   ResumeAgentOptions,
   SessionStartSource,
+  ModelSelection,
+  ModelSelectionProjectionState,
+  InboxState,
 } from '@deepseek-ai/dsh-agent'
-import { errorChain } from '@deepseek-ai/dsh-llm'
-import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
-import { SessionId, SessionPreparation } from '@deepseek-ai/dsh-session'
-import type { Session, SessionHeader } from '@deepseek-ai/dsh-session'
-import type {} from '@ddonofrio/littlewhale'
+import { modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
+import { errorChain, type ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { interruptedTurnClosers, SessionLogOffset, SessionPreparation } from '@deepseek-ai/dsh-session'
+import type { Session, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
-import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
+import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
+import type { SessionHandle, SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import { ReactLoopAgent } from './agent.ts'
+import { inboxProjectionDefinition } from './inbox.ts'
 import { DEFAULT_MAX_PARALLEL_TOOL_CALLS } from './constants.ts'
+import type {} from './runtime-context.ts'
 
 /** Fiber states that cannot own or serve a new lifecycle. */
 const INACTIVE_STATES: ReadonlySet<FiberState> = new Set([
@@ -36,6 +43,12 @@ const INACTIVE_STATES: ReadonlySet<FiberState> = new Set([
   FiberState.DISPOSED,
   FiberState.FAILED,
 ])
+
+/** Re-throw one collected failure as itself, or several as one `AggregateError`. */
+function throwCollectedFailures(failures: readonly unknown[], message: string): void {
+  if (failures.length === 1) throw failures[0]
+  if (failures.length > 1) throw new AggregateError(failures, message)
+}
 
 /** Factory-level ownership: live agent teardowns plus config startup work. */
 class FactoryOwnership {
@@ -83,10 +96,15 @@ class FactoryOwnership {
     this.accepting = false
     this.teardown.abort(new Error('agent loop is not active'))
     this.inactive.resolve()
-    await Promise.all([
+    const settlements = await Promise.allSettled([
       ...[...this.liveAgents].map(dispose => dispose()),
       ...this.startupTasks,
     ])
+    const failures: unknown[] = []
+    for (const result of settlements) {
+      if (result.status === 'rejected') failures.push(result.reason)
+    }
+    throwCollectedFailures(failures, 'agent loop disposal failed')
   }
 }
 
@@ -130,122 +148,28 @@ async function raceAbortCall<T>(
   }
 }
 
-/** Resolve the deployment-wide scheduler cap at the owning config boundary. */
-function resolveMaxParallelToolCalls(value: number | undefined): number {
-  const maxParallelToolCalls = value ?? DEFAULT_MAX_PARALLEL_TOOL_CALLS
-  if (!Number.isInteger(maxParallelToolCalls) || maxParallelToolCalls < 1) {
-    throw new Error('maxParallelToolCalls must be a positive integer')
-  }
-  return maxParallelToolCalls
-}
-
-/** The user-facing agent-loop defaults shared by Host settings and agents. */
-const DEFAULT_LOOP_DETECTION: Required<LoopDetectionOptions> = {
-  enabled: false,
-  detectOnText: true,
-  detectOnReasoning: true,
-  detectOnToolCall: false,
-  includeLoop: true,
-  minTokens: 16,
-  maxToolCallDetections: 32,
-  firstPrompt: '<continue>',
-  secondPrompt: 'THIS IS A SYSTEM MESSAGE: <You are in an LLM loop; please output the response now>',
-  thirdPrompt: 'THIS IS A SYSTEM MESSAGE: <Please stop. Explain to the user, in detail, the current status, what you have done, and what is missing; do not continue with your task>',
-  toolCallFirstPrompt: 'You have repeated {maximum-tool-call-detections} tokens. This might be not an issue but a restriction. Please restart the tool call in another way.',
-  toolCallSecondPrompt: 'Ops. Again! WARNING, this is the second consecutive time that you are repeating the last {maximum-tool-call-detections} tokens. This might be not an issue but a restriction. Please restart the tool call in another way.',
-  toolCallThirdPrompt: 'THIS IS A SYSTEM MESSAGE: <Please stop. Explain to the user, in detail, the current status, what you have done, and what is missing; do not continue with your task>',
-  compactBeforeFailing: true,
-}
-
-/** Project the flat Models > Behavior fields into one agent option. */
-function loopDetectionFromSettings(settings: AgentLoopSettings): Required<LoopDetectionOptions> {
-  return {
-    enabled: settings.loopDetectionEnabled,
-    detectOnText: settings.loopDetectionDetectOnText,
-    detectOnReasoning: settings.loopDetectionDetectOnReasoning,
-    detectOnToolCall: settings.loopDetectionDetectOnToolCall,
-    includeLoop: settings.loopDetectionIncludeLoop,
-    minTokens: settings.loopDetectionMinTokens,
-    maxToolCallDetections: settings.loopDetectionMaxToolCallDetections,
-    firstPrompt: settings.loopDetectionFirstPrompt,
-    secondPrompt: settings.loopDetectionSecondPrompt,
-    thirdPrompt: settings.loopDetectionThirdPrompt,
-    toolCallFirstPrompt: settings.loopDetectionToolCallFirstPrompt,
-    toolCallSecondPrompt: settings.loopDetectionToolCallSecondPrompt,
-    toolCallThirdPrompt: settings.loopDetectionToolCallThirdPrompt,
-    compactBeforeFailing: settings.loopDetectionCompactBeforeFailing,
-  }
-}
-
-/** Apply Models > Behavior defaults while preserving explicit per-agent overrides. */
-function resolveAgentOptions(options: AgentOptions, settings: AgentLoopSettings): AgentOptions {
-  const configured = loopDetectionFromSettings(settings)
-  const usesDefaultPolicy = configured.enabled === DEFAULT_LOOP_DETECTION.enabled
-    && configured.detectOnText === DEFAULT_LOOP_DETECTION.detectOnText
-    && configured.detectOnReasoning === DEFAULT_LOOP_DETECTION.detectOnReasoning
-    && configured.detectOnToolCall === DEFAULT_LOOP_DETECTION.detectOnToolCall
-    && configured.includeLoop === DEFAULT_LOOP_DETECTION.includeLoop
-    && configured.minTokens === DEFAULT_LOOP_DETECTION.minTokens
-    && configured.maxToolCallDetections === DEFAULT_LOOP_DETECTION.maxToolCallDetections
-    && configured.firstPrompt === DEFAULT_LOOP_DETECTION.firstPrompt
-    && configured.secondPrompt === DEFAULT_LOOP_DETECTION.secondPrompt
-    && configured.thirdPrompt === DEFAULT_LOOP_DETECTION.thirdPrompt
-    && configured.toolCallFirstPrompt === DEFAULT_LOOP_DETECTION.toolCallFirstPrompt
-    && configured.toolCallSecondPrompt === DEFAULT_LOOP_DETECTION.toolCallSecondPrompt
-    && configured.toolCallThirdPrompt === DEFAULT_LOOP_DETECTION.toolCallThirdPrompt
-    && configured.compactBeforeFailing === DEFAULT_LOOP_DETECTION.compactBeforeFailing
-  if (options.loopDetection === undefined && usesDefaultPolicy) return options
-  return {
-    ...options,
-    loopDetection: {
-      ...configured,
-      ...options.loopDetection,
-    },
-  }
-}
-
 /** Reject an output-token cap that cannot be represented exactly on the request wire. */
 function assertAgentOptions(options: AgentOptions): void {
   if (options.maxTokens !== undefined
     && (!Number.isSafeInteger(options.maxTokens) || options.maxTokens <= 0)) {
     throw new TypeError('agent maxTokens must be a positive safe integer')
   }
-  const loopDetection = options.loopDetection
-  if (loopDetection === undefined) return
-  if (loopDetection.detectOnText === false
-    && loopDetection.detectOnReasoning === false
-    && loopDetection.detectOnToolCall === false) {
-    throw new TypeError('agent loopDetection requires at least one detected stream')
-  }
-  if (loopDetection.minTokens !== undefined
-    && (!Number.isSafeInteger(loopDetection.minTokens) || loopDetection.minTokens < 1)) {
-    throw new TypeError('agent loopDetection.minTokens must be a positive safe integer')
-  }
-  if (loopDetection.maxToolCallDetections !== undefined
-    && (!Number.isSafeInteger(loopDetection.maxToolCallDetections) || loopDetection.maxToolCallDetections < 1)) {
-    throw new TypeError('agent loopDetection.maxToolCallDetections must be a positive safe integer')
-  }
-  for (const [name, prompt] of [
-    ['firstPrompt', loopDetection.firstPrompt],
-    ['secondPrompt', loopDetection.secondPrompt],
-    ['thirdPrompt', loopDetection.thirdPrompt],
-    ['toolCallFirstPrompt', loopDetection.toolCallFirstPrompt],
-    ['toolCallSecondPrompt', loopDetection.toolCallSecondPrompt],
-    ['toolCallThirdPrompt', loopDetection.toolCallThirdPrompt],
-  ] as const) {
-    if (prompt !== undefined && prompt.length === 0) throw new TypeError(`agent loopDetection.${name} must not be empty`)
-  }
 }
 
-/** Prepared-but-unpublished agent resources sharing one memoized teardown. */
-interface PreparedAgent {
-  agent: ReactLoopAgent
-  /** Aborts when the factory unloads, the caller cancels, or teardown begins — ends any setup await. */
-  signal: AbortSignal
-  /** Enter registries, announce, notify session-start, and start the machine. */
-  publish(source: SessionStartSource): AgentHandle
-  /** Reverse teardown: stop the machine, unregister, unwind the scope. Memoized. */
-  dispose(): Promise<void>
+/** One session's owned write handle plus the count of events already stored through it. */
+interface StoredSession {
+  readonly handle: SessionHandle
+  storedCount: number
+}
+
+/** Acquired Session resources and composition inputs for one Agent initialization. */
+interface AgentInitializationOptions {
+  readonly session: Session
+  readonly agentOptions: AgentOptions
+  readonly source: SessionStartSource
+  readonly stored?: StoredSession | undefined
+  readonly setup?: AgentSetup | undefined
+  readonly signal?: AbortSignal | undefined
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -324,75 +248,14 @@ function applyLauncherIdentities(
   })
 }
 
-/** Settings namespace carrying the user-owned agent-loop policy. */
-export const AGENT_LOOP_SETTINGS_NAMESPACE = settingsNamespace('agent-loop')
-
-/**
- * The agent-loop fields a user owns. Deliberately a strict subset of
- * {@link Config}: `agents` is a boot-time composition array consumed once when
- * the service starts, so a stored change could only look like it had an effect.
- */
-export interface AgentLoopSettings {
-  /** Maximum parallel-safe calls in flight per agent step. */
-  maxParallelToolCalls: number
-  /** Whether repeated model output should trigger loop recovery. */
-  loopDetectionEnabled: boolean
-  /** Whether text output contributes to repeated-output detection. */
-  loopDetectionDetectOnText: boolean
-  /** Whether reasoning output contributes to repeated-output detection. */
-  loopDetectionDetectOnReasoning: boolean
-  /** Whether tool-call output contributes to repeated-output detection. */
-  loopDetectionDetectOnToolCall: boolean
-  /** Whether the repeated partial assistant output remains visible in history. */
-  loopDetectionIncludeLoop: boolean
-  /** Minimum token-like units in the repeated block. */
-  loopDetectionMinTokens: number
-  /** Maximum consecutive tool-call loop detections before failure. */
-  loopDetectionMaxToolCallDetections: number
-  /** Prompt injected after the first detected loop. */
-  loopDetectionFirstPrompt: string
-  /** Prompt injected after the second detected loop. */
-  loopDetectionSecondPrompt: string
-  /** Prompt injected after the third detected loop. */
-  loopDetectionThirdPrompt: string
-  /** Prompt injected after the first detected tool-call loop. */
-  loopDetectionToolCallFirstPrompt: string
-  /** Prompt injected after the second detected tool-call loop. */
-  loopDetectionToolCallSecondPrompt: string
-  /** Prompt injected after the third detected tool-call loop. */
-  loopDetectionToolCallThirdPrompt: string
-  /** Whether to compact retained context before the loop becomes terminal. */
-  loopDetectionCompactBeforeFailing: boolean
-}
-
-/** Schema of the agent-loop settings section. */
-export const AGENT_LOOP_SETTINGS_SCHEMA: z<AgentLoopSettings> = z.object({
-  maxParallelToolCalls: z.number().step(1).min(1).default(DEFAULT_MAX_PARALLEL_TOOL_CALLS),
-  loopDetectionEnabled: z.boolean().default(DEFAULT_LOOP_DETECTION.enabled),
-  loopDetectionDetectOnText: z.boolean().default(DEFAULT_LOOP_DETECTION.detectOnText),
-  loopDetectionDetectOnReasoning: z.boolean().default(DEFAULT_LOOP_DETECTION.detectOnReasoning),
-  loopDetectionDetectOnToolCall: z.boolean().default(DEFAULT_LOOP_DETECTION.detectOnToolCall),
-  loopDetectionIncludeLoop: z.boolean().default(DEFAULT_LOOP_DETECTION.includeLoop),
-  loopDetectionMinTokens: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_LOOP_DETECTION.minTokens),
-  loopDetectionMaxToolCallDetections: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER)
-    .default(DEFAULT_LOOP_DETECTION.maxToolCallDetections),
-  loopDetectionFirstPrompt: z.string().default(DEFAULT_LOOP_DETECTION.firstPrompt),
-  loopDetectionSecondPrompt: z.string().default(DEFAULT_LOOP_DETECTION.secondPrompt),
-  loopDetectionThirdPrompt: z.string().default(DEFAULT_LOOP_DETECTION.thirdPrompt),
-  loopDetectionToolCallFirstPrompt: z.string().default(DEFAULT_LOOP_DETECTION.toolCallFirstPrompt),
-  loopDetectionToolCallSecondPrompt: z.string().default(DEFAULT_LOOP_DETECTION.toolCallSecondPrompt),
-  loopDetectionToolCallThirdPrompt: z.string().default(DEFAULT_LOOP_DETECTION.toolCallThirdPrompt),
-  loopDetectionCompactBeforeFailing: z.boolean().default(DEFAULT_LOOP_DETECTION.compactBeforeFailing),
-})
-
 /** Agent-loop plugin configuration. */
 export interface Config {
   /**
    * Maximum parallel-safe calls in flight per agent step. `1` is serial;
    * omission defaults to {@link DEFAULT_MAX_PARALLEL_TOOL_CALLS}.
    */
-  maxParallelToolCalls?: number
-  /** Agents created or resumed at plugin startup. */
+  maxParallelToolCalls: Volatile<number>
+  /** Agents created or resumed at plugin startup; a resumed agent records its configured route as the Session's model selection. */
   agents: (AgentOptions & {
     /** Stable config label used in logs and as the fresh combined-id prefix. */
     id: string
@@ -404,9 +267,6 @@ export interface Config {
     resumeSessionId?: SessionId
   })[]
 }
-
-/** Agent-loop configuration after defaults and load-time validation. */
-type ResolvedConfig = Config & { maxParallelToolCalls: number }
 
 /** Reject self-contained identity conflicts before any configured agent starts. */
 function validateConfiguredAgents(agents: Config['agents']): void {
@@ -428,112 +288,64 @@ function validateConfiguredAgents(agents: Config['agents']): void {
 
 /** Concrete agent factory and driver service. */
 export class AgentLoop extends Service implements AgentFactory {
-  static inject = ['agents', 'sessions', 'llm', 'tools', 'systemPrompt']
+  static inject = ['agents', 'sessions', 'llm', 'tools', 'systemPrompt', 'sessionProjections']
 
   /** Runtime schema for declarative agents. */
-  static Config = z.object({
-    maxParallelToolCalls: z.number().step(1).min(1).default(DEFAULT_MAX_PARALLEL_TOOL_CALLS),
+  static Config: z<{ agents?: Config['agents']; maxParallelToolCalls?: number }, Config> = z.object({
+    maxParallelToolCalls: z.number().step(1).min(1).default(DEFAULT_MAX_PARALLEL_TOOL_CALLS).volatile(),
     agents: z.array(z.object({
       id: z.string().required(),
       sessionId: z.string().min(1),
       provider: z.string(),
       model: z.string(),
+      reasoningEffort: z.string().min(1) as z<ReasoningEffortId>,
       maxTokens: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
-      loopDetection: z.object({
-        enabled: z.boolean().default(false),
-        detectOnText: z.boolean().default(true),
-        detectOnReasoning: z.boolean().default(true),
-        detectOnToolCall: z.boolean().default(false),
-        includeLoop: z.boolean().default(true),
-        minTokens: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(16),
-        maxToolCallDetections: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(32),
-        firstPrompt: z.string().default('<continue>'),
-        secondPrompt: z.string().default('THIS IS A SYSTEM MESSAGE: <You are in an LLM loop; please output the response now>'),
-        thirdPrompt: z.string().default('THIS IS A SYSTEM MESSAGE: <Please stop. Explain to the user, in detail, the current status, what you have done, and what is missing; do not continue with your task>'),
-        toolCallFirstPrompt: z.string().default('You have repeated {maximum-tool-call-detections} tokens. This might be not an issue but a restriction. Please restart the tool call in another way.'),
-        toolCallSecondPrompt: z.string().default('Ops. Again! WARNING, this is the second consecutive time that you are repeating the last {maximum-tool-call-detections} tokens. This might be not an issue but a restriction. Please restart the tool call in another way.'),
-        toolCallThirdPrompt: z.string().default('THIS IS A SYSTEM MESSAGE: <Please stop. Explain to the user, in detail, the current status, what you have done, and what is missing; do not continue with your task>'),
-        compactBeforeFailing: z.boolean().default(true),
-      }),
       cwd: z.string(),
       resumeSessionId: z.string(),
     })).default([]),
-  }) as z<Config>
+  }) as z<{ agents?: Config['agents']; maxParallelToolCalls?: number }, Config>
 
   /** Validated configuration owned by the agent-loop service. */
-  readonly config: ResolvedConfig
+  readonly config: Config
   private readonly ownership: FactoryOwnership
-  private settingsSource: () => AgentLoopSettings = () => this.settingsEntry
-  private readonly settingsEntry: AgentLoopSettings
   /** Plain holder prevents Cordis from re-tracing the factory's dependency context through a caller shadow. */
   private readonly runtime: { ctx: Context }
+  private modelProjectionHandle!: ProjectionHandle<ModelSelectionProjectionState>
+  private inboxProjectionHandle!: ProjectionHandle<InboxState>
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'agentLoop')
-    const entry: AgentLoopSettings = {
-      maxParallelToolCalls: resolveMaxParallelToolCalls(config.maxParallelToolCalls),
-      loopDetectionEnabled: DEFAULT_LOOP_DETECTION.enabled,
-      loopDetectionDetectOnText: DEFAULT_LOOP_DETECTION.detectOnText,
-      loopDetectionDetectOnReasoning: DEFAULT_LOOP_DETECTION.detectOnReasoning,
-      loopDetectionDetectOnToolCall: DEFAULT_LOOP_DETECTION.detectOnToolCall,
-      loopDetectionIncludeLoop: DEFAULT_LOOP_DETECTION.includeLoop,
-      loopDetectionMinTokens: DEFAULT_LOOP_DETECTION.minTokens,
-      loopDetectionMaxToolCallDetections: DEFAULT_LOOP_DETECTION.maxToolCallDetections,
-      loopDetectionFirstPrompt: DEFAULT_LOOP_DETECTION.firstPrompt,
-      loopDetectionSecondPrompt: DEFAULT_LOOP_DETECTION.secondPrompt,
-      loopDetectionThirdPrompt: DEFAULT_LOOP_DETECTION.thirdPrompt,
-      loopDetectionToolCallFirstPrompt: DEFAULT_LOOP_DETECTION.toolCallFirstPrompt,
-      loopDetectionToolCallSecondPrompt: DEFAULT_LOOP_DETECTION.toolCallSecondPrompt,
-      loopDetectionToolCallThirdPrompt: DEFAULT_LOOP_DETECTION.toolCallThirdPrompt,
-      loopDetectionCompactBeforeFailing: DEFAULT_LOOP_DETECTION.compactBeforeFailing,
-    }
-    this.settingsEntry = entry
-    let source: () => AgentLoopSettings = () => entry
+
     this.config = {
-      ...config,
       agents: applyLauncherIdentities(config.agents, ctx.get(CONFIGURED_AGENT_IDENTITIES_KEY)),
-      // Read through on every scheduler decision: `tool-calls.ts` destructures
-      // this at the start of each group, so a committed change caps the next
-      // group without disturbing the one in flight.
-      get maxParallelToolCalls() {
-        return source().maxParallelToolCalls
-      },
+      maxParallelToolCalls: config.maxParallelToolCalls,
     }
-    installSettingsSection(ctx, AGENT_LOOP_SETTINGS_NAMESPACE, AGENT_LOOP_SETTINGS_SCHEMA, entry, {
-      // The schema admits any integer above zero; `resolveMaxParallelToolCalls`
-      // owns the whole rule, so refusing here keeps the running scheduler on
-      // its last good cap instead of failing at the next tool group.
-      validate: (value) => {
-        resolveMaxParallelToolCalls(value.maxParallelToolCalls)
-        if (!value.loopDetectionDetectOnText
-          && !value.loopDetectionDetectOnReasoning
-          && !value.loopDetectionDetectOnToolCall) {
-          throw new TypeError('agent loopDetection requires at least one detected stream')
-        }
-      },
-      setSource: (current) => {
-        source = current
-        this.settingsSource = current
-      },
-      // Nothing is derived from the cap: the getter above is the only reader.
-      onChange: () => {},
-    })
     validateConfiguredAgents(this.config.agents)
     this.ownership = new FactoryOwnership(ctx.fiber)
     this.runtime = { ctx }
-    ctx.effect(() => () => this.ownership.dispose(), 'agentLoop.transactions()')
+  }
+
+  protected async [Service.init](): Promise<void> {
+    const ctx = this.runtime.ctx
+    const ownership = this.ownership
+    // Agent projections remain readable until teardown finishes.
+    ctx.effect(() => () => ownership.dispose(), 'agentLoop.transactions()')
+    this.modelProjectionHandle = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
+    this.inboxProjectionHandle = await ctx.sessionProjections.register(inboxProjectionDefinition)
     ctx.effect(() => ctx.agents.setFactory(this), 'agentLoop.setFactory()')
-    ctx.systemPrompt.variable('provider', context => context.agent?.options.provider)
-    ctx.systemPrompt.variable('model', context => context.agent?.options.model)
-    ctx.systemPrompt.variable('cwd', context => context.agent?.session.header.cwd)
+    ctx.systemPrompt.variable('provider', context => context.modelSelection?.provider ?? context.agent?.options.provider)
+    ctx.systemPrompt.variable('model', context => context.modelSelection?.model ?? context.agent?.options.model)
 
     for (const { id, sessionId, cwd, resumeSessionId, ...options } of this.config.agents) {
       const meta = cwd === undefined ? {} : { cwd }
       if (resumeSessionId === undefined || resumeSessionId === '') {
-        const configuredId = sessionId ?? SessionId(`${id}-session-${randomUUID()}`)
+        const configuredId = sessionId ?? brandString<SessionId>(`${id}-session-${randomUUID()}`)
         const persistence = sessionId === undefined ? undefined : ctx.get('sessionPersistence')
         if (persistence === undefined) {
-          this.create(configuredId, options, meta)
+          const startup = this.create(configuredId, options, meta).then(() => undefined, (error: unknown) => {
+            this.reportConfiguredStartupFailure(id, 'restore', configuredId, error)
+          })
+          this.ownership.trackStartup(startup)
         } else {
           const startup = this.restoreOrCreateConfigured(ctx, persistence, configuredId, options, meta).catch((error: unknown) => {
             this.reportConfiguredStartupFailure(id, 'restore', configuredId, error)
@@ -547,6 +359,7 @@ export class AgentLoop extends Service implements AgentFactory {
           void this.resumeWith(ctx, childCtx.sessionPersistence, {
             resumeSessionId,
             agentOptions: options,
+            setup: (_agentCtx, agent) => { this.applyConfiguredRoute(agent, options) },
           }).catch((error: unknown) => {
             this.reportConfiguredStartupFailure(id, 'resume', resumeSessionId, error)
           })
@@ -554,6 +367,19 @@ export class AgentLoop extends Service implements AgentFactory {
         return fiber.dispose
       }, `agentLoop.resume(${id})`)
     }
+  }
+
+  private applyConfiguredRoute(agent: Agent, options: AgentOptions): void {
+    const { provider, model, reasoningEffort } = options
+    if (!provider || !model) return
+    const previous = agent.model.current()
+    const selection: ModelSelection = { provider, model, ...reasoningEffort === undefined ? {} : { reasoningEffort } }
+    if (selection.reasoningEffort === undefined && previous !== undefined
+      && previous.provider === selection.provider && previous.model === selection.model
+      && previous.reasoningEffort !== undefined) {
+      selection.reasoningEffort = previous.reasoningEffort
+    }
+    agent.model.select(selection)
   }
 
   /** Report a contained declarative-start failure to identity-bound consumers. */
@@ -589,17 +415,19 @@ export class AgentLoop extends Service implements AgentFactory {
     await this.waitForDrainingConfiguredIdentity(ownerCtx, sessionId)
     if (!this.ownership.isActive()) return
     try {
-      await this.resumeWith(ownerCtx, persistence, { resumeSessionId: sessionId, agentOptions })
+      await this.resumeWith(ownerCtx, persistence, {
+        resumeSessionId: sessionId,
+        agentOptions,
+        setup: (_agentCtx, agent) => { this.applyConfiguredRoute(agent, agentOptions) },
+      })
       return
     } catch (error: unknown) {
       if (!this.ownership.isActive()) return
-      // A load is the per-id serialization barrier for eager write-behind and
-      // lifecycle retirement. Only a genuinely absent artifact falls back to
-      // first creation; corruption and backend failures stay loud.
-      const exists = (await persistence.list()).some(header => header.id === sessionId)
-      if (exists) throw error
+      // Only a genuinely absent stored session falls back to first creation;
+      // corruption, ownership conflicts, and backend failures stay loud.
+      if (!(error instanceof SessionPersistenceNotFoundError)) throw error
     }
-    this.create(sessionId, agentOptions, meta)
+    await this.create(sessionId, agentOptions, meta)
   }
 
   /** Wait for a draining same-id lifecycle to finish registry teardown. */
@@ -626,32 +454,23 @@ export class AgentLoop extends Service implements AgentFactory {
   }
 
   /**
-   * Construct the driver, scope, and one memoized reverse teardown for a new
-   * agent. The teardown is registered with the factory and the owner fiber
-   * BEFORE publication, so a mid-setup unload rolls everything back; `signal`
-   * fuses caller cancellation with lifecycle teardown for setup awaits.
+   * Own initialization and teardown from an acquired Session to a published Agent.
+   * Registers factory teardown and caller cancellation before constructing the scope.
+   * Failed initialization drains cleanup while retaining stored events and inbox input.
+   * @param ownerCtx - caller context that owns the Agent lifecycle.
+   * @param options - acquired Session/write handle, loop options, start source, setup, and cancellation.
+   * @returns the initialized Agent and its shared disposer.
    */
-  private prepare(ownerCtx: Context, id: SessionId, options: AgentOptions, session: Session, callerSignal?: AbortSignal): PreparedAgent {
-    const effectiveOptions = resolveAgentOptions(options, this.settingsSource())
-    assertAgentOptions(effectiveOptions)
-    ownerCtx.fiber.assertActive()
-    // Every caller reaches prepare() synchronously from a service method
-    // whose Cordis dispatch already requires the live factory fiber, or
-    // re-checks ownership itself after its awaits (resume's load barrier).
-    /* v8 ignore next -- unreachable backstop, see above */
-    if (!this.ownership.isActive()) throw new Error('agent loop is not active')
-    if (callerSignal?.aborted) {
-      throw callerSignal.reason instanceof Error
-        ? callerSignal.reason
-        : new Error(`agent "${id}" creation aborted`, { cause: callerSignal.reason })
-    }
+  private async initializeAgent(
+    ownerCtx: Context,
+    options: AgentInitializationOptions,
+  ): Promise<AgentHandle> {
+    const { session, agentOptions, source, stored, setup, signal: callerSignal } = options
+    const id = session.id
     const loopCtx = this.runtime.ctx
 
-    // Deactivation fuses three owners, each with its own reason: the caller's
-    // cancellation signal, the owner fiber's unload, and factory teardown.
-    // It is registered BEFORE any resource exists, over mutable slots, so an
-    // unload arriving while the scope is still minting finds a working
-    // disposer instead of a leak.
+    // The caller's signal governs creation. Owner disposal and factory
+    // shutdown can end the Agent's lifetime both during and after creation.
     const abort = new AbortController()
     const onCallerAbort = (): void => {
       abort.abort(callerSignal?.reason instanceof Error
@@ -666,52 +485,125 @@ export class AgentLoop extends Service implements AgentFactory {
     let detachSession: (() => void) | undefined
     let detachAgent: (() => void) | undefined
     let disposing: Promise<void> | undefined
+    let publication: ReturnType<typeof Promise.withResolvers<void>> | undefined
+    let ready = false
     const machineReady = Promise.withResolvers<void>()
     // Reverse teardown, memoized so every racing owner awaits one quiescence:
-    // stop the machine, leave the registries, unwind the scope, release
-    // bookkeeping.
-    const dispose = (ownerTriggered = false): Promise<void> => (disposing ??= (async () => {
-      abort.abort(new Error(`agent "${id}" lifecycle disposed`))
+    // stop the machine, unwind the scope, drain and close the session's write
+    // path, leave the registries, release bookkeeping.
+    const teardown = (): Promise<void> => (disposing ??= (async () => {
+      abort.abort(new Error(this.ownership.isActive()
+        ? `agent "${id}" lifecycle disposed`
+        : 'agent loop is not active'))
       callerSignal?.removeEventListener('abort', onCallerAbort)
       this.ownership.signal.removeEventListener('abort', onFactoryTeardown)
+      // Teardown failures are collected, never swallowed: registry, scope,
+      // and ownership cleanup always run to quiescence, then the memoized
+      // disposal rejects with what failed so every racing owner observes it.
+      const failures: unknown[] = []
       try {
+        // Creation listeners retain the session and scope through their awaits.
+        if (publication !== undefined) await publication.promise
         // Disposal IS a disposed-cause cancel followed by quiescence. New work
         // sent after this point is the sender's bug — the registries are about
         // to drop the agent, so nothing should still hold it.
+        /* v8 ignore next -- Cordis effect teardown waits for synchronous setup before observing the machine slot. */
         if (machine === undefined) await machineReady.promise
+        /* v8 ignore next -- setup failure untracks this disposer before resolving without a machine. */
         if (machine !== undefined) {
-          machine.cancel({ kind: 'disposed' })
+          try {
+            machine.cancel({ kind: 'disposed' }, { keepInbox: !ready })
+          } catch (error: unknown) {
+            failures.push(error)
+          }
+          // A failed queue write must not release resources underneath work.
           await machine.whenIdle()
-          await machine.scope.dispose()
         }
-      } finally {
-        try {
-          detachAgent?.()
-          detachSession?.()
-        } finally {
-          untrack()
-          if (!ownerTriggered) await unfollowOwner()
-        }
+      } catch (error: unknown) {
+        failures.push(error)
       }
+      try {
+        await machine?.scope.dispose()
+      } catch (error: unknown) {
+        failures.push(error)
+      }
+      // Close drains events already routed into the handle. The backend's
+      // live-event listeners must stay mounted through driver shutdown to
+      // receive all closing events. A failed final drain is retained here
+      // rather than logged away.
+      try {
+        await stored?.handle.close()
+      } catch (error: unknown) {
+        failures.push(error)
+      }
+      try {
+        detachAgent?.()
+        detachSession?.()
+      } finally {
+        untrack()
+      }
+      throwCollectedFailures(failures, `agent "${id}" disposal failed`)
     })())
-    const untrack = this.ownership.track(dispose)
+    let unfollowScope: (() => Promise<void> | void) | undefined
     let unfollowOwner: () => Promise<void> | void
+    const dispose = async (): Promise<void> => {
+      try {
+        await teardown()
+      } finally {
+        await Promise.all([unfollowOwner(), unfollowScope?.()])
+      }
+    }
+    const untrack = this.ownership.track(dispose)
     try {
-      unfollowOwner = ownerCtx.effect(() => () => {
-        // Owner disposal owns the same quiescence boundary. Its teardown skips
-        // unregistering this already-running owner effect from inside itself.
-        if (disposing !== undefined) return
-        abort.abort(new Error(`agent "${id}" setup aborted: owner disposed during setup`))
-        return dispose(true)
+      assertAgentOptions(agentOptions)
+      ownerCtx.fiber.assertActive()
+      // Factory dispatch and resume's load barrier already require a live owner.
+      /* v8 ignore next -- unreachable backstop for factory ownership */
+      if (!this.ownership.isActive()) throw new Error('agent loop is not active')
+      if (callerSignal?.aborted) {
+        throw callerSignal.reason instanceof Error
+          ? callerSignal.reason
+          : new Error(`agent "${id}" creation aborted`, { cause: callerSignal.reason })
+      }
+      const lastTurn = loopCtx.agents.turnBoundaryOf(session).lastTurn
+      const projections = {
+        modelSelection: this.modelProjectionHandle.readerFor(session),
+        inbox: this.inboxProjectionHandle.readerFor(session),
+      }
+      unfollowOwner = ownerCtx.effect(function* () {
+        const created = machine = new ReactLoopAgent(
+          loopCtx, id, agentOptions, session,
+          projections,
+          lastTurn, abort.signal,
+        )
+        machineReady.resolve()
+        // Adopt the scope on its original fiber so it cannot unload before teardown.
+        // A loop already unloading during minting owns the provisional scope itself.
+        if (!INACTIVE_STATES.has(loopCtx.fiber.state)) {
+          unfollowScope = loopCtx.effect(function* () {
+            yield created.scope.rawDispose
+            yield () => teardown()
+          }, `agentLoop.scope(${id})`)
+        }
+        yield async () => {
+          abort.abort(new Error(`agent "${id}" setup aborted: owner disposed during setup`))
+          try {
+            await teardown()
+          } finally {
+            await unfollowScope?.()
+          }
+        }
       }, `agentLoop.lifecycle(${id})`)
-      /* v8 ignore start -- ctx.effect throws only on an inactive fiber, which assertActive() above already rejected */
     } catch (error: unknown) {
+      machineReady.resolve()
       untrack()
       callerSignal?.removeEventListener('abort', onCallerAbort)
       this.ownership.signal.removeEventListener('abort', onFactoryTeardown)
+      await stored?.handle.close().catch((_closeError: unknown) => {
+        // Initialization failure remains primary when releasing the acquired handle fails.
+      })
       throw error
     }
-    /* v8 ignore stop */
 
     const assertLive = (): void => {
       if (!abort.signal.aborted) return
@@ -722,33 +614,45 @@ export class AgentLoop extends Service implements AgentFactory {
       throw abort.signal.reason instanceof Error ? abort.signal.reason : new Error(String(abort.signal.reason))
     }
     try {
-      const agent = machine = new ReactLoopAgent(loopCtx, id, effectiveOptions, session)
-      machineReady.resolve()
+      /* v8 ignore next -- a synchronous effect exhausts the generator before returning */
+      if (machine === undefined) throw new Error(`agent "${id}" lifecycle did not construct its driver`)
+      const agent = machine
       assertLive()
 
-      return {
-        agent,
-        signal: abort.signal,
-        publish: (source) => {
+      return await agent.runMaintenance(async () => {
+        publication = Promise.withResolvers<void>()
+        try {
+          assertLive()
+          await this.appendUnstoredSuffix(stored, session)
           assertLive()
           detachSession = agent.ctx.sessions.enter(session)
-          detachAgent = loopCtx.agents.enter(agent, ownerCtx.agent)
           agent.ctx.sessions.announce(session)
           assertLive()
-          loopCtx.agents.announce(agent)
+          const setupCommit = await raceAbort(setup?.(agent.ctx, agent), abort.signal, id)
           assertLive()
-          // A synchronous announce/session-start listener may have started
-          // teardown; the machine is already live (delivery works from the
-          // session-start extension point), so only the liveness recheck is owed.
-          emitAgentEvent(loopCtx, agent, 'agent/session-start', { source })
+          setupCommit?.commit()
           assertLive()
+          // The mounted backend routes announced live events into the active
+          // write handle by session id; the loop only owns the handle itself.
+          detachAgent = loopCtx.agents.enter(agent)
+          await loopCtx.agents.announce(agent, source, abort.signal)
+          assertLive()
+          ready = true
+          callerSignal?.removeEventListener('abort', onCallerAbort)
           return { agent, dispose }
-        },
-        dispose,
-      }
+        } catch (error: unknown) {
+          // Failed initialization must not release queued input into a new turn.
+          agent.cancel({ kind: 'disposed' }, { keepInbox: true })
+          throw error
+        } finally {
+          publication.resolve()
+          publication = undefined
+        }
+      })
     } catch (error: unknown) {
-      machineReady.resolve()
-      void dispose()
+      await dispose().catch((_disposeError: unknown) => {
+        // Initialization failure remains primary after cleanup reaches quiescence.
+      })
       throw error
     }
   }
@@ -756,74 +660,102 @@ export class AgentLoop extends Service implements AgentFactory {
   /**
    * Create an agent and session under one caller-supplied identity, owned by
    * the accessing fiber. Constructor-driven config calls mint a fresh combined
-   * id before entering this boundary.
+   * id before entering this boundary. When a persistence backend is mounted,
+   * the session's durable identity and any seed are stored before publication.
    * @param id - shared agent/session identity.
    * @param options - concrete loop options.
    * @param meta - optional fresh-session workspace metadata.
    * @returns the published running agent.
    */
-  create(id: SessionId, options: AgentOptions = {}, meta: Pick<SessionHeader, 'cwd'> = {}): Agent {
+  async create(id: SessionId, options: AgentOptions = {}, meta: Pick<SessionHeader, 'cwd'> = {}): Promise<Agent> {
     using preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(id, { meta }))
-    const prepared = this.prepare(this.ctx, id, options, preparation.session)
-    try {
-      return prepared.publish('startup').agent
-    } catch (error: unknown) {
-      void prepared.dispose()
-      throw error
-    }
+    const stored = await this.createStoredSession(preparation.session)
+    return (await this.initializeAgent(this.ctx, {
+      session: preparation.session,
+      stored,
+      agentOptions: options,
+      source: 'startup',
+    })).agent
+  }
+
+  /**
+   * Take a fresh session's write ownership when persistence is mounted.
+   * The constructor seed is stored before Session store entry. Setup then
+   * appends through the live event feed; creation failure retains any events
+   * already written to the handle.
+   * @param session - the unpublished session to store.
+   * @param signal - optional cancellation forwarded to the backend create.
+   * @param parentSource - fork parent and cut; the constructor log is stored at creation.
+   * @returns the owned handle and stored cursor, or `undefined` without a backend.
+   */
+  private async createStoredSession(
+    session: Session, signal?: AbortSignal, parentSource?: CreateAgentOptions['parentSource'],
+  ): Promise<StoredSession | undefined> {
+    const persistence = this.runtime.ctx.get('sessionPersistence')
+    if (persistence === undefined) return undefined
+    // oxlint-disable-next-line typescript/no-deprecated -- The stored log includes constructor-generated markers.
+    const stored = parentSource === undefined ? undefined : { ...parentSource, events: session.snapshotEvents() }
+    const handle = await persistence.create(session.header, {
+      inheritedEventCount: session.inheritedEventCount,
+      ...stored === undefined ? {} : { parentSource: stored },
+      ...signal === undefined ? {} : { signal },
+    })
+    return { handle, storedCount: stored?.events.length ?? 0 }
+  }
+
+  /**
+   * Durably store the session events appended since the last stored cursor.
+   * @param stored - the session's owned handle and stored cursor, if any.
+   * @param session - the unpublished session whose suffix is stored.
+   */
+  private async appendUnstoredSuffix(stored: StoredSession | undefined, session: Session): Promise<void> {
+    if (stored === undefined) return
+    // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
+    const suffix = session.snapshotEvents(SessionLogOffset(stored.storedCount))
+    if (suffix.length > 0) await stored.handle.append(suffix)
+    stored.storedCount += suffix.length
   }
 
   /**
    * Create an owned agent on a caller-supplied session id.
    * @param ownerCtx - caller context that structurally owns the lifecycle.
-   * @param options - identities, session seed/metadata, loop options, setup, and cancellation.
+   * @param options - identities, optional live parent, session seed/metadata, loop options, setup, and cancellation.
    * @returns the published handle.
    */
   async createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> {
     const preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(options.sessionId, {
       ...options.seed === undefined ? {} : { seed: options.seed },
       ...options.meta === undefined ? {} : { meta: options.meta },
+      ...options.inheritedEventCount === undefined ? {} : { inheritedEventCount: options.inheritedEventCount },
     }))
-    const published = this.setupAndPublish(
-      ownerCtx,
-      options.sessionId,
-      preparation,
-      options.agentOptions ?? {},
-      options.setup,
-      options.signal,
-      'startup',
-    )
+    const published = (async () => {
+      using ownedPreparation = preparation
+      // raceAbortCall closes a handle that finishes creating after cancellation.
+      const stored = options.signal === undefined
+        ? await this.createStoredSession(ownedPreparation.session, undefined, options.parentSource)
+        : await raceAbortCall(
+          () => this.createStoredSession(ownedPreparation.session, options.signal, options.parentSource),
+          options.signal,
+          options.sessionId,
+          (abandoned) => { void abandoned?.handle.close().catch(() => {}) },
+        )
+      return await this.initializeAgent(ownerCtx, {
+        session: ownedPreparation.session,
+        stored,
+        agentOptions: options.agentOptions ?? {},
+        setup: options.setup,
+        signal: options.signal,
+        source: 'startup',
+      })
+    })()
     this.ownership.trackWrapper(published)
     return published
-  }
-
-  /** Prepare one Agent around an acquired Session, run setup, and publish it. */
-  private async setupAndPublish(
-    ownerCtx: Context,
-    id: SessionId,
-    preparation: SessionPreparation,
-    agentOptions: AgentOptions,
-    setup: AgentSetup | undefined,
-    signal: AbortSignal | undefined,
-    source: SessionStartSource,
-  ): Promise<AgentHandle> {
-    using ownedPreparation = preparation
-    const session = ownedPreparation.session
-    const prepared = this.prepare(ownerCtx, id, agentOptions, session, signal)
-    try {
-      const setupCommit = await raceAbort(setup?.(prepared.agent.ctx), prepared.signal, id)
-      setupCommit?.commit()
-      return prepared.publish(source)
-    } catch (error: unknown) {
-      await prepared.dispose()
-      throw error
-    }
   }
 
   /**
    * Resume an owned agent from the configured persistence service.
    * @param ownerCtx - caller context that owns load, setup, and the live lifecycle.
-   * @param options - persisted identity, loop options, setup, and cancellation.
+   * @param options - persisted identity, optional live parent, loop options, setup, and cancellation.
    * @returns the published handle.
    */
   async resume(ownerCtx: Context, options: ResumeAgentOptions): Promise<AgentHandle> {
@@ -842,9 +774,9 @@ export class AgentLoop extends Service implements AgentFactory {
   ): Promise<AgentHandle> {
     const id = options.resumeSessionId
     const published = (async () => {
-      // The load may outlive its owner: race it against caller cancellation,
-      // owner-fiber unload, and factory teardown so a never-settling backend
-      // cannot pin the identity.
+      // The open and read may outlive their owner: race them against caller
+      // cancellation, owner-fiber unload, and factory teardown so a
+      // never-settling backend cannot pin the identity.
       const ownerAbort = new AbortController()
       const unfollowOwner = ownerCtx.effect(() => () => {
         ownerAbort.abort(new Error(`agent "${id}" setup aborted: owner disposed during setup`))
@@ -854,31 +786,54 @@ export class AgentLoop extends Service implements AgentFactory {
         ownerAbort.signal,
         this.ownership.signal,
       ])
+      let handle: SessionHandle | undefined
+      let stored: StoredSession | undefined
       let preparation: SessionPreparation | undefined
       try {
         try {
-          preparation = await raceAbortCall(
-            () => persistence.prepare(id, fused),
+          // Taking write ownership FIRST excludes a concurrent resume of the
+          // same id (in this process, a live agent's handle holds the claim).
+          handle = await raceAbortCall(
+            () => persistence.open(id, 'write', { signal: fused }),
             fused,
             id,
-            (abandoned) => { abandoned[Symbol.dispose]() },
+            (abandoned) => { void abandoned.close() },
           )
+          // Semantic crash repair is the agent layer's job: persistence hands
+          // back the physically valid log; an interrupted final turn receives
+          // synthetic closers (missing tool errors, step/end, turn/end) that
+          // are appended through the same handle as an ordinary batch.
+          const coldRead = await handle.read(0, undefined, { signal: fused })
+          fused.throwIfAborted()
+          const persisted = coldRead.events
+          const closers = interruptedTurnClosers(persisted)
+          if (closers.length > 0) await handle.append(closers)
+          preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(id, {
+            seed: [...persisted, ...closers],
+            meta: structuredClone(handle.header),
+            inheritedEventCount: handle.inheritedEventCount,
+            eventState: coldRead.eventState,
+          }))
+          stored = { handle, storedCount: persisted.length + closers.length }
+          await this.appendUnstoredSuffix(stored, preparation.session)
         } finally {
           await unfollowOwner()
         }
         ownerCtx.fiber.assertActive()
         if (!this.ownership.isActive()) throw new Error('agent loop is not active')
-        return await this.setupAndPublish(
-          ownerCtx,
-          id,
-          preparation,
-          options.agentOptions ?? {},
-          options.setup,
-          options.signal,
-          'resume',
-        )
+        const owned = stored
+        handle = undefined // initializeAgent owns the write handle through rollback and teardown.
+        return await this.initializeAgent(ownerCtx, {
+          session: preparation.session,
+          stored: owned,
+          agentOptions: options.agentOptions ?? {},
+          setup: options.setup,
+          signal: options.signal,
+          source: 'resume',
+        })
       } finally {
         preparation?.[Symbol.dispose]()
+        await handle?.close().catch(() => {})
       }
     })()
     this.ownership.trackWrapper(published)

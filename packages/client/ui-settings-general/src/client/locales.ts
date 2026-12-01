@@ -1,24 +1,73 @@
 /** Shell chrome and General-nav dictionaries; feature rows own their copy. */
 
-/** Simplified Chinese dictionary (the key-set source of truth). */
-export const zh = {
-  'trigger': '设置',
-  'title': '设置',
-  'close': '关闭',
-  'openDocument': '打开配置文件',
-  'openDocument.error': '无法打开配置文件',
-  'general.nav': '通用设置',
-} satisfies Record<string, string>
-
-/** The settings namespace key union. */
-export type SettingsKey = keyof typeof zh
-
-/** English dictionary, checked complete against the zh key set. */
+/** English dictionary (the key-set source of truth). */
 export const en = {
+  'desktop.channel.title': 'Update channel',
+  'desktop.channel.description': 'Stable is suitable for everyday use. Development offers early access to new features but may be unstable.',
+  'desktop.channel.stable': 'Stable',
+  'desktop.channel.nightly': 'Development',
+  'desktop.channel.unavailable': 'Configuration unavailable',
+  'desktop.channel.error': 'Could not apply update settings. Open the desktop update indicator for details.',
+  'desktop.channel.readError': 'Could not read the update channel. Restart the app.',
+  'desktop.update.configurationFailed': 'Could not apply update settings. Open the desktop update indicator for details.',
+  'desktop.channel.result.applied': 'Update channel changed',
+  'desktop.channel.result.configuration': 'Settings file error; updates are paused',
+  'desktop.channel.details': 'View details',
+  'desktop.channel.result.save': 'Could not save',
+  'desktop.channel.result.uncertain': 'Settings save error',
+  'desktop.channel.result.format': 'Could not save: invalid settings file',
+  'desktop.channel.result.permission': 'Could not save: permission denied',
+  'desktop.channel.result.apply': 'Settings save error',
+  'desktop.update.configuration.read': 'Updates paused: cannot read settings file',
+  'desktop.update.configuration.format': 'Updates paused: invalid settings file',
+  'desktop.update.configuration.channel': 'Updates paused: channel must be nightly or stable',
+  'desktop.update.configuration.cleanup': 'Updates paused: cannot discard previous update; restart the app',
   'trigger': 'Settings',
+  'shortcut.open': 'Open settings',
+  'desktop.update.available': 'Update',
+  'desktop.update.checking': 'Checking for updates…',
+  'desktop.update.progress': '{percent}%',
+  'desktop.update.verifying': 'Verifying update files…',
+  'desktop.update.installing': 'Preparing to restart…',
+  'desktop.update.ready': 'Install and Restart',
+  'desktop.update.retry': 'Retry update',
+  'desktop.update.versionDetail': '{label}: {version}',
+  'desktop.update.downloadDetail': 'Downloading update: {percent}%\nTarget version: {version}',
+  'desktop.update.checkFailed': 'Could not check for updates. Please try again later.',
+  'desktop.update.downloadFailed': 'Could not download the update. Please try again.',
+  'desktop.update.downloadSpaceFailed': 'Not enough disk space to download the update. Free up space, then retry.',
+  'desktop.update.downloadPermissionFailed': 'Cannot write the update files. Check the folder permissions and retry.',
+  'desktop.update.downloadBusyFailed': 'An update file is in use. Close the program using it, then retry.',
+  'desktop.update.installFailed': 'Could not install the update. Please try again later.',
+  'desktop.update.checkNetworkFailed': 'Could not check for updates. Check your connection and try again.',
+  'desktop.update.downloadNetworkFailed': 'Could not download the update. Check your connection and try again.',
+  'desktop.update.installNetworkFailed': 'Could not install the update. Check your connection and try again.',
+  'desktop.update.fullscreenTimeout': 'Could not exit fullscreen. Exit fullscreen, then retry the update.',
+  'desktop.update.stopFailed': 'Could not safely stop the tasks. The update has not been installed. Please try again later.',
+  'desktop.update.tasksChanged': 'New tasks have started. Confirm again to stop the tasks and update.',
+  'desktop.update.tasksUnavailable': 'Task status is unavailable. Try updating again when the workspace is ready.',
   'title': 'Settings',
   'close': 'Close',
   'openDocument': 'Open configuration file',
   'openDocument.error': 'Could not open configuration file',
   'general.nav': 'General',
-} satisfies Record<SettingsKey, string>
+  'general.currentVersion': 'Current version: {version}',
+  'developerTools.title': 'Show coding view',
+  'developerTools.error': 'Could not save. Please try again.',
+  'developerTools.description': 'Shows trajectory, code diffs, and all Agent presets',
+  'connection.error': 'Disconnected',
+  'connection.connecting': 'Reconnecting',
+  'connection.connected': 'Connected',
+  'connection.reconnect': 'Disconnected, reconnect now',
+  'connection.restart': 'Reconnecting, reconnect now',
+  'hostRelease.title': 'Service version changed',
+  'hostRelease.description': 'The service version changed. This page paused live updates; reload to load the new version.',
+  'hostRelease.service': 'Service',
+  'hostRelease.page': 'Page',
+  'hostRelease.unknown': 'Unknown',
+  'hostRelease.reload': 'Reload to load the new version',
+  'hostRelease.later': 'Not now',
+} satisfies Record<string, string>
+
+/** The settings namespace key union. */
+export type SettingsKey = keyof typeof en

@@ -15,6 +15,9 @@
       "path": "../../../vendor/cordis"
     },
     {
+      "path": "../../util/error"
+    },
+    {
       "path": "../../core/tools"
     },
     {
@@ -22,9 +25,6 @@
     },
     {
       "path": "../../core/session"
-    },
-    {
-      "path": "../../settings/settings"
     },
     {
       "path": "../../core/system-prompt"
@@ -37,9 +37,6 @@
     },
     {
       "path": "../../session/session-projection"
-    },
-    {
-      "path": "../../runtime-diagnostics/invariants"
     }
   ]
 }

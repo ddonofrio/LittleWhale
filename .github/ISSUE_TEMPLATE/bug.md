@@ -1,22 +1,25 @@
 ---
 name: Bug
-about: 记录现有预期行为的失效
-title: ''
-labels: ''
-assignees: ''
+about: Existing expected behavior is broken
 type: Bug
 ---
 
-<!-- 标题写中文行动或结果句；外露正文不超过 50 单位。 -->
-一句话说明错误结果。
+## Summary
 
-<details>
-<summary>复现、预期与验收</summary>
+<!-- Briefly describe what went wrong and which users or scenarios are affected. -->
 
-- 复现步骤：
-- 实际结果：
-- 预期结果：
-- 环境：
-- 验收条件：
+## Reproduction
 
-</details>
+<!-- List the minimal steps, input, or code that reliably trigger the problem. -->
+
+## Current behavior
+
+<!-- Describe the actual result, with the necessary error messages, logs, or screenshots. -->
+
+## Expected behavior
+
+<!-- Describe the correct result. -->
+
+## Environment
+
+<!-- Describe the relevant version, platform, configuration, or runtime conditions. -->

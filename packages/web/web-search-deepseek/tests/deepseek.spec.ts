@@ -1,12 +1,19 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
-import WebRuntime from '@deepseek-ai/dsh-web'
+import { createLaunchEnvironmentSnapshot, DSH_LAUNCH_ENVIRONMENT_KEY } from '@deepseek-ai/dsh-launch-environment'
+import LlmRuntime from '@deepseek-ai/dsh-llm'
+import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
+import SessionStore, { type SessionId } from '@deepseek-ai/dsh-session'
+import WebRuntime, { WebError, type WebSearchResult } from '@deepseek-ai/dsh-web'
 import {
   DeepSeekSearchProvider,
   DEEPSEEK_PROVIDER_ID,
@@ -17,9 +24,47 @@ import type { AnthropicResponse } from '@deepseek-ai/dsh-web-search-deepseek/src
 
 /** Construct the provider over a fixed options value; production passes a live thunk. */
 import type { DeepSeekSearchProviderOptions } from '@deepseek-ai/dsh-web-search-deepseek'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 const searchProvider = (options: DeepSeekSearchProviderOptions): DeepSeekSearchProvider =>
   new DeepSeekSearchProvider(() => options)
+
+/** The provider's credential resolver. */
+type Authorize = NonNullable<DeepSeekSearchProviderOptions['authorize']>
+
+/**
+ * A resolver releasing the referenced key that `key(endpoint)` reads, in both API-key headers as `ctx.deepseekAuth`
+ * releases it for this provider; an empty key releases nothing.
+ */
+function releasedKey(key: (endpoint: string) => Promise<string | undefined>): Authorize {
+  return async (endpoint) => {
+    const value = await key(endpoint)
+    if (value === undefined || value.length === 0) return undefined
+    return { kind: 'api-key', headers: { 'x-api-key': value, 'authorization': `Bearer ${value}` } }
+  }
+}
+
+/**
+ * A resolver releasing the referenced API key that `key` reads, in both API-key headers as `ctx.deepseekAuth` releases
+ * it for this provider; no key releases nothing.
+ */
+function keyCredential(key: () => Promise<string | undefined>): Authorize {
+  return async () => {
+    const value = await key()
+    return value === undefined ? undefined : { kind: 'api-key', headers: { 'x-api-key': value, 'authorization': `Bearer ${value}` } }
+  }
+}
+
+/** Return the provider's rejected WebError, or propagate an unexpected outcome. */
+async function rejectedWebError(operation: Promise<unknown>): Promise<WebError> {
+  try {
+    await operation
+  } catch (error: unknown) {
+    if (error instanceof WebError) return error
+    throw error
+  }
+  throw new Error('expected search operation to reject')
+}
 
 const options = {
   apiKey: 'ds-key',
@@ -82,6 +127,33 @@ describe('mapAnthropicResponse', () => {
       ],
       truncated: false,
     })
+  })
+
+  it('takes the snippet an item carries, and the citation excerpt only for an item without one', () => {
+    const result = mapAnthropicResponse({
+      content: [
+        { type: 'text', citations: [
+          { url: 'https://own.test', cited_text: 'answer text citing own' },
+          { url: 'https://empty.test', cited_text: 'excerpt for empty' },
+          { url: 'https://null.test', cited_text: 'excerpt for null' },
+        ] },
+        {
+          type: 'web_search_tool_result',
+          content: [
+            { type: 'web_search_result', url: 'https://own.test', snippet: 'page excerpt' },
+            { type: 'web_search_result', url: 'https://uncited.test', snippet: 'uncited page excerpt' },
+            { type: 'web_search_result', url: 'https://empty.test', snippet: '' },
+            { type: 'web_search_result', url: 'https://null.test', snippet: null },
+          ],
+        },
+      ],
+    })
+    expect(result.sources).toEqual([
+      { url: 'https://own.test', snippet: 'page excerpt' },
+      { url: 'https://uncited.test', snippet: 'uncited page excerpt' },
+      { url: 'https://empty.test', snippet: 'excerpt for empty' },
+      { url: 'https://null.test', snippet: 'excerpt for null' },
+    ])
   })
 
   it('dedupes repeated urls across result blocks (first wins)', () => {
@@ -155,9 +227,14 @@ describe('DeepSeekSearchProvider availability', () => {
     expect(searchProvider(options).available()).toBe(true)
   })
 
-  it('is misconfigured when the base URL is unparseable', () => {
-    expect(searchProvider({ ...options, baseURL: 'not a url' }).available()).toBe(false)
+  it('is available with only a credential resolver', () => {
+    expect(searchProvider({ ...options, apiKey: '', authorize: releasedKey(async () => 'released-key') }).available()).toBe(true)
   })
+
+  it.each(['not a url', 'https://user@api.deepseek.test/anthropic/v1', 'https://:secret@api.deepseek.test/anthropic/v1'])(
+    'is misconfigured when the base URL is %s, which does not parse or embeds credentials', (baseURL) => {
+      expect(searchProvider({ ...options, baseURL }).available()).toBe(false)
+    })
 
   it('is misconfigured when request limits are not positive integers', () => {
     expect(searchProvider({ ...options, maxTokens: 0 }).available()).toBe(false)
@@ -167,12 +244,26 @@ describe('DeepSeekSearchProvider availability', () => {
 })
 
 describe('DeepSeekSearchProvider request mapping', () => {
+  it.each(['bad key', '非法密钥'])('rejects malformed referenced keys before a legacy request: %s', async (value) => {
+    const ctx = new Context()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      ctx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot([{ source: 'process', values: { DEEPSEEK_API_KEY: value } }]))
+      await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
+      await ctx.plugin(DeepSeekAuth)
+      await ctx.plugin(deepseekPlugin)
+      await expect(ctx.web.search({ query: 'q' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_ERROR' })
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('records and posts the same Anthropic Messages request with the web_search server tool', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse(searchResponse()))
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init: RequestInit = {}) => jsonResponse(searchResponse()))
     const recordRequest = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     await searchProvider({ ...options, recordRequest }).search({ query: 'hello' })
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    const [url, init = {}] = fetchMock.mock.calls[0]!
     expect(url).toBe('https://api.deepseek.test/anthropic/v1/messages')
     expect(init).toMatchObject({ method: 'POST', redirect: 'error' })
     const headers = init.headers as Record<string, string>
@@ -184,6 +275,7 @@ describe('DeepSeekSearchProvider request mapping', () => {
       max_tokens: 4096,
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Perform a web search for the query: hello' }] }],
       tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }],
+      thinking: { type: 'disabled' },
     }
     expect(JSON.parse(init.body as string)).toEqual(body)
     expect(recordRequest).toHaveBeenCalledOnce()
@@ -196,12 +288,96 @@ describe('DeepSeekSearchProvider request mapping', () => {
   })
 
   it('forwards the abort signal', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse(searchResponse()))
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init: RequestInit = {}) => jsonResponse(searchResponse()))
     vi.stubGlobal('fetch', fetchMock)
     const controller = new AbortController()
     await searchProvider(options).search({ query: 'q' }, controller.signal)
-    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    const [, init = {}] = fetchMock.mock.calls[0]!
     expect(init.signal).toBe(controller.signal)
+  })
+})
+
+describe('DeepSeekSearchProvider credential release', () => {
+  /** Stub fetch and read back the endpoint and headers of its first call. */
+  function captureFetch() {
+    // The provider always passes the endpoint as a string.
+    const fetchMock = vi.fn(async (_input: string, _init?: RequestInit) => jsonResponse(searchResponse()))
+    vi.stubGlobal('fetch', fetchMock)
+    return {
+      fetchMock,
+      first: () => {
+        const [url, init] = fetchMock.mock.calls[0] ?? []
+        return { url: url ?? '', headers: (init?.headers ?? {}) as Record<string, string> }
+      },
+    }
+  }
+
+  it('sends only the released key for the dispatched endpoint, ahead of the literal key', async () => {
+    const { first } = captureFetch()
+    const resolveKey = vi.fn(async (_endpoint: string) => 'released-key')
+    await searchProvider({ ...options, authorize: releasedKey(resolveKey) }).search({ query: 'q' })
+    const { url, headers } = first()
+    expect(resolveKey).toHaveBeenCalledWith(url)
+    expect(headers).toMatchObject({ 'x-api-key': 'released-key', 'authorization': 'Bearer released-key' })
+  })
+
+  it.each([undefined, ''])('sends the literal key when the resolver releases %j', async (key) => {
+    const { first } = captureFetch()
+    await searchProvider({ ...options, authorize: releasedKey(async () => key) }).search({ query: 'q' })
+    const { headers } = first()
+    expect(headers['x-api-key']).toBe('ds-key')
+  })
+
+  it('maps a resolver rejection to WEB_PROVIDER_ERROR without dispatching', async () => {
+    const { fetchMock } = captureFetch()
+    await expect(searchProvider({
+      ...options,
+      authorize: releasedKey(() => Promise.reject(new Error('storage failed'))),
+    }).search({ query: 'q' }))
+      .rejects.toThrow(expect.objectContaining({
+        code: 'WEB_PROVIDER_ERROR',
+        message: 'DeepSeek search credential resolution failed: Error: storage failed',
+      }))
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('maps a synchronous resolver throw to WEB_PROVIDER_ERROR', async () => {
+    const { fetchMock } = captureFetch()
+    await expect(searchProvider({
+      ...options,
+      authorize: releasedKey(() => { throw new Error('credential service threw') }),
+    }).search({ query: 'q' }))
+      .rejects.toThrow(expect.objectContaining({
+        code: 'WEB_PROVIDER_ERROR',
+        message: 'DeepSeek search credential resolution failed: Error: credential service threw',
+      }))
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('does not send the literal key after cancellation during credential resolution', async () => {
+    const { fetchMock } = captureFetch()
+    const controller = new AbortController()
+    await expect(searchProvider({
+      ...options,
+      authorize: releasedKey(async () => {
+        controller.abort(new Error('caller stopped'))
+        return undefined
+      }),
+    }).search({ query: 'q' }, controller.signal))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_ABORTED' }))
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('aborts while the resolver remains pending', async () => {
+    const { fetchMock } = captureFetch()
+    const controller = new AbortController()
+    const search = searchProvider({
+      ...options,
+      authorize: releasedKey(() => new Promise<string>(() => {})),
+    }).search({ query: 'q' }, controller.signal)
+    controller.abort(new Error('deadline'))
+    await expect(search).rejects.toThrow(expect.objectContaining({ code: 'WEB_ABORTED' }))
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })
 
@@ -216,19 +392,20 @@ describe('DeepSeekSearchProvider settings changes mid-search', () => {
     const resolveApiKey = () => new Promise<string>((resolve) => {
       commitSettings = () => { current = after; resolve('key-from-before') }
     })
-    const fetchMock = vi.fn(async () => jsonResponse(searchResponse()))
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init: RequestInit = {}) => jsonResponse(searchResponse()))
     vi.stubGlobal('fetch', fetchMock)
 
-    const provider = new DeepSeekSearchProvider(() => ({ ...current, resolveApiKey }))
+    const provider = new DeepSeekSearchProvider(() => ({ ...current, authorize: keyCredential(resolveApiKey) }))
     const search = provider.search({ query: 'q' })
     await vi.waitFor(() => { expect(typeof commitSettings).toBe('function') })
     commitSettings()
     await search
 
-    const [endpoint, init] = fetchMock.mock.calls[0] as unknown as [string, { headers: Record<string, string>; body: string }]
+    const [endpoint, init = {}] = fetchMock.mock.calls[0]!
     // The key resolved from `before` must never reach `after`'s origin.
     expect(endpoint).toBe('https://before.test/v1/messages')
-    expect(init.headers['x-api-key']).toBe('key-from-before')
+    expect(new Headers(init.headers).get('x-api-key')).toBe('key-from-before')
+    if (typeof init.body !== 'string') throw new Error('expected JSON request body')
     expect(JSON.parse(init.body)).toMatchObject({ model: 'model-before' })
   })
 })
@@ -244,7 +421,7 @@ describe('DeepSeekSearchProvider error handling', () => {
     await expect(searchProvider({
       ...options,
       apiKey: '',
-      resolveApiKey,
+      authorize: keyCredential(resolveApiKey),
       recordRequest,
     }).search({ query: 'q' }, controller.signal))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_ABORTED' }))
@@ -262,7 +439,7 @@ describe('DeepSeekSearchProvider error handling', () => {
     const search = searchProvider({
       ...options,
       apiKey: '',
-      resolveApiKey,
+      authorize: keyCredential(resolveApiKey),
       recordRequest,
     }).search({ query: 'q' }, controller.signal)
     controller.abort(new Error('deadline'))
@@ -273,15 +450,15 @@ describe('DeepSeekSearchProvider error handling', () => {
   })
 
   it('resolves credentials under an active cancellation signal', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse(searchResponse()))
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init: RequestInit = {}) => jsonResponse(searchResponse()))
     vi.stubGlobal('fetch', fetchMock)
     const controller = new AbortController()
     await expect(searchProvider({
       ...options,
       apiKey: '',
-      resolveApiKey: async () => 'resolved-key',
+      authorize: keyCredential(async () => 'resolved-key'),
     }).search({ query: 'q' }, controller.signal)).resolves.toMatchObject({ truncated: false })
-    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    const [, init = {}] = fetchMock.mock.calls[0]!
     expect((init.headers as Record<string, string>)['x-api-key']).toBe('resolved-key')
   })
 
@@ -290,7 +467,7 @@ describe('DeepSeekSearchProvider error handling', () => {
     await expect(searchProvider({
       ...options,
       apiKey: '',
-      resolveApiKey: () => Promise.reject(new Error('credential backend failed')),
+      authorize: keyCredential(() => Promise.reject(new Error('credential backend failed'))),
     }).search({ query: 'q' }, controller.signal))
       .rejects.toThrow(expect.objectContaining({
         code: 'WEB_PROVIDER_ERROR',
@@ -310,10 +487,10 @@ describe('DeepSeekSearchProvider error handling', () => {
     await expect(searchProvider({
       ...options,
       apiKey: '',
-      resolveApiKey: () => {
+      authorize: keyCredential(() => {
         controller.abort(new Error('resolver cancelled caller'))
         return Promise.resolve('unused-key')
-      },
+      }),
     }).search({ query: 'q' }, controller.signal))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_ABORTED' }))
     expect(fetchMock).not.toHaveBeenCalled()
@@ -322,25 +499,33 @@ describe('DeepSeekSearchProvider error handling', () => {
   it('maps an HTTP error to WEB_PROVIDER_ERROR with the provider message', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: { message: 'rate limited' } }, { status: 429 })))
     await expect(searchProvider(options).search({ query: 'q' }))
-      .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR', message: 'rate limited' }))
+      .rejects.toThrow(expect.objectContaining({
+        code: 'WEB_PROVIDER_ERROR',
+        message: 'DeepSeek API error (HTTP 429): rate limited\n\n'
+          + 'The web request used endpoint "https://api.deepseek.test/anthropic/v1/messages". '
+          + 'Search endpoint configuration is separate from chat. If that endpoint is not intended, '
+          + 'guide the user to Plugins > Built-in plugin settings > Web search and fetch, select DeepSeek server-side search under Search, '
+          + 'and change and save its Base URL. If that settings page is unavailable, the user can set '
+          + 'web-search-deepseek.baseURL to a trusted DeepSeek endpoint. Only the user should choose or change the endpoint.',
+      }))
   })
 
   it('handles a string-form error body', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: 'bad request' }, { status: 400 })))
-    await expect(searchProvider(options).search({ query: 'q' }))
-      .rejects.toThrow(expect.objectContaining({ message: 'bad request' }))
+    const error = await rejectedWebError(searchProvider(options).search({ query: 'q' }))
+    expect(error.message).toContain('DeepSeek API error (HTTP 400): bad request')
   })
 
   it('keeps a status-line message when the error body is not JSON', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('upstream error', { status: 503 })))
-    await expect(searchProvider(options).search({ query: 'q' }))
-      .rejects.toThrow(expect.objectContaining({ message: 'DeepSeek API error (HTTP 503)' }))
+    const error = await rejectedWebError(searchProvider(options).search({ query: 'q' }))
+    expect(error.message).toContain('DeepSeek API error (HTTP 503)')
   })
 
   it('keeps the status-line message when the JSON error body carries no detail', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({}, { status: 500 })))
-    await expect(searchProvider(options).search({ query: 'q' }))
-      .rejects.toThrow(expect.objectContaining({ message: 'DeepSeek API error (HTTP 500)' }))
+    const error = await rejectedWebError(searchProvider(options).search({ query: 'q' }))
+    expect(error.message).toContain('DeepSeek API error (HTTP 500)')
   })
 
   it('maps an abort to WEB_ABORTED', async () => {
@@ -373,37 +558,42 @@ describe('DeepSeekSearchProvider error handling', () => {
   })
 
   it('surfaces an abort during success-body parse as WEB_ABORTED', async () => {
-    const body = { json: () => Promise.reject(new DOMException('aborted', 'AbortError')), ok: true, status: 200 }
-    vi.stubGlobal('fetch', vi.fn(async () => body as unknown as Response))
+    const body = new Response('', { status: 200 })
+    vi.spyOn(body, 'json').mockRejectedValue(new DOMException('aborted', 'AbortError'))
+    vi.stubGlobal('fetch', vi.fn(async () => body))
     await expect(searchProvider(options).search({ query: 'q' }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_ABORTED' }))
   })
 
   it('surfaces an abort during error-body parse as WEB_ABORTED', async () => {
-    const body = { json: () => Promise.reject(new DOMException('aborted', 'AbortError')), ok: false, status: 500 }
-    vi.stubGlobal('fetch', vi.fn(async () => body as unknown as Response))
+    const body = new Response('', { status: 500 })
+    vi.spyOn(body, 'json').mockRejectedValue(new DOMException('aborted', 'AbortError'))
+    vi.stubGlobal('fetch', vi.fn(async () => body))
     await expect(searchProvider(options).search({ query: 'q' }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_ABORTED' }))
   })
 
   it('maps a network failure to WEB_PROVIDER_ERROR', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('connection refused'))))
-    await expect(searchProvider(options).search({ query: 'q' }))
-      .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
+    const error = await rejectedWebError(searchProvider(options).search({ query: 'q' }))
+    expect(error.code).toBe('WEB_PROVIDER_ERROR')
+    expect(error.message).toContain('The web request used endpoint "https://api.deepseek.test/anthropic/v1/messages".')
   })
 
   it('strict mode flows through search(): a prose-only response throws WEB_PROVIDER_ERROR', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ content: [{ type: 'text', text: 'no search happened' }] })))
-    await expect(searchProvider(options).search({ query: 'q' }))
-      .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
+    const error = await rejectedWebError(searchProvider(options).search({ query: 'q' }))
+    expect(error.code).toBe('WEB_PROVIDER_ERROR')
+    expect(error.message).toContain('Search endpoint configuration is separate from chat.')
   })
 })
 
 describe('web-search-deepseek plugin registration', () => {
   it('registers the provider into ctx.web (HMR-safe)', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(searchResponse())))
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, _init: RequestInit = {}) => jsonResponse(searchResponse())))
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
+    await ctx.plugin(DeepSeekAuth)
     const fiber = await ctx.plugin(deepseekPlugin, { apiKey: 'ds-key' })
     await expect(ctx.web.search({ query: 'q' })).resolves.toMatchObject({ truncated: false })
     await fiber.dispose()
@@ -414,6 +604,7 @@ describe('web-search-deepseek plugin registration', () => {
   it('rejects maxTokens: 0 at plugin construction', async () => {
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
+    await ctx.plugin(DeepSeekAuth)
     await expect(ctx.plugin(deepseekPlugin, { apiKey: 'ds-key', maxTokens: 0 }))
       .rejects.toThrow(/maxTokens expected number >= 1/)
   })
@@ -421,6 +612,7 @@ describe('web-search-deepseek plugin registration', () => {
   it('rejects maxUses: 0 at plugin construction', async () => {
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
+    await ctx.plugin(DeepSeekAuth)
     await expect(ctx.plugin(deepseekPlugin, { apiKey: 'ds-key', maxUses: 0 }))
       .rejects.toThrow(/maxUses expected number >= 1/)
   })
@@ -428,6 +620,7 @@ describe('web-search-deepseek plugin registration', () => {
   it('rejects a fractional maxUses at plugin construction', async () => {
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
+    await ctx.plugin(DeepSeekAuth)
     await expect(ctx.plugin(deepseekPlugin, { apiKey: 'ds-key', maxUses: 1.5 }))
       .rejects.toThrow(/maxUses expected number multiple of 1/)
   })
@@ -437,23 +630,24 @@ describe('web-search-deepseek plugin registration', () => {
   })
 
   it('survives the real Loader unwrapExports path keeping name/inject/Config', () => {
-    // A default export would make `unwrapExports` collapse the namespace and drop `inject: ['web']`.
+    // A default export would make `unwrapExports` collapse the namespace and drop `inject`.
     // Drive the real Loader path because hand-built namespace mounting cannot expose that failure.
     const loader = Object.create(Loader.prototype) as Loader
     const unwrapped = loader.unwrapExports(deepseekPlugin) as Record<string, unknown>
     expect(unwrapped).toBe(deepseekPlugin)
     expect(unwrapped.name).toBe('web-search-deepseek')
-    expect(unwrapped.inject).toEqual(['web'])
+    expect(unwrapped.inject).toEqual(['web', 'deepseekAuth'])
     expect(typeof unwrapped.apply).toBe('function')
   })
 
   it('boots over ctx.web through the unwrapped module without an inject error', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(searchResponse())))
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, _init: RequestInit = {}) => jsonResponse(searchResponse())))
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
     const loader = Object.create(Loader.prototype) as Loader
     const unwrapped = loader.unwrapExports(deepseekPlugin) as Parameters<Context['plugin']>[0]
     // A collapsed export shape (dropped inject) would throw "without inject" here.
+    await ctx.plugin(DeepSeekAuth)
     const fiber = await ctx.plugin(unwrapped, { apiKey: 'ds-key' })
     await expect(ctx.web.search({ query: 'q' })).resolves.toMatchObject({ truncated: false })
     await fiber.dispose()
@@ -463,13 +657,14 @@ describe('web-search-deepseek plugin registration', () => {
     const prev = process.env.DEEPSEEK_API_KEY
     process.env.DEEPSEEK_API_KEY = 'env-key'
     try {
-      const fetchMock = vi.fn(async () => jsonResponse(searchResponse()))
+      const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init: RequestInit = {}) => jsonResponse(searchResponse()))
       vi.stubGlobal('fetch', fetchMock)
       const ctx = new Context()
       await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
-      deepseekPlugin.apply(ctx, {})
+      await ctx.plugin(DeepSeekAuth)
+      deepseekPlugin.apply(ctx, deepseekPlugin.Config({}))
       await ctx.web.search({ query: 'q' })
-      const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+      const [url, init = {}] = fetchMock.mock.calls[0]!
       expect(url).toBe('https://api.deepseek.com/anthropic/v1/messages')
       expect((init.headers as Record<string, string>)['x-api-key']).toBe('env-key')
       expect(JSON.parse(init.body as string)).toMatchObject({ model: 'deepseek-v4-flash' })
@@ -490,6 +685,7 @@ describe('web-search-deepseek plugin registration', () => {
     try {
       await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
       await ctx.plugin(LocalCredentialProvider, { path: join(dir, '.credentials.yaml'), watch: false })
+      await ctx.plugin(DeepSeekAuth)
       await ctx.plugin(deepseekPlugin, { baseURL: 'https://api.deepseek.test/anthropic/v1' })
 
       await expect(ctx.web.search({ query: 'missing' }))
@@ -517,6 +713,7 @@ describe('web-search-deepseek plugin registration', () => {
     try {
       const ctx = new Context()
       await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
+      await ctx.plugin(DeepSeekAuth)
       await ctx.plugin(deepseekPlugin, {})
       let caught: unknown
       try {
@@ -530,5 +727,153 @@ describe('web-search-deepseek plugin registration', () => {
     } finally {
       if (prev !== undefined) process.env.DEEPSEEK_API_KEY = prev
     }
+  })
+})
+
+describe('web-search-deepseek search readiness', () => {
+  const mounted: Context[] = []
+  let savedKey: string | undefined
+
+  beforeEach(() => {
+    savedKey = process.env.DEEPSEEK_API_KEY
+    delete process.env.DEEPSEEK_API_KEY
+  })
+
+  afterEach(async () => {
+    await Promise.all(mounted.splice(0).map(ctx => ctx.fiber.dispose()))
+    if (savedKey === undefined) delete process.env.DEEPSEEK_API_KEY
+    else process.env.DEEPSEEK_API_KEY = savedKey
+  })
+
+  interface Setup {
+    config?: Record<string, unknown>
+    credentialsDir?: string
+  }
+
+  /**
+   * Mount the web seam with the DeepSeek provider selected for search, beside the DeepSeek authentication service.
+   * @param setup - provider config and credential store.
+   * @returns the composed context.
+   */
+  async function compose(setup: Setup = {}): Promise<Context> {
+    const ctx = new Context()
+    mounted.push(ctx)
+    await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(DeepSeekAuth)
+    if (setup.credentialsDir !== undefined) {
+      await ctx.plugin(LocalCredentialProvider, { path: join(setup.credentialsDir, '.credentials.yaml'), watch: false })
+    }
+    await ctx.plugin(deepseekPlugin, setup.config ?? {})
+    return ctx
+  }
+
+  it('is not ready on an API-key route without a search key', async () => {
+    const ctx = await compose()
+    expect(await ctx.web.searchReady('deepseek-official')).toBe(false)
+  })
+
+  it('becomes ready once a search key is stored', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-web-search-ready-'))
+    try {
+      const ctx = await compose({ credentialsDir: dir })
+      expect(await ctx.web.searchReady('deepseek-official')).toBe(false)
+      await ctx.credentials.set(credentialRef('DEEPSEEK_API_KEY'), 'stored-key')
+      expect(await ctx.web.searchReady('deepseek-official')).toBe(true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('is ready when the provider config carries a literal key', async () => {
+    const ctx = await compose({ config: { apiKey: 'ds-key' } })
+    expect(await ctx.web.searchReady('deepseek-official')).toBe(true)
+  })
+
+  it('is ready when the launch environment supplies the key', async () => {
+    process.env.DEEPSEEK_API_KEY = 'env-key'
+    const ctx = await compose()
+    expect(await ctx.web.searchReady('deepseek-official')).toBe(true)
+  })
+
+  it.each<[string, Record<string, unknown>, Record<string, string>, boolean]>([
+    ['the DeepSeek key', {}, { DEEPSEEK_API_KEY: 'env-key' }, true],
+    ['a literal key', { apiKey: 'ds-key' }, {}, true],
+    ['no key', {}, {}, false],
+  ])('answers for a model request on another provider route with %s, as on any route', async (_label, config, env, expected) => {
+    const saved = Object.fromEntries(Object.keys(env).map(name => [name, process.env[name]]))
+    Object.assign(process.env, env)
+    try {
+      const ctx = await compose({ config })
+      expect(await ctx.web.searchReady('openai')).toBe(expected)
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) Reflect.deleteProperty(process.env, name)
+        else process.env[name] = value
+      }
+    }
+  })
+
+  it('is ready without a model route when a search key exists', async () => {
+    process.env.DEEPSEEK_API_KEY = 'env-key'
+    const ctx = await compose()
+    expect(await ctx.web.searchReady(undefined)).toBe(true)
+  })
+
+  it('is not ready when the credential store cannot be read', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-web-search-store-'))
+    try {
+      const ctx = await compose({ credentialsDir: dir })
+      await ctx.credentials.set(credentialRef('DEEPSEEK_API_KEY'), 'stored-key')
+      vi.spyOn(ctx.credentials, 'describe').mockRejectedValue(new Error('credential store unreadable'))
+      expect(await ctx.web.searchReady('deepseek-official')).toBe(false)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('web-search-deepseek on any model route', () => {
+  /**
+   * Run one search for a Session whose latest model request used `route`.
+   * @param route - provider route the Session's request context records.
+   * @param config - provider config; without it the search uses `DEEPSEEK_API_KEY`, here set to `env-key`.
+   * @returns the fetch mock with the search result or its rejection.
+   */
+  async function searchOn(route: string, config: Record<string, unknown> = {}) {
+    const fetchMock = vi.fn(async (_input: string, _init?: RequestInit) => jsonResponse(searchResponse()))
+    vi.stubGlobal('fetch', fetchMock)
+    const savedKey = process.env.DEEPSEEK_API_KEY
+    process.env.DEEPSEEK_API_KEY = 'env-key'
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(AgentRegistry)
+      await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
+      await ctx.plugin(DeepSeekAuth)
+      await ctx.plugin(deepseekPlugin, config)
+      const session = ctx.sessions.create(brandString<SessionId>(`web-search-route-${route}`))
+      session.append('turn/start', { turn: 1 })
+      session.append('request/context', { provider: route, model: 'gpt-5' })
+      const search = ctx.agents.withInitiator({ session } as Agent, () => ctx.web.search({ query: 'q' }))
+      const outcome: { result?: WebSearchResult; error?: unknown } = await search.then(
+        result => ({ result }), (error: unknown) => ({ error }))
+      return { fetchMock, ...outcome }
+    } finally {
+      await ctx.fiber.dispose()
+      if (savedKey === undefined) Reflect.deleteProperty(process.env, 'DEEPSEEK_API_KEY')
+      else process.env.DEEPSEEK_API_KEY = savedKey
+    }
+  }
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['the DeepSeek key', {}, 'env-key'],
+    ['a literal key', { apiKey: 'search-key' }, 'search-key'],
+  ])('searches with %s for a conversation on another provider route', async (_label, config, key) => {
+    const { fetchMock, result } = await searchOn('openai', config)
+    expect(result).toMatchObject({ truncated: false })
+    const [, init] = fetchMock.mock.calls[0] ?? []
+    expect((init?.headers as Record<string, string>)['x-api-key']).toBe(key)
   })
 })

@@ -1,22 +1,34 @@
-/** `command` namespace dictionaries (the popupSelect shell's copy). */
+/**
+ * `command` namespace dictionary: the composer menu's section headings,
+ * the client face (title, description, claim token) of the built-in Host
+ * commands whose catalog descriptors carry English text only, and the
+ * popupSelect shell's copy.
+ */
 
-/** Simplified Chinese dictionary (the key-set source of truth). */
-export const zh = {
-  'search.placeholder': '搜索…',
-  'search.aria': '筛选选项',
-  'status.loading': '正在加载选项…',
-  'status.applying': '正在应用…',
-  'status.empty': '无选项',
-  'overlay.aria': '/{command} 选项',
-  'listbox.aria': '/{command} 匹配项',
-  'notice.imagesUnsupported': '/{command} 不接受图片附件，请先移除图片',
-} satisfies Record<string, string>
+import { builtinCommandTokens } from '@deepseek-ai/dsh-commands/builtin'
 
-/** The command namespace key union. */
-export type CommandKey = keyof typeof zh
-
-/** English dictionary, checked complete against the zh key set. */
+/** English dictionary (the key-set source of truth). */
 export const en = {
+  'section.add': 'Add',
+  'section.commands': 'Commands',
+  'label.goal': 'Goal',
+  'label.plan': 'Plan',
+  'label.feedback': 'Feedback',
+  'label.compact': 'Compact',
+  'label.permission': 'Permission',
+  'label.export': 'Export',
+  'description.goal': 'Set or view the goal for a long-running task',
+  'description.plan': 'Enter or leave plan mode',
+  'description.feedback': 'Record feedback about this session',
+  'description.compact': 'Compact older conversation history',
+  'description.permission': 'Switch the permission preset (sandbox mode + approval policy)',
+  'description.export': 'Download this Session log as a ZIP archive',
+  'token.goal': builtinCommandTokens.en.goal,
+  'token.plan': builtinCommandTokens.en.plan,
+  'token.feedback': builtinCommandTokens.en.feedback,
+  'token.compact': builtinCommandTokens.en.compact,
+  'token.permission': builtinCommandTokens.en.permission,
+  'token.export': builtinCommandTokens.en.export,
   'search.placeholder': 'Search…',
   'search.aria': 'Filter options',
   'status.loading': 'Loading options…',
@@ -24,5 +36,8 @@ export const en = {
   'status.empty': 'No options',
   'overlay.aria': '/{command} options',
   'listbox.aria': '/{command} matches',
-  'notice.imagesUnsupported': '/{command} does not accept image attachments; remove them first',
-} satisfies Record<CommandKey, string>
+  'notice.attachmentsUnsupported': '/{command} does not accept attachments; remove them first',
+} satisfies Record<string, string>
+
+/** The command namespace key union. */
+export type CommandKey = keyof typeof en

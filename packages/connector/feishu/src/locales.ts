@@ -1,0 +1,52 @@
+/** The Feishu text the Plugins page shows. */
+
+/** English dictionary and key source. */
+export const en = {
+  'section.title': 'Feishu account',
+  'status.checking': 'Checking connection',
+  'status.disconnected': 'Not connected',
+  'status.unavailable': 'Cannot confirm sign-in right now',
+  'status.connected': 'Connected',
+  'step.configuring': 'Step 1: Link a Feishu app',
+  'step.authorizing': 'Step 2: Sign in to Feishu',
+  'step.connecting': 'Connecting',
+  'step.signing-out': 'Signing out',
+  'detail.no-app': 'Link a Feishu app first, either a new one or one you already have, then sign in to Feishu. After that, you can use Feishu docs, messages, and other features you authorize in conversations.',
+  'detail.signed-out': 'A Feishu app is linked. Sign in to Feishu to use it in conversations.',
+  'detail.unavailable': 'The existing setup and sign-in are kept. Try again later.',
+  'detail.connected': 'Ask the agent to use Feishu directly in a conversation.',
+  'detail.connectedAs': 'Signed in as {name}. Ask the agent to use Feishu directly in a conversation.',
+  'detail.configuring': 'Create or choose an app on the Feishu page, then come back here to sign in. If the page did not open, select Open Feishu page.',
+  'detail.authorizing': 'Confirm the authorization on the Feishu page, then come back here to see the result. If the page did not open, select Open Feishu page.',
+  hint: 'The Feishu account is shared with the Feishu CLI in this computer\'s terminal.',
+  'app.linked': 'Feishu app: {id}',
+  failed: 'The action did not finish. Try again.',
+  'failed.linkApp': 'Feishu app linking did not finish. If the Feishu page reported success, check DSH access to local configuration and system credentials, then choose the existing app when linking again.',
+  'action.connect': 'Connect Feishu',
+  'action.linkApp': 'Link Feishu app',
+  'action.signIn': 'Sign in to Feishu',
+  'action.open': 'Open Feishu page',
+  'action.cancel': 'Cancel',
+  'action.signOut': 'Sign out',
+  'action.replaceApp': 'Change app',
+  'action.retry': 'Retry',
+  'badge.connected': 'Connected',
+  'badge.disconnected': 'Not connected',
+  'badge.connecting': 'Connecting',
+  'badge.unavailable': 'Unconfirmed',
+  'signOut.title': 'Sign out of Feishu?',
+  'signOut.body': 'This signs out the Feishu CLI\'s default account, including lark-cli in this computer\'s terminal. The linked Feishu app is kept.',
+  'replaceApp.title': 'Change the Feishu app?',
+  'replaceApp.body': 'A Feishu page opens where you create or choose an app. The Feishu CLI on this computer, including lark-cli in its terminal, is then configured with that app only, and you sign in to Feishu again.',
+  'activation.title': 'Connect your Feishu account',
+  'activation.body': 'The Feishu plugin is on. Connect your Feishu account to use it in conversations.',
+  'notice.app-linked': 'Feishu app linked. Next, sign in to Feishu.',
+  'notice.connected': 'Feishu connected',
+  'notice.signed-out': 'Signed out of Feishu',
+} satisfies Record<string, string>
+
+/** Every key of the Feishu text. */
+export type FeishuTextKey = keyof typeof en
+
+/** The dictionary of every shipped language. */
+export const dictionaries = { en }

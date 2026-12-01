@@ -1,16 +1,18 @@
 /**
  * Pure types of the plan domain: the ONE home of the `plan` projection-key
- * declaration, free of this package's host-side value imports (cordis
- * service, dsh-tools, dsh-agent). Two namespace projections serve it —
- * `./types` for host consumers, `./client` for client aggregates — with zero
- * content duplication.
+ * declaration, free of this package's host-side value imports (cordis,
+ * dsh-tools, dsh-agent). Two namespace projections serve it — `./types` for
+ * host consumers and `./client` for client aggregates — with zero content
+ * duplication.
  *
- * @module @ddonofrio/littlewhale-plan-mode/types
+ * @module @deepseek-ai/dsh-plan-mode/types
  */
+
+import type { CommandId } from '@deepseek-ai/dsh-commands/types'
 
 /**
  * The plan projection's wire value. `active` is the logged state in force
- * (the last `plan/mode`, the configured startup default before the first); `pending` is true while
+ * (the last `plan/mode`, inactive before the first); `pending` is true while
  * a logged `/plan` selection targets a state other than `active`, has not
  * failed through its paired `command/done`, and no later `plan/mode` event has
  * recorded that state. Capability absence (plan-mode not composed) is the
@@ -19,6 +21,18 @@
 export interface PlanProjection {
   active: boolean
   pending: boolean
+}
+
+/** Host state used to derive {@link PlanProjection}. */
+export interface PlanUnitState {
+  /** Logged plan mode. */
+  active: boolean
+  /** The selection's target mode; null when no selection is outstanding. */
+  wanted: boolean | null
+  /** The latest plan command awaiting its paired settlement. */
+  running: { commandId: CommandId; wanted: boolean } | null
+  /** Whether a logged `plan/mode` has ever activated plan mode in this Session. */
+  entered: boolean
 }
 
 declare module '@deepseek-ai/dsh-session-projection/types' {

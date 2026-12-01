@@ -5,22 +5,34 @@ import z from '@deepseek-ai/schemastery'
 /** Settings namespace owned by the locale plugin. */
 export const LOCALE_SETTINGS_NAMESPACE = 'locale'
 
-/** Field carrying an explicit locale selection; absence delegates to the browser. */
+/**
+ * Field carrying an explicit locale selection. Only English ships; a value
+ * naming a locale no language pack registers is kept but resolves to English.
+ */
 export const LOCALE_PREFERENCE_FIELD = 'preference'
 
-/** Locale identifiers shipped by the browser client. */
-export const LOCALE_IDS = ['zh', 'en'] as const
+/** Accepted BCP 47-style language ids. */
+export const LOCALE_ID_PATTERN = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u
 
-/** Shipped locale identifier. */
-export type LocaleId = typeof LOCALE_IDS[number]
+/** Shipped locales; English is also the baseline every typed namespace registration requires. */
+export const LOCALE_IDS = ['en'] as const
+
+/** Baseline locale required by typed namespace dictionary registration. */
+export type BuiltInLocaleId = typeof LOCALE_IDS[number]
+
+/** Open locale identifier accepted from language-pack plugins. */
+export type LocaleId = string
 
 /** Durable locale section shared by the Host schema and the browser scope. */
 export interface LocaleSettings {
-  /** Explicit locale selection; absence delegates to the browser. */
+  /** Explicit locale selection; absence (or an unregistered id) means English. */
   preference?: LocaleId
 }
 
 /** Durable locale schema; also the wire envelope the browser scope validates against. */
-export const LocaleSettingsSchema: z<LocaleSettings> = z.object({
-  [LOCALE_PREFERENCE_FIELD]: z.union([...LOCALE_IDS]).required(false),
-})
+export const LocaleSettingsFields = {
+  [LOCALE_PREFERENCE_FIELD]: z.string().pattern(LOCALE_ID_PATTERN).required(false),
+}
+
+/** Schema for the shared locale preference. */
+export const LocaleSettingsSchema = z.object(LocaleSettingsFields)

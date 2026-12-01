@@ -4,8 +4,8 @@
  * @module @deepseek-ai/dsh-compaction-basic/config
  */
 
-import { deepFreeze } from '@deepseek-ai/dsh-llm'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
+import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type {
   BasicCompactionConfig,
   CompactionPolicyConfig,
@@ -17,7 +17,10 @@ import type {
 } from './types.ts'
 
 /** Default request-pressure fraction for every routed model. */
-const DEFAULT_THRESHOLD_RATIO = 0.8
+const DEFAULT_THRESHOLD_RATIO = 0.75
+
+/** Default output cap for the auxiliary summary request. */
+const DEFAULT_SUMMARY_MAX_TOKENS = 8_192
 
 /** Default verbatim-tail fraction for every routed model. */
 const DEFAULT_RETAIN_RATIO = 0.16
@@ -88,7 +91,7 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     ...retention,
     summarizationProvider: config.summarizationProvider ?? '',
     summarizationModel: config.summarizationModel ?? '',
-    maxTokens: config.maxTokens ?? 8192,
+    maxTokens: config.maxTokens ?? DEFAULT_SUMMARY_MAX_TOKENS,
     compactionRetries: config.compactionRetries ?? 1,
     maxOverflowRetries: config.maxOverflowRetries ?? 1,
     modelPolicies,
@@ -126,13 +129,21 @@ export function resolveTargetPolicy(
 
 /**
  * Scale one routed policy into concrete token budgets for its model capacity.
+ *
+ * The trigger uses the full model window. Ratio-based retention uses the input
+ * capacity remaining after the provider reserves output tokens.
+ *
  * @param policy - merged policy for the exact routed target.
- * @param contextWindow - positive input capacity after the routed output budget is reserved.
+ * @param contextWindow - positive adapter-owned capacity for that target.
+ * @param reservedCompletionTokens - output tokens one routed request reserves.
+ * @param preferredPercent - optional live profile preference in whole percent.
  * @returns detached immutable pressure and retention budgets.
  */
 export function resolveCompactSpec(
   policy: ResolvedTargetPolicy,
   contextWindow: number,
+  reservedCompletionTokens: number,
+  preferredPercent?: number,
 ): ResolvedCompactSpec {
   const targetKey = `${policy.target.provider}/${policy.target.model}`
   if (!Number.isInteger(contextWindow) || contextWindow <= 0) {
@@ -141,11 +152,34 @@ export function resolveCompactSpec(
       `BasicCompactionConfig: contextWindow (${contextWindow}) must be a positive integer`,
     )
   }
-  const thresholdTokens = Math.floor(contextWindow * policy.thresholdRatio)
-  const retainTokens = policy.retainTokens === undefined
-    ? Math.floor(contextWindow * policy.retainRatio)
+  if (!Number.isInteger(reservedCompletionTokens) || reservedCompletionTokens < 0) {
+    throw new TargetPressureConfigError(
+      targetKey,
+      `BasicCompactionConfig: reservedCompletionTokens (${reservedCompletionTokens}) `
+      + 'must be a non-negative integer',
+    )
+  }
+  const messageBudgetTokens = contextWindow - reservedCompletionTokens
+  if (messageBudgetTokens <= 0) {
+    throw new TargetPressureConfigError(
+      targetKey,
+      `compaction-basic: ${targetKey} reserves ${reservedCompletionTokens} completion tokens `
+      + `of its ${contextWindow}-token context window, leaving no message budget; configure `
+      + "the adapter model's contextWindow above the effective request maxTokens",
+    )
+  }
+  const thresholdRatio = preferredPercent === undefined ? policy.thresholdRatio : preferredPercent / 100
+  const percent = preferredPercent ?? Math.round(thresholdRatio * 100)
+  const thresholdTokens = Math.floor(thresholdRatio === percent / 100
+    ? contextWindow * percent / 100
+    : contextWindow * thresholdRatio)
+  const policyRetainTokens = policy.retainTokens === undefined
+    ? Math.floor(messageBudgetTokens * policy.retainRatio)
     : policy.retainTokens
-  if (retainTokens >= thresholdTokens) {
+  const retainTokens = preferredPercent === undefined
+    ? policyRetainTokens
+    : Math.min(policyRetainTokens, Math.max(0, thresholdTokens - 1))
+  if (preferredPercent === undefined && retainTokens >= thresholdTokens) {
     throw new TargetPressureConfigError(
       targetKey,
       `BasicCompactionConfig: ${policy.target.provider}/${policy.target.model} retainTokens `
@@ -155,7 +189,7 @@ export function resolveCompactSpec(
   return deepFreeze({
     target: { ...policy.target },
     contextWindow,
-    thresholdRatio: policy.thresholdRatio,
+    thresholdRatio,
     thresholdTokens,
     retainTokens,
     summarizationProvider: policy.summarizationProvider,
