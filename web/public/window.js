@@ -4,11 +4,12 @@ let topLayer = 10;
 
 /**
  * Open the window with this id, or bring it to the front when it is already open.
- * @param {{ id: string, title: string, host: HTMLElement, from?: { x: number, y: number } }} options
+ * @param {{ id: string, title: string, host: HTMLElement, icon?: string, from?: { x: number, y: number } }} options
+ *   `icon` is the image shown at the left of the bar; without one the bar shows a small diamond.
  *   `from` is the point, in host coordinates, the window grows out of.
  * @returns {HTMLElement} the window element; fill its `.window-body`.
  */
-export function openWindow({ id, title, host, from }) {
+export function openWindow({ id, title, host, icon, from }) {
   const existing = windows.get(id);
   if (existing) {
     raise(existing);
@@ -34,6 +35,14 @@ export function openWindow({ id, title, host, from }) {
     </div>
     <div class="window-edge" aria-hidden="true"></div>`;
   el.querySelector(".window-title").textContent = title;
+  if (icon) {
+    const img = document.createElement("img");
+    img.className = "window-icon";
+    img.src = icon;
+    img.alt = "";
+    img.draggable = false;
+    el.querySelector(".window-mark").replaceWith(img);
+  }
   host.append(el);
 
   // Centered, with each further window stepped down and right.

@@ -1,6 +1,7 @@
 // The desktop: icons that are selected with a click, moved by dragging, and opened with a double click.
 // Icon positions are stored by the server (see server.mjs), so they follow the user across browsers.
 import { openMenu } from "/menu.js";
+import { renderMyLittleWhale } from "/my-little-whale.js";
 import { openWindow } from "/window.js";
 
 const ICONS = [
@@ -9,6 +10,7 @@ const ICONS = [
     label: "My Little Whale",
     image: "/assets/little-whale-logo.png",
     position: { x: 28, y: 28 },
+    render: renderMyLittleWhale,
   },
 ];
 const DRAG_THRESHOLD = 4; // pixels the pointer must travel before a press becomes a drag
@@ -111,12 +113,14 @@ function startPress(event, icon, el) {
 }
 
 function open(icon, el) {
-  openWindow({
+  const win = openWindow({
     id: icon.id,
     title: icon.label,
+    icon: icon.image,
     host: desktop,
     from: { x: el.offsetLeft + el.offsetWidth / 2, y: el.offsetTop + el.offsetHeight / 2 },
   });
+  icon.render?.(win.querySelector(".window-body"));
 }
 
 function select(el) {

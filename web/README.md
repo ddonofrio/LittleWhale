@@ -18,9 +18,10 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that.
 | Icons | [`public/desktop.js`](public/desktop.js) | A click selects an icon, dragging moves it, and a double click (or Enter) opens it. A right click on the empty desktop opens the desktop menu |
 | Menus | [`public/menu.js`](public/menu.js) | A context menu opens at the pointer and closes on Escape or a click elsewhere. The desktop menu has **Arrange Icons**, which puts every icon back in its starting place |
 | Windows | [`public/window.js`](public/window.js) | A window of tinted glass opens from its icon, drags by its bar, and closes with its button or Escape |
+| My Little Whale | [`public/my-little-whale.js`](public/my-little-whale.js) | The content of the My Little Whale window: a Finder-style sidebar whose **Locations** section lists Providers, Models, Prompts, Agents, Tools, Harnesses, Workflows, and Logs, beside a view of the selected location |
 | Styles | [`public/desktop.css`](public/desktop.css) | The palette and the look of icons and windows |
 
-The first icon is **My Little Whale**, the entry point to the agent manager. Its window is empty for now.
+The first icon is **My Little Whale**, the entry point to the agent manager. Its window shows a sidebar of locations; each location's view is empty for now.
 
 ## Saved layout
 
