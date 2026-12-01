@@ -1,4 +1,4 @@
-// ASCII rendition of public/assets/LittleWhale.svg, animated on a canvas.
+// The desktop wallpaper: public/assets/LittleWhale.svg as animated ASCII on a canvas.
 const COLS = 96;
 const FONT = 'Consolas, "Courier New", monospace';
 const CELL_ASPECT = 2; // a monospace cell is about twice as tall as it is wide
@@ -13,7 +13,7 @@ const LIGHT = [221, 221, 221]; // --lw-light: white glyphs use the UI white, not
 const OPACITY = 0.5; // the whale is drawn at half opacity
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const canvas = document.getElementById("whale");
+const canvas = document.getElementById("wallpaper");
 const ctx = canvas.getContext("2d");
 const cells = await sample("/assets/LittleWhale.svg");
 const bounds = cells.reduce(

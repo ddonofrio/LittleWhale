@@ -1,6 +1,6 @@
 # Animate the LittleWhale mascot in ASCII
 
-- Replaced the centered "LittleWhale" text of the [Web interface](../../web/README.md) with the mascot from [`web/public/assets/LittleWhale.svg`](../../web/public/assets/LittleWhale.svg), rendered as colored ASCII on a canvas by [`web/public/whale.js`](../../web/public/whale.js). The SVG is rasterized in the browser, reduced to one character per cell, and keeps its own colors.
+- Replaced the centered "LittleWhale" text of the [Web interface](../../web/README.md) with the mascot from [`web/public/assets/LittleWhale.svg`](../../web/public/assets/LittleWhale.svg), rendered as colored ASCII on a canvas by [`web/public/wallpaper.js`](../../web/public/wallpaper.js) (then `whale.js`). The SVG is rasterized in the browser, reduced to one character per cell, and keeps its own colors.
 - The mascot bobs, sways its tail, blows its spout, and has a shimmer and churning glyphs passing across it. With reduced motion it is drawn still.
 - Changed the page background to dark gray (`#1E1E22`).
 - Added the LittleWhale artwork under [`web/public/assets/`](../../web/public/assets/) and set `little-whale-logo.png` as the app icon.

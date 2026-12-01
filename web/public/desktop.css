@@ -1,0 +1,335 @@
+:root {
+  /* Main UI palette, documented in web/README.md. */
+  --lw-dark: #1e1e22;
+  --lw-light: #dddddd;
+  --lw-purple: #3b21a0;
+  --lw-lilac: #bdaaf1;
+  --lw-font: Consolas, "SF Mono", Menlo, "Courier New", monospace;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--lw-dark);
+  color: var(--lw-light);
+  font-family: var(--lw-font);
+}
+
+#wallpaper {
+  position: fixed;
+  inset: 0;
+  display: block;
+  width: 100vw;
+  height: 100vh;
+}
+
+#desktop {
+  position: fixed;
+  inset: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Desktop icons */
+
+.icon {
+  position: absolute;
+  isolation: isolate;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: 104px;
+  padding: 10px 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--lw-light);
+  font: 12px/1.3 var(--lw-font);
+  cursor: default;
+  touch-action: none;
+}
+
+.icon::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+}
+
+.icon:hover::before {
+  background: rgb(189 170 241 / 0.08);
+}
+
+.icon.selected::before {
+  background: rgb(189 170 241 / 0.2);
+}
+
+.icon:focus-visible {
+  outline: 2px solid var(--lw-lilac);
+  outline-offset: 2px;
+}
+
+.icon img {
+  width: 64px;
+  height: 64px;
+  pointer-events: none;
+  filter: drop-shadow(0 0 10px rgb(189 170 241 / 0.3));
+}
+
+.icon span {
+  padding: 1px 5px;
+  text-align: center;
+  text-shadow: 0 1px 2px var(--lw-dark);
+}
+
+.icon.selected span {
+  background: var(--lw-lilac);
+  color: var(--lw-purple);
+  text-shadow: none;
+}
+
+.icon.dragging {
+  opacity: 0.85;
+  cursor: grabbing;
+}
+
+#desktop.arranging .icon {
+  transition:
+    left 0.25s ease,
+    top 0.25s ease;
+}
+
+/* Glass: windows and menus are tinted glass that blurs whatever lies behind them,
+   with a purple edge. --cut is the size of the cut corners, --edge the border
+   width, and --inner-cut the cut shortened so the border keeps its width along
+   the diagonals (--cut - --edge * (2 - sqrt 2)). */
+
+.window,
+.menu {
+  --frame: polygon(
+    0 0,
+    calc(100% - var(--cut)) 0,
+    100% var(--cut),
+    100% 100%,
+    var(--cut) 100%,
+    0 calc(100% - var(--cut))
+  );
+  /* The frame outline with its inside cut away: the border alone. */
+  --ring: polygon(
+    evenodd,
+    0 0,
+    calc(100% - var(--cut)) 0,
+    100% var(--cut),
+    100% 100%,
+    var(--cut) 100%,
+    0 calc(100% - var(--cut)),
+    0 0,
+    var(--edge) var(--edge),
+    var(--edge) calc(100% - var(--edge) - var(--inner-cut)),
+    calc(var(--edge) + var(--inner-cut)) calc(100% - var(--edge)),
+    calc(100% - var(--edge)) calc(100% - var(--edge)),
+    calc(100% - var(--edge)) calc(var(--edge) + var(--inner-cut)),
+    calc(100% - var(--edge) - var(--inner-cut)) var(--edge),
+    var(--edge) var(--edge)
+  );
+  --glass:
+    linear-gradient(160deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0) 40%),
+    linear-gradient(135deg, rgb(189 170 241 / 0.3), rgb(59 33 160 / 0.45));
+  --blur: blur(14px) saturate(1.6);
+}
+
+/* Windows */
+
+.window {
+  --cut: 22px;
+  --edge: 2px;
+  --inner-cut: 20.8px;
+  position: absolute;
+  width: min(760px, calc(100vw - 48px));
+  height: min(500px, calc(100vh - 48px));
+  outline: none;
+  animation: window-surface 0.26s cubic-bezier(0.2, 0.9, 0.25, 1.08);
+}
+
+/* No filter may sit on the frame or its ancestors: it would keep the blur from seeing the desktop. */
+.window-frame {
+  height: 100%;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  clip-path: var(--frame);
+}
+
+/* The border and its glow are a separate layer on top of the glass, so the glow can use a filter. */
+.window-edge {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  filter: drop-shadow(0 0 1px rgb(189 170 241 / 0.8)) drop-shadow(0 0 18px rgb(59 33 160 / 0.9));
+}
+
+.window-edge::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--lw-purple);
+  clip-path: var(--ring);
+}
+
+.window-inner {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  height: 100%;
+}
+
+.window-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 40px;
+  padding: 0 30px 0 16px;
+  background: rgb(59 33 160 / 0.72);
+  color: var(--lw-light);
+  cursor: grab;
+  touch-action: none;
+}
+
+.window-bar:active {
+  cursor: grabbing;
+}
+
+.window-mark {
+  width: 8px;
+  height: 8px;
+  background: var(--lw-lilac);
+  transform: rotate(45deg);
+}
+
+.window-title {
+  margin: 0;
+  font: 13px/1 var(--lw-font);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+/* The hatched strip marks the part of the bar that drags the window. */
+.window-grip {
+  flex: 1;
+  height: 10px;
+  background: repeating-linear-gradient(-45deg, rgb(189 170 241 / 0.35) 0 1px, transparent 1px 6px);
+}
+
+.window-close {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid rgb(189 170 241 / 0.6);
+  background: none;
+  color: var(--lw-lilac);
+  cursor: pointer;
+}
+
+.window-close::before,
+.window-close::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 12px;
+  height: 1.5px;
+  background: currentColor;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.window-close::after {
+  transform: translate(-50%, -50%) rotate(-45deg);
+}
+
+.window-close:hover,
+.window-close:focus-visible {
+  outline: none;
+  background: var(--lw-lilac);
+  color: var(--lw-purple);
+}
+
+.window-body {
+  overflow: auto;
+  color: var(--lw-light);
+  background-image: radial-gradient(rgb(221 221 221 / 0.12) 1px, transparent 1.5px);
+  background-size: 16px 16px;
+  background-position: 8px 8px;
+}
+
+/* Context menu */
+
+.menu {
+  --cut: 10px;
+  --edge: 1px;
+  --inner-cut: 9.4px;
+  position: absolute;
+  z-index: 1000000;
+  display: grid;
+  min-width: 180px;
+  padding: 6px;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  clip-path: var(--frame);
+}
+
+.menu::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--lw-lilac);
+  clip-path: var(--ring);
+  pointer-events: none;
+}
+
+.menu-item {
+  padding: 7px 12px;
+  border: 0;
+  background: none;
+  color: var(--lw-light);
+  font: 12px/1.3 var(--lw-font);
+  text-align: left;
+  cursor: default;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  outline: none;
+  background: var(--lw-purple);
+}
+
+.window.closing {
+  animation: window-sink 0.14s ease-in forwards;
+}
+
+@keyframes window-surface {
+  from {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+}
+
+@keyframes window-sink {
+  to {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .window,
+  .window.closing {
+    animation-duration: 1ms;
+  }
+
+  #desktop.arranging .icon {
+    transition: none;
+  }
+}

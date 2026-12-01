@@ -4,32 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>LittleWhale</title>
-    <link rel="icon" type="image/png" href="/assets/little-whale-logo.png" />
-    <link rel="apple-touch-icon" href="/assets/little-whale-logo.png" />
-    <style>
-      :root {
-        /* Main UI palette, documented in web/README.md. */
-        --lw-dark: #1e1e22;
-        --lw-light: #dddddd;
-        --lw-purple: #3b21a0;
-        --lw-lilac: #bdaaf1;
-      }
-      html,
-      body {
-        margin: 0;
-        height: 100%;
-        background: var(--lw-dark);
-        overflow: hidden;
-      }
-      canvas {
-        display: block;
-        width: 100vw;
-        height: 100vh;
-      }
-    </style>
+    <link rel="icon" type="image/png" href="/assets/little-whale-logo.png?v=2" />
+    <link rel="apple-touch-icon" href="/assets/little-whale-logo.png?v=2" />
+    <link rel="stylesheet" href="/desktop.css" />
   </head>
   <body>
-    <canvas id="whale" aria-label="LittleWhale" role="img"></canvas>
-    <script type="module" src="/whale.js"></script>
+    <canvas id="wallpaper" aria-hidden="true"></canvas>
+    <main id="desktop" aria-label="Desktop"></main>
+    <script type="module" src="/wallpaper.js"></script>
+    <script type="module" src="/desktop.js"></script>
   </body>
 </html>
