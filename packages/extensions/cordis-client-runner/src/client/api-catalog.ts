@@ -82,40 +82,6 @@ export interface TypeApiEntry {
 /** Every harness `ctx.<key>` service, sorted by key. */
 export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
-    key: 'layout',
-    summary: 'Panel navigation and geometry actions exposed through ctx.layout.',
-    description: 'Panel navigation and geometry actions exposed through ctx.layout.',
-    methods: [
-      {
-        signature: 'selectPanel(panelId: MainPanelId | null): void',
-        description: 'Select a global central panel without changing the current Session.',
-        parameters: [{ name: 'panelId', description: 'registered main key, or null to show the Conversation.' }],
-        throws: ['if the selected main key is not registered; preserves the current selection.'],
-      },
-      {
-        signature: 'beginNavigation(): AbortSignal',
-        description: 'Start an asynchronous navigation, superseding any earlier pending navigation.',
-        parameters: [],
-        returns: 'a signal aborted by the next navigation or layout disposal; check it before committing UI state.',
-      },
-      {
-        signature: 'toggleSidebar(): void',
-        description: 'Toggle the sidebar panel (closed ⟷ contract default width).',
-        parameters: [],
-      },
-      {
-        signature: 'openRightbar(track: boolean, fullscreen: boolean): void',
-        description: 'Report the right panel\'s presentation without changing its expanded state.',
-        parameters: [{ name: 'track', description: 'whether the normal panel width reserves a grid track, including beneath a fullscreen overlay.' }, { name: 'fullscreen', description: 'whether the panel covers the frame and hides its outer resize handle; independent of the underlying grid track.' }],
-      },
-      {
-        signature: 'closeRightbar(): void',
-        description: 'Report the right panel as hidden: no track, no handle.',
-        parameters: [],
-      },
-    ],
-  },
-  {
     key: 'locale',
     summary: 'Dictionary registry plus locale preference.',
     description: 'Dictionary registry plus locale preference. Lookup walks the active language\'s declared fallback chain in the entry namespace, then repeats it in the shared common namespace before showing the key itself. With no language pack installed the chain is just `en`. Reads go through getLocale; preferences change only through setLocale, while language packs extend the catalog through addLanguage. A stored preference naming an unregistered locale is kept but not applied: the UI stays in English. Continuous sync uses the `locale/change` event or the LocaleFace getSnapshot/subscribe pair installed through `ctx.slots.installLocale`.',
@@ -259,41 +225,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'theme',
-    summary: 'Theme registry and preference owner.',
-    description: 'Theme registry and preference owner. `light`/`dark` are built in (the base stylesheets carry both palettes); third-party themes register alias-layer overrides. Reads go through getTheme; preference writes only through setTheme; continuous sync only through the `theme/change` event. overrideTokens stacks partial token layers over the active theme without touching the registry. The service holds the `prefers-color-scheme` media query (environment sensing, not presentation) and re-emits when the OS scheme flips while the preference is `system`.',
-    methods: [
-      {
-        signature: 'getTheme(): ThemeSnapshot',
-        description: 'Read the current immutable theme snapshot.',
-        parameters: [],
-        returns: 'the current snapshot (stable reference until the next change).',
-      },
-      {
-        signature: 'setTheme(id: string): void',
-        description: 'Switch the theme preference — the only user preference write entry. Built-in preferences are written through the settings scope and every accepted value emits `theme/change`.',
-        parameters: [{ name: 'id', description: 'a registered theme id or `system`; unknown ids throw.' }],
-      },
-      {
-        signature: 'setFontSize(role: FontRole, px: number): void',
-        description: 'Change one role\'s font size. Accepted values are written through the settings scope and emit `theme/change`.',
-        parameters: [{ name: 'role', description: 'font role.' }, { name: 'px', description: 'integer px within the role\'s `FONT_SIZE_SPECS` range; out-of-range or fractional values throw.' }],
-      },
-      {
-        signature: 'register(definition: ThemeDefinition): () => void',
-        description: 'Register a theme. Duplicate id throws (single occupant per id; the built-in pair counts; `system` is a preference, not a registrable id).',
-        parameters: [{ name: 'definition', description: 'theme id, colorScheme, alias-token overrides, and optional icon replacements; the runtime keeps a frozen copy of `icons`. Invalid icon replacements throw a `TypeError` naming the theme and icon.' }],
-        returns: 'disposer. Disposing the theme backing the active preference resets the preference to the default so the UI never keeps tokens of an unregistered theme.',
-      },
-      {
-        signature: 'overrideTokens(source: string, tokens: ThemeTokenOverrides): () => void',
-        description: 'Stack a token override layer on top of the active theme — the token-level analogue of slot shading: the base theme stays untouched, layers compose in seq order with later layers winning per-token, and removing a layer restores whatever it covered. Calling again with the same source replaces that source\'s whole layer and restacks it on top (effect re-registration semantics). Emits `theme/change` with the recomposed snapshot.',
-        parameters: [{ name: 'source', description: 'layer identity; one layer per source (dynamic packages pass their package id — the façade pins it, so it also names the layer\'s origin for inspection).' }, { name: 'tokens', description: 'token-name → `{ light, dark }` value pairs. Validated at runtime (model-authored callers reach this boundary with untyped JS); a bare string value throws a teaching error.' }],
-        returns: 'disposer removing exactly the layer this call created; a no-op once the source has re-overridden (the newer layer is not torn down).',
-      },
-    ],
-  },
-  {
     key: 'timer',
     summary: 'Disposable timer helpers mixed into Cordis contexts.',
     description: 'Disposable timer helpers mixed into Cordis contexts.',
@@ -327,70 +258,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'debounce<F extends (...args: any[]) => any>(callback: F, delay: number): ((...args: Parameters<F>) => void) & { dispose: () => void }',
         description: 'Return a debounced function whose timer is disposed with the current fiber.',
         parameters: [],
-      },
-    ],
-  },
-  {
-    key: 'uiWorkspace',
-    summary: 'Workspace archive and directory operations consumed by Client UI domains.',
-    description: 'Workspace archive and directory operations consumed by Client UI domains.',
-    methods: [
-      {
-        signature: 'openSession(target: SessionTarget): void',
-        description: 'Select a Session and show its Conversation as one UI navigation action.',
-        parameters: [{ name: 'target', description: 'known Session identity or durable direct-parent subagent address to display.' }],
-      },
-      {
-        signature: 'openWorkspace( workspaceId: WorkspaceId, beforeOpen?: (sessionId: SessionId) => void, options?: Pick<StartSessionOptions, \'agentPreset\'>, ): Promise<void>',
-        description: 'Connect a Workspace and open its Session unless a later navigation supersedes it.',
-        parameters: [{ name: 'workspaceId', description: 'target Workspace.' }, { name: 'beforeOpen', description: 'optional synchronous preparation for the selected Session, skipped after supersession; a throw aborts the open and releases the retained reference.' }, { name: 'options', description: 'choices for the Session the connection creates or reuses.' }],
-        returns: 'completion; a superseded request may create a Session but does not open it.',
-        throws: ['on failure; a refused creation is also shown through the Workspace notice unless a later navigation or disposal superseded the request.'],
-      },
-      {
-        signature: 'forkSession( sessionId: SessionId, onCreated?: (childId: SessionId) => void, options?: Pick<Parameters<ISessions[\'fork\']>[0], \'allowMigration\'>, ): Promise<SessionId>',
-        description: 'Fork a Session without changing the current selection.',
-        parameters: [{ name: 'sessionId', description: 'source Session.' }, { name: 'onCreated', description: 'observer before the optional child-title update.' }, { name: 'options', description: 'optional permission to start source migration; omission preserves the Host default.' }],
-        returns: 'the child SessionId after creation and inherited-title increment.',
-      },
-      {
-        signature: 'connectWorkspace(workspaceId: WorkspaceId, options?: Pick<StartSessionOptions, \'agentPreset\'>): Promise<SessionId>',
-        description: 'Resolve the Session for a new conversation in a Workspace: navigation names the first reusable blank member — listed in the Workspace, not archived, and listing no preset or the requested one — and the Host reuses it under the requested preset or its default, creating another Session when it reuses none. Concurrent calls for the same Workspace and preset share one attempt.',
-        parameters: [{ name: 'workspaceId', description: 'target Workspace.' }, { name: 'options', description: 'choices for the created or reused Session.' }],
-        returns: 'a Session already addressable through the Session Controller.',
-      },
-      {
-        signature: 'startSession(workspaceId?: WorkspaceId, options?: StartSessionOptions): void',
-        description: 'Open the Workspace blank `connectWorkspace` resolves, so New Session returns to that blank\'s unsent draft. A creation the Host refuses is shown through the Workspace notice and leaves the selection as it was.',
-        parameters: [{ name: 'workspaceId', description: 'explicit target; absent inherits the current or most recent Workspace.' }, { name: 'options', description: 'initial content, the blank\'s preset, and `whenDraftExists`, which decides whether existing text or attachments are kept, replaced, or followed by the prompt.' }],
-      },
-      {
-        signature: 'archiveSession(sessionId: SessionId, options?: { readonly stopActivity?: boolean }): Promise<void>',
-        description: 'Archive a Session and clear it when it is the current selection.',
-        parameters: [{ name: 'sessionId', description: 'Session to archive.' }, { name: 'options', description: '`stopActivity` asks the Host to stop the Session\'s running work instead of refusing.' }],
-      },
-      {
-        signature: 'unarchiveSession(sessionId: SessionId): Promise<void>',
-        description: 'Unarchive a Session, restoring it to its recorded Workspace position.',
-        parameters: [{ name: 'sessionId', description: 'Session to unarchive.' }],
-      },
-      {
-        signature: 'pickDirectory(): Promise<string | null>',
-        description: 'Open the Host-native directory picker.',
-        parameters: [],
-        returns: 'the selected directory, or null when cancelled.',
-      },
-      {
-        signature: 'listDirectory(path?: string, signal?: AbortSignal): Promise<DirectoryListing>',
-        description: 'List one Host directory level.',
-        parameters: [{ name: 'path', description: 'directory path; absent selects the Host home.' }, { name: 'signal', description: 'cancellation for a superseded scan.' }],
-        returns: 'directory entries and breadcrumb ancestry.',
-      },
-      {
-        signature: 'createDirectory(path: string, name: string): Promise<string>',
-        description: 'Create a child directory.',
-        parameters: [{ name: 'path', description: 'existing parent directory.' }, { name: 'name', description: 'child directory name.' }],
-        returns: 'created absolute path.',
       },
     ],
   },
@@ -462,14 +329,6 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'An ordinary Slot declaration or entry registration set changed.',
     description: 'An ordinary Slot declaration or entry registration set changed. Factory definitions publish through `subscribeFactory()` instead.',
     parameters: [{ name: 'key', description: 'mutated SlotMap key.' }],
-  },
-  {
-    name: 'theme/change',
-    mode: 'emit',
-    signature: '\'theme/change\'(snapshot: ThemeSnapshot): void',
-    summary: 'Theme state changed (preference switched, registry updated, or the OS color scheme changed while the preference is `system`).',
-    description: 'Theme state changed (preference switched, registry updated, or the OS color scheme changed while the preference is `system`).',
-    parameters: [{ name: 'snapshot', description: 'Current immutable theme snapshot.' }],
   },
 ]
 
@@ -592,10 +451,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ConnectionWebSocketEventMap {\n    readonly open: object;\n    readonly error: object;\n    readonly close: object;\n    readonly message: {\n        readonly data: unknown;\n    };\n}',
   },
   {
-    name: 'DraftInitializationOptions',
-    declaration: 'export interface DraftInitializationOptions {\n    readonly prompt?: string;\n    readonly clearPreviousDraft?: boolean;\n    readonly whenDraftExists?: \'replace\' | \'append\' | \'keep\';\n}',
-  },
-  {
     name: 'EntryKeyOf',
     declaration: 'export type EntryKeyOf<K extends keyof SlotMap & string> = SlotMap[K] extends {\n    kind: \'keyed\';\n    keyProps: infer P extends object;\n} ? keyof P & string : string;',
   },
@@ -620,18 +475,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type FactoryRegistrationPropsOf<F extends keyof SlotFactoryMap & string> = FactoryRenderPropsOf<F> & PropsStore<FactoryStoreOf<F>> & InjectFace<FactoryInjectOf<F>> & PropsLocale<FactoryLocaleOf<F>> & PropsRenderFactories;',
   },
   {
-    name: 'FontFamilies',
-    declaration: 'export type FontFamilies = Readonly<Record<FontRole, string>>;',
-  },
-  {
-    name: 'FontRole',
-    declaration: 'export type FontRole = typeof FONT_ROLES[number];',
-  },
-  {
-    name: 'FontSizes',
-    declaration: 'export type FontSizes = Readonly<Record<FontRole, number>>;',
-  },
-  {
     name: 'GlobalStandardProps',
     declaration: 'export interface GlobalStandardProps {\n}',
   },
@@ -652,22 +495,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type HostObservable<T> = ObservableSnapshot<T>;',
   },
   {
-    name: 'IconGlyph',
-    declaration: 'export type IconGlyph = keyof typeof ICON_ARTWORK;',
-  },
-  {
-    name: 'IconReplacements',
-    declaration: 'export type IconReplacements = Readonly<Partial<Record<IconSymbolId, string>>>;',
-  },
-  {
-    name: 'IconSymbolId',
-    declaration: 'export type IconSymbolId = `dsw-icon-${IconGlyph}-${IconWeight}`;',
-  },
-  {
-    name: 'IconWeight',
-    declaration: 'export type IconWeight = \'regular\' | \'medium\';',
-  },
-  {
     name: 'InjectFace',
     declaration: 'export type InjectFace<I extends object> = I extends {\n    hooks: infer HS extends HooksSources;\n} ? I extends {\n    keyedHooks: infer KS extends KeyedHooksSources;\n} ? Omit<I, \'hooks\' | \'keyedHooks\'> & PropsHooks<HS> & PropsKeyedHooks<KS> : Omit<I, \'hooks\'> & PropsHooks<HS> : I extends {\n    keyedHooks: infer KS extends KeyedHooksSources;\n} ? Omit<I, \'keyedHooks\'> & PropsKeyedHooks<KS> : I;',
   },
@@ -678,10 +505,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ISession',
     declaration: 'export interface ISession {\n    readonly sessionId: SessionId;\n    readonly projections: ProjectionsFace;\n    beginSubmission(input: BeginSubmissionInput): SubmissionHandle;\n    prompt(content: PromptContentPart[], mode: \'queue\' | \'steer\', signal?: AbortSignal, requestId?: SessionRequestId): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    readAttachment(attachment: ImageAttachmentRef): Promise<RemoteResult<{\n        attachment: ImageAttachmentRef;\n        data: Uint8Array;\n    }>>;\n    updateQueue(itemId: MessageId, action: QueueAction): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    cancel(): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    rename(title: string): Promise<RemoteResult<{\n        title: string;\n        seq: SessionSeq;\n    }>>;\n    loadOlder(options?: {\n        deferConsumption?: boolean;\n    }): Promise<void>;\n    consumeOlder(): boolean;\n    loadThrough(seq: SessionSeq): Promise<void>;\n    command(line: string): Promise<RemoteResult<{\n        matched: boolean;\n    }>>;\n}',
-  },
-  {
-    name: 'ISessions',
-    declaration: 'export interface ISessions {\n    readonly list: ObservableSnapshot<SessionListState>;\n    retain(target: SessionTarget, options: SessionRetainOptions): SessionReference;\n    using<T>(target: SessionTarget, options: SessionRetainOptions, operation: (reference: SessionReference) => T | Promise<T>): Promise<T>;\n    retainInfo(id: SessionId): ObservableSnapshot<SessionRetainInfo>;\n    readonly searchResultLimit: number;\n    create(opts?: {\n        workspaceId?: WorkspaceId;\n        cwd?: string;\n        sessionId?: SessionId;\n        agentPreset?: string;\n    }): Promise<SessionId>;\n    subagentAddress(id: SessionId): SubagentAddress | undefined;\n    refreshProjections(sessionId: SessionId): Promise<void>;\n    refresh(): Promise<void>;\n    search(query: string, signal: AbortSignal): Promise<RemoteResult<{\n        items: SessionSearchResultItem[];\n        hasMore: boolean;\n    }>>;\n    fork(opts: {\n        sessionId: SessionId;\n        atSeq?: number;\n        increaseTitle?: boolean;\n        onCreated?: (childId: SessionId) => void;\n        allowMigration?: boolean;\n    }): Promise<SessionId>;\n    scope(id: SessionId): AgentContext | undefined;\n    scopeOf(ctx: Context): SessionId | undefined;\n    sessionOf(ctx: Context): SessionFace | undefined;\n    binding(id: SessionId): SessionBinding | undefined;\n}',
   },
   {
     name: 'KeyedHooksSources',
@@ -746,10 +569,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'LocaleSnapshot',
     declaration: 'export interface LocaleSnapshot {\n    active: LocaleId;\n    locales: readonly LocaleDefinition[];\n    revision: number;\n}',
-  },
-  {
-    name: 'MainPanelId',
-    declaration: 'export type MainPanelId = Branded<\'MainPanelId\'>;',
   },
   {
     name: 'MatchedShare',
@@ -920,20 +739,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SessionIdOf = SessionStandardProps extends {\n    sessionId: infer S;\n} ? S : string;',
   },
   {
-    name: 'SessionListPhase',
-    declaration: 'export type SessionListPhase = \'pending\' | \'ready\';',
-  },
-  {
-    name: 'SessionListState',
-    declaration: 'export interface SessionListState {\n    ids: SessionId[];\n    byId: Record<SessionId, SessionSummary>;\n    phase: SessionListPhase;\n    projectionsBySession: Readonly<Record<SessionId, SessionProjectionSnapshot>>;\n}',
-  },
-  {
     name: 'SessionMaybeStandardProps',
     declaration: 'export interface SessionMaybeStandardProps {\n}',
-  },
-  {
-    name: 'SessionProjectionSnapshot',
-    declaration: 'export interface SessionProjectionSnapshot {\n    readonly values: Readonly<Partial<SessionProjectionViewValues>>;\n    readonly state: \'idle\' | \'loading\' | \'ready\' | \'migration-required\' | \'error\';\n    readonly error: RemoteFailure | null;\n}',
   },
   {
     name: 'SessionProviderComponent',
@@ -1040,10 +847,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SnapshotSelectorHook<T> = <S>(sel: (s: T) => S, eq?: (a: S, b: S) => boolean) => S;',
   },
   {
-    name: 'StartSessionOptions',
-    declaration: 'export interface StartSessionOptions extends DraftInitializationOptions {\n    readonly agentPreset?: string;\n}',
-  },
-  {
     name: 'StoreDecl',
     declaration: 'export type StoreDecl = StoreHandle<any, any> | StoreFactory;',
   },
@@ -1076,28 +879,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SubmissionHandle {\n    readonly requestId: SessionRequestId;\n    abandon(): void;\n}',
   },
   {
-    name: 'ThemeDefinition',
-    declaration: 'export interface ThemeDefinition {\n    id: string;\n    colorScheme: \'light\' | \'dark\';\n    tokens: ThemeTokens;\n    icons?: IconReplacements | undefined;\n}',
-  },
-  {
-    name: 'ThemePreference',
-    declaration: 'export type ThemePreference = typeof THEME_PREFERENCES[number];',
-  },
-  {
-    name: 'ThemeSnapshot',
-    declaration: 'export interface ThemeSnapshot {\n    preference: ThemePreference;\n    fontSizes: FontSizes;\n    fontFamilies: FontFamilies;\n    active: ThemeDefinition;\n    themes: readonly ThemeDefinition[];\n    revision: number;\n}',
-  },
-  {
-    name: 'ThemeTokenModes',
-    declaration: 'export interface ThemeTokenModes {\n    light: string;\n    dark: string;\n}',
-  },
-  {
-    name: 'ThemeTokenOverrides',
-    declaration: 'export type ThemeTokenOverrides = Record<string, ThemeTokenModes>;',
-  },
-  {
-    name: 'ThemeTokens',
-    declaration: 'export type ThemeTokens = Record<string, string>;',
+    name: 'Translate',
+    declaration: 'export type Translate<K extends string = string> = (key: K, params?: Record<string, unknown>) => string;',
   },
   {
     name: 'TranslateNS',

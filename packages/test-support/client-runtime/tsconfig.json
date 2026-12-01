@@ -31,9 +31,6 @@
       "path": "../../api/session-controller/tsconfig.client.json"
     },
     {
-      "path": "../../client/ui-session-status/tsconfig.client.json"
-    },
-    {
       "path": "../../api/workspace-controller/tsconfig.client.json"
     },
     {
@@ -55,22 +52,10 @@
       "path": "../../client/store"
     },
     {
-      "path": "../../client/ui-chat/tsconfig.client.json"
-    },
-    {
-      "path": "../../client/ui-conversation/tsconfig.client.json"
-    },
-    {
-      "path": "../../client/ui-layout"
-    },
-    {
       "path": "../../client/ui-slots"
     },
     {
       "path": "../../client/ui-renderer"
-    },
-    {
-      "path": "../../client/ui-workspace/tsconfig.client.json"
     },
     {
       "path": "../../client/ui-session"
@@ -97,7 +82,7 @@
       "path": "../../client/hmr/tsconfig.client.json"
     },
     {
-      "path": "../../client/ui-context-menu"
+      "path": "../../client/ui-session-status/tsconfig.client.json"
     }
   ]
 }

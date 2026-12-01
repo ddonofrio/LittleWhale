@@ -7,7 +7,7 @@ kind: "package-reference"
 
 ## Summary
 
-Use `dsh-host-open-in-app` with its [browser companion](../../client/ui-open-in-app/README.md) to let users open a workspace directory in an installed editor, Git GUI, terminal, or file manager. It offers a fixed application catalog and shows only entries that the host can verify; newly installed applications appear after restart, while missing launchers are removed when detected. Requests require WebServer admission and an owner Peer; non-owner Peers receive 403 before application probing, icon access, or launch. Detection and launch commands use configurable deadlines and do not pass inherited credentials to launched applications.
+Use `dsh-host-open-in-app` with its browser companion to let users open a workspace directory in an installed editor, Git GUI, terminal, or file manager. It offers a fixed application catalog and shows only entries that the host can verify; newly installed applications appear after restart, while missing launchers are removed when detected. Requests require WebServer admission and an owner Peer; non-owner Peers receive 403 before application probing, icon access, or launch. Detection and launch commands use configurable deadlines and do not pass inherited credentials to launched applications.
 
 ## Table of Contents
 
@@ -23,7 +23,7 @@ Use `dsh-host-open-in-app` with its [browser companion](../../client/ui-open-in-
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount the package in a composition that carries `webServer` and `subprocess`, normally beside its browser surface [`dsh-client-ui-open-in-app`](../../client/ui-open-in-app/README.md); the pair puts an "Open In..." split button in the Web Session header whenever the host resolved at least one installed catalog application.
+Mount the package in a composition that carries `webServer` and `subprocess`, normally beside its browser surface `dsh-client-ui-open-in-app`; the pair puts an "Open In..." split button in the Web Session header whenever the host resolved at least one installed catalog application.
 
 ### When to choose it
 
@@ -86,7 +86,7 @@ The package splits into a data table and three roles. [`src/catalog.ts`](src/cat
 <a id="further-exploration"></a>
 ## Further Exploration
 
-- [dsh-client-ui-open-in-app](../../client/ui-open-in-app/README.md) — the browser split button consuming these routes.
+- dsh-client-ui-open-in-app — the browser split button consuming these routes.
 - [dsh-subprocess](../../subprocess/subprocess/README.md) — the capability providing in-process PATH resolution and the scrubbed child environment.
 - [dsh-native-command](../../util/native-command/README.md) — the no-shell host command runner for resolution and icon commands.
 - [dsh-host-webserver](../webserver/README.md) — the route registry carrying the three HTTP endpoints.

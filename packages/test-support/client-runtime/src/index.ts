@@ -34,8 +34,6 @@ import {
 } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {
   ChildrenDecl, ComposedProps, HostObservable, OwnerOf, RenderOpts, SlotComponent, SlotMap, SlotRenderer,
   ScopedStandardSourceBinding, SessionProviderComponent, SlotEntryDef, SlotFactoryMap, SlotRendererHost, SlotSpec,
@@ -56,12 +54,11 @@ export type { StubConfigForm } from './config-form.ts'
 export { TestWorkspaces } from './workspaces.ts'
 export { RemoteError, TestRemote } from './remote.ts'
 export {
-  chatSnapshot, conversationSnapshot, sessionSnapshot, workspaceSnapshot,
+  sessionSnapshot, workspaceSnapshot,
 } from './fixtures.ts'
 export type {
   FixtureSnapshot, SessionBehaviorOverrides, SessionFixture, SessionFixtureSnapshot, Stabilizer,
 } from './fixtures.ts'
-export { contextMenuHook } from './context-menu.ts'
 export { syncedConfig } from './synced-config.ts'
 export { makeTranslate } from './translate.ts'
 export { allowAllAccess, allowAllAccessPlugin, StaticRemoteAccess, staticAccessPlugin } from './access.ts'
@@ -237,8 +234,6 @@ export class SlotTestRuntime {
   readonly remote: TestRemote
   /** Workspaces double (list observable, recorded intent actions). */
   readonly workspaces: TestWorkspaces
-  /** Test-owned panel selection used by the framework's usePanelInfo hook. */
-  readonly panelInfo = createSnapshotStore<PanelInfo>({ activePanelId: null })
   /** Mutable file-upload stub; replace `upload` in suites that exercise the capability. */
   readonly fileUpload: TestFileUpload
 
@@ -255,7 +250,6 @@ export class SlotTestRuntime {
   private readonly autoDeclared = new Set<string>()
   private autoRootView: RenderResult | undefined
   private readonly disposeWorkspaceSource: () => void
-  private readonly disposePanelInfoSource: () => void
 
   private constructor(ctx: Context, slots: SlotRegistry) {
     this.ctx = ctx
@@ -276,7 +270,6 @@ export class SlotTestRuntime {
       mark: () => Promise.reject(new Error('client test runtime: reading mark is not stubbed')),
     } })
     this.disposeWorkspaceSource = slots.provideRoot({ hooks: { workspaces: this.workspaces.list } })
-    this.disposePanelInfoSource = slots.provideRoot({ hooks: { panelInfo: this.panelInfo } })
     // Capturing install: the production renderer does the rendering; the
     // wrapper only takes the host face for storeOf (no machinery copied).
     const renderer = createSlotRenderer()
@@ -339,11 +332,6 @@ export class SlotTestRuntime {
   /** Release the default Workspace hook before mounting its production owner. */
   releaseWorkspaceSource(): void {
     this.disposeWorkspaceSource()
-  }
-
-  /** Release the default panel hook before mounting the production Layout owner. */
-  releasePanelInfoSource(): void {
-    this.disposePanelInfoSource()
   }
 
   /**
@@ -492,7 +480,6 @@ export class SlotTestRuntime {
     for (const handle of this.handles.splice(0)) await handle.dispose()
     this.root.release()
     this.disposeWorkspaceSource()
-    this.disposePanelInfoSource()
     await this.sessions.disposeScopes()
     await this.stabilizer(() => this.ctx.fiber.dispose())
     localStorage.clear()

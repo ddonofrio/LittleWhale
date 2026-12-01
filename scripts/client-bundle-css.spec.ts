@@ -152,7 +152,7 @@ function browserPlugins(packageDir: string): (name: PluginName) => BundlePlugin 
 }
 
 function bundlePlugin(name: PluginName): BundlePlugin {
-  return browserPlugins(join(import.meta.dirname, '../packages/client/ui-sidebar'))(name)
+  return browserPlugins(join(import.meta.dirname, '../packages/client/ui-session'))(name)
 }
 
 interface RecordingContext extends PluginContext {

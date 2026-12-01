@@ -9,8 +9,8 @@ import { assertEntriesActive, bootClient, type EntryStateLabel } from '../src/bo
 import { FIBER_STATE } from '../src/loader-status.ts'
 
 const BOOTSTRAP_ID = '@deepseek-ai/dsh-client-modules'
-const REQUIRED_ID = '@deepseek-ai/dsh-client-ui-chat'
-const OTHER_REQUIRED_ID = '@deepseek-ai/dsh-client-ui-layout'
+const REQUIRED_ID = '@deepseek-ai/dsh-client-ui-session'
+const OTHER_REQUIRED_ID = '@deepseek-ai/dsh-client-ui-renderer'
 const SESSION_STATUS_ID = '@deepseek-ai/dsh-client-ui-session-status'
 
 function graphOf(ids: readonly string[]): WebBootGraph {

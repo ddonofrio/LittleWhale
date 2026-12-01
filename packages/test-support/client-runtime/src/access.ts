@@ -2,8 +2,8 @@
  * Static access for client specs. Production pages receive the
  * `remoteAccess` Client service and the global-resource `useRemoteAccess` Hook
  * from the remote-access Client plugin, and the Session and Workspace access
- * Hooks (Session-scope `useAccess`, `useSessionAccess`, `useWorkspaceAccess`)
- * from ui-session and ui-workspace over that service. The test runtimes
+ * Hooks (Session-scope `useAccess`, `useSessionAccess`) from ui-session over
+ * that service. The test runtimes
  * install an allow-all service and `useRemoteAccess` Hook instead, and
  * hand-built component props spread {@link allowAllAccess}; a spec of a
  * refused path overrides one Hook or provides a {@link StaticRemoteAccess}
@@ -16,11 +16,10 @@ import type { AccessEffect, ClientRemoteAccess, RemoteEndpoint, TypertResourceKi
 import type { GlobalStandardProps, HostObservable, SessionStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 
 /** The access Hooks every Slot component receives. */
 export type AccessStandardProps =
-  & Pick<GlobalStandardProps, 'useRemoteAccess' | 'useSessionAccess' | 'useWorkspaceAccess'>
+  & Pick<GlobalStandardProps, 'useRemoteAccess' | 'useSessionAccess'>
   & Pick<SessionStandardProps, 'useAccess'>
 
 /** Access Hooks that allow every action on every resource, for hand-built component props. */
@@ -28,7 +27,6 @@ export const allowAllAccess: AccessStandardProps = {
   useRemoteAccess: () => true,
   useAccess: () => true,
   useSessionAccess: () => true,
-  useWorkspaceAccess: () => true,
 }
 
 const ALLOWED: HostObservable<boolean> = { getSnapshot: () => true, subscribe: () => () => {} }
@@ -74,8 +72,8 @@ export interface StaticAccessPlugin {
 
 /**
  * Plugin standing in for the remote-access Client row with fixed answers: it
- * provides a {@link StaticRemoteAccess}, so ui-session and ui-workspace
- * publish their resource Hooks over it, and the matching `useRemoteAccess`
+ * provides a {@link StaticRemoteAccess}, so ui-session publishes its
+ * resource Hooks over it, and the matching `useRemoteAccess`
  * Hook on the global resource.
  * @param allows - the fixed answer for each action on every resource.
  * @returns the plugin.

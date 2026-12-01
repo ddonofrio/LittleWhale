@@ -99,7 +99,7 @@ A send drains received output, marks the start of the cursor's logical line and 
 ## Further Exploration
 
 - [Terminal controller](../../api/terminal-controller/README.md) — Agent terminal allocation, takeover and screen reads.
-- [Sidebar terminal](../../client/ui-sidebar-terminal/README.md) — how Agent terminals appear and how typed input is recognized.
+- Sidebar terminal — how Agent terminals appear and how typed input is recognized.
 - [Terminal tools](../tool-terminal/README.md) — the six tools this backend serves.
 - [Terminal service](../../terminal/terminal/README.md) — the registry contract and ownership rules.
 

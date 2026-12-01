@@ -8,18 +8,13 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { build, type Rolldown, type TsdownBundle, type UserConfig } from 'tsdown'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { clientBundle, requestedExternals, staticLinked } from '../packages/client/tsdown.client.ts'
 import { STATIC_MODULE_MANIFEST_EXPORT } from '../packages/client/web/src/platform.ts'
 import type { DshClientModuleManifest } from '@deepseek-ai/dsh-package-manifest'
 
 type ResolveId = (source: string) => null | { id: string; external: boolean }
 
-interface CssModulePlugin {
-  name: string
-  resolveId?: (source: string, importer: string | undefined) => null | string
-  load?: (this: { addWatchFile: (id: string) => void }, id: string) => Promise<unknown>
-}
 
 interface SourceMapPlugin {
   name: string
@@ -43,8 +38,8 @@ function packageDir(packagePath: string): string {
 }
 
 /** A representative dynamic bundle using the shared client baseline. */
-const REQUESTING_PACKAGE = '@deepseek-ai/dsh-client-ui-conversation'
-const REQUESTING_PACKAGE_DIR = packageDir('client/ui-conversation')
+const REQUESTING_PACKAGE = '@deepseek-ai/dsh-client-ui-placeholder'
+const REQUESTING_PACKAGE_DIR = packageDir('client/ui-placeholder')
 
 function clientConfigs(dir = REQUESTING_PACKAGE_DIR) {
   return clientBundle(dir, ['lib/types/index.js'])(
@@ -230,7 +225,6 @@ describe('static Client dependency delivery', () => {
   it('keeps shared Client library imports as ordinary imports and requires them from the manifest factory', async () => {
     const dependencies = [
       '@deepseek-ai/dsh-client-store', '@deepseek-ai/dsh-client-ui-slots',
-      '@deepseek-ai/dsh-client-ui-primitives', '@deepseek-ai/dsh-client-ui-dockkit',
     ]
     const root = fixture([
       ...dependencies.map((id, index) => `import * as dependency${index} from ${JSON.stringify(id)}`),
@@ -416,16 +410,6 @@ function purityResolveId(dir = REQUESTING_PACKAGE_DIR): ResolveId {
   return gate.resolveId as ResolveId
 }
 
-function cssModulePlugin(): CssModulePlugin {
-  const configs = clientConfigs()
-  const plugins = (configs[0] as { plugins: CssModulePlugin[] }).plugins
-  const plugin = plugins.find(candidate => candidate.name === 'dsh-css-modules-inline')
-  if (plugin?.resolveId === undefined || plugin.load === undefined) {
-    throw new Error('CSS Modules plugin missing from client config')
-  }
-  return plugin
-}
-
 function sourceMapPlugin(): SourceMapPlugin {
   const configs = clientConfigs()
   const plugins = (configs[0] as { plugins: SourceMapPlugin[] }).plugins
@@ -440,7 +424,6 @@ describe('client bundle purity gate', () => {
   it('leaves default externals and non-scoped specifiers alone', () => {
     expect(resolveId('@deepseek-ai/dsh-client-store')).toBeNull()
     expect(resolveId('@deepseek-ai/dsh-client-ui-slots')).toBeNull()
-    expect(resolveId('@deepseek-ai/dsh-client-ui-primitives')).toBeNull()
     expect(resolveId('react')).toBeNull()
     expect(resolveId('zod')).toBeNull()
   })
@@ -555,7 +538,7 @@ describe('client bundle purity gate', () => {
     }
 
     for (const bundle of [requesting, plain]) {
-      for (const specifier of ['react', 'zod', '@tanstack/react-virtual', '@deepseek-ai/dsh-client-store']) {
+      for (const specifier of ['react', 'zod', '@deepseek-ai/dsh-client-store']) {
         expect(bundle.neverBundle(specifier)).toBe(true)
       }
       expect(bundle.neverBundle('zod/v3')).toBe(false)
@@ -565,7 +548,6 @@ describe('client bundle purity gate', () => {
 
 describe('client bundle experimental input isolation', () => {
   const experimental = '@deepseek-ai/dsh-experimental-client-ui-voice-input'
-  const experimentalDir = packageDir('experimental/client-ui-voice-input')
 
   function fixture() {
     const root = mkdtempSync(join(tmpdir(), 'dsh-client-inputs-'))
@@ -667,13 +649,6 @@ describe('client bundle experimental input isolation', () => {
 
     await expect(bundle(owner, unguarded)).resolves.toContain('experimental sentinel')
     await expect(bundle(owner, guarded)).rejects.toThrow(/client bundle isolation.*experimental/)
-  })
-
-  it.each(['static', 'dynamic'] as const)('allows an experimental %s artifact to keep its own inputs', async (kind) => {
-    const { owner, entry, prototype } = fixture()
-    writeFileSync(entry, `export { marker } from ${JSON.stringify(importPath(entry, prototype))}\n`)
-
-    await expect(bundle(owner, config(kind, experimentalDir))).resolves.toContain('experimental sentinel')
   })
 
   it('rejects experimental ownership preserved only by an emitted compiler source map', async () => {
@@ -795,16 +770,16 @@ describe('client bundle debug artifacts', () => {
   })
 
   it('maps first-party sources to their repository package paths', () => {
-    const configs = clientConfigs(packageDir('client/ui-goal'))
+    const configs = clientConfigs(packageDir('client/ui-placeholder'))
     const outputOptions = configs[0]?.outputOptions
     if (typeof outputOptions !== 'object' || outputOptions === null) throw new Error('client output options missing')
     const transform = outputOptions.sourcemapPathTransform
     if (transform === undefined) throw new Error('client sourcemap path transform missing')
 
-    const source = transform('../src/client/GoalBar.tsx', clientSourceMapPath('client/ui-goal'))
-    expect(source).toBe('../../../packages/client/ui-goal/src/client/GoalBar.tsx')
-    const resolved = new URL(source, 'https://dsh.test/plugins/@deepseek-ai/dsh-client-ui-goal/client.js.map')
-    expect(resolved.pathname).toBe('/packages/client/ui-goal/src/client/GoalBar.tsx')
+    const source = transform('../src/client/Placeholder.tsx', clientSourceMapPath('client/ui-placeholder'))
+    expect(source).toBe('../../../packages/client/ui-placeholder/src/client/Placeholder.tsx')
+    const resolved = new URL(source, 'https://dsh.test/plugins/@deepseek-ai/dsh-client-ui-placeholder/client.js.map')
+    expect(resolved.pathname).toBe('/packages/client/ui-placeholder/src/client/Placeholder.tsx')
   })
 
   it('maps dual-face host sources to the host package group', () => {
@@ -836,23 +811,3 @@ describe('client bundle debug artifacts', () => {
   })
 })
 
-describe('client bundle CSS Modules watch graph', () => {
-  it('registers the physical stylesheet read behind a virtual module', async () => {
-    const plugin = cssModulePlugin()
-    const importer = fileURLToPath(new URL(
-      '../packages/client/ui-conversation/src/client/queue/QueueDock.tsx',
-      import.meta.url,
-    ))
-    const stylesheet = fileURLToPath(new URL(
-      '../packages/client/ui-conversation/src/client/queue/QueueDock.module.css',
-      import.meta.url,
-    ))
-    const virtualId = plugin.resolveId?.('./QueueDock.module.css', importer)
-    if (virtualId === null || virtualId === undefined) throw new Error('CSS Modules import was not resolved')
-    const addWatchFile = vi.fn()
-
-    await plugin.load?.call({ addWatchFile }, virtualId)
-
-    expect(addWatchFile).toHaveBeenCalledExactlyOnceWith(stylesheet)
-  })
-})

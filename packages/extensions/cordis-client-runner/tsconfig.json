@@ -28,9 +28,6 @@
     },
     {
       "path": "../../client/ui-slots"
-    },
-    {
-      "path": "../../client/ui-theme/tsconfig.client.json"
     }
   ]
 }

@@ -112,16 +112,8 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'action-cards',
     title: 'Optional action cards',
     mode: 'service',
-    consumers: ['creation-recommendations', 'client-ui-action-cards'],
+    consumers: [],
     note: 'Owns card state, user actions and status notices; card kinds register their actions and handlers.',
-  },
-  {
-    key: 'pluginRecommendations',
-    pkg: 'plugin-recommendations',
-    title: 'Explicit-need plugin recommendations',
-    mode: 'service',
-    consumers: ['client-ui-plugin-recommendations'],
-    note: 'Reads the current catalog text of an official plugin card and enables the plugin through the profile plugin manager after a click.',
   },
   {
     key: 'headlessStartup',
@@ -174,7 +166,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'plugin-market',
     title: 'Plugin market index reader',
     mode: 'core',
-    consumers: ['client-ui-plugin-market', 'plugin-market'],
+    consumers: ['plugin-market'],
     note: 'Fetches and validates the index sources the user configures; installation goes through the plugin manager.',
   },
   {
@@ -208,7 +200,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Code host change requests',
     mode: 'seam',
     implementations: ['experimental-forge-github', 'forge-gitlab'],
-    consumers: ['experimental-forge-session', 'experimental-client-ui-forge'],
+    consumers: ['experimental-forge-session'],
     note: 'Providers map remote and change request URLs, look up change requests by head branch, and read status in batches; watchers of one change request share one polling loop.',
   },
   {
@@ -216,15 +208,8 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'experimental-forge-session',
     title: 'Session change request bindings',
     mode: 'service',
-    consumers: ['experimental-client-ui-forge'],
+    consumers: [],
     note: 'A Session projection derives bindings from shell results and binding records and publishes their URLs without status to clients; push results trigger head-branch discovery, and Session watchers poll bound change requests through the forge registry.',
-  },
-  {
-    key: 'forgePanel',
-    pkg: 'experimental-client-ui-forge',
-    title: 'Forge panel Remote',
-    mode: 'service',
-    note: 'Streams one panel state per followed Session: Git inspection using Session permissions, the recognized code host and its sign-in, and the bound change requests with polled status.',
   },
   {
     key: 'worktrees',
@@ -272,18 +257,8 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'One provider-owned name per service instance. Each provider also owns its model tools; the service has no common action API, runtime selection, or Session workflow lock.',
   },
   {
-    key: 'cuaAccess', pkg: 'cua', title: 'Computer Use permission controls',
-    mode: 'core', consumers: ['cua'],
-    note: 'The native provider owns application consent and cancellation; the optional Client page queries and changes those decisions through its Remote.',
-  },
-  {
-    key: 'cuaPrograms', pkg: 'cua', title: 'Computer Use program environments',
-    mode: 'core', consumers: ['cua-mcp'],
-    note: 'The provider owns the retained cua_run_code runtime; a host without a model releases one Agent\'s environment and reads the configured screenshot request target through it.',
-  },
-  {
     key: 'officeKit', pkg: 'office-kit', title: 'Office rendering, conversion, and recalculation',
-    mode: 'core', consumers: ['client-ui-sidebar-documentpreview', 'tool-office'],
+    mode: 'core', consumers: ['tool-office'],
     note: 'Authorized Office bytes are rendered as PDFs or images, converted, or recalculated on the Host using the declared native target engine, or Node WASM when no native target is declared.',
   },
   {
@@ -861,13 +836,6 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Loads mods that defineMod plugins add, raises their hook chains from harness extension points, and draws the band above the prompt over its Remote.',
   },
   {
-    key: 'inspector',
-    pkg: 'inspector',
-    title: 'Cross-realm runtime inspection',
-    mode: 'core',
-    note: 'Owns the Worker-hosted CDP target and the transport-independent Host and Client observation and Cordis-tree query API.',
-  },
-  {
     key: 'jobs',
     pkg: 'jobs',
     title: 'Background job registry',
@@ -977,13 +945,6 @@ const SERVICE_ROLES: ServiceRole[] = [
     mode: 'core',
     consumers: ['tool-cordis'],
     note: 'Registers host inspect providers, mirrors the client provider manifest, and routes client queries through the dynamic Cordis transport.',
-  },
-  {
-    key: 'liveshareShares',
-    pkg: 'experimental-liveshare',
-    title: 'Owner share management Remote',
-    mode: 'service',
-    note: 'Publishes the owner share-management operations as one Typert Remote namespace that the owner client face calls; every method delegates to the same operations the same-origin routes used.',
   },
 ]
 

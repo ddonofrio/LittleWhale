@@ -2,8 +2,8 @@
  * @vitest-environment jsdom
  *
  * Guard facade account: the whitelist a dynamic plugin's `apply` sees, the
- * automatic shadowing priority on the slots seat, the theme seat's pinned
- * override source and fiber-owned disposer, and the Context denial that keeps a
+ * automatic shadowing priority on the slots seat, generic service forwarding,
+ * and the Context denial that keeps a
  * dynamic package from reaching a foreign context. Registrations ride the
  * CALLING fiber, so disposing it must remove them (HMR safety).
  */
@@ -223,34 +223,7 @@ describe('slots seat', () => {
   })
 })
 
-describe('theme seat', () => {
-  it('pins the override source to the package id whatever the caller passes', async () => {
-    const bench = await boot(['theme'])
-    const theme = bench.facade.theme as { overrideTokens(source: unknown, tokens: unknown): () => void }
-    const tokens = { '--dsw-alias-x': { light: '#fff', dark: '#000' } }
-    theme.overrideTokens('pretend-to-be-someone-else', tokens)
-    expect(bench.overrideTokens).toHaveBeenCalledWith('dyn-1.pkg-1', tokens)
-  })
-
-  it('teaches the two-argument shape when the token map arrives first', async () => {
-    const bench = await boot(['theme'])
-    const theme = bench.facade.theme as { overrideTokens(source: unknown, tokens?: unknown): () => void }
-    expect(() => theme.overrideTokens({ '--x': { light: 'a', dark: 'b' } }))
-      .toThrow(/takes two arguments; source is replaced with your package id/)
-    expect(bench.overrideTokens).not.toHaveBeenCalled()
-  })
-
-  it('hangs the layer disposer on the fiber while still returning it', async () => {
-    const bench = await boot(['theme'])
-    const theme = bench.facade.theme as { overrideTokens(source: unknown, tokens: unknown): () => void }
-    const handle = theme.overrideTokens('mine', {})
-    expect(handle).toBe(bench.themeLayerDispose)
-    expect(bench.themeLayerDispose).not.toHaveBeenCalled()
-    // Model code cannot be trusted to keep the handle: unload must restore.
-    await bench.dispose()
-    expect(bench.themeLayerDispose).toHaveBeenCalledTimes(1)
-  })
-
+describe('generic service seat', () => {
   it('forwards other theme methods, including asynchronous ones', async () => {
     const bench = await boot(['theme'])
     const theme = bench.facade.theme as {

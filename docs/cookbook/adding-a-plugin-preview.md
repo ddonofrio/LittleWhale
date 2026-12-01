@@ -27,7 +27,7 @@ Save the image as `docs/preview.svg` in the bundle package, beside `docs/DETAIL.
 ![Example feature preview](preview.svg)
 ```
 
-Use the [badge skill](../../packages/experimental/badge-skill-bundle/docs/DETAIL.md) and [voice input](../../packages/experimental/voice-input-bundle/docs/DETAIL.md) documents as examples. The voice transcript is explanatory sample content, not a recording result. Describe what the bundle does and how to use it, at the level of behavior, in `meta.description`, which the page shows above the image.
+Use the [badge skill](../../packages/experimental/badge-skill-bundle/docs/DETAIL.md) and voice input documents as examples. The voice transcript is explanatory sample content, not a recording result. Describe what the bundle does and how to use it, at the level of behavior, in `meta.description`, which the page shows above the image.
 
 ## 4. Page behavior
 

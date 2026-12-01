@@ -2,9 +2,9 @@
  * REAL-composition coverage: a test-only cordis.yml booted through the
  * vendored Loader mounts the webserver row plus the adaptive chooser over a
  * context providing the Connection trust policy, and the assertions observe
- * the durable outcome — which backend and surface entries the chooser mounted
+ * the durable outcome — which backend entry the chooser mounted
  * into the Loader store, the capability the seam then serves, and that
- * disposing the chooser removes both mounted entries again (HMR safety),
+ * disposing the chooser removes the mounted entry again (HMR safety),
  * joining the backend's own teardown before the disposer settles.
  */
 
@@ -53,8 +53,6 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 const AUTO = '@deepseek-ai/dsh-host-directory-picker-auto'
 const NATIVE = '@deepseek-ai/dsh-host-directory-picker-native'
 const BROWSE = '@deepseek-ai/dsh-host-directory-picker-browse'
-const NATIVE_SURFACE = '@deepseek-ai/dsh-client-ui-directory-picker-native'
-const BROWSE_SURFACE = '@deepseek-ai/dsh-client-ui-directory-picker-browse'
 
 /**
  * This machine's first non-internal IPv4 address that really accepts a listen.
@@ -64,21 +62,6 @@ const BROWSE_SURFACE = '@deepseek-ai/dsh-client-ui-directory-picker-browse'
  * chooser.
  */
 const NON_LOOPBACK_IPV4 = await probeNonLoopbackIpv4()
-
-/**
- * Loader-visible stand-in for a client surface package: the surfaces belong to
- * the Client program and publish browser entry points only, so a Host-face spec
- * can neither name them in a static import nor resolve them from source. What
- * the chooser owns is the mounting decision, which every case observes through
- * the Loader store; the surface's own browser contributions belong to the
- * assembled web coverage.
- *
- * @param name Surface package specifier the chooser mounts.
- * @returns A function-plugin module the Loader can mount under that specifier.
- */
-function surfaceModule(name: string): unknown {
-  return { name, apply: () => undefined }
-}
 
 let root: string | undefined
 let fakeBin: string | undefined
@@ -107,7 +90,7 @@ afterEach(async () => {
  */
 async function loadComposition(
   bindHost: string,
-  options: { failSurface?: boolean; launchEnvironment?: LaunchEnvironmentSnapshot; remoteAuthorities?: boolean } = {},
+  options: { launchEnvironment?: LaunchEnvironmentSnapshot; remoteAuthorities?: boolean } = {},
 ): Promise<{ ctx: Context; configPath: string }> {
   root = await mkdtemp(join(tmpdir(), 'dsh-directory-picker-auto-'))
   const configPath = join(root, 'cordis.yml')
@@ -131,15 +114,10 @@ async function loadComposition(
     [AUTO, DirectoryPickerAuto],
     [NATIVE, NativeDirectoryPicker],
     [BROWSE, BrowseDirectoryPicker],
-    [NATIVE_SURFACE, surfaceModule(NATIVE_SURFACE)],
-    [BROWSE_SURFACE, surfaceModule(BROWSE_SURFACE)],
   ])
   context.loader.internal = {
     version: 'v2',
     async import(specifier: string) {
-      if (options.failSurface === true && (specifier === NATIVE_SURFACE || specifier === BROWSE_SURFACE)) {
-        throw new Error(`surface import failed: ${specifier}`)
-      }
       if (!modules.has(specifier)) throw new Error(`unexpected Loader import: ${specifier}`)
       return modules.get(specifier)
     },
@@ -191,8 +169,6 @@ describe('real Loader composition', () => {
     ])
     const { ctx } = await loadComposition('127.0.0.1', { launchEnvironment })
     expect(ctx.get('directoryPicker')?.capability().kind).toBe('native')
-    expect(entryNames(ctx)).toContain(NATIVE_SURFACE)
-    expect(entryNames(ctx)).not.toContain(BROWSE_SURFACE)
   })
 
   // The 60s budget covers this file's static imports (webserver plus both
@@ -207,9 +183,7 @@ describe('real Loader composition', () => {
       .map(entry => entry.options.name)
     expect(unloaded).toEqual([])
     expect(entryNames(ctx)).toContain(NATIVE)
-    expect(entryNames(ctx)).toContain(NATIVE_SURFACE)
     expect(entryNames(ctx)).not.toContain(BROWSE)
-    expect(entryNames(ctx)).not.toContain(BROWSE_SURFACE)
     const picker = ctx.get('directoryPicker') as DirectoryPicker
     expect(picker.capability().kind).toBe('native')
     // The mounted row lives in the Loader's in-memory root tree only — the
@@ -236,7 +210,6 @@ describe('real Loader composition', () => {
     releaseCleanup.resolve(undefined)
     await disposal
     expect(entryNames(ctx)).not.toContain(NATIVE)
-    expect(entryNames(ctx)).not.toContain(NATIVE_SURFACE)
     expect(ctx.get('directoryPicker')).toBeUndefined()
     // Self-disposing an include-tree entry persists `disabled: true` (loader
     // behavior, not the chooser's); await that write so it cannot race the
@@ -257,9 +230,7 @@ describe('real Loader composition', () => {
     const { ctx } = await loadComposition('127.0.0.1', { remoteAuthorities: remoteAuthorities ?? false })
 
     expect(entryNames(ctx)).toContain(BROWSE)
-    expect(entryNames(ctx)).toContain(BROWSE_SURFACE)
     expect(entryNames(ctx)).not.toContain(NATIVE)
-    expect(entryNames(ctx)).not.toContain(NATIVE_SURFACE)
     const picker = ctx.get('directoryPicker') as DirectoryPicker
     expect(picker.capability().kind).toBe('browse')
   })
@@ -269,22 +240,7 @@ describe('real Loader composition', () => {
     const { ctx } = await loadComposition(NON_LOOPBACK_IPV4!)
 
     expect(entryNames(ctx)).toContain(BROWSE)
-    expect(entryNames(ctx)).toContain(BROWSE_SURFACE)
     expect(entryNames(ctx)).not.toContain(NATIVE)
-    expect(entryNames(ctx)).not.toContain(NATIVE_SURFACE)
-  })
-
-  it('unmounts the backend when the surface entry fails to load', { timeout: 60_000 }, async () => {
-    stubAttendedHost()
-    const { ctx } = await loadComposition('127.0.0.1', { failSurface: true })
-    const chooser = [...ctx.loader.entries()].find(entry => entry.options.name === AUTO)!
-    await expect(chooser.fiber!.await()).rejects.toThrow(/directory-picker-auto: failed to load/)
-
-    // Setup owns both entries until it returns its disposer, so a failed surface
-    // must take the mounted backend with it: otherwise a retry collides with the
-    // directoryPicker registration this backend already made.
-    expect(entryNames(context!)).not.toContain(NATIVE)
-    expect(context!.get('directoryPicker')).toBeUndefined()
   })
 
   it('tolerates the mounted entry being removed by the tree before the chooser unloads', { timeout: 60_000 }, async () => {
@@ -297,7 +253,6 @@ describe('real Loader composition', () => {
     renameControl.remainingFailures = 1
     await expect(autoEntry.fiber!.dispose()).resolves.not.toThrow()
     expect(entryNames(ctx)).not.toContain(NATIVE)
-    expect(entryNames(ctx)).not.toContain(NATIVE_SURFACE)
     // Same self-dispose persistence as above: drain the Include journal
     // deterministically before asserting the persisted row.
     await includeTree(ctx).stop()

@@ -3,12 +3,9 @@
  * situation once at boot (remote-authority trust, bind host, SSH launch,
  * display session, chooser binary) and mounts the matching interaction —
  * `native` or `browse` — as real Loader entries in the in-memory root tree.
- * Each interaction is a pair: the Host backend serving the seam capability and
- * the client surface occupying ui-workspace's directory-flow holes. Both
- * arrive as ordinary entries, so the surface is discovered exactly as a
- * config-row's would be and one resolved choice still swaps both faces;
- * pinning an interaction remains composing that pair directly instead of this
- * row.
+ * Each interaction is the Host backend serving the seam capability; it
+ * arrives as an ordinary entry, and pinning an interaction remains composing
+ * that backend directly instead of this row.
  * @module @deepseek-ai/dsh-host-directory-picker-auto
  */
 
@@ -48,22 +45,10 @@ export const BACKEND_PACKAGES: Record<DirectoryPickerBackendKind, string> = {
 }
 
 /**
- * Client surface package per resolved kind, mounted with its backend so one
- * resolved interaction still composes both faces. Declared as dependencies by
- * every composing app for the same reason as {@link BACKEND_PACKAGES}. Only the
- * specifier is referenced here because the packages belong to the Client
- * program, so no import of them exists on this side.
- */
-export const SURFACE_PACKAGES: Record<DirectoryPickerBackendKind, string> = {
-  native: '@deepseek-ai/dsh-client-ui-directory-picker-native',
-  browse: '@deepseek-ai/dsh-client-ui-directory-picker-browse',
-}
-
-/**
- * Resolve the interaction from one boot-time sample and mount its backend and
- * surface as Loader entries; the effect's disposer removes both entries and
- * joins their fibers' teardown, so unloading this plugin returns only after
- * both faces of the mounted interaction (and their dependents) quiesced.
+ * Resolve the interaction from one boot-time sample and mount its backend as a
+ * Loader entry; the effect's disposer removes the entry and joins its fiber's
+ * teardown, so unloading this plugin returns only after the mounted
+ * interaction (and its dependents) quiesced.
  * @param ctx - cordis context carrying the injected services.
  */
 export async function apply(ctx: Context): Promise<void> {
@@ -77,9 +62,7 @@ export async function apply(ctx: Context): Promise<void> {
   })
   await ctx.effect(async () => {
     // Root-tree create: the Loader root is in-memory (commit() is a no-op), so
-    // the mounted rows can never be persisted back into a config file. The
-    // backend lands first: the surface's browser half drives the capability
-    // the backend registers.
+    // the mounted rows can never be persisted back into a config file.
     const ids: string[] = []
     const unmount = async () => {
       for (const id of [...ids].reverse()) {
@@ -93,7 +76,7 @@ export async function apply(ctx: Context): Promise<void> {
       }
     }
     try {
-      for (const name of [BACKEND_PACKAGES[backend], SURFACE_PACKAGES[backend]]) {
+      for (const name of [BACKEND_PACKAGES[backend]]) {
         const id = await ctx.loader.create({ name })
         ids.push(id)
         const entry = ctx.loader.resolve(id)

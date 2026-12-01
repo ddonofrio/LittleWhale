@@ -7,7 +7,7 @@ kind: "package-reference"
 
 ## Summary
 
-Settings shows shared sign-in guidance, then access-address and QR login cards. A signed-in owner can generate a one-use QR code or copy a tokenized URL to sign another browser into the same Host. QR redemption issues a Remote browser cookie; credential links use independent Token login. Without a credential link, copying uses the clean address. Credential warnings follow QR generation or successful copying of credentials. The login link displays its token and fades at the right edge. Clipboard outcomes use a shell toast that survives closing settings.
+A signed-in owner can sign another browser into the same Host with a one-use QR ticket or a tokenized URL, and an anonymous device can request pairing and wait for approval. This package serves the login and pairing pages, the ticket and pairing routes, and the Remote that approves or rejects requests. The Settings section that showed QR codes and pending requests was removed with the presentation layer.
 
 ## Table of Contents
 
@@ -82,7 +82,7 @@ Requests are process-local and remain in the bounded pool until expiry, includin
 
 Register in the root-scoped list `settings.remoteConnection.extensions` to add options after the main panel, including its default access-address, QR login, and pairing cards. Each plugin uses a unique `id`; entries render in ascending `order`, then registration order. Extensions appear alongside either the default panel or a replacement. `RemoteConnectionExtensionProps` provides the same shared state hooks, actions, and `close()` as [panel replacements](#replace-the-settings-panel). Each extension owns its rendering and localized copy.
 
-```ts client
+```ts ignore-check
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { FunctionComponent } from 'react'
@@ -107,7 +107,7 @@ The root-scoped, single `settings.remoteConnection.content` slot replaces the ma
 
 Register a replacement component from your Client plugin with a lower priority than the default panel's `0`:
 
-```ts client
+```ts ignore-check
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { FunctionComponent } from 'react'

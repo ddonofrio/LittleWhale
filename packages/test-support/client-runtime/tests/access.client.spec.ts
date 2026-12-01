@@ -49,8 +49,7 @@ describe('allow-all access', () => {
       allowAllAccess.useRemoteAccess(GUARDED),
       allowAllAccess.useAccess(GUARDED),
       allowAllAccess.useSessionAccess('s1' as Parameters<typeof allowAllAccess.useSessionAccess>[0], GUARDED),
-      allowAllAccess.useWorkspaceAccess('w1' as Parameters<typeof allowAllAccess.useWorkspaceAccess>[0], GUARDED),
-    ]).toEqual([true, true, true, true])
+    ]).toEqual([true, true, true])
     const root = new Context()
     new StaticRemoteAccess(root)
     expect(root.remoteAccess.source('workspace', 'w1', 'workspace/follow').getSnapshot()).toBe(true)

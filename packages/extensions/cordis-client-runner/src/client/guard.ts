@@ -2,12 +2,12 @@
  * The browser twin of the tool-cordis context facade: a whitelist of
  * lifecycle-safe verbs plus optional `ctx.get()` lookup and declared-service
  * property access, with
- * framework internals withheld and Context-valued returns denied. Two seats
- * carry extra machinery: `slots`, where the registration proxy assigns any
+ * framework internals withheld and Context-valued returns denied. One seat
+ * carries extra machinery: `slots`, where the registration proxy assigns any
  * shadowing priority and ledgers ordinary entries or Factory definitions — invoking the service with
  * the traced receiver so the effect lands on the CALLING plugin's fiber
  * (SlotRegistry.register must stay a prototype method for exactly that
- * reason) — and `theme`, whose override source is pinned to the package id.
+ * reason).
  *
  * This is API discipline, not a security boundary: a dynamic package's code is
  * as trusted as the host process that accepted its definition.
@@ -16,7 +16,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import type { DynamicCordisPackage } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type { ThemeRuntime } from '@deepseek-ai/dsh-client-ui-theme/client'
 
 /** Facade verbs beyond declared services (host CTX_VERBS twin). */
 const CTX_VERBS = new Set([
@@ -143,47 +142,6 @@ function guardedSlots(slots: SlotRegistry, env: DynamicCordisGuardEnv): unknown 
 }
 
 /**
- * The theme seat: `overrideTokens`' source is FORCED to the package id — a
- * dynamic package can never impersonate (or evict) another source's layer, and
- * its own layers converge under one identity unload can reason about. The
- * layer's disposer is additionally hung on the calling fiber, because the
- * documented contract is "unload restores" and model code cannot be trusted to
- * keep the returned handle (slots parity — register hangs its own cleanup).
- * Everything else forwards through the generic guard.
- */
-function guardedTheme(theme: ThemeRuntime, env: DynamicCordisGuardEnv, ctx: Context): unknown {
-  return new Proxy(theme, {
-    get(target, prop) {
-      if (prop !== 'overrideTokens') {
-        const value: unknown = Reflect.get(target, prop, target)
-        if (typeof value !== 'function') return denyContext(value, 'theme', env)
-        return (...args: unknown[]): unknown => {
-          const result: unknown = Reflect.apply(value, target, args)
-          if (result instanceof Promise) return result.then(resolved => denyContext(resolved, 'theme', env))
-          return denyContext(result, 'theme', env)
-        }
-      }
-      return (source: unknown, tokens: unknown): unknown => {
-        // Two-argument shape preserved so the facade matches the documented
-        // service signature; the source VALUE is replaced, never trusted.
-        if (tokens === undefined && typeof source === 'object' && source !== null) {
-          return rejectGuard(env,
-            'theme.overrideTokens(source, tokens) takes two arguments; source is replaced with your package id, '
-            + 'so pass any string first and the token map second: overrideTokens(\'mine\', { \'--dsw-alias-…\': { light: \'…\', dark: \'…\' } })',
-          )
-        }
-        const method = Reflect.get(target, 'overrideTokens', target)
-        const dispose = Reflect.apply(method, target, [`${env.pkg.pluginId}.${env.pkg.packageId}`, tokens]) as () => void
-        // Fiber-owned lifetime; the returned handle stays valid for early
-        // removal (the service disposer is idempotent per layer identity).
-        ctx.effect(() => dispose, 'cordis-client-runner: dynamic theme override layer')
-        return dispose
-      }
-    },
-  })
-}
-
-/**
  * Build the facade one dynamic plugin's `apply` receives (host sandboxContext
  * twin, browser seats). `ctx.get(name)` performs optional lookup; direct
  * `ctx.serviceName` access is gated by the fiber's `inject` declaration.
@@ -203,7 +161,7 @@ export function dynamicCordisContext(ctx: Context, env: DynamicCordisGuardEnv): 
     }
     return rejectGuard(env,
       `dynamic ctx does not expose "${prop}". Available: ctx.on / ctx.provide / timer helpers after injecting timer, and any service your `
-      + 'returned plugin declared in inject (slots and theme are the usual UI seats). Framework internals are withheld '
+      + 'returned plugin declared in inject (slots is the usual UI seat). Framework internals are withheld '
       + 'by design.',
     )
   }
@@ -212,7 +170,6 @@ export function dynamicCordisContext(ctx: Context, env: DynamicCordisGuardEnv): 
     const service = denyContext(ctx.get(name), name, env)
     if (service === null || (typeof service !== 'object' && typeof service !== 'function')) return service
     if (name === 'slots') return guardedSlots(service as SlotRegistry, env)
-    if (name === 'theme') return guardedTheme(service as ThemeRuntime, env, ctx)
     return guardedService(service, name, env)
   }
   return new Proxy({}, {

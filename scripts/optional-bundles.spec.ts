@@ -96,9 +96,6 @@ describe.each(['web', 'desktop'] as const)('%s optional bundle overrides', (surf
 })
 
 describe('optional bundles', () => {
-  it('admits Computer Use on macOS and native Windows Hosts', () => {
-    expect(bundles.get('@deepseek-ai/dsh-cua-bundle')?.manifest.dsh?.bundle?.platforms).toEqual(['darwin', 'win32'])
-  })
   const shipped = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'].map(name => bundle(name).patches)
 
   it('ships at least one bundle switched off', () => {
@@ -107,15 +104,6 @@ describe('optional bundles', () => {
 
   it('keeps the Inspector out of the default plugin list', () => {
     expect(OPTIONAL_BUNDLES).not.toContain('@deepseek-ai/dsh-experimental-inspector')
-  })
-
-  it.each(['web', 'desktop'] as const)('requires explicit selection of Timeline on %s', (surface) => {
-    const name = '@deepseek-ai/dsh-timeline'
-    const layers = profileLayers(surface)
-    expect(OPTIONAL_BUNDLES).toContain(name)
-    expect(flattenRows(composeEntries(layers)).some(row => row.name === name)).toBe(false)
-    expect(flattenRows(composeEntries([...layers, bundle(name).patches])))
-      .toContainEqual(expect.objectContaining({ id: 'timeline-experimental', name }))
   })
 
   // A bundle that composes a profile of its own is never layered over a GUI profile; HIDDEN_BUNDLES keeps it off the plugin page.
@@ -172,40 +160,6 @@ describe('optional bundles', () => {
     }
   })
 
-  it('offers the forge panel and model worktree tool together over one worktree service', () => {
-    const name = '@deepseek-ai/dsh-experimental-forge-bundle'
-    expect(OPTIONAL_BUNDLES).toContain(name)
-    for (const template of Object.values(PROFILE_TEMPLATES)) expect(template.bundles).not.toContain(name)
-    const rows = flattenRows(composeEntries([...shipped, bundle(name).patches]))
-    for (const moduleName of [
-      '@deepseek-ai/dsh-experimental-forge',
-      '@deepseek-ai/dsh-experimental-forge-github',
-      '@deepseek-ai/dsh-forge-gitlab',
-      '@deepseek-ai/dsh-experimental-forge-session',
-      '@deepseek-ai/dsh-experimental-client-ui-forge',
-      '@deepseek-ai/dsh-experimental-tool-worktree',
-    ]) {
-      expect(flattenRows(composeEntries(shipped)).some(row => row.name === moduleName)).toBe(false)
-      expect(rows.filter(row => row.name === moduleName && row.disabled !== true)).toHaveLength(1)
-    }
-    expect(composeEntries([...shipped, bundle(name).patches]).some(row => row.name === 'cordis:group' && row.id === 'optional-forge-panel')).toBe(false)
-    expect(rows.filter(row => row.name === '@deepseek-ai/dsh-experimental-worktree')).toHaveLength(1)
-  })
-
-  it('keeps the existing tool and panel row overrides addressable in the unified bundle', () => {
-    const config = { directory: '.agents/custom-worktrees' }
-    const warnings: string[] = []
-    const composed = composeEntries([...shipped, bundle('@deepseek-ai/dsh-experimental-forge-bundle').patches, [
-      { id: 'worktree', config },
-      { id: 'tool-worktree', disabled: true },
-      { id: 'forge-panel', disabled: true },
-    ]], message => warnings.push(message))
-    expect(warnings).toEqual([])
-    expect(composed.find(row => row.id === 'worktree')?.config).toEqual(config)
-    expect(composed.find(row => row.id === 'tool-worktree')?.disabled).toBe(true)
-    expect(composed.find(row => row.id === 'forge-panel')?.disabled).toBe(true)
-  })
-
   it('ships all five lightweight bundles without selecting them in a default template', () => {
     const defaults = Object.values(PROFILE_TEMPLATES).flatMap(template => template.bundles)
     for (const name of lightweight) {
@@ -251,13 +205,12 @@ describe('optional bundles', () => {
       .toBe('@deepseek-ai/dsh-session-title-all-prompts-llm')
   })
 
-  it('delivers the Schedule service and task page without a Host clock row', () => {
+  it('delivers the Schedule service without a Host clock row', () => {
     const composed = composeEntries(shipped)
-    // The delivered composition carries the Host Schedule service and its task
-    // page enabled; the clock stays preset-level, so no Host row declares it.
+    // The delivered composition carries the Host Schedule service enabled; the
+    // clock stays preset-level, so no Host row declares it.
     for (const row of [
       { id: 'schedule', name: '@deepseek-ai/dsh-schedule' },
-      { id: 'ui-schedule', name: '@deepseek-ai/dsh-client-ui-schedule' },
     ]) {
       expect(composed.filter(entry => entry.id === row.id && entry.name === row.name && entry.disabled !== true))
         .toHaveLength(1)

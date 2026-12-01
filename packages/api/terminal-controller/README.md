@@ -80,7 +80,7 @@ Closing saves an unfinished cleanup request before releasing the tab, then await
 ## Further Exploration
 
 - [Subprocess](../../subprocess/subprocess/README.md)
-- [Right Sidebar](../../client/ui-sidebar-right/README.md)
+- Right Sidebar
 - [User-terminal permissions](../../../docs/decisions/architecture/2026-09-16-user-terminal-permissions.md)
 - [Web terminal decision](../../../docs/decisions/feature/2026-09-09-web-sidebar-terminal.md)
 

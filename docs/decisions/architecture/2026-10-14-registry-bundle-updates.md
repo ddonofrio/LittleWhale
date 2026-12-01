@@ -59,6 +59,6 @@ Third-party bundles installed from a registry had no update path. The plugin pag
 | A run undone with its modules when it installs another package, another version, or no bundle where one is expected | `packages/boot/plugin-manager/tests/operations.spec.ts` |
 | The connection check of a Git repository on any host | `packages/boot/plugin-manager/tests/github-connection.spec.ts` |
 | Git versions of the installed copy's directory marked as updates in an index listing | `packages/boot/plugin-market/tests/market.spec.ts` |
-| Version checks, update state, and step progress in the store, including a Git update another tab names | `packages/client/ui-plugin-manager/tests/manager-store.client.spec.ts` |
-| Versions section, toolbar check, every update outcome, and a Git target's repository in the dialog | `packages/client/ui-plugin-manager/tests/components.client.spec.tsx` |
+| Version checks, update state, and step progress in the store, including a Git update another tab names | `ui-plugin-manager/tests/manager-store.client.spec.ts` |
+| Versions section, toolbar check, every update outcome, and a Git target's repository in the dialog | `ui-plugin-manager/tests/components.client.spec.tsx` |
 | Discover's **Update** on cards and version rows, and no installation over an installed copy | `packages/client/ui-plugin-market/tests/discover.client.spec.tsx` |

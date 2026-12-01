@@ -265,7 +265,7 @@ describe('product package use', () => {
     pkg(root, 'packages/client/indirect', '@deepseek-ai/dsh-client-indirect')
     write(root, `${candidateDir}/src/client.ts`, "import '@deepseek-ai/dsh-client-indirect'")
     write(root, 'packages/host/directory-picker-auto/src/index.ts',
-      `export const BACKEND_PACKAGES = { native: '${candidate}' }\nexport const SURFACE_PACKAGES = { native: '${candidate}' }\n`)
+      `export const BACKEND_PACKAGES = { native: '${candidate}' }\n`)
     write(root, patch, [{ insert: [{ name: core }, { name: picker }] }])
     expect(failures(root)).toBe('')
   })

@@ -14,11 +14,9 @@ import { ClientRoster, TestClient, remoteDefaultResponses, webApp } from '../src
 /** The Gateway client and what it injects: the Typert registry and the Connection. */
 const API_ROSTER = webApp.closure(['@deepseek-ai/dsh-api-gateway'])
 const MODULES = '@deepseek-ai/dsh-client-modules'
-const SIDEBAR = '@deepseek-ai/dsh-client-ui-sidebar'
+const PLACEHOLDER = '@deepseek-ai/dsh-client-ui-placeholder'
 const PARALLEL_PROBE = '@deepseek-ai/dsh-client-test-parallel-probe'
-/** Declared by ui-sidebar, whose SlotMap merge is outside this package's compilation face. */
-const SIDEBAR_SETTINGS = 'sidebar.settings' as never
-const PROVIDED = '@deepseek-ai/dsh-client-ui-attachment'
+const PROVIDED = '@deepseek-ai/dsh-cordis-client-runner'
 const globals = globalThis as { ResizeObserver?: unknown; matchMedia?: typeof window.matchMedia }
 /** The whole roster's first boot pays the cold module transform of every plugin package. */
 const COLD_BOOT_TIMEOUT_MS = 60_000
@@ -219,19 +217,19 @@ describe('TestClient (jsdom)', () => {
 
   it('reload rebuilds the declaring entry; unload collapses it', async () => {
     const client = await started({ roster: webApp }, { mount: true })
-    expect(client.ctx.slots.entries(SIDEBAR_SETTINGS)).toHaveLength(1)
-    await client.reload(SIDEBAR)
+    expect(client.ctx.slots.entries('root')).toHaveLength(1)
+    await client.reload(PLACEHOLDER)
     await client.flush()
-    expect(client.ctx.slots.entries(SIDEBAR_SETTINGS)).toHaveLength(1)
+    expect(client.ctx.slots.entries('root')).toHaveLength(1)
     const cleanupStarted = Promise.withResolvers<undefined>()
     const releaseCleanup = Promise.withResolvers<undefined>()
-    const sidebar = [...client.ctx.loader.entries()].find(entry => entry.options.name === SIDEBAR)!
-    sidebar.fiber!.ctx.effect(() => async () => {
+    const placeholder = [...client.ctx.loader.entries()].find(entry => entry.options.name === PLACEHOLDER)!
+    placeholder.fiber!.ctx.effect(() => async () => {
       cleanupStarted.resolve(undefined)
       await releaseCleanup.promise
     })
     let unloaded = false
-    const unloading = client.unload(SIDEBAR).then(() => { unloaded = true })
+    const unloading = client.unload(PLACEHOLDER).then(() => { unloaded = true })
     try {
       await cleanupStarted.promise
       await client.flush()
@@ -242,8 +240,8 @@ describe('TestClient (jsdom)', () => {
     }
     expect(unloaded).toBe(true)
     await client.flush()
-    expect(client.ctx.slots.entries(SIDEBAR_SETTINGS)).toHaveLength(0)
-    await expect(client.reload(SIDEBAR)).rejects.toThrow(`no Loader entry named ${SIDEBAR}`)
+    expect(client.ctx.slots.entries('root')).toHaveLength(0)
+    await expect(client.reload(PLACEHOLDER)).rejects.toThrow(`no Loader entry named ${PLACEHOLDER}`)
   })
 
   it('fails loud by teardown at the latest when a boot-time endpoint has no fixture', async () => {

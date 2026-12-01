@@ -22,6 +22,7 @@ import type {
   SourceUsesWorkerRequest,
   SourceUsesWorkerResult,
 } from './package-source-uses.worker.ts'
+import { HOST_ONLY_CLIENT_GROUP_PACKAGES } from './host-only-client-packages.ts'
 import {
   ROOT_TYPE_PACKAGES,
   addUse,
@@ -196,7 +197,7 @@ export function discoverPackageDependencyScope(
   for (const pkg of packages) {
     const clientDirectory = pkg.manifestPath.startsWith('packages/client/')
     const clientHost = (hasClientDeclaration(pkg.manifest.dsh) || include.has(pkg.name)) && !exclude.has(pkg.name)
-    const clientOnly = clientDirectory && !clientHost
+    const clientOnly = clientDirectory && !clientHost && !HOST_ONLY_CLIENT_GROUP_PACKAGES.has(pkg.name)
     const configuredHost = host.has(pkg.name)
     if (configuredHost && (clientHost || clientOnly)) {
       violations.push(`hostPackages redundantly names Client-faced package ${pkg.name}`)

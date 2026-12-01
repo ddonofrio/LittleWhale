@@ -3,7 +3,7 @@
 import { ipcRenderer } from 'electron'
 import { DESKTOP_IPC } from './ipc.ts'
 
-/** Root attribute written by the Web UI's theme bootstrap and presenter (ui-theme / ui-layout). */
+/** Root attribute written by the Web UI's theme bootstrap. */
 const THEME_SOURCE_ATTRIBUTE = 'data-ds-theme-source'
 
 /**

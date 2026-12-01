@@ -9,12 +9,5 @@
     "src/welcome-api.ts",
     "src/locale.ts"
   ],
-  "references": [
-    {
-      "path": "../../packages/client/ui-primitives"
-    },
-    {
-      "path": "../../packages/client/ui-file-actions"
-    }
-  ]
+  "references": []
 }

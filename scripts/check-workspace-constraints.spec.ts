@@ -326,14 +326,6 @@ describe('package payload constraints', () => {
     ])
   })
 
-  it('accepts the Voice Input icon payload and rejects its omission', () => {
-    const dir = 'packages/experimental/voice-input-bundle'
-    const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
-    expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
-    expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files: manifest.files!.filter(file => file !== 'icon.svg') } }))
-      .toEqual([expect.stringContaining('package.json files must be')])
-  })
-
   it.each([
     ['packages/subagent/tool-subagent', 'pair-of-coders/system/*.md'],
     ['packages/bundle/web-app', 'presets/pair.patch.yml'],
@@ -453,7 +445,7 @@ describe('package payload constraints', () => {
     })).toEqual(['lib/index.js', 'lib/types/**/*.d.ts', 'lib/types/**/*.d.ts.map', 'lib/**/*.js.map', 'src'])
   })
 
-  it.each(['team/agent-team', 'experimental/voice-input-bundle', 'experimental/auto-review', 'client/ui-agent-team', 'team/tool-agent-team'])(
+  it.each(['team/agent-team', 'experimental/auto-review', 'team/tool-agent-team'])(
     'accepts the published locale files for %s and rejects their omission', (name) => {
       const dir = `packages/${name}`
       const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
@@ -503,14 +495,6 @@ describe('package payload constraints', () => {
       'lib/**/*.js.map',
       'src',
     ])
-  })
-
-  it.each([
-    'packages/client/ui-sidebar-documentpreview',
-    'packages/client/ui-sidebar-terminal',
-  ])('accepts package-local Client chunks from %s', (dir) => {
-    const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
-    expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
   })
 
   it.each([
@@ -564,16 +548,6 @@ describe('package payload constraints', () => {
     ])
   })
 
-  it.each(['ui-chat'])(
-    'accepts the published package assets for %s and rejects their omission', (name) => {
-      const dir = `packages/client/${name}`
-      const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
-      expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
-      expect(checkWorkspaceManifest({ dir, manifest: {
-        ...manifest, files: manifest.files!.filter(file => file !== 'lib/assets'),
-      } })).toEqual([expect.stringContaining('package.json files must be')])
-    },
-  )
 })
 
 it('publishes CLI runtime declarations and rejects a payload that omits them', () => {
@@ -616,16 +590,6 @@ it('requires Node profile configuration and both execution bootstraps in the pub
   for (const omitted of ['lib/configuration.js', 'lib/process.js', 'lib/persistent-process.js']) {
     const files = expectedDshPackageFiles(manifest).filter(file => file !== omitted)
     expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files } }))
-      .toEqual([expect.stringContaining('package.json files must be')])
-  }
-})
-
-it('requires the Inspector Worker, Client chunks, and mirrored DevTools resources in the published payload', () => {
-  const dir = 'packages/experimental/inspector'
-  const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
-  expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
-  for (const omitted of ['lib/client.*.js', 'lib/worker.js', 'lib/devtools/**']) {
-    expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files: manifest.files!.filter(file => file !== omitted) } }))
       .toEqual([expect.stringContaining('package.json files must be')])
   }
 })

@@ -3,7 +3,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
 import { queryEventApi, queryServiceApi } from './api-catalog.ts'
 import type { ClientCordisInspectProviderRegistration } from './inspect-registry.ts'
 import { CLIENT_SLOT_API } from './slot-catalog.ts'
@@ -123,11 +122,6 @@ export function clientInspectProviders(ctx: Context): ClientCordisInspectProvide
         })
       },
     },
-    registration('Theme', 'Current theme token names and light/dark override requirements.', 'listTokens', () => {
-      const theme = ctx.get('theme')
-      if (theme === undefined) throw new Error('Client Theme service is not running')
-      return { tokens: theme.exportInspectTokens(), referencedTypes: [] } as unknown as JsonValue
-    }),
   ]
 }
 

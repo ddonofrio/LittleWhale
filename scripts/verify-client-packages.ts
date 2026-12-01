@@ -23,8 +23,10 @@ export {
   collectSourcePackageUses,
 } from './source-parse-uses.ts'
 import { collectSourceFileUses } from './source-parse-uses.ts'
+import { HOST_ONLY_CLIENT_GROUP_PACKAGES } from './host-only-client-packages.ts'
 const GATE = 'verify-client-packages'
 const CLIENT_MANIFEST_GLOB = 'packages/client/*/package.json'
+
 /** Manifest prefix of Client feature packages, which may request only infrastructure rows at runtime. */
 const CLIENT_FEATURE_PREFIX = 'packages/client/'
 /** Manifest prefix of the Remote API group, whose dynamic rows are infrastructure a Client feature may request. */
@@ -285,7 +287,7 @@ function collectModeViolations(facts: ClientPackageFacts): string[] {
         pkg.manifest + ': ' + pkg.name + ' declares dsh.client and uses the staticLinked preset;'
         + ' a client package must be dynamic or statically linked, not both',
       )
-    } else if (!pkg.dynamic && !pkg.staticLinked) {
+    } else if (!pkg.dynamic && !pkg.staticLinked && !HOST_ONLY_CLIENT_GROUP_PACKAGES.has(pkg.name)) {
       violations.push(
         pkg.manifest + ': ' + pkg.name + ' has no supported client package mode;'
         + ' declare dsh.client or use the staticLinked preset',
@@ -623,7 +625,7 @@ async function readFacts(root: string): Promise<ClientPackageFacts> {
   const staticLinkedPackages = await readStaticLinkedRoster(root)
   const project = new TypeScriptProject(root, 'client')
   const sourceFiles = project.sourceFiles()
-  let webStylesheets = 0
+
   const declarations = bareDeclarations.map((declaration): ClientDeclaration => {
     const runtimeSourceUses = new Map<string, Set<string>>()
     const runtimeSourceSpecifiers = new Map<string, Set<string>>()
@@ -661,7 +663,7 @@ async function readFacts(root: string): Promise<ClientPackageFacts> {
         )
       }
       const stylesheets = readStylesheetAssetReferences(root, dirname(declaration.manifest), importers)
-      webStylesheets += stylesheets.stylesheets.length
+
       assetReferences.push(...stylesheets.references)
     }
     return {
@@ -678,9 +680,6 @@ async function readFacts(root: string): Promise<ClientPackageFacts> {
         left.file.localeCompare(right.file) || left.reference.localeCompare(right.reference)),
     }
   })
-  if (webStylesheets === 0) {
-    throw new Error(GATE + ': no dynamic Web row imports a stylesheet from its src/ directory; the stylesheet scan read an empty corpus')
-  }
   const byManifest = new Map(declarations.map(entry => [entry.manifest, entry]))
   const packages: ClientPackage[] = []
 

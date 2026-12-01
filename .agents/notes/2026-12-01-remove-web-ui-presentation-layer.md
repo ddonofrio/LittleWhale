@@ -1,0 +1,13 @@
+# Remove the Web UI presentation layer
+
+The Web client's presentation layer was removed so the interface can be rebuilt from scratch. The data layer (Session and Workspace controllers, Connection, the generated Remote clients, `client/store`) and the render machinery (`ui-renderer`, `ui-slots`, the `client/web` shell, Cordis client modules) remain.
+
+- Deleted 52 `packages/client/ui-*` presentation packages and every package that existed only to extend them: the vendor connectors (DingTalk, Feishu, Linear, Notion, Tencent Docs, Tencent Meeting, WeCom), the action-card recommendations, `extensions/ui-cordis`, `session/message-quotes`, and the experimental packages with a browser half (Computer Use, Forge panel, Timeline, Liveshare, Inspector, Voice Input, stats, plugin market) together with the bundles that composed them.
+- Kept `ui-session` and `ui-settings`, which render nothing and provide the Session hooks and `ctx.configForms`, and `ui-session-status`, whose browser half is the Session status table behind `useSessionStatus`.
+- Kept only the Host half of `ui-connector-account`, `ui-plugin-manager`, `ui-trajectory`, `ui-deliverables`, `client/remote-connection` (including the anonymous pairing and login pages it serves), and `session-query/session-log-export`. Their Remotes stay mounted in `api/remotes`; `scripts/verify-client-packages.ts` exempts the five that remain under `packages/client/` without a browser half.
+- Added [`client/ui-placeholder`](../../packages/client/ui-placeholder/README.md), the single occupant of the `root` slot, so `dsh web` boots to a notice instead of failing on an empty root. Remove its row from the Web bundle when the new frame registers into `root`.
+- Deleted the browser test lanes: `apps/web/tests`, `apps/web/stress-tests`, `snapshots/web`, the browser benchmarks, the `vitest.web*` configurations, the `test:web*` scripts, and the web-snapshot CI gates.
+- `apps/desktop` keeps its Electron shell. The update, browser-guest, and file-action bridge types moved to `apps/desktop/src/bridge/`, and the design tokens and brand fonts its own windows use moved to `apps/desktop/assets/theme/`.
+- Third-party runtime dependencies that only the presentation layer used left the lockfile, among them Lexical, xterm, KaTeX, Shiki, the micromark/mdast pipeline, PDF.js, SheetJS, ExcelJS, DOMPurify, and TanStack Virtual; their pnpm patches were removed.
+
+Left for later: subsystem pages and design decisions that describe the removed interface keep their prose; links into removed packages became plain text. `docs/dependency-catalog.json` still lists the removed packages until it is refreshed from a published build.

@@ -7,7 +7,7 @@ kind: "package-reference"
 
 ## Summary
 
-Connector plugins register their account on the Host with `ctx.connectorAccounts` to show it on the Plugins page: CLI app plugins register the account their vendor CLI keeps, and MCP connectors their OAuth server's account. The Host decides what the page shows and does: each registrant maps its account to a display, and the registry starts or cancels only the operations the account lists. The browser half renders each bundle's section, title tag, and activation prompt, and opens authorization pages and reports notices only in the browser that started the operation. The Web and Desktop compositions load both halves through [`dsh-web-app`](../../bundle/web-app/README.md).
+Connector plugins register their account on the Host with `ctx.connectorAccounts`: CLI app plugins register the account their vendor CLI keeps, and MCP connectors their OAuth server's account. Each registrant maps its account to a display, and the registry starts or cancels only the operations the account lists. The `connectorAccounts` Remote follows every registered account for a browser client. Only this Host half remains; the Plugins-page sections that rendered the accounts were removed with the presentation layer.
 
 ## Table of Contents
 
@@ -88,11 +88,11 @@ The Host half, `ConnectorAccounts`, is a Remote service. `register()` observes t
 |---|---|
 | [`src/index.ts`](src/index.ts) | The `ctx.connectorAccounts` registry and its Remote |
 | [`src/types.ts`](src/types.ts) | Registration, source, view, display, and entry types |
-| [`src/client/index.ts`](src/client/index.ts) | The browser entry: the dictionary and the slot registrations |
-| [`src/client/state.ts`](src/client/state.ts) | The stream store, the operations this browser started, and their pages and notices |
-| [`src/client/components.tsx`](src/client/components.tsx) | The slot entries of each surface and the buttons' Remote calls |
-| [`src/client/locales.ts`](src/client/locales.ts) | The shared dictionary |
-| [`src/client/types.ts`](src/client/types.ts) | Browser state, notice, and face types |
+| `src/client/index.ts` | The browser entry: the dictionary and the slot registrations |
+| `src/client/state.ts` | The stream store, the operations this browser started, and their pages and notices |
+| `src/client/components.tsx` | The slot entries of each surface and the buttons' Remote calls |
+| `src/client/locales.ts` | The shared dictionary |
+| `src/client/types.ts` | Browser state, notice, and face types |
 
 </details>
 

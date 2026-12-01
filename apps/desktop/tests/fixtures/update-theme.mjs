@@ -37,7 +37,7 @@ async function main() {
     update: { phase: 'error', failedOperation: 'download', version: '1.0.0', technicalDetails: 'Details' }, deferred: false }))
   try {
     assert.equal(await readFile(new URL('../../lib/welcome/design-platform.css', import.meta.url), 'utf8'),
-      await readFile(new URL('../../../../packages/client/ui-theme/src/styles/design-platform.css', import.meta.url), 'utf8'))
+      await readFile(new URL('../../assets/theme/design-platform.css', import.meta.url), 'utf8'))
     for (const document of ['update-dialog', 'mandatory-update']) {
       for (const initial of ['light', 'dark']) {
         nativeTheme.themeSource = initial

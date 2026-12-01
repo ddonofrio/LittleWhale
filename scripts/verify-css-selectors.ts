@@ -63,7 +63,7 @@ export interface CssSelectorFinding {
  */
 export const FRAMEWORK_STYLESHEETS: readonly string[] = [
   'apps/desktop/renderer/',
-  'packages/client/ui-theme/src/styles/',
+  'apps/desktop/assets/theme/',
   'packages/client/web/src/base.css',
 ]
 

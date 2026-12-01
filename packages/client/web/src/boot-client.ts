@@ -18,8 +18,8 @@ export type EntryStateLabel = (typeof STATE_LABELS)[keyof typeof STATE_LABELS] |
  * The list is global rather than page or profile metadata. A name absent from
  * the boot manifest does not affect startup; a listed entry that is present
  * must activate. The list covers the module system, Session control, the
- * renderer and application frame, the Session view with its sidebar, and the
- * Session status table those views read through `useSessionStatus`. It is
+ * renderer, the Session hooks every view reads, and the Session status table
+ * behind `useSessionStatus`. It is
  * the minimum fatal set: an entry that a listed entry waits on leaves it
  * inactive, so that entry's failure also rejects startup.
  */
@@ -27,11 +27,8 @@ const requiredClientEntryNames = new Set<string>([
   '@deepseek-ai/dsh-client-modules',
   '@deepseek-ai/dsh-api-session-controller',
   '@deepseek-ai/dsh-client-ui-renderer',
-  '@deepseek-ai/dsh-client-ui-layout',
   '@deepseek-ai/dsh-client-ui-session',
   '@deepseek-ai/dsh-client-ui-session-status',
-  '@deepseek-ai/dsh-client-ui-chat',
-  '@deepseek-ai/dsh-client-ui-sidebar',
 ])
 
 /** Inputs of {@link bootClient}. */

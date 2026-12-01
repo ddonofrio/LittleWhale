@@ -486,26 +486,6 @@ async entry(url: string, name: string): Promise<MarketListingEntry | undefined>
 
 Source: [`packages/boot/plugin-market/src/index.ts`](../../packages/boot/plugin-market/src/index.ts)
 
-<a id="ctxpluginrecommendations--pluginrecommendations"></a>
-
-### `ctx.pluginRecommendations` — `PluginRecommendations`
-
-Catalog lookups for card text and the enabling behind the `enable_official_plugin` card.
-
-```ts cordis-catalog
-/**
- * Read the current catalog text for a logged card.
- * @param agent - Exact live root resolved by the Gateway from the Session id.
- * @param cardId - The card's id, never a package supplied by the browser.
- * @returns the plugin's title, description and selection, or a refusal when the card names no available official plugin.
- */
-@Remote async describe(agent: Agent, cardId: ActionCardId): Promise<RecommendationDetails>
-```
-
-Types: [Agent](core.md)
-
-Source: [`packages/extensions/plugin-recommendations/src/index.ts`](../../packages/extensions/plugin-recommendations/src/index.ts)
-
 <a id="ctxpluginregistryprobe--pluginregistryprobe"></a>
 
 ### `ctx.pluginRegistryProbe` — `PluginRegistryProbe`

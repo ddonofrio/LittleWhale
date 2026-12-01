@@ -67,7 +67,7 @@ export default defineConfig([
               this.emitFile({
                 type: 'asset',
                 fileName: name,
-                source: await readFile(new URL(`../../packages/client/ui-theme/src/styles/${name}`, import.meta.url)),
+                source: await readFile(new URL(`./assets/theme/${name}`, import.meta.url)),
               })
             }
           },

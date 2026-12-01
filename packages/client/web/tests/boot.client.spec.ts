@@ -14,7 +14,7 @@ vi.mock('../src/seed.ts', () => ({
 }))
 
 const MODULES_ID = '@deepseek-ai/dsh-client-modules'
-const REQUIRED_ID = '@deepseek-ai/dsh-client-ui-chat'
+const REQUIRED_ID = '@deepseek-ai/dsh-client-ui-session'
 const PROVIDER_CLIENT_ID = 'provider/client'
 const RUNTIME_CLIENT_ID = 'runtime/client'
 const win = globalThis as DshWindow

@@ -62,7 +62,7 @@ All settings are optional. With a context window of `W` tokens, proactive compac
 
 | Field | Default | Meaning |
 |---|---|---|
-| `thresholdRatio` | `0.75` | Fraction of the full model window above which proactive compaction starts. The [chat profile preference](../../client/ui-conversation/README.md) takes precedence when present. |
+| `thresholdRatio` | `0.75` | Fraction of the full model window above which proactive compaction starts. The chat profile preference takes precedence when present. |
 | `retainRatio` | `0.16` | Recent conversation kept verbatim as a fraction of `W − O`; mutually exclusive with `retainTokens`. |
 | `retainTokens` | — | Absolute recent-conversation budget kept verbatim; mutually exclusive with `retainRatio` and must be below the resolved threshold. |
 | `summarizationProvider` | `''` | Set together with `summarizationModel`; an empty pair uses the model that produced the latest assistant message, then the latest routed request target, then the `AgentOptions` pair. |

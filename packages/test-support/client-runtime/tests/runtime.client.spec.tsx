@@ -563,8 +563,8 @@ describe('workspaces', () => {
     const runtime = await runtimeWithFrame()
     runtime.slots.register(
       { name: 'trt.panel' },
-      (props: { useWorkspaces: <S>(sel: (s: { phase: string }) => S) => S }) =>
-        <span>ws:{props.useWorkspaces(s => s.phase)}</span>)
+      ((props: { useWorkspaces: <S>(sel: (s: { phase: string }) => S) => S }) =>
+        <span>ws:{props.useWorkspaces(s => s.phase)}</span>) as never)
     const view = runtime.renderRoot()
     expect(view.container.textContent).toContain('ws:ready')
 

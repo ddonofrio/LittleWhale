@@ -12,7 +12,7 @@ import { resolve } from 'node:path'
 import ts from 'typescript'
 
 const root = resolve(import.meta.dirname, '..')
-const MINIMUM_CLIENT_UI_SOURCES = 450
+const MINIMUM_CLIENT_UI_SOURCES = 40
 
 const COPY_ATTRIBUTES = new Set([
   'alt',

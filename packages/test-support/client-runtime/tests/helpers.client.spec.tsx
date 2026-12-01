@@ -2,26 +2,13 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import type { SessionLiveEventEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { EMPTY_CHAT_SNAPSHOT } from '@deepseek-ai/dsh-client-ui-chat/client'
-import { EMPTY_CONVERSATION_SNAPSHOT } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { MainPanelId, PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/client'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   allowAllAccess,
   bindSnapshotSelector,
-  chatSnapshot,
-  conversationSnapshot,
   SlotTestRuntime,
 } from '../src/index.ts'
-
-declare module '@deepseek-ai/dsh-client-ui-slots' {
-  interface SlotMap {
-    'trt.panel-info': { kind: 'keyed'; scope: 'root'; owner: { label: string } }
-  }
-}
 
 afterEach(cleanup)
 
@@ -43,7 +30,6 @@ describe('fixture helpers', () => {
     expect(allowAllAccess.useRemoteAccess('session/list')).toBe(true)
     expect(allowAllAccess.useAccess('session/fork')).toBe(true)
     expect(allowAllAccess.useSessionAccess('s1' as SessionId, 'session/fork')).toBe(true)
-    expect(allowAllAccess.useWorkspaceAccess('w1' as WorkspaceId, 'workspace/follow')).toBe(true)
   })
 
   it('installs an allow-all remoteAccess service whose sources never change', async () => {
@@ -61,15 +47,13 @@ describe('fixture helpers', () => {
 
   it('retracts default root sources without removing their live replacements', async () => {
     const runtime = await SlotTestRuntime.create()
-    const hooks = { workspaces: runtime.workspaces.list, panelInfo: runtime.panelInfo }
+    const hooks = { workspaces: runtime.workspaces.list }
     let releaseReplacement: (() => void) | undefined
     try {
       runtime.releaseWorkspaceSource()
-      runtime.releasePanelInfoSource()
       releaseReplacement = runtime.slots.provideRoot({ hooks })
       runtime.releaseWorkspaceSource()
-      runtime.releasePanelInfoSource()
-      for (const key of ['workspaces', 'panelInfo'] as const) {
+      for (const key of ['workspaces'] as const) {
         expect(() => runtime.slots.provideRoot({ hooks: { [key]: hooks[key] } }))
           .toThrow(`duplicate root standard hook '${key}'`)
       }
@@ -77,38 +61,9 @@ describe('fixture helpers', () => {
       try {
         releaseReplacement?.()
         runtime.releaseWorkspaceSource()
-        runtime.releasePanelInfoSource()
       } finally {
         await runtime.dispose()
       }
-    }
-  })
-
-  it('drives panel hooks, retains keyed selection on owner updates, and releases the default source', async () => {
-    const runtime = await SlotTestRuntime.create()
-    try {
-      await runtime.declare({ 'trt.panel-info': { kind: 'keyed', scope: 'root' } })
-      runtime.slots.register({ name: 'trt.panel-info', key: 'probe' },
-        ({ usePanelInfo, label }: PropsRuntime<'trt.panel-info'>) => (
-          <span>{label}:{usePanelInfo(info => info.activePanelId) ?? 'conversation'}</span>
-        ))
-      const view = runtime.renderSlot('trt.panel-info', { label: 'first' }, { entryKey: 'probe' })
-      expect(view.container.textContent).toBe('first:conversation')
-      act(() => { runtime.panelInfo.set({ activePanelId: 'custom' as MainPanelId }) })
-      expect(view.container.textContent).toBe('first:custom')
-      view.update({ label: 'next' })
-      expect(view.container.textContent).toBe('next:custom')
-      const replacement = createSnapshotStore<PanelInfo>({ activePanelId: null })
-      await act(async () => {
-        runtime.releasePanelInfoSource()
-        await runtime.mount({
-          inject: ['slots'],
-          apply(ctx) { ctx.slots.provideRoot({ hooks: { panelInfo: replacement } }) },
-        })
-      })
-      expect(view.container.textContent).toBe('next:conversation')
-    } finally {
-      await runtime.dispose()
     }
   })
 
@@ -119,20 +74,6 @@ describe('fixture helpers', () => {
     await expect(runtime.ctx.uiSession.sessionStatus.mark('fixture-session' as SessionId, true)).rejects.toThrow('reading mark is not stubbed')
     await expect(runtime.fileUpload.uploadImage('fixture-session' as SessionId)).rejects.toThrow('image upload is not stubbed')
     await runtime.dispose()
-  })
-
-  it('builds independent Conversation and Chat snapshots with optional overrides', () => {
-    const conversation = conversationSnapshot()
-    expect(conversation).toEqual(EMPTY_CONVERSATION_SNAPSHOT)
-    expect(conversation).not.toBe(EMPTY_CONVERSATION_SNAPSHOT)
-    const activeTargets = new Set(['chat'])
-    expect(conversationSnapshot({ activeTargets }).activeTargets).toBe(activeTargets)
-
-    const chat = chatSnapshot()
-    expect(chat).toEqual(EMPTY_CHAT_SNAPSHOT)
-    expect(chat).not.toBe(EMPTY_CHAT_SNAPSHOT)
-    const order = ['node-1']
-    expect(chatSnapshot({ order }).order).toBe(order)
   })
 
   it('binds an observable snapshot through the production selector hook', () => {

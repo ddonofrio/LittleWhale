@@ -44,8 +44,8 @@ describe('verify-css-selectors', () => {
     const file = 'packages/client/web/src/base.css'
     expect(defects('* { box-sizing: border-box }\nbody > :not(#root) { color: red }\n', file)).toEqual([])
     expect(defects('.a:has(.b) .c { color: red }', file).map(([, defect]) => defect)).toEqual(['has-outside-subject'])
-    expect(defects('* { box-sizing: border-box }', 'packages/client/ui-theme/src/styles/x.css')).toEqual([])
-    expect(defects('* { box-sizing: border-box }', 'packages/client/ui-theme/src/client/x.module.css').map(([, defect]) => defect))
+    expect(defects('* { box-sizing: border-box }', 'apps/desktop/assets/theme/x.css')).toEqual([])
+    expect(defects('* { box-sizing: border-box }', 'packages/client/ui-session/src/client/x.module.css').map(([, defect]) => defect))
       .toEqual(['global-universal'])
   })
 
@@ -98,7 +98,7 @@ describe('verify-css-selectors', () => {
 
   it('scans repository stylesheets outside vendor', () => {
     const files = listStylesheets(root)
-    expect(files).toContain('packages/client/ui-chat/src/client/chat/ChatView.module.css')
+    expect(files).toContain('packages/client/web/src/base.css')
     expect(files.every(file => file.endsWith('.css') && !file.startsWith('vendor/'))).toBe(true)
   })
 
