@@ -1,0 +1,187 @@
+{
+  "id": "computer",
+  "name": "Computer",
+  "summary": "Sees and controls the computer Studio runs on: screenshots, mouse, keyboard, and opening apps, with several actions chained in one call.",
+  "category": "computer-use",
+  "source": "studio/backend/core/inference/computer_use/tool.py:55",
+  "availability": "Offered first in the chat tool list when computer use (a Beta setting) is enabled for the chat and the approval card can be shown (vision model, Unsloth app). Coordinates are pixels or a 0-1000 grid depending on the model; the shortcut modifier and OS name follow the host.",
+  "experimental": true,
+  "prompt": "vendor/unsloth-studio/tools/computer.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "action",
+      "type": "\"screenshot\" | \"zoom\" | \"click\" | \"double_click\" | \"right_click\" | \"move\" | \"drag\" | \"scroll\" | \"type\" | \"key\" | \"wait\" | \"open_app\"",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "x",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "y",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "to_x",
+      "type": "number",
+      "required": false,
+      "description": "Where a drag ends."
+    },
+    {
+      "name": "to_y",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "text",
+      "type": "string",
+      "required": false,
+      "description": "What to type."
+    },
+    {
+      "name": "submit",
+      "type": "boolean",
+      "required": false,
+      "description": "Press Enter after typing."
+    },
+    {
+      "name": "keys",
+      "type": "string",
+      "required": false,
+      "description": "For key: a key or shortcut, such as \"enter\" or \"{{mod}}+a\"."
+    },
+    {
+      "name": "direction",
+      "type": "\"up\" | \"down\" | \"left\" | \"right\"",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "amount",
+      "type": "integer",
+      "required": false,
+      "description": "Scroll steps, 3 if left out."
+    },
+    {
+      "name": "region",
+      "type": "array<number>",
+      "required": false,
+      "description": "For zoom: left, top, right, bottom of the part to enlarge."
+    },
+    {
+      "name": "name",
+      "type": "string",
+      "required": false,
+      "description": "For open_app: the application."
+    },
+    {
+      "name": "seconds",
+      "type": "number",
+      "required": false,
+      "description": "For wait."
+    },
+    {
+      "name": "display",
+      "type": "integer",
+      "required": false,
+      "description": "For screenshot: which display to show, 1 is the main one."
+    },
+    {
+      "name": "why",
+      "type": "string",
+      "required": false,
+      "description": "A few words on what this call is for, shown to the user."
+    },
+    {
+      "name": "then",
+      "type": "array<object>",
+      "required": false,
+      "description": "More actions to run straight after this one, each an object with these same fields. They stop at the first that fails. Use it for steps that need no look in between, such as click, type, press enter."
+    },
+    {
+      "name": "then[].action",
+      "type": "\"screenshot\" | \"zoom\" | \"click\" | \"double_click\" | \"right_click\" | \"move\" | \"drag\" | \"scroll\" | \"type\" | \"key\" | \"wait\" | \"open_app\"",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "then[].x",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "then[].y",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "then[].to_x",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "then[].to_y",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "then[].text",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "then[].submit",
+      "type": "boolean",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "then[].keys",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "then[].direction",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "then[].amount",
+      "type": "integer",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "then[].name",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "then[].seconds",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "then[].display",
+      "type": "integer",
+      "required": false,
+      "description": ""
+    }
+  ]
+}

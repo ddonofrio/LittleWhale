@@ -1,0 +1,63 @@
+{
+  "id": "unsloth_game_tools.GameTemplateTools",
+  "name": "Unreal Game Template Tools",
+  "summary": "An Unreal Editor toolset that starts a playable game from Epic's templates: add a template, set the level's game mode, place the player start, then check and test-drive Play In Editor.",
+  "category": "other",
+  "source": "studio/backend/integrations/unreal/unsloth_game_tools.py:130",
+  "availability": "Installed by Studio into the user's Unreal project and reached through the built-in Unreal MCP server's call_tool with toolset_name unsloth_game_tools.GameTemplateTools, when the Unreal integration is enabled. Epic's toolset registry builds the schemas from the Python signatures and docstrings; the parameters here are named <tool>.<parameter>. Tools: list_game_templates, add_game_template, set_level_game_mode, place_player_start, get_play_state, set_vehicle_input.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/unreal-game-template-tools.md",
+  "guidance": [
+    "vendor/unsloth-studio/tools/unreal-call-tool-guide.md"
+  ],
+  "parameters": [
+    {
+      "name": "add_game_template.template",
+      "type": "string",
+      "required": true,
+      "description": "A name from list_game_templates, e.g. 'vehicleadv' (car) or 'thirdperson'."
+    },
+    {
+      "name": "set_level_game_mode.game_mode_class",
+      "type": "string",
+      "required": true,
+      "description": "Class path from add_game_template, e.g. '/Game/VehicleTemplate/Blueprints/BP_VehicleAdvGameMode.BP_VehicleAdvGameMode_C'."
+    },
+    {
+      "name": "place_player_start.x",
+      "type": "number",
+      "required": true,
+      "description": "World X in cm."
+    },
+    {
+      "name": "place_player_start.y",
+      "type": "number",
+      "required": true,
+      "description": "World Y in cm."
+    },
+    {
+      "name": "place_player_start.yaw",
+      "type": "number",
+      "required": true,
+      "description": "Facing direction in degrees."
+    },
+    {
+      "name": "set_vehicle_input.throttle",
+      "type": "number",
+      "required": true,
+      "description": "0..1."
+    },
+    {
+      "name": "set_vehicle_input.steering",
+      "type": "number",
+      "required": true,
+      "description": "-1 (left) .. 1 (right)."
+    },
+    {
+      "name": "set_vehicle_input.brake",
+      "type": "number",
+      "required": true,
+      "description": "0..1."
+    }
+  ]
+}

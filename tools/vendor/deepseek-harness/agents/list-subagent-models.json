@@ -1,0 +1,25 @@
+{
+  "id": "list_subagent_models",
+  "name": "List Subagent Models",
+  "summary": "Lists the providers, models, and reasoning efforts a subagent can be routed to.",
+  "category": "agents",
+  "source": "packages/subagent/tool-subagent/src/list-models.ts:104",
+  "availability": "Offered by the tool-subagent plugin when modelDiscovery is enabled.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/list-subagent-models.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "provider",
+      "type": "string",
+      "required": false,
+      "description": "Provider id from the no-argument listing."
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "required": false,
+      "description": "Exact model id; requires provider."
+    }
+  ]
+}

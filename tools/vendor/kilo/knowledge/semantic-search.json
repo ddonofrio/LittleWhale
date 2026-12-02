@@ -1,0 +1,27 @@
+{
+  "id": "semantic_search",
+  "name": "Semantic Search",
+  "summary": "Searches the indexed codebase by meaning with a natural-language query, optionally within a subdirectory.",
+  "category": "knowledge",
+  "source": "packages/opencode/src/kilocode/tool/semantic-search.ts:36",
+  "availability": "Offered when codebase indexing is enabled and ready; in VS Code, only after the project consented to indexing. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/semantic-search.md",
+  "guidance": [
+    "vendor/kilo/system-prompt/copilot-gpt-5.md"
+  ],
+  "parameters": [
+    {
+      "name": "query",
+      "type": "string",
+      "required": true,
+      "description": "The search query, expressed in natural language."
+    },
+    {
+      "name": "path",
+      "type": "string",
+      "required": false,
+      "description": "Limit search to a subdirectory, relative to the indexed root. Leave empty to search the whole indexed root."
+    }
+  ]
+}

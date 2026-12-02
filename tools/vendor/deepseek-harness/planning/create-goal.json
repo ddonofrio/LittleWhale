@@ -1,0 +1,28 @@
+{
+  "id": "create_goal",
+  "name": "Create Goal",
+  "summary": "Creates a persisted goal that keeps the session working on a long-running objective across automatic rounds.",
+  "category": "planning",
+  "source": "packages/goal/tool-goal/src/index.ts:209",
+  "availability": "Offered when the tool-goal plugin is loaded, which the base bundle does.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/create-goal.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/goal.md",
+    "vendor/deepseek-harness/tasks/goal-round.md"
+  ],
+  "parameters": [
+    {
+      "name": "objective",
+      "type": "string",
+      "required": true,
+      "description": "The concrete completion objective inferred from the direct human request."
+    },
+    {
+      "name": "max_goal_rounds",
+      "type": "number",
+      "required": false,
+      "description": "Optional positive safe-integer limit on automatic continuation rounds."
+    }
+  ]
+}

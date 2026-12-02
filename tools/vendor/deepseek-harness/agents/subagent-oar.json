@@ -1,0 +1,37 @@
+{
+  "id": "subagent_oar",
+  "name": "Subagent OAR",
+  "summary": "Hands a self-contained task to a configured external agent runtime, such as Codex or Claude, and returns the child's name.",
+  "category": "agents",
+  "source": "packages/experimental/tool-subagent-oar/src/index.ts:35",
+  "availability": "Offered when the experimental tool-subagent-oar plugin is loaded with at least one external runtime provider; the runtime enum lists the configured runtime aliases (codex and claude in the snapshot), and the tool name is configurable.",
+  "experimental": true,
+  "prompt": "vendor/deepseek-harness/experimental/tool-subagent-oar.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "runtime",
+      "type": "string",
+      "required": true,
+      "description": "Configured external runtime for this task."
+    },
+    {
+      "name": "description",
+      "type": "string",
+      "required": true,
+      "description": "A short description of the delegated task, for display."
+    },
+    {
+      "name": "name",
+      "type": "string",
+      "required": false,
+      "description": "Optional short name for the subagent, unique among the subagents you create: lower-case letters, digits, and hyphens, starting with a letter, at most 32 characters; lead is reserved for the root agent. Omitted names default to agent-1, agent-2, and so on."
+    },
+    {
+      "name": "prompt",
+      "type": "string",
+      "required": true,
+      "description": "The complete, self-contained task. Include all context the external agent needs."
+    }
+  ]
+}

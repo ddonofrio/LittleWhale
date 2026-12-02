@@ -1,0 +1,19 @@
+{
+  "id": "execute",
+  "name": "Execute (Code Mode)",
+  "summary": "Runs a confined orchestration script that can call the connected MCP tools; its description lists the MCP tool catalog.",
+  "category": "code",
+  "source": "packages/opencode/src/tool/code-mode.ts:205",
+  "availability": "Offered only when Code Mode is on (KILO_EXPERIMENTAL_CODE_MODE or experimental.code_mode in the config), at least one MCP tool is visible to the agent, and the session network is not restricted.",
+  "experimental": true,
+  "prompt": "vendor/kilo/tools/execute.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "code",
+      "type": "string",
+      "required": true,
+      "description": "Script body executed by the confined interpreter."
+    }
+  ]
+}

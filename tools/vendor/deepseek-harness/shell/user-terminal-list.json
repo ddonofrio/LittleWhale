@@ -1,0 +1,14 @@
+{
+  "id": "user_terminal_list",
+  "name": "User Terminal List",
+  "summary": "Lists the terminals the user controls in the side panel, without running anything.",
+  "category": "shell",
+  "source": "packages/experimental/terminal-panel/src/tools.ts:87",
+  "availability": "Offered when the experimental terminal-panel plugin is loaded with readUserTerminals enabled.",
+  "experimental": true,
+  "prompt": "vendor/deepseek-harness/experimental/tool-user-terminal-list.md",
+  "guidance": [
+    "vendor/deepseek-harness/experimental/section-tool-pty-panel.md"
+  ],
+  "parameters": []
+}

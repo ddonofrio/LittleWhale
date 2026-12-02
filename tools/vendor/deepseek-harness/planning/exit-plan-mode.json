@@ -1,0 +1,24 @@
+{
+  "id": "exit_plan_mode",
+  "name": "Exit Plan Mode",
+  "summary": "Presents the finished plan for the user's review and leaves plan mode if the user approves.",
+  "category": "planning",
+  "source": "packages/plan/plan-mode/src/index.ts:298",
+  "availability": "Offered by the plan-mode plugin while the session is in plan mode.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/exit-plan-mode.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/plan-mode.md",
+    "vendor/deepseek-harness/system-prompt/plan-status.md",
+    "vendor/deepseek-harness/reminders/plan-review-result.md",
+    "vendor/deepseek-harness/reminders/plan-mode-switch.md"
+  ],
+  "parameters": [
+    {
+      "name": "plan",
+      "type": "string",
+      "required": true,
+      "description": "The complete plan, as markdown, starting with a # heading that names it."
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "id": "ask_user_question",
+  "name": "Ask User Question",
+  "summary": "Asks the user one or more short questions, optionally with choices, and waits for the answers.",
+  "category": "planning",
+  "source": "packages/interaction/tool-ask-user/src/index.ts:40",
+  "availability": "Offered when the tool-ask-user plugin is loaded (sdk-app and web-app presets). In timed mode (packages/interaction/tool-ask-user/src/timed.ts:111) the description changes, questions is described as \"Questions to ask the user.\", and the timeout parameter is added.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/ask-user-question.md",
+  "guidance": [
+    "vendor/deepseek-harness/reminders/user-question-answer.md"
+  ],
+  "parameters": [
+    {
+      "name": "questions",
+      "type": "array<object>",
+      "required": true,
+      "description": "Questions to ask the user before continuing."
+    },
+    {
+      "name": "questions[].id",
+      "type": "string",
+      "required": true,
+      "description": "Stable id for this question; echoed in the answer."
+    },
+    {
+      "name": "questions[].question",
+      "type": "string",
+      "required": true,
+      "description": "The specific question to ask the user."
+    },
+    {
+      "name": "questions[].header",
+      "type": "string",
+      "required": false,
+      "description": "Optional short heading for the question, such as \"Confirm\" or \"Choose Mode\"."
+    },
+    {
+      "name": "questions[].options",
+      "type": "array<object>",
+      "required": false,
+      "description": "Optional choices to show the user. If you recommend one, put it first and append \"(Recommended)\" to that label."
+    },
+    {
+      "name": "questions[].options[].label",
+      "type": "string",
+      "required": true,
+      "description": "Short user-facing option label."
+    },
+    {
+      "name": "questions[].options[].description",
+      "type": "string",
+      "required": false,
+      "description": "One sentence explaining the tradeoff or impact."
+    },
+    {
+      "name": "questions[].multi_select",
+      "type": "boolean",
+      "required": false,
+      "description": "Whether the user may select more than one option. Defaults to false."
+    },
+    {
+      "name": "timeout",
+      "type": "integer",
+      "required": false,
+      "description": "Wait seconds for the entire batch (default {{defaultTimeout}}); omit unless the user specifies a duration. Use -1 only when an answer is required before proceeding."
+    }
+  ]
+}

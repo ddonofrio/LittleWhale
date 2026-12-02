@@ -1,0 +1,27 @@
+{
+  "id": "enter_worktree",
+  "name": "Enter Worktree",
+  "summary": "Moves the session into a Git worktree of its checkout, creating the branch and worktree if needed.",
+  "category": "other",
+  "source": "packages/experimental/tool-worktree/src/index.ts:46",
+  "availability": "Offered when the experimental tool-worktree plugin is loaded and the working directory is a Git checkout.",
+  "experimental": true,
+  "prompt": "vendor/deepseek-harness/experimental/tool-enter-worktree.md",
+  "guidance": [
+    "vendor/deepseek-harness/reminders/working-directory-change.md"
+  ],
+  "parameters": [
+    {
+      "name": "name",
+      "type": "string",
+      "required": false,
+      "description": "Worktree to enter, also the branch name and checkout directory of a new one: a few lowercase words joined by hyphens that describe the task, such as fix-login-retry. Omit to create a worktree with a generated name."
+    },
+    {
+      "name": "from",
+      "type": "string",
+      "required": false,
+      "description": "Local commit, branch, or tag a new worktree starts from. Defaults to HEAD; no fetch is performed. Fails when the worktree already exists."
+    }
+  ]
+}

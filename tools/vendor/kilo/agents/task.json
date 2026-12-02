@@ -1,0 +1,81 @@
+{
+  "id": "task",
+  "name": "Task",
+  "summary": "Delegates a task to a subagent, in the foreground or background, and can resume an earlier subagent session or override its model.",
+  "category": "agents",
+  "source": "packages/opencode/src/tool/task.ts:97",
+  "availability": "Always offered. Like every built-in tool, it is hidden from agents whose permission rules deny it. Its description ends with the subagents the current agent may call. The background parameter and its description paragraph are present unless KILO_EXPERIMENTAL_BACKGROUND_SUBAGENTS is set to false (on by default).",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/task.md",
+  "guidance": [
+    "vendor/kilo/system-prompt/anthropic.md",
+    "vendor/kilo/system-prompt/default.md",
+    "vendor/kilo/system-prompt/gemini.md",
+    "vendor/kilo/system-prompt/kilocode-gpt-5-5.md",
+    "vendor/kilo/system-prompt/kimi.md",
+    "vendor/kilo/system-prompt/meta.md",
+    "vendor/kilo/system-prompt/trinity.md",
+    "vendor/kilo/reminders/subagent-mention.md",
+    "vendor/kilo/reminders/message-placeholders.md",
+    "vendor/kilo/agents/orchestrator.md",
+    "vendor/kilo/agents/general.md",
+    "vendor/kilo/agents/explore.md",
+    "vendor/kilo/agents/reference.md"
+  ],
+  "parameters": [
+    {
+      "name": "description",
+      "type": "string",
+      "required": true,
+      "description": "A short (3-5 words) description of the task"
+    },
+    {
+      "name": "prompt",
+      "type": "string",
+      "required": true,
+      "description": "The task for the agent to perform"
+    },
+    {
+      "name": "subagent_type",
+      "type": "string",
+      "required": true,
+      "description": "The type of specialized agent to use for this task"
+    },
+    {
+      "name": "task_id",
+      "type": "string",
+      "required": false,
+      "description": "This should only be set if you mean to resume a previous task (you can pass a prior task_id and the task will continue the same subagent session as before instead of creating a fresh one)"
+    },
+    {
+      "name": "command",
+      "type": "string",
+      "required": false,
+      "description": "The command that triggered this task"
+    },
+    {
+      "name": "background",
+      "type": "boolean",
+      "required": false,
+      "description": "Run the agent in the background. You will be notified when it completes. DO NOT sleep, poll, or proactively check on its progress"
+    },
+    {
+      "name": "model",
+      "type": "string | null",
+      "required": false,
+      "description": "Optional subagent model name or qualified provider/model ID from agent_manager_models. Only set when the user explicitly requests a different model. Omit or send null to keep the normal subagent model."
+    },
+    {
+      "name": "provider",
+      "type": "string | null",
+      "required": false,
+      "description": "Optional provider ID from agent_manager_models. Only set when the user explicitly requests a provider. Requires model; omit or send null to prefer the current turn's provider, then Kilo Gateway."
+    },
+    {
+      "name": "variant",
+      "type": "string | null",
+      "required": false,
+      "description": "Optional reasoning effort override from agent_manager_models. Only set when the user explicitly requests a different reasoning effort. Omit or send null to keep the normal reasoning effort. Can be used without model."
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+{
+  "id": "export_model",
+  "name": "Export Model",
+  "summary": "Exports a training checkpoint as GGUF, a merged model, a LoRA adapter or the base model, optionally pushing it to the Hugging Face Hub.",
+  "category": "other",
+  "source": "studio/backend/studio_mcp/tools/export.py:54",
+  "availability": "Exposed by Studio's MCP server to external agents (off until the owner turns the server on), AGENT profile only: Studio chat's built-in Unsloth Studio tools withhold it because the export outlives the call and loads a checkpoint.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/mcp-server/tools/export-model.md",
+  "guidance": [
+    "vendor/unsloth-studio/mcp-server/instructions.md",
+    "vendor/unsloth-studio/mcp-server/hints.md",
+    "vendor/unsloth-studio/mcp-server/prompts/build-dataset-and-train.md"
+  ],
+  "parameters": [
+    {
+      "name": "checkpoint",
+      "type": "string",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "format",
+      "type": "\"gguf\" | \"merged\" | \"lora\" | \"base\"",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "save_directory",
+      "type": "string",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "quantization_method",
+      "type": "string | array<string>",
+      "required": false,
+      "description": "",
+      "default": "Q4_K_M"
+    },
+    {
+      "name": "push_to_hub",
+      "type": "boolean",
+      "required": false,
+      "description": "",
+      "default": false
+    },
+    {
+      "name": "repo_id",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "hf_token",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "private",
+      "type": "boolean",
+      "required": false,
+      "description": "",
+      "default": false
+    },
+    {
+      "name": "max_seq_length",
+      "type": "integer",
+      "required": false,
+      "description": "",
+      "default": 2048
+    },
+    {
+      "name": "load_in_4bit",
+      "type": "boolean",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "imatrix",
+      "type": "boolean",
+      "required": false,
+      "description": "",
+      "default": false
+    }
+  ]
+}

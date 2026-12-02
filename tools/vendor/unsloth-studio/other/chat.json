@@ -1,0 +1,130 @@
+{
+  "id": "chat",
+  "name": "Chat",
+  "summary": "Sends a prompt or a message list, optionally with images, to a chat model loaded in Studio and returns its reply.",
+  "category": "other",
+  "source": "studio/backend/studio_mcp/tools/text.py:73",
+  "availability": "Exposed by Studio's MCP server to external agents (off until the owner turns the server on), AGENT profile only: Studio chat's built-in Unsloth Studio tools withhold it because it would re-enter the chat that calls it.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/mcp-server/tools/chat.md",
+  "guidance": [
+    "vendor/unsloth-studio/mcp-server/instructions.md",
+    "vendor/unsloth-studio/mcp-server/hints.md"
+  ],
+  "parameters": [
+    {
+      "name": "messages",
+      "type": "array<object>",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "messages[].role",
+      "type": "\"system\" | \"user\" | \"assistant\"",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "messages[].content",
+      "type": "string",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "prompt",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "system",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "images",
+      "type": "array<object>",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "images[]",
+      "type": "object",
+      "required": false,
+      "description": "Exactly one of ``path`` (a file on the Unsloth Studio computer), ``data_url`` (data:image/png|jpeg|webp;base64,...), ``gallery_id`` (an image in the Unsloth Studio Images gallery) or ``video_id`` (one frame of a clip in the Unsloth Studio Video gallery, picked by ``frame``: \"first\", \"last\" or seconds from the start; default \"first\"). Inline data rides in the MCP request, which is limited to 4 MiB."
+    },
+    {
+      "name": "images[].path",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "images[].data_url",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "images[].gallery_id",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "images[].video_id",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "images[].frame",
+      "type": "\"first\" | \"last\" | number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "max_tokens",
+      "type": "integer",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "temperature",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "enable_thinking",
+      "type": "boolean",
+      "required": false,
+      "description": "Turn a thinking model's reasoning on or off; unset keeps the model's default."
+    },
+    {
+      "name": "reasoning_effort",
+      "type": "\"none\" | \"minimal\" | \"low\" | \"medium\" | \"high\" | \"max\" | \"xhigh\"",
+      "required": false,
+      "description": "Reasoning depth on models with effort levels; unset keeps the model's default."
+    },
+    {
+      "name": "response_format",
+      "type": "object",
+      "required": false,
+      "description": "Constrain the reply, e.g. {\"type\": \"json_object\"} or {\"type\": \"json_schema\", \"json_schema\": {...}}; a backend that cannot constrain it refuses the request."
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "cancel_id",
+      "type": "string",
+      "required": false,
+      "description": ""
+    }
+  ]
+}

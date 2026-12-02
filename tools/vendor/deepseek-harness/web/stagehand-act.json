@@ -1,0 +1,27 @@
+{
+  "id": "stagehand_act",
+  "name": "Stagehand Act",
+  "summary": "Performs one browser action described in natural language, carried out by the configured Stagehand model.",
+  "category": "web",
+  "source": "packages/experimental/browser-use-stagehand-native/src/index.ts:180",
+  "availability": "Offered when the experimental browser-use-stagehand-native plugin is loaded with a Stagehand model configured.",
+  "experimental": true,
+  "prompt": "vendor/deepseek-harness/experimental/tool-stagehand-act.md",
+  "guidance": [
+    "vendor/deepseek-harness/experimental/section-browser-use-stagehand-native.md"
+  ],
+  "parameters": [
+    {
+      "name": "pageId",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "instruction",
+      "type": "string",
+      "required": true,
+      "description": ""
+    }
+  ]
+}

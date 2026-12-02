@@ -1,0 +1,12 @@
+{
+  "id": "browser_screenshot",
+  "name": "Browser Screenshot",
+  "summary": "Captures the visible part of the page as an image, for pictures, charts or canvases the text snapshot cannot show.",
+  "category": "web",
+  "source": "studio/backend/core/inference/browser_agent.py:270",
+  "availability": "Offered in chat when the chat tab has the browser panel, the frontend requests this tool by name, and the model supports vision.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/browser-screenshot.md",
+  "guidance": [],
+  "parameters": []
+}

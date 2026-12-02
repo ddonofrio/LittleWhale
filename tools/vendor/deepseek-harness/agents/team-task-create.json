@@ -1,0 +1,39 @@
+{
+  "id": "team_task_create",
+  "name": "Team Task Create",
+  "summary": "Adds an unowned task to the agent team's shared task board.",
+  "category": "agents",
+  "source": "packages/team/tool-agent-team/src/index.ts:119",
+  "availability": "Offered by the tool-agent-team plugin while the agent belongs to an agent team.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/team-task-create.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/team-policy.md"
+  ],
+  "parameters": [
+    {
+      "name": "subject",
+      "type": "string",
+      "required": true,
+      "description": "Concise task title."
+    },
+    {
+      "name": "description",
+      "type": "string",
+      "required": true,
+      "description": "Complete task details and acceptance criteria."
+    },
+    {
+      "name": "blocked_by",
+      "type": "array<string>",
+      "required": false,
+      "description": "Task ids that must complete first."
+    },
+    {
+      "name": "write_scopes",
+      "type": "array<string>",
+      "required": false,
+      "description": "Advisory file or directory prefixes relative to the workspace root; no absolute paths or \"..\" segments. Omit or pass [] if no workspace files will be modified."
+    }
+  ]
+}

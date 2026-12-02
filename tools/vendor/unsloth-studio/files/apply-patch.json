@@ -1,0 +1,19 @@
+{
+  "id": "apply_patch",
+  "name": "Apply Patch (Responses API)",
+  "summary": "A client-run patch tool: when a Codex-style client declares its apply_patch custom tool, Studio offers it to the local model as a function taking one patch string.",
+  "category": "files",
+  "source": "studio/backend/routes/inference.py:43218",
+  "availability": "Used on Studio's OpenAI Responses API endpoint when a client (such as Codex) sends the apply_patch custom tool with its grammar; the client applies the patch. The grammar, when sent, is appended to the description.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/apply-patch.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "input",
+      "type": "string",
+      "required": true,
+      "description": "A complete patch matching the tool grammar."
+    }
+  ]
+}

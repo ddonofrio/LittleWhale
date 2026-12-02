@@ -1,0 +1,28 @@
+{
+  "id": "search_knowledge_base",
+  "name": "Search Knowledge Base",
+  "summary": "Searches the user's uploaded documents, knowledge bases, and project files for relevant passages to cite.",
+  "category": "knowledge",
+  "source": "studio/backend/core/inference/tools.py:13955",
+  "availability": "Offered in chat when the request has a retrieval scope: attached documents, a knowledge base, or a project. A shorter copy of the schema lives in studio/backend/core/rag/tool.py:25.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/search-knowledge-base.md",
+  "guidance": [
+    "vendor/unsloth-studio/chat/system/rag-grounding-nudge.md",
+    "vendor/unsloth-studio/chat/nudges/rag-search-cap-nudge.md"
+  ],
+  "parameters": [
+    {
+      "name": "query",
+      "type": "string",
+      "required": true,
+      "description": "Natural-language search query."
+    },
+    {
+      "name": "top_k",
+      "type": "integer",
+      "required": false,
+      "description": "Max chunks to return."
+    }
+  ]
+}

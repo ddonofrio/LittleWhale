@@ -1,0 +1,21 @@
+{
+  "id": "open_plan",
+  "name": "Open Plan",
+  "summary": "Opens the saved plan file in VS Code so the user can review it before planning ends.",
+  "category": "planning",
+  "source": "packages/opencode/src/kilocode/tool/open-plan.ts:17",
+  "availability": "Offered only in the VS Code client. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/open-plan.md",
+  "guidance": [
+    "vendor/kilo/reminders/plan-file.md"
+  ],
+  "parameters": [
+    {
+      "name": "path",
+      "type": "string",
+      "required": false,
+      "description": "Optional workspace-local path to the plan file. Omit this to open the current plan."
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "id": "bash",
+  "name": "Bash (Anthropic-compatible)",
+  "summary": "A client-run persistent bash session; Studio supplies the schema so a local model can call the bash tool an Anthropic client declares.",
+  "category": "shell",
+  "source": "studio/backend/core/inference/anthropic_compat.py:498",
+  "availability": "Used on Studio's Anthropic-compatible Messages endpoint when a client sends the schema-less Anthropic bash tool type (bash_YYYYMMDD) without a description: Studio fills in this description and schema for the local model, and the client runs the tool. The id is the name the client gives, usually bash.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/anthropic-bash.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "command",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "restart",
+      "type": "boolean",
+      "required": false,
+      "description": ""
+    }
+  ]
+}

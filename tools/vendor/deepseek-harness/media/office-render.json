@@ -1,0 +1,45 @@
+{
+  "id": "office_render",
+  "name": "Office Render",
+  "summary": "Renders document pages, slides, or worksheet areas as images the model can look at.",
+  "category": "media",
+  "source": "packages/document/tool-office/src/index.ts:168",
+  "availability": "Offered once an Office activation skill (default \"office\") has been loaded in the session.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/office-render.md",
+  "guidance": [
+    "vendor/deepseek-harness/skills/office.md"
+  ],
+  "parameters": [
+    {
+      "name": "input",
+      "type": "string",
+      "required": true,
+      "description": "Path to doc, docx, odt, xls, xlsx, ods, ppt, pptx, odp, or pdf; not modified."
+    },
+    {
+      "name": "pages",
+      "type": "array<integer>",
+      "required": false,
+      "description": "Distinct one-based pages or slides; omit for all. Spreadsheets use sheet and range instead."
+    },
+    {
+      "name": "sheet",
+      "type": "string",
+      "required": false,
+      "description": "Exact worksheet name; omit to render every visible sheet."
+    },
+    {
+      "name": "range",
+      "type": "string",
+      "required": false,
+      "description": "A1 range, such as A1:H40; requires sheet. Omit for the used area."
+    },
+    {
+      "name": "dpi",
+      "type": "integer",
+      "required": false,
+      "description": "Resolution from 24 to 600; default 144."
+    }
+  ]
+}

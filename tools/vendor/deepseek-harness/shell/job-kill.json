@@ -1,0 +1,27 @@
+{
+  "id": "job_kill",
+  "name": "Job Kill",
+  "summary": "Asks a running background job to stop.",
+  "category": "shell",
+  "source": "packages/jobs/tool-jobs/src/index.ts:572",
+  "availability": "Offered when the tool-jobs plugin is loaded (background jobs enabled).",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/job-kill.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/jobs.md"
+  ],
+  "parameters": [
+    {
+      "name": "job_id",
+      "type": "string",
+      "required": true,
+      "description": "Job id returned by the tool that started the background work."
+    },
+    {
+      "name": "reason",
+      "type": "string",
+      "required": false,
+      "description": "Optional short reason, recorded in the log and forwarded to the job."
+    }
+  ]
+}

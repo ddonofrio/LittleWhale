@@ -1,0 +1,31 @@
+{
+  "id": "browser_move_mouse",
+  "name": "Browser Move Mouse",
+  "summary": "Hovers over an element or point, for example to open a hover menu.",
+  "category": "web",
+  "source": "studio/backend/core/inference/browser_agent.py:121",
+  "availability": "Offered in chat when the chat tab has the browser panel and the frontend requests this tool by name.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/browser-move-mouse.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "ref",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "x",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "y",
+      "type": "number",
+      "required": false,
+      "description": ""
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "id": "terminal",
+  "name": "Terminal",
+  "summary": "Runs a shell command in the conversation's working directory and returns its output.",
+  "category": "shell",
+  "source": "studio/backend/core/inference/tools.py:13752",
+  "availability": "Offered in chat when the terminal tool is enabled. The description varies with the host OS, the shell Studio resolves (bash, Git Bash or cmd on Windows), the isolated Windows Terminal profile, and Full access (bypass permissions).",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/terminal.md",
+  "guidance": [
+    "vendor/unsloth-studio/chat/system/tool-use-base-nudge.md",
+    "vendor/unsloth-studio/chat/system/tool-code-execution-tip.md",
+    "vendor/unsloth-studio/chat/system/tool-full-access-tip.md",
+    "vendor/unsloth-studio/chat/system/tool-project-folder-tip.md",
+    "vendor/unsloth-studio/tools/results/approved-rm-refused.md",
+    "vendor/unsloth-studio/tools/results/background-processes-stopped.md",
+    "vendor/unsloth-studio/tools/results/cmd-multiline-refused.md",
+    "vendor/unsloth-studio/tools/results/sandbox-download-hints.md",
+    "vendor/unsloth-studio/tools/results/too-deep-to-screen.md",
+    "vendor/unsloth-studio/tools/results/tool-result-truncated.md"
+  ],
+  "parameters": [
+    {
+      "name": "command",
+      "type": "string",
+      "required": true,
+      "description": "The command to run"
+    }
+  ]
+}

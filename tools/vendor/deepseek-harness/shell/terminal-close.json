@@ -1,0 +1,21 @@
+{
+  "id": "terminal_close",
+  "name": "Terminal Close",
+  "summary": "Closes a persistent terminal and waits until its processes are gone.",
+  "category": "shell",
+  "source": "packages/experimental/tool-terminal/src/index.ts:371",
+  "availability": "Offered when the experimental tool-terminal plugin is loaded (terminal bundle).",
+  "experimental": true,
+  "prompt": "vendor/deepseek-harness/experimental/tool-terminal-close.md",
+  "guidance": [
+    "vendor/deepseek-harness/experimental/section-tool-pty.md"
+  ],
+  "parameters": [
+    {
+      "name": "sessionId",
+      "type": "string",
+      "required": true,
+      "description": "Terminal session id."
+    }
+  ]
+}

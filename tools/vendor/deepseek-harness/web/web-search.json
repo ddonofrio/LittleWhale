@@ -1,0 +1,21 @@
+{
+  "id": "web_search",
+  "name": "Web Search",
+  "summary": "Searches the web and returns an optional summary answer with source links.",
+  "category": "web",
+  "source": "packages/web/tool-web/src/search.ts:367",
+  "availability": "Offered when the tool-web plugin is loaded with search enabled and a search backend is configured.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/web-search.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/web-search.md"
+  ],
+  "parameters": [
+    {
+      "name": "queries",
+      "type": "array<string>",
+      "required": true,
+      "description": "1–10 search queries; their results are merged."
+    }
+  ]
+}

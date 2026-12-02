@@ -1,0 +1,51 @@
+{
+  "id": "team_task_list",
+  "name": "Team Task List",
+  "summary": "Lists the shared team tasks with their readiness, owners, revisions, and blockers.",
+  "category": "agents",
+  "source": "packages/team/tool-agent-team/src/index.ts:145",
+  "availability": "Offered by the tool-agent-team plugin while the agent belongs to an agent team.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/team-task-list.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/team-policy.md"
+  ],
+  "parameters": [
+    {
+      "name": "status",
+      "type": "\"pending\" | \"in_progress\" | \"completed\"",
+      "required": false,
+      "description": "Optional exact status filter."
+    },
+    {
+      "name": "owner",
+      "type": "string",
+      "required": false,
+      "description": "Optional owner agent name filter; cannot be combined with unowned."
+    },
+    {
+      "name": "unowned",
+      "type": "boolean",
+      "required": false,
+      "description": "Filter tasks by whether they have no owner; cannot be combined with owner."
+    },
+    {
+      "name": "ready",
+      "type": "boolean",
+      "required": false,
+      "description": "Optional readiness filter."
+    },
+    {
+      "name": "cursor",
+      "type": "integer",
+      "required": false,
+      "description": "Zero-based result offset. Defaults to 0."
+    },
+    {
+      "name": "limit",
+      "type": "integer",
+      "required": false,
+      "description": "Number of rows, 1 through 100. Defaults to 50."
+    }
+  ]
+}

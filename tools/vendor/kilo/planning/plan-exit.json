@@ -1,0 +1,24 @@
+{
+  "id": "plan_exit",
+  "name": "Plan Exit",
+  "summary": "Ends the plan agent's planning turn once the plan file is written, optionally pointing to where it was saved.",
+  "category": "planning",
+  "source": "packages/opencode/src/kilocode/tool/plan.ts:19",
+  "availability": "Always registered; agent permissions give it to the plan agent. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/plan-exit.md",
+  "guidance": [
+    "vendor/kilo/reminders/plan.md",
+    "vendor/kilo/reminders/plan-mode.md",
+    "vendor/kilo/reminders/native-plan-mode.md",
+    "vendor/kilo/reminders/plan-file.md"
+  ],
+  "parameters": [
+    {
+      "name": "path",
+      "type": "string",
+      "required": false,
+      "description": "Optional workspace-local path to the finalized plan file. Pass this when you saved the plan somewhere other than the provided plan file path."
+    }
+  ]
+}

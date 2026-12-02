@@ -1,0 +1,34 @@
+{
+  "id": "create_skill",
+  "name": "Create Skill",
+  "summary": "Saves a new Agent Skill (name, description, and Markdown instructions) in ~/.agents/skills, never overwriting an existing one.",
+  "category": "other",
+  "source": "studio/backend/core/inference/tools.py:14040",
+  "availability": "Offered in chat alongside read_skill when the bundled skill-creator skill is enabled.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/create-skill.md",
+  "guidance": [
+    "vendor/unsloth-studio/chat/system/agent-skills-catalog.md",
+    "vendor/unsloth-studio/skills/skill-creator.md"
+  ],
+  "parameters": [
+    {
+      "name": "name",
+      "type": "string",
+      "required": true,
+      "description": "Lowercase skill name using letters, numbers, and single hyphens."
+    },
+    {
+      "name": "description",
+      "type": "string",
+      "required": true,
+      "description": "When the skill should be used, in 1-1024 characters."
+    },
+    {
+      "name": "instructions",
+      "type": "string",
+      "required": true,
+      "description": "Complete Markdown instructions for the skill body."
+    }
+  ]
+}

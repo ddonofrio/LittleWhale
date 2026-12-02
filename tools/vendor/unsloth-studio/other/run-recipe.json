@@ -1,0 +1,36 @@
+{
+  "id": "run_recipe",
+  "name": "Run Recipe",
+  "summary": "Validates, previews, or fully runs a data recipe that generates a synthetic dataset.",
+  "category": "other",
+  "source": "studio/backend/studio_mcp/tools/jobs.py:77",
+  "availability": "Exposed by Studio's MCP server to external agents (off until the owner turns the server on), AGENT profile only: Studio chat's built-in Unsloth Studio tools withhold it because a recipe can send host credentials and files to an endpoint a prompt names.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/mcp-server/tools/run-recipe.md",
+  "guidance": [
+    "vendor/unsloth-studio/mcp-server/instructions.md",
+    "vendor/unsloth-studio/mcp-server/hints.md",
+    "vendor/unsloth-studio/mcp-server/prompts/build-dataset-and-train.md"
+  ],
+  "parameters": [
+    {
+      "name": "recipe",
+      "type": "object",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "mode",
+      "type": "\"validate\" | \"preview\" | \"full\"",
+      "required": false,
+      "description": "",
+      "default": "validate"
+    },
+    {
+      "name": "rows",
+      "type": "integer",
+      "required": false,
+      "description": "Rows to generate; default 5 for a preview, 1000 for a full run."
+    }
+  ]
+}

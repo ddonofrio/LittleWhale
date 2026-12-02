@@ -1,0 +1,14 @@
+{
+  "id": "StructuredOutput",
+  "name": "Structured Output",
+  "summary": "Returns the final answer as JSON matching a schema the caller supplied; its parameters are that schema.",
+  "category": "other",
+  "source": "packages/opencode/src/session/prompt.ts:118",
+  "availability": "Offered only when the request asks for a JSON-schema response format; its input schema is the user-supplied schema, so it has no fixed parameters.",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/structured-output.md",
+  "guidance": [
+    "vendor/kilo/system-prompt/structured-output.md"
+  ],
+  "parameters": []
+}

@@ -1,0 +1,97 @@
+{
+  "id": "question",
+  "name": "Question",
+  "summary": "Asks the user one or more multiple-choice questions and waits for the answers.",
+  "category": "planning",
+  "source": "packages/opencode/src/tool/question.ts:16",
+  "availability": "Offered in the app, CLI, desktop, and VS Code clients, or anywhere when KILO_ENABLE_QUESTION_TOOL is set. Like every built-in tool, it is hidden from agents whose permission rules deny it. Calls are refused while a Goal is running.",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/question.md",
+  "guidance": [
+    "vendor/kilo/system-prompt/soul.md",
+    "vendor/kilo/system-prompt/trinity.md",
+    "vendor/kilo/reminders/plan-mode.md",
+    "vendor/kilo/reminders/plan-reminder-anthropic.md",
+    "vendor/kilo/reminders/goal-turn.md"
+  ],
+  "parameters": [
+    {
+      "name": "questions",
+      "type": "array<object>",
+      "required": true,
+      "description": "Questions to ask"
+    },
+    {
+      "name": "questions[].question",
+      "type": "string",
+      "required": true,
+      "description": "Complete question"
+    },
+    {
+      "name": "questions[].header",
+      "type": "string",
+      "required": true,
+      "description": "Very short label (max 30 chars)"
+    },
+    {
+      "name": "questions[].options",
+      "type": "array<object>",
+      "required": true,
+      "description": "Available choices"
+    },
+    {
+      "name": "questions[].options[].label",
+      "type": "string",
+      "required": true,
+      "description": "Display text (1-5 words, concise)"
+    },
+    {
+      "name": "questions[].options[].description",
+      "type": "string",
+      "required": true,
+      "description": "Explanation of choice"
+    },
+    {
+      "name": "questions[].options[].mode",
+      "type": "string",
+      "required": false,
+      "description": "Optional agent/mode name to pre-select in the UI when this option is picked"
+    },
+    {
+      "name": "questions[].options[].labelKey",
+      "type": "string",
+      "required": false,
+      "description": "Optional i18n key for the label; clients translate and still reply with `label`"
+    },
+    {
+      "name": "questions[].options[].descriptionKey",
+      "type": "string",
+      "required": false,
+      "description": "Optional i18n key for the description"
+    },
+    {
+      "name": "questions[].multiple",
+      "type": "boolean",
+      "required": false,
+      "description": "Allow selecting multiple choices"
+    },
+    {
+      "name": "questions[].default",
+      "type": "string",
+      "required": false,
+      "description": "Exact option label to preselect for a single-select question. Use for a recommended answer; the user must still confirm. Ignored when multiple is true or the label is unknown."
+    },
+    {
+      "name": "questions[].questionKey",
+      "type": "string",
+      "required": false,
+      "description": "Optional i18n key for the question text; clients fall back to `question` when missing"
+    },
+    {
+      "name": "questions[].headerKey",
+      "type": "string",
+      "required": false,
+      "description": "Optional i18n key for the header; clients fall back to `header` when missing"
+    }
+  ]
+}

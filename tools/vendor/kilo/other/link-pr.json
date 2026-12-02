@@ -1,0 +1,19 @@
+{
+  "id": "link_pr",
+  "name": "Link PR",
+  "summary": "Links the session to a GitHub pull request, GitLab merge request, or Bitbucket pull request by URL.",
+  "category": "other",
+  "source": "packages/opencode/src/kilocode/tool/link-pr.ts:26",
+  "availability": "Offered only in the CLI client, where pull-request linking is enabled. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/link-pr.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "url",
+      "type": "string",
+      "required": true,
+      "description": ""
+    }
+  ]
+}

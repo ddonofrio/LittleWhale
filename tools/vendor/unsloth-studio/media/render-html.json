@@ -1,0 +1,30 @@
+{
+  "id": "render_html",
+  "name": "Render HTML",
+  "summary": "Shows the user a self-contained HTML, CSS and JavaScript page as a canvas in the chat.",
+  "category": "media",
+  "source": "studio/backend/core/inference/tools.py:13926",
+  "availability": "Offered in chat when the HTML canvas (render_html) tool is enabled; a second call in the same response is answered with a nudge instead of rendering.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/render-html.md",
+  "guidance": [
+    "vendor/unsloth-studio/chat/system/tool-use-base-nudge.md",
+    "vendor/unsloth-studio/chat/system/tool-render-html-tip.md",
+    "vendor/unsloth-studio/chat/nudges/render-html-repeat-nudge.md",
+    "vendor/unsloth-studio/tools/results/render-html-rendered.md"
+  ],
+  "parameters": [
+    {
+      "name": "code",
+      "type": "string",
+      "required": true,
+      "description": "A complete self-contained HTML document."
+    },
+    {
+      "name": "title",
+      "type": "string",
+      "required": false,
+      "description": "Short display title for the canvas."
+    }
+  ]
+}

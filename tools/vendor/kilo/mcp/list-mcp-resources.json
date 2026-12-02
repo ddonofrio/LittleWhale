@@ -1,0 +1,19 @@
+{
+  "id": "list_mcp_resources",
+  "name": "List MCP Resources",
+  "summary": "Lists the resources that connected MCP servers provide, from one server or all of them.",
+  "category": "mcp",
+  "source": "packages/opencode/src/session/tools.ts:266",
+  "availability": "Offered when at least one connected MCP server advertises resources and the session network is not restricted (defined inline in packages/opencode/src/session/tools.ts, not in the tool registry).",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/list-mcp-resources.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "server",
+      "type": "string",
+      "required": false,
+      "description": "Optional MCP server name. When omitted, lists resources from every connected server."
+    }
+  ]
+}

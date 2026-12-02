@@ -1,0 +1,31 @@
+{
+  "id": "notebook_execute",
+  "name": "Notebook Execute",
+  "summary": "Runs one cell of a Jupyter notebook in VS Code's kernel and returns its outputs.",
+  "category": "code",
+  "source": "packages/opencode/src/kilocode/tool/notebook-host.ts:189",
+  "availability": "Offered only in the VS Code client when experimental.native_notebook_tools is true in the config. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": true,
+  "prompt": "vendor/kilo/tools/notebook-execute.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "path",
+      "type": "string",
+      "required": true,
+      "description": "Notebook path relative to the request directory, or an absolute path that resolves inside the request directory"
+    },
+    {
+      "name": "expected_revision",
+      "type": "string",
+      "required": true,
+      "description": "Opaque content revision returned by notebook_read or the previous successful notebook_edit"
+    },
+    {
+      "name": "index",
+      "type": "integer",
+      "required": true,
+      "description": "Zero-based cell index"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "id": "read_mcp_resource",
+  "name": "Read MCP Resource",
+  "summary": "Reads one resource from an MCP server by server name and resource URI.",
+  "category": "mcp",
+  "source": "packages/opencode/src/session/tools.ts:441",
+  "availability": "Offered when at least one connected MCP server advertises resources and the session network is not restricted (defined inline in packages/opencode/src/session/tools.ts, not in the tool registry).",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/read-mcp-resource.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "server",
+      "type": "string",
+      "required": true,
+      "description": "MCP server name exactly as returned by list_mcp_resources."
+    },
+    {
+      "name": "uri",
+      "type": "string",
+      "required": true,
+      "description": "Resource URI to read. Use the exact URI string returned by list_mcp_resources."
+    }
+  ]
+}

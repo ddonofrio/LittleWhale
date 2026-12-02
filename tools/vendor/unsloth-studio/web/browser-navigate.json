@@ -1,0 +1,19 @@
+{
+  "id": "browser_navigate",
+  "name": "Browser Navigate",
+  "summary": "Opens a web page or a workspace file in the browser panel beside the chat and returns its text and interactive elements with refs.",
+  "category": "web",
+  "source": "studio/backend/core/inference/browser_agent.py:31",
+  "availability": "Offered in chat when the chat tab has the browser panel and the frontend requests this tool by name.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/browser-navigate.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "url",
+      "type": "string",
+      "required": true,
+      "description": "A full http(s) address; a workspace file by its path, such as \"page.html\" (a file:// URL of it works too); or \"back\", \"forward\" or \"reload\"."
+    }
+  ]
+}

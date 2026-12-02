@@ -1,0 +1,64 @@
+{
+  "id": "schedule_edit",
+  "name": "Schedule Edit",
+  "summary": "Updates, pauses, resumes, or deletes one scheduled task.",
+  "category": "schedule",
+  "source": "packages/schedule/tool-schedule/src/index.ts:442",
+  "availability": "Offered when the tool-schedule plugin is loaded.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/schedule-edit.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/schedule.md",
+    "vendor/deepseek-harness/reminders/schedule-change.md"
+  ],
+  "parameters": [
+    {
+      "name": "id",
+      "type": "string",
+      "required": true,
+      "description": "Task id."
+    },
+    {
+      "name": "action",
+      "type": "\"update\" | \"delete\"",
+      "required": true,
+      "description": "update applies the provided fields, at least one; delete removes the task."
+    },
+    {
+      "name": "title",
+      "type": "string",
+      "required": false,
+      "description": "Task name of at most 120 characters in the user's language: action plus object. Omit timing, status, ids, and bracketed suffixes."
+    },
+    {
+      "name": "prompt",
+      "type": "string",
+      "required": false,
+      "description": "New instruction delivered at each occurrence."
+    },
+    {
+      "name": "rrule",
+      "type": "string",
+      "required": false,
+      "description": "New recurrence in the schedule_create rrule format."
+    },
+    {
+      "name": "target",
+      "type": "\"this_session\" | \"new_once\" | \"new\"",
+      "required": false,
+      "description": "Omit to retain the destination and its creation settings. Providing target replaces them; new_once reserves a different Session. New targets capture this Session's working directory and preset. Choices are the same as schedule_create."
+    },
+    {
+      "name": "active",
+      "type": "boolean",
+      "required": false,
+      "description": "false pauses the task; true resumes only if its timing has a future occurrence. Otherwise provide a new rrule."
+    },
+    {
+      "name": "expectedUpdatedAt",
+      "type": "string",
+      "required": false,
+      "description": "updatedAt from the latest result that returned this task; if the task changed after that result, the result is schedule_conflict and nothing changes."
+    }
+  ]
+}

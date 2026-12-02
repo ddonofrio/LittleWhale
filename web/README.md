@@ -22,15 +22,17 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that.
 | Inference Providers | [`public/providers.js`](public/providers.js) | The Inference Providers view: **Add Provider**, then each saved provider as an icon with a status dot. See [Inference providers](#inference-providers) |
 | Models | [`public/models.js`](public/models.js) | The Models view: the models of the online providers, grouped by vendor or by provider. See [Models](#models) |
 | Model settings | [`public/model-settings.js`](public/model-settings.js) | A model's sampling settings window. See [Model settings](#model-settings) |
-| Prompts | [`public/prompts.js`](public/prompts.js) | The Prompts view: the prompt library as folders and prompts. See [Prompts](#prompts) |
-| Prompt library | [`prompt-library.mjs`](prompt-library.mjs) | Server side: lists the folders and prompts of [`../prompts`](../prompts/README.md) and reads one prompt |
+| Prompts | [`public/prompts.js`](public/prompts.js) | The Prompts view and a prompt's window. See [Prompts](#prompts) |
+| Tools | [`public/tools.js`](public/tools.js) | The Tools view and a tool's window. See [Tools](#tools) |
+| Library views | [`public/library-view.js`](public/library-view.js) | What the Prompts and Tools views share: folders, the path bar, and prompt text with a Copy button |
+| Libraries | [`library.mjs`](library.mjs), [`prompt-library.mjs`](prompt-library.mjs), [`tool-library.mjs`](tool-library.mjs) | Server side: list the folders and items of [`../prompts`](../prompts/README.md) and [`../tools`](../tools/README.md), and read one item; a tool comes with its prompts |
 | View icons | [`public/finder-items.js`](public/finder-items.js) | Icons in the views: a click selects, a double click or Enter opens |
 | Unsloth sampling | [`unsloth-sampling.mjs`](unsloth-sampling.mjs) | Server side: Unsloth Studio's recommended sampling settings for a model, from [`unsloth-sampling.generated.json`](unsloth-sampling.generated.json) |
 | Model listing | [`model-listing.mjs`](model-listing.mjs) | Server side: checks whether a provider is connected, reads its model listing, and describes each model in one shape |
 | Provider catalog | [`public/provider-catalog.js`](public/provider-catalog.js) | The providers DeepSeek Harness supports, shared by the server and the browser |
 | Styles | [`public/desktop.css`](public/desktop.css) | The palette and the look of icons and windows |
 
-The first icon is **My Little Whale**, the entry point to the agent manager. Its window shows a sidebar of locations; the Inference Providers view offers **Add Provider**, the Models view lists the models those providers serve, the Prompts view browses the prompt library, and the other views are empty for now. The window opens at the top left, beside the icon.
+The first icon is **My Little Whale**, the entry point to the agent manager. Its window shows a sidebar of locations; the Inference Providers view offers **Add Provider**, the Models view lists the models those providers serve, the Prompts and Tools views browse the prompt and tool libraries, and the other views are empty for now. The window opens at the top left, beside the icon.
 
 ## Inference providers
 
@@ -79,6 +81,12 @@ The Prompts view shows the repository's [`prompts`](../prompts/README.md) folder
 
 Opening a prompt shows it, read-only, in its own window: its name, its folder, its kind, when it is used, where it was copied from, and its text, with a **Copy** button.
 
+## Tools
+
+The Tools view shows the repository's [`tools`](../tools/README.md) folder the same way: **Vendor** holds the tools DeepSeek Harness, Kilo, and Unsloth Studio give their models, one folder per project and, inside, one per category (Files, Shell, Web, Agents, Planning, Memory, Schedule, Code, Media, Computer Use, MCP, Knowledge, Other). Hovering a tool shows its id and summary.
+
+Opening a tool shows its window: its name and the id the model calls it by, its folder, a summary, when the project offers it, whether it is experimental, and where it is defined; then a table of its parameters (name, type, whether required, description, default); then the description the model sees and the system-prompt guidance about the tool, taken from the prompt library, each with a **Copy** button. A prompt's name opens it in its own prompt window.
+
 ## Saved layout
 
 Icon positions are kept by the server, not by the browser, so the desktop looks the same from any browser and after a restart. [`server.mjs`](server.mjs) stores them in `~/.littlewhale/desktop.json`; set `LITTLEWHALE_HOME` to use another folder.
@@ -98,6 +106,8 @@ Icon positions are kept by the server, not by the browser, so the desktop looks 
 | `PUT /api/models/settings` | Saves `{"key", "values"}` over Unsloth's values; empty `values` forget them |
 | `GET /api/prompts?path=<folder>` | Returns a folder of the prompt library: `{"path", "trail", "entries": [{"type": "folder", "path", "label", "count"} \| {"type": "prompt", "path", "label", "kind"}]}`. Without `path`, the top folder |
 | `GET /api/prompts?file=<prompt>` | Returns one prompt: `{"path", "trail", "name", "source", "kind", "used", "text"}` |
+| `GET /api/tools?path=<folder>` | Returns a folder of the tool library: `{"path", "trail", "entries": [{"type": "folder", …} \| {"type": "tool", "path", "label", "id", "summary", "experimental"}]}` |
+| `GET /api/tools?file=<tool>` | Returns one tool as in [`tools/README.md`](../tools/README.md), with `prompt` and `guidance` replaced by the prompts themselves: `{"path", "name", "kind", "text"}` |
 | `GET /api/providers/status` | Returns `{"<id>": {"online", "models", "reason"}}`: `online` is `true` for a connected provider, `false` for one that is not, and `null` for one LittleWhale cannot check yet; `models` is how many models it lists, or `null`; `reason` says why it is not online (`no-key`, `no-url`, `key-rejected`, `http-<status>`, `unreachable`, `unchecked`), or `null` |
 
 Providers are stored in `~/.littlewhale/providers.json`, readable only by the user, because it holds the API keys in plain text.

@@ -1,0 +1,33 @@
+{
+  "id": "terminal_read",
+  "name": "Terminal Read",
+  "summary": "Reads a page of retained output from a persistent terminal without sending input.",
+  "category": "shell",
+  "source": "packages/experimental/tool-terminal/src/index.ts:313",
+  "availability": "Offered when the experimental tool-terminal plugin is loaded (terminal bundle).",
+  "experimental": true,
+  "prompt": "vendor/deepseek-harness/experimental/tool-terminal-read.md",
+  "guidance": [
+    "vendor/deepseek-harness/experimental/section-tool-pty.md"
+  ],
+  "parameters": [
+    {
+      "name": "sessionId",
+      "type": "string",
+      "required": true,
+      "description": "Terminal session id."
+    },
+    {
+      "name": "offset",
+      "type": "number",
+      "required": false,
+      "description": "Newest-relative line offset (default 0)."
+    },
+    {
+      "name": "count",
+      "type": "number",
+      "required": false,
+      "description": "Requested line count (default 500; backend caps apply)."
+    }
+  ]
+}

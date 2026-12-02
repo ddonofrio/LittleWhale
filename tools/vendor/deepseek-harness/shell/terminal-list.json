@@ -1,0 +1,14 @@
+{
+  "id": "terminal_list",
+  "name": "Terminal List",
+  "summary": "Lists the persistent terminal sessions the current agent owns.",
+  "category": "shell",
+  "source": "packages/experimental/tool-terminal/src/index.ts:402",
+  "availability": "Offered when the experimental tool-terminal plugin is loaded (terminal bundle).",
+  "experimental": true,
+  "prompt": "vendor/deepseek-harness/experimental/tool-terminal-list.md",
+  "guidance": [
+    "vendor/deepseek-harness/experimental/section-tool-pty.md"
+  ],
+  "parameters": []
+}

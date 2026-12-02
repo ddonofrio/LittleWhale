@@ -1,0 +1,27 @@
+{
+  "id": "terminal_signal",
+  "name": "Terminal Signal",
+  "summary": "Sends an allowed signal, such as an interrupt, to the foreground process of a persistent terminal.",
+  "category": "shell",
+  "source": "packages/experimental/tool-terminal/src/index.ts:346",
+  "availability": "Offered when the experimental tool-terminal plugin is loaded (terminal bundle).",
+  "experimental": true,
+  "prompt": "vendor/deepseek-harness/experimental/tool-terminal-signal.md",
+  "guidance": [
+    "vendor/deepseek-harness/experimental/section-tool-pty.md"
+  ],
+  "parameters": [
+    {
+      "name": "sessionId",
+      "type": "string",
+      "required": true,
+      "description": "Terminal session id."
+    },
+    {
+      "name": "signal",
+      "type": "\"SIGINT\" | \"SIGTERM\" | \"SIGKILL\" | \"SIGTSTP\" | \"SIGHUP\"",
+      "required": true,
+      "description": "Signal to deliver. Shell-targeted SIGKILL is rejected; use terminal_close."
+    }
+  ]
+}

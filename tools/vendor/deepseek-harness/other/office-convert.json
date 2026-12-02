@@ -1,0 +1,33 @@
+{
+  "id": "office_convert",
+  "name": "Office Convert",
+  "summary": "Converts a document to another format and returns a temporary file to copy into place.",
+  "category": "other",
+  "source": "packages/document/tool-office/src/index.ts:196",
+  "availability": "Offered once an Office activation skill (default \"office\") has been loaded in the session.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/office-convert.md",
+  "guidance": [
+    "vendor/deepseek-harness/skills/office.md"
+  ],
+  "parameters": [
+    {
+      "name": "input",
+      "type": "string",
+      "required": true,
+      "description": "Path to doc, docx, odt, xls, xlsx, ods, ppt, pptx, or odp; not modified."
+    },
+    {
+      "name": "format",
+      "type": "\"pdf\" | \"docx\" | \"odt\" | \"txt\" | \"xlsx\" | \"ods\" | \"csv\" | \"pptx\" | \"odp\"",
+      "required": true,
+      "description": "Word: pdf, docx, odt, txt. Excel: pdf, xlsx, ods, csv. PowerPoint: pdf, pptx, odp."
+    },
+    {
+      "name": "sheet",
+      "type": "string",
+      "required": false,
+      "description": "Exact worksheet name for CSV only; required when the workbook has several sheets."
+    }
+  ]
+}

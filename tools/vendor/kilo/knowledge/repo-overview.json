@@ -1,0 +1,33 @@
+{
+  "id": "repo_overview",
+  "name": "Repository Overview",
+  "summary": "Summarizes the structure of a cached repository or a local directory up to a given depth.",
+  "category": "knowledge",
+  "source": "packages/opencode/src/kilocode/tool/repo-overview.ts:101",
+  "availability": "Offered only when KILO_EXPERIMENTAL_SCOUT (or the general experimental flag) is on; used by the scout agent. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": true,
+  "prompt": "vendor/kilo/tools/repo-overview.md",
+  "guidance": [
+    "vendor/kilo/agents/reference.md"
+  ],
+  "parameters": [
+    {
+      "name": "repository",
+      "type": "string",
+      "required": false,
+      "description": "Cached repository to inspect, as a git URL, host/path reference, or GitHub owner/repo shorthand"
+    },
+    {
+      "name": "path",
+      "type": "string",
+      "required": false,
+      "description": "Directory path to inspect instead of a cached repository"
+    },
+    {
+      "name": "depth",
+      "type": "number",
+      "required": false,
+      "description": "Maximum structure depth to include. Defaults to 3."
+    }
+  ]
+}

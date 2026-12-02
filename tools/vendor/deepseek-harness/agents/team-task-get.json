@@ -1,0 +1,21 @@
+{
+  "id": "team_task_get",
+  "name": "Team Task Get",
+  "summary": "Reads the latest full state of one shared team task.",
+  "category": "agents",
+  "source": "packages/team/tool-agent-team/src/index.ts:186",
+  "availability": "Offered by the tool-agent-team plugin while the agent belongs to an agent team.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/team-task-get.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/team-policy.md"
+  ],
+  "parameters": [
+    {
+      "name": "task_id",
+      "type": "string",
+      "required": true,
+      "description": "Shared task id."
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "id": "office_recalculate",
+  "name": "Office Recalculate",
+  "summary": "Recalculates a spreadsheet's formulas and returns a temporary workbook to copy into place.",
+  "category": "other",
+  "source": "packages/document/tool-office/src/index.ts:211",
+  "availability": "Offered once an Office activation skill (default \"office\") has been loaded in the session.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/office-recalculate.md",
+  "guidance": [
+    "vendor/deepseek-harness/skills/office.md"
+  ],
+  "parameters": [
+    {
+      "name": "input",
+      "type": "string",
+      "required": true,
+      "description": "Path to an xls, xlsx, or ods workbook; not modified."
+    },
+    {
+      "name": "format",
+      "type": "\"xlsx\" | \"ods\"",
+      "required": true,
+      "description": "Output workbook format."
+    }
+  ]
+}

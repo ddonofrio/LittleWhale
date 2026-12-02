@@ -1,0 +1,87 @@
+{
+  "id": "workflow",
+  "name": "Workflow",
+  "summary": "Runs a JavaScript script that orchestrates many subagents, for work that fans out over many independent pieces.",
+  "category": "agents",
+  "source": "packages/workflow/tool-workflow/src/index.ts:334",
+  "availability": "Offered when the tool-workflow plugin is loaded (as `workflow` by default; the tool name is configurable).",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/workflow.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/workflow.md"
+  ],
+  "parameters": [
+    {
+      "name": "script",
+      "type": "string",
+      "required": true,
+      "description": "The plain JavaScript body, not TypeScript and without an `export const meta` statement; top-level await is allowed. End with `return <value>`; the JSON-serializable value is this tool's result."
+    },
+    {
+      "name": "meta",
+      "type": "object",
+      "required": true,
+      "description": "The workflow identity as plain JSON, not code."
+    },
+    {
+      "name": "meta.name",
+      "type": "string",
+      "required": true,
+      "description": "Short kebab-case workflow name."
+    },
+    {
+      "name": "meta.description",
+      "type": "string",
+      "required": true,
+      "description": "One-line description of what the workflow does."
+    },
+    {
+      "name": "meta.whenToUse",
+      "type": "string",
+      "required": false,
+      "description": "Optional guidance on when this workflow applies."
+    },
+    {
+      "name": "meta.phases",
+      "type": "array<object>",
+      "required": false,
+      "description": "Optional phase declarations matched by phase() calls."
+    },
+    {
+      "name": "meta.phases[].title",
+      "type": "string",
+      "required": true,
+      "description": "The phase title phase() calls match by exact string."
+    },
+    {
+      "name": "meta.phases[].detail",
+      "type": "string",
+      "required": false,
+      "description": "Optional one-line description of the phase."
+    },
+    {
+      "name": "meta.phases[].provider",
+      "type": "string",
+      "required": false,
+      "description": "Optional provider override this phase is expected to use."
+    },
+    {
+      "name": "meta.phases[].model",
+      "type": "string",
+      "required": false,
+      "description": "Optional model override this phase is expected to use."
+    },
+    {
+      "name": "args",
+      "type": "object",
+      "required": false,
+      "description": "Optional JSON input exposed to the script as the `args` global (wrap a bare list as a field, e.g. {\"files\": [...]})."
+    },
+    {
+      "name": "run_in_background",
+      "type": "boolean",
+      "required": false,
+      "description": "Run as a background job: return a job id immediately instead of waiting; the return value arrives with the completion notice."
+    }
+  ]
+}

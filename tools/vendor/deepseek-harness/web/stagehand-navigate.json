@@ -1,0 +1,27 @@
+{
+  "id": "stagehand_navigate",
+  "name": "Stagehand Navigate",
+  "summary": "Opens a URL in a browser tab driven by Stagehand.",
+  "category": "web",
+  "source": "packages/experimental/browser-use-stagehand-native/src/index.ts:180",
+  "availability": "Offered when the experimental browser-use-stagehand-native plugin is loaded with a Stagehand model configured.",
+  "experimental": true,
+  "prompt": "vendor/deepseek-harness/experimental/tool-stagehand-navigate.md",
+  "guidance": [
+    "vendor/deepseek-harness/experimental/section-browser-use-stagehand-native.md"
+  ],
+  "parameters": [
+    {
+      "name": "pageId",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "url",
+      "type": "string",
+      "required": true,
+      "description": ""
+    }
+  ]
+}

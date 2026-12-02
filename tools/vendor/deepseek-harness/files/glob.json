@@ -1,0 +1,27 @@
+{
+  "id": "glob",
+  "name": "Glob",
+  "summary": "Finds files whose paths match a glob pattern, newest first.",
+  "category": "files",
+  "source": "packages/fs/tool-fs-search/src/glob.ts:323",
+  "availability": "Offered when the tool-fs-search plugin is loaded. The description changes when sampleOverCapGlobResults is set (results over the cap are sampled across top-level entries).",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/glob.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/glob.md"
+  ],
+  "parameters": [
+    {
+      "name": "pattern",
+      "type": "string",
+      "required": true,
+      "description": "Glob pattern to match file paths against (e.g. \"**/*.ts\", \"src/**/*.test.js\"). A pattern with no \"/\" matches the basename at any depth, so \"*\" and \"*.ts\" both search the whole tree; include a separator to anchor the depth."
+    },
+    {
+      "name": "path",
+      "type": "string",
+      "required": false,
+      "description": "Directory to search in. Defaults to the session workspace; a relative path resolves against it."
+    }
+  ]
+}

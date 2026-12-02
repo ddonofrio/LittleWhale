@@ -1,0 +1,93 @@
+{
+  "id": "session_search",
+  "name": "Session Search",
+  "summary": "Full-text searches earlier sessions in the workspace and returns the best match from each.",
+  "category": "knowledge",
+  "source": "packages/experimental/tool-session-query/src/index.ts:67",
+  "availability": "Offered when the experimental tool-session-query plugin is loaded.",
+  "experimental": true,
+  "prompt": "vendor/deepseek-harness/experimental/tool-session-search.md",
+  "guidance": [
+    "vendor/deepseek-harness/experimental/section-tool-session-query.md"
+  ],
+  "parameters": [
+    {
+      "name": "query",
+      "type": "string",
+      "required": true,
+      "description": "Literal full-text query over prior session history."
+    },
+    {
+      "name": "session_ids",
+      "type": "array<string>",
+      "required": false,
+      "description": "Optional session ids to include."
+    },
+    {
+      "name": "created_at_from",
+      "type": "string",
+      "required": false,
+      "description": "Inclusive timezone-qualified ISO 8601 creation-time lower bound."
+    },
+    {
+      "name": "created_at_to",
+      "type": "string",
+      "required": false,
+      "description": "Inclusive timezone-qualified ISO 8601 creation-time upper bound."
+    },
+    {
+      "name": "parent_session_ids",
+      "type": "array<string>",
+      "required": false,
+      "description": "Optional direct parent session ids."
+    },
+    {
+      "name": "include_root_sessions",
+      "type": "boolean",
+      "required": false,
+      "description": "Include sessions with no parent in the parent filter."
+    },
+    {
+      "name": "availability",
+      "type": "array<\"live\" | \"persisted\">",
+      "required": false,
+      "description": "Require at least one selected source availability."
+    },
+    {
+      "name": "event_seq_from",
+      "type": "integer",
+      "required": false,
+      "description": "Inclusive event sequence lower bound."
+    },
+    {
+      "name": "event_seq_to",
+      "type": "integer",
+      "required": false,
+      "description": "Inclusive event sequence upper bound."
+    },
+    {
+      "name": "event_time_from",
+      "type": "string",
+      "required": false,
+      "description": "Inclusive timezone-qualified ISO 8601 event-time lower bound."
+    },
+    {
+      "name": "event_time_to",
+      "type": "string",
+      "required": false,
+      "description": "Inclusive timezone-qualified ISO 8601 event-time upper bound."
+    },
+    {
+      "name": "event_types",
+      "type": "array<string>",
+      "required": false,
+      "description": "Event types to include."
+    },
+    {
+      "name": "event_surfaces",
+      "type": "array<\"current\" | \"shadowed\" | \"log-only\">",
+      "required": false,
+      "description": "Event surfaces to include."
+    }
+  ]
+}

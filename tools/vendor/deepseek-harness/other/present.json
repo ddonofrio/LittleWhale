@@ -1,0 +1,33 @@
+{
+  "id": "present",
+  "name": "Present",
+  "summary": "Marks existing files as the final deliverables to show the user.",
+  "category": "other",
+  "source": "packages/deliverables/tool-present/src/index.ts:39",
+  "availability": "Offered when the tool-present plugin is loaded (sdk-app and the web-app standard, ptc, pair, and cordis presets).",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/present.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/deliverable-file-references.md"
+  ],
+  "parameters": [
+    {
+      "name": "files",
+      "type": "array<object>",
+      "required": true,
+      "description": "Usually the 1-2 most important deliverables; at most 4 per call."
+    },
+    {
+      "name": "files[].path",
+      "type": "string",
+      "required": true,
+      "description": "Path of an existing regular file. Relative paths use the Session working directory."
+    },
+    {
+      "name": "files[].description",
+      "type": "string",
+      "required": false,
+      "description": "Brief description for the user."
+    }
+  ]
+}

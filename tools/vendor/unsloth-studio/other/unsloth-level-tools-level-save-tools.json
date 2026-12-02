@@ -1,0 +1,21 @@
+{
+  "id": "unsloth_level_tools.LevelSaveTools",
+  "name": "Unreal Level Save Tools",
+  "summary": "An Unreal Editor toolset that saves the open level, including a never-saved one, and every other unsaved asset, so Play In Editor does not crash on an unsaved level.",
+  "category": "other",
+  "source": "studio/backend/integrations/unreal/unsloth_level_tools.py:21",
+  "availability": "Installed by Studio into the user's Unreal project and reached through the built-in Unreal MCP server's call_tool with toolset_name unsloth_level_tools.LevelSaveTools, when the Unreal integration is enabled. Epic's toolset registry builds the schemas from the Python signatures and docstrings; the parameters here are named <tool>.<parameter>. Tools: get_current_level_path, save_current_level_as, save_current_level.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/unreal-level-save-tools.md",
+  "guidance": [
+    "vendor/unsloth-studio/tools/unreal-call-tool-guide.md"
+  ],
+  "parameters": [
+    {
+      "name": "save_current_level_as.level_path",
+      "type": "string",
+      "required": true,
+      "description": "Asset path under /Game, e.g. '/Game/Maps/NeonCity'. Must not already exist."
+    }
+  ]
+}

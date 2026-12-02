@@ -1,0 +1,61 @@
+{
+  "id": "computer",
+  "name": "Computer (Anthropic-compatible)",
+  "summary": "A client-run computer-control tool; Studio supplies the schema so a local model can call the computer tool an Anthropic client declares.",
+  "category": "computer-use",
+  "source": "studio/backend/core/inference/anthropic_compat.py:498",
+  "availability": "Used on Studio's Anthropic-compatible Messages endpoint when a client sends the schema-less Anthropic computer tool type (computer_YYYYMMDD) without a description: Studio fills in this description and schema for the local model, and the client runs the tool. The id is the name the client gives, usually computer. Not to be confused with Studio's own computer tool.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/anthropic-computer.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "action",
+      "type": "string",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "coordinate",
+      "type": "array<integer>",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "text",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "duration",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "scroll_direction",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "scroll_amount",
+      "type": "integer",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "start_coordinate",
+      "type": "array<integer>",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "key",
+      "type": "string",
+      "required": false,
+      "description": ""
+    }
+  ]
+}

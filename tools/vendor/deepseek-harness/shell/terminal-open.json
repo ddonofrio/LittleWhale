@@ -1,0 +1,33 @@
+{
+  "id": "terminal_open",
+  "name": "Terminal Open",
+  "summary": "Opens a persistent terminal session whose shell or REPL state survives across tool calls.",
+  "category": "shell",
+  "source": "packages/experimental/tool-terminal/src/index.ts:172",
+  "availability": "Offered when the experimental tool-terminal plugin is loaded (terminal bundle).",
+  "experimental": true,
+  "prompt": "vendor/deepseek-harness/experimental/tool-terminal-open.md",
+  "guidance": [
+    "vendor/deepseek-harness/experimental/section-tool-pty.md"
+  ],
+  "parameters": [
+    {
+      "name": "type",
+      "type": "string",
+      "required": true,
+      "description": "Registered terminal backend type, usually \"shell\"."
+    },
+    {
+      "name": "name",
+      "type": "string",
+      "required": false,
+      "description": "Optional owner-local display name such as \"main\" or \"gdb\"."
+    },
+    {
+      "name": "cwd",
+      "type": "string",
+      "required": false,
+      "description": "Initial working directory, relative to the Session current directory when not absolute."
+    }
+  ]
+}

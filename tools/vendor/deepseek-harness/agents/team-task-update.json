@@ -1,0 +1,63 @@
+{
+  "id": "team_task_update",
+  "name": "Team Task Update",
+  "summary": "Claims, completes, or otherwise changes a shared team task, provided its revision has not changed.",
+  "category": "agents",
+  "source": "packages/team/tool-agent-team/src/index.ts:202",
+  "availability": "Offered by the tool-agent-team plugin while the agent belongs to an agent team.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/team-task-update.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/team-policy.md"
+  ],
+  "parameters": [
+    {
+      "name": "task_id",
+      "type": "string",
+      "required": true,
+      "description": "Shared task id."
+    },
+    {
+      "name": "expected_revision",
+      "type": "integer",
+      "required": true,
+      "description": "Current task revision used as the CAS precondition."
+    },
+    {
+      "name": "action",
+      "type": "\"claim\" | \"release\" | \"edit\" | \"set_dependencies\" | \"complete\" | \"reopen\" | \"reassign\" | \"delete\"",
+      "required": true,
+      "description": "Task transition to apply."
+    },
+    {
+      "name": "subject",
+      "type": "string",
+      "required": false,
+      "description": "Replacement title for edit."
+    },
+    {
+      "name": "description",
+      "type": "string",
+      "required": false,
+      "description": "Replacement details for edit."
+    },
+    {
+      "name": "blocked_by",
+      "type": "array<string>",
+      "required": false,
+      "description": "Complete blocker list for set_dependencies."
+    },
+    {
+      "name": "write_scopes",
+      "type": "array<string>",
+      "required": false,
+      "description": "Replacement workspace-relative write scopes for edit. Omit to keep current scopes; [] clears them."
+    },
+    {
+      "name": "owner",
+      "type": "string",
+      "required": false,
+      "description": "Agent name of the root or any continuable descendant for root-only reassign; omit to unassign."
+    }
+  ]
+}

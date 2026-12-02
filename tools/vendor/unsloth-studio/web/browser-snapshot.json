@@ -1,0 +1,25 @@
+{
+  "id": "browser_snapshot",
+  "name": "Browser Snapshot",
+  "summary": "Reads the current page again, its text and interactive elements with refs, optionally the whole page or one element.",
+  "category": "web",
+  "source": "studio/backend/core/inference/browser_agent.py:57",
+  "availability": "Offered in chat when the chat tab has the browser panel and the frontend requests this tool by name.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/browser-snapshot.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "full_page",
+      "type": "boolean",
+      "required": false,
+      "description": "Whole page instead of only what is on screen."
+    },
+    {
+      "name": "ref",
+      "type": "string",
+      "required": false,
+      "description": "Only this element and what is inside it."
+    }
+  ]
+}

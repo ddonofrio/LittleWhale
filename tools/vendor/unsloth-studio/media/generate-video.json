@@ -1,0 +1,45 @@
+{
+  "id": "generate_video",
+  "name": "Generate Video",
+  "summary": "Generates one short video clip with the video model loaded in Studio from a prompt the model writes.",
+  "category": "media",
+  "source": "studio/backend/core/inference/generate_video_tool.py:60",
+  "availability": "Offered in chat when generate_video is enabled and a text-to-video model this account may use is loaded. seed appears only when the video job request supports it; the description lists the loaded model's durations and sizes.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/generate-video.md",
+  "guidance": [
+    "vendor/unsloth-studio/skills/image-prompting.md"
+  ],
+  "parameters": [
+    {
+      "name": "prompt",
+      "type": "string",
+      "required": true,
+      "description": "Full description of the clip to render"
+    },
+    {
+      "name": "seconds",
+      "type": "number",
+      "required": false,
+      "description": "Clip length in seconds (optional)"
+    },
+    {
+      "name": "width",
+      "type": "integer",
+      "required": false,
+      "description": "Width in pixels (optional, with height)"
+    },
+    {
+      "name": "height",
+      "type": "integer",
+      "required": false,
+      "description": "Height in pixels (optional, with width)"
+    },
+    {
+      "name": "seed",
+      "type": "integer",
+      "required": false,
+      "description": "Seed to repeat a clip (optional)"
+    }
+  ]
+}

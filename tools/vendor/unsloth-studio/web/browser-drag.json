@@ -1,0 +1,49 @@
+{
+  "id": "browser_drag",
+  "name": "Browser Drag",
+  "summary": "Drags from one element or point to another, for example to move an item or a map.",
+  "category": "web",
+  "source": "studio/backend/core/inference/browser_agent.py:140",
+  "availability": "Offered in chat when the chat tab has the browser panel and the frontend requests this tool by name.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/browser-drag.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "ref",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "x",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "y",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "to_ref",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "to_x",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "to_y",
+      "type": "number",
+      "required": false,
+      "description": ""
+    }
+  ]
+}

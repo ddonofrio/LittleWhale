@@ -1,0 +1,33 @@
+{
+  "id": "schedule_list",
+  "name": "Schedule List",
+  "summary": "Lists scheduled tasks, including those created from other sessions.",
+  "category": "schedule",
+  "source": "packages/schedule/tool-schedule/src/index.ts:401",
+  "availability": "Offered when the tool-schedule plugin is loaded.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/schedule-list.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/schedule.md"
+  ],
+  "parameters": [
+    {
+      "name": "active",
+      "type": "boolean",
+      "required": false,
+      "description": "true for active tasks only; false for paused and ended tasks only; omitted for all tasks."
+    },
+    {
+      "name": "limit",
+      "type": "integer",
+      "required": false,
+      "description": "Page size from 1 to 500; defaults to 100."
+    },
+    {
+      "name": "offset",
+      "type": "integer",
+      "required": false,
+      "description": "Number of tasks to skip; defaults to 0."
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "id": "update_memory",
+  "name": "Update Memory",
+  "summary": "Saves, corrects, or forgets a durable fact about the user or the current project, which later chats see.",
+  "category": "memory",
+  "source": "studio/backend/core/chat_memory.py:237",
+  "availability": "Offered in chat when persistent memory is on for the thread; the description gains a sentence that depends on whether the chat belongs to a project.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/update-memory.md",
+  "guidance": [
+    "vendor/unsloth-studio/chat/system/tool-use-base-nudge.md",
+    "vendor/unsloth-studio/chat/system/tool-memory-tip.md",
+    "vendor/unsloth-studio/chat/system/remembered-facts.md",
+    "vendor/unsloth-studio/chat/system/memory-disabled-note.md"
+  ],
+  "parameters": [
+    {
+      "name": "scope",
+      "type": "\"personal\" | \"project\"",
+      "required": true,
+      "description": "Choose from the meaning of the fact: personal for preferences about the user, project for facts specific to the current project. Respect an explicit user choice."
+    },
+    {
+      "name": "key",
+      "type": "string",
+      "required": true,
+      "description": "A short lowercase snake_case key naming the specific subject, e.g. programming_language, reply_language or release_codename. Reuse a key only to correct the same subject. Never replace a different preference: a reply language does not replace a programming language, even if an existing key is named preferred_language."
+    },
+    {
+      "name": "value",
+      "type": "string | null",
+      "required": true,
+      "description": "The user's stated or confirmed fact, never your own answer or suggestion. Write a concise, self-contained sentence shown directly to the user, e.g. You prefer Neovim, or This project uses PostgreSQL. Include enough context to understand the fact without its key. Use JSON null only to delete the key."
+    }
+  ]
+}

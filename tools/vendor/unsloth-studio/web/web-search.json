@@ -1,0 +1,39 @@
+{
+  "id": "web_search",
+  "name": "Web Search",
+  "summary": "Searches the web and returns result snippets, or fetches the full text of one page when given a URL. With image search on, it can also fetch a picture per named item.",
+  "category": "web",
+  "source": "studio/backend/core/inference/tools.py:13549",
+  "availability": "Offered in chat when the web search tool is enabled. While the Search images setting is on, a variant with the extra image_queries parameter replaces it (web_search_tool_with_images, studio/backend/core/inference/tools.py:13610).",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/web-search.md",
+  "guidance": [
+    "vendor/unsloth-studio/chat/system/tool-use-base-nudge.md",
+    "vendor/unsloth-studio/chat/system/tool-web-search-tip-compact.md",
+    "vendor/unsloth-studio/chat/system/tool-web-search-tip-expanded.md",
+    "vendor/unsloth-studio/chat/system/tool-image-search-tip.md",
+    "vendor/unsloth-studio/tools/results/web-search-snippets-footer.md",
+    "vendor/unsloth-studio/tools/results/search-images-tokens.md",
+    "vendor/unsloth-studio/tools/results/tool-result-truncated.md"
+  ],
+  "parameters": [
+    {
+      "name": "query",
+      "type": "string",
+      "required": false,
+      "description": "The search query"
+    },
+    {
+      "name": "url",
+      "type": "string",
+      "required": false,
+      "description": "A URL to fetch full page content from (instead of searching). Use this to read a page found in search results."
+    },
+    {
+      "name": "image_queries",
+      "type": "array<string>",
+      "required": false,
+      "description": "Specific things to fetch one picture each for, named exactly as in your answer."
+    }
+  ]
+}

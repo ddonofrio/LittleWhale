@@ -1,0 +1,14 @@
+{
+  "id": "job_list",
+  "name": "Job List",
+  "summary": "Lists the agent's background jobs with their ids, kinds, and statuses.",
+  "category": "shell",
+  "source": "packages/jobs/tool-jobs/src/index.ts:550",
+  "availability": "Offered when the tool-jobs plugin is loaded (background jobs enabled).",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/job-list.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/jobs.md"
+  ],
+  "parameters": []
+}

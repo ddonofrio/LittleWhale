@@ -1,0 +1,22 @@
+{
+  "id": "skill",
+  "name": "Skill",
+  "summary": "Loads the full instructions of a skill listed in the session's skill catalog.",
+  "category": "other",
+  "source": "packages/skill/tool-skill/src/index.ts:94",
+  "availability": "Offered when the tool-skill plugin is loaded, which the base bundle does.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/skill.md",
+  "guidance": [
+    "vendor/deepseek-harness/reminders/skill-catalog.md",
+    "vendor/deepseek-harness/reminders/skill-content.md"
+  ],
+  "parameters": [
+    {
+      "name": "name",
+      "type": "string",
+      "required": true,
+      "description": "The exact skill name from the available skills list."
+    }
+  ]
+}

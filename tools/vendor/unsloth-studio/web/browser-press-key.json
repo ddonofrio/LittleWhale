@@ -1,0 +1,19 @@
+{
+  "id": "browser_press_key",
+  "name": "Browser Press Key",
+  "summary": "Presses one key, such as Enter, Escape or an arrow, on the focused element or the page.",
+  "category": "web",
+  "source": "studio/backend/core/inference/browser_agent.py:257",
+  "availability": "Offered in chat when the chat tab has the browser panel and the frontend requests this tool by name.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/browser-press-key.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "key",
+      "type": "\"Enter\" | \"Escape\" | \"Tab\" | \"Backspace\" | \"Delete\" | \"ArrowDown\" | \"ArrowUp\" | \"ArrowLeft\" | \"ArrowRight\" | \"PageDown\" | \"PageUp\" | \"Home\" | \"End\" | \"Space\"",
+      "required": true,
+      "description": ""
+    }
+  ]
+}

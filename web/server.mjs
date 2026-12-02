@@ -1,6 +1,6 @@
 // Server for the LittleWhale Web interface: serves web/public at /, keeps the desktop
 // layout (icon positions) on disk behind /api/desktop, the inference providers behind /api/providers, and the
-// models those providers serve behind /api/models, and the prompt library behind /api/prompts.
+// models those providers serve behind /api/models, and the prompt and tool libraries behind /api/prompts and /api/tools.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -9,6 +9,7 @@ import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkProvider } from "./model-listing.mjs";
 import { listPrompts, readPrompt } from "./prompt-library.mjs";
+import { listTools, readTool } from "./tool-library.mjs";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 import { CUSTOM, CUSTOM_APIS, catalogEntry } from "./public/provider-catalog.js";
 
@@ -70,7 +71,11 @@ createServer(async (req, res) => {
  */
 async function api(req, res, path) {
   if (path === "/api/prompts" && req.method === "GET") {
-    await promptsApi(req, res);
+    await libraryApi(req, res, listPrompts, readPrompt);
+    return;
+  }
+  if (path === "/api/tools" && req.method === "GET") {
+    await libraryApi(req, res, listTools, readTool);
     return;
   }
   if (path === "/api/models" && req.method === "GET") {
@@ -416,15 +421,17 @@ async function readModelSettings() {
 }
 
 /**
- * The prompt library, read-only (see web/prompt-library.mjs):
+ * The prompt and tool libraries, read-only (see web/prompt-library.mjs and web/tool-library.mjs):
  *   GET /api/prompts?path=<folder>   {path, trail, entries}: the folder's subfolders and prompts; no path is the root
  *   GET /api/prompts?file=<prompt>   {path, trail, name, source, kind, used, text}: one prompt
+ *   GET /api/tools?path=<folder>     {path, trail, entries}: the folder's subfolders and tools
+ *   GET /api/tools?file=<tool>       one tool, with its description prompt and guidance prompts
  */
-async function promptsApi(req, res) {
+async function libraryApi(req, res, list, read) {
   const query = new URL(req.url ?? "/", "http://x").searchParams;
-  const answer = query.has("file") ? await readPrompt(query.get("file")) : await listPrompts(query.get("path") ?? "");
+  const answer = query.has("file") ? await read(query.get("file")) : await list(query.get("path") ?? "");
   if (answer) json(res, 200, answer);
-  else json(res, 404, { error: "No such prompt or folder." });
+  else json(res, 404, { error: "Not found in the library." });
 }
 
 function json(res, status, value) {

@@ -1,0 +1,14 @@
+{
+  "id": "structured_output",
+  "name": "Structured Output",
+  "summary": "Lets a subagent that was asked for a structured result report it once, as arguments matching the requested schema.",
+  "category": "agents",
+  "source": "packages/subagent/subagent/src/structured.ts:75",
+  "availability": "Offered only to a child agent started with an output schema (for example by workflow scripts or ralph rounds). Its parameters are the caller-supplied JSON Schema, so they vary per call.",
+  "experimental": false,
+  "prompt": null,
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/structured-output.md"
+  ],
+  "parameters": []
+}

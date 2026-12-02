@@ -1,0 +1,19 @@
+{
+  "id": "send_file",
+  "name": "Send File",
+  "summary": "Sends a workspace file to the user's Kilo mobile app.",
+  "category": "other",
+  "source": "packages/opencode/src/kilocode/tool/send-file.ts:35",
+  "availability": "Offered only while the session is connected to Kilo cloud through the remote relay. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/send-file.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "path",
+      "type": "string",
+      "required": true,
+      "description": "Absolute or relative path to the file to send to the mobile app."
+    }
+  ]
+}

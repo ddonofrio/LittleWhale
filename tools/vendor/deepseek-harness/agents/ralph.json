@@ -1,0 +1,28 @@
+{
+  "id": "ralph",
+  "name": "Ralph",
+  "summary": "Runs a loop of fresh agents, one per round, toward a fixed objective until it is met or the round cap is reached.",
+  "category": "agents",
+  "source": "packages/experimental/tool-ralph/src/index.ts:420",
+  "availability": "Offered when the experimental tool-ralph plugin is loaded (ralph bundle); meant only for when the user explicitly asks for Ralph.",
+  "experimental": true,
+  "prompt": "vendor/deepseek-harness/experimental/tool-ralph.md",
+  "guidance": [
+    "vendor/deepseek-harness/experimental/section-tool-ralph.md",
+    "vendor/deepseek-harness/experimental/agent-ralph-round-worker.md"
+  ],
+  "parameters": [
+    {
+      "name": "objective",
+      "type": "string",
+      "required": true,
+      "description": "The immutable completion objective for every fresh Ralph round."
+    },
+    {
+      "name": "maxRounds",
+      "type": "number",
+      "required": false,
+      "description": "Optional positive safe-integer round cap, bounded by the deployment ceiling."
+    }
+  ]
+}

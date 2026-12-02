@@ -1,0 +1,26 @@
+{
+  "id": "python",
+  "name": "Python",
+  "summary": "Runs Python code in the conversation's working directory and returns its output. Files it writes are kept and offered to the user for download.",
+  "category": "code",
+  "source": "studio/backend/core/inference/tools.py:13733",
+  "availability": "Offered in chat when the code execution (python) tool is enabled. The description varies with the host OS and with Full access (bypass permissions), which turns the sandbox off.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/python.md",
+  "guidance": [
+    "vendor/unsloth-studio/chat/system/tool-use-base-nudge.md",
+    "vendor/unsloth-studio/chat/system/tool-code-execution-tip.md",
+    "vendor/unsloth-studio/chat/system/tool-full-access-tip.md",
+    "vendor/unsloth-studio/chat/system/tool-project-folder-tip.md",
+    "vendor/unsloth-studio/tools/results/too-deep-to-screen.md",
+    "vendor/unsloth-studio/tools/results/tool-result-truncated.md"
+  ],
+  "parameters": [
+    {
+      "name": "code",
+      "type": "string",
+      "required": true,
+      "description": "The Python code to run"
+    }
+  ]
+}

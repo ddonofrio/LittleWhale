@@ -1,0 +1,34 @@
+{
+  "id": "job_output",
+  "name": "Job Output",
+  "summary": "Reads new output from a background job, or the result of a finished one, optionally waiting for it.",
+  "category": "shell",
+  "source": "packages/jobs/tool-jobs/src/index.ts:435",
+  "availability": "Offered when the tool-jobs plugin is loaded (background jobs enabled), which the base bundle does.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/job-output.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/jobs.md",
+    "vendor/deepseek-harness/reminders/job-completion.md"
+  ],
+  "parameters": [
+    {
+      "name": "job_id",
+      "type": "string",
+      "required": true,
+      "description": "Job id returned by the tool that started the background work."
+    },
+    {
+      "name": "wait",
+      "type": "boolean",
+      "required": false,
+      "description": "Block until the job finishes or the timeout expires; a timed-out wait leaves the job running. Defaults to false."
+    },
+    {
+      "name": "timeout_ms",
+      "type": "number",
+      "required": false,
+      "description": "Max wait in milliseconds with wait: true. Defaults to and is capped by configuration."
+    }
+  ]
+}

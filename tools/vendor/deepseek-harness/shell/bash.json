@@ -1,0 +1,60 @@
+{
+  "id": "bash",
+  "name": "Bash",
+  "summary": "Runs a bash command in a fresh shell and returns its output, optionally in the background as a job.",
+  "category": "shell",
+  "source": "packages/shell/tool-bash/src/index.ts:415",
+  "availability": "Offered on POSIX hosts when the tool-bash plugin is loaded. run_in_background appears with background jobs, timeoutMs with a timeout policy, and sandbox_permissions and justification when a sandbox is enforced. Variant: the tool-bash-persistent plugin (minimal presets) registers `bash` instead as a persistent per-agent shell that takes only `command`, with its own description.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/bash.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/bash.md",
+    "vendor/deepseek-harness/tools/bash-persistent.md",
+    "vendor/deepseek-harness/presets/bash-persistent-description.md",
+    "vendor/deepseek-harness/system-prompt/sandbox-policy.md"
+  ],
+  "parameters": [
+    {
+      "name": "description",
+      "type": "string",
+      "required": true,
+      "description": "Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"npm install\" → \"Install package dependencies\"."
+    },
+    {
+      "name": "command",
+      "type": "string",
+      "required": true,
+      "description": "The bash command to execute."
+    },
+    {
+      "name": "timeoutMs",
+      "type": "number",
+      "required": false,
+      "description": "Timeout in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed."
+    },
+    {
+      "name": "workdir",
+      "type": "string",
+      "required": false,
+      "description": "Working directory for this command. Defaults to the session workspace; a relative path is resolved against it."
+    },
+    {
+      "name": "run_in_background",
+      "type": "boolean",
+      "required": false,
+      "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). No timeout applies."
+    },
+    {
+      "name": "sandbox_permissions",
+      "type": "\"workspace-write\" | \"danger-full-access\"",
+      "required": false,
+      "description": "The narrowest wider sandbox mode for a one-shot retry of the exact command the sandbox just denied; the retry asks the user for approval."
+    },
+    {
+      "name": "justification",
+      "type": "string",
+      "required": false,
+      "description": "Required with sandbox_permissions: one sentence for the user explaining why this exact command needs the wider access. Use the language of the user’s current request."
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "id": "board_read",
+  "name": "Board Read",
+  "summary": "Reads messages from the shared board that a main session and its subagents use to coordinate.",
+  "category": "agents",
+  "source": "packages/opencode/src/kilocode/tool/board.ts:71",
+  "availability": "Offered when the shared agent board is on: it is on by default and turned off by shared_agent_board: false in the config or KILO_EXPERIMENTAL_SHARED_AGENT_BOARD=false. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": true,
+  "prompt": "vendor/kilo/tools/board-read.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "since",
+      "type": "string | null",
+      "required": false,
+      "description": "Cursor from your last board_read, not an ID from board_post. Omit or send null to start at the beginning."
+    },
+    {
+      "name": "limit",
+      "type": "integer | null",
+      "required": false,
+      "description": "Maximum messages to return. Omit or send null for the default of 20."
+    }
+  ]
+}

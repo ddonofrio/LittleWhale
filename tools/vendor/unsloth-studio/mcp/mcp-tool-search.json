@@ -1,0 +1,29 @@
+{
+  "id": "mcp_tool_search",
+  "name": "MCP Tool Search",
+  "summary": "Finds and loads MCP tools by keyword when the connected MCP servers have too many tools to list up front.",
+  "category": "mcp",
+  "source": "studio/backend/core/inference/tools.py:14218",
+  "availability": "Offered in chat instead of the full MCP tool list when the enabled MCP tools would take more than 10% of the local model's context window.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/mcp-tool-search.md",
+  "guidance": [
+    "vendor/unsloth-studio/tools/results/mcp-tool-search-loaded.md",
+    "vendor/unsloth-studio/tools/mcp-tool-wrapper.md",
+    "vendor/unsloth-studio/tools/mcp-attached-image-parameter.md"
+  ],
+  "parameters": [
+    {
+      "name": "query",
+      "type": "string",
+      "required": true,
+      "description": "Keywords for the action, or exact tool names."
+    },
+    {
+      "name": "limit",
+      "type": "integer",
+      "required": false,
+      "description": "How many tools to load. Defaults to 5."
+    }
+  ]
+}

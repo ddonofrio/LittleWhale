@@ -1,0 +1,41 @@
+{
+  "id": "schedule_create",
+  "name": "Schedule Create",
+  "summary": "Creates a recurring or one-time task that sends a prompt to a session at scheduled times.",
+  "category": "schedule",
+  "source": "packages/schedule/tool-schedule/src/index.ts:379",
+  "availability": "Offered when the tool-schedule plugin is loaded (sdk-app and the web-app standard, ptc, pair, and cordis presets).",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/schedule-create.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/schedule.md",
+    "vendor/deepseek-harness/reminders/schedule-reminder.md",
+    "vendor/deepseek-harness/reminders/schedule-change.md"
+  ],
+  "parameters": [
+    {
+      "name": "title",
+      "type": "string",
+      "required": true,
+      "description": "Task name of at most 120 characters in the user's language: action plus object. Omit timing, status, ids, and bracketed suffixes."
+    },
+    {
+      "name": "prompt",
+      "type": "string",
+      "required": true,
+      "description": "Instruction delivered at each occurrence."
+    },
+    {
+      "name": "rrule",
+      "type": "string",
+      "required": true,
+      "description": "Supported RFC 5545 subset: one DTSTART line, a newline, and one RRULE line. DTSTART ends in Z for UTC or carries TZID with an IANA time zone; a fixed offset such as UTC+5 is Etc/GMT-5, with the sign reversed. DTSTART must name an existing local time. A TZID rule keeps local clock time across daylight-saving changes; generated nonexistent local times are skipped, and repeated ones occur once, at the earlier instant. DTSTART may be in the past; delivery starts with the first occurrence after creation. A one-time delivery is RRULE:FREQ=DAILY;COUNT=1. No SECONDLY; BYSECOND takes one value. COUNT is at most 1000; use UNTIL for longer rules. MINUTELY and HOURLY accept no BY parts, so select clock times with DAILY or WEEKLY plus BYHOUR and BYMINUTE. BYMONTHDAY and ordinal BYDAY require MONTHLY or YEARLY; BYYEARDAY and BYWEEKNO require YEARLY. Ordinal BYDAY cannot combine with BYWEEKNO. Each FREQ period allows at most 10080 candidates before BYSETPOS, which accepts at most 31 values. UNTIL is a UTC instant ending in Z. Example: \"DTSTART;TZID=Asia/Singapore:20260901T080000\\nRRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1\""
+    },
+    {
+      "name": "target",
+      "type": "\"this_session\" | \"new_once\" | \"new\"",
+      "required": true,
+      "description": "this_session delivers to this session; new_once delivers to the same new session every time, opened at the first delivery; new opens a different new session for every delivery. New sessions use this session's working directory and preset. With this_session or new_once, a delivery waits until the previous one finishes, and only the latest occurrence that passed meanwhile is delivered. Use this_session for reminders and for follow-ups to this conversation; use new_once or new for independent work, such as a recurring report, and whenever the user asks for a new conversation."
+    }
+  ]
+}

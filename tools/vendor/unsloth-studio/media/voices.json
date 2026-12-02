@@ -1,0 +1,106 @@
+{
+  "id": "voices",
+  "name": "Voices",
+  "summary": "Lists, saves, renames, or deletes the saved voices used for voice cloning.",
+  "category": "media",
+  "source": "studio/backend/studio_mcp/tools/library.py:203",
+  "availability": "Exposed by Studio's MCP server to external agents (off until the owner turns the server on). Also offered in Studio chat as a built-in Unsloth Studio tool (CHAT profile, its name prefixed mcp__<server id>__ there) when those tools are on.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/mcp-server/tools/voices.md",
+  "guidance": [
+    "vendor/unsloth-studio/mcp-server/instructions.md",
+    "vendor/unsloth-studio/mcp-server/hints.md"
+  ],
+  "parameters": [
+    {
+      "name": "action",
+      "type": "\"list\" | \"save\" | \"rename\" | \"delete\"",
+      "required": true,
+      "description": "list saved voices, save a new one from source, rename (or edit) one, or delete one."
+    },
+    {
+      "name": "voice_id",
+      "type": "string",
+      "required": false,
+      "description": "The voice to rename or delete."
+    },
+    {
+      "name": "source",
+      "type": "object",
+      "required": false,
+      "description": "For save: the reference audio, a few seconds of clean speech; not a voice_id."
+    },
+    {
+      "name": "source.path",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "source.data_base64",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "source.filename",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "source.input_id",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "source.clip_id",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "source.voice_id",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "source.video_id",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "source.start_s",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "source.end_s",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "name",
+      "type": "string",
+      "required": false,
+      "description": "The voice's name."
+    },
+    {
+      "name": "transcript",
+      "type": "string",
+      "required": false,
+      "description": "What the reference audio says."
+    },
+    {
+      "name": "language",
+      "type": "string",
+      "required": false,
+      "description": "The reference's language."
+    }
+  ]
+}

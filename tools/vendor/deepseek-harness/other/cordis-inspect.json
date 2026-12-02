@@ -1,0 +1,45 @@
+{
+  "id": "cordis_inspect",
+  "name": "Cordis Inspect",
+  "summary": "Looks up the harness runtime's services, methods, and input schemas, read-only, while writing or configuring plugins.",
+  "category": "other",
+  "source": "packages/extensions/tool-cordis/src/index.ts:22",
+  "availability": "Offered when the tool-cordis plugin is loaded (the cordis preset for plugin development).",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/cordis-inspect.md",
+  "guidance": [
+    "vendor/deepseek-harness/presets/persona-cordis.md"
+  ],
+  "parameters": [
+    {
+      "name": "query",
+      "type": "object",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "query.platform",
+      "type": "\"host\" | \"client\"",
+      "required": true,
+      "description": "Provider platform."
+    },
+    {
+      "name": "query.provider",
+      "type": "string",
+      "required": true,
+      "description": "Provider ID from the directory."
+    },
+    {
+      "name": "query.method",
+      "type": "string",
+      "required": true,
+      "description": "Method name from the directory."
+    },
+    {
+      "name": "query.input",
+      "type": "any",
+      "required": false,
+      "description": "Arguments matching the method's input schema."
+    }
+  ]
+}

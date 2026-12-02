@@ -1,0 +1,31 @@
+{
+  "id": "browser_type",
+  "name": "Browser Type",
+  "summary": "Types text into a field, replacing its content, and optionally presses Enter.",
+  "category": "web",
+  "source": "studio/backend/core/inference/browser_agent.py:185",
+  "availability": "Offered in chat when the chat tab has the browser panel and the frontend requests this tool by name.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/browser-type.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "ref",
+      "type": "string",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "text",
+      "type": "string",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "submit",
+      "type": "boolean",
+      "required": false,
+      "description": ""
+    }
+  ]
+}

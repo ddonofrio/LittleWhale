@@ -1,0 +1,39 @@
+{
+  "id": "lsp",
+  "name": "LSP",
+  "summary": "Asks a language server for a definition, references, implementations, or hover information at a position in a file.",
+  "category": "knowledge",
+  "source": "packages/lsp/tool-lsp/src/index.ts:110",
+  "availability": "Offered only when the opt-in tool-lsp plugin is loaded; no bundled profile loads it.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/lsp.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/lsp.md"
+  ],
+  "parameters": [
+    {
+      "name": "operation",
+      "type": "\"goToDefinition\" | \"findReferences\" | \"goToImplementation\" | \"hover\"",
+      "required": true,
+      "description": "goToDefinition, findReferences, goToImplementation, or hover."
+    },
+    {
+      "name": "file_path",
+      "type": "string",
+      "required": true,
+      "description": "The source file to query, relative to the workspace or absolute."
+    },
+    {
+      "name": "line",
+      "type": "number",
+      "required": true,
+      "description": "One-based line of the cursor."
+    },
+    {
+      "name": "character",
+      "type": "number",
+      "required": true,
+      "description": "One-based UTF-16 column of the cursor."
+    }
+  ]
+}

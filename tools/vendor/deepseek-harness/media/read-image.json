@@ -1,0 +1,19 @@
+{
+  "id": "read_image",
+  "name": "Read Image",
+  "summary": "Reads a PNG, JPEG, WebP, or GIF file and shows the image itself to the model.",
+  "category": "media",
+  "source": "packages/fs/tool-fs/src/read-image.ts:290",
+  "availability": "Offered when the tool-fs plugin is loaded with readImage enabled and an attachment store is mounted.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/read-image.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "file_path",
+      "type": "string",
+      "required": true,
+      "description": "Path to the image file, resolved by the filesystem backend."
+    }
+  ]
+}

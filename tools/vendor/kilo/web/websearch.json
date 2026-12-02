@@ -1,0 +1,43 @@
+{
+  "id": "websearch",
+  "name": "Web Search",
+  "summary": "Searches the web through Exa or Parallel and returns result content prepared for the model.",
+  "category": "web",
+  "source": "packages/opencode/src/tool/websearch.ts:112",
+  "availability": "Offered when the provider is Kilo Gateway or opencode-go, when KILO_ENABLE_EXA or KILO_ENABLE_PARALLEL is set, or when the config sets web_search to true. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/websearch.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "query",
+      "type": "string",
+      "required": true,
+      "description": "Websearch query"
+    },
+    {
+      "name": "numResults",
+      "type": "number",
+      "required": false,
+      "description": "Number of search results to return (default: 8, maximum: 10)"
+    },
+    {
+      "name": "livecrawl",
+      "type": "\"fallback\" | \"preferred\"",
+      "required": false,
+      "description": "Live crawl mode - 'fallback': use live crawling as backup if cached content unavailable, 'preferred': prioritize live crawling (default: 'fallback')"
+    },
+    {
+      "name": "type",
+      "type": "\"auto\" | \"fast\" | \"deep\"",
+      "required": false,
+      "description": "Search type - 'auto': balanced search (default), 'fast': quick results, 'deep': comprehensive search"
+    },
+    {
+      "name": "contextMaxCharacters",
+      "type": "number",
+      "required": false,
+      "description": "Maximum characters for context string optimized for LLMs (default: 10000)"
+    }
+  ]
+}

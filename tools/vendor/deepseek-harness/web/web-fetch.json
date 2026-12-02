@@ -1,0 +1,21 @@
+{
+  "id": "web_fetch",
+  "name": "Web Fetch",
+  "summary": "Fetches an HTTP(S) URL and returns its content as text.",
+  "category": "web",
+  "source": "packages/web/tool-web/src/fetch.ts:460",
+  "availability": "Offered when the tool-web plugin is loaded with fetch enabled.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/web-fetch.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/web-fetch.md"
+  ],
+  "parameters": [
+    {
+      "name": "url",
+      "type": "string",
+      "required": true,
+      "description": "The HTTP(S) URL to fetch."
+    }
+  ]
+}

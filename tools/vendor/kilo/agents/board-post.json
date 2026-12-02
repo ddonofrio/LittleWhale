@@ -1,0 +1,37 @@
+{
+  "id": "board_post",
+  "name": "Board Post",
+  "summary": "Posts a typed message (info, ask, result, hold, or veto) to another participant or to everyone on the shared agent board.",
+  "category": "agents",
+  "source": "packages/opencode/src/kilocode/tool/board.ts:131",
+  "availability": "Offered when the shared agent board is on: it is on by default and turned off by shared_agent_board: false in the config or KILO_EXPERIMENTAL_SHARED_AGENT_BOARD=false. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": true,
+  "prompt": "vendor/kilo/tools/board-post.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "to",
+      "type": "string",
+      "required": true,
+      "description": "A known participant ID from Task or board_read; your own row is flagged self: true (the main row is the board root), and a post to yourself is refused. ALL is for team-wide updates."
+    },
+    {
+      "name": "type",
+      "type": "\"INFO\" | \"ASK\" | \"RESULT\" | \"HOLD\" | \"VETO\"",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "body",
+      "type": "string",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "reply_to",
+      "type": "string | null",
+      "required": false,
+      "description": "ID of a message on this board being replied to. Omit or send null for a new note."
+    }
+  ]
+}

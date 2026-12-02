@@ -1,0 +1,31 @@
+{
+  "id": "chart",
+  "name": "Chart",
+  "summary": "Renders a Chart.js chart in the VS Code chat from a JSON configuration.",
+  "category": "media",
+  "source": "packages/opencode/src/kilocode/tool/chart.ts:24",
+  "availability": "Offered only in the VS Code client. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/chart.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "title",
+      "type": "string",
+      "required": true,
+      "description": "Short label for the chart shown in the tool header"
+    },
+    {
+      "name": "description",
+      "type": "string",
+      "required": false,
+      "description": "Optional subtitle shown below the title"
+    },
+    {
+      "name": "spec",
+      "type": "string",
+      "required": true,
+      "description": "A Chart.js v4 configuration serialized as a JSON string. Pass the JSON object as a plain string value — do not nest objects, do not escape quotes manually. Example: '{\"type\":\"bar\",\"data\":{\"labels\":[\"A\",\"B\"],\"datasets\":[{\"data\":[1,2]}]}}'"
+    }
+  ]
+}

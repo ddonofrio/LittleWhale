@@ -1,0 +1,25 @@
+{
+  "id": "browser_scroll",
+  "name": "Browser Scroll",
+  "summary": "Scrolls the page by about a screen or brings an element into view.",
+  "category": "web",
+  "source": "studio/backend/core/inference/browser_agent.py:222",
+  "availability": "Offered in chat when the chat tab has the browser panel and the frontend requests this tool by name.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/browser-scroll.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "direction",
+      "type": "\"down\" | \"up\"",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "ref",
+      "type": "string",
+      "required": false,
+      "description": ""
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "id": "unload_model",
+  "name": "Unload Model",
+  "summary": "Unloads a model of a given kind, or all of them, to free memory.",
+  "category": "other",
+  "source": "studio/backend/studio_mcp/tools/models.py:796",
+  "availability": "Exposed by Studio's MCP server to external agents (off until the owner turns the server on). Also offered in Studio chat as a built-in Unsloth Studio tool (CHAT profile, its name prefixed mcp__<server id>__ there) when those tools are on. In chat (CHAT profile) it has a shorter description and kind is required and limited to image, video or stt, so the chat model is never unloaded.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/mcp-server/tools/unload-model.md",
+  "guidance": [
+    "vendor/unsloth-studio/mcp-server/instructions.md",
+    "vendor/unsloth-studio/mcp-server/hints.md"
+  ],
+  "parameters": [
+    {
+      "name": "kind",
+      "type": "\"llm\" | \"image\" | \"video\" | \"stt\" | \"tts\" | \"audio\" | \"all\"",
+      "required": false,
+      "description": "",
+      "default": "llm"
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "required": false,
+      "description": ""
+    }
+  ]
+}

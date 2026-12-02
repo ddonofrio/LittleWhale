@@ -1,0 +1,67 @@
+{
+  "id": "plugin_manager",
+  "name": "Plugin Manager",
+  "summary": "Lists, enables, or disables plugins and bundles in the current profile, and installs or removes bundles.",
+  "category": "other",
+  "source": "packages/boot/plugin-manager/src/tools.ts:88",
+  "availability": "Offered when the plugin-manager tools plugin is loaded (base bundle); every action needs full access or the user's approval.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/plugin-manager.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "action",
+      "type": "\"list_plugins\" | \"list_bundles\" | \"set_plugin\" | \"set_bundle\" | \"install_bundle\" | \"remove_bundle\" | \"list_version_exemptions\" | \"set_version_exemption\"",
+      "required": true,
+      "description": "Management operation."
+    },
+    {
+      "name": "target",
+      "type": "string",
+      "required": false,
+      "description": "Plugin entry id, bundle package name, or installation spec, according to action. For an Official catalog entry, pass list_bundles installTarget.spec to install_bundle."
+    },
+    {
+      "name": "enabled",
+      "type": "boolean",
+      "required": false,
+      "description": "Required for set operations; defaults to true for installation. For set_version_exemption, true grants and false revokes."
+    },
+    {
+      "name": "runtimeVersion",
+      "type": "string",
+      "required": false,
+      "description": "For set_version_exemption: exact DSH version from list_version_exemptions. Target must be the manifest package-name@version, not an alias or version range."
+    },
+    {
+      "name": "acceptRisk",
+      "type": "boolean",
+      "required": false,
+      "description": "For granting an exemption: true only after warning the user about possible crashes and data loss and receiving explicit permission for this exact plugin/runtime pair. General installation permission is not enough."
+    },
+    {
+      "name": "approvedBuilds",
+      "type": "array<string>",
+      "required": false,
+      "description": "For install_bundle: pass names from pendingBuilds only after the user explicitly approves running their install scripts in the conversation. This grants persistent permission for this profile."
+    },
+    {
+      "name": "registry",
+      "type": "string",
+      "required": false,
+      "description": "For install_bundle: the npm registry URL asked first, when the user names one; otherwise the configured registry is asked, and its configured fallbacks while a registry is unreachable."
+    },
+    {
+      "name": "offset",
+      "type": "number",
+      "required": false,
+      "description": "Zero-based list offset; defaults to 0."
+    },
+    {
+      "name": "limit",
+      "type": "number",
+      "required": false,
+      "description": "List page size, from 1 to 100; defaults to 25."
+    }
+  ]
+}

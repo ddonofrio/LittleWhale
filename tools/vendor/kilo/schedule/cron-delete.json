@@ -1,0 +1,19 @@
+{
+  "id": "cron_delete",
+  "name": "Cron Delete",
+  "summary": "Deletes a scheduled task by its id.",
+  "category": "schedule",
+  "source": "packages/opencode/src/kilocode/tool/cron.ts:153",
+  "availability": "Offered only in the CLI and VS Code clients (KILO_CLIENT cli or vscode). Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/cron-delete.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "id",
+      "type": "string",
+      "required": true,
+      "description": "Id of the scheduled task to delete, as reported by cron_create or cron_list."
+    }
+  ]
+}

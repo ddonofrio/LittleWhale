@@ -1,0 +1,21 @@
+{
+  "id": "schedule_view",
+  "name": "Schedule View",
+  "summary": "Shows one scheduled task by id.",
+  "category": "schedule",
+  "source": "packages/schedule/tool-schedule/src/index.ts:426",
+  "availability": "Offered when the tool-schedule plugin is loaded.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/schedule-view.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/schedule.md"
+  ],
+  "parameters": [
+    {
+      "name": "id",
+      "type": "string",
+      "required": true,
+      "description": "Task id."
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "id": "browser_find",
+  "name": "Browser Find",
+  "summary": "Finds elements or text on the current page that match a query, more cheaply than a full snapshot.",
+  "category": "web",
+  "source": "studio/backend/core/inference/browser_agent.py:81",
+  "availability": "Offered in chat when the chat tab has the browser panel and the frontend requests this tool by name.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/browser-find.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "query",
+      "type": "string",
+      "required": true,
+      "description": ""
+    }
+  ]
+}

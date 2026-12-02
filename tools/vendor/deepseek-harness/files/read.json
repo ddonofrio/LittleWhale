@@ -1,0 +1,33 @@
+{
+  "id": "read",
+  "name": "Read",
+  "summary": "Reads a UTF-8 text file and returns its lines numbered, optionally starting at a line and limited to a number of lines.",
+  "category": "files",
+  "source": "packages/fs/tool-fs/src/read.ts:79",
+  "availability": "Offered when the tool-fs plugin is loaded with the read tool enabled, which the base bundle does.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/read.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/read.md"
+  ],
+  "parameters": [
+    {
+      "name": "file_path",
+      "type": "string",
+      "required": true,
+      "description": "Path to read, resolved by the filesystem backend."
+    },
+    {
+      "name": "offset",
+      "type": "number",
+      "required": false,
+      "description": "1-based first line to return. Defaults to 1."
+    },
+    {
+      "name": "limit",
+      "type": "number",
+      "required": false,
+      "description": "Maximum number of lines to return. Defaults to 2000."
+    }
+  ]
+}

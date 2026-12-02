@@ -1,0 +1,63 @@
+{
+  "id": "generate_image",
+  "name": "Generate Image",
+  "summary": "Generates one image with the image model loaded in Studio from a prompt the model writes, optionally with LoRA adapters.",
+  "category": "media",
+  "source": "studio/backend/core/inference/generate_image_tool.py:292",
+  "availability": "Offered in chat when generate_image is enabled and a text-to-image model is loaded (or the opt-in media swap may load one). negative_prompt appears only if the loaded model supports it, loras only if adapters fit it, and the width/height bounds come from the loaded model family.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/generate-image.md",
+  "guidance": [
+    "vendor/unsloth-studio/skills/image-prompting.md"
+  ],
+  "parameters": [
+    {
+      "name": "prompt",
+      "type": "string",
+      "required": true,
+      "description": "The full image prompt."
+    },
+    {
+      "name": "width",
+      "type": "integer",
+      "required": false,
+      "description": "Width in pixels, {{bounds}}. Default 1024."
+    },
+    {
+      "name": "height",
+      "type": "integer",
+      "required": false,
+      "description": "Height in pixels, {{bounds}}. Default 1024."
+    },
+    {
+      "name": "seed",
+      "type": "integer",
+      "required": false,
+      "description": "Seed for a repeatable image. Random when omitted."
+    },
+    {
+      "name": "negative_prompt",
+      "type": "string",
+      "required": false,
+      "description": "What the image should not show."
+    },
+    {
+      "name": "loras",
+      "type": "array<object>",
+      "required": false,
+      "description": "Optional LoRA adapters installed in Unsloth Studio for the loaded image model. Use them only when the user asks for one or its style clearly fits the request. The list replaces the adapters the model was loaded with for this image; omit it to keep those. Weight 0 to 2; 0 turns an adapter off. Available: {{adapters}}."
+    },
+    {
+      "name": "loras[].id",
+      "type": "string",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "loras[].weight",
+      "type": "number",
+      "required": false,
+      "description": ""
+    }
+  ]
+}

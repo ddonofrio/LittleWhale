@@ -1,0 +1,55 @@
+{
+  "id": "notebook_edit",
+  "name": "Notebook Edit",
+  "summary": "Inserts, replaces, or deletes a cell in a Jupyter notebook through VS Code, or creates an empty notebook.",
+  "category": "code",
+  "source": "packages/opencode/src/kilocode/tool/notebook-host.ts:133",
+  "availability": "Offered only in the VS Code client when experimental.native_notebook_tools is true in the config. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": true,
+  "prompt": "vendor/kilo/tools/notebook-edit.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "path",
+      "type": "string",
+      "required": true,
+      "description": "Notebook path relative to the request directory, or an absolute path that resolves inside the request directory"
+    },
+    {
+      "name": "expected_revision",
+      "type": "string",
+      "required": false,
+      "description": "Required for insert, replace, and delete. Omit for create, which has no prior revision."
+    },
+    {
+      "name": "index",
+      "type": "integer",
+      "required": false,
+      "description": "Zero-based cell index. Required for insert, replace, and delete. Ignored for create."
+    },
+    {
+      "name": "action",
+      "type": "\"insert\" | \"replace\" | \"delete\" | \"create\"",
+      "required": true,
+      "description": "insert and replace require kind and source; delete ignores cell fields; create makes a new empty .ipynb at path and ignores cell fields, index, and expected_revision"
+    },
+    {
+      "name": "kind",
+      "type": "\"code\" | \"markdown\"",
+      "required": false,
+      "description": "Cell kind. Required for insert and replace."
+    },
+    {
+      "name": "language",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "source",
+      "type": "string",
+      "required": false,
+      "description": "Cell source. Required for insert and replace."
+    }
+  ]
+}

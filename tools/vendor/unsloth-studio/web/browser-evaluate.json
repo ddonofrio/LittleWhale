@@ -1,0 +1,19 @@
+{
+  "id": "browser_evaluate",
+  "name": "Browser Evaluate",
+  "summary": "Runs a short JavaScript snippet in the current page and returns its result, after the user approves it.",
+  "category": "web",
+  "source": "studio/backend/core/inference/browser_agent.py:162",
+  "availability": "Offered in chat when the chat tab has the browser panel and the frontend requests this tool by name.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/browser-evaluate.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "script",
+      "type": "string",
+      "required": true,
+      "description": "For example: return document.querySelectorAll('tr').length;"
+    }
+  ]
+}

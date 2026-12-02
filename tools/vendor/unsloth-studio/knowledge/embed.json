@@ -1,0 +1,40 @@
+{
+  "id": "embed",
+  "name": "Embed",
+  "summary": "Embeds texts with Studio's embedding model, or ranks them by similarity to a query.",
+  "category": "knowledge",
+  "source": "studio/backend/studio_mcp/tools/text.py:181",
+  "availability": "Exposed by Studio's MCP server to external agents (off until the owner turns the server on). Also offered in Studio chat as a built-in Unsloth Studio tool (CHAT profile, its name prefixed mcp__<server id>__ there) when those tools are on.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/mcp-server/tools/embed.md",
+  "guidance": [
+    "vendor/unsloth-studio/mcp-server/instructions.md",
+    "vendor/unsloth-studio/mcp-server/hints.md"
+  ],
+  "parameters": [
+    {
+      "name": "texts",
+      "type": "array<string>",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "query",
+      "type": "string",
+      "required": false,
+      "description": "Rank texts by cosine similarity to this text and return the best matches instead of vectors."
+    },
+    {
+      "name": "top_k",
+      "type": "integer",
+      "required": false,
+      "description": "How many matches to return with query (default 10)"
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "id": "list_session",
+  "name": "List Session",
+  "summary": "Lists the sessions in the runtime, newest activity first, with their ids and titles.",
+  "category": "knowledge",
+  "source": "packages/session-query/tool-session-list/src/index.ts:51",
+  "availability": "Offered when the opt-in tool-session-list plugin is loaded.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/list-session.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "workspace_id",
+      "type": "string",
+      "required": false,
+      "description": "Workspace ID from list_workspace. Lists only its member sessions. Omit to list sessions in every workspace and outside all workspaces."
+    },
+    {
+      "name": "archived",
+      "type": "boolean",
+      "required": false,
+      "description": "Return only archived sessions when true, otherwise only unarchived sessions. Defaults to false."
+    },
+    {
+      "name": "limit",
+      "type": "integer",
+      "required": false,
+      "description": "Maximum entries to return, from 1 to 100. Defaults to 20."
+    },
+    {
+      "name": "offset",
+      "type": "integer",
+      "required": false,
+      "description": "Number of matching entries to skip. Defaults to 0."
+    }
+  ]
+}

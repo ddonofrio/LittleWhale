@@ -1,0 +1,31 @@
+{
+  "id": "todo_write",
+  "name": "Todo Write",
+  "summary": "Records and updates the agent's task list to plan multi-step work and show progress.",
+  "category": "planning",
+  "source": "packages/todo/tool-todo/src/index.ts:137",
+  "availability": "Offered when the tool-todo plugin is loaded, which the base bundle does. One description sentence depends on allowParallelInProgress.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/todo-write.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "todos",
+      "type": "array<object>",
+      "required": true,
+      "description": "The COMPLETE task list, replacing any previous list."
+    },
+    {
+      "name": "todos[].content",
+      "type": "string",
+      "required": true,
+      "description": "What the task is — a short imperative line."
+    },
+    {
+      "name": "todos[].status",
+      "type": "\"pending\" | \"in_progress\" | \"completed\"",
+      "required": true,
+      "description": "pending (not started) | in_progress (now) | completed (done)."
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "id": "update_goal",
+  "name": "Update Goal",
+  "summary": "Updates the current goal, for example to mark it complete or blocked.",
+  "category": "planning",
+  "source": "packages/goal/tool-goal/src/index.ts:236",
+  "availability": "Offered when the tool-goal plugin is loaded.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/update-goal.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/goal.md",
+    "vendor/deepseek-harness/reminders/goal-wrapup.md"
+  ],
+  "parameters": [
+    {
+      "name": "goal_id",
+      "type": "string",
+      "required": true,
+      "description": "Exact id returned by get_goal."
+    },
+    {
+      "name": "revision",
+      "type": "number",
+      "required": true,
+      "description": "Exact positive revision returned by get_goal."
+    },
+    {
+      "name": "action",
+      "type": "\"edit\" | \"pause\" | \"resume\" | \"complete\" | \"blocked\"",
+      "required": true,
+      "description": "edit, pause, and resume require a direct top-level human request. complete and blocked are also allowed during an automatic continuation of this goal; blocked is rejected before the configured minimum round count."
+    },
+    {
+      "name": "objective",
+      "type": "string",
+      "required": false,
+      "description": "Replacement objective; valid only with action edit."
+    },
+    {
+      "name": "max_goal_rounds",
+      "type": "number",
+      "required": false,
+      "description": "Replacement cap; valid only with action edit."
+    },
+    {
+      "name": "blocked_reason",
+      "type": "string",
+      "required": false,
+      "description": "Required only with action blocked: the concrete condition that persisted across rounds and blocks progress."
+    }
+  ]
+}

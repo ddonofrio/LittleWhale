@@ -1010,8 +1010,9 @@ body {
   border-color: var(--lw-lilac);
 }
 
-/* The Prompts view's path bar: the folders from Prompts down to the one shown; each but the last goes back to it. */
-.prompt-path {
+/* A library view's path bar (Prompts, Tools): the folders from the top down to the one shown; each but the last
+   goes back to it. */
+.library-path {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1020,7 +1021,7 @@ body {
   font: 12px/1.3 var(--lw-font);
 }
 
-.prompt-path-crumb {
+.library-path-crumb {
   padding: 3px 6px;
   border: 0;
   background: none;
@@ -1029,38 +1030,30 @@ body {
   cursor: pointer;
 }
 
-.prompt-path-crumb:hover,
-.prompt-path-crumb:focus-visible {
+.library-path-crumb:hover,
+.library-path-crumb:focus-visible {
   outline: none;
   background: rgb(189 170 241 / 0.15);
 }
 
-.prompt-path-crumb[aria-current] {
+.library-path-crumb[aria-current] {
   color: var(--lw-light);
   cursor: default;
   background: none;
 }
 
-.prompt-path-separator {
+.library-path-separator {
   color: rgb(221 221 221 / 0.4);
 }
 
-/* A prompt, read-only, in its own window. */
-.window-body.prompt-viewer {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 18px 22px;
-  overflow: hidden;
-}
-
-.prompt-viewer-where {
+/* Prompt and tool windows. */
+.library-where {
   margin: 2px 0 0;
   color: rgb(221 221 221 / 0.5);
   font-size: 12px;
 }
 
-.prompt-viewer-facts {
+.library-facts {
   display: grid;
   grid-template-columns: max-content 1fr;
   gap: 4px 12px;
@@ -1068,18 +1061,27 @@ body {
   font-size: 12px;
 }
 
-.prompt-viewer-facts dt {
+.library-facts dt {
   color: rgb(221 221 221 / 0.5);
 }
 
-.prompt-viewer-facts dd {
+.library-facts dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
 
-.prompt-viewer-toolbar {
+/* A prompt's text, with its Copy button over the top-right corner. */
+.library-text {
+  position: relative;
   display: flex;
-  justify-content: flex-end;
+  min-height: 0;
+}
+
+.library-copy {
+  position: absolute;
+  top: 8px;
+  right: 18px;
+  z-index: 1;
 }
 
 .prompt-text {
@@ -1094,4 +1096,116 @@ body {
   font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* A prompt window: the text fills the window below the header. */
+.window-body.prompt-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 22px;
+  overflow: hidden;
+}
+
+.prompt-viewer .library-text {
+  flex: 1;
+}
+
+/* A tool window scrolls as a whole; each prompt in it scrolls on its own past a height. */
+.window-body.tool-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px 22px 22px;
+  overflow: auto;
+}
+
+.tool-viewer .finder-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.tool-id {
+  padding: 1px 6px;
+  background: rgb(189 170 241 / 0.15);
+  color: var(--lw-lilac);
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.tool-summary {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.tool-section h4 {
+  margin: 0 0 8px;
+  color: var(--lw-lilac);
+  font: 700 12px/1.3 var(--lw-font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.tool-section .finder-empty {
+  margin: 0;
+}
+
+.tool-prompt + .tool-prompt {
+  margin-top: 14px;
+}
+
+.tool-prompt .prompt-text {
+  max-height: 320px;
+}
+
+.tool-prompt-link {
+  margin: 0 0 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--lw-light);
+  font: 12px/1.4 var(--lw-font);
+  text-decoration: underline;
+  text-decoration-color: rgb(189 170 241 / 0.5);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.tool-prompt-link:hover,
+.tool-prompt-link:focus-visible {
+  outline: none;
+  color: var(--lw-lilac);
+}
+
+.tool-parameters {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.tool-parameters th {
+  padding: 4px 10px 6px 0;
+  border-bottom: 1px solid rgb(189 170 241 / 0.3);
+  color: rgb(221 221 221 / 0.5);
+  font-weight: 400;
+  text-align: left;
+}
+
+.tool-parameters td {
+  padding: 6px 10px 6px 0;
+  border-bottom: 1px solid rgb(189 170 241 / 0.12);
+  vertical-align: top;
+}
+
+.tool-parameters td:nth-child(-n + 3) {
+  white-space: nowrap;
+}
+
+.tool-parameters code {
+  color: var(--lw-lilac);
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
 }

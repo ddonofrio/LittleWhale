@@ -1,0 +1,12 @@
+{
+  "id": "get_context_info",
+  "name": "Get Context Info",
+  "summary": "Reports how many tokens the session's context uses and how much room is left.",
+  "category": "other",
+  "source": "packages/opencode/src/kilocode/tool/context.ts:17",
+  "availability": "Offered only when KILO_EXPERIMENTAL_CONTEXT_TOOLS (or the general experimental flag) is on. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": true,
+  "prompt": "vendor/kilo/tools/get-context-info.md",
+  "guidance": [],
+  "parameters": []
+}

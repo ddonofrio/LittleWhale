@@ -1,0 +1,39 @@
+{
+  "id": "session_event_read",
+  "name": "Session Event Read",
+  "summary": "Reads one full session event, optionally with summaries of its neighbors.",
+  "category": "knowledge",
+  "source": "packages/experimental/tool-session-query/src/index.ts:110",
+  "availability": "Offered when the experimental tool-session-query plugin is loaded.",
+  "experimental": true,
+  "prompt": "vendor/deepseek-harness/experimental/tool-session-event-read.md",
+  "guidance": [
+    "vendor/deepseek-harness/experimental/section-tool-session-query.md"
+  ],
+  "parameters": [
+    {
+      "name": "session_id",
+      "type": "string",
+      "required": false,
+      "description": "Target session id. Omit for the current session."
+    },
+    {
+      "name": "seq",
+      "type": "integer",
+      "required": true,
+      "description": "Target event sequence number."
+    },
+    {
+      "name": "before",
+      "type": "integer",
+      "required": false,
+      "description": "Number of preceding raw events to summarize. Omit for none."
+    },
+    {
+      "name": "after",
+      "type": "integer",
+      "required": false,
+      "description": "Number of following raw events to summarize. Omit for none."
+    }
+  ]
+}

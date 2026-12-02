@@ -1,5 +1,6 @@
 import { renderModels } from "/models.js";
 import { renderPrompts } from "/prompts.js";
+import { renderTools } from "/tools.js";
 import { renderProviders } from "/providers.js";
 
 // The My Little Whale window: a sidebar of locations, like the macOS Finder's, beside the selected location's view.
@@ -27,7 +28,13 @@ const LOCATIONS = [
     description: "The prompts your agents can use. Vendor holds the prompts of DeepSeek Harness, Kilo, and Unsloth Studio, for reference.",
     view: renderPrompts,
   },
-  { id: "tools", label: "Tools", icon: "wrench" },
+  {
+    id: "tools",
+    label: "Tools",
+    icon: "wrench",
+    description: "The tools you can give your agents. Vendor holds the tools of DeepSeek Harness, Kilo, and Unsloth Studio, for reference.",
+    view: renderTools,
+  },
   { id: "agents", label: "Agents", icon: "agent" },
   { id: "swarms", label: "Swarms", icon: "swarm" },
   { id: "harnesses", label: "Harnesses", icon: "harness" },

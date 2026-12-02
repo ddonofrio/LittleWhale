@@ -1,0 +1,42 @@
+{
+  "id": "todowrite",
+  "name": "Todo Write",
+  "summary": "Replaces the session's todo list with an updated list of tasks, each with a status and priority.",
+  "category": "planning",
+  "source": "packages/opencode/src/tool/todo.ts:20",
+  "availability": "Always offered. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/todowrite.md",
+  "guidance": [
+    "vendor/kilo/system-prompt/anthropic.md",
+    "vendor/kilo/system-prompt/beast.md",
+    "vendor/kilo/system-prompt/copilot-gpt-5.md",
+    "vendor/kilo/system-prompt/meta.md"
+  ],
+  "parameters": [
+    {
+      "name": "todos",
+      "type": "array<object>",
+      "required": true,
+      "description": "The updated todo list"
+    },
+    {
+      "name": "todos[].content",
+      "type": "string",
+      "required": true,
+      "description": "Brief description of the task"
+    },
+    {
+      "name": "todos[].status",
+      "type": "string",
+      "required": true,
+      "description": "Current status of the task: pending, in_progress, completed, cancelled"
+    },
+    {
+      "name": "todos[].priority",
+      "type": "string",
+      "required": true,
+      "description": "Priority level of the task: high, medium, low"
+    }
+  ]
+}

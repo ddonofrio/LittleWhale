@@ -1,0 +1,27 @@
+{
+  "id": "read_mcp_resource",
+  "name": "Read MCP Resource",
+  "summary": "Reads one MCP resource by URI from a named server.",
+  "category": "mcp",
+  "source": "packages/mcp/mcp-resources/src/tools.ts:55",
+  "availability": "Offered by the MCP resources plugin when at least one connected MCP server offers resources.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/read-mcp-resource.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/mcp-resource-servers.md"
+  ],
+  "parameters": [
+    {
+      "name": "server",
+      "type": "string",
+      "required": true,
+      "description": "Configured MCP server name."
+    },
+    {
+      "name": "uri",
+      "type": "string",
+      "required": true,
+      "description": "Resource URI to read."
+    }
+  ]
+}

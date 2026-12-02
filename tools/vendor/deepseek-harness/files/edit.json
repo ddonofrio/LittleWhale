@@ -1,0 +1,52 @@
+{
+  "id": "edit",
+  "name": "Edit",
+  "summary": "Edits an existing text file by replacing an exact piece of text with new text.",
+  "category": "files",
+  "source": "packages/fs/tool-fs/src/edit.ts:87",
+  "availability": "Offered when the tool-fs plugin is loaded with the edit tool enabled. The sandbox_permissions and justification parameters appear only when a sandbox is enforced.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/edit.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/edit.md",
+    "vendor/deepseek-harness/system-prompt/sandbox-policy.md"
+  ],
+  "parameters": [
+    {
+      "name": "file_path",
+      "type": "string",
+      "required": true,
+      "description": "Path to edit, resolved by the filesystem backend. Provide `file_path` before `old_string` and `new_string` in the arguments."
+    },
+    {
+      "name": "old_string",
+      "type": "string",
+      "required": true,
+      "description": "Literal text to replace."
+    },
+    {
+      "name": "new_string",
+      "type": "string",
+      "required": true,
+      "description": "Literal replacement text. Use an empty string to delete the match."
+    },
+    {
+      "name": "replace_all",
+      "type": "boolean",
+      "required": false,
+      "description": "Replace all matches. Defaults to false; when false, old_string must appear exactly once."
+    },
+    {
+      "name": "sandbox_permissions",
+      "type": "\"workspace-write\" | \"danger-full-access\"",
+      "required": false,
+      "description": "The narrowest wider sandbox mode for a one-shot retry of the exact operation the sandbox just denied; the retry asks the user for approval."
+    },
+    {
+      "name": "justification",
+      "type": "string",
+      "required": false,
+      "description": "Required with sandbox_permissions: one sentence for the user explaining why this exact file operation needs the wider access. Use the language of the user’s current request."
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "id": "bash",
+  "name": "Bash",
+  "summary": "Runs a shell command in the project or a given directory, with an optional timeout, and returns its output.",
+  "category": "shell",
+  "source": "packages/opencode/src/tool/shell.ts:577",
+  "availability": "Always offered under the id bash. Its description and the description parameter's examples are rendered for the configured shell: POSIX shells, PowerShell, or cmd.exe (packages/opencode/src/tool/shell/prompt.ts). Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/bash.md",
+  "guidance": [
+    "vendor/kilo/system-prompt/anthropic.md",
+    "vendor/kilo/system-prompt/codex.md",
+    "vendor/kilo/system-prompt/copilot-gpt-5.md",
+    "vendor/kilo/system-prompt/default.md",
+    "vendor/kilo/system-prompt/gemini.md",
+    "vendor/kilo/system-prompt/kilocode-gpt-5-5.md",
+    "vendor/kilo/system-prompt/kimi.md",
+    "vendor/kilo/system-prompt/ling.md",
+    "vendor/kilo/system-prompt/meta.md",
+    "vendor/kilo/system-prompt/trinity.md",
+    "vendor/kilo/agents/ask.md"
+  ],
+  "parameters": [
+    {
+      "name": "command",
+      "type": "string",
+      "required": true,
+      "description": "The command to execute"
+    },
+    {
+      "name": "timeout",
+      "type": "integer",
+      "required": false,
+      "description": "Optional timeout in milliseconds"
+    },
+    {
+      "name": "workdir",
+      "type": "string",
+      "required": false,
+      "description": "The working directory to run the command in. Defaults to the current directory. Use this instead of 'cd' commands."
+    },
+    {
+      "name": "description",
+      "type": "string",
+      "required": false,
+      "description": "Recommended: a clear, concise description of what this command does in 5-10 words. Examples:\nInput: ls\nOutput: Lists files in current directory\n\nInput: git status\nOutput: Shows working tree status\n\nInput: npm install\nOutput: Installs package dependencies\n\nInput: mkdir foo\nOutput: Creates directory 'foo'"
+    }
+  ]
+}

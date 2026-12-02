@@ -1,0 +1,34 @@
+{
+  "id": "apply_patch",
+  "name": "Apply Patch",
+  "summary": "Adds, updates, deletes, or moves several text files at once from a single patch.",
+  "category": "files",
+  "source": "packages/fs/tool-fs/src/apply-patch.ts:27",
+  "availability": "Offered when the tool-fs plugin is loaded with the applyPatch tool enabled. The sandbox_permissions and justification parameters appear only when a sandbox is enforced.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/apply-patch.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/apply-patch.md",
+    "vendor/deepseek-harness/system-prompt/sandbox-policy.md"
+  ],
+  "parameters": [
+    {
+      "name": "input",
+      "type": "string",
+      "required": true,
+      "description": "Patch text: start with *** Begin Patch and end with *** End Patch. Use *** Add File: path with + lines; *** Update File: path, optionally followed by *** Move to: path, with @@ or @@ context and space-prefixed context, + added, or - removed lines; *** End of File anchors the last hunk to the file end. Use *** Delete File: path to delete. Paths are relative to the Session working directory."
+    },
+    {
+      "name": "sandbox_permissions",
+      "type": "\"workspace-write\" | \"danger-full-access\"",
+      "required": false,
+      "description": "The narrowest wider sandbox mode for a one-shot retry of the exact operation the sandbox just denied; the retry asks the user for approval."
+    },
+    {
+      "name": "justification",
+      "type": "string",
+      "required": false,
+      "description": "Required with sandbox_permissions: one sentence for the user explaining why this exact file operation needs the wider access. Use the language of the user’s current request."
+    }
+  ]
+}

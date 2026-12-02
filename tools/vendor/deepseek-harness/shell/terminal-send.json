@@ -1,0 +1,39 @@
+{
+  "id": "terminal_send",
+  "name": "Terminal Send",
+  "summary": "Types text into a persistent terminal and waits for a prompt, silence, or exit, or runs it as a background job.",
+  "category": "shell",
+  "source": "packages/experimental/tool-terminal/src/index.ts:209",
+  "availability": "Offered when the experimental tool-terminal plugin is loaded (terminal bundle).",
+  "experimental": true,
+  "prompt": "vendor/deepseek-harness/experimental/tool-terminal-send.md",
+  "guidance": [
+    "vendor/deepseek-harness/experimental/section-tool-pty.md"
+  ],
+  "parameters": [
+    {
+      "name": "sessionId",
+      "type": "string",
+      "required": true,
+      "description": "Terminal session id returned by terminal_open or terminal_list."
+    },
+    {
+      "name": "text",
+      "type": "string",
+      "required": true,
+      "description": "UTF-8 text to write to the terminal."
+    },
+    {
+      "name": "submit",
+      "type": "boolean",
+      "required": false,
+      "description": "Submit Enter after text (default true). Set false for control characters or incomplete REPL input."
+    },
+    {
+      "name": "run_in_background",
+      "type": "boolean",
+      "required": false,
+      "description": "Return a job id immediately; collect with job_output or stop with job_kill."
+    }
+  ]
+}

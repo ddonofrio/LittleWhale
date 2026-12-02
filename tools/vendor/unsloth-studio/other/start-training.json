@@ -1,0 +1,37 @@
+{
+  "id": "start_training",
+  "name": "Start Training",
+  "summary": "Validates or starts an LLM or image (diffusion) fine-tuning run from a config.",
+  "category": "other",
+  "source": "studio/backend/studio_mcp/tools/training.py:181",
+  "availability": "Exposed by Studio's MCP server to external agents (off until the owner turns the server on), AGENT profile only: Studio chat's built-in Unsloth Studio tools withhold it because a run outlives the call.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/mcp-server/tools/start-training.md",
+  "guidance": [
+    "vendor/unsloth-studio/mcp-server/instructions.md",
+    "vendor/unsloth-studio/mcp-server/hints.md",
+    "vendor/unsloth-studio/mcp-server/prompts/build-dataset-and-train.md"
+  ],
+  "parameters": [
+    {
+      "name": "config",
+      "type": "object",
+      "required": true,
+      "description": ""
+    },
+    {
+      "name": "kind",
+      "type": "\"llm\" | \"diffusion\"",
+      "required": false,
+      "description": "",
+      "default": "llm"
+    },
+    {
+      "name": "validate_only",
+      "type": "boolean",
+      "required": false,
+      "description": "",
+      "default": false
+    }
+  ]
+}

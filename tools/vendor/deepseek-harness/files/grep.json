@@ -1,0 +1,33 @@
+{
+  "id": "grep",
+  "name": "Grep",
+  "summary": "Searches file contents with a regular expression and returns matching lines grouped by file.",
+  "category": "files",
+  "source": "packages/fs/tool-fs-search/src/grep.ts:288",
+  "availability": "Offered when the tool-fs-search plugin is loaded.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/grep.md",
+  "guidance": [
+    "vendor/deepseek-harness/system-prompt/grep.md"
+  ],
+  "parameters": [
+    {
+      "name": "pattern",
+      "type": "string",
+      "required": true,
+      "description": "Regular expression to search for (ripgrep syntax)."
+    },
+    {
+      "name": "path",
+      "type": "string",
+      "required": false,
+      "description": "File or directory to search. Defaults to the session workspace; a relative path resolves against it."
+    },
+    {
+      "name": "include",
+      "type": "string",
+      "required": false,
+      "description": "One glob filter for which files to search (e.g. \"*.ts\", \"*.{js,jsx}\"). Not a list; negation is not supported."
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "id": "browser_history",
+  "name": "Browser History",
+  "summary": "Searches the pages the user visited in the browser panel by title or address words, if the user allows it.",
+  "category": "web",
+  "source": "studio/backend/core/inference/browser_agent.py:282",
+  "availability": "Offered in chat when the chat tab has the browser panel and the frontend requests this tool by name.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/browser-history.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "query",
+      "type": "string",
+      "required": false,
+      "description": "Words to match; empty for the latest."
+    },
+    {
+      "name": "limit",
+      "type": "integer",
+      "required": false,
+      "description": "At most this many, up to 50."
+    }
+  ]
+}

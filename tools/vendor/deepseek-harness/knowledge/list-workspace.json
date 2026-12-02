@@ -1,0 +1,25 @@
+{
+  "id": "list_workspace",
+  "name": "List Workspace",
+  "summary": "Lists the workspaces in the runtime with their ids, titles, and paths.",
+  "category": "knowledge",
+  "source": "packages/session-query/tool-session-list/src/index.ts:26",
+  "availability": "Offered when the opt-in tool-session-list plugin is loaded.",
+  "experimental": false,
+  "prompt": "vendor/deepseek-harness/tools/list-workspace.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "limit",
+      "type": "integer",
+      "required": false,
+      "description": "Maximum entries to return, from 1 to 100. Defaults to 20."
+    },
+    {
+      "name": "offset",
+      "type": "integer",
+      "required": false,
+      "description": "Number of matching entries to skip. Defaults to 0."
+    }
+  ]
+}

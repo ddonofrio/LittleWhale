@@ -1,0 +1,19 @@
+{
+  "id": "browser_tabs",
+  "name": "Browser Tabs",
+  "summary": "Lists the tabs in the browser panel, pages and files alike, or switches to one.",
+  "category": "web",
+  "source": "studio/backend/core/inference/browser_agent.py:300",
+  "availability": "Offered in chat when the chat tab has the browser panel and the frontend requests this tool by name.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/browser-tabs.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "tab",
+      "type": "integer",
+      "required": false,
+      "description": "The number of the tab to switch to; leave out to only list."
+    }
+  ]
+}

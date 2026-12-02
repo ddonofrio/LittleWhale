@@ -1,0 +1,37 @@
+{
+  "id": "browser_edit_file",
+  "name": "Browser Edit File",
+  "summary": "Edits or rewrites the HTML, React, Markdown, code or text file shown in the browser panel; the preview reloads with the change.",
+  "category": "files",
+  "source": "studio/backend/core/inference/browser_agent.py:345",
+  "availability": "Offered in chat when the chat tab has the browser panel and the frontend requests this tool by name.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/browser-edit-file.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "old_text",
+      "type": "string",
+      "required": false,
+      "description": "Text to replace; it must appear once, unless replace_all."
+    },
+    {
+      "name": "new_text",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "replace_all",
+      "type": "boolean",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "content",
+      "type": "string",
+      "required": false,
+      "description": "The whole new file, instead of old_text and new_text."
+    }
+  ]
+}

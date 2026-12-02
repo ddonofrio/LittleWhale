@@ -1,0 +1,31 @@
+{
+  "id": "agent_manager_models",
+  "name": "Agent Manager Models",
+  "summary": "Lists the models, providers, and reasoning variants that subagents or Agent Manager sessions can use, with search and pagination.",
+  "category": "agents",
+  "source": "packages/opencode/src/kilocode/tool/agent-manager-models.ts:61",
+  "availability": "Always offered. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
+  "experimental": false,
+  "prompt": "vendor/kilo/tools/agent-manager-models.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "query",
+      "type": "string",
+      "required": false,
+      "description": "Case-insensitive search across model names and IDs (e.g. 'opus', 'glm 5.2')"
+    },
+    {
+      "name": "offset",
+      "type": "integer",
+      "required": false,
+      "description": "Result offset for pagination (default 0)"
+    },
+    {
+      "name": "limit",
+      "type": "integer",
+      "required": false,
+      "description": "Maximum models to return (default 20; hard-capped at 20 to keep output small)"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "id": "deep_research",
+  "name": "Deep Research",
+  "summary": "Hands the user's research question to Studio's Deep Research workflow, which gathers sources and writes a cited report in place of the model's reply.",
+  "category": "agents",
+  "source": "studio/backend/core/inference/tools.py:14093",
+  "availability": "Added to the chat tools only when the user arms Deep Research in the composer for the next message.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/tools/deep-research.md",
+  "guidance": [
+    "vendor/unsloth-studio/chat/system/tool-use-base-nudge.md",
+    "vendor/unsloth-studio/chat/system/tool-deep-research-tip.md",
+    "vendor/unsloth-studio/tools/results/deep-research-started.md"
+  ],
+  "parameters": [
+    {
+      "name": "question",
+      "type": "string",
+      "required": true,
+      "description": "A concise, self-contained research brief in a few sentences: include the main topics and requested outputs, not just one detail to look up. Do not copy the full prompt or write the report in this argument."
+    }
+  ]
+}

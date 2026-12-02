@@ -1,0 +1,115 @@
+{
+  "id": "transcribe",
+  "name": "Transcribe",
+  "summary": "Transcribes or translates speech from an audio clip, optionally with timestamps, speaker labels and a match score against expected text.",
+  "category": "media",
+  "source": "studio/backend/studio_mcp/tools/audio.py:540",
+  "availability": "Exposed by Studio's MCP server to external agents (off until the owner turns the server on). Also offered in Studio chat as a built-in Unsloth Studio tool (CHAT profile, its name prefixed mcp__<server id>__ there) when those tools are on.",
+  "experimental": false,
+  "prompt": "vendor/unsloth-studio/mcp-server/tools/transcribe.md",
+  "guidance": [
+    "vendor/unsloth-studio/mcp-server/instructions.md",
+    "vendor/unsloth-studio/mcp-server/hints.md"
+  ],
+  "parameters": [
+    {
+      "name": "audio",
+      "type": "object",
+      "required": true,
+      "description": "Exactly one of ``path`` (a file on the Unsloth Studio computer), ``data_base64`` with a ``filename``, or an Unsloth Studio id: ``input_id`` (an uploaded clip), ``clip_id`` (an Audio history clip), ``voice_id`` (a saved voice) or ``video_id`` (the sound of a clip in the Unsloth Studio Video gallery, optionally trimmed to ``start_s``..``end_s`` seconds). Inline data rides in the MCP request, which is limited to 4 MiB."
+    },
+    {
+      "name": "audio.path",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "audio.data_base64",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "audio.filename",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "audio.input_id",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "audio.clip_id",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "audio.voice_id",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "audio.video_id",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "audio.start_s",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "audio.end_s",
+      "type": "number",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "language",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "translate",
+      "type": "boolean",
+      "required": false,
+      "description": "",
+      "default": false
+    },
+    {
+      "name": "timestamps",
+      "type": "boolean",
+      "required": false,
+      "description": "",
+      "default": false
+    },
+    {
+      "name": "speakers",
+      "type": "boolean",
+      "required": false,
+      "description": "Label who speaks each segment (segments[].speaker); needs a model that tells speakers apart, such as MOSS-Transcribe-Diarize or VibeVoice-ASR.",
+      "default": false
+    },
+    {
+      "name": "expected_text",
+      "type": "string",
+      "required": false,
+      "description": "The words the audio should say; adds match_score, 1.0 when every word matches and null when the texts are too long to align."
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "required": false,
+      "description": ""
+    }
+  ]
+}
