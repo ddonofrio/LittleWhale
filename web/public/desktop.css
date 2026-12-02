@@ -143,14 +143,60 @@ body {
 /* Windows */
 
 .window {
-  --cut: 22px;
+  --cut: 32px;
   --edge: 2px;
-  --inner-cut: 20.8px;
+  --inner-cut: 30.8px;
   position: absolute;
   width: min(760px, calc(100vw - 48px));
   height: min(500px, calc(100vh - 48px));
   outline: none;
   animation: window-surface 0.26s cubic-bezier(0.2, 0.9, 0.25, 1.08);
+}
+
+/* Resize handles: thin strips along the right and bottom edges, and the bottom-right corner. */
+.window-resize {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+}
+
+.window-resize[data-edge="e"] {
+  top: var(--cut);
+  right: -4px;
+  bottom: 14px;
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.window-resize[data-edge="s"] {
+  left: var(--cut);
+  right: 14px;
+  bottom: -4px;
+  height: 8px;
+  cursor: ns-resize;
+}
+
+.window-resize[data-edge="se"] {
+  right: -4px;
+  bottom: -4px;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+}
+
+/* A grip in the bottom-right corner shows that the window resizes. */
+.window-resize[data-edge="se"]::after {
+  content: "";
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 8px;
+  height: 8px;
+  background: linear-gradient(135deg, transparent 0 45%, rgb(189 170 241 / 0.6) 45% 55%, transparent 55% 70%, rgb(189 170 241 / 0.6) 70% 80%, transparent 80%);
+}
+
+.window.resizing {
+  user-select: none;
 }
 
 /* No filter may sit on the frame or its ancestors: it would keep the blur from seeing the desktop. */
@@ -185,11 +231,12 @@ body {
 }
 
 .window-bar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
   height: 40px;
-  padding: 0 30px 0 16px;
+  padding: 0 50px 0 16px;
   background: rgb(59 33 160 / 0.72);
   color: var(--lw-light);
   cursor: grab;
@@ -230,24 +277,36 @@ body {
   background: repeating-linear-gradient(-45deg, rgb(189 170 241 / 0.35) 0 1px, transparent 1px 6px);
 }
 
+/* The close button fills the corner beside the window's cut: a right triangle whose long side is the cut, with
+   the X in the triangle, between that side and the right angle opposite the corner. --close is the size of its
+   legs, --cut plus the border along the cut (--edge * sqrt 2), so the long side meets the border. --close-x is the
+   distance from the right angle to the triangle's center (its inradius, --close * (1 - sqrt 2 / 2)). */
 .window-close {
-  position: relative;
-  width: 22px;
-  height: 22px;
+  --close: calc(var(--cut) + 2.8px);
+  --close-x: calc(var(--close) * 0.2929);
+  position: absolute;
+  top: 0;
+  right: 0;
+  box-sizing: border-box;
+  width: var(--close);
+  height: var(--close);
   padding: 0;
-  border: 1px solid rgb(189 170 241 / 0.6);
-  background: none;
+  border: 0;
+  border-left: 1px solid rgb(189 170 241 / 0.6);
+  border-bottom: 1px solid rgb(189 170 241 / 0.6);
+  background: rgb(189 170 241 / 0.12);
   color: var(--lw-lilac);
   cursor: pointer;
+  clip-path: polygon(0 0, 0 100%, 100% 100%);
 }
 
 .window-close::before,
 .window-close::after {
   content: "";
   position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 12px;
+  top: calc(100% - var(--close-x));
+  left: var(--close-x);
+  width: 11px;
   height: 1.5px;
   background: currentColor;
   transform: translate(-50%, -50%) rotate(45deg);
@@ -276,7 +335,7 @@ body {
 
 .window-body.finder {
   display: grid;
-  grid-template-columns: 188px 1fr;
+  grid-template-columns: 212px 1fr;
   overflow: hidden;
   background-image: none;
 }
@@ -399,6 +458,275 @@ body {
   font-size: 12px;
 }
 
+.finder-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* View items look like desktop icons: a large glyph above a label. */
+.finder-item {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: 116px;
+  padding: 10px 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--lw-light);
+  font: 12px/1.3 var(--lw-font);
+  text-align: center;
+  cursor: default;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+}
+
+.finder-item svg {
+  width: 64px;
+  height: 64px;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 10px rgb(189 170 241 / 0.3));
+  transition: transform 0.15s ease;
+}
+
+.finder-item:hover svg {
+  transform: translateY(-2px);
+}
+
+.finder-item:hover {
+  background: rgb(189 170 241 / 0.1);
+}
+
+.finder-item:focus-visible {
+  outline: none;
+  background: rgb(189 170 241 / 0.22);
+}
+
+.finder-item {
+  position: relative;
+  touch-action: none;
+}
+
+/* A selected item, like a selected desktop icon: its label is purple on lilac. */
+.finder-item.selected {
+  background: rgb(189 170 241 / 0.2);
+}
+
+.finder-label {
+  padding: 1px 3px;
+}
+
+.finder-item.selected .finder-label {
+  background: var(--lw-lilac);
+  color: var(--lw-purple);
+}
+
+.finder-item.dragging {
+  z-index: 1;
+  opacity: 0.85;
+  clip-path: none;
+  background: none;
+}
+
+.finder-item.dragging svg {
+  transform: none;
+}
+
+/* Whether a provider answers: green when online, gray when offline or not yet known. */
+.status-dot {
+  position: absolute;
+  top: 58px;
+  left: calc(50% + 22px);
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--lw-dark);
+  border-radius: 50%;
+  background: #8a8a92;
+}
+
+.finder-item[data-status="online"] .status-dot {
+  background: #3ddc84;
+  box-shadow: 0 0 8px rgb(61 220 132 / 0.6);
+}
+
+.finder-item[data-status="checking"] .status-dot {
+  opacity: 0.5;
+}
+
+/* The number of models an online provider lists, like a notification count, in the corner opposite the dot. */
+.model-count {
+  position: absolute;
+  top: 6px;
+  right: calc(50% + 18px);
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1.5px solid var(--lw-dark);
+  border-radius: 9px;
+  background: var(--lw-lilac);
+  color: var(--lw-purple);
+  font: 700 10px/15px var(--lw-font);
+  text-align: center;
+  box-shadow: 0 0 8px rgb(189 170 241 / 0.5);
+}
+
+.model-count[hidden] {
+  display: none;
+}
+
+/* Rack lights pulse softly; each light has its own duration and delay, set where it is drawn. */
+.rack-led {
+  animation: rack-led ease-in-out infinite alternate;
+}
+
+/* A provider that is not online is a darker rack whose lights are off: gray and still. */
+.finder-item[data-status]:not([data-status="online"]) svg {
+  filter: brightness(0.6) saturate(0.55);
+}
+
+.finder-item[data-status]:not([data-status="online"]) .rack-led {
+  fill: #77777f;
+  animation: none;
+  opacity: 0.85;
+}
+
+@keyframes rack-led {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.3;
+  }
+}
+
+/* The provider picker and a provider's form, in their own windows. */
+.window-body.provider-picker {
+  padding: 18px 22px;
+}
+
+.provider-picker .finder-items {
+  margin-top: 14px;
+}
+
+.provider-picker .finder-items li[hidden] {
+  display: none;
+}
+
+.provider-picker .finder-empty {
+  margin-top: 14px;
+}
+
+.provider-search,
+.provider-form input,
+.provider-form select {
+  padding: 7px 9px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  background: rgb(30 30 34 / 0.55);
+  color: var(--lw-light);
+  font: 13px/1.3 var(--lw-font);
+  outline: none;
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+}
+
+.provider-search {
+  width: min(360px, 100%);
+}
+
+.provider-search:focus,
+.provider-form input:focus,
+.provider-form select:focus {
+  border-color: var(--lw-lilac);
+  background: rgb(30 30 34 / 0.75);
+}
+
+.provider-search::placeholder,
+.provider-form input::placeholder {
+  color: rgb(221 221 221 / 0.35);
+}
+
+.window-body.provider-form-body {
+  display: grid;
+  place-items: start center;
+  padding: 24px;
+}
+
+.provider-form {
+  display: grid;
+  gap: 12px;
+  width: min(440px, 100%);
+}
+
+.provider-form-head {
+  justify-self: center;
+}
+
+.provider-form-head svg {
+  width: 72px;
+  height: 72px;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 10px rgb(189 170 241 / 0.3));
+}
+
+.provider-form label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  color: rgb(221 221 221 / 0.7);
+}
+
+.provider-form-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.form-button {
+  min-width: 96px;
+  padding: 7px 14px;
+  border: 1px solid rgb(189 170 241 / 0.45);
+  background: rgb(30 30 34 / 0.45);
+  color: var(--lw-light);
+  font: 13px/1.2 var(--lw-font);
+  cursor: default;
+  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px));
+}
+
+.form-button:hover,
+.form-button:focus-visible {
+  outline: none;
+  border-color: var(--lw-lilac);
+  background: rgb(189 170 241 / 0.18);
+}
+
+.form-button.primary {
+  border-color: var(--lw-lilac);
+  background: var(--lw-lilac);
+  color: var(--lw-purple);
+  font-weight: 600;
+}
+
+.form-button.primary:hover,
+.form-button.primary:focus-visible {
+  background: #d4c8f6;
+}
+
+.form-button[data-action="delete"],
+.form-button[data-action="reset"] {
+  margin-right: auto;
+}
+
+.provider-form-note {
+  margin: 4px 0 0;
+  color: rgb(221 221 221 / 0.5);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 /* Context menu */
 
 .menu {
@@ -468,4 +796,302 @@ body {
   #desktop.arranging .icon {
     transition: none;
   }
+
+  .rack-led {
+    animation: none;
+  }
+}
+
+/* The Models view: a search box, then one foldable section per vendor with a row per model. */
+.models {
+  margin-top: 16px;
+}
+
+.models-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+/* A choice of one among a few, as joined buttons; the chosen one is lilac. */
+.segmented {
+  display: flex;
+  border: 1px solid rgb(189 170 241 / 0.45);
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+}
+
+.segment {
+  padding: 6px 12px;
+  border: 0;
+  background: rgb(30 30 34 / 0.45);
+  color: rgb(221 221 221 / 0.75);
+  font: 12px/1.2 var(--lw-font);
+  cursor: default;
+}
+
+.segment + .segment {
+  border-left: 1px solid rgb(189 170 241 / 0.45);
+}
+
+.segment:hover,
+.segment:focus-visible {
+  outline: none;
+  color: var(--lw-light);
+  background: rgb(189 170 241 / 0.15);
+}
+
+.segment[aria-checked="true"] {
+  background: var(--lw-lilac);
+  color: var(--lw-purple);
+  font-weight: 600;
+}
+
+.models-toolbar .provider-search {
+  flex: 1 1 160px;
+  min-width: 160px;
+  max-width: 280px;
+}
+
+.models-summary {
+  color: rgb(221 221 221 / 0.5);
+  font-size: 11px;
+}
+
+.models-head,
+.model-row {
+  display: grid;
+  grid-template-columns: 1fr 64px 64px;
+  column-gap: 10px;
+  align-items: baseline;
+}
+
+.models-head {
+  margin-top: 14px;
+  padding: 0 8px 6px;
+  border-bottom: 1px solid rgb(189 170 241 / 0.25);
+  color: rgb(221 221 221 / 0.5);
+  font: 600 11px/1 var(--lw-font);
+  letter-spacing: 0.04em;
+}
+
+.models-head span:not(:first-child),
+.model-num {
+  text-align: right;
+}
+
+.models-groups > .finder-empty {
+  margin-top: 14px;
+}
+
+.model-group {
+  margin-top: 10px;
+}
+
+.model-vendor {
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  color: var(--lw-lilac);
+  font-size: 12px;
+}
+
+.model-vendor .sidebar-chevron {
+  margin-left: auto;
+}
+
+.model-vendor-count {
+  min-width: 18px;
+  padding: 2px 5px;
+  border-radius: 8px;
+  background: rgb(189 170 241 / 0.18);
+  color: var(--lw-light);
+  font-size: 10px;
+  text-align: center;
+}
+
+.model-rows[hidden] {
+  display: none;
+}
+
+.model-row {
+  padding: 7px 8px;
+  border-bottom: 1px solid rgb(189 170 241 / 0.08);
+  font-size: 12px;
+}
+
+.model-row:hover {
+  background: rgb(189 170 241 / 0.08);
+}
+
+.model-name {
+  overflow: hidden;
+  color: var(--lw-light);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-num {
+  color: var(--lw-light);
+  font-variant-numeric: tabular-nums;
+}
+
+.model-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 3px;
+  color: rgb(221 221 221 / 0.55);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.model-id {
+  color: var(--lw-lilac);
+  opacity: 0.8;
+}
+
+.model-row {
+  cursor: pointer;
+}
+
+.model-row:focus-visible {
+  outline: none;
+  background: rgb(189 170 241 / 0.14);
+}
+
+/* A model's sampling settings: one row per setting, with Unsloth's value beside it. */
+.model-settings-head .finder-title {
+  margin-bottom: 4px;
+}
+
+.model-settings-vendor {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+  color: var(--lw-lilac);
+  font-size: 11px;
+}
+
+.model-settings-fields {
+  display: grid;
+  gap: 8px;
+}
+
+.model-setting {
+  display: grid;
+  grid-template-columns: 1fr 110px 96px;
+  align-items: center;
+  gap: 12px;
+}
+
+.provider-form .model-setting {
+  display: grid;
+  grid-template-columns: 1fr 110px 96px;
+}
+
+.model-setting-name {
+  color: var(--lw-light);
+  font-size: 13px;
+}
+
+.model-setting-default {
+  color: rgb(221 221 221 / 0.45);
+  font-size: 11px;
+}
+
+.model-setting.changed .model-setting-name::after {
+  content: " •";
+  color: var(--lw-lilac);
+}
+
+.model-setting.changed input {
+  border-color: var(--lw-lilac);
+}
+
+/* The Prompts view's path bar: the folders from Prompts down to the one shown; each but the last goes back to it. */
+.prompt-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin: 12px 0 -6px;
+  font: 12px/1.3 var(--lw-font);
+}
+
+.prompt-path-crumb {
+  padding: 3px 6px;
+  border: 0;
+  background: none;
+  color: var(--lw-lilac);
+  font: inherit;
+  cursor: pointer;
+}
+
+.prompt-path-crumb:hover,
+.prompt-path-crumb:focus-visible {
+  outline: none;
+  background: rgb(189 170 241 / 0.15);
+}
+
+.prompt-path-crumb[aria-current] {
+  color: var(--lw-light);
+  cursor: default;
+  background: none;
+}
+
+.prompt-path-separator {
+  color: rgb(221 221 221 / 0.4);
+}
+
+/* A prompt, read-only, in its own window. */
+.window-body.prompt-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 22px;
+  overflow: hidden;
+}
+
+.prompt-viewer-where {
+  margin: 2px 0 0;
+  color: rgb(221 221 221 / 0.5);
+  font-size: 12px;
+}
+
+.prompt-viewer-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 10px 0 0;
+  font-size: 12px;
+}
+
+.prompt-viewer-facts dt {
+  color: rgb(221 221 221 / 0.5);
+}
+
+.prompt-viewer-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.prompt-viewer-toolbar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.prompt-text {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid rgb(189 170 241 / 0.25);
+  background: rgb(20 20 24 / 0.55);
+  color: var(--lw-light);
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

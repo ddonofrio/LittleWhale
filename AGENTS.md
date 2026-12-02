@@ -14,6 +14,8 @@ LittleWhale is an agent harness for small models. It reuses code from other open
 ```
 vendor/
   deepseek/    DeepSeek Harness monorepo (MIT): the agent runtime, Host, Web client, Desktop app, SDKs
+  unsloth/     Unsloth Studio files (AGPL-3.0; Unsloth core is Apache-2.0): recommended sampling settings per model
+prompts/       prompt library shown in the Web interface; prompts/vendor holds verbatim copies of other projects' prompts, each folder with its license
 .agents/
   notes/       development log of LittleWhale
   skills/      agent skills; entries linking into vendor/deepseek/.agents/skills expose the DeepSeek skills

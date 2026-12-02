@@ -17,11 +17,67 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that.
 | Wallpaper | [`public/wallpaper.js`](public/wallpaper.js) | Draws the mascot from [`public/assets/LittleWhale.svg`](public/assets/LittleWhale.svg) as animated ASCII on the dark background |
 | Icons | [`public/desktop.js`](public/desktop.js) | A click selects an icon, dragging moves it, and a double click (or Enter) opens it. A right click on the empty desktop opens the desktop menu |
 | Menus | [`public/menu.js`](public/menu.js) | A context menu opens at the pointer and closes on Escape or a click elsewhere. The desktop menu has **Arrange Icons**, which puts every icon back in its starting place |
-| Windows | [`public/window.js`](public/window.js) | A window of tinted glass opens from its icon, drags by its bar, and closes with its button or Escape |
-| My Little Whale | [`public/my-little-whale.js`](public/my-little-whale.js) | The content of the My Little Whale window: a Finder-style sidebar whose **Locations** section lists Providers, Models, Prompts, Agents, Tools, Harnesses, Workflows, and Logs, beside a view of the selected location |
+| Windows | [`public/window.js`](public/window.js) | A window of tinted glass opens from its icon, drags by its bar, resizes by its right and bottom edges or its bottom-right corner, and closes with its button or Escape |
+| My Little Whale | [`public/my-little-whale.js`](public/my-little-whale.js) | The content of the My Little Whale window: a Finder-style sidebar whose **Locations** section lists Providers, Models, Prompts, Tools, Agents, Swarms, Harnesses, Workflows, and Logs, beside a view of the selected location. The Providers location is titled Inference Providers in its view |
+| Inference Providers | [`public/providers.js`](public/providers.js) | The Inference Providers view: **Add Provider**, then each saved provider as an icon with a status dot. See [Inference providers](#inference-providers) |
+| Models | [`public/models.js`](public/models.js) | The Models view: the models of the online providers, grouped by vendor or by provider. See [Models](#models) |
+| Model settings | [`public/model-settings.js`](public/model-settings.js) | A model's sampling settings window. See [Model settings](#model-settings) |
+| Prompts | [`public/prompts.js`](public/prompts.js) | The Prompts view: the prompt library as folders and prompts. See [Prompts](#prompts) |
+| Prompt library | [`prompt-library.mjs`](prompt-library.mjs) | Server side: lists the folders and prompts of [`../prompts`](../prompts/README.md) and reads one prompt |
+| View icons | [`public/finder-items.js`](public/finder-items.js) | Icons in the views: a click selects, a double click or Enter opens |
+| Unsloth sampling | [`unsloth-sampling.mjs`](unsloth-sampling.mjs) | Server side: Unsloth Studio's recommended sampling settings for a model, from [`unsloth-sampling.generated.json`](unsloth-sampling.generated.json) |
+| Model listing | [`model-listing.mjs`](model-listing.mjs) | Server side: checks whether a provider is connected, reads its model listing, and describes each model in one shape |
+| Provider catalog | [`public/provider-catalog.js`](public/provider-catalog.js) | The providers DeepSeek Harness supports, shared by the server and the browser |
 | Styles | [`public/desktop.css`](public/desktop.css) | The palette and the look of icons and windows |
 
-The first icon is **My Little Whale**, the entry point to the agent manager. Its window shows a sidebar of locations; each location's view is empty for now.
+The first icon is **My Little Whale**, the entry point to the agent manager. Its window shows a sidebar of locations; the Inference Providers view offers **Add Provider**, the Models view lists the models those providers serve, the Prompts view browses the prompt library, and the other views are empty for now. The window opens at the top left, beside the icon.
+
+## Inference providers
+
+Icons in these views open with a double click or Enter; a single click only selects them. Opening **Add Provider** shows a window, a little down and right of the one it came from, with a search box over **Custom Provider** and then every provider DeepSeek Harness supports, in alphabetical order. Opening one shows its form (name, base URL, API key, and the protocol for a custom provider). **Confirm** or the close button saves the provider, whatever the form holds; **Delete** removes it, or drops a provider not yet added.
+
+Saved providers follow Add Provider in the view, in the order the user left them:
+
+- Opening a provider shows its form again, with the same Confirm and Delete buttons.
+- A right click offers **Delete**.
+- Dragging a provider moves it among the others; Add Provider stays first.
+- A right click on the empty view offers **Sort Alphabetically** and **Sort by Online**, which moves the online providers first and keeps the current order within the online and the offline ones.
+- A dot on each icon is green when the provider is connected and gray when it is not; hovering the icon says **Online** or **Offline**. An online provider also shows, in the opposite corner, a badge with the number of models it lists. The view asks again every minute.
+
+A provider is **online** only when a request that needs its key succeeds: its model listing (`GET <base URL>/models` with the protocol's key header), or, for providers whose listing is public or that have no fixed base URL (OpenRouter, Hugging Face, NVIDIA, Cloudflare), an endpoint that checks the key. Without a saved key, the server uses the provider's environment variable, such as `OPENAI_API_KEY`; a provider with neither is offline. Amazon Bedrock, Google Vertex AI, GitHub Copilot, OpenAI Codex, OpenCode, and Typesafe cannot be checked yet, so they always show offline, and hovering says so. A custom provider may have no key, for a local server, and is online when its model listing succeeds.
+
+The [catalog](public/provider-catalog.js) follows the pi-ai provider list in [`vendor/deepseek/packages/llm/llm-pi-ai/src/provider-data.generated.ts`](../vendor/deepseek/packages/llm/llm-pi-ai/src/provider-data.generated.ts); update both together. Provider icons are server racks with the provider's initials on top, not its logo; on an online provider their green and red lights pulse softly, each at its own pace (still when the system asks for reduced motion); a provider that is not online is a darker rack with gray lights that do not move.
+
+## Models
+
+The Models view lists the models of every online provider. A selector at the top groups them **By vendor**, who made the model (OpenAI, Meta, Qwen…), or **By provider**, who serves it. By vendor, a model several providers serve appears once; by provider, it appears under each of them. Every group starts folded and its heading unfolds it; the search box filters by group, vendor, model name, or model id, and unfolds the groups with matches.
+
+Each row shows the model's name, context window, and output limit, then whatever the providers tell about it: input modalities, price per million tokens, and release date. By vendor, the row lists every provider that serves the model with the id it goes by there; by provider, it shows the vendor and that provider's id and price. Hovering a row shows the model's description. Listings differ in what they say: OpenRouter describes models fully, while a local server may give only ids, and unknown values show as "—".
+
+The vendor comes from the model id's organization prefix (`meta-llama/…`), else from its name (`claude…`, `gpt…`, `qwen…`), else from the listing's `owned_by`; models matching none are under **Other**.
+
+## Model settings
+
+A click on a model (or Enter) opens its sampling settings: **temperature**, **top P**, **top K**, **min P**, and **presence penalty**. Each starts at its **default**, the value [Unsloth Studio](https://github.com/unslothai/unsloth) recommends for the model, shown beside it as "Default", resolved the way Unsloth's Chat UI does (`load_inference_config`):
+
+1. the model's own Unsloth settings file, found by its id or one of Unsloth's aliases for it (`qwen/qwen3-32b` → `unsloth_Qwen3-32B.yaml`);
+2. then its family's defaults, the first of Unsloth's family patterns, longest first, found in the id (`qwen2.5-coder:7b` → `qwen2.5-coder`);
+3. then Unsloth's `default.yaml`, then Unsloth's fixed fallbacks.
+
+A model several providers serve takes the best match among its ids. The window says whether the defaults are the model's own, its family's, or the general ones. It opens just tall enough for its form, with the same margin below as above, and can be resized. A changed value is highlighted; **Confirm** or the close button saves, and **Reset to Default** puts back the defaults. Only the values that differ from the defaults are saved, in `~/.littlewhale/model-settings.json`, and the model's row then says "custom sampling".
+
+The Unsloth files come from [`vendor/unsloth`](../vendor/unsloth/VENDORED.md). [`scripts/gen-unsloth-sampling.py`](scripts/gen-unsloth-sampling.py) turns them into `unsloth-sampling.generated.json`; after updating them, run from the repository root:
+
+```sh
+python3 web/scripts/gen-unsloth-sampling.py
+python3 web/scripts/gen-unsloth-sampling.py --check
+```
+
+## Prompts
+
+The Prompts view shows the repository's [`prompts`](../prompts/README.md) folder as folders and prompts. **Vendor** holds the prompts DeepSeek Harness, Kilo, and Unsloth Studio send to their models, one folder per project. A path bar above the icons shows the current folder, and a click on one of its names goes back there; a double click (or Enter) opens a folder in place, and Backspace or Alt+Up goes up. The view remembers its folder while My Little Whale switches locations.
+
+Opening a prompt shows it, read-only, in its own window: its name, its folder, its kind, when it is used, where it was copied from, and its text, with a **Copy** button.
 
 ## Saved layout
 
@@ -32,6 +88,19 @@ Icon positions are kept by the server, not by the browser, so the desktop looks 
 | `GET /api/desktop` | Returns the layout: `{"icons": {"<id>": {"x": 0, "y": 0}}}` |
 | `PUT /api/desktop/icons/<id>` | Stores one icon's position from a JSON body `{"x": 0, "y": 0}` |
 | `DELETE /api/desktop/icons` | Forgets every icon position, so icons return to their starting places (Arrange Icons) |
+| `GET /api/providers` | Returns the providers in order: `{"providers": [{"id", "kind", "name", "baseURL", "hasApiKey"}]}`. API keys never leave the server |
+| `POST /api/providers` | Adds a provider from `{"kind", "name", "baseURL", "apiKey", "api"}` |
+| `PUT /api/providers/<id>` | Changes a provider; an empty `apiKey` keeps the saved key |
+| `DELETE /api/providers/<id>` | Removes a provider |
+| `PUT /api/providers/order` | Reorders the providers from `{"ids": [...]}` |
+| `GET /api/models` | Returns `{"vendors": [{"vendor", "models": [{"name", "contextWindow", "maxOutput", "input", "price", "created", "description", "providers": [{"id", "name", "modelId", "price"}]}]}], "online", "providers"}` |
+| `GET /api/models/settings?key=<key>&id=<id>…` | Returns a model's settings: `{"fields", "defaults", "source", "saved"}`. `key` is the model's `key` from `/api/models`; `id` repeats once per id the model goes by |
+| `PUT /api/models/settings` | Saves `{"key", "values"}` over Unsloth's values; empty `values` forget them |
+| `GET /api/prompts?path=<folder>` | Returns a folder of the prompt library: `{"path", "trail", "entries": [{"type": "folder", "path", "label", "count"} \| {"type": "prompt", "path", "label", "kind"}]}`. Without `path`, the top folder |
+| `GET /api/prompts?file=<prompt>` | Returns one prompt: `{"path", "trail", "name", "source", "kind", "used", "text"}` |
+| `GET /api/providers/status` | Returns `{"<id>": {"online", "models", "reason"}}`: `online` is `true` for a connected provider, `false` for one that is not, and `null` for one LittleWhale cannot check yet; `models` is how many models it lists, or `null`; `reason` says why it is not online (`no-key`, `no-url`, `key-rejected`, `http-<status>`, `unreachable`, `unchecked`), or `null` |
+
+Providers are stored in `~/.littlewhale/providers.json`, readable only by the user, because it holds the API keys in plain text.
 
 Positions are in pixels from the top-left corner. An icon that would fall outside a smaller viewport is shown at the nearest edge, and its saved position is kept.
 

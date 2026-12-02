@@ -10,6 +10,8 @@ const ICONS = [
     label: "My Little Whale",
     image: "/assets/little-whale-logo.png",
     position: { x: 28, y: 28 },
+    // The main window opens at the top left, just right of the icon's starting place.
+    window: { x: 148, y: 28 },
     render: renderMyLittleWhale,
   },
 ];
@@ -118,6 +120,7 @@ function open(icon, el) {
     title: icon.label,
     icon: icon.image,
     host: desktop,
+    at: icon.window,
     from: { x: el.offsetLeft + el.offsetWidth / 2, y: el.offsetTop + el.offsetHeight / 2 },
   });
   icon.render?.(win.querySelector(".window-body"));

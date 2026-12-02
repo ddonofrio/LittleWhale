@@ -1,10 +1,35 @@
+import { renderModels } from "/models.js";
+import { renderPrompts } from "/prompts.js";
+import { renderProviders } from "/providers.js";
+
 // The My Little Whale window: a sidebar of locations, like the macOS Finder's, beside the selected location's view.
+// A location's `label` names it in the sidebar, and its `title`, when it has one, heads its view instead.
 const LOCATIONS = [
-  { id: "providers", label: "Providers", icon: "cloud" },
-  { id: "models", label: "Models", icon: "cube" },
-  { id: "prompts", label: "Prompts", icon: "prompt" },
-  { id: "agents", label: "Agents", icon: "agent" },
+  {
+    id: "providers",
+    label: "Providers",
+    title: "Inference Providers",
+    icon: "cloud",
+    description: "These are the inference providers you can use with your agents.",
+    view: renderProviders,
+  },
+  {
+    id: "models",
+    label: "Models",
+    icon: "cube",
+    description: "The models your configured inference providers serve.",
+    view: renderModels,
+  },
+  {
+    id: "prompts",
+    label: "Prompts",
+    icon: "prompt",
+    description: "The prompts your agents can use. Vendor holds the prompts of DeepSeek Harness, Kilo, and Unsloth Studio, for reference.",
+    view: renderPrompts,
+  },
   { id: "tools", label: "Tools", icon: "wrench" },
+  { id: "agents", label: "Agents", icon: "agent" },
+  { id: "swarms", label: "Swarms", icon: "swarm" },
   { id: "harnesses", label: "Harnesses", icon: "harness" },
   { id: "workflows", label: "Workflows", icon: "flow" },
   { id: "logs", label: "Logs", icon: "log" },
@@ -21,6 +46,8 @@ const ICONS = {
   agent:
     '<rect x="3" y="5" width="10" height="8" rx="1"/><path d="M8 5V2.5"/><circle cx="8" cy="2" r=".6"/><path d="M6 8.5v1M10 8.5v1M1.5 8v2.5M14.5 8v2.5"/>',
   harness: '<path d="M5.5 1.75v3M10.5 1.75v3"/><path d="M3.5 4.75h9V7a4.5 4.5 0 0 1-9 0Z"/><path d="M8 11.5v2.75"/>',
+  swarm:
+    '<circle cx="8" cy="3.25" r="1.5"/><circle cx="3.25" cy="8" r="1.5"/><circle cx="12.75" cy="8" r="1.5"/><circle cx="5.25" cy="12.75" r="1.5"/><circle cx="10.75" cy="12.75" r="1.5"/><path d="M6.75 4.25 4.4 6.9M9.25 4.25l2.35 2.65M4 9.35l.65 2.05M12 9.35l-.65 2.05M6.75 12.75h2.5"/>',
   flow: '<rect x="1.75" y="2" width="4.5" height="3.5" rx=".5"/><rect x="9.75" y="10.5" width="4.5" height="3.5" rx=".5"/><path d="M4 5.5v3.25a1.5 1.5 0 0 0 1.5 1.5h2.25M7.75 8.25l2 2-2 2"/>',
 };
 
@@ -40,12 +67,17 @@ export function renderMyLittleWhale(body) {
     </nav>
     <div class="finder-view">
       <h3 class="finder-title"></h3>
-      <p class="finder-empty">Nothing here yet.</p>
+      <p class="finder-empty"></p>
+      <ul class="finder-items"></ul>
     </div>`;
 
   const heading = body.querySelector(".sidebar-heading");
   const list = body.querySelector(".sidebar-list");
   const title = body.querySelector(".finder-title");
+  const empty = body.querySelector(".finder-empty");
+  const items = body.querySelector(".finder-items");
+  const view = body.querySelector(".finder-view");
+  let stopView = null;
 
   for (const location of LOCATIONS) {
     const li = document.createElement("li");
@@ -83,7 +115,13 @@ export function renderMyLittleWhale(body) {
       if (selected) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
-    title.textContent = location.label;
+    title.textContent = location.title ?? location.label;
+    empty.textContent = location.description ?? "Nothing here yet.";
+    stopView?.();
+    stopView = null;
+    items.replaceChildren();
+    view.oncontextmenu = null;
+    if (location.view) stopView = location.view(items, view);
   }
 
   select(LOCATIONS[0]);

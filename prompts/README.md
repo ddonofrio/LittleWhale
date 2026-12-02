@@ -1,0 +1,43 @@
+# Prompts
+
+LittleWhale's prompt library, shown in the **Prompts** view of the My Little Whale window. Each folder becomes a folder in the view, and each prompt is one Markdown file.
+
+```
+prompts/
+  vendor/                 prompts other agent harnesses send to their models, for reference
+    deepseek-harness/     DeepSeek Harness (vendor/deepseek), MIT
+    kilo/                 Kilo Code, MIT
+    unsloth-studio/       Unsloth Studio, AGPL-3.0
+```
+
+The organization is still open; folders can be added, renamed, or moved freely, and the view follows them.
+
+## Prompt files
+
+A prompt file starts with front matter, followed by the prompt text:
+
+```markdown
+---
+name: Bash
+source: packages/shell/tool-bash/src/index.ts:42
+kind: tool
+used: Sent as the bash tool's description in every turn that offers the tool.
+---
+
+Run a shell command…
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | The name shown under the icon and in the prompt's window; without it, the file name |
+| `source` | Where the text comes from, relative to the project it was copied from |
+| `kind` | What sort of prompt it is: a system-prompt section, a tool description, a task prompt, an agent or mode, … |
+| `used` | When it is sent to a model |
+
+Code interpolations in copied prompts are written as `{{variable}}`. Text that changes with a condition keeps each variant under a `## <condition>` heading.
+
+Files without front matter, and `README.md` and `VENDORED.md`, do not show in the view.
+
+## Vendored prompts
+
+Each folder under `vendor/` is a verbatim copy from another project and keeps that project's license file and a `VENDORED.md` that names the source commit. These copies are a reference: they do not change what LittleWhale or the vendored code sends, and must be refreshed by hand when their source changes.

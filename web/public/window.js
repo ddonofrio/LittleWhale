@@ -1,15 +1,23 @@
-// Desktop windows: a tinted-glass panel that opens from an icon, drags by its bar, and closes.
+// Desktop windows: a tinted-glass panel that opens from an icon, drags by its bar, resizes by its right and
+// bottom edges, and closes.
 const windows = new Map();
+const closeHandlers = new WeakMap();
 let topLayer = 10;
+const CASCADE = 28; // how far down and right a new window opens from the frontmost one
+const MIN_WIDTH = 420;
+const MIN_HEIGHT = 260;
 
 /**
  * Open the window with this id, or bring it to the front when it is already open.
- * @param {{ id: string, title: string, host: HTMLElement, icon?: string, from?: { x: number, y: number } }} options
+ * @param {{ id: string, title: string, host: HTMLElement, icon?: string, at?: { x: number, y: number }, from?: { x: number, y: number }, onClose?: () => void }} options
  *   `icon` is the image shown at the left of the bar; without one the bar shows a small diamond.
+ *   `at` is where the window's top-left corner opens, in host coordinates; without it the window opens a little
+ *   down and right of the frontmost window, or centered when no other window is open.
  *   `from` is the point, in host coordinates, the window grows out of.
+ *   `onClose` runs when the window closes, by its button or Escape.
  * @returns {HTMLElement} the window element; fill its `.window-body`.
  */
-export function openWindow({ id, title, host, icon, from }) {
+export function openWindow({ id, title, host, icon, at, from, onClose }) {
   const existing = windows.get(id);
   if (existing) {
     raise(existing);
@@ -18,6 +26,7 @@ export function openWindow({ id, title, host, icon, from }) {
 
   const el = document.createElement("section");
   el.className = "window";
+  el.dataset.windowId = id;
   el.tabIndex = -1;
   el.setAttribute("role", "dialog");
   el.setAttribute("aria-label", title);
@@ -33,7 +42,10 @@ export function openWindow({ id, title, host, icon, from }) {
         <div class="window-body"></div>
       </div>
     </div>
-    <div class="window-edge" aria-hidden="true"></div>`;
+    <div class="window-edge" aria-hidden="true"></div>
+    <div class="window-resize" data-edge="e" aria-hidden="true"></div>
+    <div class="window-resize" data-edge="s" aria-hidden="true"></div>
+    <div class="window-resize" data-edge="se" aria-hidden="true"></div>`;
   el.querySelector(".window-title").textContent = title;
   if (icon) {
     const img = document.createElement("img");
@@ -45,10 +57,15 @@ export function openWindow({ id, title, host, icon, from }) {
   }
   host.append(el);
 
-  // Centered, with each further window stepped down and right.
-  const step = windows.size * 28;
-  const x = Math.max(0, (host.clientWidth - el.offsetWidth) / 2 + step);
-  const y = Math.max(0, (host.clientHeight - el.offsetHeight) / 2 + step);
+  // At the requested point; otherwise cascaded down and right of the frontmost window, or centered when none
+  // is open. Either way, kept inside the host.
+  const front = frontmost();
+  const target = at ??
+    (front
+      ? { x: front.offsetLeft + CASCADE, y: front.offsetTop + CASCADE }
+      : { x: (host.clientWidth - el.offsetWidth) / 2, y: (host.clientHeight - el.offsetHeight) / 2 });
+  const x = Math.max(0, Math.min(target.x, host.clientWidth - el.offsetWidth));
+  const y = Math.max(0, Math.min(target.y, host.clientHeight - el.offsetHeight));
   place(el, x, y);
   if (from) el.style.transformOrigin = `${from.x - x}px ${from.y - y}px`;
 
@@ -58,18 +75,43 @@ export function openWindow({ id, title, host, icon, from }) {
   });
   el.querySelector(".window-close").addEventListener("click", () => close(id));
   makeDraggable(el, el.querySelector(".window-bar"), host);
+  for (const handle of el.querySelectorAll(".window-resize")) makeResizable(el, handle, host);
 
+  closeHandlers.set(el, onClose);
   windows.set(id, el);
   raise(el);
   return el;
+}
+
+/** Close the window with this id, if it is open. */
+export function closeWindow(id) {
+  close(id);
+}
+
+/** Replace what runs when an open window closes. */
+export function setWindowCloseHandler(el, onClose) {
+  closeHandlers.set(el, onClose);
+}
+
+/** Change the title of an open window. */
+export function setWindowTitle(el, title) {
+  el.querySelector(".window-title").textContent = title;
+  el.setAttribute("aria-label", title);
 }
 
 function close(id) {
   const el = windows.get(id);
   if (!el) return;
   windows.delete(id);
+  closeHandlers.get(el)?.();
   el.classList.add("closing");
   el.addEventListener("animationend", () => el.remove(), { once: true });
+}
+
+function frontmost() {
+  let front = null;
+  for (const el of windows.values()) if (!front || Number(el.style.zIndex) > Number(front.style.zIndex)) front = el;
+  return front;
 }
 
 function raise(el) {
@@ -80,6 +122,37 @@ function raise(el) {
 function place(el, x, y) {
   el.style.left = `${Math.round(x)}px`;
   el.style.top = `${Math.round(y)}px`;
+}
+
+/** Dragging the right edge, the bottom edge, or the bottom-right corner resizes the window, within the host. */
+function makeResizable(el, handle, host) {
+  const edge = handle.dataset.edge;
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const start = { x: event.clientX, y: event.clientY, width: el.offsetWidth, height: el.offsetHeight };
+    handle.setPointerCapture(event.pointerId);
+    el.classList.add("resizing");
+    const move = (e) => {
+      if (edge.includes("e")) {
+        const width = start.width + e.clientX - start.x;
+        el.style.width = `${Math.round(Math.min(Math.max(width, MIN_WIDTH), host.clientWidth - el.offsetLeft))}px`;
+      }
+      if (edge.includes("s")) {
+        const height = start.height + e.clientY - start.y;
+        el.style.height = `${Math.round(Math.min(Math.max(height, MIN_HEIGHT), host.clientHeight - el.offsetTop))}px`;
+      }
+    };
+    const end = () => {
+      el.classList.remove("resizing");
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", end);
+      handle.removeEventListener("pointercancel", end);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+  });
 }
 
 function makeDraggable(el, bar, host) {
