@@ -34,3 +34,6 @@ export async function readPrompt(path) {
 }
 
 export const listPrompts = (path) => prompts.list(path);
+
+/** Every prompt, each with the labels of its folders. */
+export const allPrompts = () => prompts.all();

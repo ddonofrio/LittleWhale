@@ -1,3 +1,4 @@
+import { renderAgents } from "/agents.js";
 import { renderModels } from "/models.js";
 import { renderPrompts } from "/prompts.js";
 import { renderTools } from "/tools.js";
@@ -35,7 +36,13 @@ const LOCATIONS = [
     description: "The tools you can give your agents. Vendor holds the tools of DeepSeek Harness, Kilo, and Unsloth Studio, for reference.",
     view: renderTools,
   },
-  { id: "agents", label: "Agents", icon: "agent" },
+  {
+    id: "agents",
+    label: "Agents",
+    icon: "agent",
+    description: "Your agents: each is one or more models, a system prompt, and the tools it may use.",
+    view: renderAgents,
+  },
   { id: "swarms", label: "Swarms", icon: "swarm" },
   { id: "harnesses", label: "Harnesses", icon: "harness" },
   { id: "workflows", label: "Workflows", icon: "flow" },

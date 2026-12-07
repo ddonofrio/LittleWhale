@@ -727,6 +727,239 @@ body {
   line-height: 1.5;
 }
 
+/* An agent's icon: dimmed while it lacks a model or a system prompt, with a green dot once it has both. */
+.finder-item[data-ready="false"] svg {
+  filter: brightness(0.6) saturate(0.55);
+}
+
+.finder-item[data-ready="true"] .status-dot {
+  background: #3ddc84;
+  box-shadow: 0 0 8px rgb(61 220 132 / 0.6);
+}
+
+/* The agent form: the provider form, wider, with a fieldset per part of the agent. */
+.agent-form {
+  width: min(560px, 100%);
+}
+
+.provider-form textarea {
+  padding: 7px 9px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  background: rgb(30 30 34 / 0.55);
+  color: var(--lw-light);
+  font: 13px/1.4 var(--lw-font);
+  outline: none;
+  resize: vertical;
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+}
+
+.provider-form textarea:focus {
+  border-color: var(--lw-lilac);
+  background: rgb(30 30 34 / 0.75);
+}
+
+.provider-form textarea::placeholder {
+  color: rgb(221 221 221 / 0.35);
+}
+
+.provider-form textarea[hidden] {
+  display: none;
+}
+
+.agent-field {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.agent-field legend {
+  padding: 0;
+  margin-bottom: 6px;
+  color: rgb(221 221 221 / 0.7);
+  font-size: 12px;
+}
+
+.agent-field .provider-form-note {
+  margin: 0;
+}
+
+.agent-field .segmented {
+  justify-self: start;
+}
+
+.agent-prompt-library[hidden] {
+  display: none;
+}
+
+.agent-prompt-preview {
+  font-size: 12px;
+}
+
+.agent-prompt-preview summary {
+  color: var(--lw-lilac);
+  cursor: default;
+}
+
+.agent-prompt-preview pre {
+  max-height: 220px;
+  margin: 8px 0 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid rgb(189 170 241 / 0.2);
+  background: rgb(30 30 34 / 0.55);
+  font: 11.5px/1.5 var(--lw-font);
+  white-space: pre-wrap;
+}
+
+.agent-steps input {
+  width: 120px;
+}
+
+/* A searchable selector: chips of what is chosen, a search box, and the matches below it. */
+.search-select {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.search-select .provider-search {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chips[hidden] {
+  display: none;
+}
+
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 4px 4px 9px;
+  background: rgb(189 170 241 / 0.16);
+  border: 1px solid rgb(189 170 241 / 0.4);
+  font-size: 12px;
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+}
+
+.chip-order {
+  min-width: 16px;
+  height: 16px;
+  background: var(--lw-lilac);
+  color: var(--lw-purple);
+  font: 700 10px/16px var(--lw-font);
+  text-align: center;
+}
+
+.chip-label {
+  color: var(--lw-light);
+  white-space: nowrap;
+}
+
+.chip-detail {
+  overflow: hidden;
+  color: rgb(221 221 221 / 0.5);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.chip-button {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: rgb(221 221 221 / 0.6);
+  font: 13px/20px var(--lw-font);
+  cursor: default;
+}
+
+.chip-button:hover,
+.chip-button:focus-visible {
+  outline: none;
+  background: rgb(189 170 241 / 0.25);
+  color: var(--lw-light);
+}
+
+.search-select-list {
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  background: rgb(30 30 34 / 0.85);
+}
+
+.search-select-list[hidden] {
+  display: none;
+}
+
+.search-select-group {
+  position: sticky;
+  top: 0;
+  margin: 0;
+  padding: 6px 10px 4px;
+  background: rgb(40 34 64 / 0.97);
+  color: var(--lw-lilac);
+  font: 600 11px/1.3 var(--lw-font);
+  letter-spacing: 0.04em;
+}
+
+.search-select-option {
+  display: grid;
+  grid-template-columns: 14px auto 1fr;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: default;
+}
+
+.search-select-option.active {
+  background: rgb(189 170 241 / 0.2);
+}
+
+.search-select-check::before {
+  content: "";
+}
+
+.search-select-option[aria-selected="true"] .search-select-check::before {
+  content: "✓";
+  color: var(--lw-lilac);
+  font-weight: 700;
+}
+
+.search-select-label {
+  white-space: nowrap;
+}
+
+.search-select-detail {
+  overflow: hidden;
+  color: rgb(221 221 221 / 0.5);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.search-select-note {
+  margin: 0;
+  padding: 8px 10px;
+  color: rgb(221 221 221 / 0.5);
+  font-size: 12px;
+}
+
 /* Context menu */
 
 .menu {

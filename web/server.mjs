@@ -1,6 +1,7 @@
 // Server for the LittleWhale Web interface: serves web/public at /, keeps the desktop
 // layout (icon positions) on disk behind /api/desktop, the inference providers behind /api/providers, and the
-// models those providers serve behind /api/models, and the prompt and tool libraries behind /api/prompts and /api/tools.
+// models those providers serve behind /api/models, the agents behind /api/agents, and the prompt and tool libraries
+// behind /api/prompts and /api/tools.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -8,8 +9,8 @@ import { homedir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkProvider } from "./model-listing.mjs";
-import { listPrompts, readPrompt } from "./prompt-library.mjs";
-import { listTools, readTool } from "./tool-library.mjs";
+import { allPrompts, listPrompts, readPrompt } from "./prompt-library.mjs";
+import { allTools, listTools, readTool } from "./tool-library.mjs";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 import { CUSTOM, CUSTOM_APIS, catalogEntry } from "./public/provider-catalog.js";
 
@@ -20,6 +21,7 @@ const home = process.env.LITTLEWHALE_HOME ?? join(homedir(), ".littlewhale");
 const stateFile = join(home, "desktop.json");
 const providersFile = join(home, "providers.json");
 const modelSettingsFile = join(home, "model-settings.json");
+const agentsFile = join(home, "agents.json");
 const types = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -29,7 +31,10 @@ const types = {
 };
 const ICON_ROUTE = /^\/api\/desktop\/icons\/([a-z0-9-]{1,64})$/;
 const PROVIDER_ROUTE = /^\/api\/providers\/([a-f0-9-]{36})$/;
+const AGENT_ROUTE = /^\/api\/agents\/([a-f0-9-]{36})$/;
+const UUID = /^[a-f0-9-]{36}$/;
 const MAX_BODY = 16 * 1024;
+const MAX_AGENT_BODY = 256 * 1024; // an agent may carry a system prompt of its own
 
 let writing = Promise.resolve(); // serializes updates of the state files
 
@@ -71,11 +76,11 @@ createServer(async (req, res) => {
  */
 async function api(req, res, path) {
   if (path === "/api/prompts" && req.method === "GET") {
-    await libraryApi(req, res, listPrompts, readPrompt);
+    await libraryApi(req, res, listPrompts, readPrompt, allPrompts);
     return;
   }
   if (path === "/api/tools" && req.method === "GET") {
-    await libraryApi(req, res, listTools, readTool);
+    await libraryApi(req, res, listTools, readTool, allTools);
     return;
   }
   if (path === "/api/models" && req.method === "GET") {
@@ -84,6 +89,10 @@ async function api(req, res, path) {
   }
   if (path === "/api/models/settings") {
     await modelSettingsApi(req, res);
+    return;
+  }
+  if (path.startsWith("/api/agents")) {
+    await agentsApi(req, res, path);
     return;
   }
   if (path.startsWith("/api/providers")) {
@@ -127,13 +136,13 @@ async function readPosition(req) {
   return toPosition(await readJson(req));
 }
 
-/** Read a JSON request body; anything else, or a body over MAX_BODY, reads as null. */
-async function readJson(req) {
+/** Read a JSON request body; anything else, or a body over `limit` characters, reads as null. */
+async function readJson(req, limit = MAX_BODY) {
   if (!req.headers["content-type"]?.startsWith("application/json")) return null;
   let body = "";
   for await (const chunk of req) {
     body += chunk;
-    if (body.length > MAX_BODY) return null;
+    if (body.length > limit) return null;
   }
   try {
     return JSON.parse(body);
@@ -218,13 +227,7 @@ async function providersApi(req, res, path) {
       return;
     }
     // Providers the list leaves out keep their relative order after the listed ones.
-    const providers = await updateProviders((providers) => {
-      const rank = (provider) => {
-        const index = ids.indexOf(provider.id);
-        return index === -1 ? ids.length : index;
-      };
-      return providers.map((provider, i) => ({ provider, i })).sort((a, b) => rank(a.provider) - rank(b.provider) || a.i - b.i).map(({ provider }) => provider);
-    });
+    const providers = await updateProviders((providers) => inOrder(providers, ids));
     json(res, 200, { providers: providers.map(publicProvider) });
     return;
   }
@@ -426,12 +429,162 @@ async function readModelSettings() {
  *   GET /api/prompts?file=<prompt>   {path, trail, name, source, kind, used, text}: one prompt
  *   GET /api/tools?path=<folder>     {path, trail, entries}: the folder's subfolders and tools
  *   GET /api/tools?file=<tool>       one tool, with its description prompt and guidance prompts
+ *   GET /api/prompts?all, /api/tools?all   {entries}: every item, each with `folder`, the labels of its folders
  */
-async function libraryApi(req, res, list, read) {
+async function libraryApi(req, res, list, read, all) {
   const query = new URL(req.url ?? "/", "http://x").searchParams;
+  if (query.has("all")) {
+    json(res, 200, { entries: await all() });
+    return;
+  }
   const answer = query.has("file") ? await read(query.get("file")) : await list(query.get("path") ?? "");
   if (answer) json(res, 200, answer);
   else json(res, 404, { error: "Not found in the library." });
+}
+
+/**
+ * Agents, kept in agents.json in the order the user arranged them. An agent is one or more models, tried in order,
+ * a system prompt, from the prompt library or its own text, and any number of tools from the tool library.
+ *   GET    /api/agents           {agents: [...]}
+ *   POST   /api/agents           add one from {name, description, models, systemPrompt, tools, maxSteps}
+ *   PUT    /api/agents/<id>      replace one's fields
+ *   DELETE /api/agents/<id>      remove one
+ *   PUT    /api/agents/order     reorder from {ids: [...]}
+ */
+async function agentsApi(req, res, path) {
+  if (path === "/api/agents" && req.method === "GET") {
+    json(res, 200, { agents: await readAgents() });
+    return;
+  }
+  if (path === "/api/agents" && req.method === "POST") {
+    const fields = toAgentFields(await readJson(req, MAX_AGENT_BODY));
+    if (!fields) {
+      json(res, 400, { error: AGENT_SHAPE });
+      return;
+    }
+    const agent = { id: randomUUID(), ...fields };
+    await updateAgents((agents) => [...agents, agent]);
+    json(res, 201, agent);
+    return;
+  }
+  if (path === "/api/agents/order" && req.method === "PUT") {
+    const ids = (await readJson(req))?.ids;
+    if (!Array.isArray(ids)) {
+      json(res, 400, { error: "Expected {\"ids\": [...]}." });
+      return;
+    }
+    json(res, 200, { agents: await updateAgents((agents) => inOrder(agents, ids)) });
+    return;
+  }
+  const route = AGENT_ROUTE.exec(path);
+  if (route && req.method === "PUT") {
+    const fields = toAgentFields(await readJson(req, MAX_AGENT_BODY));
+    if (!fields) {
+      json(res, 400, { error: AGENT_SHAPE });
+      return;
+    }
+    let updated = null;
+    await updateAgents((agents) =>
+      agents.map((agent) => {
+        if (agent.id !== route[1]) return agent;
+        updated = { id: agent.id, ...fields };
+        return updated;
+      }),
+    );
+    if (updated) json(res, 200, updated);
+    else json(res, 404, { error: "No such agent." });
+    return;
+  }
+  if (route && req.method === "DELETE") {
+    await updateAgents((agents) => agents.filter((agent) => agent.id !== route[1]));
+    json(res, 200, { deleted: route[1] });
+    return;
+  }
+  json(res, 404, { error: "Not found" });
+}
+
+const AGENT_SHAPE =
+  'Expected an agent like {"name": "Helper", "models": [{"providerId", "modelId"}], "systemPrompt": {"path": "…"}, "tools": ["…"]}.';
+
+/** Items listed in `ids` first, in that order; the rest keep their relative order after them. */
+function inOrder(items, ids) {
+  const rank = (item) => {
+    const index = ids.indexOf(item.id);
+    return index === -1 ? ids.length : index;
+  };
+  return items.map((item, i) => ({ item, i })).sort((a, b) => rank(a.item) - rank(b.item) || a.i - b.i).map(({ item }) => item);
+}
+
+/**
+ * Validate an agent's fields; null when they are not well formed. Models and tools that repeat are kept once.
+ * `models[].name`, `vendor`, and `providerName` are labels kept for when the provider is offline.
+ */
+function toAgentFields(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { name = "", description = "", models = [], systemPrompt = null, tools = [], maxSteps = 50 } = value;
+  const text = (x, max) => typeof x === "string" && x.length <= max;
+  if (!text(name, 80) || !text(description, 500)) return null;
+  if (!Array.isArray(models) || models.length > 8 || !Array.isArray(tools) || tools.length > 300) return null;
+  const seenModels = new Set();
+  const cleanModels = [];
+  for (const model of models) {
+    if (!model || !UUID.test(model.providerId) || !text(model.modelId, 400) || !model.modelId) return null;
+    const label = (x, max) => (text(x, max) ? x : "");
+    const key = `${model.providerId}\n${model.modelId}`;
+    if (seenModels.has(key)) continue;
+    seenModels.add(key);
+    cleanModels.push({
+      providerId: model.providerId,
+      modelId: model.modelId,
+      name: label(model.name, 200) || model.modelId,
+      vendor: label(model.vendor, 80),
+      providerName: label(model.providerName, 80),
+    });
+  }
+  let prompt = null;
+  if (systemPrompt !== null) {
+    if (typeof systemPrompt !== "object") return null;
+    if (text(systemPrompt.path, 400) && systemPrompt.path) prompt = { path: systemPrompt.path };
+    else if (text(systemPrompt.text, 200_000)) prompt = { text: systemPrompt.text };
+    else return null;
+  }
+  if (!tools.every((tool) => text(tool, 400) && tool)) return null;
+  const steps = Number.isInteger(maxSteps) && maxSteps >= 1 && maxSteps <= 1000 ? maxSteps : null;
+  if (steps === null) return null;
+  return {
+    name: name.trim() || "New Agent",
+    description: description.trim(),
+    models: cleanModels,
+    systemPrompt: prompt,
+    tools: [...new Set(tools)],
+    maxSteps: steps,
+  };
+}
+
+async function readAgents() {
+  let stored;
+  try {
+    stored = JSON.parse(await readFile(agentsFile, "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+  }
+  const agents = [];
+  for (const value of Array.isArray(stored?.agents) ? stored.agents : []) {
+    const fields = toAgentFields(value);
+    if (fields && typeof value.id === "string" && UUID.test(value.id)) agents.push({ id: value.id, ...fields });
+  }
+  return agents;
+}
+
+/** Apply a change to the stored agents, one change at a time, and return the result. */
+async function updateAgents(change) {
+  let result;
+  writing = writing.catch(() => {}).then(async () => {
+    result = change(await readAgents());
+    await writeState(agentsFile, { agents: result });
+  });
+  await writing;
+  return result;
 }
 
 function json(res, status, value) {

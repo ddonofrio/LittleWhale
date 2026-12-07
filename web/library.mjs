@@ -60,36 +60,53 @@ export function createLibrary({ root, type, extension, parse, entry }) {
     }));
   }
 
+  /**
+   * The subfolders and items of one folder: folders first, then items, each by display name.
+   * @returns {Promise<{ path: string, trail: {path: string, label: string}[], entries: object[] } | null>} null when the folder does not exist.
+   */
+  async function list(path = "") {
+    const folder = resolve(path);
+    if (!folder) return null;
+    let dirents;
+    try {
+      dirents = await readdir(folder, { withFileTypes: true });
+    } catch (error) {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+      throw error;
+    }
+    const folders = [];
+    const items = [];
+    for (const dirent of dirents) {
+      if (!SEGMENT.test(dirent.name)) continue;
+      const child = path ? `${path}/${dirent.name}` : dirent.name;
+      if (dirent.isDirectory()) {
+        folders.push({ type: "folder", path: child, label: folderLabel(dirent.name), count: await count(join(folder, dirent.name)) });
+      } else if (dirent.isFile() && isItemFile(dirent.name)) {
+        const item = await parseFile(join(folder, dirent.name));
+        if (item) items.push({ type, path: child, label: fileLabel(dirent.name, extension), ...entry(item) });
+      }
+    }
+    const byLabel = (a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base" });
+    return { path, trail: trail(path), entries: [...folders.sort(byLabel), ...items.sort(byLabel)] };
+  }
+
+  /**
+   * Every item of the library, in folder order, each with `folder`: the labels of the folders holding it.
+   * @returns {Promise<object[]>}
+   */
+  async function all(path = "", folder = []) {
+    const listing = await list(path);
+    const items = [];
+    for (const entry of listing?.entries ?? []) {
+      if (entry.type === "folder") items.push(...(await all(entry.path, [...folder, entry.label])));
+      else items.push({ ...entry, folder });
+    }
+    return items;
+  }
+
   return {
-    /**
-     * The subfolders and items of one folder: folders first, then items, each by display name.
-     * @returns {Promise<{ path: string, trail: {path: string, label: string}[], entries: object[] } | null>} null when the folder does not exist.
-     */
-    async list(path = "") {
-      const folder = resolve(path);
-      if (!folder) return null;
-      let dirents;
-      try {
-        dirents = await readdir(folder, { withFileTypes: true });
-      } catch (error) {
-        if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-        throw error;
-      }
-      const folders = [];
-      const items = [];
-      for (const dirent of dirents) {
-        if (!SEGMENT.test(dirent.name)) continue;
-        const child = path ? `${path}/${dirent.name}` : dirent.name;
-        if (dirent.isDirectory()) {
-          folders.push({ type: "folder", path: child, label: folderLabel(dirent.name), count: await count(join(folder, dirent.name)) });
-        } else if (dirent.isFile() && isItemFile(dirent.name)) {
-          const item = await parseFile(join(folder, dirent.name));
-          if (item) items.push({ type, path: child, label: fileLabel(dirent.name, extension), ...entry(item) });
-        }
-      }
-      const byLabel = (a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base" });
-      return { path, trail: trail(path), entries: [...folders.sort(byLabel), ...items.sort(byLabel)] };
-    },
+    list,
+    all,
 
     /** One item, as its parser read it, with its path and trail; null when there is no such item. */
     async read(path) {

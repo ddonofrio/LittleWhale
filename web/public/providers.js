@@ -3,13 +3,13 @@
 // picker, and picking one shows its form, saved by Confirm or by closing the window. A provider opens its form
 // again, a right click offers Delete, dragging reorders, and a right click on the empty view sorts the providers
 // alphabetically or puts the online ones first. Each icon carries a dot: green only when the provider is connected with a working key.
-import { iconItem, onOpen } from "/finder-items.js";
+import { request } from "/api.js";
+import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
 import { CUSTOM, CUSTOM_APIS, PROVIDERS, catalogEntry } from "/provider-catalog.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
 const STATUS_INTERVAL = 60_000; // how often an open view asks whether the providers answer
-const DRAG_THRESHOLD = 4;
 
 // A thick plus extruded down and right, on a 64×64 grid.
 const PLUS = "M23 6h14v17h17v14H37v17H23V37H6V23h17Z";
@@ -18,7 +18,7 @@ const RACK = "M10 4h34l4 4v46H14l-4-4Z";
 const RACK_UNITS = [21, 31, 41]; // top edge of each unit
 const LED_GREEN = "#3DDC84";
 const LED_RED = "#FF5C6C";
-const DEFS = `
+export const DEFS = `
   <defs>
     <linearGradient id="lw-face" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#DDD6F8"/>
@@ -59,6 +59,7 @@ export function renderProviders(list, view) {
       const li = iconItem({ label: provider.name, svg: tileSvg(provider) });
       const button = li.firstChild;
       button.dataset.provider = provider.id;
+      button.dataset.id = provider.id;
       const dot = document.createElement("span");
       dot.className = "status-dot";
       const badge = document.createElement("span");
@@ -75,7 +76,7 @@ export function renderProviders(list, view) {
           items: [{ label: "Delete", action: () => remove(provider) }],
         });
       });
-      makeReorderable(button, li);
+      makeReorderable(button, li, "[data-provider]", (ids) => saveOrder(ids));
       return li;
     });
     list.replaceChildren(add, ...items);
@@ -88,51 +89,6 @@ export function renderProviders(list, view) {
 
   async function saveOrder(ids) {
     providers = (await request("PUT", "/api/providers/order", { ids })).providers;
-  }
-
-  /** Dragging a provider moves it among the others; Add Provider stays first. */
-  function makeReorderable(button, li) {
-    button.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0) return;
-      const start = { x: event.clientX, y: event.clientY };
-      const rect = button.getBoundingClientRect();
-      const grab = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-      let dragging = false;
-      button.setPointerCapture(event.pointerId);
-
-      const move = (e) => {
-        if (!dragging && Math.hypot(e.clientX - start.x, e.clientY - start.y) < DRAG_THRESHOLD) return;
-        dragging = true;
-        button.classList.add("dragging");
-        const target = [...list.querySelectorAll("[data-provider]")].find((other) => {
-          if (other === button) return false;
-          const r = other.getBoundingClientRect();
-          return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-        });
-        if (target) {
-          const targetLi = target.parentElement;
-          const before = [...list.children].indexOf(targetLi) < [...list.children].indexOf(li);
-          targetLi[before ? "before" : "after"](li);
-        }
-        button.style.transform = "";
-        const now = button.getBoundingClientRect();
-        button.style.transform = `translate(${e.clientX - grab.x - now.left}px, ${e.clientY - grab.y - now.top}px)`;
-      };
-      const end = () => {
-        button.removeEventListener("pointermove", move);
-        button.removeEventListener("pointerup", end);
-        button.removeEventListener("pointercancel", end);
-        if (!dragging) return;
-        button.classList.remove("dragging");
-        button.style.transform = "";
-        // The click that ends a drag is not an edit.
-        button.addEventListener("click", (e) => e.stopImmediatePropagation(), { capture: true, once: true });
-        saveOrder([...list.querySelectorAll("[data-provider]")].map((item) => item.dataset.provider));
-      };
-      button.addEventListener("pointermove", move);
-      button.addEventListener("pointerup", end);
-      button.addEventListener("pointercancel", end);
-    });
   }
 
   function reorder(compare) {
@@ -306,7 +262,6 @@ function showForm(win, provider) {
   });
 }
 
-/** A click selects an icon within its grid; a double click or Enter opens it. */
 // Why a provider is offline, after "Offline" in its tooltip; see `reason` in web/model-listing.mjs.
 const OFFLINE_REASONS = {
   unchecked: ": LittleWhale cannot check this provider yet",
@@ -338,7 +293,8 @@ function showStatus(button, state) {
   if (!badge.hidden) button.title += ` · ${models} ${models === 1 ? "model" : "models"}`;
 }
 
-function plusSvg() {
+/** The Add icon: a thick lilac plus, extruded down and right. */
+export function plusSvg() {
   return `<svg viewBox="0 0 64 64" aria-hidden="true">${DEFS}
     <path d="${PLUS}" transform="translate(5 5)" fill="#3B21A0" stroke="#7A63D0"/>
     <path d="M37 6l5 5M54 23l5 5M54 37l5 5M37 54l5 5M23 54l5 5M6 37l5 5" stroke="#7A63D0"/>
@@ -378,15 +334,4 @@ function initials(name) {
   const capital = words[0]?.slice(1).match(/[A-Z]/)?.[0];
   const second = capital ?? words[1]?.[0] ?? "";
   return `${first.toUpperCase()}${second.toUpperCase()}`;
-}
-
-async function request(method, url, body) {
-  const response = await fetch(url, {
-    method,
-    headers: body ? { "content-type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined,
-    keepalive: method !== "GET",
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.json();
 }

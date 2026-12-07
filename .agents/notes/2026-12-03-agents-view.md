@@ -1,0 +1,8 @@
+# Add the Agents view and the agent form
+
+- The **Agents** location of My Little Whale now works like Inference Providers ([`web/public/agents.js`](../../web/public/agents.js)): **Add Agent** first, then every saved agent as a robot-head icon. A saved agent opens its form again; a right click offers **Duplicate** and **Delete**; dragging reorders; a right click on the empty view sorts alphabetically. A green dot marks an agent with a model and a system prompt; one lacking either is dimmed and says what it lacks on hover.
+- An agent is a name, a description, one or more models (the first answers, the others take over in order when it fails), one system prompt (from the prompt library or its own text), zero or more tools from the tool library, and a maximum number of steps. Tools are optional because a model answers in plain text, which ends its turn, without any tool.
+- The form picks models, the prompt, and tools with a new searchable selector ([`web/public/search-select.js`](../../web/public/search-select.js)): chips for the choices, a search box, and grouped matches with keyboard navigation. Models come from `/api/models`, one option per provider serving each model; prompts list system prompts first.
+- The server stores agents in `~/.littlewhale/agents.json` behind `/api/agents` ([`web/server.mjs`](../../web/server.mjs)), and `/api/prompts?all` and `/api/tools?all` list every item of a library ([`web/library.mjs`](../../web/library.mjs)).
+- Icon reordering moved from the Providers view into [`web/public/finder-items.js`](../../web/public/finder-items.js), and JSON requests into [`web/public/api.js`](../../web/public/api.js), so both views share them.
+- Agents cannot run yet; the form only defines them.

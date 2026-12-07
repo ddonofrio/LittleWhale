@@ -24,15 +24,18 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that.
 | Model settings | [`public/model-settings.js`](public/model-settings.js) | A model's sampling settings window. See [Model settings](#model-settings) |
 | Prompts | [`public/prompts.js`](public/prompts.js) | The Prompts view and a prompt's window. See [Prompts](#prompts) |
 | Tools | [`public/tools.js`](public/tools.js) | The Tools view and a tool's window. See [Tools](#tools) |
+| Agents | [`public/agents.js`](public/agents.js) | The Agents view and an agent's form. See [Agents](#agents) |
+| Search select | [`public/search-select.js`](public/search-select.js) | A searchable selector: chips for what is chosen, a search box, and grouped matches |
+| API requests | [`public/api.js`](public/api.js) | JSON requests to the server |
 | Library views | [`public/library-view.js`](public/library-view.js) | What the Prompts and Tools views share: folders, the path bar, and prompt text with a Copy button |
 | Libraries | [`library.mjs`](library.mjs), [`prompt-library.mjs`](prompt-library.mjs), [`tool-library.mjs`](tool-library.mjs) | Server side: list the folders and items of [`../prompts`](../prompts/README.md) and [`../tools`](../tools/README.md), and read one item; a tool comes with its prompts |
-| View icons | [`public/finder-items.js`](public/finder-items.js) | Icons in the views: a click selects, a double click or Enter opens |
+| View icons | [`public/finder-items.js`](public/finder-items.js) | Icons in the views: a click selects, a double click or Enter opens, and dragging reorders saved items |
 | Unsloth sampling | [`unsloth-sampling.mjs`](unsloth-sampling.mjs) | Server side: Unsloth Studio's recommended sampling settings for a model, from [`unsloth-sampling.generated.json`](unsloth-sampling.generated.json) |
 | Model listing | [`model-listing.mjs`](model-listing.mjs) | Server side: checks whether a provider is connected, reads its model listing, and describes each model in one shape |
 | Provider catalog | [`public/provider-catalog.js`](public/provider-catalog.js) | The providers DeepSeek Harness supports, shared by the server and the browser |
 | Styles | [`public/desktop.css`](public/desktop.css) | The palette and the look of icons and windows |
 
-The first icon is **My Little Whale**, the entry point to the agent manager. Its window shows a sidebar of locations; the Inference Providers view offers **Add Provider**, the Models view lists the models those providers serve, the Prompts and Tools views browse the prompt and tool libraries, and the other views are empty for now. The window opens at the top left, beside the icon.
+The first icon is **My Little Whale**, the entry point to the agent manager. Its window shows a sidebar of locations; the Inference Providers view offers **Add Provider**, the Models view lists the models those providers serve, the Prompts and Tools views browse the prompt and tool libraries, the Agents view defines agents from them, and the other views are empty for now. The window opens at the top left, beside the icon.
 
 ## Inference providers
 
@@ -87,6 +90,22 @@ The Tools view shows the repository's [`tools`](../tools/README.md) folder the s
 
 Opening a tool shows its window: its name and the id the model calls it by, its folder, a summary, when the project offers it, whether it is experimental, and where it is defined; then a table of its parameters (name, type, whether required, description, default); then the description the model sees and the system-prompt guidance about the tool, taken from the prompt library, each with a **Copy** button. A prompt's name opens it in its own prompt window.
 
+## Agents
+
+The Agents view works like Inference Providers: **Add Agent** first, then the saved agents in the order the user left them. Opening one shows its form; a right click offers **Duplicate** and **Delete**; dragging moves an agent among the others; a right click on the empty view offers **Sort Alphabetically**. A green dot marks an agent that has a model and a system prompt; one lacking either is dimmed, and hovering it says what is missing, then how many models and tools it has.
+
+An agent is:
+
+- a **name** and a **description**;
+- one or more **models**, each a model of a given provider. The first answers; the others take over, in order, when it fails. A chip's ↑ moves a model up;
+- one **system prompt**, chosen **From the library** (with a **Show the prompt** preview) or **Written** in the form;
+- any number of **tools** from the tool library. None is needed: without tools the model answers in plain text, which ends its turn;
+- **Max steps**: how many model calls the agent may make for one request.
+
+Models, the prompt, and tools are picked with searchable selectors. Typing filters the options, every word having to match the name, details, or group; the arrows move through the matches, Enter or a click picks one, Escape closes the list, and Backspace in an empty box removes the last choice. Models are grouped by vendor and list each provider that serves them (only online providers' models are offered); prompts list system prompts first, then agent prompts, sections, and the rest; tools are grouped by project and category.
+
+**Confirm** or the close button saves the agent; a new agent closed as it opened is not created. **Delete** removes it. The form only defines agents; they cannot run yet.
+
 ## Saved layout
 
 Icon positions are kept by the server, not by the browser, so the desktop looks the same from any browser and after a restart. [`server.mjs`](server.mjs) stores them in `~/.littlewhale/desktop.json`; set `LITTLEWHALE_HOME` to use another folder.
@@ -108,9 +127,15 @@ Icon positions are kept by the server, not by the browser, so the desktop looks 
 | `GET /api/prompts?file=<prompt>` | Returns one prompt: `{"path", "trail", "name", "source", "kind", "used", "text"}` |
 | `GET /api/tools?path=<folder>` | Returns a folder of the tool library: `{"path", "trail", "entries": [{"type": "folder", …} \| {"type": "tool", "path", "label", "id", "summary", "experimental"}]}` |
 | `GET /api/tools?file=<tool>` | Returns one tool as in [`tools/README.md`](../tools/README.md), with `prompt` and `guidance` replaced by the prompts themselves: `{"path", "name", "kind", "text"}` |
+| `GET /api/prompts?all`, `GET /api/tools?all` | Returns every item of the library: `{"entries": [{…, "folder": ["Vendor", "Kilo", "Files"]}]}`, each with the labels of its folders |
+| `GET /api/agents` | Returns the agents in order: `{"agents": [{"id", "name", "description", "models": [{"providerId", "modelId", "name", "vendor", "providerName"}], "systemPrompt": {"path"} \| {"text"} \| null, "tools": ["<tool path>"], "maxSteps"}]}` |
+| `POST /api/agents` | Adds an agent from those fields |
+| `PUT /api/agents/<id>` | Replaces an agent's fields |
+| `DELETE /api/agents/<id>` | Removes an agent |
+| `PUT /api/agents/order` | Reorders the agents from `{"ids": [...]}` |
 | `GET /api/providers/status` | Returns `{"<id>": {"online", "models", "reason"}}`: `online` is `true` for a connected provider, `false` for one that is not, and `null` for one LittleWhale cannot check yet; `models` is how many models it lists, or `null`; `reason` says why it is not online (`no-key`, `no-url`, `key-rejected`, `http-<status>`, `unreachable`, `unchecked`), or `null` |
 
-Providers are stored in `~/.littlewhale/providers.json`, readable only by the user, because it holds the API keys in plain text.
+Providers are stored in `~/.littlewhale/providers.json`, readable only by the user, because it holds the API keys in plain text. Agents are stored in `~/.littlewhale/agents.json`.
 
 Positions are in pixels from the top-left corner. An icon that would fall outside a smaller viewport is shown at the nearest edge, and its saved position is kept.
 

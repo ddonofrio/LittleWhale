@@ -49,6 +49,9 @@ function parse(text) {
 
 export const listTools = (path) => tools.list(path);
 
+/** Every tool, each with the labels of its folders. */
+export const allTools = () => tools.all();
+
 /** One tool, with the text of its description prompt and of its guidance; a missing prompt is left out. */
 export async function readTool(path) {
   const tool = await tools.read(path);
