@@ -3143,8 +3143,7 @@ body {
   min-height: 120px;
 }
 
-.provider-form.wizard-form .provider-form-buttons,
-.wizard-chat-buttons {
+.provider-form.wizard-form .provider-form-buttons {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -3158,22 +3157,6 @@ body {
 .wizard-form .provider-form-buttons [data-action="back"],
 .wizard-form .provider-form-buttons [data-action="recheck"] {
   margin-right: auto;
-}
-
-.wizard-chat-status {
-  margin-right: auto;
-  color: rgb(221 221 221 / 0.55);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.wizard-chat-status[data-status="running"] {
-  color: #3ddc84;
-}
-
-.wizard-chat-status[data-status="paused"] {
-  color: #f2c14e;
 }
 
 .wizard-intro {
@@ -3256,31 +3239,6 @@ body {
 }
 
 .wizard-error[hidden] {
-  display: none;
-}
-
-.wizard-chat {
-  grid-template-rows: minmax(0, 1fr) auto auto auto;
-  padding: 0;
-  border-right: 0;
-}
-
-.wizard-chat .run-chat-log {
-  padding: 0 18px;
-}
-
-.wizard-chat .run-chat-note,
-.wizard-chat .run-composer {
-  width: calc(100% - 36px);
-  max-width: 720px;
-}
-
-.wizard-chat .run-composer {
-  margin-bottom: 12px;
-}
-
-.wizard-chat-buttons [hidden],
-.wizard-chat-buttons .form-button[hidden] {
   display: none;
 }
 

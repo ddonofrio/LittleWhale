@@ -1,14 +1,15 @@
 // The desktop: icons that are selected with a click, moved by dragging, and opened with a double click.
 // Icon positions are stored by the server (see server.mjs), so they follow the user across browsers. Each run in
 // progress adds an icon of its own in the next free place of the icon grid, filling down from the top left and
-// then right, that shows its state and opens its run window; the Workflow Wizard's run opens the wizard. A run
-// that comes to need the user, or finishes with results, opens its window by itself.
+// then right, that shows its state and opens its run window, the Workflow Wizard's runs included. A run that comes to need
+// the user, or finishes with results, opens its canvas by itself; a wizard's run that built a workflow opens it.
 import { openMenu } from "/menu.js";
 import { renderMyLittleWhale } from "/my-little-whale.js";
 import { isActive } from "/run.js";
 import { elapsed, openRun, openRunView, playSvg, runStatus, watchRuns } from "/runs.js";
 import { openWindow } from "/window.js";
 import { WIZARD_WORKFLOW, openWizard, wizardSvg } from "/wizard.js";
+import { openWorkflowById } from "/workflows.js";
 
 const ICONS = [
   {
@@ -74,8 +75,14 @@ function freePlace(except = null) {
   }
 }
 
-const isWizard = (run) => run.workflowId === WIZARD_WORKFLOW;
-const openRunWindow = (run, state) => (isWizard(run) ? openWizard({ justEnded: state === "ended" }) : openRunView(run.id));
+/** Open a run's canvas; a wizard's run that has just built a workflow opens that workflow too, in front. */
+function openRunWindow(run, state) {
+  openRunView(run.id, run);
+  if (state !== "ended" || run.workflowId !== WIZARD_WORKFLOW || !run.outcome?.workflowId) return;
+  for (const name of ["agents-changed", "swarms-changed", "harnesses-changed", "workflows-changed"]) document.dispatchEvent(new Event(name));
+  document.dispatchEvent(new CustomEvent("show-location", { detail: "workflows" }));
+  openWorkflowById(run.outcome.workflowId).catch(() => false);
+}
 /** What each run needed of the user when last seen: "turn" when it waits for them, "ended" once it finished. */
 const seen = new Map();
 
@@ -98,9 +105,9 @@ watchRuns((runs) => {
       addIcon({
         id,
         label: run.name,
-        svg: isWizard(run) ? wizardSvg() : playSvg(),
+        svg: playSvg(),
         status: true,
-        open: () => (isWizard(run) ? openWizard() : openRun(run.workflowId)),
+        open: () => openRun(run.workflowId),
       });
     el.classList.add("run-icon");
     el.dataset.status = run.status;
