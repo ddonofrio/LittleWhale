@@ -1,0 +1,35 @@
+// A harness node's trace grouped as DeepSeek Harness shows it: sessions, turns, steps, and entries.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { traceTree } from "../public/trace.js";
+
+const event = (sessionId, type, data, time = 1000) => ({ sessionId, type, seq: 0, time, data });
+
+test("events group into sessions, turns, and steps, with tool results on their calls", () => {
+  const events = [
+    event("root", "turn/start", { turn: 1 }),
+    event("root", "step/start", { turn: 1, step: 1 }),
+    event("root", "user/message", { content: [{ type: "text", text: "Fix it." }], source: { kind: "user" } }),
+    event("root", "user/message", { content: [{ type: "text", text: "<system-reminder>" }], source: { kind: "runtime-context" } }),
+    event("root", "assistant/message", { message: { content: [{ type: "reasoning", text: "hmm" }, { type: "tool-call", id: "c1", name: "read", arguments: "{}" }], source: { model: "m" } } }),
+    event("root", "tool/call", { callId: "c1", name: "read", arguments: '{"path":"a"}' }),
+    event("root", "tool/result", { message: { toolCallId: "c1", content: [{ type: "text", text: "nope" }], isError: true } }),
+    event("child", "session/title", { title: "helper" }),
+    event("child", "turn/start", { turn: 1 }),
+    event("child", "step/start", { turn: 1, step: 1 }),
+    event("child", "assistant/message", { message: { content: [{ type: "text", text: "Done." }], source: { model: "m" } } }),
+    event("root", "step/start", { turn: 1, step: 2 }),
+    event("root", "todo/write", { todos: [{ content: "A", status: "pending" }] }),
+    event("root", "turn/end", { turn: 1, reason: { kind: "completed" } }, 4000),
+  ];
+  const [root, child] = traceTree(events, "root");
+  assert.equal(root.root, true);
+  assert.equal(child.title, "helper");
+  assert.deepEqual([root.turns[0].end, root.turns[0].reason], [4000, "completed"]);
+  const [first, second] = root.turns[0].steps;
+  assert.deepEqual(first.entries.map((entry) => entry.kind), ["user", "context", "assistant", "tool"]);
+  assert.deepEqual(first.entries[2], { kind: "assistant", thinking: "hmm", text: "", model: "m" });
+  assert.deepEqual(first.entries[3], { kind: "tool", name: "read", arguments: '{"path":"a"}', result: "nope", error: true });
+  assert.deepEqual(second.entries, [{ kind: "plan", todos: [{ content: "A", status: "pending" }] }]);
+  assert.equal(child.turns[0].steps[0].entries[0].text, "Done.");
+});

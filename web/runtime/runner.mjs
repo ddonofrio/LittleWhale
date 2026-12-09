@@ -3,7 +3,7 @@
 // the patch dsh-patch.mjs builds, in the run's environment folder, and kept while the run is in progress. Each node
 // keeps one session, so it remembers the conversation; its id is saved in the run, and a restarted server resumes
 // it. See web/README.md, "Runs".
-import { mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildPatch } from "./dsh-patch.mjs";
@@ -11,6 +11,41 @@ import { buildPatch } from "./dsh-patch.mjs";
 const VENDOR = fileURLToPath(new URL("../../vendor/deepseek/", import.meta.url));
 const SDK_CLIENT = join(VENDOR, "packages/sdk/client/lib/index.js");
 const DSH_BIN = join(VENDOR, "apps/cli/lib/bin.js");
+
+/** Session events left out of a trace: the request's whole tool list and the inbox's bookkeeping. */
+const UNTRACED = new Set(["request/header", "agent/inbox/spliced"]);
+/** Characters of one string kept in a trace. */
+const TRACE_TEXT = 20000;
+
+const traceFile = (home, runId, nodeId) => join(home, "runs", runId, `${nodeId}.trace.jsonl`);
+
+/** Long strings of an event cut to `TRACE_TEXT` characters. */
+function shorten(value) {
+  if (typeof value === "string") return value.length > TRACE_TEXT ? `${value.slice(0, TRACE_TEXT)}… [${value.length - TRACE_TEXT} more characters]` : value;
+  if (Array.isArray(value)) return value.map(shorten);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shorten(item)]));
+  return value;
+}
+
+/**
+ * What a harness node's agents did, as DeepSeek Harness's session events `{sessionId, type, seq, time, data}`, in
+ * the order they came: the root session's and its subagents'.
+ */
+export async function readTrace(home, runId, nodeId) {
+  if (!/^[\w-]+$/.test(nodeId)) return [];
+  try {
+    const text = await readFile(traceFile(home, runId, nodeId), "utf8");
+    return text.split("\n").filter(Boolean).flatMap((line) => {
+      try {
+        return [JSON.parse(line)];
+      } catch {
+        return [];
+      }
+    });
+  } catch {
+    return [];
+  }
+}
 
 /** Why DeepSeek Harness cannot start here, or null when it can. */
 async function loadSdk() {
@@ -97,12 +132,19 @@ export function createRunner({ home, context, onAnswer }) {
       try {
         const entry = await open(run, node);
         activity.set(id, "Thinking");
+        const file = traceFile(home, run.id, nodeId);
+        let writing = Promise.resolve();
         const result = await entry.session.run(text, {
           onNotification: (notification) => {
             const detail = describe(notification);
             if (detail) activity.set(id, detail);
+            const event = notification.params?.event;
+            if (notification.method !== "session.event" || !event || UNTRACED.has(event.type)) return;
+            const line = `${JSON.stringify({ sessionId: notification.params.sessionId, type: event.type, seq: event.seq, time: event.time, data: shorten(event.data) })}\n`;
+            writing = writing.then(() => appendFile(file, line)).catch(() => {});
           },
         });
+        await writing;
         const failed = result.finishReason === "error";
         answer = { text: result.finalResponse || (failed ? "The agent stopped with an error." : "(no answer)"), error: failed, sessionId: result.sessionId };
       } catch (error) {
@@ -136,7 +178,14 @@ export function createRunner({ home, context, onAnswer }) {
   /** Whether a node of a run is working now. */
   const busy = (runId, nodeId) => activity.has(key(runId, nodeId));
 
-  return { send, close, activityOf, busy, closeAll: () => Promise.all([...new Set([...nodes.keys()].map((id) => id.split(":")[0]))].map(close)) };
+  /** Forget what a run's harnesses did, as a restart does. */
+  async function clearTraces(runId) {
+    const folder = join(home, "runs", runId);
+    const names = await readdir(folder).catch(() => []);
+    await Promise.all(names.filter((item) => item.endsWith(".trace.jsonl")).map((item) => rm(join(folder, item), { force: true })));
+  }
+
+  return { send, close, activityOf, busy, clearTraces, closeAll: () => Promise.all([...new Set([...nodes.keys()].map((id) => id.split(":")[0]))].map(close)) };
 }
 
 /** A few words on what a notification says an agent is doing, or null. */

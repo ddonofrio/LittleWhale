@@ -205,3 +205,40 @@ test("a run is launched with a new log group and environment, paused, written to
   assert.equal((await call("POST", "/api/runs", { ...launch, environment: { name: "Out", folder: "relative/path" } })).status, 400);
   assert.equal((await call("POST", "/api/runs", { ...launch, logGroup: { id: "99999999-9999-4999-8999-999999999999" } })).status, 400);
 });
+
+test("a run's settings change while it runs; environments rename with their folder; files stay inside", async () => {
+  const workflow = (await call("GET", "/api/workflows")).body.workflows.find((item) => item.name === "Chat");
+  const launched = (await call("POST", "/api/runs", { workflowId: workflow.id, name: "Edit me", logGroup: { name: "Edit me" }, environment: { name: "Edit me" } })).body;
+  const place = (await call("GET", "/api/environments")).body.environments.find((item) => item.id === launched.environmentId);
+  await writeFile(join(place.folder, "out.txt"), "made by the agent\n");
+
+  // A saved environment renamed: its folder, still where its name put it, follows the name.
+  const renamed = await call("PATCH", `/api/environments/${place.id}`, { name: "Edited" });
+  assert.equal(renamed.body.folder, join(home, "environments", "Edited"));
+  assert.equal(await readFile(join(renamed.body.folder, "out.txt"), "utf8"), "made by the agent\n");
+  assert.equal((await call("PATCH", `/api/log-groups/${launched.logGroupId}`, { name: "Logs" })).body.name, "Logs");
+
+  // Files of the environment: listed, served, and nothing outside it.
+  const files = (await call("GET", `/api/runs/${launched.id}/files`)).body;
+  assert.equal(files.folder, renamed.body.folder);
+  assert.deepEqual(files.files.map((file) => [file.path, file.changed]), [["out.txt", true]]);
+  const file = await fetch(`${base}/api/runs/${launched.id}/file?path=out.txt`);
+  assert.equal(await file.text(), "made by the agent\n");
+  assert.equal((await fetch(`${base}/api/runs/${launched.id}/file?path=../../x`)).status, 404);
+  assert.deepEqual((await call("GET", `/api/runs/${launched.id}/trace?node=n2`)).body.events, []);
+
+  // The running run moves to any folder, under a new name.
+  const elsewhere = join(home, "elsewhere");
+  const moved = await call("PATCH", `/api/runs/${launched.id}`, { name: "Moved", environment: { name: "Anywhere", folder: elsewhere } });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.body.name, "Moved");
+  assert.equal(moved.body.status, "running");
+  assert.equal((await stat(elsewhere)).isDirectory(), true);
+  assert.equal((await call("PATCH", `/api/runs/${launched.id}`, { environment: { name: "Bad", folder: "relative" } })).status, 400);
+
+  // Choosing a folder: one that does not exist yet opens at its nearest parent.
+  const folders = (await call("GET", `/api/folders?path=${encodeURIComponent(join(home, "missing", "deeper"))}`)).body;
+  assert.equal(folders.path, home);
+  assert.ok(folders.folders.includes("elsewhere"));
+  await call("POST", `/api/runs/${launched.id}/stop`);
+});

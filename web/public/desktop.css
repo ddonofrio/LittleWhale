@@ -2211,13 +2211,379 @@ body {
   pointer-events: none;
 }
 
-/* A run's canvas: the workflow, read only, over a chat. The node whose turn it is glows green; a harness at work
-   pulses lilac. */
+/* A run's canvas: the chat on the left, the workflow, read only, in the middle, and the properties of what is
+   selected on the right. The node whose turn it is glows green; a harness at work pulses lilac. */
 .window-body.run-view {
   display: grid;
-  grid-template-rows: auto minmax(140px, 1fr) fit-content(62%);
+  grid-template-columns: minmax(240px, 30%) minmax(200px, 1fr) minmax(240px, 30%);
+  grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   background-image: none;
+}
+
+.run-view-bar {
+  grid-column: 1 / -1;
+}
+
+.run-canvas {
+  min-width: 0;
+  min-height: 0;
+  cursor: default;
+}
+
+.run-node.selected {
+  outline: 2px solid var(--lw-lilac);
+  outline-offset: 2px;
+}
+
+.run-edge {
+  cursor: pointer;
+}
+
+.run-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14px;
+  pointer-events: stroke;
+}
+
+.run-edge.selected .workflow-edge,
+.run-edge:hover .workflow-edge {
+  stroke: #fff;
+  stroke-width: 3px;
+}
+
+.run-properties {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px 16px;
+  border-left: 1px solid rgb(189 170 241 / 0.2);
+  background: rgb(30 30 34 / 0.6);
+  font-size: 12px;
+}
+
+.run-properties-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 14px 0 6px;
+  color: var(--lw-lilac);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.run-properties-heading:first-child {
+  margin-top: 0;
+}
+
+.run-properties-empty {
+  margin: 0;
+  opacity: 0.6;
+}
+
+.run-properties .run-facts {
+  margin-bottom: 10px;
+}
+
+.run-files,
+.run-carried {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-file {
+  display: grid;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid rgb(189 170 241 / 0.25);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.run-file:hover,
+.run-file:focus-visible {
+  border-color: var(--lw-lilac);
+  background: rgb(189 170 241 / 0.12);
+}
+
+.run-file-name {
+  overflow-wrap: anywhere;
+}
+
+.run-file-meta {
+  font-size: 11px;
+  opacity: 0.6;
+}
+
+.run-carried li {
+  padding: 6px 8px;
+  border-left: 2px solid var(--lw-lilac);
+  background: rgb(189 170 241 / 0.06);
+}
+
+.run-carried-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.run-trace-open {
+  padding: 2px 8px;
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* A harness's trace: sessions, turns that open, steps, and what happened in each, as DeepSeek Harness shows it. */
+.trace {
+  display: grid;
+  gap: 10px;
+}
+
+.trace-empty {
+  margin: 0;
+  opacity: 0.6;
+}
+
+.trace-session {
+  display: grid;
+  gap: 6px;
+}
+
+.trace-session-title {
+  margin: 0;
+  font-size: 12px;
+}
+
+.trace-fold > summary {
+  padding: 4px 6px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.trace-fold > summary:hover {
+  background: rgb(189 170 241 / 0.1);
+}
+
+.trace-turn {
+  border: 1px solid rgb(189 170 241 / 0.25);
+}
+
+.trace-turn > summary {
+  font-weight: 600;
+}
+
+.trace-steps {
+  display: grid;
+  gap: 8px;
+  padding: 6px 8px 8px;
+}
+
+.trace-step {
+  display: grid;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px dashed rgb(189 170 241 / 0.35);
+}
+
+.trace-step-title,
+.trace-label {
+  font-size: 11px;
+  opacity: 0.6;
+}
+
+.trace-who {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--lw-lilac);
+  font-size: 11px;
+}
+
+.trace-user .trace-text {
+  padding: 6px 8px;
+  background: rgb(59 33 160 / 0.45);
+}
+
+.trace-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.trace-muted > summary {
+  opacity: 0.6;
+}
+
+.trace-tool {
+  border: 1px solid rgb(189 170 241 / 0.25);
+}
+
+.trace-tool.failed {
+  border-color: #ff6b6b;
+}
+
+.trace-tool-body {
+  display: grid;
+  gap: 4px;
+  padding: 4px 8px 8px;
+}
+
+.trace-pre {
+  max-height: 320px;
+  margin: 0;
+  overflow: auto;
+  padding: 6px 8px;
+  background: rgb(0 0 0 / 0.3);
+  font: inherit;
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.trace-pre.failed {
+  color: #ff9b9b;
+}
+
+.trace-note {
+  font-size: 11px;
+  font-style: italic;
+  opacity: 0.7;
+}
+
+.trace-plan {
+  margin: 0;
+  padding: 4px 8px;
+  list-style: none;
+}
+
+.window-body.run-trace-body {
+  overflow: auto;
+  background: rgb(30 30 34 / 0.96);
+  padding: 12px 14px;
+  font-size: 12px;
+}
+
+/* One file of a run's environment. */
+.window-body.run-file-body {
+  display: grid;
+  background: rgb(30 30 34 / 0.96);
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.run-file-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgb(189 170 241 / 0.2);
+}
+
+.run-file-path {
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.run-file-bar a.form-button {
+  text-decoration: none;
+}
+
+.run-file-text {
+  margin: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.run-file-image {
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto;
+  object-fit: contain;
+}
+
+.run-file-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* The run window's folder row and the picker that walks the machine's folders. */
+.run-folder-row {
+  display: flex;
+  gap: 6px;
+}
+
+.run-folder-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.folder-picker {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  background: rgb(30 30 34 / 0.9);
+}
+
+.folder-picker[hidden] {
+  display: none;
+}
+
+.folder-picker-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.folder-picker-path {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.folder-picker-list {
+  max-height: 180px;
+  margin: 0;
+  overflow: auto;
+  padding: 0;
+  list-style: none;
+}
+
+.folder-picker-item {
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.folder-picker-item:hover,
+.folder-picker-item:focus-visible {
+  background: rgb(189 170 241 / 0.15);
+}
+
+.folder-picker-empty {
+  padding: 3px 6px;
+  opacity: 0.6;
+}
+
+.folder-picker-buttons {
+  display: flex;
+  gap: 6px;
 }
 
 .run-view-bar {
@@ -2271,10 +2637,11 @@ body {
    the harnesses' answers on the left under their names, and a rounded composer with a round send button. */
 .run-chat {
   display: grid;
+  min-width: 0;
   min-height: 0;
   grid-template-rows: minmax(0, 1fr) auto auto;
-  padding: 0 16px 14px;
-  border-top: 1px solid rgb(189 170 241 / 0.2);
+  padding: 0 12px 12px;
+  border-right: 1px solid rgb(189 170 241 / 0.2);
   background: rgb(30 30 34 / 0.6);
 }
 

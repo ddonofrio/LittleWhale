@@ -9,18 +9,36 @@
 //                                          {name, folder}, with the folder <home>/environments/<name> by default
 //   POST   /api/runs/<id>/pause|resume|restart|stop
 //   POST   /api/runs/<id>/messages        the user whose turn it is writes {text}
+//   PATCH  /api/runs/<id>                 change its {name, logGroup, environment}, as in a launch, even while it runs
+//   GET    /api/runs/<id>/trace?node=<n>  {events}: what the harness node's agents did, event by event
+//   GET    /api/runs/<id>/files           {folder, files: [{path, size, modifiedAt, changed, by}]}: the environment's
+//                                          files, `changed` when written since the run started, `by` the nodes whose
+//                                          tools wrote them
+//   GET    /api/runs/<id>/file?path=<p>   one file of the environment, as is
 //   DELETE /api/runs/<id>                 forget one
 //   GET    /api/log-groups                 {logGroups: [...]}
+//   PATCH  /api/log-groups/<id>            rename one: {name}
 //   GET    /api/environments               {environments: [...], root}: root is where new environments go
+//   PATCH  /api/environments/<id>          rename one or point it at another folder: {name, folder}; a folder left
+//                                          where its name put it follows the new name
+//   GET    /api/folders?path=<p>           {path, parent, folders}: the folders in one, for choosing an environment
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, normalize } from "node:path";
+import { dirname, extname, isAbsolute, join, normalize, relative } from "node:path";
 import { LIMITS, folderName, freeName, harnessAnswer, inputFor, isActive, normalizeRun, restartRun, sendFromUser, startState } from "./public/run.js";
 import { normalizeWorkflow } from "./public/workflow.js";
-import { createRunner } from "./runtime/runner.mjs";
+import { createRunner, readTrace } from "./runtime/runner.mjs";
+import { insideRoot } from "./runtime/cordis/harness-rules.mjs";
 
-const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|messages))?$/;
+const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|messages|trace|files|file))?$/;
+const NAMED_ROUTE = /^\/api\/(log-groups|environments)\/([a-f0-9-]{36})$/;
+/** Files listed of an environment, at most, and folders not walked. */
+const MAX_FILES = 2000;
+const SKIPPED = new Set([".git", "node_modules", ".venv", "__pycache__"]);
+const TYPES = { ".txt": "text/plain", ".md": "text/plain", ".json": "application/json", ".html": "text/plain", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml", ".pdf": "application/pdf" };
+/** Tools whose arguments name a file they write. */
+const WRITING_TOOLS = new Set(["write", "edit", "apply_patch", "str_replace_editor", "write_file", "edit_file"]);
 const UUID = /^[a-f0-9-]{36}$/;
 const MAX_RUN_BODY = 64 * 1024;
 const RUN_SHAPE =
@@ -103,31 +121,13 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
         return;
       }
       const logGroups = await readLogGroups();
-      let group = logGroups.find((item) => item.id === logGroup.id);
-      if (!group) {
-        if (typeof logGroup.name !== "string" || !logGroup.name.trim()) {
-          result = { status: 400, error: "No such log group." };
-          return;
-        }
-        group = { id: randomUUID(), name: freeName(logGroup.name, logGroups.map((item) => item.name)), createdAt: new Date().toISOString() };
-        logGroups.push(group);
-      }
       const environments = await readEnvironments();
-      let place = environments.find((item) => item.id === environment.id);
-      if (!place) {
-        if (typeof environment.name !== "string" || !environment.name.trim()) {
-          result = { status: 400, error: "No such environment." };
-          return;
-        }
-        const envName = freeName(environment.name, environments.map((item) => item.name));
-        const folder = environment.folder ? toFolder(environment.folder) : join(environmentsRoot, folderName(envName));
-        if (!folder) {
-          result = { status: 400, error: "The environment's folder must be an absolute path." };
-          return;
-        }
-        place = { id: randomUUID(), name: envName, folder, createdAt: new Date().toISOString() };
-        environments.push(place);
+      const places = resolvePlaces(logGroup, environment, logGroups, environments);
+      if (places.error) {
+        result = { status: 400, error: places.error };
+        return;
       }
+      const { group, place } = places;
       await mkdir(place.folder, { recursive: true });
       const run = {
         id: randomUUID(),
@@ -179,6 +179,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     restart: async (run) => {
       // The agents start over: their runtimes close, and the restarted run opens new sessions.
       await runner.close(run.id);
+      await runner.clearTraces(run.id);
       // A restart takes the workflow as it is now, and makes sure the environment's folder is still there.
       const workflow = (await readWorkflows()).find((item) => item.id === run.workflowId);
       if (!workflow?.startId) return { error: "The workflow is gone or has no start." };
@@ -188,6 +189,184 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     },
   };
 
+  /** Resolve a log group and an environment as a launch gives them: a saved one by id, or a new one by name. */
+  function resolvePlaces(logGroup, environment, logGroups, environments) {
+    let group = logGroups.find((item) => item.id === logGroup?.id);
+    if (!group) {
+      if (typeof logGroup?.name !== "string" || !logGroup.name.trim()) return { error: "No such log group." };
+      group = { id: randomUUID(), name: freeName(logGroup.name, logGroups.map((item) => item.name)), createdAt: new Date().toISOString() };
+      logGroups.push(group);
+    }
+    let place = environments.find((item) => item.id === environment?.id);
+    if (!place) {
+      if (typeof environment?.name !== "string" || !environment.name.trim()) return { error: "No such environment." };
+      const envName = freeName(environment.name, environments.map((item) => item.name));
+      const folder = environment.folder ? toFolder(environment.folder) : join(environmentsRoot, folderName(envName));
+      if (!folder) return { error: "The environment's folder must be an absolute path." };
+      place = { id: randomUUID(), name: envName, folder, createdAt: new Date().toISOString() };
+      environments.push(place);
+    }
+    return { group, place };
+  }
+
+  /** Change a run's name, log group, or environment; a run that moves to another folder restarts its runtimes there. */
+  async function editRun(id, body) {
+    const { name, logGroup, environment } = body ?? {};
+    if (name !== undefined && (typeof name !== "string" || !name.trim() || name.length > LIMITS.name)) return { status: 400, error: RUN_SHAPE };
+    let result = null;
+    let moved = false;
+    await serialize(async () => {
+      const runs = await readRuns();
+      const run = runs.find((item) => item.id === id);
+      if (!run) {
+        result = { status: 404, error: "No such run." };
+        return;
+      }
+      const logGroups = await readLogGroups();
+      const environments = await readEnvironments();
+      const places = resolvePlaces(logGroup ?? { id: run.logGroupId }, environment ?? { id: run.environmentId }, logGroups, environments);
+      if (places.error) {
+        result = { status: 400, error: places.error };
+        return;
+      }
+      await mkdir(places.place.folder, { recursive: true });
+      moved = places.place.id !== run.environmentId;
+      const changed = { ...run, name: name?.trim() ?? run.name, logGroupId: places.group.id, environmentId: places.place.id };
+      await writeState(files.logGroups, { logGroups });
+      await writeState(files.environments, { environments });
+      await writeState(files.runs, { runs: runs.map((item) => (item.id === id ? changed : item)) });
+      result = { status: 200, run: changed };
+    });
+    if (moved) await runner.close(id);
+    if (result.run) await settle(result.run);
+    return result;
+  }
+
+  /** Rename a log group or an environment; an environment may also point at another folder. */
+  async function editNamed(kind, id, body) {
+    const { name, folder } = body ?? {};
+    if (name !== undefined && (typeof name !== "string" || !name.trim() || name.length > LIMITS.name)) return { status: 400, error: "The name is empty or too long." };
+    let result = null;
+    let movedFolder = false;
+    await serialize(async () => {
+      const file = kind === "log-groups" ? files.logGroups : files.environments;
+      const key = kind === "log-groups" ? "logGroups" : "environments";
+      const items = kind === "log-groups" ? await readLogGroups() : await readEnvironments();
+      const item = items.find((entry) => entry.id === id);
+      if (!item) {
+        result = { status: 404, error: "Not found." };
+        return;
+      }
+      const others = items.filter((entry) => entry.id !== id).map((entry) => entry.name);
+      const changed = { ...item, name: name === undefined || name.trim() === item.name ? item.name : freeName(name, others) };
+      if (kind === "environments") {
+        const typed = folder === undefined || folder === "" ? null : toFolder(folder);
+        if (folder && !typed) {
+          result = { status: 400, error: "The environment's folder must be an absolute path." };
+          return;
+        }
+        const named = join(environmentsRoot, folderName(item.name));
+        if (typed && typed !== item.folder) changed.folder = typed;
+        else if (changed.name !== item.name && item.folder === named) {
+          // A folder where the environment's name put it follows the new name.
+          changed.folder = join(environmentsRoot, folderName(changed.name));
+          const exists = await stat(item.folder).then(() => true, () => false);
+          const taken = await stat(changed.folder).then(() => true, () => false);
+          if (exists && taken) {
+            result = { status: 409, error: `${changed.folder} already exists.` };
+            return;
+          }
+          if (exists) await rename(item.folder, changed.folder);
+        }
+        await mkdir(changed.folder, { recursive: true });
+        movedFolder = changed.folder !== item.folder;
+      }
+      await writeState(file, { [key]: items.map((entry) => (entry.id === id ? changed : entry)) });
+      result = { status: 200, item: changed };
+    });
+    // Runs working in a folder that moved start their runtimes again in the new one.
+    if (movedFolder) for (const run of await readRuns()) if (run.environmentId === id) await runner.close(run.id);
+    return result;
+  }
+
+  /** The folders inside one, for choosing an environment's folder anywhere on the machine. */
+  async function listFolders(value) {
+    let path = toFolder(value || "~") ?? homedir();
+    // A folder that does not exist yet opens at the nearest one that does.
+    while (dirname(path) !== path && !(await stat(path).then((info) => info.isDirectory(), () => false))) path = dirname(path);
+    try {
+      const entries = await readdir(path, { withFileTypes: true });
+      const folders = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith(".")).map((entry) => entry.name).sort((a, b) => a.localeCompare(b));
+      return { status: 200, body: { path, parent: dirname(path) === path ? null : dirname(path), folders } };
+    } catch {
+      return { status: 404, body: { error: `${path} cannot be read.` } };
+    }
+  }
+
+  /** The environment's files, newest first, with the ones the run wrote marked. */
+  async function runFiles(run) {
+    const place = (await readEnvironments()).find((item) => item.id === run.environmentId);
+    if (!place) return { folder: null, files: [] };
+    const by = new Map();
+    for (const nodeId of Object.keys(run.sessions ?? {}).concat(run.workflow.nodes.map((node) => node.id))) {
+      for (const event of await readTrace(home, run.id, nodeId)) {
+        if (event.type !== "tool/call" || !WRITING_TOOLS.has(event.data?.name)) continue;
+        let args;
+        try {
+          args = JSON.parse(event.data.arguments);
+        } catch {
+          continue;
+        }
+        for (const target of [args?.file_path, args?.filePath, args?.path].filter((item) => typeof item === "string")) {
+          const rel = isAbsolute(target) ? relative(place.folder, target) : normalize(target);
+          if (!rel.startsWith("..")) by.set(rel, [...new Set([...(by.get(rel) ?? []), nodeId])]);
+        }
+      }
+    }
+    const started = Date.parse(run.startedAt);
+    const found = [];
+    const walk = async (folder) => {
+      let entries;
+      try {
+        entries = await readdir(folder, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (found.length >= MAX_FILES) return;
+        const full = join(folder, entry.name);
+        if (entry.isDirectory()) {
+          if (!SKIPPED.has(entry.name)) await walk(full);
+        } else if (entry.isFile()) {
+          const info = await stat(full).catch(() => null);
+          if (!info) continue;
+          const path = relative(place.folder, full);
+          found.push({ path, size: info.size, modifiedAt: info.mtime.toISOString(), changed: info.mtimeMs >= started || by.has(path), by: by.get(path) ?? [] });
+        }
+      }
+    };
+    await walk(place.folder);
+    found.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
+    return { folder: place.folder, files: found };
+  }
+
+  /** Send one file of a run's environment. */
+  async function sendFile(res, run, path) {
+    const place = (await readEnvironments()).find((item) => item.id === run.environmentId);
+    if (!place || typeof path !== "string" || !path || !insideRoot(place.folder, path)) {
+      json(res, 404, { error: "No such file." });
+      return;
+    }
+    try {
+      const data = await readFile(join(place.folder, path));
+      const type = TYPES[extname(path).toLowerCase()] ?? (data.subarray(0, 8000).includes(0) ? "application/octet-stream" : "text/plain");
+      res.writeHead(200, { "content-type": type.startsWith("text/") || type === "application/json" ? `${type}; charset=utf-8` : type, "cache-control": "no-store" });
+      res.end(data);
+    } catch {
+      json(res, 404, { error: "No such file." });
+    }
+  }
+
   const handle = async function handle(req, res, path) {
     if (path === "/api/log-groups" && req.method === "GET") {
       json(res, 200, { logGroups: await readLogGroups() });
@@ -195,6 +374,17 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
     if (path === "/api/environments" && req.method === "GET") {
       json(res, 200, { environments: await readEnvironments(), root: environmentsRoot });
+      return true;
+    }
+    const named = NAMED_ROUTE.exec(path);
+    if (named && req.method === "PATCH") {
+      const result = await editNamed(named[1], named[2], await readJson(req, MAX_RUN_BODY));
+      json(res, result.status, result.item ?? { error: result.error });
+      return true;
+    }
+    if (path === "/api/folders" && req.method === "GET") {
+      const result = await listFolders(new URL(req.url, "http://x").searchParams.get("path"));
+      json(res, result.status, result.body);
       return true;
     }
     if (!path.startsWith("/api/runs")) return false;
@@ -217,7 +407,24 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       json(res, 200, { deleted: route[1] });
       return true;
     }
-    if (route && req.method === "POST" && route[2]) {
+    if (route && req.method === "PATCH" && !route[2]) {
+      const result = await editRun(route[1], await readJson(req, MAX_RUN_BODY));
+      json(res, result.status, result.run ? { ...result.run, activity: runner.activityOf(result.run.id) } : { error: result.error });
+      return true;
+    }
+    if (route && req.method === "GET" && ["trace", "files", "file"].includes(route[2])) {
+      const run = (await readRuns()).find((item) => item.id === route[1]);
+      if (!run) {
+        json(res, 404, { error: "No such run." });
+        return true;
+      }
+      const query = new URL(req.url, "http://x").searchParams;
+      if (route[2] === "trace") json(res, 200, { events: await readTrace(home, run.id, query.get("node") ?? "") });
+      else if (route[2] === "files") json(res, 200, await runFiles(run));
+      else await sendFile(res, run, query.get("path"));
+      return true;
+    }
+    if (route && req.method === "POST" && ["pause", "resume", "restart", "stop", "messages"].includes(route[2])) {
       const body = route[2] === "messages" ? await readJson(req, MAX_RUN_BODY) : null;
       const change = route[2] === "messages" ? (run) => sendFromUser(run, body?.text) : actions[route[2]];
       const result = await changeRun(route[1], change);

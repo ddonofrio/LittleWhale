@@ -175,17 +175,22 @@ The Workflows view works like Harnesses: **Add Workflow** first, then the saved 
 
 The Runs view lists the workflows, each with a green play button; a dot pulses green on a workflow with a run in progress, and turns amber while that run is paused. Opening a workflow shows its **run window**:
 
-- **Log group**: where the run will log. By default a new one, named after the workflow and the date and time (`Review 2026-12-09 12:00`), which can be renamed, or a saved one. Logs come later: for now the run only keeps its log group's id.
-- **Environment**: the folder the run's agents work in, the only place they may read and write. By default a new one, named like the log group, in `~/.littlewhale/environments/<name>`; its name and folder can be changed, or a saved environment chosen. Launching creates the folder.
-- **Launch** starts a run; **Pause** and **Resume** hold and release it; **Restart** clears its messages and starts it again from the workflow as it is now; **View** opens its canvas; **Stop** ends it. A workflow has one run in progress at a time; while it has one, the window shows its log group, environment, and start time.
+- **Name of the run**: by default the workflow's name and the date and time (`Review 2026-12-09 12:00`).
+- **Log group**: where the run will log. By default a new one, named like the run, or a saved one; its name can be changed, which renames a saved one. Logs come later: for now the run only keeps its log group's id.
+- **Environment**: the folder the run's agents work in, the only place they may read and write. By default a new one, named like the run, in `~/.littlewhale/environments/<name>`. Its folder can be any folder of the machine, typed or chosen with **Browse…**, and a saved environment can be chosen instead. Typing a new name creates the environment; changing a saved one's name renames it, and renames its folder too while the folder is still where its name put it. The folder is created when it is missing.
+- **Launch** starts a run; **Save** applies changed settings to the run in progress (a run moved to another folder starts its harnesses again there, with their conversations); **Pause** and **Resume** hold and release it; **Restart** clears its messages and starts it again from the workflow as it is now; **View** opens its canvas; **Stop** ends it. A workflow has one run in progress at a time; its settings stay editable while it runs.
 
-A run in progress has an icon on the desktop, under My Little Whale, with its state and how long it has run; a double click opens the run window. Its canvas shows the workflow as it was launched: the node whose turn it is glows green, and a harness at work pulses. Below the canvas is a chat laid out like Unsloth Studio's: the user's messages in bubbles on the right, the harnesses' answers on the left, and a rounded composer with a round send button that shows when the turn is a user's. Enter sends; Shift+Enter starts a new line.
+A run in progress has an icon on the desktop, under My Little Whale, with its state and how long it has run; a double click opens the run window. **View** opens the run's canvas in three columns:
+
+- **Left, the chat**, laid out like Unsloth Studio's: the user's messages in bubbles on the right, the harnesses' answers on the left, and a rounded composer with a round send button that shows when the turn is a user's. Enter sends; Shift+Enter starts a new line.
+- **Middle, the workflow** as it was launched: the node whose turn it is glows green, and a harness at work pulses. A click on a node or an arrow selects it; a click on the empty canvas selects the run.
+- **Right, the properties** of what is selected. The run: its settings, state, and the files written in its environment since it started. A user: its turn, messages, and arrows. An arrow: what went along it. A harness: its state, session, the files its tools wrote, and its **trace**, laid out like DeepSeek Harness's: the harness's agent and each subagent, each turn (the latest open), each step, and in it what the agent was told, what it thought and said, and each tool call with its arguments and result. **Open in a window** shows the trace in a window of its own that keeps up with the run. A file opens in a window of its own: text, images, and PDFs show there, and **Open raw** gives the file as is.
 
 A message goes to every node the user's arrows reach. The harnesses among them work on it, and when the last one has answered, the turn comes back to the user who wrote ([`public/run.js`](public/run.js)). A workflow that starts at a harness tells it to begin; a harness's answer that no user asked for follows its arrows: the harnesses it reaches work on it, and the first user it reaches has the next turn. A run where no harness works and no user has the turn has **finished**. While a harness works, the chat and its node say what it is doing; an answer that says why a harness could not work shows in red.
 
 ### The runtime
 
-Everything runs in Cordis, on DeepSeek Harness ([`runtime/`](runtime)). Each harness node of a run is one DeepSeek Harness runtime, `dsh --profile sdk` from [`../vendor/deepseek`](../vendor/deepseek), driven through its SDK client. It starts on the node's first message and keeps one session per node, so a harness remembers the run's conversation; the session id is saved in the run, a restarted server resumes it, and Restart and Stop close the runtimes. [`runtime/dsh-patch.mjs`](runtime/dsh-patch.mjs) writes the Cordis patch the runtime starts with, in `~/.littlewhale/runs/<run>/`:
+Everything runs in Cordis, on DeepSeek Harness ([`runtime/`](runtime)). Each harness node of a run is one DeepSeek Harness runtime, `dsh --profile sdk` from [`../vendor/deepseek`](../vendor/deepseek), driven through its SDK client. Each node's session events are kept in `~/.littlewhale/runs/<run>/<node>.trace.jsonl` for its trace (the request's tool list left out, long texts cut); a restart clears them. It starts on the node's first message and keeps one session per node, so a harness remembers the run's conversation; the session id is saved in the run, a restarted server resumes it, and Restart and Stop close the runtimes. [`runtime/dsh-patch.mjs`](runtime/dsh-patch.mjs) writes the Cordis patch the runtime starts with, in `~/.littlewhale/runs/<run>/`:
 
 - the providers the agents use become `llm-pi-ai` routes; their keys go to the runtime in its environment, never in the patch;
 - each agent of the harness's swarms becomes an agent preset: its prompts are its persona, and its tools mount the DeepSeek Harness plugins that run them (files, search, shell, todo, web, subagents, messaging), whichever harness the tool came from. The root agent runs the preset of the swarm's starting agent, and the launch tool offers the swarm's launchable agents;
@@ -224,8 +229,14 @@ The server keeps runs in `runs.json`, log groups in `log-groups.json`, and envir
 | `POST /api/runs` | Launch one from `{workflowId, name, logGroup, environment}`: `logGroup` is `{id}` or `{name}`, `environment` is `{id}` or `{name, folder}` |
 | `POST /api/runs/<id>/pause`, `resume`, `restart`, `stop` | Change its state |
 | `POST /api/runs/<id>/messages` | The user whose turn it is writes `{text}` |
+| `PATCH /api/runs/<id>` | Change its `{name, logGroup, environment}`, given as in a launch, while it runs |
+| `GET /api/runs/<id>/trace?node=<node>` | `{events}`: the harness node's session events, its subagents' included |
+| `GET /api/runs/<id>/files` | `{folder, files}`: the environment's files, each with `changed` (written since the run started) and `by` (the nodes whose tools wrote it) |
+| `GET /api/runs/<id>/file?path=<path>` | One file of the environment, as is; nothing outside it |
 | `DELETE /api/runs/<id>` | Forget it |
 | `GET /api/log-groups`, `GET /api/environments` | The saved log groups; the saved environments and the folder new ones go in |
+| `PATCH /api/log-groups/<id>`, `PATCH /api/environments/<id>` | Rename one: `{name}`; an environment also takes `{folder}` |
+| `GET /api/folders?path=<path>` | `{path, parent, folders}`: the folders inside one, for choosing an environment's folder; a missing path opens at its nearest parent |
 
 ## Saved layout
 

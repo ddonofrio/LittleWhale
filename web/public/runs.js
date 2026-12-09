@@ -7,6 +7,7 @@ import { request } from "/api.js";
 import { iconItem, onOpen } from "/finder-items.js";
 import { harnessSvg } from "/harnesses.js";
 import { LIMITS, defaultRunName, folderName, isActive } from "/run.js";
+import { openFileWindow, traceElement } from "/run-trace.js";
 import { NODE, userSvg, workflowSvg } from "/workflows.js";
 import { openWindow, setWindowCloseHandler } from "/window.js";
 
@@ -162,21 +163,28 @@ export async function openRun(workflowId) {
     return;
   }
   win.querySelector(".window-title").textContent = `Run ${workflow.name}`;
-  win.style.height = `${Math.max(260, Math.min(680, desktop().clientHeight - win.offsetTop - 24))}px`;
+  win.style.height = `${Math.max(260, Math.min(720, desktop().clientHeight - win.offsetTop - 24))}px`;
   body.classList.add("provider-form-body");
   body.innerHTML = `
     <form class="provider-form run-form">
       <div class="run-head"><span class="run-head-icon">${playSvg()}</span><div><h3 class="run-title"></h3><p class="run-state"></p></div></div>
+      <label>Name of the run<input name="runName" autocomplete="off" maxlength="${LIMITS.name}"></label>
       <label>Log group<select name="logGroup"></select></label>
-      <label data-part="new-log-group">Name of the new log group<input name="logGroupName" autocomplete="off" maxlength="${LIMITS.name}"></label>
+      <label>Log group name<input name="logGroupName" autocomplete="off" maxlength="${LIMITS.name}"></label>
       <label>Environment<select name="environment"></select></label>
-      <label data-part="new-environment">Name of the new environment<input name="environmentName" autocomplete="off" maxlength="${LIMITS.name}"></label>
-      <label data-part="new-environment">Folder<input name="folder" autocomplete="off" spellcheck="false" maxlength="${LIMITS.folder}"></label>
+      <label>Environment name<input name="environmentName" autocomplete="off" maxlength="${LIMITS.name}"></label>
+      <label>Folder<span class="run-folder-row"><input name="folder" autocomplete="off" spellcheck="false" maxlength="${LIMITS.folder}"><button type="button" class="form-button" data-action="browse">Browse…</button></span></label>
+      <div class="folder-picker" hidden>
+        <div class="folder-picker-bar"><button type="button" class="form-button" data-picker="up">Up</button><span class="folder-picker-path"></span></div>
+        <ul class="folder-picker-list"></ul>
+        <div class="folder-picker-buttons"><button type="button" class="form-button primary" data-picker="choose">Use this folder</button><button type="button" class="form-button" data-picker="cancel">Cancel</button></div>
+      </div>
       <dl class="run-facts"></dl>
-      <p class="provider-form-note">The run's agents will read and write only in its environment's folder. Logs come later; for now the run keeps its log group's id.</p>
+      <p class="provider-form-note">The run's agents read and write only in its environment's folder, which can be any folder. Renaming an environment renames its folder when the folder is still where its name put it. Logs come later; for now the run keeps its log group's id.</p>
       <p class="run-error" role="alert"></p>
       <div class="provider-form-buttons run-buttons">
         <button type="button" class="form-button primary" data-action="launch">Launch</button>
+        <button type="button" class="form-button" data-action="save">Save</button>
         <button type="button" class="form-button" data-action="pause">Pause</button>
         <button type="button" class="form-button" data-action="restart">Restart</button>
         <button type="button" class="form-button" data-action="view">View</button>
@@ -184,69 +192,148 @@ export async function openRun(workflowId) {
       </div>
     </form>`;
   const form = body.querySelector("form");
-  const { logGroup, logGroupName, environment, environmentName, folder } = form.elements;
+  const { runName, logGroup, logGroupName, environment, environmentName, folder } = form.elements;
   const button = (action) => form.querySelector(`[data-action="${action}"]`);
   const error = form.querySelector(".run-error");
   form.querySelector(".run-title").textContent = workflow.name;
 
-  // The next run's settings: a new log group and a new environment, both named after the workflow and the time.
   const fill = (select, items, newLabel) => {
+    const value = select.value;
     select.replaceChildren(new Option(newLabel, "new"), ...items.map((item) => new Option(item.name, item.id)));
+    if ([...select.options].some((option) => option.value === value)) select.value = value;
+  };
+  const reloadPlaces = async () => {
+    [{ logGroups }, { environments, root }] = await Promise.all([request("GET", "/api/log-groups"), request("GET", "/api/environments")]);
+    fill(logGroup, logGroups, "New log group");
+    fill(environment, environments, "New environment");
+    document.dispatchEvent(new Event("run-places-changed"));
   };
   fill(logGroup, logGroups, "New log group");
   fill(environment, environments, "New environment");
+
+  // What the fields hold: the run in progress's settings, or a new log group and environment named for the time.
   let defaultName = defaultRunName(workflow.name);
-  logGroupName.value = defaultName;
-  environmentName.value = defaultName;
   let folderEdited = false;
-  const defaultFolder = () => `${root}/${folderName(environmentName.value || defaultName)}`;
-  folder.value = defaultFolder();
-  folder.placeholder = defaultFolder();
+  let dirty = false;
+  const namedFolder = (name) => `${root}/${folderName(name || defaultName)}`;
+  const savedEnvironment = () => environments.find((item) => item.id === environment.value);
+  const savedGroup = () => logGroups.find((item) => item.id === logGroup.value);
+  const showGroup = () => {
+    logGroupName.value = savedGroup()?.name ?? defaultName;
+  };
+  const showEnvironment = () => {
+    const place = savedEnvironment();
+    environmentName.value = place?.name ?? defaultName;
+    folder.value = place?.folder ?? namedFolder(environmentName.value);
+    folderEdited = false;
+  };
+  const setDefaults = () => {
+    defaultName = defaultRunName(workflow.name);
+    runName.value = defaultName;
+    logGroup.value = "new";
+    environment.value = "new";
+    showGroup();
+    showEnvironment();
+    dirty = false;
+  };
+  setDefaults();
+  logGroup.addEventListener("change", () => {
+    showGroup();
+    dirty = true;
+  });
+  environment.addEventListener("change", () => {
+    showEnvironment();
+    dirty = true;
+  });
   environmentName.addEventListener("input", () => {
-    if (!folderEdited) folder.value = defaultFolder();
+    // A folder where the name puts it follows the name, for a new environment and a saved one alike.
+    const place = savedEnvironment();
+    const following = !folderEdited && (!place || place.folder === namedFolder(place.name));
+    if (following) folder.value = namedFolder(environmentName.value);
   });
   folder.addEventListener("input", () => {
     folderEdited = true;
   });
-  const showNewFields = () => {
-    for (const el of form.querySelectorAll('[data-part="new-log-group"]')) el.hidden = logGroup.value !== "new";
-    for (const el of form.querySelectorAll('[data-part="new-environment"]')) el.hidden = environment.value !== "new";
+  form.addEventListener("input", () => {
+    dirty = true;
+    showButtons();
+  });
+
+  // Choosing any folder of the machine, a level at a time.
+  const picker = form.querySelector(".folder-picker");
+  let pickerPath = "";
+  const browse = async (path) => {
+    const answer = await call("GET", `/api/folders?path=${encodeURIComponent(path)}`).catch(() => ({ ok: false, body: {} }));
+    if (!answer.ok) {
+      error.textContent = answer.body.error ?? "The folder cannot be read.";
+      return;
+    }
+    pickerPath = answer.body.path;
+    picker.querySelector(".folder-picker-path").textContent = pickerPath;
+    picker.querySelector('[data-picker="up"]').disabled = !answer.body.parent;
+    picker.querySelector('[data-picker="up"]').dataset.parent = answer.body.parent ?? "";
+    const list = picker.querySelector(".folder-picker-list");
+    list.replaceChildren(
+      ...answer.body.folders.map((name) => {
+        const li = document.createElement("li");
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "folder-picker-item";
+        item.textContent = name;
+        item.addEventListener("click", () => browse(`${pickerPath.replace(/\/$/, "")}/${name}`));
+        li.append(item);
+        return li;
+      }),
+    );
+    if (!answer.body.folders.length) list.innerHTML = `<li class="folder-picker-empty">No folders inside.</li>`;
+    picker.hidden = false;
   };
-  logGroup.addEventListener("change", showNewFields);
-  environment.addEventListener("change", showNewFields);
-  showNewFields();
+  button("browse").addEventListener("click", () => browse(folder.value.trim() || "~"));
+  picker.querySelector('[data-picker="up"]').addEventListener("click", (event) => browse(event.currentTarget.dataset.parent));
+  picker.querySelector('[data-picker="cancel"]').addEventListener("click", () => {
+    picker.hidden = true;
+  });
+  picker.querySelector('[data-picker="choose"]').addEventListener("click", () => {
+    folder.value = pickerPath;
+    folderEdited = true;
+    dirty = true;
+    picker.hidden = true;
+    showButtons();
+  });
 
   let run = null; // the run in progress, or the latest one
+  let active = false;
+  function showButtons() {
+    button("launch").disabled = active || !workflow.startId;
+    button("save").disabled = !active || !dirty;
+    button("pause").disabled = !active;
+    button("pause").textContent = run?.status === "paused" ? "Resume" : "Pause";
+    button("restart").disabled = !active;
+    button("stop").disabled = !active;
+    button("view").disabled = !run;
+  }
   const show = (latest) => {
     const mine = latest.filter((item) => item.workflowId === workflowId);
     run = mine.find(isActive) ?? mine[0] ?? null;
-    const active = Boolean(run && isActive(run));
+    const wasActive = active;
+    active = Boolean(run && isActive(run));
     form.querySelector(".run-state").textContent = run ? `${run.name}: ${runStatus(run)}${active ? ` · ${elapsed(run)}` : ""}` : "Not run yet";
-    // Once a run stops, the next one gets a new log group and environment again, named for the time now.
-    if (!active && form.dataset.active === "true") {
-      logGroup.value = "new";
-      environment.value = "new";
-      defaultName = defaultRunName(workflow.name);
-      logGroupName.value = environmentName.value = defaultName;
-      folderEdited = false;
-      folder.value = defaultFolder();
-    }
     form.dataset.active = String(active);
-    for (const el of form.querySelectorAll("select, input")) el.disabled = active;
-    if (active) {
-      // A run in progress shows what it uses; its settings change only for the next run.
+    // A run in progress shows its own settings, which can change while it runs; once it stops, the fields offer
+    // a new run again.
+    if (active && (!wasActive || !dirty)) {
+      runName.value = run.name;
       logGroup.value = run.logGroupId;
       environment.value = run.environmentId;
-      for (const el of form.querySelectorAll("[data-part]")) el.hidden = true;
-    } else showNewFields();
+      showGroup();
+      showEnvironment();
+      dirty = false;
+    } else if (!active && wasActive) setDefaults();
     const facts = form.querySelector(".run-facts");
     facts.replaceChildren();
     if (active) {
-      const group = logGroups.find((item) => item.id === run.logGroupId);
-      const place = environments.find((item) => item.id === run.environmentId);
       for (const [term, value] of [
-        ["Log group", group ? `${group.name} (${run.logGroupId})` : run.logGroupId],
-        ["Environment", place ? `${place.name}: ${place.folder}` : run.environmentId],
+        ["Log group id", run.logGroupId],
         ["Started", new Date(run.startedAt).toLocaleString()],
       ]) {
         const dt = document.createElement("dt");
@@ -256,12 +343,7 @@ export async function openRun(workflowId) {
         facts.append(dt, dd);
       }
     }
-    button("launch").disabled = active || !workflow.startId;
-    button("pause").disabled = !active;
-    button("pause").textContent = run?.status === "paused" ? "Resume" : "Pause";
-    button("restart").disabled = !active;
-    button("stop").disabled = !active;
-    button("view").disabled = !run;
+    showButtons();
   };
   const stopWatching = watchRuns(show);
   setWindowCloseHandler(win, stopWatching);
@@ -274,20 +356,46 @@ export async function openRun(workflowId) {
     return answer;
   };
 
+  /** Rename the saved log group and environment the fields name, and point the environment at its folder. */
+  const saveNamed = async () => {
+    const group = savedGroup();
+    if (group && logGroupName.value.trim() && logGroupName.value.trim() !== group.name) {
+      if (!(await act("PATCH", `/api/log-groups/${group.id}`, { name: logGroupName.value.trim() })).ok) return false;
+    }
+    const place = savedEnvironment();
+    if (place) {
+      const change = {};
+      if (environmentName.value.trim() && environmentName.value.trim() !== place.name) change.name = environmentName.value.trim();
+      if (folderEdited && folder.value.trim() && folder.value.trim() !== place.folder) change.folder = folder.value.trim();
+      if (Object.keys(change).length && !(await act("PATCH", `/api/environments/${place.id}`, change)).ok) return false;
+    }
+    return true;
+  };
+  const chosen = () => ({
+    name: runName.value.trim() || defaultName,
+    logGroup: logGroup.value === "new" ? { name: logGroupName.value.trim() || defaultName } : { id: logGroup.value },
+    environment:
+      environment.value === "new"
+        ? { name: environmentName.value.trim() || defaultName, folder: folder.value.trim() }
+        : { id: environment.value },
+  });
+
   button("launch").addEventListener("click", async () => {
-    const answer = await act("POST", "/api/runs", {
-      workflowId,
-      name: logGroup.value === "new" ? logGroupName.value.trim() || defaultName : defaultName,
-      logGroup: logGroup.value === "new" ? { name: logGroupName.value.trim() || defaultName } : { id: logGroup.value },
-      environment: environment.value === "new" ? { name: environmentName.value.trim() || defaultName, folder: folder.value.trim() } : { id: environment.value },
-    });
+    if (!(await saveNamed())) return;
+    const answer = await act("POST", "/api/runs", { workflowId, ...chosen() });
     if (!answer.ok) return;
-    // The new log group and environment join the lists, for the facts shown and the next run.
-    [{ logGroups }, { environments }] = await Promise.all([request("GET", "/api/log-groups"), request("GET", "/api/environments")]);
-    fill(logGroup, logGroups, "New log group");
-    fill(environment, environments, "New environment");
+    await reloadPlaces();
+    dirty = false;
     show([answer.body, ...runs.filter((item) => item.id !== answer.body.id)]);
     openRunView(answer.body.id, answer.body);
+  });
+  button("save").addEventListener("click", async () => {
+    if (!run || !(await saveNamed())) return;
+    const answer = await act("PATCH", `/api/runs/${run.id}`, chosen());
+    await reloadPlaces();
+    if (!answer.ok) return;
+    dirty = false;
+    show([answer.body, ...runs.filter((item) => item.id !== answer.body.id)]);
   });
   button("pause").addEventListener("click", () => run && act("POST", `/api/runs/${run.id}/${run.status === "paused" ? "resume" : "pause"}`));
   button("restart").addEventListener("click", () => run && act("POST", `/api/runs/${run.id}/restart`));
@@ -296,25 +404,20 @@ export async function openRun(workflowId) {
 }
 
 /**
- * Open a run's canvas: the workflow as it was launched, and the chat where the user writes on their turn.
+ * Open a run's canvas: the chat on the left, the workflow as it was launched in the middle, and on the right the
+ * properties of what is selected: the run itself, a node, or an arrow. A harness shows its trace there, and the
+ * run and its harnesses list the files of the environment they wrote, each opening in its own window.
  * `initial` is the run as the caller has it, shown until the watched list holds it.
  */
 export function openRunView(runId, initial = null) {
   const win = openWindow({ id: `run-view-${runId}`, title: "Run", host: desktop() });
   const body = win.querySelector(".window-body");
   if (body.childElementCount) return;
-  win.style.width = `${Math.max(420, Math.min(1080, desktop().clientWidth - win.offsetLeft - 24))}px`;
-  win.style.height = `${Math.max(320, Math.min(760, desktop().clientHeight - win.offsetTop - 24))}px`;
+  win.style.width = `${Math.max(640, Math.min(1400, desktop().clientWidth - win.offsetLeft - 24))}px`;
+  win.style.height = `${Math.max(360, Math.min(820, desktop().clientHeight - win.offsetTop - 24))}px`;
   body.classList.add("run-view");
   body.innerHTML = `
     <div class="run-view-bar"><span class="run-view-status"></span><span class="workflow-hint"></span></div>
-    <div class="workflow-canvas">
-      <div class="workflow-stage">
-        <svg class="workflow-edges"><defs>
-          <marker id="run-arrow-${runId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#BDAAF1"/></marker>
-        </defs><g data-part="edges"></g></svg>
-      </div>
-    </div>
     <section class="run-chat" aria-label="Chat">
       <div class="run-chat-log"><ol class="run-chat-thread"></ol></div>
       <p class="run-chat-note"></p>
@@ -322,34 +425,62 @@ export function openRunView(runId, initial = null) {
         <textarea name="text" rows="1" maxlength="${LIMITS.text}" aria-label="Message"></textarea>
         <button type="submit" class="run-send" aria-label="Send"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
       </form>
-    </section>`;
+    </section>
+    <div class="workflow-canvas run-canvas">
+      <div class="workflow-stage">
+        <svg class="workflow-edges"><defs>
+          <marker id="run-arrow-${runId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#BDAAF1"/></marker>
+        </defs><g data-part="edges"></g></svg>
+      </div>
+    </div>
+    <aside class="run-properties" aria-label="Properties"></aside>`;
+  const canvas = body.querySelector(".run-canvas");
   const stage = body.querySelector(".workflow-stage");
   stage.style.width = `${STAGE.width}px`;
   stage.style.height = `${STAGE.height}px`;
   const edgeLayer = body.querySelector('[data-part="edges"]');
+  const panel = body.querySelector(".run-properties");
   const log = body.querySelector(".run-chat-log");
   const thread = body.querySelector(".run-chat-thread");
   const note = body.querySelector(".run-chat-note");
   const composer = body.querySelector(".run-composer");
   const textarea = composer.elements.text;
   const nodeElements = new Map();
+  const edgeElements = new Map();
   let run = null;
   let drawnWorkflow = "";
   let drawnThread = "";
+  let drawnPanel = "";
+  let selected = { kind: "run" };
+  let files = { folder: null, files: [] };
+  let trace = [];
+  let places = { logGroups: [], environments: [] };
 
   function drawWorkflow(workflow) {
     for (const el of nodeElements.values()) el.remove();
     nodeElements.clear();
+    edgeElements.clear();
     for (const node of workflow.nodes) {
       const el = document.createElement("div");
       el.className = "workflow-node run-node";
       el.dataset.kind = node.kind;
+      el.tabIndex = 0;
       el.innerHTML = `<span class="workflow-node-icon"></span><span class="workflow-node-text"><span class="workflow-node-label"></span><span class="workflow-node-detail"></span></span><span class="workflow-start">Start</span>`;
       el.querySelector(".workflow-node-icon").innerHTML = node.kind === "user" ? userSvg() : harnessSvg();
       el.querySelector(".workflow-node-label").textContent = node.label;
       el.classList.toggle("start", node.id === workflow.startId);
       el.style.left = `${node.x}px`;
       el.style.top = `${node.y}px`;
+      el.addEventListener("click", (event) => {
+        event.stopPropagation();
+        select({ kind: "node", id: node.id });
+      });
+      el.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          select({ kind: "node", id: node.id });
+        }
+      });
       stage.append(el);
       nodeElements.set(node.id, el);
     }
@@ -367,11 +498,24 @@ export function openRunView(runId, initial = null) {
           start = { x: start.x + shift.x, y: start.y + shift.y };
           end = { x: end.x + shift.x, y: end.y + shift.y };
         }
+        const group = document.createElementNS(SVG_NS, "g");
+        group.setAttribute("class", "run-edge");
+        const d = `M${start.x} ${start.y}L${end.x} ${end.y}`;
+        // A wide, invisible line under the arrow makes it easy to click.
+        const hit = document.createElementNS(SVG_NS, "path");
+        hit.setAttribute("class", "run-edge-hit");
+        hit.setAttribute("d", d);
         const line = document.createElementNS(SVG_NS, "path");
         line.setAttribute("class", "workflow-edge");
-        line.setAttribute("d", `M${start.x} ${start.y}L${end.x} ${end.y}`);
+        line.setAttribute("d", d);
         line.setAttribute("marker-end", `url(#run-arrow-${runId})`);
-        return line;
+        group.append(hit, line);
+        group.addEventListener("click", (event) => {
+          event.stopPropagation();
+          select({ kind: "edge", from: edge.from, to: edge.to });
+        });
+        edgeElements.set(`${edge.from}>${edge.to}`, group);
+        return group;
       }),
     );
   }
@@ -401,7 +545,156 @@ export function openRunView(runId, initial = null) {
     if (atBottom || !drawnThread) log.scrollTop = log.scrollHeight;
   }
 
+  // ---- The properties panel ----
+
+  function select(next) {
+    selected = next;
+    for (const [id, el] of nodeElements) el.classList.toggle("selected", next.kind === "node" && next.id === id);
+    for (const [key, el] of edgeElements) el.classList.toggle("selected", next.kind === "edge" && key === `${next.from}>${next.to}`);
+    drawnPanel = "";
+    refreshDetails();
+  }
+  canvas.addEventListener("click", () => select({ kind: "run" }));
+
+  /** Load what the selection shows that the run list lacks: the files, and a harness's trace. */
+  async function refreshDetails() {
+    if (!run) return;
+    const node = selected.kind === "node" ? run.workflow.nodes.find((item) => item.id === selected.id) : null;
+    const [nextFiles, nextTrace] = await Promise.all([
+      request("GET", `/api/runs/${runId}/files`).catch(() => files),
+      node?.kind === "harness" ? request("GET", `/api/runs/${runId}/trace?node=${node.id}`).then((answer) => answer.events, () => trace) : Promise.resolve([]),
+    ]);
+    files = nextFiles;
+    trace = nextTrace;
+    drawPanel();
+  }
+
+  const fact = (list, term, value) => {
+    const dt = document.createElement("dt");
+    dt.textContent = term;
+    const dd = document.createElement("dd");
+    if (value instanceof Node) dd.append(value);
+    else dd.textContent = value;
+    list.append(dt, dd);
+  };
+  const heading = (text) => {
+    const h = document.createElement("h4");
+    h.className = "run-properties-heading";
+    h.textContent = text;
+    return h;
+  };
+
+  /** The files of the environment as a list of buttons that open them; `onlyBy` keeps a harness's own. */
+  function fileList(onlyBy = null) {
+    const wrap = document.createElement("div");
+    const shown = files.files.filter((file) => (onlyBy ? file.by.includes(onlyBy) : file.changed));
+    if (!shown.length) {
+      const empty = document.createElement("p");
+      empty.className = "run-properties-empty";
+      empty.textContent = onlyBy ? "This harness has written no files yet." : "No files written since the run started.";
+      wrap.append(empty);
+    } else {
+      const list = document.createElement("ul");
+      list.className = "run-files";
+      for (const file of shown.slice(0, 200)) {
+        const li = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "run-file";
+        button.title = `${files.folder}/${file.path}`;
+        button.innerHTML = `<span class="run-file-name"></span><span class="run-file-meta"></span>`;
+        button.querySelector(".run-file-name").textContent = file.path;
+        button.querySelector(".run-file-meta").textContent = `${formatSize(file.size)} · ${new Date(file.modifiedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+        button.addEventListener("click", () => openFileWindow(runId, file.path));
+        li.append(button);
+        list.append(li);
+      }
+      wrap.append(list);
+    }
+    return wrap;
+  }
+
+  function drawPanel() {
+    const key = JSON.stringify([selected, run.status, run.turn, run.waitingOn, run.activity ?? {}, run.messages.length, run.name, run.environmentId, run.logGroupId, files, trace.length]);
+    if (key === drawnPanel) return;
+    drawnPanel = key;
+    const scroll = panel.scrollTop;
+    const openFolds = new Set([...panel.querySelectorAll("details[open] > summary")].map((item) => item.textContent));
+    panel.replaceChildren();
+    const facts = document.createElement("dl");
+    facts.className = "run-facts";
+    if (selected.kind === "run") {
+      panel.append(heading("Run"));
+      const group = places.logGroups.find((item) => item.id === run.logGroupId);
+      const place = places.environments.find((item) => item.id === run.environmentId);
+      fact(facts, "Name", run.name);
+      fact(facts, "Status", runStatus(run));
+      fact(facts, "Workflow", run.workflow.name);
+      fact(facts, "Started", new Date(run.startedAt).toLocaleString());
+      fact(facts, "Log group", group ? group.name : run.logGroupId);
+      fact(facts, "Environment", place ? `${place.name}: ${place.folder}` : (files.folder ?? run.environmentId));
+      fact(facts, "Messages", String(run.messages.length));
+      const settings = document.createElement("button");
+      settings.type = "button";
+      settings.className = "form-button";
+      settings.textContent = "Edit settings";
+      settings.addEventListener("click", () => openRun(run.workflowId));
+      panel.append(facts, settings, heading("Files written"), fileList());
+    } else if (selected.kind === "node") {
+      const node = run.workflow.nodes.find((item) => item.id === selected.id);
+      if (!node) return select({ kind: "run" });
+      panel.append(heading(node.kind === "user" ? "User" : "Harness"));
+      fact(facts, "Name", node.label);
+      fact(facts, "Start", node.id === run.workflow.startId ? "Yes" : "No");
+      const state =
+        run.turn === node.id ? "Its turn" : run.waitingOn.includes(node.id) ? (run.status === "paused" ? "Paused" : (run.activity?.[node.id] ?? "Working")) : "Idle";
+      fact(facts, "State", state);
+      const sent = run.messages.filter((message) => message.from === node.id).length;
+      const received = run.messages.filter((message) => message.to.includes(node.id)).length;
+      fact(facts, "Messages", `${sent} sent, ${received} received`);
+      const outgoing = run.workflow.edges.filter((edge) => edge.from === node.id).map((edge) => labelOf(run, edge.to));
+      const incoming = run.workflow.edges.filter((edge) => edge.to === node.id).map((edge) => labelOf(run, edge.from));
+      fact(facts, "Sends to", outgoing.join(", ") || "Nobody");
+      fact(facts, "Hears from", incoming.join(", ") || "Nobody");
+      if (node.kind === "harness") fact(facts, "Session", run.sessions?.[node.id] ?? "Not started");
+      panel.append(facts);
+      if (node.kind === "harness") {
+        panel.append(heading("Files written"), fileList(node.id));
+        const traceHead = heading("Trace");
+        const open = document.createElement("button");
+        open.type = "button";
+        open.className = "form-button run-trace-open";
+        open.textContent = "Open in a window";
+        open.addEventListener("click", () => openTraceWindow(runId, node, run.sessions?.[node.id] ?? null));
+        traceHead.append(open);
+        panel.append(traceHead, traceElement(trace, run.sessions?.[node.id] ?? null));
+      }
+    } else {
+      panel.append(heading("Arrow"));
+      fact(facts, "From", labelOf(run, selected.from));
+      fact(facts, "To", labelOf(run, selected.to));
+      const carried = run.messages.filter((message) => message.from === selected.from && message.to.includes(selected.to));
+      fact(facts, "Messages", String(carried.length));
+      panel.append(facts);
+      if (carried.length) {
+        const list = document.createElement("ol");
+        list.className = "run-carried";
+        for (const message of carried) {
+          const li = document.createElement("li");
+          li.innerHTML = `<span class="run-message-meta"></span><div class="run-carried-text"></div>`;
+          li.querySelector(".run-message-meta").textContent = new Date(message.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          li.querySelector(".run-carried-text").textContent = message.text;
+          list.append(li);
+        }
+        panel.append(heading("What went along it"), list);
+      }
+    }
+    for (const summary of panel.querySelectorAll("details > summary")) if (openFolds.has(summary.textContent)) summary.parentElement.open = true;
+    panel.scrollTop = scroll;
+  }
+
   function show(latest) {
+    const before = run;
     run = latest.find((item) => item.id === runId) ?? run;
     if (!run) return;
     win.querySelector(".window-title").textContent = run.name;
@@ -409,6 +702,7 @@ export function openRunView(runId, initial = null) {
     if (workflowKey !== drawnWorkflow) {
       drawWorkflow(run.workflow);
       drawnWorkflow = workflowKey;
+      select(selected);
     }
     for (const [id, el] of nodeElements) {
       el.classList.toggle("turn", run.status === "running" && run.turn === id);
@@ -418,7 +712,7 @@ export function openRunView(runId, initial = null) {
     }
     body.querySelector(".run-view-status").textContent = runStatus(run);
     body.querySelector(".run-view-status").dataset.status = run.status;
-    body.querySelector(".workflow-hint").textContent = `${run.workflow.name} · started ${new Date(run.startedAt).toLocaleString()}`;
+    body.querySelector(".workflow-hint").textContent = `${run.workflow.name} · started ${new Date(run.startedAt).toLocaleString()} · select a node or an arrow to see it`;
     const threadKey = JSON.stringify([run.status, run.waitingOn, run.messages.length, run.activity ?? {}]);
     if (threadKey !== drawnThread) {
       drawThread();
@@ -428,7 +722,6 @@ export function openRunView(runId, initial = null) {
     const writing = run.status === "running" && Boolean(run.turn);
     composer.hidden = !writing;
     textarea.placeholder = writing ? `Message as ${labelOf(run, run.turn)}…` : "";
-    body.querySelector(".run-chat").hidden = !writing && !run.messages.length && !run.waitingOn.length;
     note.textContent =
       run.status === "paused"
         ? "The run is paused: harnesses finish what they are doing and start nothing new. Resume it from its run window."
@@ -436,8 +729,11 @@ export function openRunView(runId, initial = null) {
           ? "The run has stopped."
           : run.status === "finished"
             ? "The run has finished: no harness is working and no user has the turn."
-            : "";
+            : !run.messages.length && !run.waitingOn.length && !writing
+              ? "Nothing has been said yet."
+              : "";
     note.hidden = !note.textContent;
+    if (before !== run) refreshDetails();
   }
 
   const fit = () => {
@@ -467,9 +763,54 @@ export function openRunView(runId, initial = null) {
     document.dispatchEvent(new Event("runs-changed"));
   });
 
+  const reloadPlaces = () =>
+    Promise.all([request("GET", "/api/log-groups"), request("GET", "/api/environments")])
+      .then(([groups, environments]) => {
+        places = { logGroups: groups.logGroups, environments: environments.environments };
+        drawnPanel = "";
+        if (run) drawPanel();
+      })
+      .catch(() => {});
+  reloadPlaces();
+  document.addEventListener("run-places-changed", reloadPlaces);
   if (initial) show([initial]);
-  setWindowCloseHandler(win, watchRuns(show));
+  const stopWatching = watchRuns(show);
+  setWindowCloseHandler(win, () => {
+    stopWatching();
+    document.removeEventListener("run-places-changed", reloadPlaces);
+  });
   textarea.focus();
+}
+
+/** Open a harness node's trace in a window of its own, refreshed while the window is open. */
+function openTraceWindow(runId, node, rootId) {
+  const win = openWindow({ id: `run-trace-${runId}-${node.id}`, title: `Trace: ${node.label}`, host: desktop() });
+  const body = win.querySelector(".window-body");
+  if (body.childElementCount) return;
+  win.style.width = `${Math.max(420, Math.min(860, desktop().clientWidth - win.offsetLeft - 24))}px`;
+  win.style.height = `${Math.max(320, Math.min(800, desktop().clientHeight - win.offsetTop - 24))}px`;
+  body.classList.add("run-trace-body");
+  let drawn = -1;
+  const load = async () => {
+    const events = await request("GET", `/api/runs/${runId}/trace?node=${node.id}`).then((answer) => answer.events, () => null);
+    if (!events || events.length === drawn) return;
+    drawn = events.length;
+    const openFolds = new Set([...body.querySelectorAll("details[open] > summary")].map((item) => item.textContent));
+    const scroll = body.scrollTop;
+    const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+    body.replaceChildren(traceElement(events, rootId));
+    for (const summary of body.querySelectorAll("details > summary")) if (openFolds.has(summary.textContent)) summary.parentElement.open = true;
+    body.scrollTop = atBottom ? body.scrollHeight : scroll;
+  };
+  load();
+  const timer = setInterval(load, POLL_MS);
+  setWindowCloseHandler(win, () => clearInterval(timer));
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function center(node) {
