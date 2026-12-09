@@ -17,17 +17,18 @@ import {
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
 const C = "33333333-3333-4333-8333-333333333333";
+const NONE = { fullContext: "none", compactedContext: "none", dialogue: "none", episodic: "none", plans: "none" };
 const agent = (id, name, extra = {}) => ({ id, name, description: `${name} for people`, toolDescription: "", models: [{ providerId: A, modelId: "m1" }], prompts: [], tools: [], ...extra });
 
 test("a swarm of one agent takes the defaults", () => {
   const swarm = normalizeSwarm({ name: " LittleWhale ", agents: [{ agentId: A }] });
   assert.deepEqual(swarm, {
     name: "LittleWhale",
-    agents: [{ agentId: A, startOnLaunch: true, memory: { fullContext: "none", compactedContext: "none", dialogue: "none", episodic: "none", plans: "none" } }],
+    agents: [{ agentId: A, startOnLaunch: true, memory: { fullContext: "readwrite", compactedContext: "readwrite", dialogue: "read", episodic: "readwrite", plans: "readwrite" } }],
     switchModel: true,
     switchEffort: true,
     subagents: { enabled: false, agentIds: [A], parallel: 1, serial: 4, stopOthers: false },
-    messaging: false,
+    messaging: true,
   });
 });
 
@@ -66,8 +67,9 @@ test("launchable agents are agents of the swarm, at least one: the first by defa
 });
 
 test("memory access is none, read, write, or readwrite; the dialogue is only read", () => {
-  const swarm = normalizeSwarm({ agents: [{ agentId: A, memory: { fullContext: "readwrite", episodic: "write", dialogue: "read", plans: "read" } }] });
-  assert.deepEqual(swarm.agents[0].memory, { fullContext: "readwrite", compactedContext: "none", dialogue: "read", episodic: "write", plans: "read" });
+  const swarm = normalizeSwarm({ agents: [{ agentId: A, memory: { fullContext: "none", episodic: "write", dialogue: "none", plans: "read" } }] });
+  // A memory the swarm does not mention takes the most access there is; one set to none stays so.
+  assert.deepEqual(swarm.agents[0].memory, { fullContext: "none", compactedContext: "readwrite", dialogue: "none", episodic: "write", plans: "read" });
   assert.equal(normalizeSwarm({ agents: [{ agentId: A, memory: { dialogue: "write" } }] }), null);
   assert.equal(normalizeSwarm({ agents: [{ agentId: A, memory: { plans: "list" } }] }), null);
   assert.deepEqual(MEMORY_TYPES.map((type) => type.id), ["fullContext", "compactedContext", "dialogue", "episodic", "plans"]);
@@ -106,13 +108,27 @@ test("setting the effort needs a model with more than one level; an unknown mode
 });
 
 test("every agent of a swarm needs the tool that lists its agents", () => {
-  const swarm = normalizeSwarm({ agents: [{ agentId: A }], switchModel: false, switchEffort: false });
+  const swarm = normalizeSwarm({ agents: [{ agentId: A, memory: NONE }], switchModel: false, switchEffort: false, messaging: false });
   assert.deepEqual(requiredTools(swarm, agent(A, "One")).map((need) => need.add), [TOOLS.listAgents]);
+});
+
+test("an agent with a single model gets no tool to switch models, whatever the swarm allows", () => {
+  const swarm = normalizeSwarm({ agents: [{ agentId: A, memory: NONE }], switchModel: true, switchEffort: false, messaging: false });
+  assert.deepEqual(requiredTools(swarm, agent(A, "One")).map((need) => need.add), [TOOLS.listAgents]);
+});
+
+test("a swarm left as it comes lets its agents message each other and use every memory", () => {
+  const swarm = normalizeSwarm({ agents: [{ agentId: A }], switchEffort: false });
+  assert.deepEqual(requiredTools(swarm, agent(A, "One")).map((need) => need.add), [
+    TOOLS.listAgents, TOOLS.waitAgent, TOOLS.sendMessage,
+    TOOLS.readContext, TOOLS.writeContext, TOOLS.resetContext, TOOLS.readCompactedContext, TOOLS.writeCompactedContext, TOOLS.readDialogue,
+    TOOLS.memoryRead, TOOLS.memoryWrite, TOOLS.memoryDelete, TOOLS.readPlans, TOOLS.setPlan,
+  ]);
 });
 
 test("each capability asks for its tools", () => {
   const swarm = normalizeSwarm({
-    agents: [{ agentId: A, memory: { fullContext: "readwrite", compactedContext: "read", dialogue: "read", episodic: "readwrite", plans: "readwrite" } }, { agentId: B, memory: { compactedContext: "write", episodic: "read", plans: "write" } }],
+    agents: [{ agentId: A, memory: { fullContext: "readwrite", compactedContext: "read", dialogue: "read", episodic: "readwrite", plans: "readwrite" } }, { agentId: B, memory: { ...NONE, compactedContext: "write", episodic: "read", plans: "write" } }],
     subagents: { enabled: true },
     messaging: true,
   });
@@ -133,7 +149,7 @@ test("each capability asks for its tools", () => {
 });
 
 test("a tool of another harness that does the same job counts", () => {
-  const swarm = normalizeSwarm({ agents: [{ agentId: A, memory: { plans: "write" } }], subagents: { enabled: true }, switchEffort: false });
+  const swarm = normalizeSwarm({ agents: [{ agentId: A, memory: { ...NONE, plans: "write" } }], subagents: { enabled: true }, switchEffort: false, messaging: false });
   const kilo = agent(A, "Coder", { tools: ["vendor/kilo/agents/task.json", "vendor/kilo/planning/todowrite.json"] });
   assert.deepEqual(missingTools(swarm, [kilo]), [{ agentId: A, name: "Coder", tools: [TOOLS.listAgents, TOOLS.waitAgent, TOOLS.interruptAgent] }]);
   const full = agent(A, "Coder", { tools: [...kilo.tools, TOOLS.listAgents, TOOLS.waitAgent, TOOLS.interruptAgent] });

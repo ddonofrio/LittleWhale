@@ -114,11 +114,11 @@ Models, prompts, and tools are picked with searchable selectors. Typing filters 
 The Swarms view works like Agents: **Add Swarm** first, then the saved swarms; a right click offers **Duplicate** and **Delete**, dragging reorders, and a right click on the empty view sorts alphabetically. A swarm is one or more agents and what they may do together; one agent is enough, since the swarm completes what that agent can do. Its form holds:
 
 - a **name** and its **agents**, picked in order like an agent's models. Under each agent, **Run when the swarm starts**: the only agent of a swarm always does, and among several at least one does;
-- **Let each agent switch its own model, among its own models**: on by default, and off while no agent has more than one model;
-- **Let each agent set its own reasoning effort**: on by default, and off while the agents' models offer a single level;
+- **Let each agent switch its own model, among its own models**: on by default; while no agent has more than one model it shows off and cannot be set, and an agent with a single model never gets the tool;
+- **Let each agent set its own reasoning effort**: on by default; while the agents' models offer a single level it shows off and cannot be set;
 - **Let agents launch subagents**, off by default, with the agents that can be launched (agents of the swarm, at least one, the first by default), how many subagents run **at the same time** (1), how many the swarm launches **in all**, one after another (4; the harness refuses the next one), and **Let agents stop subagents of the swarm that they did not launch**. An agent always stops the subagents it launched;
-- **Let agents send messages to each other**;
-- **Memory**: a table with a row per agent and a column per memory of the swarm, each cell being None, Read, Write, or Read & Write. Every agent can list the swarm's agents, running or not, so listing is not in the table.
+- **Let agents send messages to each other**, on by default;
+- **Memory**: a table with a row per agent and a column per memory of the swarm, each cell being None, Read, Write, or Read & Write. An agent added to a swarm starts with the most access to every memory. Every agent can list the swarm's agents, running or not, so listing is not in the table.
 
 | Memory | Read | Write |
 |---|---|---|
@@ -128,7 +128,7 @@ The Swarms view works like Agents: **Add Swarm** first, then the saved swarms; a
 | Episodic Memory | `memory_read`: the swarm's key-value memory, which lasts as long as the swarm; readers are told of every change in a swarm message, and new agents start with it | `memory_write`, `memory_delete` |
 | Plans | `read_plans`: the other agents' plans and goals | Set one's own, with a planning tool such as `todo_write` |
 
-Each capability works through tools of the [tool library](../tools/README.md), listed in [`public/swarm.js`](public/swarm.js). Launching, waiting, stopping, messaging, and listing are DeepSeek Harness's subagent tools (`subagent`, `wait_agent`, `interrupt_agent`, `send_message`, `list_agents`); the rest are LittleWhale's own, under `tools/littlewhale`. A tool of another harness that does the same job counts, such as Kilo's `task` for `subagent`. When a saved swarm asks a tool of an agent that lacks it, a dialog lists the tools by agent and **Add Tools** adds them to those agents.
+Each capability works through tools of the [tool library](../tools/README.md), listed in [`public/swarm.js`](public/swarm.js). Launching, waiting, stopping, messaging, and listing are DeepSeek Harness's subagent tools (`subagent`, `wait_agent`, `interrupt_agent`, `send_message`, `list_agents`); the rest are LittleWhale's own, under `tools/littlewhale`. A tool of another harness that does the same job counts, such as Kilo's `task` for `subagent`. When a saved swarm asks a tool of an agent that lacks it, a dialog lists the tools by agent and **Add Tools** adds them to those agents. **Confirm** on a saved swarm asks even when nothing changed, since its agents may have.
 
 An agent chooses which agent to launch as DeepSeek Harness and Kilo do it: the launch tool's description lists the launchable agents, one per line, by a code made from the agent's name (`coder-kilo-code`) with its description for agents, and the call names one in a parameter (`agent_preset` in `subagent`, `subagent_type` in `task`). No separate tool lists agent kinds; `list_agents` lists the instances of the run, each with its unique name (the one given at launch, or the agent's code and a number, `coder-kilo-code-1`), its status, and the short description it was launched with. An agent messages a running instance by that name.
 
