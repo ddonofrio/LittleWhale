@@ -1,0 +1,19 @@
+{
+  "id": "read_plans",
+  "name": "Read Plans",
+  "summary": "Reads the plans and goals of the swarm's other agents.",
+  "category": "planning",
+  "source": "web/public/swarm.js",
+  "availability": "Given to an agent of a swarm when its swarm gives it Read access to Plans.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/read-plans.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "agent",
+      "type": "string",
+      "required": false,
+      "description": "The name of one agent, as list_agents gives it. Omit to read every agent's plans."
+    }
+  ]
+}

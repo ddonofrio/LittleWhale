@@ -1,0 +1,102 @@
+// The agents' description for tools and the swarms API, against a server with its own home folder.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const port = 20000 + Math.floor(Math.random() * 20000);
+const base = `http://127.0.0.1:${port}`;
+let home;
+let server;
+
+before(async () => {
+  home = await mkdtemp(join(tmpdir(), "littlewhale-test-"));
+  server = spawn(process.execPath, [fileURLToPath(new URL("../server.mjs", import.meta.url))], {
+    env: { ...process.env, PORT: String(port), HOST: "127.0.0.1", LITTLEWHALE_HOME: home },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  await new Promise((resolve, reject) => {
+    server.stdout.once("data", resolve);
+    server.once("exit", () => reject(new Error("The server did not start.")));
+  });
+});
+
+after(async () => {
+  server.kill();
+  await rm(home, { recursive: true, force: true });
+});
+
+async function call(method, path, body) {
+  const response = await fetch(base + path, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  return { status: response.status, body: await response.json() };
+}
+
+test("an agent keeps its description for tools", async () => {
+  const created = await call("POST", "/api/agents", { name: "Coder", description: "For people", toolDescription: "  Writes and fixes code.  " });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.toolDescription, "Writes and fixes code.");
+  const listed = await call("GET", "/api/agents");
+  assert.equal(listed.body.agents[0].toolDescription, "Writes and fixes code.");
+});
+
+test("an agent saved before the description for tools has an empty one", async () => {
+  const old = { id: "99999999-9999-4999-8999-999999999999", name: "Old", description: "", models: [], prompts: [], tools: [] };
+  const stored = JSON.parse(await readFile(join(home, "agents.json"), "utf8"));
+  await writeFile(join(home, "agents.json"), JSON.stringify({ agents: [...stored.agents, old] }));
+  const listed = await call("GET", "/api/agents");
+  assert.equal(listed.body.agents.find((agent) => agent.id === old.id).toolDescription, "");
+});
+
+test("a description for tools that is too long is rejected", async () => {
+  assert.equal((await call("POST", "/api/agents", { name: "Long", toolDescription: "x".repeat(1001) })).status, 400);
+  assert.equal((await call("POST", "/api/agents", { name: "Wrong", toolDescription: 5 })).status, 400);
+});
+
+test("swarms are added, listed, changed, reordered, and removed", async () => {
+  const [coder] = (await call("GET", "/api/agents")).body.agents;
+  assert.deepEqual((await call("GET", "/api/swarms")).body, { swarms: [] });
+
+  const created = await call("POST", "/api/swarms", { name: "LittleWhale", agents: [{ agentId: coder.id }] });
+  assert.equal(created.status, 201);
+  assert.match(created.body.id, /^[a-f0-9-]{36}$/);
+  assert.equal(created.body.agents[0].startOnLaunch, true);
+  assert.deepEqual(created.body.subagents, { enabled: false, agentIds: [coder.id], parallel: 1, serial: 4, stopOthers: false });
+
+  const second = (await call("POST", "/api/swarms", { name: "Second" })).body;
+  const changed = await call("PUT", `/api/swarms/${created.body.id}`, { ...created.body, messaging: true, subagents: { enabled: true, parallel: 2 } });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.body.messaging, true);
+  assert.equal(changed.body.subagents.parallel, 2);
+  assert.equal(changed.body.id, created.body.id);
+
+  const ordered = await call("PUT", "/api/swarms/order", { ids: [second.id, created.body.id] });
+  assert.deepEqual(ordered.body.swarms.map((swarm) => swarm.name), ["Second", "LittleWhale"]);
+
+  assert.equal((await call("DELETE", `/api/swarms/${second.id}`)).status, 200);
+  assert.deepEqual((await call("GET", "/api/swarms")).body.swarms.map((swarm) => swarm.name), ["LittleWhale"]);
+  assert.equal((await call("PUT", `/api/swarms/${second.id}`, { name: "Gone" })).status, 404);
+});
+
+test("malformed swarms are rejected", async () => {
+  assert.equal((await call("POST", "/api/swarms", { name: 5 })).status, 400);
+  assert.equal((await call("POST", "/api/swarms", { subagents: { parallel: 0 } })).status, 400);
+  assert.equal((await call("PUT", "/api/swarms/order", { ids: "x" })).status, 400);
+});
+
+test("a swarm forgets an agent that was deleted", async () => {
+  const extra = (await call("POST", "/api/agents", { name: "Extra" })).body;
+  const [coder] = (await call("GET", "/api/agents")).body.agents;
+  const swarm = (await call("POST", "/api/swarms", { name: "Pair", agents: [{ agentId: extra.id }, { agentId: coder.id }], subagents: { enabled: true, agentIds: [extra.id] } })).body;
+  assert.equal(swarm.agents.length, 2);
+  await call("DELETE", `/api/agents/${extra.id}`);
+  const read = (await call("GET", "/api/swarms")).body.swarms.find((item) => item.id === swarm.id);
+  assert.deepEqual(read.agents.map((member) => member.agentId), [coder.id]);
+  assert.equal(read.agents[0].startOnLaunch, true);
+  assert.deepEqual(read.subagents.agentIds, [coder.id]);
+  // An agent that does not exist is not added either.
+  const unknown = await call("POST", "/api/swarms", { name: "Ghost", agents: [{ agentId: extra.id }] });
+  assert.deepEqual(unknown.body.agents, []);
+});

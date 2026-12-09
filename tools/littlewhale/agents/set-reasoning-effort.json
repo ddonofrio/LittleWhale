@@ -1,0 +1,19 @@
+{
+  "id": "set_reasoning_effort",
+  "name": "Set Reasoning Effort",
+  "summary": "Sets the calling agent's own reasoning effort, among the levels its current model supports.",
+  "category": "agents",
+  "source": "web/public/swarm.js",
+  "availability": "Given to an agent of a swarm when its swarm lets agents set their own reasoning effort and one of the agent's models offers more than one level.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/set-reasoning-effort.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "effort",
+      "type": "string",
+      "required": true,
+      "description": "One of the levels listed in this tool's description, such as low, medium, or high."
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "id": "reset_context",
+  "name": "Reset Context",
+  "summary": "Returns another agent to its original context, dropping one written over it.",
+  "category": "memory",
+  "source": "web/public/swarm.js",
+  "availability": "Given to an agent of a swarm when its swarm gives it Write access to Full Context or to Compacted Context.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/reset-context.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "agent",
+      "type": "string",
+      "required": true,
+      "description": "The name of the agent to reset, as list_agents gives it."
+    }
+  ]
+}

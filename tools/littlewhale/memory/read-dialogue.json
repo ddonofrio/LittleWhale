@@ -1,0 +1,19 @@
+{
+  "id": "read_dialogue",
+  "name": "Read Dialogue",
+  "summary": "Reads another agent's visible conversation: what it and its user wrote, with tool calls named but not shown.",
+  "category": "memory",
+  "source": "web/public/swarm.js",
+  "availability": "Given to an agent of a swarm when its swarm gives it Read access to Dialogue.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/read-dialogue.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "agent",
+      "type": "string",
+      "required": true,
+      "description": "The name of the agent whose dialogue to read, as list_agents gives it."
+    }
+  ]
+}

@@ -8,7 +8,7 @@ Run it from the repository root:
 npm run start:web
 ```
 
-It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that.
+It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that. `npm test` runs the tests in [`tests/`](tests) with Node's test runner.
 
 ## Desktop
 
@@ -25,6 +25,8 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that.
 | Prompts | [`public/prompts.js`](public/prompts.js) | The Prompts view and a prompt's window. See [Prompts](#prompts) |
 | Tools | [`public/tools.js`](public/tools.js) | The Tools view and a tool's window. See [Tools](#tools) |
 | Agents | [`public/agents.js`](public/agents.js) | The Agents view and an agent's form. See [Agents](#agents) |
+| Swarms | [`public/swarms.js`](public/swarms.js) | The Swarms view and a swarm's form. See [Swarms](#swarms) |
+| Swarm definition | [`public/swarm.js`](public/swarm.js), [`swarm-harness.mjs`](swarm-harness.mjs) | What a swarm holds and the tools it asks of its agents, shared by the server and the browser; and the rules a harness applies while a swarm runs |
 | Search select | [`public/search-select.js`](public/search-select.js) | A searchable selector: chips for what is chosen, a search box, and grouped matches |
 | API requests | [`public/api.js`](public/api.js) | JSON requests to the server |
 | Library views | [`public/library-view.js`](public/library-view.js) | What the Prompts and Tools views share: folders, the path bar, and prompt text with a Copy button |
@@ -35,7 +37,7 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that.
 | Provider catalog | [`public/provider-catalog.js`](public/provider-catalog.js) | The providers DeepSeek Harness supports, shared by the server and the browser |
 | Styles | [`public/desktop.css`](public/desktop.css) | The palette and the look of icons and windows |
 
-The first icon is **My Little Whale**, the entry point to the agent manager. Its window shows a sidebar of locations; the Inference Providers view offers **Add Provider**, the Models view lists the models those providers serve, the Prompts and Tools views browse the prompt and tool libraries, the Agents view defines agents from them, and the other views are empty for now. The window opens at the top left, beside the icon.
+The first icon is **My Little Whale**, the entry point to the agent manager. Its window shows a sidebar of locations; the Inference Providers view offers **Add Provider**, the Models view lists the models those providers serve, the Prompts and Tools views browse the prompt and tool libraries, the Agents view defines agents from them, the Swarms view groups agents into swarms, and the other views are empty for now. The window opens at the top left, beside the icon.
 
 ## Inference providers
 
@@ -96,7 +98,8 @@ The Agents view works like Inference Providers: **Add Agent** first, then the sa
 
 An agent is:
 
-- a **name** and a **description**;
+- a **name** and a **description**, for people;
+- a **description for agents**: what the agents of a swarm read, in the tool that launches subagents, when they choose which agent to launch. Left empty, they read the description;
 - one or more **models**, each a model of a given provider. The first answers; the others take over, in order, when it fails. A chip's ↑ moves a model up;
 - one or more **prompts**, joined in order into its system prompt: prompts of the library, ordered like the models, then any number of texts of its own (**Add Text of Your Own**). **Show the system prompt** previews the result;
 - any number of **tools** from the tool library. None is needed: without tools the model answers in plain text, which ends its turn;
@@ -105,6 +108,31 @@ An agent is:
 Models, prompts, and tools are picked with searchable selectors. Typing filters the options, every word having to match the name, details, or group; the arrows move through the matches, Enter or a click picks one (after a pick the search stays selected, so typing starts the next one), Escape closes the list, and Backspace in an empty box removes the last choice. Models are grouped by vendor and list each provider that serves them (only online providers' models are offered); prompts list system prompts first, then agent prompts, sections, and the rest; tools are grouped by project and category.
 
 **Confirm** or the close button saves the agent; a new agent closed as it opened is not created. **Delete** removes it. The form only defines agents; they cannot run yet.
+
+## Swarms
+
+The Swarms view works like Agents: **Add Swarm** first, then the saved swarms; a right click offers **Duplicate** and **Delete**, dragging reorders, and a right click on the empty view sorts alphabetically. A swarm is one or more agents and what they may do together; one agent is enough, since the swarm completes what that agent can do. Its form holds:
+
+- a **name** and its **agents**, picked in order like an agent's models. Under each agent, **Run when the swarm starts**: the only agent of a swarm always does, and among several at least one does;
+- **Let each agent switch its own model, among its own models**: on by default, and off while no agent has more than one model;
+- **Let each agent set its own reasoning effort**: on by default, and off while the agents' models offer a single level;
+- **Let agents launch subagents**, off by default, with the agents that can be launched (agents of the swarm, at least one, the first by default), how many subagents run **at the same time** (1), how many the swarm launches **in all**, one after another (4; the harness refuses the next one), and **Let agents stop subagents of the swarm that they did not launch**. An agent always stops the subagents it launched;
+- **Let agents send messages to each other**;
+- **Memory**: a table with a row per agent and a column per memory of the swarm, each cell being None, Read, Write, or Read & Write. Every agent can list the swarm's agents, running or not, so listing is not in the table.
+
+| Memory | Read | Write |
+|---|---|---|
+| Full Context | `read_context`: load another agent's whole context as the tool's result. The harness works out first whether it fits: it compacts the reader's conversation when it fits only then, and fails without compacting when it would not fit even then | `write_context`: hand one's own context to another agent; a running agent's conversation is replaced, and one that is not running starts from it when launched. `reset_context` returns an agent to its original context |
+| Compacted Context | `read_compacted_context`: the same, compacted into a summary, for when the whole context does not fit | `write_compacted_context`, and `reset_context` |
+| Dialogue | `read_dialogue`: the visible conversation, with tool calls named but not shown | None: an agent writes its dialogue by speaking |
+| Episodic Memory | `memory_read`: the swarm's key-value memory, which lasts as long as the swarm; readers are told of every change in a swarm message, and new agents start with it | `memory_write`, `memory_delete` |
+| Plans | `read_plans`: the other agents' plans and goals | Set one's own, with a planning tool such as `todo_write` |
+
+Each capability works through tools of the [tool library](../tools/README.md), listed in [`public/swarm.js`](public/swarm.js). Launching, waiting, stopping, messaging, and listing are DeepSeek Harness's subagent tools (`subagent`, `wait_agent`, `interrupt_agent`, `send_message`, `list_agents`); the rest are LittleWhale's own, under `tools/littlewhale`. A tool of another harness that does the same job counts, such as Kilo's `task` for `subagent`. When a saved swarm asks a tool of an agent that lacks it, a dialog lists the tools by agent and **Add Tools** adds them to those agents.
+
+An agent chooses which agent to launch as DeepSeek Harness and Kilo do it: the launch tool's description lists the launchable agents, one per line, by a code made from the agent's name (`coder-kilo-code`) with its description for agents, and the call names one in a parameter (`agent_preset` in `subagent`, `subagent_type` in `task`). No separate tool lists agent kinds; `list_agents` lists the instances of the run, each with its unique name (the one given at launch, or the agent's code and a number, `coder-kilo-code-1`), its status, and the short description it was launched with. An agent messages a running instance by that name.
+
+[`swarm-harness.mjs`](swarm-harness.mjs) holds the rules a harness applies while a swarm runs: instance names, admitting a launch against both limits, who may stop whom, and whether another agent's context fits. The form only defines swarms; they cannot run yet.
 
 ## Saved layout
 
@@ -128,14 +156,19 @@ Icon positions are kept by the server, not by the browser, so the desktop looks 
 | `GET /api/tools?path=<folder>` | Returns a folder of the tool library: `{"path", "trail", "entries": [{"type": "folder", …} \| {"type": "tool", "path", "label", "id", "summary", "experimental"}]}` |
 | `GET /api/tools?file=<tool>` | Returns one tool as in [`tools/README.md`](../tools/README.md), with `prompt` and `guidance` replaced by the prompts themselves: `{"path", "name", "kind", "text"}` |
 | `GET /api/prompts?all`, `GET /api/tools?all` | Returns every item of the library: `{"entries": [{…, "folder": ["Vendor", "Kilo", "Files"]}]}`, each with the labels of its folders |
-| `GET /api/agents` | Returns the agents in order: `{"agents": [{"id", "name", "description", "models": [{"providerId", "modelId", "name", "vendor", "providerName", "effort": "<level>" \| null}], "prompts": [{"path"} \| {"text"}], "tools": ["<tool path>"]}]}` |
+| `GET /api/agents` | Returns the agents in order: `{"agents": [{"id", "name", "description", "toolDescription", "models": [{"providerId", "modelId", "name", "vendor", "providerName", "effort": "<level>" \| null}], "prompts": [{"path"} \| {"text"}], "tools": ["<tool path>"]}]}` |
 | `POST /api/agents` | Adds an agent from those fields |
 | `PUT /api/agents/<id>` | Replaces an agent's fields |
 | `DELETE /api/agents/<id>` | Removes an agent |
 | `PUT /api/agents/order` | Reorders the agents from `{"ids": [...]}` |
+| `GET /api/swarms` | Returns the swarms in order: `{"swarms": [{"id", "name", "agents": [{"agentId", "startOnLaunch", "memory": {"fullContext", "compactedContext", "dialogue", "episodic", "plans"}}], "switchModel", "switchEffort", "subagents": {"enabled", "agentIds", "parallel", "serial", "stopOthers"}, "messaging"}]}`. A memory's access is `"none"`, `"read"`, `"write"`, or `"readwrite"`. Agents that no longer exist are left out |
+| `POST /api/swarms` | Adds a swarm from those fields; missing ones take their defaults |
+| `PUT /api/swarms/<id>` | Replaces a swarm's fields |
+| `DELETE /api/swarms/<id>` | Removes a swarm |
+| `PUT /api/swarms/order` | Reorders the swarms from `{"ids": [...]}` |
 | `GET /api/providers/status` | Returns `{"<id>": {"online", "models", "reason"}}`: `online` is `true` for a connected provider, `false` for one that is not, and `null` for one LittleWhale cannot check yet; `models` is how many models it lists, or `null`; `reason` says why it is not online (`no-key`, `no-url`, `key-rejected`, `http-<status>`, `unreachable`, `unchecked`), or `null` |
 
-Providers are stored in `~/.littlewhale/providers.json`, readable only by the user, because it holds the API keys in plain text. Agents are stored in `~/.littlewhale/agents.json`.
+Providers are stored in `~/.littlewhale/providers.json`, readable only by the user, because it holds the API keys in plain text. Agents are stored in `~/.littlewhale/agents.json`, and swarms in `~/.littlewhale/swarms.json`.
 
 Positions are in pixels from the top-left corner. An icon that would fall outside a smaller viewport is shown at the nearest edge, and its saved position is kept.
 

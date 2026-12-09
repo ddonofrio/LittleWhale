@@ -1,0 +1,19 @@
+{
+  "id": "read_context",
+  "name": "Read Context",
+  "summary": "Loads another agent's whole context into the calling agent's conversation.",
+  "category": "memory",
+  "source": "web/public/swarm.js",
+  "availability": "Given to an agent of a swarm when its swarm gives it Read access to Full Context.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/read-context.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "agent",
+      "type": "string",
+      "required": true,
+      "description": "The name of the agent whose context to load, as list_agents gives it."
+    }
+  ]
+}

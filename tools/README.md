@@ -8,6 +8,9 @@ tools/
     <project>/               deepseek-harness, kilo, unsloth-studio
       <category>/            what the tool is for (below)
         <tool-id>.json
+  littlewhale/               LittleWhale's own tools, which a swarm gives its agents
+    <category>/
+      <tool-id>.json
 ```
 
 ## Categories

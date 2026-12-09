@@ -1,7 +1,7 @@
 // Server for the LittleWhale Web interface: serves web/public at /, keeps the desktop
 // layout (icon positions) on disk behind /api/desktop, the inference providers behind /api/providers, and the
-// models those providers serve behind /api/models, the agents behind /api/agents, and the prompt and tool libraries
-// behind /api/prompts and /api/tools.
+// models those providers serve behind /api/models, the agents behind /api/agents, the swarms behind /api/swarms,
+// and the prompt and tool libraries behind /api/prompts and /api/tools.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -15,6 +15,7 @@ import { allPrompts, listPrompts, readPrompt } from "./prompt-library.mjs";
 import { allTools, listTools, readTool } from "./tool-library.mjs";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 import { CUSTOM, CUSTOM_APIS, catalogEntry } from "./public/provider-catalog.js";
+import { normalizeSwarm } from "./public/swarm.js";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
 const port = Number(process.env.PORT ?? 5173);
@@ -24,6 +25,7 @@ const stateFile = join(home, "desktop.json");
 const providersFile = join(home, "providers.json");
 const modelSettingsFile = join(home, "model-settings.json");
 const agentsFile = join(home, "agents.json");
+const swarmsFile = join(home, "swarms.json");
 const types = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -34,6 +36,7 @@ const types = {
 const ICON_ROUTE = /^\/api\/desktop\/icons\/([a-z0-9-]{1,64})$/;
 const PROVIDER_ROUTE = /^\/api\/providers\/([a-f0-9-]{36})$/;
 const AGENT_ROUTE = /^\/api\/agents\/([a-f0-9-]{36})$/;
+const SWARM_ROUTE = /^\/api\/swarms\/([a-f0-9-]{36})$/;
 const UUID = /^[a-f0-9-]{36}$/;
 const MAX_BODY = 16 * 1024;
 const MAX_AGENT_BODY = 256 * 1024; // an agent may carry prompt text of its own
@@ -95,6 +98,10 @@ async function api(req, res, path) {
   }
   if (path.startsWith("/api/agents")) {
     await agentsApi(req, res, path);
+    return;
+  }
+  if (path.startsWith("/api/swarms")) {
+    await swarmsApi(req, res, path);
     return;
   }
   if (path.startsWith("/api/providers")) {
@@ -449,8 +456,9 @@ async function libraryApi(req, res, list, read, all) {
  * Agents, kept in agents.json in the order the user arranged them. An agent is one or more models, tried in order,
  * one or more prompts, from the prompt library or its own text, joined in order into its system prompt, any number
  * of tools from the tool library. Each model has its reasoning effort: a level, or null for the model's own default.
+ * `description` is for people; `toolDescription` is what other agents read of it in the tool that launches agents.
  *   GET    /api/agents           {agents: [...]}
- *   POST   /api/agents           add one from {name, description, models, prompts, tools}
+ *   POST   /api/agents           add one from {name, description, toolDescription, models, prompts, tools}
  *   PUT    /api/agents/<id>      replace one's fields
  *   DELETE /api/agents/<id>      remove one
  *   PUT    /api/agents/order     reorder from {ids: [...]}
@@ -526,11 +534,11 @@ function inOrder(items, ids) {
  */
 function toAgentFields(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { name = "", description = "", models = [], tools = [] } = value;
+  const { name = "", description = "", toolDescription = "", models = [], tools = [] } = value;
   // Agents saved with a single systemPrompt read as one with that prompt.
   const prompts = value.prompts ?? (value.systemPrompt ? [value.systemPrompt] : []);
   const text = (x, max) => typeof x === "string" && x.length <= max;
-  if (!text(name, 80) || !text(description, 500)) return null;
+  if (!text(name, 80) || !text(description, 500) || !text(toolDescription, 1000)) return null;
   if (!Array.isArray(models) || models.length > 8 || !Array.isArray(tools) || tools.length > 300) return null;
   if (!Array.isArray(prompts) || prompts.length > 100) return null;
   const seenModels = new Set();
@@ -574,6 +582,7 @@ function toAgentFields(value) {
   return {
     name: name.trim() || "New Agent",
     description: description.trim(),
+    toolDescription: toolDescription.trim(),
     models: cleanModels,
     prompts: cleanPrompts,
     tools: [...new Set(tools)],
@@ -601,6 +610,95 @@ async function updateAgents(change) {
   writing = writing.catch(() => {}).then(async () => {
     result = change(await readAgents());
     await writeState(agentsFile, { agents: result });
+  });
+  await writing;
+  return result;
+}
+
+/**
+ * Swarms, kept in swarms.json in the order the user arranged them. A swarm is one or more agents and what they
+ * may do together (web/public/swarm.js checks and completes its fields). Agents that no longer exist are left out.
+ *   GET    /api/swarms           {swarms: [...]}
+ *   POST   /api/swarms           add one from {name, agents, switchModel, switchEffort, subagents, messaging}
+ *   PUT    /api/swarms/<id>      replace one's fields
+ *   DELETE /api/swarms/<id>      remove one
+ *   PUT    /api/swarms/order     reorder from {ids: [...]}
+ */
+async function swarmsApi(req, res, path) {
+  if (path === "/api/swarms" && req.method === "GET") {
+    json(res, 200, { swarms: await readSwarms() });
+    return;
+  }
+  if (path === "/api/swarms/order" && req.method === "PUT") {
+    const ids = (await readJson(req))?.ids;
+    if (!Array.isArray(ids)) {
+      json(res, 400, { error: "Expected {\"ids\": [...]}." });
+      return;
+    }
+    json(res, 200, { swarms: await updateSwarms((swarms) => inOrder(swarms, ids)) });
+    return;
+  }
+  const route = SWARM_ROUTE.exec(path);
+  const adds = path === "/api/swarms" && req.method === "POST";
+  if (adds || (route && req.method === "PUT")) {
+    const fields = normalizeSwarm(await readJson(req), await agentIds());
+    if (!fields) {
+      json(res, 400, { error: SWARM_SHAPE });
+      return;
+    }
+    let saved = null;
+    await updateSwarms((swarms) => {
+      if (adds) {
+        saved = { id: randomUUID(), ...fields };
+        return [...swarms, saved];
+      }
+      return swarms.map((swarm) => {
+        if (swarm.id !== route[1]) return swarm;
+        saved = { id: swarm.id, ...fields };
+        return saved;
+      });
+    });
+    if (saved) json(res, adds ? 201 : 200, saved);
+    else json(res, 404, { error: "No such swarm." });
+    return;
+  }
+  if (route && req.method === "DELETE") {
+    await updateSwarms((swarms) => swarms.filter((swarm) => swarm.id !== route[1]));
+    json(res, 200, { deleted: route[1] });
+    return;
+  }
+  json(res, 404, { error: "Not found" });
+}
+
+const SWARM_SHAPE =
+  'Expected a swarm like {"name": "LittleWhale", "agents": [{"agentId", "startOnLaunch", "memory"}], "subagents": {"enabled", "agentIds", "parallel", "serial"}}.';
+
+async function agentIds() {
+  return new Set((await readAgents()).map((agent) => agent.id));
+}
+
+async function readSwarms() {
+  let stored;
+  try {
+    stored = JSON.parse(await readFile(swarmsFile, "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+  }
+  const known = await agentIds();
+  const swarms = [];
+  for (const value of Array.isArray(stored?.swarms) ? stored.swarms : []) {
+    const fields = normalizeSwarm(value, known);
+    if (fields && typeof value.id === "string" && UUID.test(value.id)) swarms.push({ id: value.id, ...fields });
+  }
+  return swarms;
+}
+
+/** Apply a change to the stored swarms, one change at a time, and return the result. */
+async function updateSwarms(change) {
+  let result;
+  writing = writing.catch(() => {}).then(async () => {
+    result = change(await readSwarms());
+    await writeState(swarmsFile, { swarms: result });
   });
   await writing;
   return result;

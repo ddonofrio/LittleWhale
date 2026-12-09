@@ -1,0 +1,19 @@
+{
+  "id": "write_compacted_context",
+  "name": "Write Compacted Context",
+  "summary": "Hands the calling agent's context, compacted, to another agent, replacing that agent's conversation.",
+  "category": "memory",
+  "source": "web/public/swarm.js",
+  "availability": "Given to an agent of a swarm when its swarm gives it Write access to Compacted Context.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/write-compacted-context.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "agent",
+      "type": "string",
+      "required": true,
+      "description": "The name of the agent that receives your compacted context, as list_agents gives it."
+    }
+  ]
+}

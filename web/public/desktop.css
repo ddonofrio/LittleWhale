@@ -1498,3 +1498,139 @@ body {
   font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: pre-wrap;
 }
+
+/* The swarm form: the agent form, with ticks, a list of launchable agents, and the memory table. */
+.swarm-form {
+  width: min(660px, 100%);
+}
+
+.provider-form label.swarm-check,
+.provider-form label.swarm-number {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--lw-light);
+  font-size: 13px;
+}
+
+.provider-form .swarm-check input[type="checkbox"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  clip-path: none;
+  accent-color: var(--lw-lilac);
+}
+
+.swarm-check:has(input:disabled),
+.swarm-number:has(input:disabled) {
+  color: rgb(221 221 221 / 0.4);
+}
+
+.swarm-start {
+  margin-left: 12px;
+}
+
+.provider-form label.swarm-start {
+  font-size: 12px;
+}
+
+.swarm-sub {
+  display: grid;
+  gap: 8px;
+  margin-left: 22px;
+}
+
+.swarm-number input {
+  width: 64px;
+}
+
+.swarm-launchable {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.swarm-memory {
+  overflow-x: auto;
+}
+
+.swarm-memory table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.swarm-memory th,
+.swarm-memory td {
+  padding: 5px 6px 5px 0;
+  text-align: left;
+  font-weight: 400;
+}
+
+.swarm-memory thead th {
+  color: rgb(221 221 221 / 0.6);
+  font-size: 11px;
+  border-bottom: 1px solid rgb(189 170 241 / 0.2);
+}
+
+.swarm-memory tbody th {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-memory select {
+  width: 100%;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.swarm-memory select[data-access="none"] {
+  color: rgb(221 221 221 / 0.5);
+}
+
+/* A question over the desktop, such as whether to add the tools a swarm needs. */
+.lw-dialog {
+  width: min(460px, calc(100vw - 48px));
+  padding: 20px 22px;
+  border: 1px solid var(--lw-lilac);
+  background: rgb(36 32 58 / 0.97);
+  color: var(--lw-light);
+  font: 13px/1.5 var(--lw-font);
+}
+
+.lw-dialog::backdrop {
+  background: rgb(30 30 34 / 0.55);
+}
+
+.lw-dialog h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.lw-dialog p {
+  margin: 0 0 12px;
+  color: rgb(221 221 221 / 0.75);
+}
+
+.lw-dialog dl {
+  max-height: 40vh;
+  margin: 0 0 6px;
+  overflow: auto;
+}
+
+.lw-dialog dt {
+  color: var(--lw-lilac);
+}
+
+.lw-dialog dd {
+  margin: 0 0 8px;
+  color: rgb(221 221 221 / 0.75);
+  font-size: 12px;
+}
