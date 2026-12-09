@@ -2077,3 +2077,380 @@ body {
 .workflow-node.start .workflow-start {
   display: block;
 }
+
+/* Runs. A run in progress has a desktop icon with its state under its name; its dot pulses green while it runs
+   and turns amber while it is paused. */
+.icon > svg {
+  width: 64px;
+  height: 64px;
+  pointer-events: none;
+  filter: drop-shadow(0 0 10px rgb(189 170 241 / 0.3));
+}
+
+.icon .icon-status {
+  max-width: 100%;
+  overflow: hidden;
+  color: #3ddc84;
+  font-size: 10px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 2px var(--lw-dark);
+}
+
+.icon.run-icon[data-status="paused"] .icon-status {
+  color: #f2c14e;
+}
+
+.finder-item[data-run="running"] .status-dot,
+.finder-item[data-run="paused"] .status-dot {
+  background: #3ddc84;
+  box-shadow: 0 0 8px rgb(61 220 132 / 0.6);
+}
+
+.finder-item[data-run="paused"] .status-dot {
+  background: #f2c14e;
+  box-shadow: 0 0 8px rgb(242 193 78 / 0.6);
+}
+
+.finder-item[data-run="running"] .status-dot {
+  animation: run-pulse 1.6s ease-in-out infinite;
+}
+
+.finder-item[data-run="idle"] .status-dot {
+  display: none;
+}
+
+@keyframes run-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* The run window: the provider form with a head, the run's facts, and its five buttons. */
+.run-form {
+  width: min(520px, 100%);
+}
+
+.run-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.run-head-icon svg {
+  display: block;
+  width: 56px;
+  height: 56px;
+}
+
+.run-title {
+  margin: 0;
+  font-size: 15px;
+}
+
+.run-state {
+  margin: 4px 0 0;
+  color: #3ddc84;
+  font-size: 12px;
+}
+
+.run-form[data-active="false"] .run-state {
+  color: rgb(221 221 221 / 0.55);
+}
+
+.run-form label[hidden] {
+  display: none;
+}
+
+.run-form select:disabled,
+.run-form input:disabled {
+  opacity: 0.55;
+}
+
+.run-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.run-facts:empty {
+  display: none;
+}
+
+.run-facts dt {
+  color: rgb(221 221 221 / 0.55);
+}
+
+.run-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.run-error {
+  margin: 0;
+  color: #ff8a8a;
+  font-size: 12px;
+}
+
+.run-error:empty {
+  display: none;
+}
+
+.run-buttons {
+  flex-wrap: wrap;
+}
+
+.run-buttons .form-button {
+  min-width: 0;
+}
+
+.form-button:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* A run's canvas: the workflow, read only, over a chat. The node whose turn it is glows green; a harness at work
+   pulses lilac. */
+.window-body.run-view {
+  display: grid;
+  grid-template-rows: auto minmax(120px, 1fr) auto;
+  overflow: hidden;
+  background-image: none;
+}
+
+.run-view-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgb(189 170 241 / 0.2);
+}
+
+.run-view-status {
+  padding: 2px 8px;
+  background: #3ddc84;
+  color: var(--lw-dark);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.run-view-status[data-status="paused"] {
+  background: #f2c14e;
+}
+
+.run-view-status[data-status="stopped"] {
+  background: #8a8a92;
+}
+
+.run-node {
+  cursor: default;
+}
+
+.run-node.turn {
+  border-color: #3ddc84;
+  box-shadow:
+    inset 4px 0 0 #3ddc84,
+    0 0 0 1px #3ddc84;
+  background: rgb(61 220 132 / 0.12);
+}
+
+.run-node.working {
+  animation: run-working 1.4s ease-in-out infinite;
+}
+
+@keyframes run-working {
+  50% {
+    background: rgb(189 170 241 / 0.25);
+  }
+}
+
+/* The chat, laid out like Unsloth Studio's: one centered column, the user's messages in bubbles on the right,
+   the harnesses' answers on the left under their names, and a rounded composer with a round send button. */
+.run-chat {
+  display: grid;
+  max-height: 55vh;
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  padding: 0 16px 14px;
+  border-top: 1px solid rgb(189 170 241 / 0.2);
+  background: rgb(30 30 34 / 0.6);
+}
+
+.run-chat[hidden] {
+  display: none;
+}
+
+.run-chat-log {
+  overflow: auto;
+}
+
+.run-chat-thread {
+  display: grid;
+  gap: 14px;
+  width: min(720px, 100%);
+  margin: 0 auto;
+  padding: 14px 0 4px;
+  list-style: none;
+}
+
+.run-message {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.run-message.from-user {
+  flex-direction: row-reverse;
+}
+
+.run-message-avatar svg {
+  display: block;
+  width: 26px;
+  height: 26px;
+}
+
+.run-message-body {
+  display: grid;
+  gap: 4px;
+  max-width: 80%;
+}
+
+.run-message.from-user .run-message-body {
+  justify-items: end;
+}
+
+.run-message-meta {
+  color: rgb(221 221 221 / 0.45);
+  font-size: 10px;
+}
+
+.run-message-text {
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.run-message.from-user .run-message-text {
+  padding: 8px 14px;
+  border-radius: 18px;
+  background: rgb(189 170 241 / 0.16);
+}
+
+.run-typing {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.run-typing i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lw-lilac);
+  animation: run-typing 1.2s ease-in-out infinite;
+}
+
+.run-typing i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.run-typing i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes run-typing {
+  50% {
+    opacity: 0.25;
+    transform: translateY(-2px);
+  }
+}
+
+.run-chat-note {
+  width: min(720px, 100%);
+  margin: 6px auto 0;
+  color: rgb(221 221 221 / 0.5);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.run-chat-note[hidden] {
+  display: none;
+}
+
+.run-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  width: min(720px, 100%);
+  box-sizing: border-box;
+  margin: 10px auto 0;
+  padding: 8px 8px 8px 16px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  border-radius: 24px;
+  background: rgb(30 30 34 / 0.85);
+}
+
+.run-composer:focus-within {
+  border-color: var(--lw-lilac);
+}
+
+.run-composer[hidden] {
+  display: none;
+}
+
+.run-composer textarea {
+  flex: 1;
+  min-height: 22px;
+  max-height: 200px;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--lw-light);
+  font: 13px/1.5 var(--lw-font);
+  outline: none;
+  resize: none;
+}
+
+.run-composer textarea::placeholder {
+  color: rgb(221 221 221 / 0.4);
+}
+
+.run-send {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--lw-lilac);
+  color: var(--lw-purple);
+  cursor: default;
+}
+
+.run-send:hover,
+.run-send:focus-visible {
+  outline: none;
+  background: #d4c8f6;
+}
+
+.run-send svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .finder-item[data-run="running"] .status-dot,
+  .run-node.working,
+  .run-typing i {
+    animation: none;
+  }
+}

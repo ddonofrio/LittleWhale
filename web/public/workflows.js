@@ -17,7 +17,7 @@ const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const STAGE = { width: 3000, height: 2000 }; // the canvas's drawable area, in pixels
-const NODE = { width: 168, height: 64 };
+export const NODE = { width: 168, height: 64 };
 
 /** Fill the view's item list with Add Workflow and the saved workflows. */
 export function renderWorkflows(list, view) {
@@ -543,7 +543,7 @@ function showCanvas(win, workflow, harnesses) {
 }
 
 /** The user's node icon: a person's head and shoulders. */
-function userSvg() {
+export function userSvg() {
   return `<svg viewBox="0 0 64 64" aria-hidden="true">${DEFS}
     <circle cx="32" cy="22" r="12" fill="url(#lw-face)" stroke="#F0ECFC"/>
     <path d="M10 58c0-13 10-21 22-21s22 8 22 21Z" fill="url(#lw-face)" stroke="#F0ECFC"/>
@@ -551,7 +551,7 @@ function userSvg() {
 }
 
 /** A workflow's icon: two boxes joined by an arrow, like its sidebar icon. */
-function workflowSvg() {
+export function workflowSvg() {
   return `<svg viewBox="0 0 64 64" aria-hidden="true">${DEFS}
     <path d="M18 24v14a5 5 0 0 0 5 5h12" fill="none" stroke="#BDAAF1" stroke-width="3" stroke-linecap="round"/>
     <path d="M33 36l8 7-8 7" fill="none" stroke="#BDAAF1" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>

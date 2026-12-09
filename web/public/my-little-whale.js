@@ -6,6 +6,7 @@ import { renderTools } from "/tools.js";
 import { renderProviders } from "/providers.js";
 import { renderSwarms } from "/swarms.js";
 import { renderWorkflows } from "/workflows.js";
+import { renderRuns } from "/runs.js";
 
 // The My Little Whale window: a sidebar of locations, like the macOS Finder's, beside the selected location's view.
 // A location's `label` names it in the sidebar, and its `title`, when it has one, heads its view instead.
@@ -67,6 +68,13 @@ const LOCATIONS = [
     description: "Your workflows: each is a canvas of ready swarms and the user, joined by arrows.",
     view: renderWorkflows,
   },
+  {
+    id: "runs",
+    label: "Runs",
+    icon: "play",
+    description: "Your workflows, ready to run. Opening one shows its run: where it logs, where its agents work, and Launch, Pause, Restart, View, and Stop.",
+    view: renderRuns,
+  },
   { id: "logs", label: "Logs", icon: "log" },
 ];
 
@@ -85,6 +93,7 @@ const ICONS = {
     '<path d="M5.75 1.5v4.25M7.75 5.75l1.6-4.25 1.6 4.25M8.3 4.4h2.1"/><path d="M3.4 13 1.5 9.4a1.2 1.2 0 0 1 2.15-1.05L4.75 11l.85-1.2a.8.8 0 0 1 1.35.85L5.9 13M2.9 14.75h3.5"/><path d="M12.6 13l1.9-3.6a1.2 1.2 0 0 0-2.15-1.05L11.25 11l-.85-1.2a.8.8 0 0 0-1.35.85L10.1 13M13.1 14.75H9.6"/>',
   swarm:
     '<circle cx="8" cy="3.25" r="1.5"/><circle cx="3.25" cy="8" r="1.5"/><circle cx="12.75" cy="8" r="1.5"/><circle cx="5.25" cy="12.75" r="1.5"/><circle cx="10.75" cy="12.75" r="1.5"/><path d="M6.75 4.25 4.4 6.9M9.25 4.25l2.35 2.65M4 9.35l.65 2.05M12 9.35l-.65 2.05M6.75 12.75h2.5"/>',
+  play: '<circle cx="8" cy="8" r="6.25"/><path d="M6.5 5.25v5.5L10.75 8Z"/>',
   flow: '<rect x="1.75" y="2" width="4.5" height="3.5" rx=".5"/><rect x="9.75" y="10.5" width="4.5" height="3.5" rx=".5"/><path d="M4 5.5v3.25a1.5 1.5 0 0 0 1.5 1.5h2.25M7.75 8.25l2 2-2 2"/>',
 };
 

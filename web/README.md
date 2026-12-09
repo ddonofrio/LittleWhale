@@ -18,7 +18,7 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that. `npm 
 | Icons | [`public/desktop.js`](public/desktop.js) | A click selects an icon, dragging moves it, and a double click (or Enter) opens it. A right click on the empty desktop opens the desktop menu |
 | Menus | [`public/menu.js`](public/menu.js) | A context menu opens at the pointer and closes on Escape or a click elsewhere. The desktop menu has **Arrange Icons**, which puts every icon back in its starting place |
 | Windows | [`public/window.js`](public/window.js) | A window of tinted glass opens from its icon, drags by its bar, resizes by its right and bottom edges or its bottom-right corner, and closes with its button or Escape |
-| My Little Whale | [`public/my-little-whale.js`](public/my-little-whale.js) | The content of the My Little Whale window: a Finder-style sidebar whose **Locations** section lists Providers, Models, Prompts, Tools, Agents, Swarms, Harnesses, Workflows, and Logs, beside a view of the selected location. The Providers location is titled Inference Providers in its view |
+| My Little Whale | [`public/my-little-whale.js`](public/my-little-whale.js) | The content of the My Little Whale window: a Finder-style sidebar whose **Locations** section lists Providers, Models, Prompts, Tools, Agents, Swarms, Harnesses, Workflows, Runs, and Logs, beside a view of the selected location. The Providers location is titled Inference Providers in its view |
 | Inference Providers | [`public/providers.js`](public/providers.js) | The Inference Providers view: **Add Provider**, then each saved provider as an icon with a status dot. See [Inference providers](#inference-providers) |
 | Models | [`public/models.js`](public/models.js) | The Models view: the models of the online providers, grouped by vendor or by provider. See [Models](#models) |
 | Model settings | [`public/model-settings.js`](public/model-settings.js) | A model's sampling settings window. See [Model settings](#model-settings) |
@@ -29,6 +29,8 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that. `npm 
 | Swarm definition | [`public/swarm.js`](public/swarm.js), [`swarm-harness.mjs`](swarm-harness.mjs) | What a swarm holds and the tools it asks of its agents, shared by the server and the browser; and the rules a harness applies while a swarm runs |
 | Harnesses | [`public/harnesses.js`](public/harnesses.js) | The Harnesses view and a harness's form. See [Harnesses](#harnesses) |
 | Harness definition | [`public/harness.js`](public/harness.js) | What a harness holds: its swarms, its options with each harness's values, and its compaction, shared by the server and the browser |
+| Runs | [`public/runs.js`](public/runs.js), [`runs-api.mjs`](runs-api.mjs) | The Runs view, a workflow's run window, and a run's canvas with its chat. See [Runs](#runs) |
+| Run definition | [`public/run.js`](public/run.js) | What a run holds and whose turn it is, shared by the server and the browser |
 | Search select | [`public/search-select.js`](public/search-select.js) | A searchable selector: chips for what is chosen, a search box, and grouped matches |
 | API requests | [`public/api.js`](public/api.js) | JSON requests to the server |
 | Library views | [`public/library-view.js`](public/library-view.js) | What the Prompts and Tools views share: folders, the path bar, and prompt text with a Copy button |
@@ -166,7 +168,30 @@ The Workflows view works like Harnesses: **Add Workflow** first, then the saved 
 - nodes move by dragging. A double click, or **Rename** in a node's right-click menu, renames it; a name another node has gets a number too, so every node keeps a name of its own. A renamed harness node still says which harness it is;
 - dragging from the handle on a node's right edge to another node draws an arrow: that node's output goes there. Arrows go one way; two nodes may have one arrow each way. A click selects a node or an arrow, and Delete or Backspace removes it; removing a node removes its arrows.
 
-[`public/workflow.js`](public/workflow.js) defines a workflow and its limits. The server stores workflows in `workflows.json` and leaves out the nodes of harnesses that no longer exist, with their arrows. Workflows cannot run yet, as harnesses cannot.
+[`public/workflow.js`](public/workflow.js) defines a workflow and its limits. The server stores workflows in `workflows.json` and leaves out the nodes of harnesses that no longer exist, with their arrows. [Runs](#runs) launch them.
+
+## Runs
+
+The Runs view lists the workflows, each with a green play button; a dot pulses green on a workflow with a run in progress, and turns amber while that run is paused. Opening a workflow shows its **run window**:
+
+- **Log group**: where the run will log. By default a new one, named after the workflow and the date and time (`Review 2026-12-09 12:00`), which can be renamed, or a saved one. Logs come later: for now the run only keeps its log group's id.
+- **Environment**: the folder the run's agents work in, the only place they may read and write. By default a new one, named like the log group, in `~/.littlewhale/environments/<name>`; its name and folder can be changed, or a saved environment chosen. Launching creates the folder.
+- **Launch** starts a run; **Pause** and **Resume** hold and release it; **Restart** clears its messages and starts it again from the workflow as it is now; **View** opens its canvas; **Stop** ends it. A workflow has one run in progress at a time; while it has one, the window shows its log group, environment, and start time.
+
+A run in progress has an icon on the desktop, under My Little Whale, with its state and how long it has run; a double click opens the run window. Its canvas shows the workflow as it was launched: the node whose turn it is glows green, and a harness at work pulses. Below the canvas is a chat laid out like Unsloth Studio's: the user's messages in bubbles on the right, the harnesses' answers on the left, and a rounded composer with a round send button that shows when the turn is a user's. Enter sends; Shift+Enter starts a new line.
+
+A message goes to every node the user's arrows reach. The harnesses among them work on it, and when the last one has answered, the turn comes back to the user who wrote ([`public/run.js`](public/run.js)). LittleWhale has no agent runtime yet, so a harness that is sent something keeps working, and the chat says so; nothing answers in its place.
+
+The server keeps runs in `runs.json`, log groups in `log-groups.json`, and environments in `environments.json`:
+
+| Request | Effect |
+|---|---|
+| `GET /api/runs` | The runs, newest first |
+| `POST /api/runs` | Launch one from `{workflowId, name, logGroup, environment}`: `logGroup` is `{id}` or `{name}`, `environment` is `{id}` or `{name, folder}` |
+| `POST /api/runs/<id>/pause`, `resume`, `restart`, `stop` | Change its state |
+| `POST /api/runs/<id>/messages` | The user whose turn it is writes `{text}` |
+| `DELETE /api/runs/<id>` | Forget it |
+| `GET /api/log-groups`, `GET /api/environments` | The saved log groups; the saved environments and the folder new ones go in |
 
 ## Saved layout
 

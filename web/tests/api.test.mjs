@@ -1,7 +1,7 @@
 // The agents' description for tools and the swarms API, against a server with its own home folder.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -155,4 +155,53 @@ test("workflows are added, listed, changed, reordered, and removed, and forget d
   assert.deepEqual(left.nodes.map((node) => node.id), ["n1"]);
   assert.equal(left.startId, "n1");
   assert.deepEqual(left.edges, []);
+});
+
+test("a run is launched with a new log group and environment, paused, written to, restarted, and stopped", async () => {
+  const [coder] = (await call("GET", "/api/agents")).body.agents;
+  const swarm = (await call("POST", "/api/swarms", { name: "Runnable", agents: [{ agentId: coder.id }] })).body;
+  const harness = (await call("POST", "/api/harnesses", { name: "Doer", swarmIds: [swarm.id] })).body;
+  const workflow = (
+    await call("POST", "/api/workflows", {
+      name: "Chat",
+      startId: "n1",
+      nodes: [
+        { id: "n1", kind: "user", label: "User", x: 20, y: 20 },
+        { id: "n2", kind: "harness", harnessId: harness.id, label: "Doer", x: 240, y: 20 },
+      ],
+      edges: [{ from: "n1", to: "n2" }],
+    })
+  ).body;
+  const launch = { workflowId: workflow.id, name: "Chat 2026-12-09 12:00", logGroup: { name: "Chat 2026-12-09 12:00" }, environment: { name: "Chat 2026-12-09 12:00" } };
+  const launched = await call("POST", "/api/runs", launch);
+  assert.equal(launched.status, 201);
+  const run = launched.body;
+  assert.equal(run.status, "running");
+  assert.equal(run.turn, "n1");
+  const { environments, root } = (await call("GET", "/api/environments")).body;
+  assert.equal(root, join(home, "environments"));
+  assert.equal(environments[0].folder, join(home, "environments", "Chat 2026-12-09 12-00"));
+  assert.equal((await stat(environments[0].folder)).isDirectory(), true);
+  assert.equal((await call("GET", "/api/log-groups")).body.logGroups[0].id, run.logGroupId);
+  assert.equal((await call("POST", "/api/runs", launch)).status, 409);
+
+  assert.equal((await call("POST", `/api/runs/${run.id}/pause`)).body.status, "paused");
+  assert.equal((await call("POST", `/api/runs/${run.id}/messages`, { text: "Hi" })).status, 409);
+  await call("POST", `/api/runs/${run.id}/resume`);
+  const sent = (await call("POST", `/api/runs/${run.id}/messages`, { text: "Hi" })).body;
+  assert.deepEqual(sent.waitingOn, ["n2"]);
+  assert.equal(sent.turn, null);
+  assert.deepEqual(sent.messages.map((message) => [message.from, message.to, message.text]), [["n1", ["n2"], "Hi"]]);
+  const restarted = (await call("POST", `/api/runs/${run.id}/restart`)).body;
+  assert.deepEqual([restarted.turn, restarted.messages], ["n1", []]);
+  assert.equal((await call("POST", `/api/runs/${run.id}/stop`)).body.status, "stopped");
+
+  const again = await call("POST", "/api/runs", { ...launch, logGroup: { id: run.logGroupId }, environment: { id: run.environmentId } });
+  assert.equal(again.status, 201);
+  assert.equal(again.body.environmentId, run.environmentId);
+  assert.equal((await call("GET", "/api/runs")).body.runs.length, 2);
+  assert.equal((await call("POST", "/api/runs", { ...launch, environment: { name: "Out", folder: "relative/path" } })).status, 409);
+  await call("POST", `/api/runs/${again.body.id}/stop`);
+  assert.equal((await call("POST", "/api/runs", { ...launch, environment: { name: "Out", folder: "relative/path" } })).status, 400);
+  assert.equal((await call("POST", "/api/runs", { ...launch, logGroup: { id: "99999999-9999-4999-8999-999999999999" } })).status, 400);
 });

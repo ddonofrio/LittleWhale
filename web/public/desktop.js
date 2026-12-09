@@ -1,7 +1,10 @@
 // The desktop: icons that are selected with a click, moved by dragging, and opened with a double click.
-// Icon positions are stored by the server (see server.mjs), so they follow the user across browsers.
+// Icon positions are stored by the server (see server.mjs), so they follow the user across browsers. Each run in
+// progress adds an icon of its own, below the fixed ones, that shows its state and opens its run window.
 import { openMenu } from "/menu.js";
 import { renderMyLittleWhale } from "/my-little-whale.js";
+import { isActive } from "/run.js";
+import { elapsed, openRun, playSvg, runStatus, watchRuns } from "/runs.js";
 import { openWindow } from "/window.js";
 
 const ICONS = [
@@ -16,19 +19,54 @@ const ICONS = [
   },
 ];
 const DRAG_THRESHOLD = 4; // pixels the pointer must travel before a press becomes a drag
+const RUN_ICON_STEP = 124; // run icons stack below the fixed icons, this far apart
 
 const desktop = document.getElementById("desktop");
 const saved = await loadPositions();
 const positions = new Map(); // icon id -> where the user left it
 const elements = new Map();
+const icons = new Map(); // icon id -> icon, the fixed ones and those of runs in progress
 
-for (const icon of ICONS) {
+for (const icon of ICONS) addIcon(icon);
+
+function addIcon(icon) {
+  icons.set(icon.id, icon);
   positions.set(icon.id, saved[icon.id] ?? icon.position);
   const el = render(icon);
   elements.set(icon.id, el);
   desktop.append(el);
   show(icon.id);
+  return el;
 }
+
+// A run in progress shows an icon until it stops: its name, what it is doing, and for how long.
+watchRuns((runs) => {
+  const active = runs.filter(isActive);
+  const ids = new Set(active.map((run) => `run-${run.id}`));
+  for (const id of [...icons.keys()]) {
+    if (!id.startsWith("run-") || ids.has(id)) continue;
+    elements.get(id).remove();
+    elements.delete(id);
+    icons.delete(id);
+    positions.delete(id);
+  }
+  active.forEach((run, index) => {
+    const id = `run-${run.id}`;
+    const el =
+      elements.get(id) ??
+      addIcon({
+        id,
+        label: run.name,
+        svg: playSvg(),
+        position: { x: ICONS[0].position.x, y: ICONS[0].position.y + RUN_ICON_STEP * (index + 1) },
+        open: () => openRun(run.workflowId),
+      });
+    el.classList.add("run-icon");
+    el.dataset.status = run.status;
+    el.querySelector(".icon-status").textContent = `${runStatus(run)} · ${elapsed(run)}`;
+    el.title = `${run.workflow.name}: ${runStatus(run)}\nStarted ${new Date(run.startedAt).toLocaleString()}`;
+  });
+});
 
 // A resized viewport pulls icons back into view without forgetting where they were left.
 addEventListener("resize", () => {
@@ -54,7 +92,7 @@ desktop.addEventListener("contextmenu", (event) => {
 /** Put every icon back in its starting place and forget the saved layout. */
 function arrangeIcons() {
   desktop.classList.add("arranging");
-  for (const icon of ICONS) {
+  for (const icon of icons.values()) {
     positions.set(icon.id, icon.position);
     show(icon.id);
   }
@@ -67,13 +105,23 @@ function render(icon) {
   el.type = "button";
   el.className = "icon";
   el.dataset.iconId = icon.id;
-  const img = document.createElement("img");
-  img.src = icon.image;
-  img.alt = "";
-  img.draggable = false;
+  if (icon.svg) {
+    el.insertAdjacentHTML("beforeend", icon.svg);
+  } else {
+    const img = document.createElement("img");
+    img.src = icon.image;
+    img.alt = "";
+    img.draggable = false;
+    el.append(img);
+  }
   const label = document.createElement("span");
   label.textContent = icon.label;
-  el.append(img, label);
+  el.append(label);
+  if (icon.svg) {
+    const status = document.createElement("small");
+    status.className = "icon-status";
+    el.append(status);
+  }
 
   el.addEventListener("pointerdown", (event) => startPress(event, icon, el));
   el.addEventListener("dblclick", () => open(icon, el));
@@ -115,6 +163,10 @@ function startPress(event, icon, el) {
 }
 
 function open(icon, el) {
+  if (icon.open) {
+    icon.open();
+    return;
+  }
   const win = openWindow({
     id: icon.id,
     title: icon.label,

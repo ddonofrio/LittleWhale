@@ -1,7 +1,7 @@
 // Server for the LittleWhale Web interface: serves web/public at /, keeps the desktop
 // layout (icon positions) on disk behind /api/desktop, the inference providers behind /api/providers, and the
 // models those providers serve behind /api/models, the agents behind /api/agents, the swarms behind /api/swarms,
-// the harnesses behind /api/harnesses, the workflows behind /api/workflows, and the prompt and tool libraries behind /api/prompts and /api/tools.
+// the harnesses behind /api/harnesses, the workflows behind /api/workflows, their runs behind /api/runs (runs-api.mjs), and the prompt and tool libraries behind /api/prompts and /api/tools.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -18,6 +18,7 @@ import { CUSTOM, CUSTOM_APIS, catalogEntry } from "./public/provider-catalog.js"
 import { normalizeHarness } from "./public/harness.js";
 import { normalizeSwarm } from "./public/swarm.js";
 import { normalizeWorkflow } from "./public/workflow.js";
+import { runsApi } from "./runs-api.mjs";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
 const port = Number(process.env.PORT ?? 5173);
@@ -50,6 +51,9 @@ const MAX_HARNESS_BODY = 128 * 1024; // a harness may hold a compaction for each
 const MAX_WORKFLOW_BODY = 128 * 1024; // a workflow holds its nodes and arrows
 
 let writing = Promise.resolve(); // serializes updates of the state files
+/** Run `task` after every update already queued, and before any queued later. */
+const serialize = (task) => (writing = writing.catch(() => {}).then(task));
+const handleRuns = runsApi({ home, readJson, json, writeState, serialize, readWorkflows: () => readWorkflows() });
 
 createServer(async (req, res) => {
   let path = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
@@ -120,6 +124,7 @@ async function api(req, res, path) {
     await workflowsApi(req, res, path);
     return;
   }
+  if (await handleRuns(req, res, path)) return;
   if (path.startsWith("/api/providers")) {
     await providersApi(req, res, path);
     return;
