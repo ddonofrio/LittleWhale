@@ -16,7 +16,7 @@ import { allTools, listTools, readTool } from "./tool-library.mjs";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 import { CUSTOM, CUSTOM_APIS, catalogEntry } from "./public/provider-catalog.js";
 import { normalizeHarness } from "./public/harness.js";
-import { normalizeSwarm } from "./public/swarm.js";
+import { TOOLS as SWARM_TOOL_FILES, normalizeSwarm } from "./public/swarm.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { runsApi } from "./runs-api.mjs";
 
@@ -75,7 +75,13 @@ async function runtimeContext() {
       if (!toolIds.has(path)) toolIds.set(path, (await readTool(path))?.id ?? path);
     }
   }
-  return { harnesses, swarms, agents, providers, prompts, toolIds };
+  // LittleWhale's own swarm tools, which its Cordis plugin registers with these descriptions and parameters.
+  const toolSpecs = new Map();
+  for (const path of Object.values(SWARM_TOOL_FILES).filter((file) => file.startsWith("littlewhale/"))) {
+    const tool = await readTool(path);
+    if (tool) toolSpecs.set(tool.id, { description: tool.prompt?.text ?? tool.summary, parameters: tool.parameters });
+  }
+  return { harnesses, swarms, agents, providers, prompts, toolIds, toolSpecs };
 }
 
 createServer(async (req, res) => {

@@ -3,14 +3,35 @@
 // patch mounts one agent preset per agent of the harness's swarms, with the agent's prompts as its persona and the
 // DeepSeek Harness plugins behind the agent's tools, and sets the harness's options on the plugins that own them.
 // See web/README.md, "Runs".
+import { join } from "node:path";
 import { CUSTOM, catalogEntry } from "../public/provider-catalog.js";
 import { compactionFor } from "../public/harness.js";
-import { agentCodes } from "../public/swarm.js";
+import { agentCodes, hasAccess } from "../public/swarm.js";
 
 /** LittleWhale's own Cordis plugin that puts root agents on the lead agent's preset. */
 const LEAD_PRESET_PLUGIN = new URL("./cordis/lead-preset.mjs", import.meta.url).href;
 /** LittleWhale's own Cordis plugin for the harness options DeepSeek Harness lacks and the environment's boundary. */
 const HARNESS_RULES_PLUGIN = new URL("./cordis/harness-rules.mjs", import.meta.url).href;
+/** LittleWhale's own Cordis plugin for the swarm tools: memory, plans, models, and other agents' contexts. */
+const SWARM_TOOLS_PLUGIN = new URL("./cordis/swarm-tools.mjs", import.meta.url).href;
+/** LittleWhale's own Cordis plugin that compacts by dropping turns: the rolling and checkpoint strategies. */
+const CONTEXT_RULES_PLUGIN = new URL("./cordis/context-rules.mjs", import.meta.url).href;
+
+/** LittleWhale's own swarm tools, by id, with what the swarm must let the agent do for it to have one. */
+export const SWARM_TOOLS = {
+  memory_read: (can) => can("episodic", "read"),
+  memory_write: (can) => can("episodic", "write"),
+  memory_delete: (can) => can("episodic", "write"),
+  read_plans: (can) => can("plans", "read"),
+  set_model: (can, swarm, agent) => swarm.switchModel && agent.models.length > 1,
+  set_reasoning_effort: (can, swarm) => swarm.switchEffort,
+  read_dialogue: (can) => can("dialogue", "read"),
+  read_context: (can) => can("fullContext", "read"),
+  write_context: (can) => can("fullContext", "write"),
+  read_compacted_context: (can) => can("compactedContext", "read"),
+  write_compacted_context: (can) => can("compactedContext", "write"),
+  reset_context: (can) => can("fullContext", "write") || can("compactedContext", "write"),
+};
 
 /** The pi-ai wire protocol of each protocol a LittleWhale provider can speak. */
 const WIRE = { openai: "openai-completions", anthropic: "anthropic-messages", google: "google-generative-ai", azure: "azure-openai-responses" };
@@ -41,6 +62,7 @@ const CAPABILITIES = {
   web_fetch: "webFetch", web_search: "webSearch", webfetch: "webFetch", websearch: "webSearch",
   subagent: "subagent", task: "subagent",
   send_message: "messaging", list_agents: "messaging", wait_agent: "messaging", interrupt_agent: "messaging",
+  ...Object.fromEntries(Object.keys(SWARM_TOOLS).map((id) => [id, "swarm"])),
 };
 
 /** The capability of a tool library path such as "vendor/kilo/files/read.json"; null when none runs it. */
@@ -69,10 +91,14 @@ export function routeName(provider) {
  * @param {Map<string, string>} input.prompts  prompt library path -> text
  * @param {Map<string, string>} input.toolIds  tool library path -> the tool's id
  * @param {string} input.root        the environment's folder, the only place the agents may read and write
+ * @param {Map<string, {description: string, parameters: object[]}>} [input.toolSpecs]  LittleWhale's swarm tools
+ *   by id: the description prompt's text and the parameters
+ * @param {string} [input.stateDir]  where the node's agents leave their conversations and handed contexts
+ * @param {string} [input.memoryDir] where each swarm's episodic memory is kept, one file per swarm
  * @returns {{ rows: object[], env: Record<string, string>, route: {provider: string, model: string, effort: string | null} | null,
  *   lead: object | null, notes: string[] }}
  */
-export function buildPatch({ harness, swarms, agents, providers, prompts, toolIds, root }) {
+export function buildPatch({ harness, swarms, agents, providers, prompts, toolIds, root, toolSpecs = new Map(), stateDir = root, memoryDir = root }) {
   const notes = [];
   const harnessSwarms = harness.swarmIds.map((id) => swarms.find((swarm) => swarm.id === id)).filter(Boolean);
   const members = [];
@@ -131,10 +157,8 @@ export function buildPatch({ harness, swarms, agents, providers, prompts, toolId
       .filter(Boolean)
       .join("\n\n");
     const compaction = compactionFor(harness, agent.id);
-    const plugins = [
-      { id: "persona", name: "@deepseek-ai/dsh-persona", config: { prefix: literalPrompt(prompt || `You are ${agent.name}.`) } },
-      { id: "time-context", name: "@deepseek-ai/dsh-time-context" },
-    ];
+    // The `sdk` profile already gives every agent the time context.
+    const plugins = [{ id: "persona", name: "@deepseek-ai/dsh-persona", config: { prefix: literalPrompt(prompt || `You are ${agent.name}.`) } }];
     const fs = { read: capabilities.has("read"), readImage: capabilities.has("read"), write: capabilities.has("write"), edit: capabilities.has("edit"), applyPatch: capabilities.has("applyPatch") };
     if (Object.values(fs).some(Boolean)) plugins.push({ id: "tool-fs", name: "@deepseek-ai/dsh-tool-fs", config: fs });
     if (capabilities.has("search")) plugins.push({ id: "tool-fs-search", name: "@deepseek-ai/dsh-tool-fs-search", config: { sampleOverCapGlobResults: false } });
@@ -148,12 +172,27 @@ export function buildPatch({ harness, swarms, agents, providers, prompts, toolId
       plugins.push({ id: "tool-web", name: "@deepseek-ai/dsh-tool-web", config: { fetch: capabilities.has("webFetch"), search: capabilities.has("webSearch") } });
     }
     // Compaction, as the harness sets it for this agent.
+    const dropsTurns = compaction.strategy === "rolling" || compaction.strategy === "checkpoint";
+    if (dropsTurns && compaction.auto) {
+      plugins.push({
+        id: "littlewhale-context-rules",
+        name: CONTEXT_RULES_PLUGIN,
+        config: {
+          strategy: compaction.strategy,
+          thresholdPercent: compaction.thresholdPercent,
+          headroomPercent: compaction.headroomPercent ?? 0,
+          tailTurns: compaction.tailTurns ?? null,
+          reservedTokens: compaction.reservedTokens ?? null,
+        },
+      });
+    }
     const compactionRows = [
       {
         id: "compaction-basic",
         name: "@deepseek-ai/dsh-compaction-basic",
         config: {
-          auto: compaction.auto,
+          // Dropping turns is LittleWhale's own plugin; DeepSeek Harness's still summarizes on a context overflow.
+          auto: compaction.auto && dropsTurns === false,
           thresholdRatio: compaction.thresholdPercent / 100,
           retainRatio: compaction.retainPercent / 100,
           ...(compaction.summaryMaxTokens ? { maxTokens: compaction.summaryMaxTokens } : {}),
@@ -193,6 +232,24 @@ export function buildPatch({ harness, swarms, agents, providers, prompts, toolId
     }
     if (delegation.length) plugins.push({ id: "delegation", name: "cordis:group", group: true, isolate: { workflowEngine: true }, config: delegation });
 
+    // LittleWhale's swarm tools the agent has and the swarm lets it use; every agent hears of the memory it may read.
+    const can = (type, operation) => hasAccess(swarm, agent.id, type, operation);
+    const ownTools = agent.tools
+      .map((path) => toolIds.get(path) ?? path.split("/").pop().replace(/\.json$/, "").replaceAll("-", "_"))
+      .filter((id) => SWARM_TOOLS[id]?.(can, swarm, agent) && toolSpecs.has(id));
+    plugins.push({
+      id: "littlewhale-swarm-tools",
+      name: SWARM_TOOLS_PLUGIN,
+      config: {
+        tools: [...new Set(ownTools)],
+        specs: Object.fromEntries([...new Set(ownTools)].map((id) => [id, toolSpecs.get(id)])),
+        memoryFile: join(memoryDir, `${swarm.id}.json`),
+        notices: can("episodic", "read"),
+        stateDir,
+        models: modelChoices(agent, providers),
+      },
+    });
+
     return {
       id: `preset-${presetId(agent)}`,
       name: "@deepseek-ai/dsh-agent-preset",
@@ -227,6 +284,8 @@ export function buildPatch({ harness, swarms, agents, providers, prompts, toolId
             repeatLimit: harness.run.repeatLimit,
             outputMaxLines: harness.run.toolOutputMaxLines,
             outputMaxBytes: harness.run.toolOutputMaxBytes,
+            healToolCalls: harness.run.healToolCalls === true,
+            nudgeToolCalls: harness.run.nudgeToolCalls === true,
           },
         },
       ],
@@ -237,4 +296,23 @@ export function buildPatch({ harness, swarms, agents, providers, prompts, toolId
   const provider = providers.find((item) => item.id === model.providerId);
   if (!provider) return { rows, env, route: null, lead: leadMember.agent, notes: [...notes, `${leadMember.agent.name}'s provider no longer exists.`] };
   return { rows, env, route: { provider: routeName(provider), model: model.modelId, effort: model.effort === "none" ? "off" : model.effort }, lead: leadMember.agent, notes };
+}
+
+/** An agent's models as set_model offers them: ids unique among the agent's models, with their route. */
+export function modelChoices(agent, providers) {
+  const choices = [];
+  for (const model of agent.models) {
+    const provider = providers.find((item) => item.id === model.providerId);
+    if (!provider) continue;
+    const taken = choices.some((choice) => choice.model === model.modelId);
+    choices.push({
+      id: taken ? `${model.modelId}@${routeName(provider)}` : model.modelId,
+      name: model.name ?? model.modelId,
+      providerName: provider.name ?? provider.kind,
+      provider: routeName(provider),
+      model: model.modelId,
+      effort: model.effort === "none" ? "off" : (model.effort ?? null),
+    });
+  }
+  return choices;
 }

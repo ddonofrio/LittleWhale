@@ -191,9 +191,22 @@ Everything runs in Cordis, on DeepSeek Harness ([`runtime/`](runtime)). Each har
 - each agent of the harness's swarms becomes an agent preset: its prompts are its persona, and its tools mount the DeepSeek Harness plugins that run them (files, search, shell, todo, web, subagents, messaging), whichever harness the tool came from. The root agent runs the preset of the swarm's starting agent, and the launch tool offers the swarm's launchable agents;
 - the harness's options go to the plugins that own them: parallel tool calls, model retries, repeated-call reminders, how deep subagents go, how many run at once, and each agent's compaction and tool-result pruning.
 
-Two Cordis plugins of LittleWhale's own, in [`runtime/cordis/`](runtime/cordis), do the rest: `lead-preset` puts the root agent on its preset, and `harness-rules` keeps file tools inside the environment's folder and applies the options DeepSeek Harness has no plugin for (steps and tool calls in a turn, tool time-out, skipping or stopping repeated calls, cutting long tool output into a file). The runtime starts in the environment's folder with the `workspace-write` sandbox, so writes outside it are refused too.
+Cordis plugins of LittleWhale's own, in [`runtime/cordis/`](runtime/cordis), do the rest:
 
-Not run yet: LittleWhale's own tools (memories, plans, switching model or effort), repairing or nudging tool calls, the rolling and checkpoint compaction strategies and the headroom, tail, and reserve settings; the run lists what it could not mount for an agent when it starts.
+- `lead-preset` puts the root agent on its preset.
+- `harness-rules` keeps file tools inside the environment's folder and applies the options DeepSeek Harness has no plugin for: steps and tool calls in a turn, tool time-out, skipping or stopping repeated calls, and cutting long tool output into a file. When a turn would end, it also repairs tool calls the model wrote as text (`<tool_call>` JSON, `<function=…>` blocks, fenced JSON calls): it runs them and sends the results back. It nudges a model whose last words announce an action it did not take. Each happens at most three times a turn.
+- `swarm-tools`, mounted in every agent's preset, runs LittleWhale's own tools, the ones the agent has and its swarm allows:
+  - `memory_read`, `memory_write` and `memory_delete` work on the swarm's episodic memory, one file per swarm in `~/.littlewhale/swarm-memory/`. Every run of the swarm shares it. An agent with Read access gets the memory at its first step and a notice of each change another agent makes.
+  - `read_plans` reads the agents' todo lists.
+  - `set_model` and `set_reasoning_effort` change the agent's own model and effort from its next step.
+  - `read_dialogue`, `read_context` and `read_compacted_context` read another agent's conversation. A compacted context is summarized by the caller's model. A context that does not fit the caller's window fails. A context that fits only after compacting the caller's conversation compacts it first.
+  - `write_context`, `write_compacted_context` and `reset_context` replace another agent's conversation at its next step, or at its next launch when it is not running.
+  - Agents go by the names `list_agents` gives, within the harness's subagent tree. An agent that stops leaves its conversation and plan in `~/.littlewhale/runs/<run>/<node>/agents/`, so the others can still read them.
+- `context-rules` compacts with the rolling and checkpoint strategies. Before each step it estimates the agent's context. Past the threshold, rolling drops the oldest turns, just enough to fall under the threshold less the headroom, and keeps at most the tail turns. Checkpoint keeps only the first message and the latest turn. The reserve is kept free of the window. DeepSeek Harness still summarizes when a request overflows.
+
+The runtime starts in the environment's folder with the `workspace-write` sandbox, so writes outside it are refused too.
+
+Tools of other harnesses that DeepSeek Harness has no plugin for are not mounted; the run lists them for each agent when it starts. The tail and reserve settings apply to the rolling and checkpoint strategies; summaries keep DeepSeek Harness's own retention and reserve.
 
 The runtime needs DeepSeek Harness built once, with Node 24 or later (the server runs on the same Node):
 

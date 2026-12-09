@@ -47,9 +47,15 @@ export function createRunner({ home, context, onAnswer }) {
     const environment = saved.environments.find((item) => item.id === run.environmentId);
     if (!environment) throw new Error("This run's environment no longer exists.");
     await mkdir(environment.folder, { recursive: true });
-    const built = buildPatch({ ...saved, harness, root: environment.folder });
-    if (!built.route) throw new Error(built.notes.join(" ") || "No agent of this harness has a model.");
     const folder = join(home, "runs", run.id);
+    const built = buildPatch({
+      ...saved,
+      harness,
+      root: environment.folder,
+      stateDir: join(folder, node.id),
+      memoryDir: join(home, "swarm-memory"),
+    });
+    if (!built.route) throw new Error(built.notes.join(" ") || "No agent of this harness has a model.");
     await mkdir(folder, { recursive: true });
     const patch = join(folder, `${node.id}.cordis.patch.yml`);
     // JSON is YAML: the patch is written as JSON so no prompt text needs YAML quoting.

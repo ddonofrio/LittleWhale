@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { normalizeHarness } from "../public/harness.js";
 import { normalizeSwarm } from "../public/swarm.js";
-import { cutOutput, insideRoot, pathsOf } from "../runtime/cordis/harness-rules.mjs";
-import { buildPatch, capabilityOf, literalPrompt, routeName } from "../runtime/dsh-patch.mjs";
+import { announcesAction, cutOutput, insideRoot, pathsOf, textToolCalls } from "../runtime/cordis/harness-rules.mjs";
+import { turnsToDrop } from "../runtime/cordis/context-rules.mjs";
+import { buildPatch, capabilityOf, literalPrompt, modelChoices, routeName } from "../runtime/dsh-patch.mjs";
 
 const LEAD = "11111111-1111-4111-8111-111111111111";
 const HELPER = "22222222-2222-4222-8222-222222222222";
@@ -25,13 +26,25 @@ const agents = [
 const swarms = [{ id: SWARM, ...normalizeSwarm({ name: "Team", agents: [{ agentId: LEAD, startOnLaunch: true }, { agentId: HELPER }], subagents: { enabled: true, agentIds: [HELPER] } }) }];
 const providers = [{ id: PROVIDER, kind: "openai", name: "OpenAI", baseURL: "", apiKey: "sk-secret" }];
 const build = (harness) =>
-  buildPatch({ harness, swarms, agents, providers, prompts: new Map([["vendor/kilo/lead.md", "You lead."]]), toolIds: new Map(), root: "/work/env" });
+  buildPatch({
+    harness,
+    swarms,
+    agents,
+    providers,
+    prompts: new Map([["vendor/kilo/lead.md", "You lead."]]),
+    toolIds: new Map(),
+    root: "/work/env",
+    toolSpecs: new Map([["memory_read", { description: "Read the memory.", parameters: [] }]]),
+    stateDir: "/home/runs/r/n",
+    memoryDir: "/home/swarm-memory",
+  });
 
 test("a tool of any harness maps to the DeepSeek Harness capability that runs it", () => {
   assert.equal(capabilityOf("vendor/kilo/files/read.json", new Map()), "read");
   assert.equal(capabilityOf("vendor/unsloth-studio/files/edit-file.json", new Map()), "edit");
   assert.equal(capabilityOf("x/y.json", new Map([["x/y.json", "grep"]])), "search");
-  assert.equal(capabilityOf("littlewhale/memory/memory-read.json", new Map()), null);
+  assert.equal(capabilityOf("littlewhale/memory/memory-read.json", new Map()), "swarm");
+  assert.equal(capabilityOf("vendor/kilo/other/unknown.json", new Map()), null);
   assert.equal(literalPrompt("a {{b}} c"), "a {​{b}} c");
   assert.equal(routeName({ kind: "custom", id: PROVIDER }), "lw-33333333");
 });
@@ -53,7 +66,56 @@ test("the patch gives each agent a preset with its prompts and tools, and the le
   assert.equal(inserted.find((row) => row.id === "agent-preset-registry").config.default, "lw-lead");
   assert.equal(inserted.find((row) => row.id === "littlewhale-harness-rules").config.root, "/work/env");
   assert.ok(built.rows.some((row) => row.id === "tool-fs" && row.disabled));
-  assert.match(built.notes.join(" "), /memory-read/);
+  assert.deepEqual(built.notes, []);
+  const swarmTools = lead.config.plugins.find((plugin) => plugin.id === "littlewhale-swarm-tools").config;
+  assert.deepEqual(swarmTools.tools, ["memory_read"]);
+  assert.equal(swarmTools.memoryFile, `/home/swarm-memory/${SWARM}.json`);
+  assert.equal(swarmTools.notices, true);
+  assert.deepEqual(helper.config.plugins.find((plugin) => plugin.id === "littlewhale-swarm-tools").config.tools, []);
+});
+
+test("a swarm that withholds a memory withholds its tool", () => {
+  const closed = [{ ...swarms[0], agents: swarms[0].agents.map((member) => ({ ...member, memory: { ...member.memory, episodic: "none" } })) }];
+  const built = buildPatch({ harness: normalizeHarness({ swarmIds: [SWARM] }), swarms: closed, agents, providers, prompts: new Map(), toolIds: new Map(), root: "/w", toolSpecs: new Map([["memory_read", { description: "", parameters: [] }]]) });
+  const lead = built.rows.find((row) => row.insert).insert.find((row) => row.config?.id === "lw-lead");
+  const config = lead.config.plugins.find((plugin) => plugin.id === "littlewhale-swarm-tools").config;
+  assert.deepEqual(config.tools, []);
+  assert.equal(config.notices, false);
+});
+
+test("set_model offers the agent's own models, with unique ids", () => {
+  const choices = modelChoices({ models: [{ providerId: PROVIDER, modelId: "m", effort: "none" }, { providerId: "other", modelId: "m" }, { providerId: PROVIDER, modelId: "m", effort: null }] }, providers);
+  assert.deepEqual(choices.map((choice) => [choice.id, choice.provider, choice.effort]), [["m", "openai", "off"], ["m@openai", "openai", null]]);
+});
+
+test("dropping turns: rolling drops just enough, checkpoint keeps the first message", () => {
+  const turns = [{ start: 1, end: 3, tokens: 100 }, { start: 4, end: 6, tokens: 100 }, { start: 7, end: 9, tokens: 100 }];
+  assert.equal(turnsToDrop(turns, { strategy: "rolling", total: 250, limit: 300 }), null);
+  assert.deepEqual(turnsToDrop(turns, { strategy: "rolling", total: 350, limit: 300 }), { start: 1, end: 3, dropped: 1 });
+  assert.deepEqual(turnsToDrop(turns, { strategy: "rolling", total: 350, limit: 300, headroomPercent: 50 }), { start: 1, end: 6, dropped: 2 });
+  assert.deepEqual(turnsToDrop(turns, { strategy: "rolling", total: 350, limit: 300, tailTurns: 1 }), { start: 1, end: 6, dropped: 2 });
+  assert.deepEqual(turnsToDrop(turns, { strategy: "checkpoint", total: 350, limit: 300 }), { start: 2, end: 9, dropped: 3 });
+});
+
+test("rolling and checkpoint compaction mount LittleWhale's plugin and leave summaries for overflows", () => {
+  const harness = normalizeHarness({ swarmIds: [SWARM], compaction: { scope: "all", all: { auto: true, strategy: "rolling", tailTurns: 2, headroomPercent: 25 } } });
+  const lead = build(harness).rows.find((row) => row.insert).insert.find((row) => row.config?.id === "lw-lead");
+  const rules = lead.config.plugins.find((plugin) => plugin.id === "littlewhale-context-rules").config;
+  assert.equal(rules.strategy, "rolling");
+  assert.equal(rules.tailTurns, 2);
+  assert.equal(rules.headroomPercent, 25);
+  const basic = lead.config.plugins.find((plugin) => plugin.id === "compaction").config.find((row) => row.id === "compaction-basic");
+  assert.equal(basic.config.auto, false);
+});
+
+test("tool calls written as text are found, and announced actions are noticed", () => {
+  assert.deepEqual(textToolCalls('ok <tool_call>{"name":"read","arguments":{"path":"a"}}</tool_call>'), [{ name: "read", arguments: { path: "a" } }]);
+  assert.deepEqual(textToolCalls("<function=read><parameter=path>a.txt</parameter></function>"), [{ name: "read", arguments: { path: "a.txt" } }]);
+  assert.deepEqual(textToolCalls('```json\n{"name":"grep","parameters":{"q":"x"}}\n```'), [{ name: "grep", arguments: { q: "x" } }]);
+  assert.deepEqual(textToolCalls("The answer is 4. {not json}"), []);
+  assert.equal(announcesAction("Now I will read the file."), true);
+  assert.equal(announcesAction("The file says hi."), false);
+  assert.equal(announcesAction("Shall I go on?"), false);
 });
 
 test("the harness's options reach the plugins that own them", () => {
