@@ -1,10 +1,11 @@
 // The Agents view of My Little Whale: Add Agent first, then every saved agent as an icon, like the Inference
-// Providers view. An agent is one or more models, tried in order; a system prompt, from the prompt library or its
-// own text; and any number of tools from the tool library. Add Agent and a saved agent open the agent's form, in
-// its own window, where searchable selectors pick the models, the prompt, and the tools. Confirm or the close
-// button saves; Delete removes the agent. A right click on an agent offers Duplicate and Delete, dragging reorders,
-// and a right click on the empty view sorts the agents alphabetically. A dot on each icon is green when the agent
-// has a model and a system prompt, and gray while it lacks one.
+// Providers view. An agent is one or more models, tried in order; one or more prompts, from the prompt library or
+// its own text, joined in order into its system prompt; and any number of tools from the tool library. Add Agent
+// and a saved agent open the agent's form, in its own window, where searchable selectors pick the models, the
+// prompts, and the tools. Confirm or the close button saves, whatever the form holds; Delete removes the agent. A
+// right click on an agent offers Duplicate and Delete, dragging reorders, and a right click on the empty view sorts
+// the agents alphabetically. A dot on each icon is green when the agent has a model and a prompt, and gray while it
+// lacks one.
 import { request } from "/api.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
@@ -14,7 +15,7 @@ import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "
 
 const desktop = () => document.getElementById("desktop");
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
-const EMPTY_AGENT = { name: "", description: "", models: [], systemPrompt: null, tools: [], maxSteps: 50 };
+const EMPTY_AGENT = { name: "", description: "", models: [], prompts: [], tools: [], maxSteps: 50 };
 
 // A robot head with cut corners, extruded down and right like the provider racks, on a 64×64 grid.
 const HEAD = "M10 14h36l4 4v36H14l-4-4Z";
@@ -103,14 +104,14 @@ export function renderAgents(list, view) {
   };
 }
 
-/** What an agent lacks to run: a model, a system prompt. */
+/** What an agent lacks to run: a model, a prompt. */
 function missingParts(agent) {
-  return [!agent.models.length && "model", !agent.systemPrompt && "system prompt"].filter(Boolean);
+  return [!agent.models.length && "model", !agent.prompts.length && "prompt"].filter(Boolean);
 }
 
 function summary(agent) {
   const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-  return `${count(agent.models.length, "model")} · ${count(agent.tools.length, "tool")}`;
+  return [count(agent.models.length, "model"), count(agent.prompts.length, "prompt"), count(agent.tools.length, "tool")].join(" · ");
 }
 
 let newAgents = 0; // numbers the windows of agents not yet saved, so several can be open
@@ -139,15 +140,12 @@ function showForm(win, agent) {
       <legend>Models</legend>
       <p class="provider-form-note">The first model answers; the others take over, in order, when it fails.</p>
     </fieldset>
-    <fieldset class="agent-field" data-field="prompt">
-      <legend>System prompt</legend>
-      <div class="segmented" role="radiogroup" aria-label="System prompt source">
-        <button type="button" class="segment" role="radio" data-source="library">From the library</button>
-        <button type="button" class="segment" role="radio" data-source="text">Write your own</button>
-      </div>
-      <div class="agent-prompt-library"></div>
-      <details class="agent-prompt-preview" hidden><summary>Show the prompt</summary><pre></pre></details>
-      <textarea name="promptText" rows="10" spellcheck="false" placeholder="You are…" hidden></textarea>
+    <fieldset class="agent-field" data-field="prompts">
+      <legend>Prompts</legend>
+      <p class="provider-form-note">Joined in order into the system prompt: the library prompts, then your own texts.</p>
+      <ol class="agent-own-texts"></ol>
+      <button type="button" class="form-button agent-add-text">Add Text of Your Own</button>
+      <details class="agent-prompt-preview" hidden><summary>Show the system prompt</summary><pre></pre></details>
     </fieldset>
     <fieldset class="agent-field" data-field="tools">
       <legend>Tools</legend>
@@ -163,7 +161,6 @@ function showForm(win, agent) {
   form.elements.name.value = agent.id ? agent.name : "";
   form.elements.description.value = agent.description;
   form.elements.maxSteps.value = String(agent.maxSteps);
-  form.elements.promptText.value = agent.systemPrompt?.text ?? "";
 
   const models = createSearchSelect({
     placeholder: "Search models by name, vendor, or provider",
@@ -175,13 +172,16 @@ function showForm(win, agent) {
   });
   form.querySelector('[data-field="models"] legend').after(models.element);
 
+  const libraryPrompts = agent.prompts.filter((prompt) => prompt.path);
   const promptPicker = createSearchSelect({
     placeholder: "Search prompts by name, kind, or folder",
-    selected: agent.systemPrompt?.path ? [promptOption({ path: agent.systemPrompt.path, label: agent.systemPrompt.path.split("/").at(-1), folder: [] })] : [],
+    multiple: true,
+    ordered: true,
+    selected: libraryPrompts.map(({ path }) => promptOption({ path, label: path.split("/").at(-1).replace(/\.md$/, ""), folder: [] })),
     load: loadPrompts,
-    onChange: ([chosen]) => preview(chosen?.id),
+    onChange: () => refreshPreview(),
   });
-  form.querySelector(".agent-prompt-library").append(promptPicker.element);
+  form.querySelector('[data-field="prompts"] .provider-form-note').after(promptPicker.element);
 
   const tools = createSearchSelect({
     placeholder: "Search tools by name, id, project, or category",
@@ -191,55 +191,70 @@ function showForm(win, agent) {
   });
   form.querySelector('[data-field="tools"] legend').after(tools.element);
 
-  // The library prompt's text, read-only, under the picker.
-  const previewBox = form.querySelector(".agent-prompt-preview");
-  async function preview(path) {
-    previewBox.hidden = !path;
-    previewBox.open = false;
-    if (!path) return;
-    const pre = previewBox.querySelector("pre");
-    pre.textContent = "Loading…";
-    try {
-      const prompt = await request("GET", `/api/prompts?file=${encodeURIComponent(path)}`);
-      pre.textContent = prompt.text;
-    } catch {
-      pre.textContent = "This prompt is no longer in the library.";
-    }
-  }
-  if (agent.systemPrompt?.path) preview(agent.systemPrompt.path);
-
-  // The system prompt comes from the library or is the agent's own text.
-  let source = agent.systemPrompt?.text !== undefined ? "text" : "library";
-  const segments = form.querySelectorAll("[data-source]");
-  const showSource = () => {
-    for (const segment of segments) segment.setAttribute("aria-checked", String(segment.dataset.source === source));
-    form.querySelector(".agent-prompt-library").hidden = source !== "library";
-    previewBox.hidden = source !== "library" || !promptPicker.value.length;
-    form.elements.promptText.hidden = source !== "text";
-  };
-  for (const segment of segments) {
-    segment.addEventListener("click", () => {
-      source = segment.dataset.source;
-      showSource();
+  // Texts of the agent's own, each in its own box with a Remove button.
+  const ownTexts = form.querySelector(".agent-own-texts");
+  const addOwnText = (value = "") => {
+    const item = document.createElement("li");
+    item.innerHTML = `<textarea rows="6" spellcheck="false" maxlength="200000" placeholder="You are…"></textarea>
+      <button type="button" class="chip-button agent-remove-text" aria-label="Remove this text" title="Remove this text">×</button>`;
+    const box = item.querySelector("textarea");
+    box.value = value;
+    box.addEventListener("input", () => refreshPreview());
+    item.querySelector("button").addEventListener("click", () => {
+      item.remove();
+      refreshPreview();
     });
+    ownTexts.append(item);
+    return box;
+  };
+  for (const prompt of agent.prompts) if (prompt.text !== undefined) addOwnText(prompt.text);
+  form.querySelector(".agent-add-text").addEventListener("click", () => addOwnText().focus());
+
+  // The whole system prompt, read-only, as the agent would send it; library prompts load when it is opened.
+  const previewBox = form.querySelector(".agent-prompt-preview");
+  const promptTexts = new Map();
+  let previewRun = 0;
+  async function refreshPreview() {
+    const prompts = fields().prompts;
+    previewBox.hidden = !prompts.length;
+    if (!prompts.length || !previewBox.open) return;
+    const run = ++previewRun;
+    const pre = previewBox.querySelector("pre");
+    if (prompts.some((prompt) => prompt.path && !promptTexts.has(prompt.path))) pre.textContent = "Loading…";
+    const texts = await Promise.all(
+      prompts.map(async (prompt) => {
+        if (prompt.text !== undefined) return prompt.text;
+        if (!promptTexts.has(prompt.path)) {
+          const loaded = request("GET", `/api/prompts?file=${encodeURIComponent(prompt.path)}`)
+            .then((answer) => answer.text)
+            .catch(() => `[${prompt.path} is no longer in the library.]`);
+          promptTexts.set(prompt.path, loaded);
+        }
+        return promptTexts.get(prompt.path);
+      }),
+    );
+    if (run === previewRun) pre.textContent = texts.join("\n\n");
   }
-  showSource();
+  previewBox.addEventListener("toggle", () => refreshPreview());
+
   body.append(form);
   form.elements.name.focus();
 
-  const fields = () => {
-    const [prompt] = promptPicker.value;
-    const text = form.elements.promptText.value;
+  function fields() {
     const steps = Number(form.elements.maxSteps.value);
     return {
       name: form.elements.name.value,
       description: form.elements.description.value,
       models: models.value.map((option) => option.value),
-      systemPrompt: source === "library" ? (prompt ? { path: prompt.id } : null) : text.trim() ? { text } : null,
+      prompts: [
+        ...promptPicker.value.map((option) => ({ path: option.id })),
+        ...[...ownTexts.querySelectorAll("textarea")].map((box) => ({ text: box.value })).filter((prompt) => prompt.text.trim()),
+      ],
       tools: tools.value.map((option) => option.id),
       maxSteps: Number.isInteger(steps) && steps >= 1 && steps <= 1000 ? steps : agent.maxSteps,
     };
-  };
+  }
+  refreshPreview();
   const initial = JSON.stringify(fields());
 
   const save = async () => {

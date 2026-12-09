@@ -34,7 +34,7 @@ const PROVIDER_ROUTE = /^\/api\/providers\/([a-f0-9-]{36})$/;
 const AGENT_ROUTE = /^\/api\/agents\/([a-f0-9-]{36})$/;
 const UUID = /^[a-f0-9-]{36}$/;
 const MAX_BODY = 16 * 1024;
-const MAX_AGENT_BODY = 256 * 1024; // an agent may carry a system prompt of its own
+const MAX_AGENT_BODY = 256 * 1024; // an agent may carry prompt text of its own
 
 let writing = Promise.resolve(); // serializes updates of the state files
 
@@ -444,9 +444,10 @@ async function libraryApi(req, res, list, read, all) {
 
 /**
  * Agents, kept in agents.json in the order the user arranged them. An agent is one or more models, tried in order,
- * a system prompt, from the prompt library or its own text, and any number of tools from the tool library.
+ * one or more prompts, from the prompt library or its own text, joined in order into its system prompt, and any
+ * number of tools from the tool library.
  *   GET    /api/agents           {agents: [...]}
- *   POST   /api/agents           add one from {name, description, models, systemPrompt, tools, maxSteps}
+ *   POST   /api/agents           add one from {name, description, models, prompts, tools, maxSteps}
  *   PUT    /api/agents/<id>      replace one's fields
  *   DELETE /api/agents/<id>      remove one
  *   PUT    /api/agents/order     reorder from {ids: [...]}
@@ -504,7 +505,7 @@ async function agentsApi(req, res, path) {
 }
 
 const AGENT_SHAPE =
-  'Expected an agent like {"name": "Helper", "models": [{"providerId", "modelId"}], "systemPrompt": {"path": "…"}, "tools": ["…"]}.';
+  'Expected an agent like {"name": "Helper", "models": [{"providerId", "modelId"}], "prompts": [{"path": "…"}], "tools": ["…"]}.';
 
 /** Items listed in `ids` first, in that order; the rest keep their relative order after them. */
 function inOrder(items, ids) {
@@ -521,10 +522,13 @@ function inOrder(items, ids) {
  */
 function toAgentFields(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { name = "", description = "", models = [], systemPrompt = null, tools = [], maxSteps = 50 } = value;
+  const { name = "", description = "", models = [], tools = [], maxSteps = 50 } = value;
+  // Agents saved with a single systemPrompt read as one with that prompt.
+  const prompts = value.prompts ?? (value.systemPrompt ? [value.systemPrompt] : []);
   const text = (x, max) => typeof x === "string" && x.length <= max;
   if (!text(name, 80) || !text(description, 500)) return null;
   if (!Array.isArray(models) || models.length > 8 || !Array.isArray(tools) || tools.length > 300) return null;
+  if (!Array.isArray(prompts) || prompts.length > 100) return null;
   const seenModels = new Set();
   const cleanModels = [];
   for (const model of models) {
@@ -541,12 +545,23 @@ function toAgentFields(value) {
       providerName: label(model.providerName, 80),
     });
   }
-  let prompt = null;
-  if (systemPrompt !== null) {
-    if (typeof systemPrompt !== "object") return null;
-    if (text(systemPrompt.path, 400) && systemPrompt.path) prompt = { path: systemPrompt.path };
-    else if (text(systemPrompt.text, 200_000)) prompt = { text: systemPrompt.text };
-    else return null;
+  // Library prompts are kept once; texts of the agent's own are kept as written, blank ones dropped.
+  const seenPrompts = new Set();
+  const cleanPrompts = [];
+  let ownText = 0;
+  for (const prompt of prompts) {
+    if (!prompt || typeof prompt !== "object") return null;
+    if (text(prompt.path, 400) && prompt.path) {
+      if (seenPrompts.has(prompt.path)) continue;
+      seenPrompts.add(prompt.path);
+      cleanPrompts.push({ path: prompt.path });
+    } else if (text(prompt.text, 200_000)) {
+      ownText += prompt.text.length;
+      if (ownText > 200_000) return null;
+      if (prompt.text.trim()) cleanPrompts.push({ text: prompt.text });
+    } else {
+      return null;
+    }
   }
   if (!tools.every((tool) => text(tool, 400) && tool)) return null;
   const steps = Number.isInteger(maxSteps) && maxSteps >= 1 && maxSteps <= 1000 ? maxSteps : null;
@@ -555,7 +570,7 @@ function toAgentFields(value) {
     name: name.trim() || "New Agent",
     description: description.trim(),
     models: cleanModels,
-    systemPrompt: prompt,
+    prompts: cleanPrompts,
     tools: [...new Set(tools)],
     maxSteps: steps,
   };

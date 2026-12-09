@@ -1,6 +1,7 @@
 // A searchable selector: the chosen options as chips, then a search box whose matches list below it, grouped.
 // Typing filters the options (every word must match); arrows move through the matches, Enter or a click picks
-// one, and Escape closes the list. With `multiple`, picking toggles an option; otherwise picking replaces the
+// one (after a pick in a multiple choice, the search is selected so typing starts a new one), and Escape closes
+// the list. With `multiple`, picking toggles an option; otherwise picking replaces the
 // choice. Options load the first time the box is focused, or at once when something is already chosen, so the
 // chips of saved choices show what the options call them.
 
@@ -56,9 +57,18 @@ export function createSearchSelect({ placeholder, load, selected = [], multiple 
       return;
     }
     if (event.key === "Enter") {
-      // Enter picks; it never submits the form.
+      // Enter picks; it never submits the form. Pressed while the options load, it picks once they have.
       event.preventDefault();
-      if (!listbox.hidden && matches[active]) pick(matches[active]);
+      if (listbox.hidden) return;
+      if (options) {
+        if (matches[active]) pick(matches[active]);
+        return;
+      }
+      loadOptions().then(() => {
+        if (listbox.hidden || document.activeElement !== input) return;
+        drawList();
+        if (matches[active]) pick(matches[active]);
+      });
       return;
     }
     if (event.key === "Backspace" && !input.value && chosen.length) {
@@ -125,6 +135,8 @@ export function createSearchSelect({ placeholder, load, selected = [], multiple 
       close();
     } else if (index === -1) {
       chosen = [...chosen, option];
+      // The search stays, selected, so the next pick from it is a click away and typing starts a new search.
+      input.select();
     } else {
       chosen = chosen.filter((item) => item.id !== option.id);
     }

@@ -786,11 +786,39 @@ body {
   margin: 0;
 }
 
-.agent-field .segmented {
+/* Texts of the agent's own: one box each, with a Remove button at its top right. */
+.agent-own-texts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-own-texts:empty {
+  display: none;
+}
+
+.agent-own-texts li {
+  position: relative;
+  display: grid;
+}
+
+.agent-own-texts textarea {
+  padding-right: 28px;
+}
+
+.agent-remove-text {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+
+.agent-field .agent-add-text {
   justify-self: start;
 }
 
-.agent-prompt-library[hidden] {
+.agent-prompt-preview[hidden] {
   display: none;
 }
 

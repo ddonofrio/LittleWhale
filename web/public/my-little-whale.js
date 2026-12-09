@@ -40,7 +40,7 @@ const LOCATIONS = [
     id: "agents",
     label: "Agents",
     icon: "agent",
-    description: "Your agents: each is one or more models, a system prompt, and the tools it may use.",
+    description: "Your agents: each is one or more models, one or more prompts, and the tools it may use.",
     view: renderAgents,
   },
   { id: "swarms", label: "Swarms", icon: "swarm" },

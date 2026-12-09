@@ -92,17 +92,17 @@ Opening a tool shows its window: its name and the id the model calls it by, its 
 
 ## Agents
 
-The Agents view works like Inference Providers: **Add Agent** first, then the saved agents in the order the user left them. Opening one shows its form; a right click offers **Duplicate** and **Delete**; dragging moves an agent among the others; a right click on the empty view offers **Sort Alphabetically**. A green dot marks an agent that has a model and a system prompt; one lacking either is dimmed, and hovering it says what is missing, then how many models and tools it has.
+The Agents view works like Inference Providers: **Add Agent** first, then the saved agents in the order the user left them. Opening one shows its form; a right click offers **Duplicate** and **Delete**; dragging moves an agent among the others; a right click on the empty view offers **Sort Alphabetically**. A green dot marks an agent that has a model and a prompt; one lacking either is dimmed, and hovering it says what is missing, then how many models, prompts, and tools it has. An incomplete agent is saved all the same.
 
 An agent is:
 
 - a **name** and a **description**;
 - one or more **models**, each a model of a given provider. The first answers; the others take over, in order, when it fails. A chip's ↑ moves a model up;
-- one **system prompt**, chosen **From the library** (with a **Show the prompt** preview) or **Written** in the form;
+- one or more **prompts**, joined in order into its system prompt: prompts of the library, ordered like the models, then any number of texts of its own (**Add Text of Your Own**). **Show the system prompt** previews the result;
 - any number of **tools** from the tool library. None is needed: without tools the model answers in plain text, which ends its turn;
 - **Max steps**: how many model calls the agent may make for one request.
 
-Models, the prompt, and tools are picked with searchable selectors. Typing filters the options, every word having to match the name, details, or group; the arrows move through the matches, Enter or a click picks one, Escape closes the list, and Backspace in an empty box removes the last choice. Models are grouped by vendor and list each provider that serves them (only online providers' models are offered); prompts list system prompts first, then agent prompts, sections, and the rest; tools are grouped by project and category.
+Models, prompts, and tools are picked with searchable selectors. Typing filters the options, every word having to match the name, details, or group; the arrows move through the matches, Enter or a click picks one (after a pick the search stays selected, so typing starts the next one), Escape closes the list, and Backspace in an empty box removes the last choice. Models are grouped by vendor and list each provider that serves them (only online providers' models are offered); prompts list system prompts first, then agent prompts, sections, and the rest; tools are grouped by project and category.
 
 **Confirm** or the close button saves the agent; a new agent closed as it opened is not created. **Delete** removes it. The form only defines agents; they cannot run yet.
 
@@ -128,7 +128,7 @@ Icon positions are kept by the server, not by the browser, so the desktop looks 
 | `GET /api/tools?path=<folder>` | Returns a folder of the tool library: `{"path", "trail", "entries": [{"type": "folder", …} \| {"type": "tool", "path", "label", "id", "summary", "experimental"}]}` |
 | `GET /api/tools?file=<tool>` | Returns one tool as in [`tools/README.md`](../tools/README.md), with `prompt` and `guidance` replaced by the prompts themselves: `{"path", "name", "kind", "text"}` |
 | `GET /api/prompts?all`, `GET /api/tools?all` | Returns every item of the library: `{"entries": [{…, "folder": ["Vendor", "Kilo", "Files"]}]}`, each with the labels of its folders |
-| `GET /api/agents` | Returns the agents in order: `{"agents": [{"id", "name", "description", "models": [{"providerId", "modelId", "name", "vendor", "providerName"}], "systemPrompt": {"path"} \| {"text"} \| null, "tools": ["<tool path>"], "maxSteps"}]}` |
+| `GET /api/agents` | Returns the agents in order: `{"agents": [{"id", "name", "description", "models": [{"providerId", "modelId", "name", "vendor", "providerName"}], "prompts": [{"path"} \| {"text"}], "tools": ["<tool path>"], "maxSteps"}]}` |
 | `POST /api/agents` | Adds an agent from those fields |
 | `PUT /api/agents/<id>` | Replaces an agent's fields |
 | `DELETE /api/agents/<id>` | Removes an agent |

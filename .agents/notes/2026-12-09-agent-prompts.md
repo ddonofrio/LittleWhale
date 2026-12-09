@@ -1,0 +1,6 @@
+# Agents take one or more prompts; the Kilo Code coder
+
+- An agent got one or more **prompts** in place of its one system prompt ([`web/public/agents.js`](../../web/public/agents.js)): library prompts picked in order with the searchable selector, then texts of its own added with **Add Text of Your Own**, all joined in order into its system prompt. **Show the system prompt** previews the joined text.
+- The server stored `prompts: [{path} | {text}]` ([`web/server.mjs`](../../web/server.mjs)); an agent saved with the former `systemPrompt` read as one with that single prompt. Incomplete agents (no model, no prompt) were still saved.
+- The searchable selector ([`web/public/search-select.js`](../../web/public/search-select.js)) learned to honor Enter pressed while its options load, once they have, and to leave the search selected after a pick in a multiple choice, so typing starts the next search.
+- The user's `~/.littlewhale/agents.json` was seeded with **Coder (Kilo Code)**, without a model: the Kilo persona, default provider prompt, environment, project instructions, and skills prompts, and Kilo's core coding tools (bash, read, write, edit, glob, grep, webfetch, websearch, todowrite, question, task, skill). It is user data, not part of the repository.
