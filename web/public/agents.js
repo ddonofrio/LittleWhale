@@ -97,9 +97,17 @@ export function renderAgents(list, view) {
   };
 
   document.addEventListener("agents-changed", refresh);
+  // Agents changed elsewhere (another tab, the file itself) show when the page comes back to the front.
+  const refreshWhenShown = () => {
+    if (document.visibilityState === "visible") refresh().catch(() => {});
+  };
+  document.addEventListener("visibilitychange", refreshWhenShown);
+  window.addEventListener("focus", refreshWhenShown);
   refresh().catch((error) => console.warn("LittleWhale: could not load the agents.", error));
   return () => {
     document.removeEventListener("agents-changed", refresh);
+    document.removeEventListener("visibilitychange", refreshWhenShown);
+    window.removeEventListener("focus", refreshWhenShown);
     view.oncontextmenu = null;
   };
 }
@@ -254,8 +262,8 @@ function showForm(win, agent) {
 
   const save = async () => {
     const current = fields();
-    // A new agent left as it opened is not created.
-    if (!agent.id && JSON.stringify(current) === initial) return;
+    // A form closed as it opened saves nothing, so an old copy of an agent never overwrites a newer one.
+    if (JSON.stringify(current) === initial) return;
     if (agent.id) await request("PUT", `/api/agents/${agent.id}`, current);
     else await request("POST", "/api/agents", current);
     document.dispatchEvent(new Event("agents-changed"));
