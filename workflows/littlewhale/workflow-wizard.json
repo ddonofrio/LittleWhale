@@ -1,0 +1,13 @@
+{
+  "id": "1e0a0000-0000-4000-8000-000000000004",
+  "name": "Workflow Wizard",
+  "startId": "user",
+  "nodes": [
+    { "id": "user", "kind": "user", "label": "User", "x": 40, "y": 80 },
+    { "id": "wizard", "kind": "harness", "harnessId": "1e0a0000-0000-4000-8000-000000000003", "label": "Workflow Wizard", "x": 320, "y": 80 }
+  ],
+  "edges": [
+    { "from": "user", "to": "wizard" },
+    { "from": "wizard", "to": "user" }
+  ]
+}

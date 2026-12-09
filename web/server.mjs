@@ -56,22 +56,20 @@ const MAX_WORKFLOW_BODY = 128 * 1024; // a workflow holds its nodes and arrows
 let writing = Promise.resolve(); // serializes updates of the state files
 /** Run `task` after every update already queued, and before any queued later. */
 const serialize = (task) => (writing = writing.catch(() => {}).then(task));
-const handleRuns = runsApi({ home, readJson, json, writeState, serialize, readWorkflows: () => readWorkflows(), runtimeContext: () => runtimeContext() });
+const handleRuns = runsApi({ home, readJson, json, writeState, serialize, readWorkflows: () => listWorkflows(), runtimeContext: () => runtimeContext() });
 const handleWizard = wizardApi({
-  home,
-  readJson,
   json,
-  writeState,
-  serialize,
+  readJson,
+  runs: handleRuns,
   readProviders: () => readProviders(),
-  readWorkflows: () => readWorkflows(),
-  runtimeContext: () => runtimeContext(),
+  readWorkflows: () => listWorkflows(),
+  readWizardModel: async () => (await readWizardState()).model ?? null,
   setWizardModel: (model) => serialize(() => writeState(wizardFile, { model })),
 });
 // Closing the server closes the DeepSeek Harness runtimes of the runs; running runs resume on the next start.
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, () => {
-    Promise.all([handleRuns.closeAll(), handleWizard.closeAll()]).finally(() => process.exit(0));
+    handleRuns.closeAll().finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 8000).unref();
   });
 }
@@ -169,8 +167,8 @@ async function api(req, res, path) {
     await workflowsApi(req, res, path);
     return;
   }
-  if (await handleRuns(req, res, path)) return;
   if (await handleWizard(req, res, path)) return;
+  if (await handleRuns(req, res, path)) return;
   if (path.startsWith("/api/providers")) {
     await providersApi(req, res, path);
     return;
@@ -943,7 +941,7 @@ async function updateHarnesses(change) {
  */
 async function workflowsApi(req, res, path) {
   if (path === "/api/workflows" && req.method === "GET") {
-    json(res, 200, { workflows: await readWorkflows() });
+    json(res, 200, { workflows: await listWorkflows() });
     return;
   }
   if (path === "/api/workflows/order" && req.method === "PUT") {
@@ -952,10 +950,15 @@ async function workflowsApi(req, res, path) {
       json(res, 400, { error: "Expected {\"ids\": [...]}." });
       return;
     }
-    json(res, 200, { workflows: await updateWorkflows((workflows) => inOrder(workflows, ids)) });
+    await updateWorkflows((workflows) => inOrder(workflows, ids));
+    json(res, 200, { workflows: await listWorkflows() });
     return;
   }
   const route = WORKFLOW_ROUTE.exec(path);
+  if (route && (req.method === "PUT" || req.method === "DELETE") && (await readBuiltins("workflows")).some((item) => item.id === route[1])) {
+    json(res, 403, { error: "This workflow comes with LittleWhale and cannot be changed; duplicate it to make one of your own." });
+    return;
+  }
   const adds = path === "/api/workflows" && req.method === "POST";
   if (adds || (route && req.method === "PUT")) {
     const fields = normalizeWorkflow(await readJson(req, MAX_WORKFLOW_BODY), await knownForWorkflows());
@@ -994,6 +997,17 @@ async function knownForWorkflows() {
   return { harnessIds: new Set((await listHarnesses()).map((harness) => harness.id)) };
 }
 
+/** The predefined workflows, marked `builtin`, then the user's own. */
+async function listWorkflows() {
+  const known = await knownForWorkflows();
+  const builtins = (await readBuiltins("workflows")).flatMap((value) => {
+    const fields = normalizeWorkflow(value, known);
+    return fields ? [{ id: value.id, ...fields, builtin: true }] : [];
+  });
+  return [...builtins, ...(await readWorkflows())];
+}
+
+/** The user's own workflows, as stored. */
 async function readWorkflows() {
   let stored;
   try {

@@ -11,7 +11,10 @@
 //                                          {id} of a saved one or {name} of a new one; environment is {id} or
 //                                          {name, folder}, with the folder <home>/environments/<name> by default
 //   POST   /api/runs/<id>/pause|resume|restart|stop
-//   POST   /api/runs/<id>/messages        the user whose turn it is writes {text}
+//   POST   /api/runs/<id>/messages        the user whose turn it is writes {text}; while harnesses work, it is queued
+//   POST   /api/runs/<id>/interrupt       stop what the harnesses are doing; the turn goes to the user
+//   POST   /api/runs/<id>/queue/<q>/steer send a queued message to the working harnesses now
+//   DELETE /api/runs/<id>/queue/<q>       drop a queued message
 //   PATCH  /api/runs/<id>                 change its {name, logGroup, environment}, as in a launch, even while it runs
 //   GET    /api/runs/<id>/trace?node=<n>  {events}: what the harness node's agents did, event by event
 //   GET    /api/runs/<id>/files           {folder, files: [{path, size, modifiedAt, changed, by}]}: the environment's
@@ -29,12 +32,13 @@ import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join, normalize, relative } from "node:path";
-import { LIMITS, folderName, freeName, harnessAnswer, inputFor, isActive, normalizeRun, restartRun, sendFromUser, startState } from "./public/run.js";
+import { LIMITS, folderName, freeName, harnessAnswer, inputFor, interruptRun, isActive, normalizeRun, queueMessage, restartRun, sendFromUser, startState, steerMessage, unqueue } from "./public/run.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { createRunner, readTrace } from "./runtime/runner.mjs";
 import { insideRoot } from "./runtime/cordis/harness-rules.mjs";
 
-const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|messages|trace|files|file))?$/;
+const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|interrupt|messages|trace|files|file))?$/;
+const QUEUE_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})\/queue\/(q\d{1,6})(\/steer)?$/;
 const NAMED_ROUTE = /^\/api\/(log-groups|environments)\/([a-f0-9-]{36})$/;
 /** Files listed of an environment, at most, and folders not walked. */
 const MAX_FILES = 2000;
@@ -167,6 +171,8 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
         ...startState(workflow),
         messages: [],
         sessions: {},
+        queue: [],
+        outcome: null,
       };
       await writeState(files.logGroups, { logGroups });
       await writeState(files.environments, { environments });
@@ -338,7 +344,13 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       result = { status: 200, item: changed };
     });
     // Runs working in a folder that moved start their runtimes again in the new one.
-    if (movedFolder) for (const run of await readRuns()) if (run.environmentId === id) await runner.close(run.id);
+    if (movedFolder) {
+      for (const run of await readRuns()) {
+        if (run.environmentId !== id) continue;
+        await runner.close(run.id);
+        await settle(run);
+      }
+    }
     return result;
   }
 
@@ -420,6 +432,53 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
   }
 
+  const answerRun = (res, result) => json(res, result.status, result.run ? { ...result.run, activity: runner.activityOf(result.run.id) } : { error: result.error });
+
+  /**
+   * The user writes: on their turn the message goes out, with `context` for the harnesses only; while harnesses
+   * work, it waits in the queue.
+   */
+  async function message(id, text, context = "") {
+    const result = await changeRun(id, "message from the user", (run) => (run.turn ? sendFromUser(run, text, undefined, { context }) : queueMessage(run, text)));
+    if (result.run) await settle(result.run);
+    return result;
+  }
+
+  /** Stop the working harnesses: their runtimes close, and the turn goes to the user. */
+  async function interrupt(id) {
+    const sessions = await runner.interrupt(id);
+    const result = await changeRun(id, "interrupted", (run) => {
+      const stopped = interruptRun(run);
+      if (stopped.error) return stopped;
+      const kept = Object.fromEntries(Object.entries(sessions).filter(([, sessionId]) => sessionId));
+      return { run: { ...stopped.run, sessions: { ...run.sessions, ...kept } } };
+    });
+    if (result.run) await settle(result.run);
+    return result;
+  }
+
+  /** Send a queued message to the working harnesses now. */
+  async function steer(id, queueId) {
+    let nodes = [];
+    let text = "";
+    const result = await changeRun(id, "steered", (run) => {
+      const steered = steerMessage(run, queueId);
+      if (steered.error) return steered;
+      nodes = steered.nodes;
+      text = steered.run.messages.at(-1).text;
+      return { run: steered.run };
+    });
+    if (result.run) {
+      const reached = await Promise.all(nodes.map((nodeId) => runner.steer(id, nodeId, text)));
+      // A harness that was not at work yet reads it with what it is sent.
+      if (!reached.every(Boolean)) await settle(result.run);
+    }
+    return result;
+  }
+
+  /** Set a run's outcome: once its harnesses have answered, it finishes. */
+  const setOutcome = (id, outcome) => changeRun(id, "outcome set", (run) => (isActive(run) ? { run: { ...run, outcome } } : { error: "The run has ended." }));
+
   const handle = async function handle(req, res, path) {
     if (path === "/api/log-groups" && req.method === "GET") {
       json(res, 200, { logGroups: await readLogGroups() });
@@ -479,15 +538,25 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
     if (route && req.method === "POST" && ["pause", "resume", "restart", "stop", "messages"].includes(route[2])) {
       const body = route[2] === "messages" ? await readJson(req, MAX_RUN_BODY) : null;
-      const change = route[2] === "messages" ? (run) => sendFromUser(run, body?.text) : actions[route[2]];
-      const result = await changeRun(route[1], route[2] === "messages" ? "message from the user" : route[2], change);
-      if (result.run) await settle(result.run);
-      json(res, result.status, result.run ? { ...result.run, activity: runner.activityOf(result.run.id) } : { error: result.error });
+      const result = route[2] === "messages" ? await message(route[1], body?.text) : await changeRun(route[1], route[2], actions[route[2]]);
+      if (result.run && route[2] !== "messages") await settle(result.run);
+      answerRun(res, result);
+      return true;
+    }
+    if (route && req.method === "POST" && route[2] === "interrupt") {
+      answerRun(res, await interrupt(route[1]));
+      return true;
+    }
+    const queued = QUEUE_ROUTE.exec(path);
+    if (queued && ((req.method === "POST" && queued[3]) || (req.method === "DELETE" && !queued[3]))) {
+      answerRun(res, queued[3] ? await steer(queued[1], queued[2]) : await changeRun(queued[1], "queued message dropped", (run) => unqueue(run, queued[2])));
       return true;
     }
     json(res, 404, { error: "Not found" });
     return true;
   };
   handle.closeAll = () => runner.closeAll();
+  // What the Workflow Creator Wizard drives: it launches its workflow's run and talks through it.
+  Object.assign(handle, { launch, message, setOutcome, readRuns, readEnvironments, activityOf: (id) => runner.activityOf(id), readLogGroups });
   return handle;
 }

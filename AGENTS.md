@@ -19,6 +19,7 @@ prompts/       prompt library shown in the Web interface; prompts/vendor holds v
 agents/        predefined agents shown in the Web interface; agents/littlewhale holds LittleWhale's own, such as the Workflow Wizard
 swarms/        predefined swarms, in swarms/littlewhale
 harnesses/     predefined harnesses, in harnesses/littlewhale
+workflows/     predefined workflows, in workflows/littlewhale, such as the Workflow Wizard's
 tools/         tool library shown in the Web interface; tools/vendor describes other projects' tools by category, each folder with its license; tools/littlewhale holds LittleWhale's own
 web/           the Web interface; `npm test` at the root runs its tests
 .agents/

@@ -7,6 +7,7 @@ import { request } from "/api.js";
 import { iconItem, onOpen } from "/finder-items.js";
 import { harnessSvg } from "/harnesses.js";
 import { LIMITS, defaultRunName, folderName, isActive } from "/run.js";
+import { composerHtml, composerMode, messageItem, queueItems, typingItem, wireComposer } from "/run-chat.js";
 import { openFileWindow, traceElement } from "/run-trace.js";
 import { harnessChat } from "/trace.js";
 import { NODE, userSvg, workflowSvg } from "/workflows.js";
@@ -423,10 +424,7 @@ export function openRunView(runId, initial = null) {
       <p class="run-chat-title"></p>
       <div class="run-chat-log"><ol class="run-chat-thread"></ol></div>
       <p class="run-chat-note"></p>
-      <form class="run-composer" hidden>
-        <textarea name="text" rows="1" maxlength="${LIMITS.text}" aria-label="Message"></textarea>
-        <button type="submit" class="run-send" aria-label="Send"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
-      </form>
+      ${composerHtml()}
     </section>
     <div class="workflow-canvas run-canvas">
       <div class="workflow-stage">
@@ -535,20 +533,14 @@ export function openRunView(runId, initial = null) {
         return li;
       }
       const fromUser = entry.role === "user";
-      li.className = `run-message ${fromUser ? "from-user" : "from-harness"}`;
-      li.innerHTML = `<span class="run-message-avatar"></span><div class="run-message-body"><span class="run-message-meta"></span><div class="run-message-text"></div></div>`;
-      li.querySelector(".run-message-avatar").innerHTML = fromUser ? userSvg() : harnessSvg();
-      li.querySelector(".run-message-meta").textContent = `${fromUser ? "To" : "From"} ${node.label} · ${new Date(entry.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-      li.querySelector(".run-message-text").textContent = entry.text;
-      return li;
+      return messageItem({
+        side: fromUser ? "user" : "harness",
+        avatar: fromUser ? userSvg() : harnessSvg(),
+        meta: `${fromUser ? "To" : "From"} ${node.label} · ${new Date(entry.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+        text: entry.text,
+      });
     });
-    if (run.waitingOn.includes(node.id) && run.status === "running") {
-      const li = document.createElement("li");
-      li.className = "run-message from-harness working";
-      li.innerHTML = `<span class="run-message-avatar">${harnessSvg()}</span><div class="run-message-body"><span class="run-message-meta"></span><div class="run-message-text"><span class="run-typing"><i></i><i></i><i></i></span></div></div>`;
-      li.querySelector(".run-message-meta").textContent = `${node.label} · ${run.activity?.[node.id] ?? "working"}`;
-      items.push(li);
-    }
+    if (run.waitingOn.includes(node.id) && run.status === "running") items.push(typingItem({ avatar: harnessSvg(), meta: `${node.label} · ${run.activity?.[node.id] ?? "working"}` }));
     return items;
   }
 
@@ -570,23 +562,22 @@ export function openRunView(runId, initial = null) {
     }
     const kinds = new Map(run.workflow.nodes.map((node) => [node.id, node.kind]));
     const items = run.messages.map((message) => {
-      const li = document.createElement("li");
       const fromUser = kinds.get(message.from) === "user";
-      li.className = `run-message ${fromUser ? "from-user" : "from-harness"}${message.error ? " failed" : ""}`;
-      li.innerHTML = `<span class="run-message-avatar"></span><div class="run-message-body"><span class="run-message-meta"></span><div class="run-message-text"></div></div>`;
-      li.querySelector(".run-message-avatar").innerHTML = fromUser ? userSvg() : harnessSvg();
-      li.querySelector(".run-message-meta").textContent = `${labelOf(run, message.from)} → ${names(run, message.to)} · ${new Date(message.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-      li.querySelector(".run-message-text").textContent = message.text;
-      return li;
+      return messageItem({
+        side: fromUser ? "user" : "harness",
+        avatar: fromUser ? userSvg() : harnessSvg(),
+        meta: `${labelOf(run, message.from)} → ${names(run, message.to)}${message.steer ? " · steered" : ""} · ${new Date(message.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+        text: message.text,
+        error: message.error,
+        stopped: message.stopped,
+        steer: message.steer,
+      });
     });
-    // Each harness still working shows a typing line until it answers.
+    // Each harness still working shows a typing line until it answers, then come the queued messages.
     for (const id of run.status === "stopped" || run.status === "finished" ? [] : run.waitingOn) {
-      const li = document.createElement("li");
-      li.className = "run-message from-harness working";
-      li.innerHTML = `<span class="run-message-avatar">${harnessSvg()}</span><div class="run-message-body"><span class="run-message-meta"></span><div class="run-message-text"><span class="run-typing"><i></i><i></i><i></i></span></div></div>`;
-      li.querySelector(".run-message-meta").textContent = `${labelOf(run, id)} · ${run.status === "paused" ? "paused" : (run.activity?.[id] ?? "waiting to start")}`;
-      items.push(li);
+      items.push(typingItem({ avatar: harnessSvg(), meta: `${labelOf(run, id)} · ${run.status === "paused" ? "paused" : (run.activity?.[id] ?? "waiting to start")}` }));
     }
+    items.push(...queueItems(run, act));
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     thread.replaceChildren(...items);
     if (atBottom || !drawnThread) log.scrollTop = log.scrollHeight;
@@ -778,61 +769,50 @@ export function openRunView(runId, initial = null) {
 
   function redrawThread() {
     const harness = chatHarness();
-    const threadKey = JSON.stringify([run.status, run.waitingOn, run.messages.length, run.activity ?? {}, harness?.id ?? null, harness ? trace.length : 0]);
+    const threadKey = JSON.stringify([run.status, run.waitingOn, run.messages.length, run.queue ?? [], run.activity ?? {}, harness?.id ?? null, harness ? trace.length : 0]);
     if (threadKey !== drawnThread) {
       drawThread();
       drawnThread = threadKey;
     }
   }
 
-  // The chat box shows when the turn is a user's and the run's chat is shown: they write, and it goes to every
-  // node their arrows reach.
+  /** Send a request about the run, show the run it answers with, and say why when it is refused. */
+  async function act(method, url, payload) {
+    const answer = await call(method, url, payload).catch(() => ({ ok: false, body: {} }));
+    if (!answer.ok) {
+      note.textContent = answer.body.error ?? "The server did not answer.";
+      note.hidden = false;
+      return false;
+    }
+    if (answer.body?.id === runId) show([answer.body]);
+    document.dispatchEvent(new Event("runs-changed"));
+    return true;
+  }
+
+  // The chat box shows on the run's chat: on a user's turn it sends to every node their arrows reach; while
+  // harnesses work it queues, and its stop button interrupts them.
+  const chatBox = wireComposer(composer, {
+    send: (text) => run && act("POST", `/api/runs/${run.id}/messages`, { text }),
+    stop: () => run && act("POST", `/api/runs/${run.id}/interrupt`),
+  });
   function showComposer() {
     const harness = chatHarness();
-    const writing = run.status === "running" && Boolean(run.turn) && !harness;
-    composer.hidden = !writing;
-    textarea.placeholder = writing ? `Message as ${labelOf(run, run.turn)}…` : "";
+    const mode = harness ? "none" : composerMode(run);
+    chatBox.set(mode, mode === "send" ? `Message as ${labelOf(run, run.turn)}…` : mode === "queue" ? "Queue a message, or stop them…" : "");
     note.textContent =
       run.status === "paused"
         ? "The run is paused: harnesses finish what they are doing and start nothing new. Resume it from its run window."
         : run.status === "stopped"
           ? "The run has stopped."
           : run.status === "finished"
-            ? "The run has finished: no harness is working and no user has the turn."
+            ? "The run has finished."
             : harness && run.turn && run.status === "running"
               ? `It is ${labelOf(run, run.turn)}'s turn: select the run or a user to write.`
-              : !harness && !run.messages.length && !run.waitingOn.length && !writing
+              : !harness && !run.messages.length && !run.waitingOn.length && mode === "none"
                 ? "Nothing has been said yet."
                 : "";
     note.hidden = !note.textContent;
   }
-
-  const fit = () => {
-    textarea.style.height = "auto";
-    textarea.style.height = `${Math.min(textarea.scrollHeight, 200)}px`;
-  };
-  textarea.addEventListener("input", fit);
-  textarea.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      composer.requestSubmit();
-    }
-  });
-  composer.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const text = textarea.value.trim();
-    if (!text || !run) return;
-    const answer = await call("POST", `/api/runs/${run.id}/messages`, { text }).catch(() => ({ ok: false, body: {} }));
-    if (!answer.ok) {
-      note.textContent = answer.body.error ?? "The server did not answer.";
-      note.hidden = false;
-      return;
-    }
-    textarea.value = "";
-    fit();
-    show([answer.body]);
-    document.dispatchEvent(new Event("runs-changed"));
-  });
 
   const reloadPlaces = () =>
     Promise.all([request("GET", "/api/log-groups"), request("GET", "/api/environments")])

@@ -5,6 +5,7 @@
 // that node's output goes. One node is the start; the first node placed is, until another is set as the start.
 // A double click renames a node; Delete removes the selected node or arrow. Confirm or the close button saves.
 import { request } from "/api.js";
+import { builtinFolder, lockBuiltin } from "/builtin-items.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
@@ -22,6 +23,7 @@ export const NODE = { width: 168, height: 64 };
 /** Fill the view's item list with Add Workflow and the saved workflows. */
 export function renderWorkflows(list, view) {
   let workflows = [];
+  const folder = builtinFolder("Workflows", () => draw());
 
   const refresh = async () => {
     workflows = (await request("GET", "/api/workflows")).workflows;
@@ -31,7 +33,9 @@ export function renderWorkflows(list, view) {
   function draw() {
     const add = iconItem({ label: "Add Workflow", svg: plusSvg(), className: "finder-add" });
     onOpen(add.firstChild, () => openWorkflow(newWorkflow()));
-    const items = workflows.map((workflow) => {
+    const builtins = workflows.filter((workflow) => workflow.builtin);
+    const shown = folder.open ? builtins : workflows.filter((workflow) => !workflow.builtin);
+    const items = shown.map((workflow) => {
       const li = iconItem({ label: workflow.name, svg: workflowSvg() });
       const button = li.firstChild;
       button.dataset.workflow = workflow.id;
@@ -54,14 +58,14 @@ export function renderWorkflows(list, view) {
           at: { x: event.clientX, y: event.clientY },
           items: [
             { label: "Duplicate", action: () => duplicate(workflow) },
-            { label: "Delete", action: () => remove(workflow) },
+            ...(workflow.builtin ? [] : [{ label: "Delete", action: () => remove(workflow) }]),
           ],
         });
       });
-      makeReorderable(button, li, "[data-workflow]", (ids) => saveOrder(ids));
+      if (!workflow.builtin) makeReorderable(button, li, "[data-workflow]", (ids) => saveOrder(ids));
       return li;
     });
-    list.replaceChildren(add, ...items);
+    list.replaceChildren(...folder.head(add, builtins.length), ...items);
   }
 
   async function remove(workflow) {
@@ -70,7 +74,7 @@ export function renderWorkflows(list, view) {
   }
 
   async function duplicate(workflow) {
-    const { id, ...fields } = workflow;
+    const { id, builtin, ...fields } = workflow;
     await request("POST", "/api/workflows", { ...fields, name: `${workflow.name} copy`.slice(0, LIMITS.name) });
     refresh();
   }
@@ -531,6 +535,14 @@ function showCanvas(win, workflow, harnesses) {
     document.dispatchEvent(new Event("workflows-changed"));
   };
   setWindowCloseHandler(win, () => save().catch((error) => console.warn("LittleWhale: could not save the workflow.", error)));
+  if (workflow.builtin) {
+    // A predefined workflow shows as it is: nothing on its canvas moves, and Duplicate makes one of the user's own.
+    lockBuiltin(win, form, { item: workflow, noun: "workflow", url: "/api/workflows", changed: "workflows-changed" });
+    canvas.inert = true;
+    body.querySelector(".workflow-palette").hidden = true;
+    body.classList.add("workflow-builtin");
+    return;
+  }
   nameInput.addEventListener("input", () => setWindowTitle(win, nameInput.value.trim() || "New Workflow"));
   form.addEventListener("submit", (event) => {
     event.preventDefault();

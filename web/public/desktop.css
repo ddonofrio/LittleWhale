@@ -2097,6 +2097,17 @@ body {
   text-shadow: 0 1px 2px var(--lw-dark);
 }
 
+/* A run's name keeps to two lines, so its icon fits a place of the grid; hovering shows it whole. */
+.icon.run-icon span {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
 .icon.run-icon[data-status="paused"] .icon-status {
   color: #f2c14e;
 }
@@ -2733,6 +2744,177 @@ body {
   background: rgb(189 170 241 / 0.16);
 }
 
+/* Markdown in the chat: blocks spaced like a short document, code on a darker ground, tables that scroll. */
+.run-message-text.md {
+  white-space: normal;
+}
+
+.md > :first-child {
+  margin-top: 0;
+}
+
+.md > :last-child {
+  margin-bottom: 0;
+}
+
+.md p,
+.md ul,
+.md ol,
+.md pre,
+.md blockquote,
+.md .md-table {
+  margin: 0 0 0.7em;
+}
+
+.md ul,
+.md ol {
+  padding-left: 1.4em;
+}
+
+.md li + li {
+  margin-top: 0.2em;
+}
+
+.md li > ul,
+.md li > ol,
+.md li > p {
+  margin: 0.2em 0 0;
+}
+
+.md .md-task {
+  list-style: none;
+  margin-left: -1.2em;
+}
+
+.md .md-check {
+  display: inline-grid;
+  place-items: center;
+  width: 0.95em;
+  height: 0.95em;
+  margin-right: 0.45em;
+  border: 1px solid rgb(189 170 241 / 0.6);
+  font-size: 0.8em;
+  vertical-align: -0.1em;
+}
+
+.md .md-check.done {
+  border-color: #3ddc84;
+  color: #3ddc84;
+}
+
+.md .md-heading {
+  margin: 0.9em 0 0.4em;
+  color: var(--lw-lilac);
+  font-size: 1em;
+  line-height: 1.35;
+}
+
+.md h3.md-heading {
+  font-size: 1.12em;
+}
+
+.md code {
+  padding: 0.05em 0.35em;
+  background: rgb(30 30 34 / 0.75);
+  border: 1px solid rgb(189 170 241 / 0.18);
+  font: 0.92em/1.4 var(--lw-font);
+}
+
+.md pre.md-code {
+  overflow: auto;
+  max-height: 360px;
+  padding: 10px 12px;
+  background: rgb(20 20 24 / 0.85);
+  border: 1px solid rgb(189 170 241 / 0.18);
+  white-space: pre;
+}
+
+.md pre.md-code code {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.md blockquote {
+  padding-left: 10px;
+  border-left: 2px solid rgb(189 170 241 / 0.45);
+  color: rgb(221 221 221 / 0.75);
+}
+
+.md hr {
+  margin: 0.9em 0;
+  border: 0;
+  border-top: 1px solid rgb(189 170 241 / 0.25);
+}
+
+.md a {
+  color: var(--lw-lilac);
+}
+
+.md .md-table {
+  overflow: auto;
+}
+
+.md table {
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+
+.md th,
+.md td {
+  padding: 4px 10px;
+  border: 1px solid rgb(189 170 241 / 0.22);
+  text-align: left;
+  vertical-align: top;
+}
+
+.md th {
+  background: rgb(189 170 241 / 0.1);
+  color: var(--lw-lilac);
+  font-weight: normal;
+}
+
+/* A message stopped by the user, steered into a harness's work, or waiting in the queue. */
+.run-message.stopped .run-message-text {
+  color: rgb(221 221 221 / 0.55);
+  font-style: italic;
+}
+
+.run-message.steer .run-message-text {
+  border: 1px dashed rgb(189 170 241 / 0.55);
+}
+
+.run-message.queued .run-message-text {
+  background: none;
+  border: 1px dashed rgb(189 170 241 / 0.45);
+  opacity: 0.85;
+}
+
+.run-queued-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.run-chip {
+  padding: 2px 10px;
+  border: 1px solid rgb(189 170 241 / 0.45);
+  border-radius: 999px;
+  background: none;
+  color: var(--lw-lilac);
+  font: 11px/1.5 var(--lw-font);
+  cursor: default;
+}
+
+.run-chip:hover,
+.run-chip:focus-visible {
+  outline: none;
+  background: rgb(189 170 241 / 0.16);
+}
+
+.run-chip[hidden] {
+  display: none;
+}
+
 .run-typing {
   display: inline-flex;
   gap: 4px;
@@ -2830,6 +3012,41 @@ body {
   background: #d4c8f6;
 }
 
+/* While harnesses work the composer queues, and a stop button interrupts them. */
+.run-stop {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 1px solid #ff8a8a;
+  border-radius: 50%;
+  background: rgb(255 138 138 / 0.12);
+  color: #ff8a8a;
+  cursor: default;
+}
+
+.run-stop:hover,
+.run-stop:focus-visible {
+  outline: none;
+  background: rgb(255 138 138 / 0.25);
+}
+
+.run-stop[hidden] {
+  display: none;
+}
+
+.run-stop svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+
+.run-composer[data-mode="queue"] .run-send {
+  background: rgb(189 170 241 / 0.35);
+  color: var(--lw-light);
+}
+
 .run-send svg {
   width: 16px;
   height: 16px;
@@ -2885,13 +3102,78 @@ body {
 
 .wizard-page {
   display: grid;
+  min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
 }
 
-.wizard-form {
+/* A step's form scrolls on its own, and its buttons stay in a bar at the bottom of the window. */
+.provider-form.wizard-form {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wizard-fields {
+  display: grid;
   align-content: start;
-  padding: 16px 18px;
+  gap: 14px;
+  min-width: 0;
+  overflow: auto;
+  padding: 18px 22px;
+}
+
+.wizard-fields > *,
+.wizard-fields label {
+  min-width: 0;
+}
+
+.wizard-fields select,
+.wizard-fields input,
+.wizard-fields textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.wizard-fields textarea {
+  min-height: 120px;
+}
+
+.provider-form.wizard-form .provider-form-buttons,
+.wizard-chat-buttons {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 22px;
+  border-top: 1px solid rgb(189 170 241 / 0.2);
+  background: rgb(30 30 34 / 0.45);
+}
+
+.wizard-form .provider-form-buttons [data-action="back"],
+.wizard-form .provider-form-buttons [data-action="recheck"] {
+  margin-right: auto;
+}
+
+.wizard-chat-status {
+  margin-right: auto;
+  color: rgb(221 221 221 / 0.55);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.wizard-chat-status[data-status="running"] {
+  color: #3ddc84;
+}
+
+.wizard-chat-status[data-status="paused"] {
+  color: #f2c14e;
 }
 
 .wizard-intro {
@@ -2978,19 +3260,39 @@ body {
 }
 
 .wizard-chat {
-  grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+  grid-template-rows: minmax(0, 1fr) auto auto auto;
+  padding: 0;
   border-right: 0;
 }
 
-.wizard-chat-buttons {
-  display: flex;
-  justify-content: center;
-  gap: 8px;
-  padding-top: 10px;
+.wizard-chat .run-chat-log {
+  padding: 0 18px;
 }
 
-.wizard-chat-buttons [hidden] {
+.wizard-chat .run-chat-note,
+.wizard-chat .run-composer {
+  width: calc(100% - 36px);
+  max-width: 720px;
+}
+
+.wizard-chat .run-composer {
+  margin-bottom: 12px;
+}
+
+.wizard-chat-buttons [hidden],
+.wizard-chat-buttons .form-button[hidden] {
   display: none;
+}
+
+/* A predefined workflow's canvas shows without its palette, read-only. */
+.window-body.workflow-body.workflow-builtin {
+  grid-template-columns: 1fr;
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.workflow-builtin .builtin-note {
+  grid-column: 1 / -1;
+  margin: 10px 12px 0;
 }
 
 .provider-form-buttons[hidden],

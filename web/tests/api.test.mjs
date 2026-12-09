@@ -140,7 +140,10 @@ test("workflows are added, listed, changed, reordered, and removed, and forget d
   const [coder] = (await call("GET", "/api/agents")).body.agents;
   const swarm = (await call("POST", "/api/swarms", { name: "Flowing", agents: [{ agentId: coder.id }] })).body;
   const harness = (await call("POST", "/api/harnesses", { name: "Runner", swarmIds: [swarm.id] })).body;
-  assert.deepEqual((await call("GET", "/api/workflows")).body, { workflows: [] });
+  const predefined = (await call("GET", "/api/workflows")).body.workflows;
+  assert.deepEqual(predefined.map((workflow) => [workflow.name, workflow.builtin]), [["Workflow Wizard", true]]);
+  assert.equal((await call("PUT", `/api/workflows/${predefined[0].id}`, { name: "Mine" })).status, 403);
+  assert.equal((await call("DELETE", `/api/workflows/${predefined[0].id}`)).status, 403);
   const nodes = [
     { id: "n1", kind: "user", label: "User", x: 20, y: 20 },
     { id: "n2", kind: "harness", harnessId: harness.id, label: "Runner", x: 240, y: 20 },
@@ -155,12 +158,12 @@ test("workflows are added, listed, changed, reordered, and removed, and forget d
   const changed = await call("PUT", `/api/workflows/${created.body.id}`, { ...created.body, name: "Reviewed" });
   assert.equal(changed.body.name, "Reviewed");
   const ordered = await call("PUT", "/api/workflows/order", { ids: [second.id, created.body.id] });
-  assert.deepEqual(ordered.body.workflows.map((workflow) => workflow.name), ["Empty", "Reviewed"]);
+  assert.deepEqual(ordered.body.workflows.map((workflow) => workflow.name), ["Workflow Wizard", "Empty", "Reviewed"]);
   assert.equal((await call("POST", "/api/workflows", { nodes: [{ id: "n1", kind: "robot" }] })).status, 400);
   assert.equal((await call("PUT", "/api/workflows/99999999-9999-4999-8999-999999999999", { name: "Gone" })).status, 404);
   await call("DELETE", `/api/workflows/${second.id}`);
   await call("DELETE", `/api/harnesses/${harness.id}`);
-  const [left] = (await call("GET", "/api/workflows")).body.workflows;
+  const [left] = (await call("GET", "/api/workflows")).body.workflows.filter((workflow) => !workflow.builtin);
   assert.deepEqual(left.nodes.map((node) => node.id), ["n1"]);
   assert.equal(left.startId, "n1");
   assert.deepEqual(left.edges, []);
@@ -286,7 +289,7 @@ test("the predefined Workflow Wizard comes first, cannot change, and duplicates 
 
 test("the wizard offers LittleWhale's own folder and refuses what cannot start", async () => {
   const wizard = (await callRaw("GET", "/api/wizard")).body;
-  assert.equal(wizard.session, null);
+  assert.equal(wizard.run, null);
   assert.equal(wizard.minContext, 100000);
   assert.equal(wizard.folder, fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, ""));
   assert.equal((await callRaw("POST", "/api/wizard", { providerId: "x", modelId: "y", folder: wizard.folder })).status, 400);
@@ -295,5 +298,5 @@ test("the wizard offers LittleWhale's own folder and refuses what cannot start",
   assert.match(missing.body.error, /LittleWhale's source/);
   const unknown = await callRaw("POST", "/api/wizard", { providerId: "99999999-9999-4999-8999-999999999999", modelId: "m", folder: wizard.folder, goal: "Compare agents" });
   assert.equal(unknown.status, 404);
-  assert.equal((await callRaw("POST", "/api/wizard/99999999-9999-4999-8999-999999999999/messages", { text: "hi" })).status, 404);
+  assert.equal((await callRaw("POST", "/api/wizard/99999999-9999-4999-8999-999999999999/finish", { workflowId: "99999999-9999-4999-8999-999999999999" })).status, 404);
 });

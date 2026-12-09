@@ -5,9 +5,12 @@
 //
 // The rules of the turn: the user's message goes to every node its arrows reach; the harnesses among them work on
 // DeepSeek Harness (web/runtime), and when the last one has answered, the turn comes back to the user who wrote.
+// While harnesses work, the user may queue messages, which go out when the turn comes back, steer a queued one
+// into the harnesses' work, or stop them. A user node with no arrow out is where a workflow ends: an answer that
+// reaches it finishes the run, and shows there as its result.
 import { uniqueLabel } from "./workflow.js";
 
-export const LIMITS = { name: 120, text: 16000, messages: 1000, folder: 1024 };
+export const LIMITS = { name: 120, text: 16000, messages: 1000, folder: 1024, queue: 20, context: 4000 };
 export const STATUSES = ["running", "paused", "stopped", "finished"];
 /** A run in progress, which shows an icon on the desktop. */
 export const isActive = (run) => run.status === "running" || run.status === "paused";
@@ -46,12 +49,82 @@ export function targetsOf(workflow, nodeId) {
   return workflow.edges.filter((edge) => edge.from === nodeId).map((edge) => edge.to);
 }
 
+/** Whether a node is a user with no arrow out: an end of the workflow, where results are delivered. */
+export function isEnd(workflow, nodeId) {
+  return workflow.nodes.some((node) => node.id === nodeId && node.kind === "user") && !workflow.edges.some((edge) => edge.from === nodeId);
+}
+
+/**
+ * The user who speaks while harnesses work: the one their answers go back to, else a user with an arrow to a
+ * working harness, else the run's first user. Null for a workflow without users.
+ */
+export function speakerOf(run) {
+  const users = run.workflow.nodes.filter((node) => node.kind === "user").map((node) => node.id);
+  if (run.turn) return run.turn;
+  if (run.replyTo && users.includes(run.replyTo)) return run.replyTo;
+  return users.find((id) => run.workflow.edges.some((edge) => edge.from === id && run.waitingOn.includes(edge.to))) ?? users[0] ?? null;
+}
+
+/**
+ * The user writes `text` while harnesses work: it waits in the run's queue and goes out when a user's turn comes
+ * back (flushQueue). Returns the new run, or an error message.
+ */
+export function queueMessage(run, text, at = new Date().toISOString()) {
+  const message = typeof text === "string" ? text.trim() : "";
+  if (run.status !== "running" && run.status !== "paused") return { error: "The run is not running." };
+  if (!speakerOf(run)) return { error: "This workflow has no user to write as." };
+  if (!message || message.length > LIMITS.text) return { error: `Write a message of 1 to ${LIMITS.text} characters.` };
+  const queue = run.queue ?? [];
+  if (queue.length >= LIMITS.queue) return { error: `At most ${LIMITS.queue} messages wait in the queue.` };
+  const id = `q${Math.max(0, ...queue.map((item) => Number(item.id.slice(1)) || 0)) + 1}`;
+  return { run: { ...run, queue: [...queue, { id, text: message, at }] } };
+}
+
+/** Drop a queued message. */
+export function unqueue(run, id) {
+  const queue = run.queue ?? [];
+  if (!queue.some((item) => item.id === id)) return { error: "No such queued message." };
+  return { run: { ...run, queue: queue.filter((item) => item.id !== id) } };
+}
+
+/**
+ * Steer: a queued message goes now to the harnesses at work, which read it at their next step. It shows in the
+ * chat as the speaker's. Returns the new run and the nodes to steer, or an error message.
+ */
+export function steerMessage(run, id, at = new Date().toISOString()) {
+  const item = (run.queue ?? []).find((entry) => entry.id === id);
+  if (!item) return { error: "No such queued message." };
+  if (run.status !== "running" || !run.waitingOn.length) return { error: "No harness is working to steer." };
+  const from = speakerOf(run);
+  const sent = { id: `m${run.messages.length + 1}`, from, to: [...run.waitingOn], text: item.text, at, steer: true };
+  return { run: { ...run, queue: run.queue.filter((entry) => entry.id !== id), messages: [...run.messages, sent] }, nodes: [...run.waitingOn] };
+}
+
+/** When a user has the turn and messages wait in the queue, they go out together as that user's message. */
+export function flushQueue(run) {
+  if (run.status !== "running" || !run.turn || !run.queue?.length) return run;
+  const sent = sendFromUser({ ...run, queue: [] }, run.queue.map((item) => item.text).join("\n\n"));
+  return sent.run ?? run;
+}
+
+/**
+ * The user stops the harnesses at work. Each says it was stopped, and the turn goes to the speaker; a workflow
+ * without users pauses instead, and Resume sets the harnesses to work again. Queued messages then go out.
+ */
+export function interruptRun(run, at = new Date().toISOString()) {
+  if (run.status !== "running" || !run.waitingOn.length) return { error: "No harness is working." };
+  const speaker = speakerOf(run);
+  if (!speaker) return { run: { ...run, status: "paused" } };
+  const stopped = run.waitingOn.map((nodeId, index) => ({ id: `m${run.messages.length + 1 + index}`, from: nodeId, to: [speaker], text: "Stopped by the user.", at, stopped: true }));
+  return { run: flushQueue({ ...run, waitingOn: [], turn: speaker, replyTo: null, messages: [...run.messages, ...stopped] }) };
+}
+
 /**
  * The user whose turn it is writes `text`. It goes to every node the user's arrows reach. The harnesses among them
  * work on it, and the turn comes back to this user when all of them have answered; with no harness among them,
  * the turn passes to the first user it reached. Returns the new run, or an error message.
  */
-export function sendFromUser(run, text, at = new Date().toISOString()) {
+export function sendFromUser(run, text, at = new Date().toISOString(), { context = "" } = {}) {
   const message = typeof text === "string" ? text.trim() : "";
   if (run.status !== "running") return { error: "The run is not running." };
   if (!run.turn) return { error: "It is not the user's turn." };
@@ -62,7 +135,7 @@ export function sendFromUser(run, text, at = new Date().toISOString()) {
   if (!to.length) return { error: "No arrow leaves this user, so the message has nowhere to go." };
   const kinds = new Map(workflow.nodes.map((node) => [node.id, node.kind]));
   const harnesses = to.filter((id) => kinds.get(id) === "harness");
-  const sent = { id: `m${run.messages.length + 1}`, from: run.turn, to, text: message, at };
+  const sent = { id: `m${run.messages.length + 1}`, from: run.turn, to, text: message, at, ...(context ? { context: context.slice(0, LIMITS.context) } : {}) };
   const next = harnesses.length
     ? { turn: null, waitingOn: harnesses, replyTo: run.turn }
     : { turn: to.find((id) => kinds.get(id) === "user") ?? null, waitingOn: [], replyTo: null };
@@ -74,8 +147,10 @@ export function sendFromUser(run, text, at = new Date().toISOString()) {
  * the user's turn begins once every harness it reached has answered. Otherwise, as with a workflow that starts at a
  * harness, the answer follows the harness's arrows: the harnesses it reaches start working on it, and the first
  * user it reaches has the next turn once no harness is working. With no harness working and no user to answer, the
- * run has finished. `error` marks an answer that says why the harness could not work. Returns the new run, or an
- * error message. Only the runtime calls this.
+ * run has finished; so has a run whose answer reached an end (a user with no arrow out), and a run whose outcome
+ * was set (the Workflow Wizard's, when it has built the workflow). `error` marks an answer that says why the
+ * harness could not work. Queued messages go out when a user's turn comes. Returns the new run, or an error
+ * message. Only the runtime calls this.
  */
 export function harnessAnswer(run, nodeId, text, at = new Date().toISOString(), { error = false } = {}) {
   if (!run.waitingOn.includes(nodeId)) return { error: "The run is not waiting on this node." };
@@ -94,23 +169,27 @@ export function harnessAnswer(run, nodeId, text, at = new Date().toISOString(), 
   }
   const answer = { id: `m${run.messages.length + 1}`, from: nodeId, to, text: message, at, ...(error ? { error: true } : {}) };
   const done = !waitingOn.length;
-  const turn = done ? replyTo : run.turn;
-  return {
-    run: {
-      ...run,
-      waitingOn,
-      turn,
-      replyTo: done ? null : replyTo,
-      status: done && !turn && run.status === "running" ? "finished" : run.status,
-      messages: [...run.messages, answer],
-    },
+  const ended = done && (!replyTo || isEnd(run.workflow, replyTo) || Boolean(run.outcome));
+  const turn = done && !ended ? replyTo : done ? null : run.turn;
+  const next = {
+    ...run,
+    waitingOn,
+    turn,
+    replyTo: done ? null : replyTo,
+    status: ended && run.status !== "stopped" ? "finished" : run.status,
+    messages: [...run.messages, answer],
   };
+  return { run: flushQueue(next) };
 }
 
-/** What a harness the run waits on is working on: the last message sent to it, or the run's opening words. */
+/**
+ * What a harness the run waits on is working on: the last message sent to it, with what it carries for harnesses
+ * only, or the run's opening words.
+ */
 export function inputFor(run, nodeId) {
-  const message = [...run.messages].reverse().find((m) => m.to.includes(nodeId));
-  return message?.text ?? START_TEXT;
+  const message = [...run.messages].reverse().find((m) => m.to.includes(nodeId) && !m.steer);
+  if (!message) return START_TEXT;
+  return message.context ? `${message.text}\n\n${message.context}` : message.text;
 }
 
 /** What a workflow that starts at a harness tells that harness. */
@@ -118,7 +197,7 @@ export const START_TEXT = "Begin the work you are here to do.";
 
 /** A run back at its start, with no messages, running on a fresh copy of its workflow. */
 export function restartRun(run, workflow) {
-  return { ...run, workflow, status: "running", ...startState(workflow), messages: [], sessions: {}, startedAt: new Date().toISOString() };
+  return { ...run, workflow, status: "running", ...startState(workflow), messages: [], queue: [], outcome: null, sessions: {}, startedAt: new Date().toISOString() };
 }
 
 const UUID = /^[a-f0-9-]{36}$/;
@@ -127,7 +206,7 @@ const isText = (value, max) => typeof value === "string" && value.length <= max;
 /** Check a stored run and return it, or null when it is malformed. `normalizeWorkflow` checks its copy. */
 export function normalizeRun(value, normalizeWorkflow) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { id, workflowId, name, logGroupId, environmentId, status, startedAt, turn = null, waitingOn = [], replyTo = null, messages = [], sessions = {} } = value;
+  const { id, workflowId, name, logGroupId, environmentId, status, startedAt, turn = null, waitingOn = [], replyTo = null, messages = [], sessions = {}, queue = [], outcome = null } = value;
   if (![id, workflowId, logGroupId, environmentId].every((part) => typeof part === "string" && UUID.test(part))) return null;
   if (!isText(name, LIMITS.name) || !STATUSES.includes(status) || !isText(startedAt, 40)) return null;
   const workflow = normalizeWorkflow(value.workflow);
@@ -138,10 +217,13 @@ export function normalizeRun(value, normalizeWorkflow) {
   if (!Array.isArray(waitingOn) || !waitingOn.every(known)) return null;
   if (!Array.isArray(messages) || messages.length > LIMITS.messages) return null;
   const kept = messages.filter(
-    (m) => m && known(m.from) && Array.isArray(m.to) && m.to.every((to) => typeof to === "string") && isText(m.text, LIMITS.text) && isText(m.at, 40) && isText(m.id, 20),
+    (m) =>
+      m && known(m.from) && Array.isArray(m.to) && m.to.every((to) => typeof to === "string") && isText(m.text, LIMITS.text) && isText(m.at, 40) && isText(m.id, 20) && (m.context === undefined || isText(m.context, LIMITS.context)),
   );
+  const keptQueue = (Array.isArray(queue) ? queue : []).filter((item) => item && isText(item.id, 20) && isText(item.text, LIMITS.text) && isText(item.at, 40)).slice(0, LIMITS.queue);
+  const keptOutcome = outcome && typeof outcome === "object" && isText(outcome.workflowId, 100) ? { workflowId: outcome.workflowId } : null;
   const keptSessions = Object.fromEntries(
     Object.entries(sessions && typeof sessions === "object" ? sessions : {}).filter(([nodeId, sessionId]) => known(nodeId) && isText(sessionId, 200)),
   );
-  return { id, workflowId, name, logGroupId, environmentId, status, startedAt, workflow, turn, waitingOn, replyTo, messages: kept, sessions: keptSessions };
+  return { id, workflowId, name, logGroupId, environmentId, status, startedAt, workflow, turn, waitingOn, replyTo, messages: kept, sessions: keptSessions, queue: keptQueue, outcome: keptOutcome };
 }

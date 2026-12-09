@@ -11,6 +11,7 @@ prompts/
   littlewhale/            LittleWhale's own prompts
     tools/                the descriptions of the tools in tools/littlewhale
     agents/               the prompts of LittleWhale's predefined agents, in agents/littlewhale
+    docs/                 guides agents read, such as how a workflow is built, for the Workflow Wizard
 ```
 
 The organization is still open; folders can be added, renamed, or moved freely, and the view follows them.

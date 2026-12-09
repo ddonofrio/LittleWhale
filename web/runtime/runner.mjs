@@ -2,7 +2,8 @@
 // Harness runtime (`dsh --profile sdk`, driven through its SDK client), started on the node's first message with
 // the patch dsh-patch.mjs builds, in the run's environment folder, and kept while the run is in progress. Each node
 // keeps one session, so it remembers the conversation; its id is saved in the run, and a restarted server resumes
-// it. See web/README.md, "Runs".
+// it. A node at work can be steered, with a message its agent reads at its next step, or interrupted: its runtime
+// closes, and the next message resumes the session. See web/README.md, "Runs".
 import { appendFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,8 +69,8 @@ async function loadSdk() {
  * @param {(run: object) => Promise<string>} options.logFolder  the folder a run's logs go in: its log group's
  */
 export function createRunner({ home, context, onAnswer, logFolder }) {
-  const nodes = new Map(); // `${runId}:${nodeId}` -> {harness, session, busy}
-  const activity = new Map(); // `${runId}:${nodeId}` -> what the node is doing, in a few words
+  const nodes = new Map(); // `${runId}:${nodeId}` -> {dsh, session, notes}
+  const activity = new Map(); // `${runId}:${nodeId}` -> {detail, interrupted, sessionId}: what the node is doing, in a few words
   const key = (runId, nodeId) => `${runId}:${nodeId}`;
 
   async function open(run, node) {
@@ -112,7 +113,12 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
     const sessionId = run.sessions?.[node.id];
     let session;
     try {
-      session = sessionId ? await dsh.resumeSession(sessionId).catch(() => dsh.session()) : dsh.session();
+      session = sessionId
+        ? await dsh.resumeSession(sessionId).catch((error) => {
+            console.warn(`LittleWhale: could not resume session ${sessionId}; starting a new one.`, error?.message ?? error);
+            return dsh.session();
+          })
+        : dsh.session();
     } catch (error) {
       await dsh.close().catch(() => {});
       throw error;
@@ -127,12 +133,19 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
     const id = key(run.id, nodeId);
     if (activity.has(id)) return;
     const node = run.workflow.nodes.find((item) => item.id === nodeId);
-    activity.set(id, "Starting");
+    // This piece of work: an interrupt drops it, and only its own activity is cleared when it ends.
+    const work = { detail: "Starting", interrupted: false, sessionId: null };
+    activity.set(id, work);
+    const doing = (detail) => {
+      if (activity.get(id) === work) work.detail = detail;
+    };
     (async () => {
       let answer;
       try {
         const entry = await open(run, node);
-        activity.set(id, "Thinking");
+        work.sessionId = entry.session.id;
+        if (work.interrupted) throw new Error("Interrupted.");
+        doing("Thinking");
         const logs = await logFolder(run);
         await mkdir(logs, { recursive: true });
         const file = traceFile(logs, nodeId);
@@ -141,7 +154,7 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
         const result = await entry.session.run(text, {
           onNotification: (notification) => {
             const detail = describe(notification);
-            if (detail) activity.set(id, detail);
+            if (detail) doing(detail);
             const event = notification.params?.event;
             if (event?.type === "turn/end" && event.data?.reason?.kind === "error") failure = event.data.reason.error?.message ?? null;
             if (notification.method !== "session.event" || !event || UNTRACED.has(event.type)) return;
@@ -155,10 +168,46 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
       } catch (error) {
         answer = { text: error?.message ?? String(error), error: true, sessionId: null };
       } finally {
-        activity.delete(id);
+        if (activity.get(id) === work) activity.delete(id);
       }
+      // An interrupted node's answer is the interrupt's to give.
+      if (work.interrupted) return;
       await onAnswer(run.id, nodeId, answer).catch((error) => console.error("LittleWhale: could not save an answer.", error));
     })();
+  }
+
+  /**
+   * Stop what the working nodes of a run are doing: their runtimes close, and their answers are dropped. Returns
+   * the session id of each node stopped, {nodeId: sessionId}, so the run can resume them.
+   */
+  async function interrupt(runId) {
+    const stopped = {};
+    const closing = [];
+    for (const [id, work] of activity) {
+      if (!id.startsWith(`${runId}:`)) continue;
+      work.interrupted = true;
+      activity.delete(id);
+      const nodeId = id.slice(runId.length + 1);
+      const entry = nodes.get(id);
+      stopped[nodeId] = entry?.session.id ?? work.sessionId;
+      nodes.delete(id);
+      if (entry) closing.push(entry.dsh.close().catch(() => {}));
+    }
+    await Promise.all(closing);
+    return stopped;
+  }
+
+  /** Give a working node's agent a message it reads at its next step. False when the node is not at work. */
+  async function steer(runId, nodeId, text) {
+    const entry = nodes.get(key(runId, nodeId));
+    if (!entry || !activity.has(key(runId, nodeId))) return false;
+    try {
+      await entry.dsh.client.request("session/prompt", { sessionId: entry.session.id, contentBlocks: [{ type: "text", text }] });
+      return true;
+    } catch (error) {
+      console.error("LittleWhale: could not steer an agent.", error);
+      return false;
+    }
   }
 
   /** Close every runtime of a run, ending what its agents are doing. */
@@ -167,8 +216,12 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
     for (const [id, entry] of nodes) {
       if (!id.startsWith(`${runId}:`)) continue;
       nodes.delete(id);
-      activity.delete(id);
       closing.push(entry.dsh.close().catch(() => {}));
+    }
+    for (const [id, work] of activity) {
+      if (!id.startsWith(`${runId}:`)) continue;
+      work.interrupted = true;
+      activity.delete(id);
     }
     await Promise.all(closing);
   }
@@ -176,7 +229,7 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
   /** What each working node of a run is doing: {nodeId: "Using write"}. */
   function activityOf(runId) {
     const result = {};
-    for (const [id, detail] of activity) if (id.startsWith(`${runId}:`)) result[id.slice(runId.length + 1)] = detail;
+    for (const [id, work] of activity) if (id.startsWith(`${runId}:`)) result[id.slice(runId.length + 1)] = work.detail;
     return result;
   }
 
@@ -190,7 +243,7 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
     await Promise.all(names.filter((item) => item.endsWith(".trace.jsonl")).map((item) => rm(join(folder, item), { force: true })));
   }
 
-  return { send, close, activityOf, busy, clearTraces, closeAll: () => Promise.all([...new Set([...nodes.keys()].map((id) => id.split(":")[0]))].map(close)) };
+  return { send, steer, interrupt, close, activityOf, busy, clearTraces, closeAll: () => Promise.all([...new Set([...nodes.keys()].map((id) => id.split(":")[0]))].map(close)) };
 }
 
 /** A few words on what a notification says an agent is doing, or null. */

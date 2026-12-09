@@ -1,33 +1,32 @@
 // The Workflow Creator Wizard: the user picks a model, says what a workflow is for, and the Workflow Wizard agent
 // (agents/littlewhale/workflow-wizard.json) builds it: prompts, tools, agents, swarms, harnesses, and the workflow.
-// The agent runs on DeepSeek Harness like a harness node of a run (runtime/runner.mjs), through the predefined
-// Workflow Wizard harness, with LittleWhale's source folder as its working folder; it reaches LittleWhale's API
-// through its shell and calls /finish when the workflow is ready. One wizard is open at a time, kept in
-// wizard-session.json; its agent's trace goes to <home>/logs/workflow-wizard/<id>/.
-//   GET  /api/wizard                    {session, folder, minContext}: the wizard in progress or last ended (null
-//                                       when none), the source folder this server runs from, and the smallest
-//                                       context window a model needs
+// The wizard is a run like any other: a run of the predefined Workflow Wizard workflow (workflows/littlewhale), the
+// user and the Workflow Wizard harness with an arrow each way, launched through the runs API (runs-api.mjs) in an
+// environment whose folder is LittleWhale's source. Its run shows on the desktop, logs to the "Workflow Wizard" log
+// group, and is talked to, queued to, steered, interrupted, and stopped through /api/runs. The agent reaches the
+// API through its shell and calls /finish when the workflow is ready; the run then finishes once it has answered.
+//   GET  /api/wizard                    {run, model, folder, minContext}: the wizard's run in progress, else its
+//                                       latest (null when none); the model last chosen; the source folder this
+//                                       server runs from; and the smallest context window a model needs
 //   POST /api/wizard/check              {providerId, modelId} -> {ok, contextWindow, tools, problems}: whether the
 //                                       model can run the wizard
-//   POST /api/wizard                    start one from {providerId, modelId, folder, goal, description}
-//   POST /api/wizard/<id>/messages      the user answers the agent: {text}
-//   POST /api/wizard/<id>/finish        the agent says the workflow is ready: {workflowId}
-//   POST /api/wizard/<id>/stop          end it
+//   POST /api/wizard                    start one from {providerId, modelId, folder, goal, description} -> {run}
+//   POST /api/wizard/<run id>/finish    the agent says the workflow is ready: {workflowId}
 // See web/README.md, "Workflow Creator Wizard".
-import { randomUUID } from "node:crypto";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
 import { WIZARD, SOURCE_ROOT } from "./builtins.mjs";
 import { checkProvider, probeModel } from "./model-listing.mjs";
-import { createRunner } from "./runtime/runner.mjs";
+import { isActive } from "./public/run.js";
 
 /** The smallest context window, in tokens, of a model that runs the wizard. */
 export const MIN_CONTEXT = 100_000;
-export const WIZARD_LIMITS = { goal: 200, description: 20_000, message: 20_000, folder: 1000 };
+export const WIZARD_LIMITS = { goal: 200, description: 12_000, folder: 1000 };
+/** The log group and the environment the wizard's runs use, found by these names or made. */
+export const WIZARD_PLACES = { logGroup: "Workflow Wizard", environment: "LittleWhale source" };
 
-const ROUTE = /^\/api\/wizard\/([a-f0-9-]{36})\/(messages|finish|stop)$/;
-const NODE = "wizard";
+const FINISH_ROUTE = /^\/api\/wizard\/([a-f0-9-]{36})\/finish$/;
 /** How long a model's check is remembered, so launching right after checking does not ask the provider again. */
 const CHECK_TTL = 10 * 60 * 1000;
 
@@ -44,14 +43,14 @@ export function modelProblems({ contextWindow, tools, reason = null }) {
   return problems;
 }
 
-/** The first message the agent gets: what the user asked, and where and how it works. */
-export function firstMessage({ id, goal, description, folder, url, model }) {
+/** What the user asked, as the chat shows it: the goal, then the description. */
+export function firstMessage({ goal, description }) {
+  return [`**${goal.trim()}**`, description.trim()].filter(Boolean).join("\n\n");
+}
+
+/** What only the agent reads with the first message: where and how it works, and how it finishes. */
+export function firstContext({ id, folder, url, model }) {
   return [
-    `Workflow goal: ${goal}`,
-    "",
-    "Description:",
-    description.trim() || "(none)",
-    "",
     "---",
     `Wizard id: ${id}`,
     `LittleWhale API: ${url} (also in $LITTLEWHALE_URL)`,
@@ -78,75 +77,19 @@ export async function sourceFolder(value) {
   return { folder };
 }
 
+/** The wizard's run to show: the one in progress, else the latest. */
+export const wizardRun = (runs) => {
+  const mine = runs.filter((run) => run.workflowId === WIZARD.workflowId);
+  return mine.find(isActive) ?? mine[0] ?? null;
+};
+
 /**
- * The wizard API. It gets what the server shares: its home folder, how it reads a request body and answers, writes
- * a state file, serializes updates, reads the providers (with keys) and workflows, gathers what the runtime needs,
- * and saves the wizard's model, which the Workflow Wizard agent then has.
+ * The wizard API, over the runs API (`runs`). It gets what the server shares: how it reads a request body and
+ * answers, reads the providers (with keys) and workflows, and keeps the wizard's model, which the Workflow Wizard
+ * agent then has.
  */
-export function wizardApi({ home, readJson, json, writeState, serialize, readProviders, readWorkflows, runtimeContext, setWizardModel, probe = probeModel, check = checkProvider, createRunnerFn = createRunner }) {
-  const file = join(home, "wizard-session.json");
+export function wizardApi({ json, readJson, runs, readProviders, readWorkflows, readWizardModel = async () => null, setWizardModel, probe = probeModel, check = checkProvider }) {
   const checks = new Map(); // `${providerId}\n${modelId}` -> {at, result}
-
-  async function readSession() {
-    try {
-      const stored = JSON.parse(await readFile(file, "utf8"));
-      return stored?.session && typeof stored.session.id === "string" ? stored.session : null;
-    } catch (error) {
-      if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
-      return null;
-    }
-  }
-
-  /** Apply a change to the wizard, one change at a time; `change` returns the new session, or null to keep it. */
-  async function changeSession(change) {
-    let result = null;
-    await serialize(async () => {
-      const session = await readSession();
-      const next = change(session);
-      if (!next) return;
-      result = next;
-      await writeState(file, { session: next });
-    });
-    return result;
-  }
-
-  const runner = createRunnerFn({
-    home,
-    logFolder: async (run) => join(home, "logs", "workflow-wizard", run.id),
-    context: async () => {
-      const session = await readSession();
-      return { ...(await runtimeContext()), environments: session ? [{ id: NODE, name: "Workflow Wizard", folder: session.folder }] : [] };
-    },
-    onAnswer: async (id, nodeId, answer) => {
-      const session = await changeSession((current) => {
-        if (!current || current.id !== id || current.status === "stopped") return null;
-        const message = { from: "wizard", text: answer.text, at: new Date().toISOString(), ...(answer.error ? { error: true } : {}) };
-        return {
-          ...current,
-          messages: [...current.messages, message],
-          sessionId: answer.sessionId ?? current.sessionId,
-          status: current.status === "finished" ? "finished" : "waiting",
-          pending: null,
-        };
-      });
-      if (session?.status === "finished") await runner.close(id);
-    },
-  });
-
-  /** The runner's view of a wizard: a run with one harness node, the Workflow Wizard harness. */
-  const runOf = (session) => ({
-    id: session.id,
-    environmentId: NODE,
-    workflow: { nodes: [{ id: NODE, kind: "harness", harnessId: WIZARD.harnessId, label: "Workflow Wizard" }] },
-    sessions: session.sessionId ? { [NODE]: session.sessionId } : {},
-  });
-
-  // A wizard that was working when the server stopped goes on with what it was told last.
-  readSession()
-    .then((session) => {
-      if (session?.status === "working" && session.pending) runner.send(runOf(session), NODE, session.pending);
-    })
-    .catch((error) => console.error("LittleWhale: could not resume the wizard.", error));
 
   /** Whether a model can run the wizard, asking its provider when the listing does not say. */
   async function checkModel(providerId, modelId) {
@@ -182,39 +125,43 @@ export function wizardApi({ home, readJson, json, writeState, serialize, readPro
     if (!text(providerId, 100) || !text(modelId, 400) || !text(goal, WIZARD_LIMITS.goal) || !goal.trim() || !text(description, WIZARD_LIMITS.description)) {
       return { status: 400, error: 'Expected {"providerId", "modelId", "folder", "goal", "description"}.' };
     }
-    const current = await readSession();
-    if (current && (current.status === "working" || current.status === "waiting")) return { status: 409, error: "A wizard is already open." };
+    const current = wizardRun(await runs.readRuns());
+    if (current && isActive(current)) return { status: 409, error: "A wizard is already open." };
     const { folder, error } = await sourceFolder(typedFolder);
     if (error) return { status: 400, error };
     const checked = await checkModel(providerId, modelId);
     if (!checked.ok) return { status: checked.status ?? 400, error: checked.problems.join(" ") };
     await setWizardModel(checked.model);
-    const id = randomUUID();
+    // The wizard's runs share one log group and work in an environment whose folder is LittleWhale's source.
+    const group = (await runs.readLogGroups()).find((item) => item.name === WIZARD_PLACES.logGroup);
+    const place = (await runs.readEnvironments()).find((item) => item.folder === folder);
+    const launched = await runs.launch({
+      workflowId: WIZARD.workflowId,
+      name: `Wizard: ${goal.trim()}`.slice(0, 120),
+      logGroup: group ? { id: group.id } : { name: WIZARD_PLACES.logGroup },
+      environment: place ? { id: place.id } : { name: WIZARD_PLACES.environment, folder },
+    });
+    if (!launched.run) return { status: launched.status === 409 ? 409 : launched.status, error: launched.status === 409 ? "A wizard is already open." : launched.error };
     const url = process.env.LITTLEWHALE_URL ?? "http://127.0.0.1:5173";
-    const pending = firstMessage({ id, goal: goal.trim(), description, folder, url, model: checked.model });
-    const now = new Date().toISOString();
-    const session = await changeSession(() => ({
-      id,
-      status: "working",
-      folder,
-      model: checked.model,
-      goal: goal.trim(),
-      description: description.trim(),
-      messages: [{ from: "user", text: [goal.trim(), description.trim()].filter(Boolean).join("\n\n"), at: now }],
-      pending,
-      sessionId: null,
-      workflowId: null,
-      startedAt: now,
-    }));
-    runner.send(runOf(session), NODE, pending);
-    return { status: 201, session };
+    const sent = await runs.message(launched.run.id, firstMessage({ goal, description }), firstContext({ id: launched.run.id, folder, url, model: checked.model }));
+    return sent.run ? { status: 201, run: sent.run } : { status: sent.status, error: sent.error };
   }
 
-  const view = (session) => session && { ...session, pending: undefined, working: runner.busy(session.id, NODE), activity: runner.activityOf(session.id)[NODE] ?? null };
+  /** The agent says the workflow is ready: the run finishes once the agent has answered. */
+  async function finish(id, body) {
+    if (!text(body?.workflowId, 100)) return { status: 400, error: 'Expected {"workflowId": "<the workflow id>"}.' };
+    if (!(await readWorkflows()).some((workflow) => workflow.id === body.workflowId)) return { status: 404, error: `No workflow has the id ${body.workflowId}; check GET /api/workflows and call again.` };
+    const run = (await runs.readRuns()).find((item) => item.id === id && item.workflowId === WIZARD.workflowId);
+    if (!run) return { status: 404, error: "No such wizard." };
+    if (!isActive(run)) return { status: 409, error: "This wizard has ended." };
+    return runs.setOutcome(id, { workflowId: body.workflowId });
+  }
+
+  const withActivity = (run) => run && { ...run, activity: runs.activityOf(run.id) };
 
   async function handle(req, res, path) {
     if (path === "/api/wizard" && req.method === "GET") {
-      json(res, 200, { session: view(await readSession()), folder: SOURCE_ROOT.replace(/\/$/, ""), minContext: MIN_CONTEXT });
+      json(res, 200, { run: withActivity(wizardRun(await runs.readRuns())), model: await readWizardModel(), folder: SOURCE_ROOT.replace(/\/$/, ""), minContext: MIN_CONTEXT });
       return true;
     }
     if (path === "/api/wizard/check" && req.method === "POST") {
@@ -229,62 +176,15 @@ export function wizardApi({ home, readJson, json, writeState, serialize, readPro
     }
     if (path === "/api/wizard" && req.method === "POST") {
       const result = await start(await readJson(req, 64 * 1024));
-      if (result.error) json(res, result.status, { error: result.error });
-      else json(res, 201, { session: view(result.session) });
+      json(res, result.status, result.run ? { run: withActivity(result.run) } : { error: result.error });
       return true;
     }
-    const route = ROUTE.exec(path);
+    const route = FINISH_ROUTE.exec(path);
     if (!route || req.method !== "POST") return false;
-    const [, id, action] = route;
-    const body = await readJson(req, 64 * 1024);
-    if (action === "finish") {
-      if (!text(body?.workflowId, 100)) {
-        json(res, 400, { error: 'Expected {"workflowId": "<the workflow id>"}.' });
-        return true;
-      }
-      if (!(await readWorkflows()).some((workflow) => workflow.id === body.workflowId)) {
-        json(res, 404, { error: `No workflow has the id ${body.workflowId}; check GET /api/workflows and call again.` });
-        return true;
-      }
-    }
-    let failure = null;
-    let send = null;
-    const session = await changeSession((current) => {
-      if (!current || current.id !== id) {
-        failure = [404, "No such wizard."];
-        return null;
-      }
-      if (action === "stop") return current.status === "finished" ? null : { ...current, status: "stopped", pending: null };
-      if (action === "finish") {
-        if (current.status === "stopped") {
-          failure = [409, "This wizard was stopped."];
-          return null;
-        }
-        return { ...current, status: "finished", workflowId: body.workflowId };
-      }
-      // A message from the user.
-      if (current.status !== "waiting") {
-        failure = [409, current.status === "working" ? "The wizard is working; wait for its answer." : "This wizard has ended."];
-        return null;
-      }
-      if (!text(body?.text, WIZARD_LIMITS.message) || !body.text.trim()) {
-        failure = [400, 'Expected {"text": "..."}.'];
-        return null;
-      }
-      send = body.text.trim();
-      return { ...current, status: "working", pending: send, messages: [...current.messages, { from: "user", text: send, at: new Date().toISOString() }] };
-    });
-    if (failure) {
-      json(res, failure[0], { error: failure[1] });
-      return true;
-    }
-    if (action === "stop") await runner.close(id);
-    if (action === "finish" && !runner.busy(id, NODE)) await runner.close(id);
-    if (send) runner.send(runOf(session), NODE, send);
-    json(res, 200, { session: view(session ?? (await readSession())) });
+    const result = await finish(route[1], await readJson(req, 4096));
+    json(res, result.status, result.run ? { run: withActivity(result.run) } : { error: result.error });
     return true;
   }
 
-  handle.closeAll = () => runner.closeAll();
   return handle;
 }

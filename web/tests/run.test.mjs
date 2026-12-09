@@ -1,7 +1,22 @@
 // The rules of a run: names, folders, and whose turn it is.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { START_TEXT, defaultRunName, folderName, freeName, harnessAnswer, inputFor, normalizeRun, restartRun, sendFromUser, startState } from "../public/run.js";
+import {
+  START_TEXT,
+  defaultRunName,
+  folderName,
+  freeName,
+  harnessAnswer,
+  inputFor,
+  interruptRun,
+  normalizeRun,
+  queueMessage,
+  restartRun,
+  sendFromUser,
+  startState,
+  steerMessage,
+  unqueue,
+} from "../public/run.js";
 import { normalizeWorkflow } from "../public/workflow.js";
 
 const H = "11111111-1111-4111-8111-111111111111";
@@ -85,9 +100,44 @@ test("a run that starts at a harness follows its arrows, and finishes when nothi
   const planned = harnessAnswer(started, "a", "Plan", "t1").run;
   assert.deepEqual([planned.waitingOn, planned.turn, planned.replyTo], [["b"], null, "u"]);
   assert.equal(inputFor(planned, "b"), "Plan");
+  // The user has no arrow out: the workflow ends there, and the run finishes with the answers delivered.
   const coded = harnessAnswer(planned, "b", "Code", "t2", { error: true }).run;
-  assert.deepEqual([coded.waitingOn, coded.turn, coded.status], [[], "u", "running"]);
+  assert.deepEqual([coded.waitingOn, coded.turn, coded.status], [[], null, "finished"]);
   assert.equal(coded.messages[1].error, true);
+  // A user with an arrow out gets the turn instead.
+  const talking = { ...planned, workflow: { ...chain, edges: [...chain.edges, { from: "u", to: "a" }] } };
+  const answered = harnessAnswer(talking, "b", "Code", "t2").run;
+  assert.deepEqual([answered.waitingOn, answered.turn, answered.status], [[], "u", "running"]);
   const alone = { ...run, workflow: chain, turn: null, waitingOn: ["c"], replyTo: null };
   assert.equal(harnessAnswer(alone, "c", "Done").run.status, "finished");
+});
+
+test("while harnesses work, the user queues, steers, deletes, and stops", () => {
+  const working = sendFromUser({ ...run, workflow: { ...workflow, edges: [...workflow.edges, { from: "a", to: "u" }] } }, "Build it", "t0", { context: "for agents" }).run;
+  assert.equal(inputFor(working, "a"), "Build it\n\nfor agents");
+  const one = queueMessage(working, "Also tests", "t1").run;
+  const two = queueMessage(one, "And docs", "t2").run;
+  assert.deepEqual(two.queue.map((item) => item.id), ["q1", "q2"]);
+  assert.deepEqual(unqueue(two, "q2").run.queue.map((item) => item.text), ["Also tests"]);
+  // Steering sends a queued message to the working harnesses now; it does not become their next input.
+  const steered = steerMessage(two, "q1", "t3");
+  assert.deepEqual(steered.nodes, ["a", "b"]);
+  assert.equal(steered.run.messages.at(-1).steer, true);
+  assert.equal(inputFor(steered.run, "a"), "Build it\n\nfor agents");
+  // When the turn comes back, what is still queued goes out as the user's message.
+  const answered = harnessAnswer(harnessAnswer(steered.run, "a", "Done A", "t4").run, "b", "Done B", "t5").run;
+  assert.deepEqual([answered.turn, answered.waitingOn, answered.queue], [null, ["a", "b"], []]);
+  assert.equal(answered.messages.at(-1).text, "And docs");
+  // Stopping: each working harness says so, and the turn goes to the user.
+  const stopped = interruptRun(answered, "t6").run;
+  assert.deepEqual([stopped.turn, stopped.waitingOn], ["u", []]);
+  assert.ok(stopped.messages.slice(-2).every((message) => message.stopped));
+  assert.ok(interruptRun(stopped).error);
+  assert.deepEqual(normalizeRun(two, normalizeWorkflow).queue, two.queue);
+});
+
+test("a run whose outcome is set finishes when its harnesses have answered", () => {
+  const talking = sendFromUser(run, "Make it").run;
+  const done = harnessAnswer(harnessAnswer({ ...talking, outcome: { workflowId: ID } }, "a", "Built").run, "b", "Checked").run;
+  assert.deepEqual([done.status, done.turn], ["finished", null]);
 });

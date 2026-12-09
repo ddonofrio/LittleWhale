@@ -3,12 +3,18 @@
 // the server checks); Workflow, the workflow's goal, its description, and LittleWhale's source folder, found by the
 // server; and Wizard, a chat with the agent while it builds the workflow. When the agent finishes, the window
 // closes and the workflow opens on its canvas. See web/README.md, "Workflow Creator Wizard".
-import { closeWindow, openWindow } from "/window.js";
+import { composerHtml, composerMode, messageItem, queueItems, typingItem, wireComposer } from "/run-chat.js";
+import { isActive } from "/run.js";
+import { watchRuns } from "/runs.js";
+import { closeWindow, openWindow, setWindowCloseHandler } from "/window.js";
 import { openWorkflowById } from "/workflows.js";
 
 const desktop = () => document.getElementById("desktop");
-const POLL = 1500; // milliseconds between looks at the wizard while its chat shows
-const LIMITS = { goal: 200, description: 20000, message: 20000 };
+const LIMITS = { goal: 200, description: 12000 };
+/** The predefined Workflow Wizard workflow, whose runs are the wizard's, and its user and harness nodes. */
+export const WIZARD_WORKFLOW = "1e0a0000-0000-4000-8000-000000000004";
+const WIZARD_USER = "user";
+const WIZARD_NODE = "wizard";
 const STEPS = [
   { id: "model", label: "Model" },
   { id: "workflow", label: "Workflow" },
@@ -33,22 +39,30 @@ export function wizardSvg() {
   </svg>`;
 }
 
-/** Open the wizard's window, or bring it to the front; a wizard in progress shows its chat. */
-export async function openWizard() {
+/** The ended wizards whose chat this page has shown once; opening the wizard again starts a new one. */
+const shownEnded = new Set();
+
+/**
+ * Open the wizard's window, or bring it to the front; a wizard in progress shows its chat. `justEnded` says the
+ * wizard has just finished, so a built workflow opens at once.
+ */
+export async function openWizard({ justEnded = false } = {}) {
   const win = openWindow({ id: "workflow-wizard", title: "Workflow Creator Wizard", host: desktop() });
   const body = win.querySelector(".window-body");
   if (body.childElementCount || body.dataset.loading) return;
   body.dataset.loading = "true";
-  win.style.width = `${Math.max(420, Math.min(760, desktop().clientWidth - win.offsetLeft - 24))}px`;
-  win.style.height = `${Math.max(360, Math.min(680, desktop().clientHeight - win.offsetTop - 24))}px`;
+  win.style.width = `${Math.max(420, Math.min(680, desktop().clientWidth - win.offsetLeft - 24))}px`;
+  win.style.height = `${Math.max(360, Math.min(600, desktop().clientHeight - win.offsetTop - 24))}px`;
   const state = (await call("GET", "/api/wizard")).body;
   delete body.dataset.loading;
   body.classList.add("wizard-body");
   body.innerHTML = `<ol class="wizard-steps"></ol><div class="wizard-page"></div>`;
-  const wizard = { win, body, page: body.querySelector(".wizard-page"), folder: state.folder ?? "", minContext: state.minContext ?? 100000, model: state.session?.model ?? null, goal: "", description: "" };
-  const active = state.session && (state.session.status === "working" || state.session.status === "waiting");
-  if (active || state.session?.status === "finished") showChat(wizard, state.session, { finishedBefore: !active });
-  else showModel(wizard);
+  const wizard = { win, body, page: body.querySelector(".wizard-page"), folder: state.folder ?? "", minContext: state.minContext ?? 100000, model: state.model ?? null, goal: "", description: "" };
+  // A wizard in progress shows its chat; so does one that just ended, until New Wizard.
+  if (state.run && (isActive(state.run) || !shownEnded.has(state.run.id))) {
+    shownEnded.add(state.run.id);
+    showChat(wizard, state.run, { endedBefore: !isActive(state.run) && !justEnded });
+  } else showModel(wizard);
 }
 
 function markStep(wizard, current) {
@@ -69,12 +83,14 @@ async function showModel(wizard) {
   markStep(wizard, "model");
   wizard.page.innerHTML = `
     <form class="provider-form wizard-form">
-      <p class="wizard-intro">The wizard is an agent: it needs a model to think with. It builds a workflow from what you tell it, with every prompt, tool, agent, swarm, and harness the workflow needs.</p>
-      <label><span>Model</span><select name="model" disabled><option>Loading the models…</option></select></label>
-      <ul class="wizard-checks" aria-live="polite"></ul>
-      <div class="wizard-missing" hidden>
-        <p>No model is available. Set up an inference provider that serves at least one valid LLM, then come back.</p>
-        <button type="button" class="form-button" data-action="providers">Open Inference Providers</button>
+      <div class="wizard-fields">
+        <p class="wizard-intro">The wizard is an agent: it needs a model to think with. It builds a workflow from what you tell it, with every prompt, tool, agent, swarm, and harness the workflow needs. It needs a context window of at least 100K tokens and tool calls.</p>
+        <label><span>Model</span><select name="model" disabled><option>Loading the models…</option></select></label>
+        <ul class="wizard-checks" aria-live="polite"></ul>
+        <div class="wizard-missing" hidden>
+          <p>No model is available. Set up an inference provider that serves at least one valid LLM, then come back.</p>
+          <button type="button" class="form-button" data-action="providers">Open Inference Providers</button>
+        </div>
       </div>
       <div class="provider-form-buttons">
         <button type="button" class="form-button" data-action="recheck" hidden>Check Again</button>
@@ -169,12 +185,14 @@ function showWorkflow(wizard) {
   markStep(wizard, "workflow");
   wizard.page.innerHTML = `
     <form class="provider-form wizard-form">
-      <p class="wizard-intro"></p>
-      <label><span>Main goal of the workflow</span><input name="goal" autocomplete="off" maxlength="${LIMITS.goal}" placeholder="Measure how different agents perform on the same task" required></label>
-      <label><span>Description</span><textarea name="description" rows="8" maxlength="${LIMITS.description}" placeholder="Anything that helps: the tasks, the agents and models you want, what each step hands to the next, what the result should be…"></textarea></label>
-      <label><span>LittleWhale's source folder</span><input name="folder" autocomplete="off" spellcheck="false" required>
-        <span class="provider-form-note">Found automatically: the folder this LittleWhale runs from. The wizard works there: it builds LittleWhale, writes prompts and tools, and creates the rest through LittleWhale's API.</span></label>
-      <p class="wizard-error" hidden></p>
+      <div class="wizard-fields">
+        <p class="wizard-intro"></p>
+        <label><span>Main goal of the workflow</span><input name="goal" autocomplete="off" maxlength="${LIMITS.goal}" placeholder="Measure how different agents perform on the same task" required></label>
+        <label><span>Description</span><textarea name="description" rows="7" maxlength="${LIMITS.description}" placeholder="Anything that helps: the tasks, the agents and models you want, what each step hands to the next, what the result should be…"></textarea></label>
+        <label><span>LittleWhale's source folder</span><input name="folder" autocomplete="off" spellcheck="false" required>
+          <span class="provider-form-note">Found automatically: the folder this LittleWhale runs from. The wizard works there: it writes prompts and tools, and creates the rest through LittleWhale's API.</span></label>
+        <p class="wizard-error" hidden></p>
+      </div>
       <div class="provider-form-buttons">
         <button type="button" class="form-button" data-action="back">Back</button>
         <button type="submit" class="form-button primary">Start the Wizard</button>
@@ -206,28 +224,26 @@ function showWorkflow(wizard) {
       error.hidden = false;
       return;
     }
-    showChat(wizard, answer.body.session);
+    showChat(wizard, answer.body.run);
   });
   form.elements.goal.focus();
 }
 
 /**
- * Step 3: the chat with the agent while it builds. The user writes when the agent waits for them. When the agent
- * finishes, the window closes and the workflow opens; a wizard that had already finished when the window opened
- * shows its chat, with a button to the workflow.
+ * Step 3: the chat with the agent while it builds: the chat of the wizard's run, which the run list keeps up to
+ * date. The user answers on their turn; while the agent works they may queue messages, steer one into its work, or
+ * stop it. When the agent has built the workflow, the window closes and the workflow opens; a wizard that had
+ * already ended when the window opened shows its chat, with buttons to the workflow and to a new wizard.
  */
-function showChat(wizard, initial, { finishedBefore = false } = {}) {
+function showChat(wizard, initial, { endedBefore = false } = {}) {
   markStep(wizard, "wizard");
   wizard.page.innerHTML = `
     <section class="run-chat wizard-chat" aria-label="Wizard chat">
-      <p class="run-chat-title"></p>
       <div class="run-chat-log"><ol class="run-chat-thread"></ol></div>
       <p class="run-chat-note"></p>
-      <form class="run-composer" hidden>
-        <textarea name="text" rows="1" maxlength="${LIMITS.message}" aria-label="Message" placeholder="Answer the wizard…"></textarea>
-        <button type="submit" class="run-send" aria-label="Send"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
-      </form>
+      ${composerHtml()}
       <div class="wizard-chat-buttons">
+        <span class="wizard-chat-status"></span>
         <button type="button" class="form-button" data-action="stop">Stop the Wizard</button>
         <button type="button" class="form-button" data-action="new" hidden>New Wizard</button>
         <button type="button" class="form-button primary" data-action="open" hidden>Open the Workflow</button>
@@ -242,117 +258,100 @@ function showChat(wizard, initial, { finishedBefore = false } = {}) {
   const stop = page.querySelector('[data-action="stop"]');
   const again = page.querySelector('[data-action="new"]');
   const openButton = page.querySelector('[data-action="open"]');
-  let session = initial;
+  let run = initial;
   let drawn = null;
-  let timer = null;
   let closing = false;
 
+  async function act(method, url, body) {
+    const answer = await call(method, url, body).catch(() => ({ ok: false, body: {} }));
+    if (!answer.ok) {
+      note.textContent = answer.body.error ?? "The server did not answer.";
+      note.hidden = false;
+      return false;
+    }
+    if (answer.body?.id === run.id) run = answer.body;
+    draw();
+    document.dispatchEvent(new Event("runs-changed"));
+    return true;
+  }
+
+  const chatBox = wireComposer(composer, {
+    send: (text) => act("POST", `/api/runs/${run.id}/messages`, { text }),
+    stop: () => act("POST", `/api/runs/${run.id}/interrupt`),
+  });
+
   function draw() {
-    page.querySelector(".run-chat-title").textContent = `Workflow Wizard · ${session.model?.name ?? ""}`;
-    const key = JSON.stringify([session.status, session.messages.length, session.working, session.activity]);
+    wizard.win.querySelector(".window-title").textContent = `Workflow Creator Wizard · ${wizard.model?.name ?? ""}`;
+    const key = JSON.stringify([run.status, run.messages.length, run.waitingOn, run.queue ?? [], run.activity ?? {}, run.outcome]);
     if (key === drawn) return;
     drawn = key;
-    const items = session.messages.map((message) => {
-      const li = document.createElement("li");
-      const fromUser = message.from === "user";
-      li.className = `run-message ${fromUser ? "from-user" : "from-harness"}${message.error ? " failed" : ""}`;
-      li.innerHTML = `<div class="run-message-body"><span class="run-message-meta"></span><div class="run-message-text"></div></div>`;
-      li.querySelector(".run-message-meta").textContent = `${fromUser ? "You" : "Wizard"} · ${new Date(message.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-      li.querySelector(".run-message-text").textContent = message.text;
-      return li;
+    const items = run.messages.map((message) => {
+      const fromUser = message.from === WIZARD_USER;
+      return messageItem({
+        side: fromUser ? "user" : "harness",
+        meta: `${fromUser ? "You" : "Wizard"}${message.steer ? " · steered" : ""} · ${new Date(message.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+        text: message.text,
+        error: message.error,
+        stopped: message.stopped,
+        steer: message.steer,
+      });
     });
-    if (session.status === "working" || (session.status === "finished" && session.working)) {
-      const li = document.createElement("li");
-      li.className = "run-message from-harness working";
-      li.innerHTML = `<div class="run-message-body"><span class="run-message-meta"></span><div class="run-message-text"><span class="run-typing"><i></i><i></i><i></i></span></div></div>`;
-      li.querySelector(".run-message-meta").textContent = `Wizard · ${session.activity ?? "starting"}`;
-      items.push(li);
-    }
+    const active = run.status === "running" || run.status === "paused";
+    if (active && run.waitingOn.length) items.push(typingItem({ meta: `Wizard · ${run.status === "paused" ? "paused" : (run.activity?.[WIZARD_NODE] ?? "starting")}` }));
+    items.push(...queueItems(run, act));
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     thread.replaceChildren(...items);
     if (atBottom || items.length < 3) log.scrollTop = log.scrollHeight;
-    const waiting = session.status === "waiting";
-    composer.hidden = !waiting;
-    const ended = session.status === "stopped" || session.status === "finished";
-    stop.hidden = ended;
-    again.hidden = !ended;
-    openButton.hidden = !(session.status === "finished" && session.workflowId);
+    const mode = composerMode(run);
+    chatBox.set(mode, mode === "send" ? "Answer the wizard…" : "Queue a message, or stop the wizard (Escape)…");
+    stop.hidden = !active;
+    again.hidden = active;
+    openButton.hidden = !run.outcome?.workflowId;
+    page.querySelector(".wizard-chat-status").textContent =
+      run.status === "paused" ? "Paused" : active ? (run.turn ? "Waiting for you" : "Working") : run.status === "finished" ? (run.outcome ? "Workflow ready" : "Finished") : "Stopped";
+    page.querySelector(".wizard-chat-status").dataset.status = run.status;
     note.textContent =
-      session.status === "working"
-        ? "The wizard is working. You can close this window: it goes on, and the window shows it again when you open it."
-        : session.status === "stopped"
-          ? "The wizard was stopped."
-          : session.status === "finished"
-            ? "The wizard has finished: the workflow is ready to edit or launch."
+      run.status === "stopped"
+        ? "The wizard was stopped."
+        : run.status === "finished" && run.outcome
+          ? "The wizard has finished: the workflow is ready to edit or launch."
+          : run.status === "finished"
+            ? "The wizard has ended without a workflow."
             : "";
     note.hidden = !note.textContent;
     const focus = document.activeElement;
-    if (waiting && focus !== textarea && (focus === document.body || (wizard.win.contains(focus) && !focus.matches("input, textarea, select")))) textarea.focus({ preventScroll: true });
+    if (mode === "send" && focus !== textarea && (focus === document.body || (wizard.win.contains(focus) && !focus.matches("input, textarea, select")))) textarea.focus({ preventScroll: true });
   }
 
   async function finish() {
     if (closing) return;
     closing = true;
-    clearTimeout(timer);
+    stopWatching();
     for (const name of ["agents-changed", "swarms-changed", "harnesses-changed", "workflows-changed"]) document.dispatchEvent(new Event(name));
     closeWindow(wizard.win.dataset.windowId);
     document.dispatchEvent(new CustomEvent("show-location", { detail: "workflows" }));
-    await openWorkflowById(session.workflowId).catch(() => false);
+    await openWorkflowById(run.outcome.workflowId).catch(() => false);
   }
 
-  async function poll() {
-    if (!wizard.win.isConnected) return;
-    const answer = await call("GET", "/api/wizard").catch(() => null);
-    const current = answer?.body?.session;
-    if (current && current.id === session.id) session = current;
+  const stopWatching = watchRuns((runs) => {
+    if (!wizard.win.isConnected) return stopWatching?.();
+    const latest = runs.find((item) => item.id === run.id);
+    if (latest) run = latest;
     draw();
-    // The wizard closes once the agent has finished and said its last words.
-    if (session.status === "finished" && !session.working && !finishedBefore) return finish();
-    if (session.status === "working" || session.status === "waiting" || (session.status === "finished" && session.working)) timer = setTimeout(poll, POLL);
-  }
+    // The wizard closes once the agent has built the workflow and said its last words.
+    if (run.status === "finished" && run.outcome && !endedBefore) finish();
+  });
+  setWindowCloseHandler(wizard.win, () => stopWatching());
 
-  const fit = () => {
-    textarea.style.height = "auto";
-    textarea.style.height = `${Math.min(textarea.scrollHeight, 200)}px`;
-  };
-  textarea.addEventListener("input", fit);
-  textarea.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      composer.requestSubmit();
-    }
-  });
-  composer.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const text = textarea.value.trim();
-    if (!text) return;
-    const answer = await call("POST", `/api/wizard/${session.id}/messages`, { text });
-    if (!answer.ok) {
-      note.textContent = answer.body.error ?? "The server did not answer.";
-      note.hidden = false;
-      return;
-    }
-    textarea.value = "";
-    fit();
-    session = answer.body.session;
-    draw();
-    clearTimeout(timer);
-    timer = setTimeout(poll, POLL);
-  });
-  stop.addEventListener("click", async () => {
-    const answer = await call("POST", `/api/wizard/${session.id}/stop`);
-    if (answer.ok) session = answer.body.session;
-    draw();
-  });
+  stop.addEventListener("click", () => act("POST", `/api/runs/${run.id}/stop`));
   again.addEventListener("click", () => {
-    clearTimeout(timer);
-    wizard.model = session.model;
+    stopWatching();
+    setWindowCloseHandler(wizard.win, null);
     showModel(wizard);
   });
   openButton.addEventListener("click", () => {
-    finishedBefore = false;
+    endedBefore = false;
     finish();
   });
   draw();
-  timer = setTimeout(poll, finishedBefore ? 0 : POLL);
 }

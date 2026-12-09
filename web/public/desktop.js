@@ -1,12 +1,14 @@
 // The desktop: icons that are selected with a click, moved by dragging, and opened with a double click.
 // Icon positions are stored by the server (see server.mjs), so they follow the user across browsers. Each run in
-// progress adds an icon of its own, below the fixed ones, that shows its state and opens its run window.
+// progress adds an icon of its own in the next free place of the icon grid, filling down from the top left and
+// then right, that shows its state and opens its run window; the Workflow Wizard's run opens the wizard. A run
+// that comes to need the user, or finishes with results, opens its window by itself.
 import { openMenu } from "/menu.js";
 import { renderMyLittleWhale } from "/my-little-whale.js";
 import { isActive } from "/run.js";
-import { elapsed, openRun, playSvg, runStatus, watchRuns } from "/runs.js";
+import { elapsed, openRun, openRunView, playSvg, runStatus, watchRuns } from "/runs.js";
 import { openWindow } from "/window.js";
-import { openWizard, wizardSvg } from "/wizard.js";
+import { WIZARD_WORKFLOW, openWizard, wizardSvg } from "/wizard.js";
 
 const ICONS = [
   {
@@ -27,7 +29,8 @@ const ICONS = [
   },
 ];
 const DRAG_THRESHOLD = 4; // pixels the pointer must travel before a press becomes a drag
-const RUN_ICON_STEP = 124; // run icons stack below the fixed icons, this far apart
+/** The icon grid: its first place, and how far apart places are across and down. */
+const GRID = { x: 28, y: 28, across: 120, down: 148 };
 
 const desktop = document.getElementById("desktop");
 const saved = await loadPositions();
@@ -37,19 +40,49 @@ const icons = new Map(); // icon id -> icon, the fixed ones and those of runs in
 
 for (const icon of ICONS) addIcon(icon);
 
+/** Show an icon where it was left, else at its own place, else in the first free place of the grid. */
 function addIcon(icon) {
   icons.set(icon.id, icon);
-  positions.set(icon.id, saved[icon.id] ?? icon.position);
   const el = render(icon);
   elements.set(icon.id, el);
   desktop.append(el);
+  positions.set(icon.id, saved[icon.id] ?? icon.position ?? freePlace(icon.id));
   show(icon.id);
   return el;
 }
 
-// A run in progress shows an icon until it stops: its name, what it is doing, and for how long.
+/**
+ * The first free place of the icon grid, down each column from the top left, then the next column right. A place
+ * is free when an icon put there would cover no icon already shown, wherever the user left it.
+ */
+function freePlace(except = null) {
+  const rows = Math.max(1, Math.floor((desktop.clientHeight - GRID.y) / GRID.down));
+  const taken = [...elements.keys()]
+    .filter((id) => id !== except && positions.has(id))
+    .map((id) => {
+      const el = elements.get(id);
+      return { ...clamp(el, positions.get(id)), width: el.offsetWidth, height: el.offsetHeight };
+    });
+  const size = { width: GRID.across - 12, height: GRID.down - 8 };
+  const free = (x, y) => taken.every((box) => x + size.width <= box.x || box.x + box.width <= x || y + size.height <= box.y || box.y + box.height <= y);
+  for (let column = 0; ; column++) {
+    const x = GRID.x + column * GRID.across;
+    for (let row = 0; row < rows; row++) {
+      const y = GRID.y + row * GRID.down;
+      if (free(x, y) || x > desktop.clientWidth) return { x, y };
+    }
+  }
+}
+
+const isWizard = (run) => run.workflowId === WIZARD_WORKFLOW;
+const openRunWindow = (run, state) => (isWizard(run) ? openWizard({ justEnded: state === "ended" }) : openRunView(run.id));
+/** What each run needed of the user when last seen: "turn" when it waits for them, "ended" once it finished. */
+const seen = new Map();
+
+// A run in progress shows an icon until it stops: its name, what it is doing, and for how long. The oldest takes
+// the first free place.
 watchRuns((runs) => {
-  const active = runs.filter(isActive);
+  const active = runs.filter(isActive).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const ids = new Set(active.map((run) => `run-${run.id}`));
   for (const id of [...icons.keys()]) {
     if (!id.startsWith("run-") || ids.has(id)) continue;
@@ -58,23 +91,31 @@ watchRuns((runs) => {
     icons.delete(id);
     positions.delete(id);
   }
-  active.forEach((run, index) => {
+  for (const run of active) {
     const id = `run-${run.id}`;
     const el =
       elements.get(id) ??
       addIcon({
         id,
         label: run.name,
-        svg: playSvg(),
+        svg: isWizard(run) ? wizardSvg() : playSvg(),
         status: true,
-        position: { x: ICONS[0].position.x, y: ICONS[0].position.y + RUN_ICON_STEP * (index + 1) },
-        open: () => openRun(run.workflowId),
+        open: () => (isWizard(run) ? openWizard() : openRun(run.workflowId)),
       });
     el.classList.add("run-icon");
     el.dataset.status = run.status;
+    el.querySelector("span").textContent = run.name;
     el.querySelector(".icon-status").textContent = `${runStatus(run)} · ${elapsed(run)}`;
-    el.title = `${run.workflow.name}: ${runStatus(run)}\nStarted ${new Date(run.startedAt).toLocaleString()}`;
-  });
+    el.title = `${run.name}\n${run.workflow.name}: ${runStatus(run)}\nStarted ${new Date(run.startedAt).toLocaleString()}`;
+  }
+  // A run that comes to wait for the user, or finishes, opens its window: the user is needed, or has results.
+  for (const run of runs) {
+    const state = run.status === "running" && run.turn ? "turn" : run.status === "finished" ? "ended" : "other";
+    const before = seen.get(run.id);
+    seen.set(run.id, state);
+    if (before === undefined || before === state) continue;
+    if (state === "turn" || state === "ended") openRunWindow(run, state);
+  }
 });
 
 // Other windows ask for a location of My Little Whale, such as the Workflows view when the wizard ends: the window
@@ -106,13 +147,15 @@ desktop.addEventListener("contextmenu", (event) => {
   });
 });
 
-/** Put every icon back in its starting place and forget the saved layout. */
+/** Put every icon back in its starting place, the runs' in the grid's free places, and forget the saved layout. */
 function arrangeIcons() {
   desktop.classList.add("arranging");
+  for (const id of [...positions.keys()]) if (!icons.get(id)?.position) positions.delete(id);
   for (const icon of icons.values()) {
-    positions.set(icon.id, icon.position);
+    positions.set(icon.id, icon.position ?? freePlace(icon.id));
     show(icon.id);
   }
+  for (const id of Object.keys(saved)) delete saved[id];
   setTimeout(() => desktop.classList.remove("arranging"), 300);
   resetPositions();
 }
