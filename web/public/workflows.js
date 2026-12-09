@@ -1,13 +1,14 @@
 // The Workflows view of My Little Whale: Add Workflow first, then every saved workflow as an icon, like the
-// Harnesses view. A workflow (workflow.js) opens as a canvas: the palette on the left lists the ready swarms (the
-// ones with a green dot) and the user; a click or a drag puts one on the canvas, as many times as wanted, and a
-// label already taken gets " (1)", " (2)"... Dragging from a node's handle to another node draws an arrow.
+// Harnesses view. A workflow (workflow.js) opens as a canvas: the palette on the left lists the ready harnesses
+// (the ones with a green dot) and the user; a click or a drag puts one on the canvas, as many times as wanted, and
+// a label already taken gets " (1)", " (2)"... Dragging from a node's handle to another node draws an arrow: where
+// that node's output goes. One node is the start; the first node placed is, until another is set as the start.
 // A double click renames a node; Delete removes the selected node or arrow. Confirm or the close button saves.
 import { request } from "/api.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
-import { swarmSvg } from "/swarms.js";
+import { harnessSvg } from "/harnesses.js";
 import { LIMITS, USER_LABEL, newWorkflow, normalizeWorkflow, uniqueLabel } from "/workflow.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
@@ -38,9 +39,12 @@ export function renderWorkflows(list, view) {
       const dot = document.createElement("span");
       dot.className = "status-dot";
       button.append(dot);
-      const swarms = workflow.nodes.filter((node) => node.kind === "swarm").length;
-      button.dataset.ready = String(swarms > 0);
-      button.title = [swarms ? "Ready" : "Incomplete: no swarm", count(workflow.nodes.length, "node"), count(workflow.edges.length, "arrow")].join(" · ");
+      const harnesses = workflow.nodes.filter((node) => node.kind === "harness").length;
+      const start = workflow.nodes.find((node) => node.id === workflow.startId);
+      button.dataset.ready = String(harnesses > 0 && Boolean(start));
+      button.title = [harnesses ? "Ready" : "Incomplete: no harness", start && `starts at ${start.label}`, count(workflow.nodes.length, "node"), count(workflow.edges.length, "arrow")]
+        .filter(Boolean)
+        .join(" · ");
       onOpen(button, () => openWorkflow(workflow));
       button.addEventListener("contextmenu", (event) => {
         event.preventDefault();
@@ -95,8 +99,8 @@ export function renderWorkflows(list, view) {
   };
 
   const refreshQuietly = () => refresh().catch(() => {});
-  // A deleted swarm leaves the workflows, so the workflows follow the swarms too.
-  const events = ["workflows-changed", "swarms-changed", "agents-changed"];
+  // A deleted harness leaves the workflows, so the workflows follow the harnesses too.
+  const events = ["workflows-changed", "harnesses-changed", "swarms-changed", "agents-changed"];
   for (const name of events) document.addEventListener(name, refreshQuietly);
   refresh().catch((error) => console.warn("LittleWhale: could not load the workflows.", error));
   return () => {
@@ -116,29 +120,29 @@ async function openWorkflow(workflow) {
   body.dataset.loading = "true";
   win.style.width = `${Math.max(420, Math.min(1080, desktop().clientWidth - win.offsetLeft - 24))}px`;
   win.style.height = `${Math.max(260, Math.min(720, desktop().clientHeight - win.offsetTop - 24))}px`;
-  let swarms = [];
+  let harnesses = [];
   try {
-    swarms = (await request("GET", "/api/swarms")).swarms;
+    harnesses = (await request("GET", "/api/harnesses")).harnesses;
   } catch (error) {
-    console.warn("LittleWhale: could not load the swarms.", error);
+    console.warn("LittleWhale: could not load the harnesses.", error);
   }
   delete body.dataset.loading;
-  showCanvas(win, workflow, swarms);
+  showCanvas(win, workflow, harnesses);
 }
 
-function showCanvas(win, workflow, swarms) {
+function showCanvas(win, workflow, harnesses) {
   const body = win.querySelector(".window-body");
   body.classList.add("workflow-body");
   body.innerHTML = `
     <form class="workflow-bar provider-form">
       <input name="name" autocomplete="off" maxlength="${LIMITS.name}" placeholder="New Workflow" aria-label="Name">
-      <span class="workflow-hint">Drag from a node's handle to another node to draw an arrow. Double click renames; Delete removes.</span>
+      <span class="workflow-hint">Drag from a node's handle to another node: where its output goes. Right click sets the start. Double click renames; Delete removes.</span>
       <button type="button" class="form-button" data-action="delete">Delete</button>
       <button type="submit" class="form-button primary">Confirm</button>
     </form>
     <aside class="workflow-palette">
-      <p class="workflow-palette-title">Swarms</p>
-      <ul data-part="swarms"></ul>
+      <p class="workflow-palette-title">Harnesses</p>
+      <ul data-part="harnesses"></ul>
       <p class="workflow-palette-title">Others</p>
       <ul data-part="others"></ul>
     </aside>
@@ -163,17 +167,20 @@ function showCanvas(win, workflow, swarms) {
   // What the canvas holds.
   let nodes = workflow.nodes.map((node) => ({ ...node }));
   let edges = workflow.edges.map((edge) => ({ ...edge }));
+  let startId = workflow.startId ?? null;
   let selected = null; // {type: "node" | "edge", id}
-  const swarmById = new Map(swarms.map((swarm) => [swarm.id, swarm]));
+  const harnessById = new Map(harnesses.map((harness) => [harness.id, harness]));
   const nodeElements = new Map();
   let nextId = nodes.reduce((max, node) => Math.max(max, Number(/^n(\d+)$/.exec(node.id)?.[1] ?? 0)), 0);
   const edgeKey = (edge) => `${edge.from}>${edge.to}`;
 
-  // The palette: every ready swarm, then the user.
-  const ready = swarms.filter((swarm) => swarm.agents.length > 0);
-  const swarmList = body.querySelector('[data-part="swarms"]');
-  if (!ready.length) swarmList.innerHTML = `<li class="workflow-palette-empty">No ready swarm yet. Add one in Swarms.</li>`;
-  for (const swarm of ready) swarmList.append(paletteItem({ kind: "swarm", swarmId: swarm.id, label: swarm.name, svg: swarmSvg(), detail: count(swarm.agents.length, "agent") }));
+  // The palette: every ready harness (one that runs a swarm), then the user.
+  const ready = harnesses.filter((harness) => harness.swarmIds.length > 0);
+  const harnessList = body.querySelector('[data-part="harnesses"]');
+  if (!ready.length) harnessList.innerHTML = `<li class="workflow-palette-empty">No ready harness yet. Add one in Harnesses.</li>`;
+  for (const harness of ready) {
+    harnessList.append(paletteItem({ kind: "harness", harnessId: harness.id, label: harness.name, svg: harnessSvg(), detail: count(harness.swarmIds.length, "swarm") }));
+  }
   body.querySelector('[data-part="others"]').append(paletteItem({ kind: "user", label: USER_LABEL, svg: userSvg(), detail: "A person in the loop" }));
 
   function paletteItem(entry) {
@@ -182,7 +189,7 @@ function showCanvas(win, workflow, swarms) {
     button.type = "button";
     button.className = "workflow-palette-item";
     button.dataset.kind = entry.kind;
-    if (entry.swarmId) button.dataset.swarm = entry.swarmId;
+    if (entry.harnessId) button.dataset.harness = entry.harnessId;
     button.draggable = true;
     button.title = `Add ${entry.label} to the canvas`;
     button.innerHTML = `${entry.svg}<span class="workflow-palette-label"></span><span class="workflow-palette-detail"></span>`;
@@ -190,7 +197,7 @@ function showCanvas(win, workflow, swarms) {
     button.querySelector(".workflow-palette-detail").textContent = entry.detail;
     button.addEventListener("click", () => addNode(entry, freeSpot()));
     button.addEventListener("dragstart", (event) => {
-      event.dataTransfer.setData("application/x-littlewhale-node", JSON.stringify({ kind: entry.kind, swarmId: entry.swarmId, label: entry.label }));
+      event.dataTransfer.setData("application/x-littlewhale-node", JSON.stringify({ kind: entry.kind, harnessId: entry.harnessId, label: entry.label }));
       event.dataTransfer.effectAllowed = "copy";
     });
     li.append(button);
@@ -240,13 +247,15 @@ function showCanvas(win, workflow, swarms) {
     const node = {
       id: `n${++nextId}`,
       kind: entry.kind,
-      ...(entry.kind === "swarm" ? { swarmId: entry.swarmId } : {}),
+      ...(entry.kind === "harness" ? { harnessId: entry.harnessId } : {}),
       label: uniqueLabel(entry.label, nodes.map((other) => other.label)),
       x: clampX(at.x),
       y: clampY(at.y),
     };
     nodes.push(node);
     drawNode(node);
+    // Every workflow starts somewhere: the first node placed is the start until another is chosen.
+    if (!startId) setStart(node.id);
     select({ type: "node", id: node.id });
     canvas.focus({ preventScroll: true });
   }
@@ -256,8 +265,8 @@ function showCanvas(win, workflow, swarms) {
     el.className = "workflow-node";
     el.dataset.node = node.id;
     el.dataset.kind = node.kind;
-    el.innerHTML = `<span class="workflow-node-icon"></span><span class="workflow-node-text"><span class="workflow-node-label"></span><span class="workflow-node-detail"></span></span><span class="workflow-port" title="Drag to another node to draw an arrow"></span>`;
-    el.querySelector(".workflow-node-icon").innerHTML = node.kind === "user" ? userSvg() : swarmSvg();
+    el.innerHTML = `<span class="workflow-node-icon"></span><span class="workflow-node-text"><span class="workflow-node-label"></span><span class="workflow-node-detail"></span></span><span class="workflow-port" title="Drag to another node: where this node's output goes"></span><span class="workflow-start" title="The workflow starts here">Start</span>`;
+    el.querySelector(".workflow-node-icon").innerHTML = node.kind === "user" ? userSvg() : harnessSvg();
     stage.append(el);
     nodeElements.set(node.id, el);
     showNode(node);
@@ -278,6 +287,7 @@ function showCanvas(win, workflow, swarms) {
         host: desktop(),
         at: { x: event.clientX, y: event.clientY },
         items: [
+          ...(startId === node.id ? [] : [{ label: "Set as Start", action: () => setStart(node.id) }]),
           { label: "Rename", action: () => rename(node) },
           { label: "Delete", action: () => removeNode(node.id) },
         ],
@@ -290,9 +300,9 @@ function showCanvas(win, workflow, swarms) {
     el.style.left = `${node.x}px`;
     el.style.top = `${node.y}px`;
     el.querySelector(".workflow-node-label").textContent = node.label;
-    const detail = node.kind === "user" ? "User" : (swarmById.get(node.swarmId)?.name ?? "Swarm");
-    // A renamed node still says which swarm it is.
-    el.querySelector(".workflow-node-detail").textContent = node.kind === "swarm" && detail !== node.label ? `Swarm: ${detail}` : node.kind === "swarm" ? "Swarm" : "";
+    const harness = node.kind === "harness" ? (harnessById.get(node.harnessId)?.name ?? "Harness") : null;
+    // A renamed node still says which harness it is.
+    el.querySelector(".workflow-node-detail").textContent = harness === null ? "" : harness !== node.label ? `Harness: ${harness}` : "Harness";
     el.title = node.label;
   }
 
@@ -393,12 +403,19 @@ function showCanvas(win, workflow, swarms) {
     input.addEventListener("blur", () => finish(true));
   }
 
+  function setStart(id) {
+    startId = id;
+    for (const [nodeId, el] of nodeElements) el.classList.toggle("start", nodeId === id);
+  }
+
   function removeNode(id) {
     nodes = nodes.filter((node) => node.id !== id);
     edges = edges.filter((edge) => edge.from !== id && edge.to !== id);
     nodeElements.get(id)?.remove();
     nodeElements.delete(id);
     if (selected?.id === id) selected = null;
+    // Removing the start passes it to the first node left.
+    if (startId === id) setStart(nodes[0]?.id ?? null);
     drawEdges();
   }
 
@@ -489,11 +506,12 @@ function showCanvas(win, workflow, swarms) {
   });
 
   for (const node of nodes) drawNode(node);
+  setStart(nodes.some((node) => node.id === startId) ? startId : (nodes[0]?.id ?? null));
   drawEdges();
   nameInput.focus();
 
   function fields() {
-    return normalizeWorkflow({ name: nameInput.value, nodes, edges });
+    return normalizeWorkflow({ name: nameInput.value, startId, nodes, edges });
   }
   const initial = JSON.stringify(fields());
 

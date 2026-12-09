@@ -452,7 +452,7 @@ function inherited(swarm, agentName) {
 }
 
 /** A harness's icon: two open hands holding the letters IA, like its sidebar icon. */
-function harnessSvg() {
+export function harnessSvg() {
   return `<svg viewBox="0 0 64 64" aria-hidden="true">${DEFS}
     <rect x="18" y="3" width="28" height="26" rx="3" fill="url(#lw-face)" stroke="#F0ECFC"/>
     <g fill="none" stroke="#3B21A0" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">

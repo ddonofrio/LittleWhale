@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LIMITS, normalizeWorkflow, uniqueLabel } from "../public/workflow.js";
 
-const SWARM = "11111111-1111-4111-8111-111111111111";
+const HARNESS = "11111111-1111-4111-8111-111111111111";
 const GONE = "22222222-2222-4222-8222-222222222222";
 
 test("a label already taken gets the smallest free number", () => {
@@ -18,8 +18,8 @@ test("a workflow keeps its nodes and arrows, and numbers repeated labels", () =>
   const workflow = normalizeWorkflow({
     name: " Review ",
     nodes: [
-      { id: "n1", kind: "swarm", swarmId: SWARM, label: "Coders", x: 10.4, y: 20 },
-      { id: "n2", kind: "swarm", swarmId: SWARM, label: "Coders", x: 200, y: 20 },
+      { id: "n1", kind: "harness", harnessId: HARNESS, label: "Coders", x: 10.4, y: 20 },
+      { id: "n2", kind: "harness", harnessId: HARNESS, label: "Coders", x: 200, y: 20 },
       { id: "n3", kind: "user", label: "", x: 0, y: 0 },
     ],
     edges: [
@@ -32,20 +32,21 @@ test("a workflow keeps its nodes and arrows, and numbers repeated labels", () =>
   assert.equal(workflow.name, "Review");
   assert.deepEqual(workflow.nodes.map((node) => node.label), ["Coders", "Coders (1)", "User"]);
   assert.equal(workflow.nodes[0].x, 10);
-  assert.equal("swarmId" in workflow.nodes[2], false);
+  assert.equal("harnessId" in workflow.nodes[2], false);
+  assert.equal(workflow.startId, "n1");
   assert.deepEqual(workflow.edges, [{ from: "n3", to: "n1" }, { from: "n1", to: "n2" }]);
 });
 
-test("nodes of a deleted swarm leave with their arrows", () => {
+test("nodes of a deleted harness leave with their arrows", () => {
   const workflow = normalizeWorkflow(
     {
       nodes: [
-        { id: "n1", kind: "swarm", swarmId: GONE, label: "Old" },
+        { id: "n1", kind: "harness", harnessId: GONE, label: "Old" },
         { id: "n2", kind: "user", label: "User" },
       ],
       edges: [{ from: "n2", to: "n1" }],
     },
-    { swarmIds: new Set([SWARM]) },
+    { harnessIds: new Set([HARNESS]) },
   );
   assert.deepEqual(workflow.nodes.map((node) => node.id), ["n2"]);
   assert.deepEqual(workflow.edges, []);
@@ -54,8 +55,34 @@ test("nodes of a deleted swarm leave with their arrows", () => {
 test("a malformed workflow is rejected", () => {
   assert.equal(normalizeWorkflow(null), null);
   assert.equal(normalizeWorkflow({ nodes: [{ id: "n1", kind: "robot" }] }), null);
-  assert.equal(normalizeWorkflow({ nodes: [{ id: "n1", kind: "swarm" }] }), null);
+  assert.equal(normalizeWorkflow({ nodes: [{ id: "n1", kind: "harness" }] }), null);
+  assert.equal(normalizeWorkflow({ startId: 5 }), null);
   assert.equal(normalizeWorkflow({ nodes: [{ id: "n1", kind: "user" }, { id: "n1", kind: "user" }] }), null);
   assert.equal(normalizeWorkflow({ nodes: [{ id: "n1", kind: "user" }], edges: [{ from: "n1", to: "n9" }] }), null);
   assert.equal(normalizeWorkflow({ nodes: [{ id: "n1", kind: "user", x: 1e9 }] }), null);
+});
+
+test("a workflow always starts at one of its nodes", () => {
+  const nodes = [
+    { id: "n1", kind: "harness", harnessId: HARNESS, label: "Main" },
+    { id: "n2", kind: "user", label: "User" },
+  ];
+  assert.equal(normalizeWorkflow({ startId: "n2", nodes }).startId, "n2");
+  assert.equal(normalizeWorkflow({ startId: "n9", nodes }).startId, "n1");
+  assert.equal(normalizeWorkflow({ nodes }).startId, "n1");
+  assert.equal(normalizeWorkflow({}).startId, null);
+  // A start whose harness was deleted passes to the first node left.
+  assert.equal(normalizeWorkflow({ startId: "n1", nodes }, { harnessIds: new Set() }).startId, "n2");
+});
+
+test("swarm nodes of the first draft are left out", () => {
+  const workflow = normalizeWorkflow({
+    nodes: [
+      { id: "n1", kind: "swarm", swarmId: HARNESS, label: "Old" },
+      { id: "n2", kind: "user", label: "User" },
+    ],
+    edges: [{ from: "n2", to: "n1" }],
+  });
+  assert.deepEqual(workflow.nodes.map((node) => node.id), ["n2"]);
+  assert.deepEqual(workflow.edges, []);
 });

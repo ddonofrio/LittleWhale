@@ -1,14 +1,17 @@
 // A workflow's definition, shared by the server and the browser. A workflow is a canvas of nodes joined by
-// arrows: each node is a configured swarm (swarm.js) or the user, and a swarm may appear several times. Every
-// node has a label of its own, unique in the workflow: a node added with a label already taken gets " (1)",
-// " (2)", and so on. See web/README.md, "Workflows".
+// arrows: each node is a configured harness (harness.js) or the user, and a harness may appear several times.
+// The arrows say where each node's output goes. One node, a harness or the user, is the start: where the workflow
+// begins. Every node has a label of its own, unique in the workflow: a node added with a label already taken gets
+// " (1)", " (2)", and so on. See web/README.md, "Workflows".
 
 export const LIMITS = { name: 80, label: 80, nodes: 64, edges: 256, coordinate: 20000 };
-export const NODE_KINDS = ["swarm", "user"];
+export const NODE_KINDS = ["harness", "user"];
 export const USER_LABEL = "User";
 
 const UUID = /^[a-f0-9-]{36}$/;
 const NODE_ID = /^[a-z0-9-]{1,40}$/;
+// The first draft of workflows placed swarms; such nodes are left out when an old workflow is read.
+const RETIRED_KINDS = ["swarm"];
 
 /**
  * The label a new node takes: `base` itself while no other node has it, otherwise `base (n)` with the smallest n
@@ -27,18 +30,20 @@ export function uniqueLabel(base, labels) {
 
 /** A new, empty workflow. */
 export function newWorkflow() {
-  return { name: "", nodes: [], edges: [] };
+  return { name: "", startId: null, nodes: [], edges: [] };
 }
 
 /**
- * Check a workflow and complete its fields, or return null when it is malformed. With `known.swarmIds`, nodes of
- * swarms that no longer exist are left out, with their arrows. Labels repeated by hand get a number, so every
- * label stays unique; arrows to a missing node, from a node to itself, or repeated are left out.
+ * Check a workflow and complete its fields, or return null when it is malformed. With `known.harnessIds`, nodes
+ * of harnesses that no longer exist are left out, with their arrows. Labels repeated by hand get a number, so
+ * every label stays unique; arrows to a missing node, from a node to itself, or repeated are left out. A workflow
+ * with nodes always has a start: when `startId` names no node, the first node is the start.
  */
 export function normalizeWorkflow(value, known = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { name = "", nodes = [], edges = [] } = value;
+  const { name = "", startId = null, nodes = [], edges = [] } = value;
   if (typeof name !== "string" || name.length > LIMITS.name) return null;
+  if (startId !== null && typeof startId !== "string") return null;
   if (!Array.isArray(nodes) || nodes.length > LIMITS.nodes) return null;
   if (!Array.isArray(edges) || edges.length > LIMITS.edges) return null;
 
@@ -46,19 +51,20 @@ export function normalizeWorkflow(value, known = {}) {
   const ids = new Set();
   for (const node of nodes) {
     if (!node || typeof node !== "object" || Array.isArray(node)) return null;
-    const { id, kind, swarmId = null, label = "", x = 0, y = 0 } = node;
+    const { id, kind, harnessId = null, label = "", x = 0, y = 0 } = node;
     if (typeof id !== "string" || !NODE_ID.test(id) || ids.has(id)) return null;
+    ids.add(id);
+    if (RETIRED_KINDS.includes(kind)) continue;
     if (!NODE_KINDS.includes(kind)) return null;
-    if (kind === "swarm" && (typeof swarmId !== "string" || !UUID.test(swarmId))) return null;
+    if (kind === "harness" && (typeof harnessId !== "string" || !UUID.test(harnessId))) return null;
     if (typeof label !== "string" || label.length > LIMITS.label) return null;
     if (![x, y].every((n) => Number.isFinite(n) && Math.abs(n) <= LIMITS.coordinate)) return null;
-    ids.add(id);
-    if (kind === "swarm" && known.swarmIds && !known.swarmIds.has(swarmId)) continue;
-    kept.push({ id, kind, ...(kind === "swarm" ? { swarmId } : {}), label: label.trim(), x: Math.round(x), y: Math.round(y) });
+    if (kind === "harness" && known.harnessIds && !known.harnessIds.has(harnessId)) continue;
+    kept.push({ id, kind, ...(kind === "harness" ? { harnessId } : {}), label: label.trim(), x: Math.round(x), y: Math.round(y) });
   }
   const labels = [];
   for (const node of kept) {
-    node.label = uniqueLabel(node.label || (node.kind === "user" ? USER_LABEL : "Swarm"), labels);
+    node.label = uniqueLabel(node.label || (node.kind === "user" ? USER_LABEL : "Harness"), labels);
     labels.push(node.label);
   }
 
@@ -75,5 +81,6 @@ export function normalizeWorkflow(value, known = {}) {
     links.push({ from, to });
   }
 
-  return { name: name.trim() || "New Workflow", nodes: kept, edges: links };
+  const start = present.has(startId) ? startId : (kept[0]?.id ?? null);
+  return { name: name.trim() || "New Workflow", startId: start, nodes: kept, edges: links };
 }

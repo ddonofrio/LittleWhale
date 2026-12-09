@@ -811,11 +811,11 @@ async function updateHarnesses(change) {
 }
 
 /**
- * Workflows, kept in workflows.json in the order the user arranged them. A workflow is a canvas of swarm and user
- * nodes joined by arrows (web/public/workflow.js checks and completes its fields). Nodes of swarms that no longer
- * exist are left out, with their arrows.
+ * Workflows, kept in workflows.json in the order the user arranged them. A workflow is a canvas of harness and
+ * user nodes joined by arrows, one of them its start (web/public/workflow.js checks and completes its fields).
+ * Nodes of harnesses that no longer exist are left out, with their arrows.
  *   GET    /api/workflows           {workflows: [...]}
- *   POST   /api/workflows           add one from {name, nodes, edges}
+ *   POST   /api/workflows           add one from {name, startId, nodes, edges}
  *   PUT    /api/workflows/<id>      replace one's fields
  *   DELETE /api/workflows/<id>      remove one
  *   PUT    /api/workflows/order     reorder from {ids: [...]}
@@ -867,10 +867,10 @@ async function workflowsApi(req, res, path) {
 }
 
 const WORKFLOW_SHAPE =
-  'Expected a workflow like {"name": "Review", "nodes": [{"id": "n1", "kind": "swarm", "swarmId": "...", "label": "Coders", "x": 40, "y": 60}, {"id": "n2", "kind": "user", "label": "User", "x": 300, "y": 60}], "edges": [{"from": "n2", "to": "n1"}]}; see web/public/workflow.js.';
+  'Expected a workflow like {"name": "Review", "startId": "n2", "nodes": [{"id": "n1", "kind": "harness", "harnessId": "...", "label": "Coders", "x": 40, "y": 60}, {"id": "n2", "kind": "user", "label": "User", "x": 300, "y": 60}], "edges": [{"from": "n2", "to": "n1"}]}; see web/public/workflow.js.';
 
 async function knownForWorkflows() {
-  return { swarmIds: new Set((await readSwarms()).map((swarm) => swarm.id)) };
+  return { harnessIds: new Set((await readHarnesses()).map((harness) => harness.id)) };
 }
 
 async function readWorkflows() {

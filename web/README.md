@@ -158,14 +158,15 @@ The Harnesses view works like Swarms: **Add Harness** first, then the saved harn
 
 ## Workflows
 
-The Workflows view works like Harnesses: **Add Workflow** first, then the saved workflows; a right click offers **Duplicate** and **Delete**, dragging reorders, and a right click on the empty view sorts alphabetically. A green dot marks a workflow with at least one swarm. A workflow opens as a canvas:
+The Workflows view works like Harnesses: **Add Workflow** first, then the saved workflows; a right click offers **Duplicate** and **Delete**, dragging reorders, and a right click on the empty view sorts alphabetically. A green dot marks a workflow with at least one harness and a start. A workflow connects harnesses, each with its own configuration: it says where it starts and where each output goes. It opens as a canvas:
 
 - the bar holds its **name**, **Delete**, and **Confirm**; Confirm or the close button saves;
-- the palette lists the **ready swarms** (the ones with a green dot in Swarms) and the **User**. A click puts one on the canvas in the first free place, and a drag drops it where it is released. A swarm or the user may be added any number of times: a node whose name is already taken gets " (1)", " (2)", and so on;
-- nodes move by dragging. A double click, or **Rename** in a node's right-click menu, renames it; a name another node has gets a number too, so every node keeps a name of its own. A renamed swarm node still says which swarm it is;
-- dragging from the handle on a node's right edge to another node draws an arrow. Arrows go one way; two nodes may have one arrow each way. A click selects a node or an arrow, and Delete or Backspace removes it; removing a node removes its arrows.
+- the palette lists the **ready harnesses** (the ones with a green dot in Harnesses) and the **User**. A click puts one on the canvas in the first free place, and a drag drops it where it is released. A harness or the user may be added any number of times: a node whose name is already taken gets " (1)", " (2)", and so on;
+- one node, a harness or the user, is the **start**, marked with a green Start tab. The first node placed is the start; **Set as Start** in another node's right-click menu moves it there, and removing the start passes it to the first node left, so a workflow with nodes always has one;
+- nodes move by dragging. A double click, or **Rename** in a node's right-click menu, renames it; a name another node has gets a number too, so every node keeps a name of its own. A renamed harness node still says which harness it is;
+- dragging from the handle on a node's right edge to another node draws an arrow: that node's output goes there. Arrows go one way; two nodes may have one arrow each way. A click selects a node or an arrow, and Delete or Backspace removes it; removing a node removes its arrows.
 
-[`public/workflow.js`](public/workflow.js) defines a workflow and its limits. The server stores workflows in `workflows.json` and leaves out the nodes of swarms that no longer exist, with their arrows. Workflows cannot run yet, as swarms cannot.
+[`public/workflow.js`](public/workflow.js) defines a workflow and its limits. The server stores workflows in `workflows.json` and leaves out the nodes of harnesses that no longer exist, with their arrows. Workflows cannot run yet, as harnesses cannot.
 
 ## Saved layout
 

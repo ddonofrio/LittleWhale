@@ -1909,7 +1909,7 @@ body {
   height: 28px;
 }
 
-.workflow-palette-item[data-kind="swarm"] {
+.workflow-palette-item[data-kind="harness"] {
   box-shadow: inset 3px 0 0 #3ddc84;
 }
 
@@ -1980,7 +1980,7 @@ body {
   clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
 }
 
-.workflow-node[data-kind="swarm"] {
+.workflow-node[data-kind="harness"] {
   border-color: rgb(61 220 132 / 0.7);
 }
 
@@ -2052,4 +2052,28 @@ body {
 
 .workflow-draft[hidden] {
   display: none;
+}
+
+/* The start of a workflow: a green tab above the node, and a thicker green edge on its left. */
+.workflow-start {
+  display: none;
+  position: absolute;
+  top: 2px;
+  right: 18px;
+  padding: 0 5px;
+  background: #3ddc84;
+  color: var(--lw-dark);
+  font-size: 9px;
+  font-weight: bold;
+  line-height: 13px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.workflow-node.start {
+  box-shadow: inset 4px 0 0 #3ddc84;
+}
+
+.workflow-node.start .workflow-start {
+  display: block;
 }
