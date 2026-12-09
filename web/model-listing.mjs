@@ -15,6 +15,7 @@ const TIMEOUT = 5000;
  * @property {{ input: number, output: number } | null} price   US dollars per million tokens
  * @property {string | null} created         release date, YYYY-MM-DD
  * @property {string | null} description
+ * @property {object | null} reasoning   OpenRouter's description of the model's reasoning, for its effort levels
  */
 
 /**
@@ -117,6 +118,7 @@ function normalize(id, raw) {
     price: price(raw.pricing),
     created: date(raw.created ?? raw.created_at),
     description: typeof raw.description === "string" ? raw.description.slice(0, 600) : null,
+    reasoning: raw.reasoning && typeof raw.reasoning === "object" && !Array.isArray(raw.reasoning) ? raw.reasoning : null,
   };
 }
 

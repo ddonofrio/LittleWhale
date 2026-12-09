@@ -10,12 +10,13 @@ import { request } from "/api.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
+import { effectiveEffort, effortChoices, effortLabel } from "/reasoning-effort.js";
 import { createSearchSelect } from "/search-select.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
 const desktop = () => document.getElementById("desktop");
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
-const EMPTY_AGENT = { name: "", description: "", models: [], prompts: [], tools: [] };
+const EMPTY_AGENT = { name: "", description: "", models: [], prompts: [], tools: [], effort: null };
 
 // A robot head with cut corners, extruded down and right like the provider racks, on a 64×64 grid.
 const HEAD = "M10 14h36l4 4v36H14l-4-4Z";
@@ -148,6 +149,12 @@ function showForm(win, agent) {
       <legend>Models</legend>
       <p class="provider-form-note">The first model answers; the others take over, in order, when it fails.</p>
     </fieldset>
+    <fieldset class="agent-field" data-field="effort">
+      <legend>Reasoning effort</legend>
+      <div class="segmented agent-effort" role="radiogroup" aria-label="Reasoning effort"></div>
+      <ul class="agent-effort-models"></ul>
+      <p class="provider-form-note">The levels are the first model's. Each model takes the nearest level it supports; Default leaves each at its own.</p>
+    </fieldset>
     <fieldset class="agent-field" data-field="prompts">
       <legend>Prompts</legend>
       <p class="provider-form-note">Joined in order into the system prompt: the library prompts, then your own texts.</p>
@@ -167,15 +174,71 @@ function showForm(win, agent) {
   form.elements.name.value = agent.id ? agent.name : "";
   form.elements.description.value = agent.description;
 
+  let effort = agent.effort ?? null;
+  let effortCaps = new Map(); // model option id → what that model supports, once the models have loaded
+  let modelsLoad = null;
+  let modelsLoaded = false;
+  // The models load once, for the selector and for the effort each one supports.
+  function loadModelsOnce() {
+    modelsLoad ??= loadModels().then((options) => {
+      effortCaps = new Map(options.map((option) => [option.id, option.value.effort]));
+      modelsLoaded = true;
+      setTimeout(drawEffort);
+      return options;
+    });
+    return modelsLoad;
+  }
+
   const models = createSearchSelect({
     placeholder: "Search models by name, vendor, or provider",
     multiple: true,
     ordered: true,
     selected: agent.models.map(modelOption),
-    load: loadModels,
+    load: loadModelsOnce,
+    onChange: () => drawEffort(),
     emptyText: "No model is available. Add an online provider in Providers.",
   });
   form.querySelector('[data-field="models"] legend').after(models.element);
+
+  // Reasoning effort, as Unsloth Studio picks it: the first model's levels, and what each model ends up with.
+  const effortBar = form.querySelector(".agent-effort");
+  const effortModels = form.querySelector(".agent-effort-models");
+  function drawEffort() {
+    const chosen = models.value;
+    const first = chosen[0];
+    const firstCaps = first ? effortCaps.get(first.id) : undefined;
+    const choices = [{ value: null, label: "Default" }, ...effortChoices(firstCaps, first?.value.modelId)];
+    if (effort !== null && !choices.some((choice) => choice.value === effort)) choices.push({ value: effort, label: effortLabel(effort, first?.value.modelId) });
+    effortBar.replaceChildren(
+      ...choices.map((choice) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "segment";
+        button.setAttribute("role", "radio");
+        button.setAttribute("aria-checked", String(choice.value === effort));
+        button.textContent = choice.label;
+        button.addEventListener("click", () => {
+          effort = choice.value;
+          drawEffort();
+        });
+        return button;
+      }),
+    );
+    effortModels.replaceChildren(
+      ...chosen.map((option) => {
+        const item = document.createElement("li");
+        const caps = effortCaps.get(option.id);
+        const name = document.createElement("span");
+        name.textContent = option.label;
+        const result = document.createElement("span");
+        result.className = "agent-effort-result";
+        result.textContent = caps ? effectiveEffort(effort, caps, option.value.modelId).label : modelsLoaded ? "Provider offline" : "…";
+        item.append(name, result);
+        return item;
+      }),
+    );
+  }
+  drawEffort();
 
   const libraryPrompts = agent.prompts.filter((prompt) => prompt.path);
   const promptPicker = createSearchSelect({
@@ -255,6 +318,7 @@ function showForm(win, agent) {
         ...[...ownTexts.querySelectorAll("textarea")].map((box) => ({ text: box.value })).filter((prompt) => prompt.text.trim()),
       ],
       tools: tools.value.map((option) => option.id),
+      effort,
     };
   }
   refreshPreview();
@@ -293,7 +357,7 @@ async function loadModels() {
   return answer.vendors.flatMap(({ vendor, models }) =>
     models.flatMap((model) =>
       model.providers.map((provider) =>
-        modelOption({ providerId: provider.id, providerName: provider.name, modelId: provider.modelId, name: model.name, vendor, description: model.description }),
+        modelOption({ providerId: provider.id, providerName: provider.name, modelId: provider.modelId, name: model.name, vendor, description: model.description, effort: provider.effort }),
       ),
     ),
   );
@@ -307,7 +371,7 @@ function modelOption(model) {
     group: model.vendor || "Other",
     keywords: model.vendor,
     title: model.description ?? undefined,
-    value: { providerId: model.providerId, modelId: model.modelId, name: model.name, vendor: model.vendor, providerName: model.providerName },
+    value: { providerId: model.providerId, modelId: model.modelId, name: model.name, vendor: model.vendor, providerName: model.providerName, effort: model.effort },
   };
 }
 

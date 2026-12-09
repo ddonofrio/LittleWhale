@@ -99,7 +99,8 @@ An agent is:
 - a **name** and a **description**;
 - one or more **models**, each a model of a given provider. The first answers; the others take over, in order, when it fails. A chip's ↑ moves a model up;
 - one or more **prompts**, joined in order into its system prompt: prompts of the library, ordered like the models, then any number of texts of its own (**Add Text of Your Own**). **Show the system prompt** previews the result;
-- any number of **tools** from the tool library. None is needed: without tools the model answers in plain text, which ends its turn.
+- any number of **tools** from the tool library. None is needed: without tools the model answers in plain text, which ends its turn;
+- a **reasoning effort**, chosen as Unsloth Studio's Chat does it ([`reasoning-effort.mjs`](reasoning-effort.mjs), [`public/reasoning-effort.js`](public/reasoning-effort.js)). The bar lists **Default** and then the first model's levels (Off when it can be turned off, Minimal, Low, Medium, High, Extra High, Max). Under it, each model shows what it takes: the level chosen, or the nearest one it supports below it; with **Default**, its own default (Extra High or High for Anthropic, High for OpenAI, else Medium, unless the model names one). Models that only turn thinking on and off show that, and models without reasoning say so.
 
 Models, prompts, and tools are picked with searchable selectors. Typing filters the options, every word having to match the name, details, or group; the arrows move through the matches, Enter or a click picks one (after a pick the search stays selected, so typing starts the next one), Escape closes the list, and Backspace in an empty box removes the last choice. Models are grouped by vendor and list each provider that serves them (only online providers' models are offered); prompts list system prompts first, then agent prompts, sections, and the rest; tools are grouped by project and category.
 
@@ -119,7 +120,7 @@ Icon positions are kept by the server, not by the browser, so the desktop looks 
 | `PUT /api/providers/<id>` | Changes a provider; an empty `apiKey` keeps the saved key |
 | `DELETE /api/providers/<id>` | Removes a provider |
 | `PUT /api/providers/order` | Reorders the providers from `{"ids": [...]}` |
-| `GET /api/models` | Returns `{"vendors": [{"vendor", "models": [{"name", "contextWindow", "maxOutput", "input", "price", "created", "description", "providers": [{"id", "name", "modelId", "price"}]}]}], "online", "providers"}` |
+| `GET /api/models` | Returns `{"vendors": [{"vendor", "models": [{"name", "contextWindow", "maxOutput", "input", "price", "created", "description", "providers": [{"id", "name", "modelId", "price", "effort"}]}]}], "online", "providers"}`. `effort` is what reasoning effort the model takes there: `{"supportsReasoning", "style", "alwaysOn", "supportsOff", "levels", "defaultEffort", "providerType"}` |
 | `GET /api/models/settings?key=<key>&id=<id>…` | Returns a model's settings: `{"fields", "defaults", "source", "saved"}`. `key` is the model's `key` from `/api/models`; `id` repeats once per id the model goes by |
 | `PUT /api/models/settings` | Saves `{"key", "values"}` over Unsloth's values; empty `values` forget them |
 | `GET /api/prompts?path=<folder>` | Returns a folder of the prompt library: `{"path", "trail", "entries": [{"type": "folder", "path", "label", "count"} \| {"type": "prompt", "path", "label", "kind"}]}`. Without `path`, the top folder |
@@ -127,7 +128,7 @@ Icon positions are kept by the server, not by the browser, so the desktop looks 
 | `GET /api/tools?path=<folder>` | Returns a folder of the tool library: `{"path", "trail", "entries": [{"type": "folder", …} \| {"type": "tool", "path", "label", "id", "summary", "experimental"}]}` |
 | `GET /api/tools?file=<tool>` | Returns one tool as in [`tools/README.md`](../tools/README.md), with `prompt` and `guidance` replaced by the prompts themselves: `{"path", "name", "kind", "text"}` |
 | `GET /api/prompts?all`, `GET /api/tools?all` | Returns every item of the library: `{"entries": [{…, "folder": ["Vendor", "Kilo", "Files"]}]}`, each with the labels of its folders |
-| `GET /api/agents` | Returns the agents in order: `{"agents": [{"id", "name", "description", "models": [{"providerId", "modelId", "name", "vendor", "providerName"}], "prompts": [{"path"} \| {"text"}], "tools": ["<tool path>"]}]}` |
+| `GET /api/agents` | Returns the agents in order: `{"agents": [{"id", "name", "description", "models": [{"providerId", "modelId", "name", "vendor", "providerName"}], "prompts": [{"path"} \| {"text"}], "tools": ["<tool path>"], "effort": "<level>" \| null}]}` |
 | `POST /api/agents` | Adds an agent from those fields |
 | `PUT /api/agents/<id>` | Replaces an agent's fields |
 | `DELETE /api/agents/<id>` | Removes an agent |

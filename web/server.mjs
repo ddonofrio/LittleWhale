@@ -9,6 +9,8 @@ import { homedir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkProvider } from "./model-listing.mjs";
+import { effortCapabilities } from "./reasoning-effort.mjs";
+import { SCALE as EFFORT_LEVELS } from "./public/reasoning-effort.js";
 import { allPrompts, listPrompts, readPrompt } from "./prompt-library.mjs";
 import { allTools, listTools, readTool } from "./tool-library.mjs";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
@@ -320,16 +322,17 @@ async function updateProviders(change) {
  * GET /api/models: the models of every online provider, grouped by vendor (who made the model, not who serves it).
  * A model several providers serve appears once, with each provider and the id it goes by there.
  * Returns {vendors: [{vendor, models: [{key, customized, name, contextWindow, maxOutput, input, price, created, description,
- * providers: [{id, name, modelId, price}]}]}], online: <providers online>, providers: <providers saved>}.
+ * providers: [{id, name, modelId, price, effort}]}]}], online: <providers online>, providers: <providers saved>}.
+ * `effort` is what reasoning effort the model takes at that provider (web/reasoning-effort.mjs).
  */
 async function listModels() {
   const providers = await readProviders();
   const answers = await Promise.all(providers.map(checkProvider));
   const merged = new Map();
   providers.forEach((provider, i) => {
-    for (const model of answers[i].models ?? []) {
+    for (const { reasoning, ...model } of answers[i].models ?? []) {
       const key = `${model.vendor}\n${model.id.replace(/^accounts\/[^/]+\/models\//, "").replace(/^[^/]+\//, "").toLowerCase()}`;
-      const serving = { id: provider.id, name: provider.name, modelId: model.id, price: model.price };
+      const serving = { id: provider.id, name: provider.name, modelId: model.id, price: model.price, effort: effortCapabilities(provider, model.id, reasoning) };
       const known = merged.get(key);
       if (!known) {
         const { id, ...fields } = model;
@@ -444,10 +447,10 @@ async function libraryApi(req, res, list, read, all) {
 
 /**
  * Agents, kept in agents.json in the order the user arranged them. An agent is one or more models, tried in order,
- * one or more prompts, from the prompt library or its own text, joined in order into its system prompt, and any
- * number of tools from the tool library.
+ * one or more prompts, from the prompt library or its own text, joined in order into its system prompt, any number
+ * of tools from the tool library, and a reasoning effort: a level, or null for each model's own default.
  *   GET    /api/agents           {agents: [...]}
- *   POST   /api/agents           add one from {name, description, models, prompts, tools}
+ *   POST   /api/agents           add one from {name, description, models, prompts, tools, effort}
  *   PUT    /api/agents/<id>      replace one's fields
  *   DELETE /api/agents/<id>      remove one
  *   PUT    /api/agents/order     reorder from {ids: [...]}
@@ -522,7 +525,8 @@ function inOrder(items, ids) {
  */
 function toAgentFields(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { name = "", description = "", models = [], tools = [] } = value;
+  const { name = "", description = "", models = [], tools = [], effort = null } = value;
+  if (effort !== null && !EFFORT_LEVELS.includes(effort)) return null;
   // Agents saved with a single systemPrompt read as one with that prompt.
   const prompts = value.prompts ?? (value.systemPrompt ? [value.systemPrompt] : []);
   const text = (x, max) => typeof x === "string" && x.length <= max;
@@ -570,6 +574,7 @@ function toAgentFields(value) {
     models: cleanModels,
     prompts: cleanPrompts,
     tools: [...new Set(tools)],
+    effort,
   };
 }
 
