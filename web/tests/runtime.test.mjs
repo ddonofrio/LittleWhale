@@ -142,3 +142,19 @@ test("file tools stay inside the environment, and long output is cut", () => {
   assert.equal(cutOutput("abcdef", null, 3), "abc");
   assert.equal(cutOutput("ab", 5, 5), null);
 });
+
+test("a catalog route lists a model its installed catalog lacks, with the route's protocol", () => {
+  const harness = normalizeHarness({ swarmIds: [SWARM] });
+  const routesOf = (built) => built.rows.find((row) => row.id === "llm-pi-ai").config.providers;
+  const router = [{ id: PROVIDER, kind: "openrouter", name: "OpenRouter", baseURL: "", apiKey: "k" }];
+  const withCatalog = (catalog) =>
+    buildPatch({ harness, swarms, agents, providers: router, prompts: new Map(), toolIds: new Map(), root: "/w", catalogChatModels: () => catalog });
+  const known = withCatalog(new Map([["gpt-x", "openai-completions"], ["gpt-y", "openai-completions"]]));
+  assert.equal(routesOf(known).openrouter.models, undefined);
+  const newer = withCatalog(new Map([["gpt-x", "openai-completions"]]));
+  assert.deepEqual(routesOf(newer).openrouter.api, "openai-completions");
+  assert.deepEqual(routesOf(newer).openrouter.models, [{ id: "gpt-x" }, { id: "gpt-y" }]);
+  const mixed = withCatalog(new Map([["gpt-x", "anthropic-messages"]]));
+  assert.equal(routesOf(mixed).openrouter.models, undefined);
+  assert.ok(mixed.notes.some((note) => note.includes("gpt-y")));
+});

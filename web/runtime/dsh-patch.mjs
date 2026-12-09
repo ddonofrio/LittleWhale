@@ -5,6 +5,7 @@
 // See web/README.md, "Runs".
 import { join } from "node:path";
 import { CUSTOM, catalogEntry } from "../public/provider-catalog.js";
+import { catalogChatModels as installedCatalog } from "./pi-ai-catalog.mjs";
 import { compactionFor } from "../public/harness.js";
 import { agentCodes, hasAccess } from "../public/swarm.js";
 
@@ -32,6 +33,25 @@ export const SWARM_TOOLS = {
   write_compacted_context: (can) => can("compactedContext", "write"),
   reset_context: (can) => can("fullContext", "write") || can("compactedContext", "write"),
 };
+
+/**
+ * The route fields that let a catalog provider serve models its installed pi-ai catalog does not describe yet, such
+ * as a provider's newest release. Such a route lists every model it serves, and names the wire protocol, which
+ * applies to all of them; a route whose catalog models speak another protocol cannot, and is left as it is.
+ */
+function uncatalogedModels(provider, entry, models, catalogChatModels, notes) {
+  const catalog = catalogChatModels(provider.kind);
+  if (!catalog) return {};
+  const missing = models.filter((id) => !catalog.has(id));
+  if (!missing.length) return {};
+  const api = WIRE[entry?.api];
+  const others = models.filter((id) => catalog.has(id) && catalog.get(id) !== api);
+  if (!api || others.length) {
+    notes.push(`${provider.name}: DeepSeek Harness does not know ${missing.join(", ")} yet, and cannot serve it beside ${others.join(", ") || "this provider's catalog"}.`);
+    return {};
+  }
+  return { api, models: models.map((id) => ({ id })) };
+}
 
 /** The pi-ai wire protocol of each protocol a LittleWhale provider can speak. */
 const WIRE = { openai: "openai-completions", anthropic: "anthropic-messages", google: "google-generative-ai", azure: "azure-openai-responses" };
@@ -98,7 +118,7 @@ export function routeName(provider) {
  * @returns {{ rows: object[], env: Record<string, string>, route: {provider: string, model: string, effort: string | null} | null,
  *   lead: object | null, notes: string[] }}
  */
-export function buildPatch({ harness, swarms, agents, providers, prompts, toolIds, root, toolSpecs = new Map(), stateDir = root, memoryDir = root }) {
+export function buildPatch({ harness, swarms, agents, providers, prompts, toolIds, root, toolSpecs = new Map(), stateDir = root, memoryDir = root, catalogChatModels = installedCatalog }) {
   const notes = [];
   const harnessSwarms = harness.swarmIds.map((id) => swarms.find((swarm) => swarm.id === id)).filter(Boolean);
   const members = [];
@@ -141,8 +161,9 @@ export function buildPatch({ harness, swarms, agents, providers, prompts, toolId
       route.api = WIRE[provider.api] ?? WIRE.openai;
       route.baseURL = provider.baseURL;
       route.models = [...models].map((id) => ({ id }));
-    } else if (provider.baseURL) {
-      route.baseURL = provider.baseURL;
+    } else {
+      if (provider.baseURL) route.baseURL = provider.baseURL;
+      Object.assign(route, uncatalogedModels(provider, entry, [...models], catalogChatModels, notes));
     }
     if (harness.run.modelRetries !== undefined) route.retryPolicy = { mode: "normal", maxRetries: harness.run.modelRetries ?? 1000 };
     routes[routeName(provider)] = route;
