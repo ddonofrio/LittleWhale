@@ -147,12 +147,7 @@ function showForm(win, agent) {
     <label><span>Description</span><textarea name="description" rows="2" maxlength="500" placeholder="What this agent is for"></textarea></label>
     <fieldset class="agent-field" data-field="models">
       <legend>Models</legend>
-      <p class="provider-form-note">The first model answers; the others take over, in order, when it fails.</p>
-    </fieldset>
-    <fieldset class="agent-field" data-field="effort">
-      <legend>Reasoning effort</legend>
-      <p class="provider-form-note">For each model, the levels it supports; Default leaves it at its own.</p>
-      <ul class="agent-effort-models"></ul>
+      <p class="provider-form-note">The first model answers; the others take over, in order, when it fails. Under each model, its reasoning effort: Default leaves it at its own level.</p>
     </fieldset>
     <fieldset class="agent-field" data-field="prompts">
       <legend>Prompts</legend>
@@ -183,10 +178,47 @@ function showForm(win, agent) {
     modelsLoad ??= loadModels().then((options) => {
       effortCaps = new Map(options.map((option) => [option.id, option.value.effortCaps]));
       modelsLoaded = true;
-      setTimeout(drawEffort);
+      setTimeout(() => models.redraw());
       return options;
     });
     return modelsLoad;
+  }
+
+  // A model's reasoning effort, under its chip, as Unsloth Studio's menu offers it: Default, then its levels.
+  function effortBar(option) {
+    const caps = effortCaps.get(option.id);
+    const modelId = option.value.modelId;
+    const current = efforts.get(option.id) ?? null;
+    if (!caps || !caps.supportsReasoning) {
+      const note = document.createElement("p");
+      note.className = "agent-effort-note";
+      if (!caps) note.textContent = !modelsLoaded ? "Effort: …" : current === null ? "Effort: provider offline" : `Effort: ${effortLabel(current, modelId)} (provider offline)`;
+      else note.textContent = "No reasoning";
+      return note;
+    }
+    const own = effectiveEffort(null, caps, modelId).label.replace(/^Thinking on$/, "On");
+    const choices = [{ value: null, label: `Default · ${own}` }];
+    if (hasLevels(caps)) choices.push(...effortChoices(caps, modelId));
+    else if (caps.supportsOff) choices.push({ value: "none", label: "Off" });
+    if (current !== null && !choices.some((choice) => choice.value === current)) choices.push({ value: current, label: effortLabel(current, modelId) });
+    const bar = document.createElement("div");
+    bar.className = "segmented agent-effort";
+    bar.setAttribute("role", "radiogroup");
+    bar.setAttribute("aria-label", `Reasoning effort of ${option.label}`);
+    for (const choice of choices) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "segment";
+      button.setAttribute("role", "radio");
+      button.setAttribute("aria-checked", String(choice.value === current));
+      button.textContent = choice.label;
+      button.addEventListener("click", () => {
+        efforts.set(option.id, choice.value);
+        models.redraw();
+      });
+      bar.append(button);
+    }
+    return bar;
   }
 
   const models = createSearchSelect({
@@ -195,70 +227,11 @@ function showForm(win, agent) {
     ordered: true,
     selected: agent.models.map(modelOption),
     load: loadModelsOnce,
-    onChange: () => drawEffort(),
+    below: effortBar,
     emptyText: "No model is available. Add an online provider in Providers.",
   });
   form.querySelector('[data-field="models"] legend').after(models.element);
 
-  // Reasoning effort per model, as Unsloth Studio's menu offers it: Default, then the levels the model supports.
-  const effortModels = form.querySelector(".agent-effort-models");
-  function drawEffort() {
-    const chosen = models.value;
-    effortModels.replaceChildren(
-      ...chosen.map((option) => {
-        const item = document.createElement("li");
-        const name = document.createElement("span");
-        name.className = "agent-effort-model";
-        name.textContent = option.label;
-        name.title = option.detail ?? "";
-        item.append(name);
-        const caps = effortCaps.get(option.id);
-        const modelId = option.value.modelId;
-        const current = efforts.get(option.id) ?? null;
-        if (!caps) {
-          const note = document.createElement("span");
-          note.className = "agent-effort-result";
-          note.textContent = !modelsLoaded ? "…" : current === null ? "Provider offline" : `Provider offline · ${effortLabel(current, modelId)}`;
-          item.append(note);
-          return item;
-        }
-        if (!caps.supportsReasoning) {
-          const note = document.createElement("span");
-          note.className = "agent-effort-result";
-          note.textContent = "No reasoning";
-          item.append(note);
-          return item;
-        }
-        const own = effectiveEffort(null, caps, modelId).label.replace(/^Thinking on$/, "On");
-        const choices = [{ value: null, label: `Default · ${own}` }];
-        if (hasLevels(caps)) choices.push(...effortChoices(caps, modelId));
-        else if (caps.supportsOff) choices.push({ value: "none", label: "Off" });
-        if (current !== null && !choices.some((choice) => choice.value === current)) choices.push({ value: current, label: effortLabel(current, modelId) });
-        const bar = document.createElement("div");
-        bar.className = "segmented agent-effort";
-        bar.setAttribute("role", "radiogroup");
-        bar.setAttribute("aria-label", `Reasoning effort of ${option.label}`);
-        for (const choice of choices) {
-          const button = document.createElement("button");
-          button.type = "button";
-          button.className = "segment";
-          button.setAttribute("role", "radio");
-          button.setAttribute("aria-checked", String(choice.value === current));
-          button.textContent = choice.label;
-          button.addEventListener("click", () => {
-            efforts.set(option.id, choice.value);
-            drawEffort();
-          });
-          bar.append(button);
-        }
-        item.append(bar);
-        return item;
-      }),
-    );
-    effortField.hidden = !chosen.length;
-  }
-  const effortField = form.querySelector('[data-field="effort"]');
-  drawEffort();
 
   const libraryPrompts = agent.prompts.filter((prompt) => prompt.path);
   const promptPicker = createSearchSelect({

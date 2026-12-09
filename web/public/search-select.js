@@ -10,12 +10,15 @@ const SHOWN = 150; // the most matches listed at once; a search narrows the rest
 /**
  * @typedef {{ id: string, label: string, detail?: string, group?: string, keywords?: string, title?: string, value?: unknown }} Option
  * @param {{ placeholder: string, load: () => Promise<Option[]>, selected?: Option[], multiple?: boolean,
- *   ordered?: boolean, emptyText?: string, onChange?: (selected: Option[]) => void }} options
+ *   ordered?: boolean, emptyText?: string, onChange?: (selected: Option[]) => void,
+ *   below?: (option: Option) => HTMLElement | null }} options
  *   `ordered` numbers the chips and lets a chip move up, for choices whose order matters.
+ *   `below` gives what to show under a chosen option's chip; the chips then stack one per line.
  *   `emptyText` is shown when there is nothing to choose from.
- * @returns {{ element: HTMLElement, readonly value: Option[] }}
+ * @returns {{ element: HTMLElement, readonly value: Option[], redraw: () => void }}
+ *   `redraw` draws the chips again, for what `below` shows.
  */
-export function createSearchSelect({ placeholder, load, selected = [], multiple = false, ordered = false, emptyText = "Nothing to choose from.", onChange }) {
+export function createSearchSelect({ placeholder, load, selected = [], multiple = false, ordered = false, emptyText = "Nothing to choose from.", onChange, below }) {
   let chosen = [...selected];
   let options = null;
   let loading = null;
@@ -89,6 +92,7 @@ export function createSearchSelect({ placeholder, load, selected = [], multiple 
     get value() {
       return [...chosen];
     },
+    redraw: drawChips,
   };
 
   function open() {
@@ -224,7 +228,7 @@ export function createSearchSelect({ placeholder, load, selected = [], multiple 
   function drawChips() {
     chips.replaceChildren(
       ...chosen.map((option, i) => {
-        const chip = document.createElement("li");
+        const chip = document.createElement(below ? "div" : "li");
         chip.className = "chip";
         if (option.title) chip.title = option.title;
         chip.innerHTML = `<span class="chip-order"></span><span class="chip-label"></span><span class="chip-detail"></span>`;
@@ -245,9 +249,16 @@ export function createSearchSelect({ placeholder, load, selected = [], multiple 
           changed();
           if (!listbox.hidden) drawList();
         }));
-        return chip;
+        if (!below) return chip;
+        const stack = document.createElement("li");
+        stack.className = "chip-stack";
+        stack.append(chip);
+        const extra = below(option);
+        if (extra) stack.append(extra);
+        return stack;
       }),
     );
+    chips.classList.toggle("chips-stacked", Boolean(below));
     chips.hidden = !chosen.length;
   }
 

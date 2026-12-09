@@ -786,32 +786,22 @@ body {
   margin: 0;
 }
 
-/* Reasoning effort: one row per model, its name over the levels it supports. */
-.agent-effort-models {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: 12px;
-}
-
-.agent-effort-models li {
-  display: grid;
-  gap: 4px;
-}
-
+/* A model's reasoning effort, under its chip. */
 .agent-effort {
   justify-self: start;
   flex-wrap: wrap;
+  margin-left: 12px;
 }
 
-.agent-effort-result {
-  color: var(--lw-lilac);
+.agent-effort .segment {
+  padding: 4px 9px;
+  font-size: 11px;
 }
 
-.agent-field[hidden] {
-  display: none;
+.agent-effort-note {
+  margin: 0 0 0 12px;
+  color: rgb(221 221 221 / 0.5);
+  font-size: 11px;
 }
 
 /* Texts of the agent's own: one box each, with a Remove button at its top right. */
@@ -893,6 +883,20 @@ body {
 
 .chips[hidden] {
   display: none;
+}
+
+/* Chips with something under each: one per line. */
+.chips-stacked {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.chip-stack {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  max-width: 100%;
 }
 
 .chip {
