@@ -11,6 +11,7 @@ const IGNORED = new Set(["README.md", "VENDORED.md"]);
 const LABELS = {
   "deepseek-harness": "DeepSeek Harness",
   "unsloth-studio": "Unsloth Studio",
+  littlewhale: "LittleWhale",
   mcp: "MCP",
   lsp: "LSP",
   ui: "UI",

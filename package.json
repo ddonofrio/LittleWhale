@@ -8,6 +8,7 @@
     "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {
-    "start:web": "node web/server.mjs"
+    "start:web": "node web/server.mjs",
+    "test": "node --test \"web/tests/*.test.mjs\""
   }
 }

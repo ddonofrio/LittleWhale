@@ -1,0 +1,25 @@
+{
+  "id": "memory_write",
+  "name": "Memory Write",
+  "summary": "Sets a key of the swarm's episodic memory to a value, adding the key or changing it.",
+  "category": "memory",
+  "source": "web/public/swarm.js",
+  "availability": "Given to an agent of a swarm when its swarm gives it Write access to Episodic Memory.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/memory-write.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "key",
+      "type": "string",
+      "required": true,
+      "description": "The key to set: up to 128 characters."
+    },
+    {
+      "name": "value",
+      "type": "string",
+      "required": true,
+      "description": "The value to keep under the key."
+    }
+  ]
+}

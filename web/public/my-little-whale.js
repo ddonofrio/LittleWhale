@@ -3,6 +3,7 @@ import { renderModels } from "/models.js";
 import { renderPrompts } from "/prompts.js";
 import { renderTools } from "/tools.js";
 import { renderProviders } from "/providers.js";
+import { renderSwarms } from "/swarms.js";
 
 // The My Little Whale window: a sidebar of locations, like the macOS Finder's, beside the selected location's view.
 // A location's `label` names it in the sidebar, and its `title`, when it has one, heads its view instead.
@@ -43,7 +44,13 @@ const LOCATIONS = [
     description: "Your agents: each is one or more models, one or more prompts, and the tools it may use.",
     view: renderAgents,
   },
-  { id: "swarms", label: "Swarms", icon: "swarm" },
+  {
+    id: "swarms",
+    label: "Swarms",
+    icon: "swarm",
+    description: "Your swarms: each is one or more agents and what they may do together.",
+    view: renderSwarms,
+  },
   { id: "harnesses", label: "Harnesses", icon: "harness" },
   { id: "workflows", label: "Workflows", icon: "flow" },
   { id: "logs", label: "Logs", icon: "log" },

@@ -1,0 +1,19 @@
+{
+  "id": "memory_delete",
+  "name": "Memory Delete",
+  "summary": "Removes a key from the swarm's episodic memory.",
+  "category": "memory",
+  "source": "web/public/swarm.js",
+  "availability": "Given to an agent of a swarm when its swarm gives it Write access to Episodic Memory.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/memory-delete.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "key",
+      "type": "string",
+      "required": true,
+      "description": "The key to remove."
+    }
+  ]
+}

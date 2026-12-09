@@ -8,6 +8,8 @@ prompts/
     deepseek-harness/     DeepSeek Harness (vendor/deepseek), MIT
     kilo/                 Kilo Code, MIT
     unsloth-studio/       Unsloth Studio, AGPL-3.0
+  littlewhale/            LittleWhale's own prompts
+    tools/                the descriptions of the tools in tools/littlewhale
 ```
 
 The organization is still open; folders can be added, renamed, or moved freely, and the view follows them.

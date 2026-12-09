@@ -1,0 +1,19 @@
+{
+  "id": "read_compacted_context",
+  "name": "Read Compacted Context",
+  "summary": "Loads a compacted summary of another agent's context.",
+  "category": "memory",
+  "source": "web/public/swarm.js",
+  "availability": "Given to an agent of a swarm when its swarm gives it Read access to Compacted Context.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/read-compacted-context.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "agent",
+      "type": "string",
+      "required": true,
+      "description": "The name of the agent whose compacted context to load, as list_agents gives it."
+    }
+  ]
+}

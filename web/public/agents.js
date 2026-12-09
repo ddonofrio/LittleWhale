@@ -16,7 +16,7 @@ import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "
 
 const desktop = () => document.getElementById("desktop");
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
-const EMPTY_AGENT = { name: "", description: "", models: [], prompts: [], tools: [] };
+const EMPTY_AGENT = { name: "", description: "", toolDescription: "", models: [], prompts: [], tools: [] };
 
 // A robot head with cut corners, extruded down and right like the provider racks, on a 64×64 grid.
 const HEAD = "M10 14h36l4 4v36H14l-4-4Z";
@@ -145,6 +145,8 @@ function showForm(win, agent) {
     <div class="provider-form-head"></div>
     <label><span>Name</span><input name="name" autocomplete="off" maxlength="80" placeholder="New Agent"></label>
     <label><span>Description</span><textarea name="description" rows="2" maxlength="500" placeholder="What this agent is for"></textarea></label>
+    <label><span>Description for agents</span><textarea name="toolDescription" rows="2" maxlength="1000" placeholder="What other agents read when they choose which agent to launch: what it does and when to use it"></textarea>
+      <span class="provider-form-note">Shown to the agents of a swarm in the tool that launches subagents. Left empty, they read the description above.</span></label>
     <fieldset class="agent-field" data-field="models">
       <legend>Models</legend>
       <p class="provider-form-note">The first model answers; the others take over, in order, when it fails. Under each model, its reasoning effort; (default) marks the model's own level.</p>
@@ -167,6 +169,7 @@ function showForm(win, agent) {
   form.querySelector(".provider-form-head").innerHTML = agentSvg();
   form.elements.name.value = agent.id ? agent.name : "";
   form.elements.description.value = agent.description;
+  form.elements.toolDescription.value = agent.toolDescription ?? "";
 
   // Each model's effort, by model option id: a level, or null for the model's own default.
   const efforts = new Map(agent.models.map((model) => [`${model.providerId}\n${model.modelId}`, model.effort ?? null]));
@@ -308,6 +311,7 @@ function showForm(win, agent) {
     return {
       name: form.elements.name.value,
       description: form.elements.description.value,
+      toolDescription: form.elements.toolDescription.value,
       models: models.value.map(({ id, value: { effortCaps, ...model } }) => ({ ...model, effort: efforts.get(id) ?? null })),
       prompts: [
         ...promptPicker.value.map((option) => ({ path: option.id })),

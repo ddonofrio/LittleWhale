@@ -1,0 +1,19 @@
+{
+  "id": "memory_read",
+  "name": "Memory Read",
+  "summary": "Reads the swarm's episodic memory: one key's value, or every key.",
+  "category": "memory",
+  "source": "web/public/swarm.js",
+  "availability": "Given to an agent of a swarm when its swarm gives it Read access to Episodic Memory.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/memory-read.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "key",
+      "type": "string",
+      "required": false,
+      "description": "The key to read. Omit to read every key."
+    }
+  ]
+}

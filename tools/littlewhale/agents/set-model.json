@@ -1,0 +1,19 @@
+{
+  "id": "set_model",
+  "name": "Set Model",
+  "summary": "Switches the calling agent to another of its own models.",
+  "category": "agents",
+  "source": "web/public/swarm.js",
+  "availability": "Given to an agent of a swarm when its swarm lets agents switch their own model and the agent has more than one model.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/set-model.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "model",
+      "type": "string",
+      "required": true,
+      "description": "The id of one of your models, as listed in this tool's description."
+    }
+  ]
+}
