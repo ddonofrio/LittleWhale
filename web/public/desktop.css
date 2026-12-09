@@ -1818,3 +1818,238 @@ body {
 .harness-inherited td[data-access="none"] {
   color: rgb(221 221 221 / 0.35);
 }
+
+/* The workflow canvas: a bar with the name, a palette of ready swarms and the user, and a scrolling stage where
+   nodes are placed and joined by arrows. */
+.window-body.workflow-body {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  grid-template-rows: auto 1fr;
+  overflow: hidden;
+  background-image: none;
+}
+
+.provider-form.workflow-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: auto;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgb(189 170 241 / 0.2);
+}
+
+.workflow-bar input[name="name"] {
+  width: 220px;
+}
+
+.workflow-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: rgb(221 221 221 / 0.45);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.workflow-palette {
+  overflow: auto;
+  padding: 10px 8px;
+  border-right: 1px solid rgb(189 170 241 / 0.2);
+}
+
+.workflow-palette ul {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.workflow-palette-title {
+  margin: 4px 6px 6px;
+  color: rgb(221 221 221 / 0.5);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.workflow-palette-empty {
+  padding: 4px 6px;
+  color: rgb(221 221 221 / 0.45);
+  font-size: 12px;
+}
+
+.workflow-palette-item {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  column-gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 6px;
+  border: 1px solid transparent;
+  background: none;
+  color: var(--lw-light);
+  font: 12px/1.3 var(--lw-font);
+  text-align: left;
+  cursor: grab;
+}
+
+.workflow-palette-item:hover,
+.workflow-palette-item:focus-visible {
+  outline: none;
+  border-color: rgb(189 170 241 / 0.35);
+  background: rgb(189 170 241 / 0.08);
+}
+
+.workflow-palette-item svg {
+  grid-row: span 2;
+  width: 28px;
+  height: 28px;
+}
+
+.workflow-palette-item[data-kind="swarm"] {
+  box-shadow: inset 3px 0 0 #3ddc84;
+}
+
+.workflow-palette-detail {
+  color: rgb(221 221 221 / 0.45);
+  font-size: 11px;
+}
+
+.workflow-canvas {
+  position: relative;
+  overflow: auto;
+  outline: none;
+}
+
+.workflow-stage {
+  position: relative;
+  background-image: radial-gradient(rgb(221 221 221 / 0.12) 1px, transparent 1.5px);
+  background-size: 16px 16px;
+  background-position: 8px 8px;
+}
+
+.workflow-edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.workflow-edge,
+.workflow-draft {
+  fill: none;
+  stroke: var(--lw-lilac);
+  stroke-width: 2;
+}
+
+.workflow-draft {
+  stroke-dasharray: 6 5;
+}
+
+.workflow-edge.selected {
+  stroke: #3ddc84;
+}
+
+.workflow-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  pointer-events: stroke;
+}
+
+.workflow-node {
+  position: absolute;
+  display: grid;
+  grid-template-columns: 36px 1fr;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 168px;
+  height: 64px;
+  padding: 8px 18px 8px 10px;
+  border: 1px solid rgb(189 170 241 / 0.5);
+  background: rgb(30 30 34 / 0.85);
+  font-size: 12px;
+  cursor: grab;
+  touch-action: none;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+}
+
+.workflow-node[data-kind="swarm"] {
+  border-color: rgb(61 220 132 / 0.7);
+}
+
+.workflow-node.moving {
+  cursor: grabbing;
+}
+
+.workflow-node.selected {
+  background: rgb(59 33 160 / 0.75);
+  border-color: var(--lw-lilac);
+}
+
+.workflow-node.target {
+  border-color: #3ddc84;
+  background: rgb(61 220 132 / 0.15);
+}
+
+.workflow-node-icon svg {
+  display: block;
+  width: 36px;
+  height: 36px;
+}
+
+.workflow-node-text {
+  display: grid;
+  min-width: 0;
+}
+
+.workflow-node-label,
+.workflow-node-detail {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.workflow-node-detail {
+  color: rgb(221 221 221 / 0.5);
+  font-size: 11px;
+}
+
+.workflow-rename {
+  width: 100%;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 1px solid var(--lw-lilac);
+  background: var(--lw-dark);
+  color: var(--lw-light);
+  font: 12px/1.3 var(--lw-font);
+  outline: none;
+}
+
+.workflow-port {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border: 1.5px solid var(--lw-lilac);
+  border-radius: 50%;
+  background: var(--lw-dark);
+  cursor: crosshair;
+}
+
+.workflow-port:hover,
+.workflow-stage.connecting .workflow-port {
+  background: var(--lw-lilac);
+}
+
+.workflow-draft[hidden] {
+  display: none;
+}

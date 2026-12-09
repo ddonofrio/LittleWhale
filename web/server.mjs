@@ -1,7 +1,7 @@
 // Server for the LittleWhale Web interface: serves web/public at /, keeps the desktop
 // layout (icon positions) on disk behind /api/desktop, the inference providers behind /api/providers, and the
 // models those providers serve behind /api/models, the agents behind /api/agents, the swarms behind /api/swarms,
-// the harnesses behind /api/harnesses, and the prompt and tool libraries behind /api/prompts and /api/tools.
+// the harnesses behind /api/harnesses, the workflows behind /api/workflows, and the prompt and tool libraries behind /api/prompts and /api/tools.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -17,6 +17,7 @@ import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 import { CUSTOM, CUSTOM_APIS, catalogEntry } from "./public/provider-catalog.js";
 import { normalizeHarness } from "./public/harness.js";
 import { normalizeSwarm } from "./public/swarm.js";
+import { normalizeWorkflow } from "./public/workflow.js";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
 const port = Number(process.env.PORT ?? 5173);
@@ -28,6 +29,7 @@ const modelSettingsFile = join(home, "model-settings.json");
 const agentsFile = join(home, "agents.json");
 const swarmsFile = join(home, "swarms.json");
 const harnessesFile = join(home, "harnesses.json");
+const workflowsFile = join(home, "workflows.json");
 const types = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -40,10 +42,12 @@ const PROVIDER_ROUTE = /^\/api\/providers\/([a-f0-9-]{36})$/;
 const AGENT_ROUTE = /^\/api\/agents\/([a-f0-9-]{36})$/;
 const SWARM_ROUTE = /^\/api\/swarms\/([a-f0-9-]{36})$/;
 const HARNESS_ROUTE = /^\/api\/harnesses\/([a-f0-9-]{36})$/;
+const WORKFLOW_ROUTE = /^\/api\/workflows\/([a-f0-9-]{36})$/;
 const UUID = /^[a-f0-9-]{36}$/;
 const MAX_BODY = 16 * 1024;
 const MAX_AGENT_BODY = 256 * 1024; // an agent may carry prompt text of its own
 const MAX_HARNESS_BODY = 128 * 1024; // a harness may hold a compaction for each agent
+const MAX_WORKFLOW_BODY = 128 * 1024; // a workflow holds its nodes and arrows
 
 let writing = Promise.resolve(); // serializes updates of the state files
 
@@ -110,6 +114,10 @@ async function api(req, res, path) {
   }
   if (path.startsWith("/api/harnesses")) {
     await harnessesApi(req, res, path);
+    return;
+  }
+  if (path.startsWith("/api/workflows")) {
+    await workflowsApi(req, res, path);
     return;
   }
   if (path.startsWith("/api/providers")) {
@@ -797,6 +805,96 @@ async function updateHarnesses(change) {
   writing = writing.catch(() => {}).then(async () => {
     result = change(await readHarnesses());
     await writeState(harnessesFile, { harnesses: result });
+  });
+  await writing;
+  return result;
+}
+
+/**
+ * Workflows, kept in workflows.json in the order the user arranged them. A workflow is a canvas of swarm and user
+ * nodes joined by arrows (web/public/workflow.js checks and completes its fields). Nodes of swarms that no longer
+ * exist are left out, with their arrows.
+ *   GET    /api/workflows           {workflows: [...]}
+ *   POST   /api/workflows           add one from {name, nodes, edges}
+ *   PUT    /api/workflows/<id>      replace one's fields
+ *   DELETE /api/workflows/<id>      remove one
+ *   PUT    /api/workflows/order     reorder from {ids: [...]}
+ */
+async function workflowsApi(req, res, path) {
+  if (path === "/api/workflows" && req.method === "GET") {
+    json(res, 200, { workflows: await readWorkflows() });
+    return;
+  }
+  if (path === "/api/workflows/order" && req.method === "PUT") {
+    const ids = (await readJson(req))?.ids;
+    if (!Array.isArray(ids)) {
+      json(res, 400, { error: "Expected {\"ids\": [...]}." });
+      return;
+    }
+    json(res, 200, { workflows: await updateWorkflows((workflows) => inOrder(workflows, ids)) });
+    return;
+  }
+  const route = WORKFLOW_ROUTE.exec(path);
+  const adds = path === "/api/workflows" && req.method === "POST";
+  if (adds || (route && req.method === "PUT")) {
+    const fields = normalizeWorkflow(await readJson(req, MAX_WORKFLOW_BODY), await knownForWorkflows());
+    if (!fields) {
+      json(res, 400, { error: WORKFLOW_SHAPE });
+      return;
+    }
+    let saved = null;
+    await updateWorkflows((workflows) => {
+      if (adds) {
+        saved = { id: randomUUID(), ...fields };
+        return [...workflows, saved];
+      }
+      return workflows.map((workflow) => {
+        if (workflow.id !== route[1]) return workflow;
+        saved = { id: workflow.id, ...fields };
+        return saved;
+      });
+    });
+    if (saved) json(res, adds ? 201 : 200, saved);
+    else json(res, 404, { error: "No such workflow." });
+    return;
+  }
+  if (route && req.method === "DELETE") {
+    await updateWorkflows((workflows) => workflows.filter((workflow) => workflow.id !== route[1]));
+    json(res, 200, { deleted: route[1] });
+    return;
+  }
+  json(res, 404, { error: "Not found" });
+}
+
+const WORKFLOW_SHAPE =
+  'Expected a workflow like {"name": "Review", "nodes": [{"id": "n1", "kind": "swarm", "swarmId": "...", "label": "Coders", "x": 40, "y": 60}, {"id": "n2", "kind": "user", "label": "User", "x": 300, "y": 60}], "edges": [{"from": "n2", "to": "n1"}]}; see web/public/workflow.js.';
+
+async function knownForWorkflows() {
+  return { swarmIds: new Set((await readSwarms()).map((swarm) => swarm.id)) };
+}
+
+async function readWorkflows() {
+  let stored;
+  try {
+    stored = JSON.parse(await readFile(workflowsFile, "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+  }
+  const known = await knownForWorkflows();
+  const workflows = [];
+  for (const value of Array.isArray(stored?.workflows) ? stored.workflows : []) {
+    const fields = normalizeWorkflow(value, known);
+    if (fields && typeof value.id === "string" && UUID.test(value.id)) workflows.push({ id: value.id, ...fields });
+  }
+  return workflows;
+}
+
+/** Apply a change to the stored workflows, one change at a time, and return the result. */
+async function updateWorkflows(change) {
+  let result;
+  writing = writing.catch(() => {}).then(async () => {
+    result = change(await readWorkflows());
+    await writeState(workflowsFile, { workflows: result });
   });
   await writing;
   return result;

@@ -156,6 +156,17 @@ The Harnesses view works like Swarms: **Add Harness** first, then the saved harn
 
 [`public/harness.js`](public/harness.js) lists every option with its range, what each harness calls it, and its values. The form only defines harnesses; they cannot run yet, as swarms cannot.
 
+## Workflows
+
+The Workflows view works like Harnesses: **Add Workflow** first, then the saved workflows; a right click offers **Duplicate** and **Delete**, dragging reorders, and a right click on the empty view sorts alphabetically. A green dot marks a workflow with at least one swarm. A workflow opens as a canvas:
+
+- the bar holds its **name**, **Delete**, and **Confirm**; Confirm or the close button saves;
+- the palette lists the **ready swarms** (the ones with a green dot in Swarms) and the **User**. A click puts one on the canvas in the first free place, and a drag drops it where it is released. A swarm or the user may be added any number of times: a node whose name is already taken gets " (1)", " (2)", and so on;
+- nodes move by dragging. A double click, or **Rename** in a node's right-click menu, renames it; a name another node has gets a number too, so every node keeps a name of its own. A renamed swarm node still says which swarm it is;
+- dragging from the handle on a node's right edge to another node draws an arrow. Arrows go one way; two nodes may have one arrow each way. A click selects a node or an arrow, and Delete or Backspace removes it; removing a node removes its arrows.
+
+[`public/workflow.js`](public/workflow.js) defines a workflow and its limits. The server stores workflows in `workflows.json` and leaves out the nodes of swarms that no longer exist, with their arrows. Workflows cannot run yet, as swarms cannot.
+
 ## Saved layout
 
 Icon positions are kept by the server, not by the browser, so the desktop looks the same from any browser and after a restart. [`server.mjs`](server.mjs) stores them in `~/.littlewhale/desktop.json`; set `LITTLEWHALE_HOME` to use another folder.
@@ -195,7 +206,7 @@ Icon positions are kept by the server, not by the browser, so the desktop looks 
 | `PUT /api/harnesses/order` | Reorders the harnesses from `{"ids": [...]}` |
 | `GET /api/providers/status` | Returns `{"<id>": {"online", "models", "reason"}}`: `online` is `true` for a connected provider, `false` for one that is not, and `null` for one LittleWhale cannot check yet; `models` is how many models it lists, or `null`; `reason` says why it is not online (`no-key`, `no-url`, `key-rejected`, `http-<status>`, `unreachable`, `unchecked`), or `null` |
 
-Providers are stored in `~/.littlewhale/providers.json`, readable only by the user, because it holds the API keys in plain text. Agents are stored in `~/.littlewhale/agents.json`, swarms in `~/.littlewhale/swarms.json`, and harnesses in `~/.littlewhale/harnesses.json`.
+Providers are stored in `~/.littlewhale/providers.json`, readable only by the user, because it holds the API keys in plain text. Agents are stored in `~/.littlewhale/agents.json`, swarms in `~/.littlewhale/swarms.json`, harnesses in `~/.littlewhale/harnesses.json`, and workflows in `~/.littlewhale/workflows.json`.
 
 Positions are in pixels from the top-left corner. An icon that would fall outside a smaller viewport is shown at the nearest edge, and its saved position is kept.
 

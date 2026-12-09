@@ -126,3 +126,29 @@ test("a harness forgets a swarm that was deleted", async () => {
   await call("DELETE", `/api/swarms/${harness.swarmIds[0]}`);
   assert.deepEqual((await call("GET", "/api/harnesses")).body.harnesses[0].swarmIds, []);
 });
+
+test("workflows are added, listed, changed, reordered, and removed, and forget deleted swarms", async () => {
+  const [coder] = (await call("GET", "/api/agents")).body.agents;
+  const swarm = (await call("POST", "/api/swarms", { name: "Flowing", agents: [{ agentId: coder.id }] })).body;
+  assert.deepEqual((await call("GET", "/api/workflows")).body, { workflows: [] });
+  const nodes = [
+    { id: "n1", kind: "user", label: "User", x: 20, y: 20 },
+    { id: "n2", kind: "swarm", swarmId: swarm.id, label: "Flowing", x: 240, y: 20 },
+    { id: "n3", kind: "swarm", swarmId: swarm.id, label: "Flowing", x: 240, y: 140 },
+  ];
+  const created = await call("POST", "/api/workflows", { name: "Review", nodes, edges: [{ from: "n1", to: "n2" }, { from: "n2", to: "n3" }] });
+  assert.equal(created.status, 201);
+  assert.deepEqual(created.body.nodes.map((node) => node.label), ["User", "Flowing", "Flowing (1)"]);
+  const second = (await call("POST", "/api/workflows", { name: "Empty" })).body;
+  const changed = await call("PUT", `/api/workflows/${created.body.id}`, { ...created.body, name: "Reviewed" });
+  assert.equal(changed.body.name, "Reviewed");
+  const ordered = await call("PUT", "/api/workflows/order", { ids: [second.id, created.body.id] });
+  assert.deepEqual(ordered.body.workflows.map((workflow) => workflow.name), ["Empty", "Reviewed"]);
+  assert.equal((await call("POST", "/api/workflows", { nodes: [{ id: "n1", kind: "robot" }] })).status, 400);
+  assert.equal((await call("PUT", "/api/workflows/99999999-9999-4999-8999-999999999999", { name: "Gone" })).status, 404);
+  await call("DELETE", `/api/workflows/${second.id}`);
+  await call("DELETE", `/api/swarms/${swarm.id}`);
+  const [left] = (await call("GET", "/api/workflows")).body.workflows;
+  assert.deepEqual(left.nodes.map((node) => node.id), ["n1"]);
+  assert.deepEqual(left.edges, []);
+});

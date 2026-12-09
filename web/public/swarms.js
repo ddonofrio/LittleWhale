@@ -480,7 +480,7 @@ function confirmDialog({ title, text, items, confirm, cancel }) {
 }
 
 /** A swarm's icon: three extruded heads, linked. */
-function swarmSvg() {
+export function swarmSvg() {
   const head = (x, y) => `
     <rect x="${x + 3}" y="${y + 3}" width="20" height="18" fill="#3B21A0" stroke="#7A63D0"/>
     <rect x="${x}" y="${y}" width="20" height="18" fill="url(#lw-face)" stroke="#F0ECFC"/>
