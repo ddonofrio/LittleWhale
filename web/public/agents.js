@@ -10,7 +10,7 @@ import { request } from "/api.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
-import { effectiveEffort, effortChoices, effortLabel, hasLevels } from "/reasoning-effort.js";
+import { defaultLevel, effortChoices, effortLabel, hasLevels } from "/reasoning-effort.js";
 import { createSearchSelect } from "/search-select.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
@@ -147,7 +147,7 @@ function showForm(win, agent) {
     <label><span>Description</span><textarea name="description" rows="2" maxlength="500" placeholder="What this agent is for"></textarea></label>
     <fieldset class="agent-field" data-field="models">
       <legend>Models</legend>
-      <p class="provider-form-note">The first model answers; the others take over, in order, when it fails. Under each model, its reasoning effort: Default leaves it at its own level.</p>
+      <p class="provider-form-note">The first model answers; the others take over, in order, when it fails. Under each model, its reasoning effort; (default) marks the model's own level.</p>
     </fieldset>
     <fieldset class="agent-field" data-field="prompts">
       <legend>Prompts</legend>
@@ -184,7 +184,7 @@ function showForm(win, agent) {
     return modelsLoad;
   }
 
-  // A model's reasoning effort, under its chip, as Unsloth Studio's menu offers it: Default, then its levels.
+  // A model's reasoning effort, under its chip, as Unsloth Studio's menu offers it: the levels it supports.
   function effortBar(option) {
     const caps = effortCaps.get(option.id);
     const modelId = option.value.modelId;
@@ -196,11 +196,14 @@ function showForm(win, agent) {
       else note.textContent = "No reasoning";
       return note;
     }
-    const own = effectiveEffort(null, caps, modelId).label.replace(/^Thinking on$/, "On");
-    const choices = [{ value: null, label: `Default · ${own}` }];
-    if (hasLevels(caps)) choices.push(...effortChoices(caps, modelId));
-    else if (caps.supportsOff) choices.push({ value: "none", label: "Off" });
+    // The model's own level is marked (default); choosing it stores null, so the agent follows the model's default.
+    const choices = hasLevels(caps)
+      ? effortChoices(caps, modelId)
+      : [{ value: "on", label: "On" }, ...(caps.supportsOff ? [{ value: "none", label: "Off" }] : [])];
+    const own = hasLevels(caps) ? defaultLevel(caps) : "on";
     if (current !== null && !choices.some((choice) => choice.value === current)) choices.push({ value: current, label: effortLabel(current, modelId) });
+    const selected = current ?? own;
+    for (const choice of choices) if (choice.value === own) choice.label += " (default)";
     const bar = document.createElement("div");
     bar.className = "segmented agent-effort";
     bar.setAttribute("role", "radiogroup");
@@ -210,10 +213,10 @@ function showForm(win, agent) {
       button.type = "button";
       button.className = "segment";
       button.setAttribute("role", "radio");
-      button.setAttribute("aria-checked", String(choice.value === current));
+      button.setAttribute("aria-checked", String(choice.value === selected));
       button.textContent = choice.label;
       button.addEventListener("click", () => {
-        efforts.set(option.id, choice.value);
+        efforts.set(option.id, choice.value === own ? null : choice.value);
         models.redraw();
       });
       bar.append(button);
