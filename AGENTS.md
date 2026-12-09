@@ -4,8 +4,7 @@ LittleWhale is an agent harness for small models. It reuses code from other open
 
 ## Standing orders
 
-- **Log every development** in the [development log](web/           the Web interface; `npm test` at the root runs its tests
-.agents/notes/README.md): one entry per change that alters behavior, structure, or tooling, in the same commit.
+- **Log every development** in the [development log](.agents/notes/README.md): one entry per change that alters behavior, structure, or tooling, in the same commit.
 - **Version frozen at `1.0.0`:** no version bumps, release tags, or upgrade guides until the maintainer starts SemVer releases.
 - **English only** for code, comments, documentation, records, and UI copy.
 - **Licenses stay with their code.** LittleWhale's own code is AGPL-3.0 ([LICENSE](LICENSE)). Each vendored tree keeps its own license file and notices; never relicense or strip them.
@@ -18,6 +17,7 @@ vendor/
   unsloth/     Unsloth Studio files (AGPL-3.0; Unsloth core is Apache-2.0): recommended sampling settings per model
 prompts/       prompt library shown in the Web interface; prompts/vendor holds verbatim copies of other projects' prompts, each folder with its license; prompts/littlewhale holds LittleWhale's own
 tools/         tool library shown in the Web interface; tools/vendor describes other projects' tools by category, each folder with its license; tools/littlewhale holds LittleWhale's own
+web/           the Web interface; `npm test` at the root runs its tests
 .agents/
   notes/       development log of LittleWhale
   skills/      agent skills; entries linking into vendor/deepseek/.agents/skills expose the DeepSeek skills

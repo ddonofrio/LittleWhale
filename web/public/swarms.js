@@ -9,7 +9,7 @@ import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
 import { effortChoices, hasLevels } from "/reasoning-effort.js";
 import { createSearchSelect } from "/search-select.js";
-import { ACCESS_LABELS, LIMITS, MEMORY_TYPES, canSetEffort, canSwitchModel, missingTools, normalizeSwarm } from "/swarm.js";
+import { ACCESS_LABELS, FULL_MEMORY, LIMITS, MEMORY_TYPES, canSetEffort, canSwitchModel, missingTools, normalizeSwarm } from "/swarm.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
 const desktop = () => document.getElementById("desktop");
@@ -149,7 +149,7 @@ function showForm(win, swarm, agents) {
     <fieldset class="agent-field" data-field="self">
       <legend>What each agent may change of itself</legend>
       <label class="swarm-check"><input type="checkbox" name="switchModel"><span>Let each agent switch its own model, among its own models</span></label>
-      <p class="provider-form-note" data-note="switchModel" hidden>Off: no agent of this swarm has more than one model.</p>
+      <p class="provider-form-note" data-note="switchModel" hidden>Off: no agent of this swarm has more than one model, so there is nothing to switch to.</p>
       <label class="swarm-check"><input type="checkbox" name="switchEffort"><span>Let each agent set its own reasoning effort</span></label>
       <p class="provider-form-note" data-note="switchEffort" hidden>Off: the models of this swarm's agents offer a single level.</p>
     </fieldset>
@@ -180,8 +180,13 @@ function showForm(win, swarm, agents) {
   form.querySelector(".provider-form-head").innerHTML = swarmSvg();
   const el = form.elements;
   el.name.value = swarm.id ? swarm.name : "";
-  el.switchModel.checked = swarm.switchModel;
-  el.switchEffort.checked = swarm.switchEffort;
+  // What the user wants of the two options that can be impossible; while one is, its tick shows off and cannot be set.
+  const wanted = { switchModel: swarm.switchModel, switchEffort: swarm.switchEffort };
+  for (const name of Object.keys(wanted)) {
+    el[name].addEventListener("change", () => {
+      wanted[name] = el[name].checked;
+    });
+  }
   el.subagents.checked = swarm.subagents.enabled;
   el.parallel.value = swarm.subagents.parallel;
   el.serial.value = swarm.subagents.serial;
@@ -246,7 +251,7 @@ function showForm(win, swarm, agents) {
     if (ids.length === 1) starts.set(ids[0], true);
     launchable = new Set([...launchable].filter((id) => ids.includes(id)));
     if (!launchable.size && ids.length) launchable.add(ids[0]);
-    for (const id of ids) if (!memory.has(id)) memory.set(id, Object.fromEntries(MEMORY_TYPES.map((type) => [type.id, "none"])));
+    for (const id of ids) if (!memory.has(id)) memory.set(id, { ...FULL_MEMORY });
     members.redraw();
 
     const current = normalizeSwarm({ agents: ids.map((agentId) => ({ agentId })) });
@@ -261,6 +266,7 @@ function showForm(win, swarm, agents) {
 
   function toggle(name, possible) {
     el[name].disabled = !possible;
+    el[name].checked = possible && wanted[name];
     form.querySelector(`[data-note="${name}"]`).hidden = possible;
   }
 
@@ -366,8 +372,8 @@ function showForm(win, swarm, agents) {
     return normalizeSwarm({
       name: el.name.value,
       agents: ids.map((agentId) => ({ agentId, startOnLaunch: starts.get(agentId) === true, memory: memory.get(agentId) })),
-      switchModel: el.switchModel.checked,
-      switchEffort: el.switchEffort.checked,
+      switchModel: wanted.switchModel,
+      switchEffort: wanted.switchEffort,
       subagents: {
         enabled: el.subagents.checked,
         agentIds: ids.filter((id) => launchable.has(id)),
@@ -380,19 +386,24 @@ function showForm(win, swarm, agents) {
   }
   const initial = JSON.stringify(fields());
 
+  let confirmed = false; // Confirm, not the close button, closed the form
   const save = async () => {
     const current = fields();
     // A form closed as it opened saves nothing, so an old copy of a swarm never overwrites a newer one.
-    if (JSON.stringify(current) === initial) return;
-    if (swarm.id) await request("PUT", `/api/swarms/${swarm.id}`, current);
-    else await request("POST", "/api/swarms", current);
-    document.dispatchEvent(new Event("swarms-changed"));
-    await offerMissingTools(current, effortAgents(memberIds()));
+    const changed = JSON.stringify(current) !== initial;
+    if (changed) {
+      if (swarm.id) await request("PUT", `/api/swarms/${swarm.id}`, current);
+      else await request("POST", "/api/swarms", current);
+      document.dispatchEvent(new Event("swarms-changed"));
+    }
+    // Confirm on a saved swarm asks about missing tools even when nothing changed: its agents may have.
+    if (changed || (confirmed && swarm.id)) await offerMissingTools(current, effortAgents(memberIds()));
   };
   setWindowCloseHandler(win, () => save().catch((error) => console.warn("LittleWhale: could not save the swarm.", error)));
   el.name.addEventListener("input", () => setWindowTitle(win, el.name.value.trim() || "New Swarm"));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    confirmed = true;
     closeWindow(win.dataset.windowId);
   });
   form.querySelector('[data-action="delete"]').addEventListener("click", async () => {

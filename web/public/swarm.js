@@ -58,10 +58,13 @@ const EQUIVALENT = {
 };
 
 const UUID = /^[a-f0-9-]{36}$/;
-const NO_MEMORY = Object.fromEntries(MEMORY_TYPES.map((type) => [type.id, "none"]));
+/** The most access an agent can have to each memory: what an agent has until the swarm says otherwise. */
+export const FULL_MEMORY = Object.fromEntries(MEMORY_TYPES.map((type) => [type.id, type.access.at(-1)]));
 
 /**
- * Check and complete a swarm's fields; null when they are not well formed. Agents repeat once. With
+ * Check and complete a swarm's fields; null when they are not well formed. What a swarm leaves out takes its
+ * default: agents may switch their own model and effort and message each other, each agent has the most access to
+ * every memory, and subagents are off. Agents repeat once. With
  * `knownAgentIds`, agents that are not among them are dropped. The rules a swarm always keeps are applied, not
  * rejected: the only agent starts with the swarm, among several at least one does (the first), and the agents
  * that can be launched are agents of the swarm, at least one (the first).
@@ -70,7 +73,7 @@ const NO_MEMORY = Object.fromEntries(MEMORY_TYPES.map((type) => [type.id, "none"
  */
 export function normalizeSwarm(value, knownAgentIds) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { name = "", agents = [], switchModel = true, switchEffort = true, subagents = {}, messaging = false } = value;
+  const { name = "", agents = [], switchModel = true, switchEffort = true, subagents = {}, messaging = true } = value;
   if (typeof name !== "string" || name.length > LIMITS.name) return null;
   if (typeof switchModel !== "boolean" || typeof switchEffort !== "boolean" || typeof messaging !== "boolean") return null;
   if (!Array.isArray(agents) || agents.length > LIMITS.agents) return null;
@@ -111,9 +114,9 @@ function within(n, { min, max }) {
 
 function toMemory(value = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const memory = { ...NO_MEMORY };
+  const memory = {};
   for (const type of MEMORY_TYPES) {
-    const access = value[type.id] ?? "none";
+    const access = value[type.id] ?? FULL_MEMORY[type.id];
     if (access !== "none" && !type.access.includes(access)) return null;
     memory[type.id] = access;
   }
