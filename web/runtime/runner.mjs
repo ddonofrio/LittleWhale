@@ -4,7 +4,7 @@
 // keeps one session, so it remembers the conversation; its id is saved in the run, and a restarted server resumes
 // it. A node at work can be steered, with a message its agent reads at its next step, or interrupted: its runtime
 // closes, and the next message resumes the session. See web/README.md, "Runs".
-import { appendFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildPatch } from "./dsh-patch.mjs";
@@ -72,6 +72,8 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
   const nodes = new Map(); // `${runId}:${nodeId}` -> {dsh, session, notes}
   const activity = new Map(); // `${runId}:${nodeId}` -> {detail, interrupted, sessionId}: what the node is doing, in a few words
   const key = (runId, nodeId) => `${runId}:${nodeId}`;
+  /** The folder of a node's live output and command inbox (cordis/live.mjs). */
+  const liveFolder = (runId, nodeId) => join(home, "runs", runId, nodeId, "live");
 
   async function open(run, node) {
     const id = key(run.id, node.id);
@@ -90,6 +92,7 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
       harness,
       root: environment.folder,
       stateDir: join(folder, node.id),
+      liveDir: liveFolder(run.id, node.id),
       memoryDir: join(home, "swarm-memory"),
     });
     if (!built.route) throw new Error(built.notes.join(" ") || "No agent of this harness has a model.");
@@ -134,7 +137,7 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
     if (activity.has(id)) return;
     const node = run.workflow.nodes.find((item) => item.id === nodeId);
     // This piece of work: an interrupt drops it, and only its own activity is cleared when it ends.
-    const work = { detail: "Starting", interrupted: false, sessionId: null };
+    const work = { detail: "Starting", interrupted: false, stopped: false, sessionId: null };
     activity.set(id, work);
     const doing = (detail) => {
       if (activity.get(id) === work) work.detail = detail;
@@ -164,7 +167,9 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
         });
         await writing;
         const failed = result.finishReason === "error";
-        answer = { text: result.finalResponse || (failed ? `The agent stopped with an error${failure ? `: ${failure}` : "."}` : "(no answer)"), error: failed, sessionId: result.sessionId };
+        answer = work.stopped
+          ? { text: result.finalResponse?.trim() ? `${result.finalResponse}\n\n(Stopped by the user.)` : "Stopped by the user.", error: false, stopped: true, sessionId: result.sessionId }
+          : { text: result.finalResponse || (failed ? `The agent stopped with an error${failure ? `: ${failure}` : "."}` : "(no answer)"), error: failed, sessionId: result.sessionId };
       } catch (error) {
         answer = { text: error?.message ?? String(error), error: true, sessionId: null };
       } finally {
@@ -210,6 +215,41 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
     }
   }
 
+  /**
+   * Give one agent of a working node, the node's own or a subagent, a command: `{sessionId, action: "message", text}`
+   * steers it, `{sessionId, action: "stop"}` cancels what it is doing. Stopping the node's own agent ends its work,
+   * and its answer says it was stopped. False when the node is not at work.
+   */
+  async function command(runId, nodeId, { sessionId, action, text = "" }) {
+    const id = key(runId, nodeId);
+    const work = activity.get(id);
+    const entry = nodes.get(id);
+    if (!work || !entry || typeof sessionId !== "string" || !/^[\w-]{1,100}$/.test(sessionId)) return false;
+    if (action === "stop" && sessionId === entry.session.id) work.stopped = true;
+    const inbox = join(liveFolder(runId, nodeId), "inbox");
+    await mkdir(inbox, { recursive: true });
+    const name = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`;
+    await writeFile(join(inbox, `${name}.part`), JSON.stringify({ sessionId, action, text }));
+    await rename(join(inbox, `${name}.part`), join(inbox, name));
+    return true;
+  }
+
+  /** What the models of a node's agents are writing now: {sessionId: {reasoning, text, tools, ...}}, or {}. */
+  async function live(runId, nodeId) {
+    if (!activity.has(key(runId, nodeId))) return {};
+    const text = await readFile(join(liveFolder(runId, nodeId), "live.json"), "utf8").catch(() => null);
+    if (!text) return {};
+    try {
+      const sessions = JSON.parse(text).sessions ?? {};
+      return Object.fromEntries(Object.entries(sessions).filter(([, stream]) => !stream.done));
+    } catch {
+      return {};
+    }
+  }
+
+  /** The session of a node's own agent while its runtime is open, else null. */
+  const sessionOf = (runId, nodeId) => nodes.get(key(runId, nodeId))?.session.id ?? null;
+
   /** Close every runtime of a run, ending what its agents are doing. */
   async function close(runId) {
     const closing = [];
@@ -243,7 +283,7 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
     await Promise.all(names.filter((item) => item.endsWith(".trace.jsonl")).map((item) => rm(join(folder, item), { force: true })));
   }
 
-  return { send, steer, interrupt, close, activityOf, busy, clearTraces, closeAll: () => Promise.all([...new Set([...nodes.keys()].map((id) => id.split(":")[0]))].map(close)) };
+  return { send, steer, command, live, sessionOf, interrupt, close, activityOf, busy, clearTraces, closeAll: () => Promise.all([...new Set([...nodes.keys()].map((id) => id.split(":")[0]))].map(close)) };
 }
 
 /** A few words on what a notification says an agent is doing, or null. */

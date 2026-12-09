@@ -17,6 +17,8 @@ const HARNESS_RULES_PLUGIN = new URL("./cordis/harness-rules.mjs", import.meta.u
 const SWARM_TOOLS_PLUGIN = new URL("./cordis/swarm-tools.mjs", import.meta.url).href;
 /** LittleWhale's own Cordis plugin that compacts by dropping turns: the rolling and checkpoint strategies. */
 const CONTEXT_RULES_PLUGIN = new URL("./cordis/context-rules.mjs", import.meta.url).href;
+/** LittleWhale's Cordis plugin that shows what models are writing now and takes commands for any agent. */
+const LIVE_PLUGIN = new URL("./cordis/live.mjs", import.meta.url).href;
 
 /** LittleWhale's own swarm tools, by id, with what the swarm must let the agent do for it to have one. */
 export const SWARM_TOOLS = {
@@ -113,12 +115,13 @@ export function routeName(provider) {
  * @param {string} input.root        the environment's folder, the only place the agents may read and write
  * @param {Map<string, {description: string, parameters: object[]}>} [input.toolSpecs]  LittleWhale's swarm tools
  *   by id: the description prompt's text and the parameters
+ * @param {string | null} [input.liveDir]  where the node's live output and command inbox go; none when null
  * @param {string} [input.stateDir]  where the node's agents leave their conversations and handed contexts
  * @param {string} [input.memoryDir] where each swarm's episodic memory is kept, one file per swarm
  * @returns {{ rows: object[], env: Record<string, string>, route: {provider: string, model: string, effort: string | null} | null,
  *   lead: object | null, notes: string[] }}
  */
-export function buildPatch({ harness, swarms, agents, providers, prompts, toolIds, root, toolSpecs = new Map(), stateDir = root, memoryDir = root, catalogChatModels = installedCatalog }) {
+export function buildPatch({ harness, swarms, agents, providers, prompts, toolIds, root, toolSpecs = new Map(), stateDir = root, memoryDir = root, liveDir = null, catalogChatModels = installedCatalog }) {
   const notes = [];
   const harnessSwarms = harness.swarmIds.map((id) => swarms.find((swarm) => swarm.id === id)).filter(Boolean);
   const members = [];
@@ -294,6 +297,7 @@ export function buildPatch({ harness, swarms, agents, providers, prompts, toolId
         { id: "agent-preset-registry", name: "@deepseek-ai/dsh-agent-preset-registry", config: { default: presetId(leadMember.agent) } },
         ...presets,
         { id: "littlewhale-lead-preset", name: LEAD_PRESET_PLUGIN, config: { preset: presetId(leadMember.agent) } },
+        ...(liveDir ? [{ id: "littlewhale-live", name: LIVE_PLUGIN, config: { folder: liveDir } }] : []),
         {
           id: "littlewhale-harness-rules",
           name: HARNESS_RULES_PLUGIN,

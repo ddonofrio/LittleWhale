@@ -39,6 +39,7 @@ A tool is a JSON file under `tools/` (`tools/README.md`). An agent's tools are p
 
 - **What it decides**: what the agent can do at all. Without `bash` it cannot run anything; without `write` it cannot produce a file; without `subagent` and `wait_agent` it cannot delegate.
 - **Why it matters**: every tool is also a way to go wrong. Give an agent the tools its task needs and no more: a tester that only writes one file does not need `web_fetch`; a judge that only reads and runs checks does not need `edit`.
+- **Tools of your own**: a tool or a script a workflow needs that the library lacks belongs in the repository, not in a temporary folder: a tool file under `tools/littlewhale/` (`tools/README.md` says how it is written), and a script under the environment's folder or `tools/littlewhale/`, with the agent's prompt saying where it is, what it does, and how to run it (with `bash`). An agent only knows a script exists if its prompt tells it.
 - **Swarm tools**: what a swarm allows (subagents, messages, memories, model switching) works only through tools; when the swarm asks for a tool an agent lacks, add it to the agent.
 
 ## Agents
@@ -95,6 +96,8 @@ Both help small models a great deal and cost little.
 ### Subagents
 
 - **Levels of subagents** (`maxDepth`): 1 lets the agents a swarm starts launch subagents, and those launch none.
+- **Their model**: a subagent runs on the model of the agent that launched it, whatever the launched agent's own models say. Work that must run on another model (one model under test per task, a strong judge) needs its own agent with that model at the head of a harness of its own, or a swarm whose `set_model` lets the agent switch.
+- **Waiting**: `wait_agent` waits for the given time (`timeout_ms`, from 10 seconds to an hour, 30 seconds by default) and returns what has finished; it has no deadline of its own beyond that. Call it again until every subagent has answered, and give the subagents limits (steps, tool calls, command timeouts) so that none can keep it waiting forever.
 
 ### Context compaction
 
@@ -115,6 +118,10 @@ A workflow (`POST /api/workflows`) is a canvas of harness nodes and user nodes j
 ## Runs
 
 A run (`POST /api/runs`, or Launch in the Runs view) executes a workflow in an **environment**: a folder that is the only place its agents may read and write. Its logs go to a log group (`~/.littlewhale/logs/<log group>/<run id>/`), with each harness's trace. While harnesses work, the user may queue messages, steer one into their work, or stop them; the run's icon on the desktop shows its state.
+
+### Token usage
+
+Every model call is in the harness's trace (`~/.littlewhale/logs/<log group>/<run id>/<node>.trace.jsonl`, also `GET /api/runs/<id>/trace?node=<node>`): each `assistant/message` event holds the call's `usage` (`inputTokens` without the cached part, `cacheReadTokens`, `cacheWriteTokens`, `outputTokens`, and `reasoningTokens` when the provider counts them) and the model that answered. `GET /api/runs/<id>/insight` adds it up per run, per harness node, and per agent, with times and tokens per second; the run's Properties panel shows the same. A workflow that measures models reads usage from there instead of estimating it.
 
 ## Parallel work
 

@@ -7,8 +7,10 @@ import {
   folderName,
   freeName,
   harnessAnswer,
+  harnessNote,
   inputFor,
   interruptRun,
+  nodeMessage,
   normalizeRun,
   queueMessage,
   restartRun,
@@ -140,4 +142,24 @@ test("a run whose outcome is set finishes when its harnesses have answered", () 
   const talking = sendFromUser(run, "Make it").run;
   const done = harnessAnswer(harnessAnswer({ ...talking, outcome: { workflowId: ID } }, "a", "Built").run, "b", "Checked").run;
   assert.deepEqual([done.status, done.turn], ["finished", null]);
+});
+
+test("a working harness gets a message of its own, and a stopped one says so", () => {
+  const talking = sendFromUser(run, "Make it", "t0").run;
+  const told = nodeMessage(talking, "a", "Use tabs", "t1");
+  assert.deepEqual(told.run.messages.at(-1), { id: "m2", from: "u", to: ["a"], text: "Use tabs", at: "t1", steer: true });
+  assert.equal(inputFor(told.run, "a"), "Make it");
+  assert.ok(nodeMessage(talking, "u", "Hi").error);
+  assert.ok(nodeMessage(talking, "a", " ").error);
+  const stopped = harnessAnswer(told.run, "a", "Stopped by the user.", "t2", { stopped: true }).run;
+  assert.equal(stopped.messages.at(-1).stopped, true);
+});
+
+test("a working harness's note reaches its users and leaves the run as it was", () => {
+  const talking = sendFromUser(run, "Make it", "t0").run;
+  const noted = harnessNote(talking, "a", "Plan: two steps.", "t1").run;
+  assert.deepEqual(noted.messages.at(-1), { id: "m2", from: "a", to: ["u"], text: "Plan: two steps.", at: "t1", note: true });
+  assert.deepEqual([noted.turn, noted.waitingOn], [talking.turn, talking.waitingOn]);
+  assert.equal(inputFor(noted, "a"), "Make it");
+  assert.ok(harnessNote(noted, "u", "Hi").error);
 });

@@ -100,6 +100,34 @@ export function steerMessage(run, id, at = new Date().toISOString()) {
   return { run: { ...run, queue: run.queue.filter((entry) => entry.id !== id), messages: [...run.messages, sent] }, nodes: [...run.waitingOn] };
 }
 
+/**
+ * The user sends a working harness a message of its own, which its agent reads at its next step: it shows in the
+ * chat as a steer from the user who speaks for the run. Returns the new run, or an error message.
+ */
+export function nodeMessage(run, nodeId, text, at = new Date().toISOString()) {
+  const message = typeof text === "string" ? text.trim() : "";
+  if (!message || message.length > LIMITS.text) return { error: `Write a message of 1 to ${LIMITS.text} characters.` };
+  if (run.status !== "running" || !run.waitingOn.includes(nodeId)) return { error: "This harness is not working now." };
+  if (run.messages.length >= LIMITS.messages) return { error: "The run holds as many messages as it can." };
+  const from = speakerOf(run) ?? nodeId;
+  return { run: { ...run, messages: [...run.messages, { id: `m${run.messages.length + 1}`, from, to: [nodeId], text: message, at, steer: true }] } };
+}
+
+/**
+ * A harness at work tells the users its arrows reach how it is going, and goes on working: the note neither ends
+ * its turn nor becomes anyone's input.
+ */
+export function harnessNote(run, nodeId, text, at = new Date().toISOString()) {
+  const note = typeof text === "string" ? text.trim() : "";
+  if (!note || note.length > LIMITS.text) return { error: `Write a note of 1 to ${LIMITS.text} characters.` };
+  if (run.status !== "running" || !run.waitingOn.includes(nodeId)) return { error: "This harness is not working now." };
+  if (run.messages.length >= LIMITS.messages) return { error: "The run holds as many messages as it can." };
+  const users = new Set(run.workflow.nodes.filter((node) => node.kind === "user").map((node) => node.id));
+  const reached = run.workflow.edges.filter((edge) => edge.from === nodeId && users.has(edge.to)).map((edge) => edge.to);
+  const to = reached.length ? reached : [...users];
+  return { run: { ...run, messages: [...run.messages, { id: `m${run.messages.length + 1}`, from: nodeId, to, text: note, at, note: true }] } };
+}
+
 /** When a user has the turn and messages wait in the queue, they go out together as that user's message. */
 export function flushQueue(run) {
   if (run.status !== "running" || !run.turn || !run.queue?.length) return run;
@@ -152,7 +180,7 @@ export function sendFromUser(run, text, at = new Date().toISOString(), { context
  * harness could not work. Queued messages go out when a user's turn comes. Returns the new run, or an error
  * message. Only the runtime calls this.
  */
-export function harnessAnswer(run, nodeId, text, at = new Date().toISOString(), { error = false } = {}) {
+export function harnessAnswer(run, nodeId, text, at = new Date().toISOString(), { error = false, stopped = false } = {}) {
   if (!run.waitingOn.includes(nodeId)) return { error: "The run is not waiting on this node." };
   const message = typeof text === "string" ? text.trim().slice(0, LIMITS.text) : "";
   const kinds = new Map(run.workflow.nodes.map((node) => [node.id, node.kind]));
@@ -167,7 +195,7 @@ export function harnessAnswer(run, nodeId, text, at = new Date().toISOString(), 
     waitingOn = [...waitingOn, ...harnesses];
     replyTo = replyTo ?? to.find((id) => kinds.get(id) === "user") ?? null;
   }
-  const answer = { id: `m${run.messages.length + 1}`, from: nodeId, to, text: message, at, ...(error ? { error: true } : {}) };
+  const answer = { id: `m${run.messages.length + 1}`, from: nodeId, to, text: message, at, ...(error ? { error: true } : {}), ...(stopped ? { stopped: true } : {}) };
   const done = !waitingOn.length;
   const ended = done && (!replyTo || isEnd(run.workflow, replyTo) || Boolean(run.outcome));
   const turn = done && !ended ? replyTo : done ? null : run.turn;

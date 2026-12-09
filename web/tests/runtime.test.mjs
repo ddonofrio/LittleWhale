@@ -158,3 +158,10 @@ test("a catalog route lists a model its installed catalog lacks, with the route'
   assert.equal(routesOf(mixed).openrouter.models, undefined);
   assert.ok(mixed.notes.some((note) => note.includes("gpt-y")));
 });
+
+test("a node with a live folder mounts the plugin that shows what models write and takes commands", () => {
+  const harness = normalizeHarness({ swarmIds: [SWARM] });
+  const rows = (liveDir) => buildPatch({ harness, swarms, agents, providers, prompts: new Map(), toolIds: new Map(), root: "/w", liveDir }).rows.find((row) => row.insert).insert;
+  assert.deepEqual(rows("/runs/r/n/live").find((row) => row.id === "littlewhale-live").config, { folder: "/runs/r/n/live" });
+  assert.equal(rows(null).some((row) => row.id === "littlewhale-live"), false);
+});

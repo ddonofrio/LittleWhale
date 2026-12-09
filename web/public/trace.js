@@ -2,7 +2,7 @@
 // and steps, each step's events turned into the entries run-trace.js shows. Shared by the browser and the tests.
 
 /** Message sources that a person or another agent wrote; any other user-role message is context the harness added. */
-const SAID = new Set(["user", "agent-message"]);
+const SAID = new Set(["user", "agent-message", "littlewhale-user"]);
 
 /**
  * Group trace events into sessions, turns, and steps.

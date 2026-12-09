@@ -71,9 +71,12 @@ function entryElement(entry) {
 const time = (ms) => (ms ? new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
 const seconds = (turn) => (turn.end && turn.start ? ` · ${Math.max(0, Math.round((turn.end - turn.start) / 1000))} s` : "");
 
-/** The trace of a harness node, as an element: sessions, turns (the latest open), steps, and their entries. */
-export function traceElement(events, rootId) {
-  const tree = traceTree(events, rootId);
+/**
+ * The trace of a harness node, as an element: sessions, turns (the latest open), steps, and their entries, the
+ * newest first. `only` keeps one session: one agent, the node's own or a subagent.
+ */
+export function traceElement(events, rootId, { only = null } = {}) {
+  const tree = traceTree(events, rootId).filter((session) => !only || session.id === only);
   const el = element("div", "trace");
   if (!tree.length) {
     el.append(element("p", "trace-empty", "Nothing has run here yet."));
@@ -84,15 +87,16 @@ export function traceElement(events, rootId) {
     sessionEl.append(element("h4", "trace-session-title", session.root ? "Harness agent" : `Subagent${session.title ? `: ${session.title}` : ""}`));
     session.turns.forEach((turn, index) => {
       const steps = element("div", "trace-steps");
-      for (const step of turn.steps) {
+      for (const step of [...turn.steps].reverse()) {
         const stepEl = element("div", "trace-step");
         stepEl.append(element("span", "trace-step-title", `Step ${step.step}`));
         for (const entry of step.entries) stepEl.append(entryElement(entry));
         steps.append(stepEl);
       }
       const summary = `Turn ${turn.turn} · ${time(turn.start)}${seconds(turn)}${turn.end ? ` · ${turn.reason ?? "ended"}` : " · running"}`;
-      sessionEl.append(fold(summary, steps, { open: index === session.turns.length - 1 && session.root, className: "trace-turn" }));
+      sessionEl.prepend(fold(summary, steps, { open: index === session.turns.length - 1 && (session.root || Boolean(only)), className: "trace-turn" }));
     });
+    sessionEl.prepend(sessionEl.querySelector(".trace-session-title"));
     el.append(sessionEl);
   }
   return el;

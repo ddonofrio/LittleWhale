@@ -11,6 +11,7 @@
 //   POST /api/wizard/check              {providerId, modelId} -> {ok, contextWindow, tools, problems}: whether the
 //                                       model can run the wizard
 //   POST /api/wizard                    start one from {providerId, modelId, folder, goal, description} -> {run}
+//   POST /api/wizard/<run id>/note      the agent tells the user how it is going, and goes on working: {text}
 //   POST /api/wizard/<run id>/finish    the agent says the workflow is ready: {workflowId}
 // See web/README.md, "Workflow Creator Wizard".
 import { realpath, stat } from "node:fs/promises";
@@ -26,7 +27,7 @@ export const WIZARD_LIMITS = { goal: 200, description: 12_000, folder: 1000 };
 /** The log group and the environment the wizard's runs use, found by these names or made. */
 export const WIZARD_PLACES = { logGroup: "Workflow Wizard", environment: "LittleWhale source" };
 
-const FINISH_ROUTE = /^\/api\/wizard\/([a-f0-9-]{36})\/finish$/;
+const FINISH_ROUTE = /^\/api\/wizard\/([a-f0-9-]{36})\/(finish|note)$/;
 /** How long a model's check is remembered, so launching right after checking does not ask the provider again. */
 const CHECK_TTL = 10 * 60 * 1000;
 
@@ -56,6 +57,7 @@ export function firstContext({ id, folder, url, model }) {
     `LittleWhale API: ${url} (also in $LITTLEWHALE_URL)`,
     `LittleWhale source folder, your working folder: ${folder}`,
     `You run on: ${model.name} (providerId ${model.providerId}, modelId ${model.modelId})`,
+    `To tell the user how it is going without stopping: curl -s -X POST -H 'content-type: application/json' --data '{"text": "<your note>"}' ${url}/api/wizard/${id}/note`,
     `When the workflow is ready: curl -s -X POST -H 'content-type: application/json' --data '{"workflowId": "<the workflow id>"}' ${url}/api/wizard/${id}/finish`,
   ].join("\n");
 }
@@ -157,6 +159,15 @@ export function wizardApi({ json, readJson, runs, readProviders, readWorkflows, 
     return runs.setOutcome(id, { workflowId: body.workflowId });
   }
 
+  /** The agent tells the user how it is going; its turn goes on. */
+  async function note(id, body) {
+    if (!text(body?.text, 16000)) return { status: 400, error: 'Expected {"text": "<your note>"}.' };
+    const run = (await runs.readRuns()).find((item) => item.id === id && item.workflowId === WIZARD.workflowId);
+    if (!run) return { status: 404, error: "No such wizard." };
+    const result = await runs.note(id, WIZARD.wizardNode, body.text);
+    return result.run ? { status: 200, run: result.run } : { status: 409, error: result.error };
+  }
+
   const withActivity = (run) => run && { ...run, activity: runs.activityOf(run.id) };
 
   async function handle(req, res, path) {
@@ -181,7 +192,7 @@ export function wizardApi({ json, readJson, runs, readProviders, readWorkflows, 
     }
     const route = FINISH_ROUTE.exec(path);
     if (!route || req.method !== "POST") return false;
-    const result = await finish(route[1], await readJson(req, 4096));
+    const result = route[2] === "note" ? await note(route[1], await readJson(req, 64 * 1024)) : await finish(route[1], await readJson(req, 4096));
     json(res, result.status, result.run ? { run: withActivity(result.run) } : { error: result.error });
     return true;
   }
