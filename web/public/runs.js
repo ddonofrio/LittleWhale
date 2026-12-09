@@ -8,6 +8,7 @@ import { iconItem, onOpen } from "/finder-items.js";
 import { harnessSvg } from "/harnesses.js";
 import { LIMITS, defaultRunName, folderName, isActive } from "/run.js";
 import { openFileWindow, traceElement } from "/run-trace.js";
+import { harnessChat } from "/trace.js";
 import { NODE, userSvg, workflowSvg } from "/workflows.js";
 import { openWindow, setWindowCloseHandler } from "/window.js";
 
@@ -419,6 +420,7 @@ export function openRunView(runId, initial = null) {
   body.innerHTML = `
     <div class="run-view-bar"><span class="run-view-status"></span><span class="workflow-hint"></span></div>
     <section class="run-chat" aria-label="Chat">
+      <p class="run-chat-title"></p>
       <div class="run-chat-log"><ol class="run-chat-thread"></ol></div>
       <p class="run-chat-note"></p>
       <form class="run-composer" hidden>
@@ -520,7 +522,52 @@ export function openRunView(runId, initial = null) {
     );
   }
 
+  /** The selected harness, whose own chat the left panel shows instead of the run's. */
+  const chatHarness = () => (selected.kind === "node" ? run.workflow.nodes.find((node) => node.id === selected.id && node.kind === "harness") : null) ?? null;
+
+  /** A harness's own chat: what its agent was told and answered, from its trace, with the tools it used named. */
+  function drawHarnessThread(node) {
+    const items = harnessChat(trace, run.sessions?.[node.id] ?? null).map((entry) => {
+      const li = document.createElement("li");
+      if (entry.role === "tool") {
+        li.className = `run-message run-chat-tool${entry.error ? " failed" : ""}`;
+        li.textContent = `${entry.error ? "✕" : "⚙"} Used ${entry.text}`;
+        return li;
+      }
+      const fromUser = entry.role === "user";
+      li.className = `run-message ${fromUser ? "from-user" : "from-harness"}`;
+      li.innerHTML = `<span class="run-message-avatar"></span><div class="run-message-body"><span class="run-message-meta"></span><div class="run-message-text"></div></div>`;
+      li.querySelector(".run-message-avatar").innerHTML = fromUser ? userSvg() : harnessSvg();
+      li.querySelector(".run-message-meta").textContent = `${fromUser ? "To" : "From"} ${node.label} · ${new Date(entry.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+      li.querySelector(".run-message-text").textContent = entry.text;
+      return li;
+    });
+    if (run.waitingOn.includes(node.id) && run.status === "running") {
+      const li = document.createElement("li");
+      li.className = "run-message from-harness working";
+      li.innerHTML = `<span class="run-message-avatar">${harnessSvg()}</span><div class="run-message-body"><span class="run-message-meta"></span><div class="run-message-text"><span class="run-typing"><i></i><i></i><i></i></span></div></div>`;
+      li.querySelector(".run-message-meta").textContent = `${node.label} · ${run.activity?.[node.id] ?? "working"}`;
+      items.push(li);
+    }
+    return items;
+  }
+
   function drawThread() {
+    const harness = chatHarness();
+    body.querySelector(".run-chat-title").textContent = harness ? `${harness.label}'s chat` : "Run chat";
+    if (harness) {
+      const items = drawHarnessThread(harness);
+      if (!items.length) {
+        const li = document.createElement("li");
+        li.className = "run-chat-empty";
+        li.textContent = "This harness has not been told anything yet.";
+        items.push(li);
+      }
+      thread.replaceChildren(...items);
+      log.scrollTop = log.scrollHeight;
+      showComposer();
+      return;
+    }
     const kinds = new Map(run.workflow.nodes.map((node) => [node.id, node.kind]));
     const items = run.messages.map((message) => {
       const li = document.createElement("li");
@@ -552,6 +599,11 @@ export function openRunView(runId, initial = null) {
     for (const [id, el] of nodeElements) el.classList.toggle("selected", next.kind === "node" && next.id === id);
     for (const [key, el] of edgeElements) el.classList.toggle("selected", next.kind === "edge" && key === `${next.from}>${next.to}`);
     drawnPanel = "";
+    if (run) {
+      if (chatHarness()?.id !== trace.nodeId) trace = [];
+      redrawThread();
+      showComposer();
+    }
     refreshDetails();
   }
   canvas.addEventListener("click", () => select({ kind: "run" }));
@@ -559,14 +611,20 @@ export function openRunView(runId, initial = null) {
   /** Load what the selection shows that the run list lacks: the files, and a harness's trace. */
   async function refreshDetails() {
     if (!run) return;
+    const asked = selected;
     const node = selected.kind === "node" ? run.workflow.nodes.find((item) => item.id === selected.id) : null;
     const [nextFiles, nextTrace] = await Promise.all([
       request("GET", `/api/runs/${runId}/files`).catch(() => files),
       node?.kind === "harness" ? request("GET", `/api/runs/${runId}/trace?node=${node.id}`).then((answer) => answer.events, () => trace) : Promise.resolve([]),
     ]);
+    // A selection changed while loading is drawn by its own load.
+    if (asked !== selected) return;
     files = nextFiles;
     trace = nextTrace;
+    trace.nodeId = node?.id ?? null;
     drawPanel();
+    redrawThread();
+    showComposer();
   }
 
   const fact = (list, term, value) => {
@@ -713,13 +771,25 @@ export function openRunView(runId, initial = null) {
     body.querySelector(".run-view-status").textContent = runStatus(run);
     body.querySelector(".run-view-status").dataset.status = run.status;
     body.querySelector(".workflow-hint").textContent = `${run.workflow.name} · started ${new Date(run.startedAt).toLocaleString()} · select a node or an arrow to see it`;
-    const threadKey = JSON.stringify([run.status, run.waitingOn, run.messages.length, run.activity ?? {}]);
+    redrawThread();
+    showComposer();
+    if (before !== run) refreshDetails();
+  }
+
+  function redrawThread() {
+    const harness = chatHarness();
+    const threadKey = JSON.stringify([run.status, run.waitingOn, run.messages.length, run.activity ?? {}, harness?.id ?? null, harness ? trace.length : 0]);
     if (threadKey !== drawnThread) {
       drawThread();
       drawnThread = threadKey;
     }
-    // The chat box shows when the turn is a user's: they write, and it goes to every node their arrows reach.
-    const writing = run.status === "running" && Boolean(run.turn);
+  }
+
+  // The chat box shows when the turn is a user's and the run's chat is shown: they write, and it goes to every
+  // node their arrows reach.
+  function showComposer() {
+    const harness = chatHarness();
+    const writing = run.status === "running" && Boolean(run.turn) && !harness;
     composer.hidden = !writing;
     textarea.placeholder = writing ? `Message as ${labelOf(run, run.turn)}…` : "";
     note.textContent =
@@ -729,11 +799,12 @@ export function openRunView(runId, initial = null) {
           ? "The run has stopped."
           : run.status === "finished"
             ? "The run has finished: no harness is working and no user has the turn."
-            : !run.messages.length && !run.waitingOn.length && !writing
-              ? "Nothing has been said yet."
-              : "";
+            : harness && run.turn && run.status === "running"
+              ? `It is ${labelOf(run, run.turn)}'s turn: select the run or a user to write.`
+              : !harness && !run.messages.length && !run.waitingOn.length && !writing
+                ? "Nothing has been said yet."
+                : "";
     note.hidden = !note.textContent;
-    if (before !== run) refreshDetails();
   }
 
   const fit = () => {

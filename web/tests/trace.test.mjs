@@ -1,7 +1,7 @@
 // A harness node's trace grouped as DeepSeek Harness shows it: sessions, turns, steps, and entries.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { traceTree } from "../public/trace.js";
+import { harnessChat, traceTree } from "../public/trace.js";
 
 const event = (sessionId, type, data, time = 1000) => ({ sessionId, type, seq: 0, time, data });
 
@@ -32,4 +32,11 @@ test("events group into sessions, turns, and steps, with tool results on their c
   assert.deepEqual(first.entries[3], { kind: "tool", name: "read", arguments: '{"path":"a"}', result: "nope", error: true });
   assert.deepEqual(second.entries, [{ kind: "plan", todos: [{ content: "A", status: "pending" }] }]);
   assert.equal(child.turns[0].steps[0].entries[0].text, "Done.");
+  // The harness's own chat: what it was told, the tools it used, and what it said; not its subagents'.
+  events.push(event("root", "assistant/message", { message: { content: [{ type: "text", text: "Fixed." }] } }, 5000));
+  assert.deepEqual(harnessChat(events, "root"), [
+    { role: "user", text: "Fix it.", time: 1000 },
+    { role: "tool", text: "read", time: 1000, error: true },
+    { role: "agent", text: "Fixed.", time: 5000 },
+  ]);
 });

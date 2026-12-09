@@ -1,5 +1,8 @@
 // Runs of workflows, their log groups, and their environments, kept in runs.json, log-groups.json, and
 // environments.json in the LittleWhale home folder. web/public/run.js holds the rules of a run.
+// What a run puts out goes in its log group's folder, <home>/logs/<log group>/<run id>/: run.json (the run as it is
+// now, its chat included), events.jsonl (what happened to it, one line each), and <node>.trace.jsonl (the session
+// events of each harness node's agents). Logs will grow; for now they hold what the run's views need.
 // The harnesses of a run work on DeepSeek Harness through runtime/runner.mjs: whenever a run is running and waits on
 // harnesses that are not working yet, they are sent what they have to work on.
 //   GET    /api/runs                       {runs: [...]}, newest first, each with `activity`: what its working
@@ -23,7 +26,7 @@
 //                                          where its name put it follows the new name
 //   GET    /api/folders?path=<p>           {path, parent, folders}: the folders in one, for choosing an environment
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, stat } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join, normalize, relative } from "node:path";
 import { LIMITS, folderName, freeName, harnessAnswer, inputFor, isActive, normalizeRun, restartRun, sendFromUser, startState } from "./public/run.js";
@@ -52,6 +55,7 @@ const RUN_SHAPE =
 export function runsApi({ home, readJson, json, writeState, serialize, readWorkflows, runtimeContext }) {
   const files = { runs: join(home, "runs.json"), logGroups: join(home, "log-groups.json"), environments: join(home, "environments.json") };
   const environmentsRoot = join(home, "environments");
+  const logsRoot = join(home, "logs");
 
   async function readList(file, key) {
     try {
@@ -64,16 +68,38 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
   }
 
   const isNamed = (item) => item && typeof item.id === "string" && UUID.test(item.id) && typeof item.name === "string";
-  const readLogGroups = async () => (await readList(files.logGroups, "logGroups")).filter(isNamed);
+  // A log group's folder is where its name put it, unless it was saved with one of its own.
+  const readLogGroups = async () =>
+    (await readList(files.logGroups, "logGroups")).filter(isNamed).map((group) => ({ ...group, folder: typeof group.folder === "string" && isAbsolute(group.folder) ? group.folder : join(logsRoot, folderName(group.name)) }));
+
+  /** The folder of a run's logs, inside its log group's. */
+  async function logFolder(run) {
+    const group = (await readLogGroups()).find((item) => item.id === run.logGroupId);
+    return join(group?.folder ?? join(logsRoot, "unknown"), run.id);
+  }
+
+  /** Keep the run as it is now in its log folder, and the line saying what happened to it. */
+  async function writeRunLog(run, event) {
+    try {
+      const folder = await logFolder(run);
+      await mkdir(folder, { recursive: true });
+      const { activity, ...kept } = run;
+      await writeFile(join(folder, "run.json"), `${JSON.stringify(kept, null, 2)}\n`);
+      await appendFile(join(folder, "events.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), event, status: run.status, turn: run.turn, waitingOn: run.waitingOn })}\n`);
+    } catch (error) {
+      console.error("LittleWhale: could not write a run's log.", error);
+    }
+  }
   const readEnvironments = async () =>
     (await readList(files.environments, "environments")).filter((item) => isNamed(item) && typeof item.folder === "string" && isAbsolute(item.folder));
   const readRuns = async () => (await readList(files.runs, "runs")).map((run) => normalizeRun(run, normalizeWorkflow)).filter(Boolean);
 
   const runner = createRunner({
     home,
+    logFolder,
     context: async () => ({ ...(await runtimeContext()), environments: await readEnvironments() }),
     onAnswer: async (runId, nodeId, answer) => {
-      const result = await changeRun(runId, (run) => {
+      const result = await changeRun(runId, `answer from ${nodeId}${answer.error ? " (error)" : ""}`, (run) => {
         const answered = harnessAnswer(run, nodeId, answer.text, new Date().toISOString(), { error: answer.error });
         if (answered.error) return answered;
         const sessions = answer.sessionId ? { ...run.sessions, [nodeId]: answer.sessionId } : run.sessions;
@@ -147,12 +173,15 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       await writeState(files.runs, { runs: [run, ...runs] });
       result = { status: 201, run };
     });
-    if (result.run) await settle(result.run);
+    if (result.run) {
+      await writeRunLog(result.run, "launched");
+      await settle(result.run);
+    }
     return result;
   }
 
-  /** Apply `change` to one run; it returns {run} or {error}. */
-  async function changeRun(id, change) {
+  /** Apply `change` to one run, logged as `event`; it returns {run} or {error}. */
+  async function changeRun(id, event, change) {
     let result = null;
     await serialize(async () => {
       const runs = await readRuns();
@@ -169,6 +198,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       await writeState(files.runs, { runs: runs.map((item) => (item.id === id ? changed.run : item)) });
       result = { status: 200, run: changed.run };
     });
+    if (result.run) await writeRunLog(result.run, event);
     return result;
   }
 
@@ -179,7 +209,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     restart: async (run) => {
       // The agents start over: their runtimes close, and the restarted run opens new sessions.
       await runner.close(run.id);
-      await runner.clearTraces(run.id);
+      await runner.clearTraces(run);
       // A restart takes the workflow as it is now, and makes sure the environment's folder is still there.
       const workflow = (await readWorkflows()).find((item) => item.id === run.workflowId);
       if (!workflow?.startId) return { error: "The workflow is gone or has no start." };
@@ -194,7 +224,8 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     let group = logGroups.find((item) => item.id === logGroup?.id);
     if (!group) {
       if (typeof logGroup?.name !== "string" || !logGroup.name.trim()) return { error: "No such log group." };
-      group = { id: randomUUID(), name: freeName(logGroup.name, logGroups.map((item) => item.name)), createdAt: new Date().toISOString() };
+      const groupName = freeName(logGroup.name, logGroups.map((item) => item.name));
+      group = { id: randomUUID(), name: groupName, folder: join(logsRoot, folderName(groupName)), createdAt: new Date().toISOString() };
       logGroups.push(group);
     }
     let place = environments.find((item) => item.id === environment?.id);
@@ -215,6 +246,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     if (name !== undefined && (typeof name !== "string" || !name.trim() || name.length > LIMITS.name)) return { status: 400, error: RUN_SHAPE };
     let result = null;
     let moved = false;
+    let before = null;
     await serialize(async () => {
       const runs = await readRuns();
       const run = runs.find((item) => item.id === id);
@@ -231,12 +263,23 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       }
       await mkdir(places.place.folder, { recursive: true });
       moved = places.place.id !== run.environmentId;
+      before = run;
       const changed = { ...run, name: name?.trim() ?? run.name, logGroupId: places.group.id, environmentId: places.place.id };
       await writeState(files.logGroups, { logGroups });
       await writeState(files.environments, { environments });
       await writeState(files.runs, { runs: runs.map((item) => (item.id === id ? changed : item)) });
       result = { status: 200, run: changed };
     });
+    if (result.run && before.logGroupId !== result.run.logGroupId) {
+      // The run's logs move to its new log group.
+      const from = await logFolder(before);
+      const to = await logFolder(result.run);
+      if (await stat(from).then(() => true, () => false)) {
+        await mkdir(dirname(to), { recursive: true });
+        await rename(from, to).catch((error) => console.error("LittleWhale: could not move a run's logs.", error));
+      }
+    }
+    if (result.run) await writeRunLog(result.run, "settings changed");
     if (moved) await runner.close(id);
     if (result.run) await settle(result.run);
     return result;
@@ -259,6 +302,16 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       }
       const others = items.filter((entry) => entry.id !== id).map((entry) => entry.name);
       const changed = { ...item, name: name === undefined || name.trim() === item.name ? item.name : freeName(name, others) };
+      if (kind === "log-groups" && changed.name !== item.name && item.folder === join(logsRoot, folderName(item.name))) {
+        // The log group's folder follows its name.
+        changed.folder = join(logsRoot, folderName(changed.name));
+        const exists = await stat(item.folder).then(() => true, () => false);
+        if (exists && (await stat(changed.folder).then(() => true, () => false))) {
+          result = { status: 409, error: `${changed.folder} already exists.` };
+          return;
+        }
+        if (exists) await rename(item.folder, changed.folder);
+      }
       if (kind === "environments") {
         const typed = folder === undefined || folder === "" ? null : toFolder(folder);
         if (folder && !typed) {
@@ -309,7 +362,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     if (!place) return { folder: null, files: [] };
     const by = new Map();
     for (const nodeId of Object.keys(run.sessions ?? {}).concat(run.workflow.nodes.map((node) => node.id))) {
-      for (const event of await readTrace(home, run.id, nodeId)) {
+      for (const event of await readTrace(await logFolder(run), nodeId)) {
         if (event.type !== "tool/call" || !WRITING_TOOLS.has(event.data?.name)) continue;
         let args;
         try {
@@ -419,7 +472,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
         return true;
       }
       const query = new URL(req.url, "http://x").searchParams;
-      if (route[2] === "trace") json(res, 200, { events: await readTrace(home, run.id, query.get("node") ?? "") });
+      if (route[2] === "trace") json(res, 200, { events: await readTrace(await logFolder(run), query.get("node") ?? "") });
       else if (route[2] === "files") json(res, 200, await runFiles(run));
       else await sendFile(res, run, query.get("path"));
       return true;
@@ -427,7 +480,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     if (route && req.method === "POST" && ["pause", "resume", "restart", "stop", "messages"].includes(route[2])) {
       const body = route[2] === "messages" ? await readJson(req, MAX_RUN_BODY) : null;
       const change = route[2] === "messages" ? (run) => sendFromUser(run, body?.text) : actions[route[2]];
-      const result = await changeRun(route[1], change);
+      const result = await changeRun(route[1], route[2] === "messages" ? "message from the user" : route[2], change);
       if (result.run) await settle(result.run);
       json(res, result.status, result.run ? { ...result.run, activity: runner.activityOf(result.run.id) } : { error: result.error });
       return true;

@@ -94,3 +94,26 @@ function entryOf(event, results) {
       return null;
   }
 }
+
+/**
+ * A harness's own chat, from its trace: what its agent was told and what it answered, in order, with each tool it
+ * used named. Only the harness's own agent, not its subagents.
+ * @returns {{role: "user" | "agent" | "tool", text: string, time: number, error?: boolean}[]}
+ */
+export function harnessChat(events, rootId = null) {
+  const root = rootId ?? events[0]?.sessionId;
+  const failed = new Set(events.filter((event) => event.type === "tool/result" && event.data?.message?.isError).map((event) => event.data.message.toolCallId));
+  const chat = [];
+  for (const event of events) {
+    if (event.sessionId !== root) continue;
+    if (event.type === "user/message" && SAID.has(event.data?.source?.kind ?? "user")) {
+      chat.push({ role: "user", text: textOf(event.data.content), time: event.time });
+    } else if (event.type === "assistant/message") {
+      const text = textOf(event.data?.message?.content);
+      if (text.trim()) chat.push({ role: "agent", text, time: event.time });
+    } else if (event.type === "tool/call") {
+      chat.push({ role: "tool", text: event.data?.name ?? "a tool", time: event.time, error: failed.has(event.data?.callId) });
+    }
+  }
+  return chat;
+}

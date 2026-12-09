@@ -17,7 +17,7 @@ const UNTRACED = new Set(["request/header", "agent/inbox/spliced"]);
 /** Characters of one string kept in a trace. */
 const TRACE_TEXT = 20000;
 
-const traceFile = (home, runId, nodeId) => join(home, "runs", runId, `${nodeId}.trace.jsonl`);
+const traceFile = (folder, nodeId) => join(folder, `${nodeId}.trace.jsonl`);
 
 /** Long strings of an event cut to `TRACE_TEXT` characters. */
 function shorten(value) {
@@ -29,12 +29,12 @@ function shorten(value) {
 
 /**
  * What a harness node's agents did, as DeepSeek Harness's session events `{sessionId, type, seq, time, data}`, in
- * the order they came: the root session's and its subagents'.
+ * the order they came: the root session's and its subagents'. `folder` is the run's log folder.
  */
-export async function readTrace(home, runId, nodeId) {
-  if (!/^[\w-]+$/.test(nodeId)) return [];
+export async function readTrace(folder, nodeId) {
+  if (!folder || !/^[\w-]+$/.test(nodeId)) return [];
   try {
-    const text = await readFile(traceFile(home, runId, nodeId), "utf8");
+    const text = await readFile(traceFile(folder, nodeId), "utf8");
     return text.split("\n").filter(Boolean).flatMap((line) => {
       try {
         return [JSON.parse(line)];
@@ -65,8 +65,9 @@ async function loadSdk() {
  * @param {() => Promise<object>} options.context  the saved harnesses, swarms, agents, providers (with keys),
  *   environments, prompts (path -> text), and toolIds (path -> id)
  * @param {(runId: string, nodeId: string, answer: {text: string, error: boolean, sessionId: string | null}) => Promise<void>} options.onAnswer
+ * @param {(run: object) => Promise<string>} options.logFolder  the folder a run's logs go in: its log group's
  */
-export function createRunner({ home, context, onAnswer }) {
+export function createRunner({ home, context, onAnswer, logFolder }) {
   const nodes = new Map(); // `${runId}:${nodeId}` -> {harness, session, busy}
   const activity = new Map(); // `${runId}:${nodeId}` -> what the node is doing, in a few words
   const key = (runId, nodeId) => `${runId}:${nodeId}`;
@@ -132,7 +133,9 @@ export function createRunner({ home, context, onAnswer }) {
       try {
         const entry = await open(run, node);
         activity.set(id, "Thinking");
-        const file = traceFile(home, run.id, nodeId);
+        const logs = await logFolder(run);
+        await mkdir(logs, { recursive: true });
+        const file = traceFile(logs, nodeId);
         let writing = Promise.resolve();
         const result = await entry.session.run(text, {
           onNotification: (notification) => {
@@ -179,8 +182,8 @@ export function createRunner({ home, context, onAnswer }) {
   const busy = (runId, nodeId) => activity.has(key(runId, nodeId));
 
   /** Forget what a run's harnesses did, as a restart does. */
-  async function clearTraces(runId) {
-    const folder = join(home, "runs", runId);
+  async function clearTraces(run) {
+    const folder = await logFolder(run);
     const names = await readdir(folder).catch(() => []);
     await Promise.all(names.filter((item) => item.endsWith(".trace.jsonl")).map((item) => rm(join(folder, item), { force: true })));
   }

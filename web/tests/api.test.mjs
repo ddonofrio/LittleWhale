@@ -216,7 +216,13 @@ test("a run's settings change while it runs; environments rename with their fold
   const renamed = await call("PATCH", `/api/environments/${place.id}`, { name: "Edited" });
   assert.equal(renamed.body.folder, join(home, "environments", "Edited"));
   assert.equal(await readFile(join(renamed.body.folder, "out.txt"), "utf8"), "made by the agent\n");
-  assert.equal((await call("PATCH", `/api/log-groups/${launched.logGroupId}`, { name: "Logs" })).body.name, "Logs");
+  // The run's logs are in its log group's folder, which follows the log group's name.
+  const logs = join(home, "logs", "Edit me", launched.id);
+  assert.equal(JSON.parse(await readFile(join(logs, "run.json"), "utf8")).id, launched.id);
+  assert.equal(JSON.parse((await readFile(join(logs, "events.jsonl"), "utf8")).trim().split("\n")[0]).event, "launched");
+  const group = (await call("PATCH", `/api/log-groups/${launched.logGroupId}`, { name: "Logs" })).body;
+  assert.deepEqual([group.name, group.folder], ["Logs", join(home, "logs", "Logs")]);
+  assert.equal((await stat(join(home, "logs", "Logs", launched.id, "run.json"))).isFile(), true);
 
   // Files of the environment: listed, served, and nothing outside it.
   const files = (await call("GET", `/api/runs/${launched.id}/files`)).body;
@@ -233,6 +239,8 @@ test("a run's settings change while it runs; environments rename with their fold
   assert.equal(moved.status, 200);
   assert.equal(moved.body.name, "Moved");
   assert.equal(moved.body.status, "running");
+  const lines = (await readFile(join(home, "logs", "Logs", launched.id, "events.jsonl"), "utf8")).trim().split("\n");
+  assert.equal(JSON.parse(lines.at(-1)).event, "settings changed");
   assert.equal((await stat(elsewhere)).isDirectory(), true);
   assert.equal((await call("PATCH", `/api/runs/${launched.id}`, { environment: { name: "Bad", folder: "relative" } })).status, 400);
 
