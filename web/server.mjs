@@ -53,7 +53,30 @@ const MAX_WORKFLOW_BODY = 128 * 1024; // a workflow holds its nodes and arrows
 let writing = Promise.resolve(); // serializes updates of the state files
 /** Run `task` after every update already queued, and before any queued later. */
 const serialize = (task) => (writing = writing.catch(() => {}).then(task));
-const handleRuns = runsApi({ home, readJson, json, writeState, serialize, readWorkflows: () => readWorkflows() });
+const handleRuns = runsApi({ home, readJson, json, writeState, serialize, readWorkflows: () => readWorkflows(), runtimeContext: () => runtimeContext() });
+// Closing the server closes the DeepSeek Harness runtimes of the runs; running runs resume on the next start.
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.once(signal, () => {
+    handleRuns.closeAll().finally(() => process.exit(0));
+    setTimeout(() => process.exit(0), 8000).unref();
+  });
+}
+
+/** What the runtime needs to run a harness: the saved definitions, provider keys, prompt texts, and tool ids. */
+async function runtimeContext() {
+  const [harnesses, swarms, agents, providers] = await Promise.all([readHarnesses(), readSwarms(), readAgents(), readProviders()]);
+  const prompts = new Map();
+  const toolIds = new Map();
+  for (const agent of agents) {
+    for (const prompt of agent.prompts) {
+      if (prompt.path && !prompts.has(prompt.path)) prompts.set(prompt.path, (await readPrompt(prompt.path))?.text ?? "");
+    }
+    for (const path of agent.tools) {
+      if (!toolIds.has(path)) toolIds.set(path, (await readTool(path))?.id ?? path);
+    }
+  }
+  return { harnesses, swarms, agents, providers, prompts, toolIds };
+}
 
 createServer(async (req, res) => {
   let path = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);

@@ -31,6 +31,7 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that. `npm 
 | Harness definition | [`public/harness.js`](public/harness.js) | What a harness holds: its swarms, its options with each harness's values, and its compaction, shared by the server and the browser |
 | Runs | [`public/runs.js`](public/runs.js), [`runs-api.mjs`](runs-api.mjs) | The Runs view, a workflow's run window, and a run's canvas with its chat. See [Runs](#runs) |
 | Run definition | [`public/run.js`](public/run.js) | What a run holds and whose turn it is, shared by the server and the browser |
+| Runtime | [`runtime/`](runtime) | Runs harness nodes on DeepSeek Harness: the Cordis patch, LittleWhale's own Cordis plugins, and the runner. See [The runtime](#the-runtime) |
 | Search select | [`public/search-select.js`](public/search-select.js) | A searchable selector: chips for what is chosen, a search box, and grouped matches |
 | API requests | [`public/api.js`](public/api.js) | JSON requests to the server |
 | Library views | [`public/library-view.js`](public/library-view.js) | What the Prompts and Tools views share: folders, the path bar, and prompt text with a Copy button |
@@ -111,7 +112,7 @@ An agent is:
 
 Models, prompts, and tools are picked with searchable selectors. Typing filters the options, every word having to match the name, details, or group; the arrows move through the matches, Enter or a click picks one (after a pick the search stays selected, so typing starts the next one), Escape closes the list, and Backspace in an empty box removes the last choice. Models are grouped by vendor and list each provider that serves them (only online providers' models are offered); prompts list system prompts first, then agent prompts, sections, and the rest; tools are grouped by project and category.
 
-**Confirm** or the close button saves the agent; a new agent closed as it opened is not created. **Delete** removes it. The form only defines agents; they cannot run yet.
+**Confirm** or the close button saves the agent; a new agent closed as it opened is not created. **Delete** removes it. Agents run inside harnesses, in the [runs](#runs) of workflows.
 
 ## Swarms
 
@@ -136,7 +137,7 @@ Each capability works through tools of the [tool library](../tools/README.md), l
 
 An agent chooses which agent to launch as DeepSeek Harness and Kilo do it: the launch tool's description lists the launchable agents, one per line, by a code made from the agent's name (`coder-kilo-code`) with its description for agents, and the call names one in a parameter (`agent_preset` in `subagent`, `subagent_type` in `task`). No separate tool lists agent kinds; `list_agents` lists the instances of the run, each with its unique name (the one given at launch, or the agent's code and a number, `coder-kilo-code-1`), its status, and the short description it was launched with. An agent messages a running instance by that name.
 
-[`swarm-harness.mjs`](swarm-harness.mjs) holds the rules a harness applies while a swarm runs: instance names, admitting a launch against both limits, who may stop whom, and whether another agent's context fits. The form only defines swarms; they cannot run yet.
+[`swarm-harness.mjs`](swarm-harness.mjs) holds the rules a harness applies while a swarm runs: instance names, admitting a launch against both limits, who may stop whom, and whether another agent's context fits. Swarms run inside harnesses, in the [runs](#runs) of workflows.
 
 ## Harnesses
 
@@ -156,7 +157,7 @@ The Harnesses view works like Swarms: **Add Harness** first, then the saved harn
 | Compact at | 75% | when the window is full (100%, less 20000 tokens) | 75% |
 | Kept word for word | 16% | a quarter, at most 2 turns | — (drops 25% extra) |
 
-[`public/harness.js`](public/harness.js) lists every option with its range, what each harness calls it, and its values. The form only defines harnesses; they cannot run yet, as swarms cannot.
+[`public/harness.js`](public/harness.js) lists every option with its range, what each harness calls it, and its values. Harnesses run in the [runs](#runs) of workflows, on DeepSeek Harness ([The runtime](#the-runtime)).
 
 ## Workflows
 
@@ -180,7 +181,27 @@ The Runs view lists the workflows, each with a green play button; a dot pulses g
 
 A run in progress has an icon on the desktop, under My Little Whale, with its state and how long it has run; a double click opens the run window. Its canvas shows the workflow as it was launched: the node whose turn it is glows green, and a harness at work pulses. Below the canvas is a chat laid out like Unsloth Studio's: the user's messages in bubbles on the right, the harnesses' answers on the left, and a rounded composer with a round send button that shows when the turn is a user's. Enter sends; Shift+Enter starts a new line.
 
-A message goes to every node the user's arrows reach. The harnesses among them work on it, and when the last one has answered, the turn comes back to the user who wrote ([`public/run.js`](public/run.js)). LittleWhale has no agent runtime yet, so a harness that is sent something keeps working, and the chat says so; nothing answers in its place.
+A message goes to every node the user's arrows reach. The harnesses among them work on it, and when the last one has answered, the turn comes back to the user who wrote ([`public/run.js`](public/run.js)). A workflow that starts at a harness tells it to begin; a harness's answer that no user asked for follows its arrows: the harnesses it reaches work on it, and the first user it reaches has the next turn. A run where no harness works and no user has the turn has **finished**. While a harness works, the chat and its node say what it is doing; an answer that says why a harness could not work shows in red.
+
+### The runtime
+
+Everything runs in Cordis, on DeepSeek Harness ([`runtime/`](runtime)). Each harness node of a run is one DeepSeek Harness runtime, `dsh --profile sdk` from [`../vendor/deepseek`](../vendor/deepseek), driven through its SDK client. It starts on the node's first message and keeps one session per node, so a harness remembers the run's conversation; the session id is saved in the run, a restarted server resumes it, and Restart and Stop close the runtimes. [`runtime/dsh-patch.mjs`](runtime/dsh-patch.mjs) writes the Cordis patch the runtime starts with, in `~/.littlewhale/runs/<run>/`:
+
+- the providers the agents use become `llm-pi-ai` routes; their keys go to the runtime in its environment, never in the patch;
+- each agent of the harness's swarms becomes an agent preset: its prompts are its persona, and its tools mount the DeepSeek Harness plugins that run them (files, search, shell, todo, web, subagents, messaging), whichever harness the tool came from. The root agent runs the preset of the swarm's starting agent, and the launch tool offers the swarm's launchable agents;
+- the harness's options go to the plugins that own them: parallel tool calls, model retries, repeated-call reminders, how deep subagents go, how many run at once, and each agent's compaction and tool-result pruning.
+
+Two Cordis plugins of LittleWhale's own, in [`runtime/cordis/`](runtime/cordis), do the rest: `lead-preset` puts the root agent on its preset, and `harness-rules` keeps file tools inside the environment's folder and applies the options DeepSeek Harness has no plugin for (steps and tool calls in a turn, tool time-out, skipping or stopping repeated calls, cutting long tool output into a file). The runtime starts in the environment's folder with the `workspace-write` sandbox, so writes outside it are refused too.
+
+Not run yet: LittleWhale's own tools (memories, plans, switching model or effort), repairing or nudging tool calls, the rolling and checkpoint compaction strategies and the headroom, tail, and reserve settings; the run lists what it could not mount for an agent when it starts.
+
+The runtime needs DeepSeek Harness built once, with Node 24 or later (the server runs on the same Node):
+
+```sh
+cd vendor/deepseek
+pnpm install
+pnpm run build:artifacts
+```
 
 The server keeps runs in `runs.json`, log groups in `log-groups.json`, and environments in `environments.json`:
 

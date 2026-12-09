@@ -1,7 +1,7 @@
 // The rules of a run: names, folders, and whose turn it is.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultRunName, folderName, freeName, harnessAnswer, normalizeRun, restartRun, sendFromUser, startState } from "../public/run.js";
+import { START_TEXT, defaultRunName, folderName, freeName, harnessAnswer, inputFor, normalizeRun, restartRun, sendFromUser, startState } from "../public/run.js";
 import { normalizeWorkflow } from "../public/workflow.js";
 
 const H = "11111111-1111-4111-8111-111111111111";
@@ -63,4 +63,31 @@ test("a restart clears the messages and goes back to the start; a stored run is 
   assert.deepEqual(normalizeRun(sent, normalizeWorkflow).messages, sent.messages);
   assert.equal(normalizeRun({ ...sent, status: "done" }, normalizeWorkflow), null);
   assert.equal(normalizeRun({ ...sent, turn: "zz" }, normalizeWorkflow), null);
+});
+
+test("a run that starts at a harness follows its arrows, and finishes when nothing is left to do", () => {
+  const chain = normalizeWorkflow({
+    name: "Chain",
+    startId: "a",
+    nodes: [
+      { id: "a", kind: "harness", harnessId: H, label: "Planner" },
+      { id: "b", kind: "harness", harnessId: H, label: "Coder" },
+      { id: "u", kind: "user", label: "User" },
+      { id: "c", kind: "harness", harnessId: H, label: "Alone" },
+    ],
+    edges: [
+      { from: "a", to: "b" },
+      { from: "a", to: "u" },
+    ],
+  });
+  const started = { ...run, workflow: chain, ...startState(chain) };
+  assert.equal(inputFor(started, "a"), START_TEXT);
+  const planned = harnessAnswer(started, "a", "Plan", "t1").run;
+  assert.deepEqual([planned.waitingOn, planned.turn, planned.replyTo], [["b"], null, "u"]);
+  assert.equal(inputFor(planned, "b"), "Plan");
+  const coded = harnessAnswer(planned, "b", "Code", "t2", { error: true }).run;
+  assert.deepEqual([coded.waitingOn, coded.turn, coded.status], [[], "u", "running"]);
+  assert.equal(coded.messages[1].error, true);
+  const alone = { ...run, workflow: chain, turn: null, waitingOn: ["c"], replyTo: null };
+  assert.equal(harnessAnswer(alone, "c", "Done").run.status, "finished");
 });

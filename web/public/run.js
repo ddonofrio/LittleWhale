@@ -3,13 +3,12 @@
 // read and write. The run says whose turn it is: a user node that may write, or the harness nodes still working on
 // what they were sent. See web/README.md, "Runs".
 //
-// The rules of the turn, which a runtime will follow: the user's message goes to every node its arrows reach; the
-// harnesses among them work, and when the last one has answered, the turn comes back to the user who wrote. No
-// runtime runs harnesses yet, so a harness that is sent something keeps working until one exists.
+// The rules of the turn: the user's message goes to every node its arrows reach; the harnesses among them work on
+// DeepSeek Harness (web/runtime), and when the last one has answered, the turn comes back to the user who wrote.
 import { uniqueLabel } from "./workflow.js";
 
 export const LIMITS = { name: 120, text: 16000, messages: 1000, folder: 1024 };
-export const STATUSES = ["running", "paused", "stopped"];
+export const STATUSES = ["running", "paused", "stopped", "finished"];
 /** A run in progress, which shows an icon on the desktop. */
 export const isActive = (run) => run.status === "running" || run.status === "paused";
 
@@ -71,30 +70,55 @@ export function sendFromUser(run, text, at = new Date().toISOString()) {
 }
 
 /**
- * A harness the run waits on answers. Its answer goes back to the user who wrote; when it is the last harness to
- * answer, that user's turn begins. Returns the new run, or an error message. Only a runtime calls this.
+ * A harness the run waits on answers. When a user's message set it working, the answer goes back to that user, and
+ * the user's turn begins once every harness it reached has answered. Otherwise, as with a workflow that starts at a
+ * harness, the answer follows the harness's arrows: the harnesses it reaches start working on it, and the first
+ * user it reaches has the next turn once no harness is working. With no harness working and no user to answer, the
+ * run has finished. `error` marks an answer that says why the harness could not work. Returns the new run, or an
+ * error message. Only the runtime calls this.
  */
-export function harnessAnswer(run, nodeId, text, at = new Date().toISOString()) {
+export function harnessAnswer(run, nodeId, text, at = new Date().toISOString(), { error = false } = {}) {
   if (!run.waitingOn.includes(nodeId)) return { error: "The run is not waiting on this node." };
   const message = typeof text === "string" ? text.trim().slice(0, LIMITS.text) : "";
-  const waitingOn = run.waitingOn.filter((id) => id !== nodeId);
-  const to = run.replyTo ? [run.replyTo] : targetsOf(run.workflow, nodeId);
-  const answer = { id: `m${run.messages.length + 1}`, from: nodeId, to, text: message, at };
+  const kinds = new Map(run.workflow.nodes.map((node) => [node.id, node.kind]));
+  let waitingOn = run.waitingOn.filter((id) => id !== nodeId);
+  let replyTo = run.replyTo;
+  let to;
+  if (run.replyTo && kinds.get(run.replyTo) === "user" && run.messages.some((m) => m.from === run.replyTo && m.to.includes(nodeId))) {
+    to = [run.replyTo];
+  } else {
+    to = targetsOf(run.workflow, nodeId);
+    const harnesses = to.filter((id) => kinds.get(id) === "harness" && !waitingOn.includes(id));
+    waitingOn = [...waitingOn, ...harnesses];
+    replyTo = replyTo ?? to.find((id) => kinds.get(id) === "user") ?? null;
+  }
+  const answer = { id: `m${run.messages.length + 1}`, from: nodeId, to, text: message, at, ...(error ? { error: true } : {}) };
   const done = !waitingOn.length;
+  const turn = done ? replyTo : run.turn;
   return {
     run: {
       ...run,
       waitingOn,
-      turn: done ? run.replyTo : run.turn,
-      replyTo: done ? null : run.replyTo,
+      turn,
+      replyTo: done ? null : replyTo,
+      status: done && !turn && run.status === "running" ? "finished" : run.status,
       messages: [...run.messages, answer],
     },
   };
 }
 
+/** What a harness the run waits on is working on: the last message sent to it, or the run's opening words. */
+export function inputFor(run, nodeId) {
+  const message = [...run.messages].reverse().find((m) => m.to.includes(nodeId));
+  return message?.text ?? START_TEXT;
+}
+
+/** What a workflow that starts at a harness tells that harness. */
+export const START_TEXT = "Begin the work you are here to do.";
+
 /** A run back at its start, with no messages, running on a fresh copy of its workflow. */
 export function restartRun(run, workflow) {
-  return { ...run, workflow, status: "running", ...startState(workflow), messages: [], startedAt: new Date().toISOString() };
+  return { ...run, workflow, status: "running", ...startState(workflow), messages: [], sessions: {}, startedAt: new Date().toISOString() };
 }
 
 const UUID = /^[a-f0-9-]{36}$/;
@@ -103,7 +127,7 @@ const isText = (value, max) => typeof value === "string" && value.length <= max;
 /** Check a stored run and return it, or null when it is malformed. `normalizeWorkflow` checks its copy. */
 export function normalizeRun(value, normalizeWorkflow) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { id, workflowId, name, logGroupId, environmentId, status, startedAt, turn = null, waitingOn = [], replyTo = null, messages = [] } = value;
+  const { id, workflowId, name, logGroupId, environmentId, status, startedAt, turn = null, waitingOn = [], replyTo = null, messages = [], sessions = {} } = value;
   if (![id, workflowId, logGroupId, environmentId].every((part) => typeof part === "string" && UUID.test(part))) return null;
   if (!isText(name, LIMITS.name) || !STATUSES.includes(status) || !isText(startedAt, 40)) return null;
   const workflow = normalizeWorkflow(value.workflow);
@@ -116,5 +140,8 @@ export function normalizeRun(value, normalizeWorkflow) {
   const kept = messages.filter(
     (m) => m && known(m.from) && Array.isArray(m.to) && m.to.every((to) => typeof to === "string") && isText(m.text, LIMITS.text) && isText(m.at, 40) && isText(m.id, 20),
   );
-  return { id, workflowId, name, logGroupId, environmentId, status, startedAt, workflow, turn, waitingOn, replyTo, messages: kept };
+  const keptSessions = Object.fromEntries(
+    Object.entries(sessions && typeof sessions === "object" ? sessions : {}).filter(([nodeId, sessionId]) => known(nodeId) && isText(sessionId, 200)),
+  );
+  return { id, workflowId, name, logGroupId, environmentId, status, startedAt, workflow, turn, waitingOn, replyTo, messages: kept, sessions: keptSessions };
 }

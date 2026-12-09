@@ -67,7 +67,9 @@ const names = (run, ids) => ids.map((id) => labelOf(run, id)).join(", ");
 export function runStatus(run) {
   if (run.status === "paused") return "Paused";
   if (run.status === "stopped") return "Stopped";
+  if (run.status === "finished") return "Finished";
   if (run.turn) return `Waiting for ${labelOf(run, run.turn)}`;
+  if (run.waitingOn.length === 1) return `${labelOf(run, run.waitingOn[0])}: ${run.activity?.[run.waitingOn[0]] ?? "working"}`;
   if (run.waitingOn.length) return `${names(run, run.waitingOn)} working`;
   return "Running";
 }
@@ -379,7 +381,7 @@ export function openRunView(runId, initial = null) {
     const items = run.messages.map((message) => {
       const li = document.createElement("li");
       const fromUser = kinds.get(message.from) === "user";
-      li.className = `run-message ${fromUser ? "from-user" : "from-harness"}`;
+      li.className = `run-message ${fromUser ? "from-user" : "from-harness"}${message.error ? " failed" : ""}`;
       li.innerHTML = `<span class="run-message-avatar"></span><div class="run-message-body"><span class="run-message-meta"></span><div class="run-message-text"></div></div>`;
       li.querySelector(".run-message-avatar").innerHTML = fromUser ? userSvg() : harnessSvg();
       li.querySelector(".run-message-meta").textContent = `${labelOf(run, message.from)} → ${names(run, message.to)} · ${new Date(message.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
@@ -387,11 +389,11 @@ export function openRunView(runId, initial = null) {
       return li;
     });
     // Each harness still working shows a typing line until it answers.
-    for (const id of run.status === "stopped" ? [] : run.waitingOn) {
+    for (const id of run.status === "stopped" || run.status === "finished" ? [] : run.waitingOn) {
       const li = document.createElement("li");
       li.className = "run-message from-harness working";
       li.innerHTML = `<span class="run-message-avatar">${harnessSvg()}</span><div class="run-message-body"><span class="run-message-meta"></span><div class="run-message-text"><span class="run-typing"><i></i><i></i><i></i></span></div></div>`;
-      li.querySelector(".run-message-meta").textContent = `${labelOf(run, id)} is working`;
+      li.querySelector(".run-message-meta").textContent = `${labelOf(run, id)} · ${run.status === "paused" ? "paused" : (run.activity?.[id] ?? "waiting to start")}`;
       items.push(li);
     }
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
@@ -410,14 +412,14 @@ export function openRunView(runId, initial = null) {
     }
     for (const [id, el] of nodeElements) {
       el.classList.toggle("turn", run.status === "running" && run.turn === id);
-      el.classList.toggle("working", run.status !== "stopped" && run.waitingOn.includes(id));
+      el.classList.toggle("working", run.status === "running" && run.waitingOn.includes(id));
       el.querySelector(".workflow-node-detail").textContent =
-        run.turn === id ? "Your turn" : run.waitingOn.includes(id) ? "Working" : run.workflow.nodes.find((node) => node.id === id)?.kind === "user" ? "User" : "Harness";
+        run.turn === id ? "Your turn" : run.waitingOn.includes(id) ? (run.activity?.[id] ?? "Working") : run.workflow.nodes.find((node) => node.id === id)?.kind === "user" ? "User" : "Harness";
     }
     body.querySelector(".run-view-status").textContent = runStatus(run);
     body.querySelector(".run-view-status").dataset.status = run.status;
     body.querySelector(".workflow-hint").textContent = `${run.workflow.name} · started ${new Date(run.startedAt).toLocaleString()}`;
-    const threadKey = JSON.stringify([run.status, run.waitingOn, run.messages.length]);
+    const threadKey = JSON.stringify([run.status, run.waitingOn, run.messages.length, run.activity ?? {}]);
     if (threadKey !== drawnThread) {
       drawThread();
       drawnThread = threadKey;
@@ -429,11 +431,11 @@ export function openRunView(runId, initial = null) {
     body.querySelector(".run-chat").hidden = !writing && !run.messages.length && !run.waitingOn.length;
     note.textContent =
       run.status === "paused"
-        ? "The run is paused. Resume it from its run window."
+        ? "The run is paused: harnesses finish what they are doing and start nothing new. Resume it from its run window."
         : run.status === "stopped"
           ? "The run has stopped."
-          : run.waitingOn.length
-            ? `Waiting on ${names(run, run.waitingOn)}. LittleWhale has no agent runtime yet, so harnesses cannot answer: this run will wait here until one exists.`
+          : run.status === "finished"
+            ? "The run has finished: no harness is working and no user has the turn."
             : "";
     note.hidden = !note.textContent;
   }

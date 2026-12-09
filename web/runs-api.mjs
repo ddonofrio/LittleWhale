@@ -1,6 +1,9 @@
 // Runs of workflows, their log groups, and their environments, kept in runs.json, log-groups.json, and
 // environments.json in the LittleWhale home folder. web/public/run.js holds the rules of a run.
-//   GET    /api/runs                       {runs: [...]}, newest first
+// The harnesses of a run work on DeepSeek Harness through runtime/runner.mjs: whenever a run is running and waits on
+// harnesses that are not working yet, they are sent what they have to work on.
+//   GET    /api/runs                       {runs: [...]}, newest first, each with `activity`: what its working
+//                                          harnesses are doing
 //   POST   /api/runs                       launch one from {workflowId, name, logGroup, environment}; logGroup is
 //                                          {id} of a saved one or {name} of a new one; environment is {id} or
 //                                          {name, folder}, with the folder <home>/environments/<name> by default
@@ -13,8 +16,9 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
-import { LIMITS, folderName, freeName, isActive, normalizeRun, restartRun, sendFromUser, startState } from "./public/run.js";
+import { LIMITS, folderName, freeName, harnessAnswer, inputFor, isActive, normalizeRun, restartRun, sendFromUser, startState } from "./public/run.js";
 import { normalizeWorkflow } from "./public/workflow.js";
+import { createRunner } from "./runtime/runner.mjs";
 
 const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|messages))?$/;
 const UUID = /^[a-f0-9-]{36}$/;
@@ -23,10 +27,11 @@ const RUN_SHAPE =
   'Expected {"workflowId": "...", "name": "Review 2026-12-09 12:00", "logGroup": {"id": "..."} or {"name": "..."}, "environment": {"id": "..."} or {"name": "...", "folder": "/absolute/path"}}.';
 
 /**
- * The runs API. `store` gives what the server shares: its home folder, how it reads a request body and answers,
- * writes a state file, serializes updates (`serialize`), and reads the saved workflows.
+ * The runs API. It gets what the server shares: its home folder, how it reads a request body and answers, writes a
+ * state file, serializes updates (`serialize`), reads the saved workflows, and gathers what the runtime needs
+ * (`runtimeContext`: harnesses, swarms, agents, providers with their keys, prompts, and tool ids).
  */
-export function runsApi({ home, readJson, json, writeState, serialize, readWorkflows }) {
+export function runsApi({ home, readJson, json, writeState, serialize, readWorkflows, runtimeContext }) {
   const files = { runs: join(home, "runs.json"), logGroups: join(home, "log-groups.json"), environments: join(home, "environments.json") };
   const environmentsRoot = join(home, "environments");
 
@@ -45,6 +50,35 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
   const readEnvironments = async () =>
     (await readList(files.environments, "environments")).filter((item) => isNamed(item) && typeof item.folder === "string" && isAbsolute(item.folder));
   const readRuns = async () => (await readList(files.runs, "runs")).map((run) => normalizeRun(run, normalizeWorkflow)).filter(Boolean);
+
+  const runner = createRunner({
+    home,
+    context: async () => ({ ...(await runtimeContext()), environments: await readEnvironments() }),
+    onAnswer: async (runId, nodeId, answer) => {
+      const result = await changeRun(runId, (run) => {
+        const answered = harnessAnswer(run, nodeId, answer.text, new Date().toISOString(), { error: answer.error });
+        if (answered.error) return answered;
+        const sessions = answer.sessionId ? { ...run.sessions, [nodeId]: answer.sessionId } : run.sessions;
+        return { run: { ...answered.run, sessions } };
+      });
+      if (result.run) await settle(result.run);
+    },
+  });
+
+  /** Set every harness the run waits on to work, unless it already does; close the runtimes of a run that ended. */
+  async function settle(run) {
+    if (run.status === "stopped" || run.status === "finished") {
+      await runner.close(run.id);
+      return;
+    }
+    if (run.status !== "running") return;
+    for (const nodeId of run.waitingOn) if (!runner.busy(run.id, nodeId)) runner.send(run, nodeId, inputFor(run, nodeId));
+  }
+
+  // Runs that were running when the server stopped go on where they were.
+  readRuns()
+    .then((runs) => runs.forEach((run) => settle(run)))
+    .catch((error) => console.error("LittleWhale: could not resume the runs.", error));
 
   /** A folder the user typed: "~/" is their home folder; anything else must be an absolute path. */
   function toFolder(value) {
@@ -106,12 +140,14 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
         workflow,
         ...startState(workflow),
         messages: [],
+        sessions: {},
       };
       await writeState(files.logGroups, { logGroups });
       await writeState(files.environments, { environments });
       await writeState(files.runs, { runs: [run, ...runs] });
       result = { status: 201, run };
     });
+    if (result.run) await settle(result.run);
     return result;
   }
 
@@ -141,6 +177,8 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     resume: (run) => (run.status === "paused" ? { run: { ...run, status: "running" } } : { error: "Only a paused run can resume." }),
     stop: (run) => (isActive(run) ? { run: { ...run, status: "stopped", turn: null, waitingOn: [], replyTo: null } } : { error: "The run has already stopped." }),
     restart: async (run) => {
+      // The agents start over: their runtimes close, and the restarted run opens new sessions.
+      await runner.close(run.id);
       // A restart takes the workflow as it is now, and makes sure the environment's folder is still there.
       const workflow = (await readWorkflows()).find((item) => item.id === run.workflowId);
       if (!workflow?.startId) return { error: "The workflow is gone or has no start." };
@@ -150,7 +188,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     },
   };
 
-  return async function handle(req, res, path) {
+  const handle = async function handle(req, res, path) {
     if (path === "/api/log-groups" && req.method === "GET") {
       json(res, 200, { logGroups: await readLogGroups() });
       return true;
@@ -161,7 +199,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
     if (!path.startsWith("/api/runs")) return false;
     if (path === "/api/runs" && req.method === "GET") {
-      json(res, 200, { runs: await readRuns() });
+      json(res, 200, { runs: (await readRuns()).map((run) => ({ ...run, activity: runner.activityOf(run.id) })) });
       return true;
     }
     if (path === "/api/runs" && req.method === "POST") {
@@ -171,6 +209,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
     const route = RUN_ROUTE.exec(path);
     if (route && req.method === "DELETE" && !route[2]) {
+      await runner.close(route[1]);
       await serialize(async () => {
         const runs = await readRuns();
         await writeState(files.runs, { runs: runs.filter((run) => run.id !== route[1]) });
@@ -182,10 +221,13 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       const body = route[2] === "messages" ? await readJson(req, MAX_RUN_BODY) : null;
       const change = route[2] === "messages" ? (run) => sendFromUser(run, body?.text) : actions[route[2]];
       const result = await changeRun(route[1], change);
-      json(res, result.status, result.run ?? { error: result.error });
+      if (result.run) await settle(result.run);
+      json(res, result.status, result.run ? { ...result.run, activity: runner.activityOf(result.run.id) } : { error: result.error });
       return true;
     }
     json(res, 404, { error: "Not found" });
     return true;
   };
+  handle.closeAll = () => runner.closeAll();
+  return handle;
 }
