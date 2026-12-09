@@ -448,9 +448,9 @@ async function libraryApi(req, res, list, read, all) {
 /**
  * Agents, kept in agents.json in the order the user arranged them. An agent is one or more models, tried in order,
  * one or more prompts, from the prompt library or its own text, joined in order into its system prompt, any number
- * of tools from the tool library, and a reasoning effort: a level, or null for each model's own default.
+ * of tools from the tool library. Each model has its reasoning effort: a level, or null for the model's own default.
  *   GET    /api/agents           {agents: [...]}
- *   POST   /api/agents           add one from {name, description, models, prompts, tools, effort}
+ *   POST   /api/agents           add one from {name, description, models, prompts, tools}
  *   PUT    /api/agents/<id>      replace one's fields
  *   DELETE /api/agents/<id>      remove one
  *   PUT    /api/agents/order     reorder from {ids: [...]}
@@ -521,12 +521,12 @@ function inOrder(items, ids) {
 
 /**
  * Validate an agent's fields; null when they are not well formed. Models and tools that repeat are kept once.
- * `models[].name`, `vendor`, and `providerName` are labels kept for when the provider is offline.
+ * `models[].name`, `vendor`, and `providerName` are labels kept for when the provider is offline; `models[].effort`
+ * is the model's reasoning effort, a level or null for its own default.
  */
 function toAgentFields(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { name = "", description = "", models = [], tools = [], effort = null } = value;
-  if (effort !== null && !EFFORT_LEVELS.includes(effort)) return null;
+  const { name = "", description = "", models = [], tools = [] } = value;
   // Agents saved with a single systemPrompt read as one with that prompt.
   const prompts = value.prompts ?? (value.systemPrompt ? [value.systemPrompt] : []);
   const text = (x, max) => typeof x === "string" && x.length <= max;
@@ -537,6 +537,8 @@ function toAgentFields(value) {
   const cleanModels = [];
   for (const model of models) {
     if (!model || !UUID.test(model.providerId) || !text(model.modelId, 400) || !model.modelId) return null;
+    const effort = model.effort ?? null;
+    if (effort !== null && !EFFORT_LEVELS.includes(effort)) return null;
     const label = (x, max) => (text(x, max) ? x : "");
     const key = `${model.providerId}\n${model.modelId}`;
     if (seenModels.has(key)) continue;
@@ -547,6 +549,7 @@ function toAgentFields(value) {
       name: label(model.name, 200) || model.modelId,
       vendor: label(model.vendor, 80),
       providerName: label(model.providerName, 80),
+      effort,
     });
   }
   // Library prompts are kept once; texts of the agent's own are kept as written, blank ones dropped.
@@ -574,7 +577,6 @@ function toAgentFields(value) {
     models: cleanModels,
     prompts: cleanPrompts,
     tools: [...new Set(tools)],
-    effort,
   };
 }
 

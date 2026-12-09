@@ -786,34 +786,32 @@ body {
   margin: 0;
 }
 
-/* Reasoning effort: the levels, then what each model takes. */
-.agent-effort {
-  justify-self: start;
-  flex-wrap: wrap;
-}
-
+/* Reasoning effort: one row per model, its name over the levels it supports. */
 .agent-effort-models {
   display: grid;
-  gap: 2px;
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
   font-size: 12px;
 }
 
-.agent-effort-models:empty {
-  display: none;
+.agent-effort-models li {
+  display: grid;
+  gap: 4px;
 }
 
-.agent-effort-models li {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
+.agent-effort {
+  justify-self: start;
+  flex-wrap: wrap;
 }
 
 .agent-effort-result {
   color: var(--lw-lilac);
-  white-space: nowrap;
+}
+
+.agent-field[hidden] {
+  display: none;
 }
 
 /* Texts of the agent's own: one box each, with a Remove button at its top right. */

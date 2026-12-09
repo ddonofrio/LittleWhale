@@ -10,13 +10,13 @@ import { request } from "/api.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
-import { effectiveEffort, effortChoices, effortLabel } from "/reasoning-effort.js";
+import { effectiveEffort, effortChoices, effortLabel, hasLevels } from "/reasoning-effort.js";
 import { createSearchSelect } from "/search-select.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
 const desktop = () => document.getElementById("desktop");
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
-const EMPTY_AGENT = { name: "", description: "", models: [], prompts: [], tools: [], effort: null };
+const EMPTY_AGENT = { name: "", description: "", models: [], prompts: [], tools: [] };
 
 // A robot head with cut corners, extruded down and right like the provider racks, on a 64×64 grid.
 const HEAD = "M10 14h36l4 4v36H14l-4-4Z";
@@ -151,9 +151,8 @@ function showForm(win, agent) {
     </fieldset>
     <fieldset class="agent-field" data-field="effort">
       <legend>Reasoning effort</legend>
-      <div class="segmented agent-effort" role="radiogroup" aria-label="Reasoning effort"></div>
+      <p class="provider-form-note">For each model, the levels it supports; Default leaves it at its own.</p>
       <ul class="agent-effort-models"></ul>
-      <p class="provider-form-note">The levels are the first model's. Each model takes the nearest level it supports; Default leaves each at its own.</p>
     </fieldset>
     <fieldset class="agent-field" data-field="prompts">
       <legend>Prompts</legend>
@@ -174,14 +173,15 @@ function showForm(win, agent) {
   form.elements.name.value = agent.id ? agent.name : "";
   form.elements.description.value = agent.description;
 
-  let effort = agent.effort ?? null;
+  // Each model's effort, by model option id: a level, or null for the model's own default.
+  const efforts = new Map(agent.models.map((model) => [`${model.providerId}\n${model.modelId}`, model.effort ?? null]));
   let effortCaps = new Map(); // model option id → what that model supports, once the models have loaded
   let modelsLoad = null;
   let modelsLoaded = false;
   // The models load once, for the selector and for the effort each one supports.
   function loadModelsOnce() {
     modelsLoad ??= loadModels().then((options) => {
-      effortCaps = new Map(options.map((option) => [option.id, option.value.effort]));
+      effortCaps = new Map(options.map((option) => [option.id, option.value.effortCaps]));
       modelsLoaded = true;
       setTimeout(drawEffort);
       return options;
@@ -200,44 +200,64 @@ function showForm(win, agent) {
   });
   form.querySelector('[data-field="models"] legend').after(models.element);
 
-  // Reasoning effort, as Unsloth Studio picks it: the first model's levels, and what each model ends up with.
-  const effortBar = form.querySelector(".agent-effort");
+  // Reasoning effort per model, as Unsloth Studio's menu offers it: Default, then the levels the model supports.
   const effortModels = form.querySelector(".agent-effort-models");
   function drawEffort() {
     const chosen = models.value;
-    const first = chosen[0];
-    const firstCaps = first ? effortCaps.get(first.id) : undefined;
-    const choices = [{ value: null, label: "Default" }, ...effortChoices(firstCaps, first?.value.modelId)];
-    if (effort !== null && !choices.some((choice) => choice.value === effort)) choices.push({ value: effort, label: effortLabel(effort, first?.value.modelId) });
-    effortBar.replaceChildren(
-      ...choices.map((choice) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "segment";
-        button.setAttribute("role", "radio");
-        button.setAttribute("aria-checked", String(choice.value === effort));
-        button.textContent = choice.label;
-        button.addEventListener("click", () => {
-          effort = choice.value;
-          drawEffort();
-        });
-        return button;
-      }),
-    );
     effortModels.replaceChildren(
       ...chosen.map((option) => {
         const item = document.createElement("li");
-        const caps = effortCaps.get(option.id);
         const name = document.createElement("span");
+        name.className = "agent-effort-model";
         name.textContent = option.label;
-        const result = document.createElement("span");
-        result.className = "agent-effort-result";
-        result.textContent = caps ? effectiveEffort(effort, caps, option.value.modelId).label : modelsLoaded ? "Provider offline" : "…";
-        item.append(name, result);
+        name.title = option.detail ?? "";
+        item.append(name);
+        const caps = effortCaps.get(option.id);
+        const modelId = option.value.modelId;
+        const current = efforts.get(option.id) ?? null;
+        if (!caps) {
+          const note = document.createElement("span");
+          note.className = "agent-effort-result";
+          note.textContent = !modelsLoaded ? "…" : current === null ? "Provider offline" : `Provider offline · ${effortLabel(current, modelId)}`;
+          item.append(note);
+          return item;
+        }
+        if (!caps.supportsReasoning) {
+          const note = document.createElement("span");
+          note.className = "agent-effort-result";
+          note.textContent = "No reasoning";
+          item.append(note);
+          return item;
+        }
+        const own = effectiveEffort(null, caps, modelId).label.replace(/^Thinking on$/, "On");
+        const choices = [{ value: null, label: `Default · ${own}` }];
+        if (hasLevels(caps)) choices.push(...effortChoices(caps, modelId));
+        else if (caps.supportsOff) choices.push({ value: "none", label: "Off" });
+        if (current !== null && !choices.some((choice) => choice.value === current)) choices.push({ value: current, label: effortLabel(current, modelId) });
+        const bar = document.createElement("div");
+        bar.className = "segmented agent-effort";
+        bar.setAttribute("role", "radiogroup");
+        bar.setAttribute("aria-label", `Reasoning effort of ${option.label}`);
+        for (const choice of choices) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "segment";
+          button.setAttribute("role", "radio");
+          button.setAttribute("aria-checked", String(choice.value === current));
+          button.textContent = choice.label;
+          button.addEventListener("click", () => {
+            efforts.set(option.id, choice.value);
+            drawEffort();
+          });
+          bar.append(button);
+        }
+        item.append(bar);
         return item;
       }),
     );
+    effortField.hidden = !chosen.length;
   }
+  const effortField = form.querySelector('[data-field="effort"]');
   drawEffort();
 
   const libraryPrompts = agent.prompts.filter((prompt) => prompt.path);
@@ -312,13 +332,12 @@ function showForm(win, agent) {
     return {
       name: form.elements.name.value,
       description: form.elements.description.value,
-      models: models.value.map((option) => option.value),
+      models: models.value.map(({ id, value: { effortCaps, ...model } }) => ({ ...model, effort: efforts.get(id) ?? null })),
       prompts: [
         ...promptPicker.value.map((option) => ({ path: option.id })),
         ...[...ownTexts.querySelectorAll("textarea")].map((box) => ({ text: box.value })).filter((prompt) => prompt.text.trim()),
       ],
       tools: tools.value.map((option) => option.id),
-      effort,
     };
   }
   refreshPreview();
@@ -357,7 +376,7 @@ async function loadModels() {
   return answer.vendors.flatMap(({ vendor, models }) =>
     models.flatMap((model) =>
       model.providers.map((provider) =>
-        modelOption({ providerId: provider.id, providerName: provider.name, modelId: provider.modelId, name: model.name, vendor, description: model.description, effort: provider.effort }),
+        modelOption({ providerId: provider.id, providerName: provider.name, modelId: provider.modelId, name: model.name, vendor, description: model.description, effortCaps: provider.effort }),
       ),
     ),
   );
@@ -371,7 +390,7 @@ function modelOption(model) {
     group: model.vendor || "Other",
     keywords: model.vendor,
     title: model.description ?? undefined,
-    value: { providerId: model.providerId, modelId: model.modelId, name: model.name, vendor: model.vendor, providerName: model.providerName, effort: model.effort },
+    value: { providerId: model.providerId, modelId: model.modelId, name: model.name, vendor: model.vendor, providerName: model.providerName, effortCaps: model.effortCaps },
   };
 }
 
