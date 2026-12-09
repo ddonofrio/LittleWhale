@@ -15,7 +15,7 @@ import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "
 
 const desktop = () => document.getElementById("desktop");
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
-const EMPTY_AGENT = { name: "", description: "", models: [], prompts: [], tools: [], maxSteps: 50 };
+const EMPTY_AGENT = { name: "", description: "", models: [], prompts: [], tools: [] };
 
 // A robot head with cut corners, extruded down and right like the provider racks, on a 64×64 grid.
 const HEAD = "M10 14h36l4 4v36H14l-4-4Z";
@@ -151,8 +151,6 @@ function showForm(win, agent) {
       <legend>Tools</legend>
       <p class="provider-form-note">Optional: without tools the agent answers in plain text, which ends its turn.</p>
     </fieldset>
-    <label class="agent-steps"><span>Max steps</span><input name="maxSteps" type="number" min="1" max="1000" step="1" inputmode="numeric"></label>
-    <p class="provider-form-note">How many model calls the agent may make for one request before it stops.</p>
     <div class="provider-form-buttons">
       <button type="button" class="form-button" data-action="delete">Delete</button>
       <button type="submit" class="form-button primary">Confirm</button>
@@ -160,7 +158,6 @@ function showForm(win, agent) {
   form.querySelector(".provider-form-head").innerHTML = agentSvg();
   form.elements.name.value = agent.id ? agent.name : "";
   form.elements.description.value = agent.description;
-  form.elements.maxSteps.value = String(agent.maxSteps);
 
   const models = createSearchSelect({
     placeholder: "Search models by name, vendor, or provider",
@@ -241,7 +238,6 @@ function showForm(win, agent) {
   form.elements.name.focus();
 
   function fields() {
-    const steps = Number(form.elements.maxSteps.value);
     return {
       name: form.elements.name.value,
       description: form.elements.description.value,
@@ -251,7 +247,6 @@ function showForm(win, agent) {
         ...[...ownTexts.querySelectorAll("textarea")].map((box) => ({ text: box.value })).filter((prompt) => prompt.text.trim()),
       ],
       tools: tools.value.map((option) => option.id),
-      maxSteps: Number.isInteger(steps) && steps >= 1 && steps <= 1000 ? steps : agent.maxSteps,
     };
   }
   refreshPreview();

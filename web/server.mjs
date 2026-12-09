@@ -447,7 +447,7 @@ async function libraryApi(req, res, list, read, all) {
  * one or more prompts, from the prompt library or its own text, joined in order into its system prompt, and any
  * number of tools from the tool library.
  *   GET    /api/agents           {agents: [...]}
- *   POST   /api/agents           add one from {name, description, models, prompts, tools, maxSteps}
+ *   POST   /api/agents           add one from {name, description, models, prompts, tools}
  *   PUT    /api/agents/<id>      replace one's fields
  *   DELETE /api/agents/<id>      remove one
  *   PUT    /api/agents/order     reorder from {ids: [...]}
@@ -522,7 +522,7 @@ function inOrder(items, ids) {
  */
 function toAgentFields(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { name = "", description = "", models = [], tools = [], maxSteps = 50 } = value;
+  const { name = "", description = "", models = [], tools = [] } = value;
   // Agents saved with a single systemPrompt read as one with that prompt.
   const prompts = value.prompts ?? (value.systemPrompt ? [value.systemPrompt] : []);
   const text = (x, max) => typeof x === "string" && x.length <= max;
@@ -564,15 +564,12 @@ function toAgentFields(value) {
     }
   }
   if (!tools.every((tool) => text(tool, 400) && tool)) return null;
-  const steps = Number.isInteger(maxSteps) && maxSteps >= 1 && maxSteps <= 1000 ? maxSteps : null;
-  if (steps === null) return null;
   return {
     name: name.trim() || "New Agent",
     description: description.trim(),
     models: cleanModels,
     prompts: cleanPrompts,
     tools: [...new Set(tools)],
-    maxSteps: steps,
   };
 }
 

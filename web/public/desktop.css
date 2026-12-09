@@ -842,10 +842,6 @@ body {
   white-space: pre-wrap;
 }
 
-.agent-steps input {
-  width: 120px;
-}
-
 /* A searchable selector: chips of what is chosen, a search box, and the matches below it. */
 .search-select {
   display: grid;
