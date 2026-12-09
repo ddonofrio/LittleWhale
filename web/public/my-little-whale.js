@@ -1,4 +1,5 @@
 import { renderAgents } from "/agents.js";
+import { renderHarnesses } from "/harnesses.js";
 import { renderModels } from "/models.js";
 import { renderPrompts } from "/prompts.js";
 import { renderTools } from "/tools.js";
@@ -51,7 +52,13 @@ const LOCATIONS = [
     description: "Your swarms: each is one or more agents and what they may do together.",
     view: renderSwarms,
   },
-  { id: "harnesses", label: "Harnesses", icon: "harness" },
+  {
+    id: "harnesses",
+    label: "Harnesses",
+    icon: "harness",
+    description: "Your harnesses: each runs one or more swarms, enforces what they allow, and adds options of its own and how each agent's context is compacted.",
+    view: renderHarnesses,
+  },
   { id: "workflows", label: "Workflows", icon: "flow" },
   { id: "logs", label: "Logs", icon: "log" },
 ];

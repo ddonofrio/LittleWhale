@@ -27,6 +27,8 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that. `npm 
 | Agents | [`public/agents.js`](public/agents.js) | The Agents view and an agent's form. See [Agents](#agents) |
 | Swarms | [`public/swarms.js`](public/swarms.js) | The Swarms view and a swarm's form. See [Swarms](#swarms) |
 | Swarm definition | [`public/swarm.js`](public/swarm.js), [`swarm-harness.mjs`](swarm-harness.mjs) | What a swarm holds and the tools it asks of its agents, shared by the server and the browser; and the rules a harness applies while a swarm runs |
+| Harnesses | [`public/harnesses.js`](public/harnesses.js) | The Harnesses view and a harness's form. See [Harnesses](#harnesses) |
+| Harness definition | [`public/harness.js`](public/harness.js) | What a harness holds: its swarms, its options with each harness's values, and its compaction, shared by the server and the browser |
 | Search select | [`public/search-select.js`](public/search-select.js) | A searchable selector: chips for what is chosen, a search box, and grouped matches |
 | API requests | [`public/api.js`](public/api.js) | JSON requests to the server |
 | Library views | [`public/library-view.js`](public/library-view.js) | What the Prompts and Tools views share: folders, the path bar, and prompt text with a Copy button |
@@ -37,7 +39,7 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that. `npm 
 | Provider catalog | [`public/provider-catalog.js`](public/provider-catalog.js) | The providers DeepSeek Harness supports, shared by the server and the browser |
 | Styles | [`public/desktop.css`](public/desktop.css) | The palette and the look of icons and windows |
 
-The first icon is **My Little Whale**, the entry point to the agent manager. Its window shows a sidebar of locations; the Inference Providers view offers **Add Provider**, the Models view lists the models those providers serve, the Prompts and Tools views browse the prompt and tool libraries, the Agents view defines agents from them, the Swarms view groups agents into swarms, and the other views are empty for now. The window opens at the top left, beside the icon.
+The first icon is **My Little Whale**, the entry point to the agent manager. Its window shows a sidebar of locations; the Inference Providers view offers **Add Provider**, the Models view lists the models those providers serve, the Prompts and Tools views browse the prompt and tool libraries, the Agents view defines agents from them, the Swarms view groups agents into swarms, the Harnesses view sets how swarms run, and the other views are empty for now. The window opens at the top left, beside the icon.
 
 ## Inference providers
 
@@ -134,6 +136,26 @@ An agent chooses which agent to launch as DeepSeek Harness and Kilo do it: the l
 
 [`swarm-harness.mjs`](swarm-harness.mjs) holds the rules a harness applies while a swarm runs: instance names, admitting a launch against both limits, who may stop whom, and whether another agent's context fits. The form only defines swarms; they cannot run yet.
 
+## Harnesses
+
+The Harnesses view works like Swarms: **Add Harness** first, then the saved harnesses; a right click offers **Duplicate** and **Delete**, dragging reorders, and a right click on the empty view sorts alphabetically. A green dot marks a harness that runs at least one swarm. A harness runs one or more swarms: it enforces what each swarm allows and adds options of its own. Its form holds:
+
+- a **name**, and **Start from**: DeepSeek Harness (the default), Kilo Code, or Unsloth Studio. Choosing one puts back that harness's values in every option; an option it does not have takes DeepSeek Harness's. Hovering an option shows what each harness calls it, or "—" where it has none;
+- its **swarms**, picked in order. Under each swarm, read-only, what the harness inherits from it and enforces: its agents and which run when it starts, whether agents switch their own model and effort, subagents (which, how many at the same time, how many in all, who stops whom), messages, and the memory table. They are changed in the swarm;
+- the options gathered from the three harnesses, by group: **Turns** (steps before an agent must answer in text, tool calls per turn, tool calls at the same time, seconds a tool call may run, retries of a failed model request), **Repeated tool calls** (what happens when an agent calls the same tool with the same arguments several times in a row, and after how many), **Tool calls** (repairing malformed calls, nudging a model that stops at a plan), **Tool output** (lines and bytes an agent sees), and **Subagents** (how deep they nest). A number that may be unlimited has **No limit**;
+- **Context compaction**: **The same for every agent**, or **Choose for each agent**, which shows the options once per agent of the harness's swarms, each starting from the shared values. The options: whether to compact automatically, how (summarize the older turns, drop the oldest turns, or keep only the latest turn), sliders for the share of the window at which to compact, the share of recent context kept word for word (always under the first), and the extra share dropped when dropping turns; then the recent turns kept, tokens kept free, the summary's length, further compactions and overflow retries, and cutting long tool results.
+
+| Option | DeepSeek Harness | Kilo Code | Unsloth Studio |
+|---|---|---|---|
+| Tool calls at the same time | 10 | — | — |
+| Repeated calls | Remind at 3 (then 5, 8) | Ask the user at 3 | Answer the second with its result |
+| Tool calls per turn, tool timeout | — | — | 50, 300 s |
+| Tool output | — | 2000 lines, 51200 bytes | — |
+| Compact at | 75% | when the window is full (100%, less 20000 tokens) | 75% |
+| Kept word for word | 16% | a quarter, at most 2 turns | — (drops 25% extra) |
+
+[`public/harness.js`](public/harness.js) lists every option with its range, what each harness calls it, and its values. The form only defines harnesses; they cannot run yet, as swarms cannot.
+
 ## Saved layout
 
 Icon positions are kept by the server, not by the browser, so the desktop looks the same from any browser and after a restart. [`server.mjs`](server.mjs) stores them in `~/.littlewhale/desktop.json`; set `LITTLEWHALE_HOME` to use another folder.
@@ -166,9 +188,14 @@ Icon positions are kept by the server, not by the browser, so the desktop looks 
 | `PUT /api/swarms/<id>` | Replaces a swarm's fields |
 | `DELETE /api/swarms/<id>` | Removes a swarm |
 | `PUT /api/swarms/order` | Reorders the swarms from `{"ids": [...]}` |
+| `GET /api/harnesses` | Returns the harnesses in order: `{"harnesses": [{"id", "name", "preset", "swarmIds", "run": {"<option>": value}, "compaction": {"scope": "all" \| "perAgent", "all": {"<option>": value}, "agents": {"<agentId>": {"<option>": value}}}}]}`. A number without limit is `null`. Swarms and agents that no longer exist are left out |
+| `POST /api/harnesses` | Adds a harness from those fields; missing ones take their preset's value |
+| `PUT /api/harnesses/<id>` | Replaces a harness's fields |
+| `DELETE /api/harnesses/<id>` | Removes a harness |
+| `PUT /api/harnesses/order` | Reorders the harnesses from `{"ids": [...]}` |
 | `GET /api/providers/status` | Returns `{"<id>": {"online", "models", "reason"}}`: `online` is `true` for a connected provider, `false` for one that is not, and `null` for one LittleWhale cannot check yet; `models` is how many models it lists, or `null`; `reason` says why it is not online (`no-key`, `no-url`, `key-rejected`, `http-<status>`, `unreachable`, `unchecked`), or `null` |
 
-Providers are stored in `~/.littlewhale/providers.json`, readable only by the user, because it holds the API keys in plain text. Agents are stored in `~/.littlewhale/agents.json`, and swarms in `~/.littlewhale/swarms.json`.
+Providers are stored in `~/.littlewhale/providers.json`, readable only by the user, because it holds the API keys in plain text. Agents are stored in `~/.littlewhale/agents.json`, swarms in `~/.littlewhale/swarms.json`, and harnesses in `~/.littlewhale/harnesses.json`.
 
 Positions are in pixels from the top-left corner. An icon that would fall outside a smaller viewport is shown at the nearest edge, and its saved position is kept.
 

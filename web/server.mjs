@@ -1,7 +1,7 @@
 // Server for the LittleWhale Web interface: serves web/public at /, keeps the desktop
 // layout (icon positions) on disk behind /api/desktop, the inference providers behind /api/providers, and the
 // models those providers serve behind /api/models, the agents behind /api/agents, the swarms behind /api/swarms,
-// and the prompt and tool libraries behind /api/prompts and /api/tools.
+// the harnesses behind /api/harnesses, and the prompt and tool libraries behind /api/prompts and /api/tools.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -15,6 +15,7 @@ import { allPrompts, listPrompts, readPrompt } from "./prompt-library.mjs";
 import { allTools, listTools, readTool } from "./tool-library.mjs";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 import { CUSTOM, CUSTOM_APIS, catalogEntry } from "./public/provider-catalog.js";
+import { normalizeHarness } from "./public/harness.js";
 import { normalizeSwarm } from "./public/swarm.js";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
@@ -26,6 +27,7 @@ const providersFile = join(home, "providers.json");
 const modelSettingsFile = join(home, "model-settings.json");
 const agentsFile = join(home, "agents.json");
 const swarmsFile = join(home, "swarms.json");
+const harnessesFile = join(home, "harnesses.json");
 const types = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -37,9 +39,11 @@ const ICON_ROUTE = /^\/api\/desktop\/icons\/([a-z0-9-]{1,64})$/;
 const PROVIDER_ROUTE = /^\/api\/providers\/([a-f0-9-]{36})$/;
 const AGENT_ROUTE = /^\/api\/agents\/([a-f0-9-]{36})$/;
 const SWARM_ROUTE = /^\/api\/swarms\/([a-f0-9-]{36})$/;
+const HARNESS_ROUTE = /^\/api\/harnesses\/([a-f0-9-]{36})$/;
 const UUID = /^[a-f0-9-]{36}$/;
 const MAX_BODY = 16 * 1024;
 const MAX_AGENT_BODY = 256 * 1024; // an agent may carry prompt text of its own
+const MAX_HARNESS_BODY = 128 * 1024; // a harness may hold a compaction for each agent
 
 let writing = Promise.resolve(); // serializes updates of the state files
 
@@ -102,6 +106,10 @@ async function api(req, res, path) {
   }
   if (path.startsWith("/api/swarms")) {
     await swarmsApi(req, res, path);
+    return;
+  }
+  if (path.startsWith("/api/harnesses")) {
+    await harnessesApi(req, res, path);
     return;
   }
   if (path.startsWith("/api/providers")) {
@@ -699,6 +707,96 @@ async function updateSwarms(change) {
   writing = writing.catch(() => {}).then(async () => {
     result = change(await readSwarms());
     await writeState(swarmsFile, { swarms: result });
+  });
+  await writing;
+  return result;
+}
+
+/**
+ * Harnesses, kept in harnesses.json in the order the user arranged them. A harness runs one or more swarms with
+ * options of its own and a compaction of each agent's context (web/public/harness.js checks and completes its
+ * fields). Swarms and agents that no longer exist are left out.
+ *   GET    /api/harnesses           {harnesses: [...]}
+ *   POST   /api/harnesses           add one from {name, preset, swarmIds, run, compaction}
+ *   PUT    /api/harnesses/<id>      replace one's fields
+ *   DELETE /api/harnesses/<id>      remove one
+ *   PUT    /api/harnesses/order     reorder from {ids: [...]}
+ */
+async function harnessesApi(req, res, path) {
+  if (path === "/api/harnesses" && req.method === "GET") {
+    json(res, 200, { harnesses: await readHarnesses() });
+    return;
+  }
+  if (path === "/api/harnesses/order" && req.method === "PUT") {
+    const ids = (await readJson(req))?.ids;
+    if (!Array.isArray(ids)) {
+      json(res, 400, { error: "Expected {\"ids\": [...]}." });
+      return;
+    }
+    json(res, 200, { harnesses: await updateHarnesses((harnesses) => inOrder(harnesses, ids)) });
+    return;
+  }
+  const route = HARNESS_ROUTE.exec(path);
+  const adds = path === "/api/harnesses" && req.method === "POST";
+  if (adds || (route && req.method === "PUT")) {
+    const fields = normalizeHarness(await readJson(req, MAX_HARNESS_BODY), await knownForHarnesses());
+    if (!fields) {
+      json(res, 400, { error: HARNESS_SHAPE });
+      return;
+    }
+    let saved = null;
+    await updateHarnesses((harnesses) => {
+      if (adds) {
+        saved = { id: randomUUID(), ...fields };
+        return [...harnesses, saved];
+      }
+      return harnesses.map((harness) => {
+        if (harness.id !== route[1]) return harness;
+        saved = { id: harness.id, ...fields };
+        return saved;
+      });
+    });
+    if (saved) json(res, adds ? 201 : 200, saved);
+    else json(res, 404, { error: "No such harness." });
+    return;
+  }
+  if (route && req.method === "DELETE") {
+    await updateHarnesses((harnesses) => harnesses.filter((harness) => harness.id !== route[1]));
+    json(res, 200, { deleted: route[1] });
+    return;
+  }
+  json(res, 404, { error: "Not found" });
+}
+
+const HARNESS_SHAPE =
+  'Expected a harness like {"name": "LittleWhale", "preset": "deepseek", "swarmIds": [...], "run": {...}, "compaction": {"scope": "all", "all": {...}, "agents": {}}}; see web/public/harness.js for the options and their ranges.';
+
+async function knownForHarnesses() {
+  return { swarmIds: new Set((await readSwarms()).map((swarm) => swarm.id)), agentIds: await agentIds() };
+}
+
+async function readHarnesses() {
+  let stored;
+  try {
+    stored = JSON.parse(await readFile(harnessesFile, "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+  }
+  const known = await knownForHarnesses();
+  const harnesses = [];
+  for (const value of Array.isArray(stored?.harnesses) ? stored.harnesses : []) {
+    const fields = normalizeHarness(value, known);
+    if (fields && typeof value.id === "string" && UUID.test(value.id)) harnesses.push({ id: value.id, ...fields });
+  }
+  return harnesses;
+}
+
+/** Apply a change to the stored harnesses, one change at a time, and return the result. */
+async function updateHarnesses(change) {
+  let result;
+  writing = writing.catch(() => {}).then(async () => {
+    result = change(await readHarnesses());
+    await writeState(harnessesFile, { harnesses: result });
   });
   await writing;
   return result;

@@ -1634,3 +1634,187 @@ body {
   color: rgb(221 221 221 / 0.75);
   font-size: 12px;
 }
+
+/* The harness form: the swarm form, with what a swarm hands down under its chip, rows of options, and sliders. */
+.harness-form {
+  width: min(700px, 100%);
+}
+
+.harness-options {
+  display: grid;
+  gap: 10px;
+}
+
+.harness-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 260px);
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.harness-option.harness-toggle {
+  grid-template-columns: 1fr;
+}
+
+.provider-form .harness-label {
+  display: block;
+  color: var(--lw-light);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.harness-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.harness-input select {
+  width: 100%;
+  min-width: 0;
+}
+
+.harness-input input[type="number"] {
+  width: 110px;
+}
+
+.harness-input input[type="number"]:disabled {
+  color: rgb(221 221 221 / 0.35);
+}
+
+.provider-form .harness-input label.swarm-check {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* A slider like DeepSeek Harness's: a thin track filled up to the thumb, and the value beside it. */
+.provider-form .harness-input input[type="range"] {
+  --fill: 50%;
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--lw-lilac) var(--fill), rgb(189 170 241 / 0.2) var(--fill));
+  clip-path: none;
+  cursor: pointer;
+  appearance: none;
+}
+
+.harness-input input[type="range"]::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--lw-lilac);
+  border-radius: 50%;
+  background: var(--lw-purple);
+  appearance: none;
+}
+
+.harness-input input[type="range"]::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--lw-lilac);
+  border-radius: 50%;
+  background: var(--lw-purple);
+}
+
+.harness-input input[type="range"]:focus-visible {
+  outline: 2px solid var(--lw-lilac);
+  outline-offset: 4px;
+}
+
+.harness-input output {
+  flex: none;
+  width: 40px;
+  color: var(--lw-lilac);
+  font-size: 12px;
+  text-align: right;
+}
+
+.harness-agent {
+  padding: 8px 10px;
+  border: 1px solid rgb(189 170 241 / 0.2);
+}
+
+.harness-agent + .harness-agent {
+  margin-top: 8px;
+}
+
+.harness-agent summary {
+  color: var(--lw-lilac);
+  font-size: 13px;
+  cursor: default;
+}
+
+.harness-agent[open] summary {
+  margin-bottom: 10px;
+}
+
+/* What a swarm hands down to the harness: read-only, dimmed, under the swarm's chip. */
+.harness-inherited {
+  margin: 4px 0 6px 12px;
+  padding: 8px 10px;
+  border-left: 2px solid rgb(189 170 241 / 0.35);
+  background: rgb(30 30 34 / 0.35);
+  color: rgb(221 221 221 / 0.6);
+  font-size: 12px;
+}
+
+.harness-inherited:empty {
+  display: none;
+}
+
+.harness-inherited-title {
+  margin: 0 0 6px;
+  color: rgb(221 221 221 / 0.45);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.harness-inherited dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 12px;
+  margin: 0;
+}
+
+.harness-inherited dt {
+  color: rgb(221 221 221 / 0.5);
+}
+
+.harness-inherited dd {
+  margin: 0;
+  color: rgb(221 221 221 / 0.75);
+}
+
+.harness-inherited table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.harness-inherited caption {
+  color: rgb(221 221 221 / 0.5);
+  text-align: left;
+}
+
+.harness-inherited th,
+.harness-inherited td {
+  padding: 3px 6px 3px 0;
+  font-weight: 400;
+  text-align: left;
+}
+
+.harness-inherited thead th {
+  color: rgb(221 221 221 / 0.45);
+  border-bottom: 1px solid rgb(189 170 241 / 0.15);
+}
+
+.harness-inherited td[data-access="none"] {
+  color: rgb(221 221 221 / 0.35);
+}

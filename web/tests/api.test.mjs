@@ -100,3 +100,29 @@ test("a swarm forgets an agent that was deleted", async () => {
   const unknown = await call("POST", "/api/swarms", { name: "Ghost", agents: [{ agentId: extra.id }] });
   assert.deepEqual(unknown.body.agents, []);
 });
+
+test("harnesses are added, listed, changed, reordered, and removed", async () => {
+  const [swarm] = (await call("GET", "/api/swarms")).body.swarms;
+  assert.ok(swarm, "an earlier test left a swarm");
+  assert.deepEqual((await call("GET", "/api/harnesses")).body, { harnesses: [] });
+  const created = await call("POST", "/api/harnesses", { name: "Main", swarmIds: [swarm.id] });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.preset, "deepseek");
+  assert.deepEqual(created.body.swarmIds, [swarm.id]);
+  assert.equal(created.body.compaction.all.thresholdPercent, 75);
+  const second = await call("POST", "/api/harnesses", { name: "Kilo-like", preset: "kilo" });
+  const changed = await call("PUT", `/api/harnesses/${created.body.id}`, { ...created.body, run: { ...created.body.run, maxSteps: 30 } });
+  assert.equal(changed.body.run.maxSteps, 30);
+  const reordered = await call("PUT", "/api/harnesses/order", { ids: [second.body.id, created.body.id] });
+  assert.deepEqual(reordered.body.harnesses.map((harness) => harness.name), ["Kilo-like", "Main"]);
+  assert.equal((await call("POST", "/api/harnesses", { run: { maxParallelToolCalls: 0 } })).status, 400);
+  assert.equal((await call("PUT", "/api/harnesses/99999999-9999-4999-8999-999999999999", { name: "Gone" })).status, 404);
+  await call("DELETE", `/api/harnesses/${second.body.id}`);
+  assert.deepEqual((await call("GET", "/api/harnesses")).body.harnesses.map((harness) => harness.name), ["Main"]);
+});
+
+test("a harness forgets a swarm that was deleted", async () => {
+  const [harness] = (await call("GET", "/api/harnesses")).body.harnesses;
+  await call("DELETE", `/api/swarms/${harness.swarmIds[0]}`);
+  assert.deepEqual((await call("GET", "/api/harnesses")).body.harnesses[0].swarmIds, []);
+});
