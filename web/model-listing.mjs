@@ -16,6 +16,7 @@ const TIMEOUT = 5000;
  * @property {string | null} created         release date, YYYY-MM-DD
  * @property {string | null} description
  * @property {object | null} reasoning   OpenRouter's description of the model's reasoning, for its effort levels
+ * @property {boolean | null} tools      whether the model calls tools, when the listing says; null when it does not
  */
 
 /**
@@ -119,7 +120,113 @@ function normalize(id, raw) {
     created: date(raw.created ?? raw.created_at),
     description: typeof raw.description === "string" ? raw.description.slice(0, 600) : null,
     reasoning: raw.reasoning && typeof raw.reasoning === "object" && !Array.isArray(raw.reasoning) ? raw.reasoning : null,
+    tools: toolSupport(raw),
   };
+}
+
+/**
+ * Whether a listing says the model calls tools: OpenRouter's `supported_parameters`, or a `capabilities` list or
+ * map (LM Studio, Ollama, and others). Null when the listing does not say.
+ */
+function toolSupport(raw) {
+  if (Array.isArray(raw.supported_parameters)) return raw.supported_parameters.includes("tools");
+  const capabilities = raw.capabilities;
+  if (Array.isArray(capabilities)) return capabilities.some((item) => TOOL_CAPABILITIES.has(String(item).toLowerCase())) || null;
+  if (capabilities && typeof capabilities === "object") {
+    for (const name of TOOL_CAPABILITIES) if (typeof capabilities[name] === "boolean") return capabilities[name];
+  }
+  return null;
+}
+const TOOL_CAPABILITIES = new Set(["tools", "tool_use", "tool_calling", "function_calling"]);
+
+/** A provider's protocol, base URL, and key, as its model listing uses them; null base when it has none. */
+function endpointOf(provider) {
+  const entry = catalogEntry(provider.kind);
+  return {
+    api: provider.kind === CUSTOM ? provider.api : entry?.api,
+    base: (provider.baseURL || entry?.baseURL || "").replace(/\/+$/, ""),
+    key: provider.apiKey || (entry?.keyEnv && process.env[entry.keyEnv]) || "",
+  };
+}
+
+const PROBE_TIMEOUT = 30000;
+const PROBE_TOOL = { name: "ping", description: "Answers ping. Call it when asked to.", properties: { reply: { type: "string", description: "Any word." } } };
+
+/**
+ * Ask a provider whether one of its models calls tools, with the smallest request that offers it a tool. A
+ * server like Ollama that describes a model (`/api/show`) answers without a request to the model; it also tells
+ * the context window. `tools` is true when the request with a tool is accepted, false when it is refused for the
+ * tool, and null when the answer says neither; `reason` says why.
+ * @returns {Promise<{ tools: boolean | null, contextWindow: number | null, reason: string | null }>}
+ */
+export async function probeModel(provider, modelId) {
+  const { api, base, key } = endpointOf(provider);
+  if (!base) return { tools: null, contextWindow: null, reason: "The provider has no base URL." };
+  const shown = api === "openai" ? await ollamaShow(base, modelId) : null;
+  if (shown && shown.tools !== null) return { ...shown, reason: null };
+  const request = probeRequest(api, base, key, modelId);
+  if (!request) return { tools: null, contextWindow: shown?.contextWindow ?? null, reason: "LittleWhale cannot ask this kind of provider yet." };
+  try {
+    const response = await fetch(request.url, { method: "POST", headers: { "content-type": "application/json", ...request.headers }, body: JSON.stringify(request.body), signal: AbortSignal.timeout(PROBE_TIMEOUT) });
+    const text = await response.text().catch(() => "");
+    const contextWindow = shown?.contextWindow ?? null;
+    if (response.ok) return { tools: true, contextWindow, reason: null };
+    const detail = text.replace(/\s+/g, " ").slice(0, 300);
+    if ([400, 404, 422, 501].includes(response.status) && /tool|function/i.test(text)) return { tools: false, contextWindow, reason: `The provider refused a request with a tool: ${detail}` };
+    return { tools: null, contextWindow, reason: `The provider answered HTTP ${response.status}${detail ? `: ${detail}` : ""}` };
+  } catch (error) {
+    return { tools: null, contextWindow: shown?.contextWindow ?? null, reason: `The provider did not answer: ${error?.message ?? error}` };
+  }
+}
+
+function probeRequest(api, base, key, modelId) {
+  const ask = "Call the ping tool.";
+  const schema = { type: "object", properties: PROBE_TOOL.properties };
+  if (api === "openai") {
+    return {
+      url: `${base}/chat/completions`,
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+      body: { model: modelId, messages: [{ role: "user", content: ask }], tools: [{ type: "function", function: { name: PROBE_TOOL.name, description: PROBE_TOOL.description, parameters: schema } }], max_tokens: 64 },
+    };
+  }
+  if (api === "anthropic") {
+    return {
+      url: `${base.replace(/\/v1$/, "")}/v1/messages`,
+      headers: { "anthropic-version": "2023-06-01", ...(key ? { "x-api-key": key } : {}) },
+      body: { model: modelId, max_tokens: 64, messages: [{ role: "user", content: ask }], tools: [{ name: PROBE_TOOL.name, description: PROBE_TOOL.description, input_schema: schema }] },
+    };
+  }
+  if (api === "google") {
+    return {
+      url: `${base}/models/${encodeURIComponent(modelId)}:generateContent`,
+      headers: key ? { "x-goog-api-key": key } : {},
+      body: {
+        contents: [{ role: "user", parts: [{ text: ask }] }],
+        tools: [{ functionDeclarations: [{ name: PROBE_TOOL.name, description: PROBE_TOOL.description, parameters: { type: "OBJECT", properties: { reply: { type: "STRING" } } } }] }],
+        generationConfig: { maxOutputTokens: 64 },
+      },
+    };
+  }
+  return null;
+}
+
+/** What an Ollama server tells of a model: whether it calls tools and its context window; null elsewhere. */
+async function ollamaShow(base, modelId) {
+  try {
+    const response = await fetch(`${base.replace(/\/v1$/, "")}/api/show`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: modelId }), signal: AbortSignal.timeout(5000) });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+    const body = await response.json();
+    const contextKey = Object.keys(body?.model_info ?? {}).find((key) => key.endsWith(".context_length"));
+    return {
+      tools: Array.isArray(body?.capabilities) ? body.capabilities.includes("tools") : null,
+      contextWindow: contextKey ? count(body.model_info[contextKey]) : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function count(...values) {

@@ -1,0 +1,17 @@
+{
+  "id": "1e0a0000-0000-4000-8000-000000000001",
+  "name": "Workflow Wizard",
+  "description": "Builds a workflow from what the user wants: the prompts, tools, agents, swarms, and harnesses it needs, then the workflow. The Workflow Creator Wizard runs it, with the model chosen there.",
+  "toolDescription": "Creates LittleWhale workflows from a goal and a description, through LittleWhale's API and its source code.",
+  "models": [],
+  "prompts": [{ "path": "littlewhale/agents/workflow-wizard.md" }],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/write.json",
+    "vendor/deepseek-harness/files/edit.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/planning/todo-write.json"
+  ]
+}

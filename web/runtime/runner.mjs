@@ -137,11 +137,13 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
         await mkdir(logs, { recursive: true });
         const file = traceFile(logs, nodeId);
         let writing = Promise.resolve();
+        let failure = null; // why the agent's last turn ended in an error, as DeepSeek Harness says it
         const result = await entry.session.run(text, {
           onNotification: (notification) => {
             const detail = describe(notification);
             if (detail) activity.set(id, detail);
             const event = notification.params?.event;
+            if (event?.type === "turn/end" && event.data?.reason?.kind === "error") failure = event.data.reason.error?.message ?? null;
             if (notification.method !== "session.event" || !event || UNTRACED.has(event.type)) return;
             const line = `${JSON.stringify({ sessionId: notification.params.sessionId, type: event.type, seq: event.seq, time: event.time, data: shorten(event.data) })}\n`;
             writing = writing.then(() => appendFile(file, line)).catch(() => {});
@@ -149,7 +151,7 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
         });
         await writing;
         const failed = result.finishReason === "error";
-        answer = { text: result.finalResponse || (failed ? "The agent stopped with an error." : "(no answer)"), error: failed, sessionId: result.sessionId };
+        answer = { text: result.finalResponse || (failed ? `The agent stopped with an error${failure ? `: ${failure}` : "."}` : "(no answer)"), error: failed, sessionId: result.sessionId };
       } catch (error) {
         answer = { text: error?.message ?? String(error), error: true, sessionId: null };
       } finally {

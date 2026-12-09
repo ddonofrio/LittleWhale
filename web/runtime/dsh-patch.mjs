@@ -129,7 +129,8 @@ export function buildPatch({ harness, swarms, agents, providers, prompts, toolId
   for (const { provider, models } of usedProviders.values()) {
     const entry = catalogEntry(provider.kind);
     const route = {};
-    const key = provider.apiKey || (entry?.keyEnv && process.env[entry.keyEnv]) || "";
+    // A custom provider without a key is a local server that needs none; DeepSeek Harness still asks for one.
+    const key = provider.apiKey || (entry?.keyEnv && process.env[entry.keyEnv]) || (provider.kind === CUSTOM ? "none" : "");
     if (key) {
       const name = `LITTLEWHALE_KEY_${++keyNumber}`;
       env[name] = key;

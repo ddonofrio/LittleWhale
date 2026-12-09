@@ -103,7 +103,7 @@ export function renderLibrary(list, view, library) {
 
 const count = (n, [one, many]) => `${n} ${n === 1 ? one : many}`;
 
-function folderSvg() {
+export function folderSvg() {
   return `<svg viewBox="0 0 64 64" aria-hidden="true">${FACE_DEFS}
     <path d="${FOLDER}" transform="translate(5 5)" fill="#3B21A0" stroke="#7A63D0"/>
     <path d="M56 18l5 5M56 48l5 5M5 48l5 5" stroke="#7A63D0"/>

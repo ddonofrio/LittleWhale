@@ -170,5 +170,10 @@ export function renderMyLittleWhale(body) {
     if (location.view) stopView = location.view(items, view);
   }
 
+  // Another window can show a location: `body.showLocation("workflows")`.
+  body.showLocation = (id) => {
+    const location = LOCATIONS.find((item) => item.id === id);
+    if (location) select(location);
+  };
   select(LOCATIONS[0]);
 }

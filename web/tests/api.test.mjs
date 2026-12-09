@@ -29,7 +29,16 @@ after(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
+/** A request to the server; lists leave out the predefined items, which `callRaw` keeps. */
 async function call(method, path, body) {
+  const answer = await callRaw(method, path, body);
+  for (const key of ["agents", "swarms", "harnesses"]) {
+    if (Array.isArray(answer.body?.[key]) && path.startsWith(`/api/${key}`)) answer.body[key] = answer.body[key].filter((item) => !item.builtin);
+  }
+  return answer;
+}
+
+async function callRaw(method, path, body) {
   const response = await fetch(base + path, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
   return { status: response.status, body: await response.json() };
 }
@@ -249,4 +258,42 @@ test("a run's settings change while it runs; environments rename with their fold
   assert.equal(folders.path, home);
   assert.ok(folders.folders.includes("elsewhere"));
   await call("POST", `/api/runs/${launched.id}/stop`);
+});
+
+test("the predefined Workflow Wizard comes first, cannot change, and duplicates into the user's own", async () => {
+  const agents = (await callRaw("GET", "/api/agents")).body.agents;
+  const wizard = agents.find((agent) => agent.builtin && agent.name === "Workflow Wizard");
+  assert.ok(wizard, "the Workflow Wizard agent is listed");
+  assert.equal(agents[0].id, wizard.id);
+  assert.deepEqual(wizard.prompts, [{ path: "littlewhale/agents/workflow-wizard.md" }]);
+  assert.equal((await callRaw("GET", `/api/prompts?file=${wizard.prompts[0].path}`)).status, 200);
+  const swarm = (await callRaw("GET", "/api/swarms")).body.swarms.find((item) => item.builtin);
+  assert.deepEqual(swarm.agents.map((member) => member.agentId), [wizard.id]);
+  const harness = (await callRaw("GET", "/api/harnesses")).body.harnesses.find((item) => item.builtin);
+  assert.deepEqual(harness.swarmIds, [swarm.id]);
+  assert.equal((await callRaw("PUT", `/api/agents/${wizard.id}`, { name: "Mine" })).status, 403);
+  assert.equal((await callRaw("DELETE", `/api/swarms/${swarm.id}`)).status, 403);
+  assert.equal((await callRaw("PUT", `/api/harnesses/${harness.id}`, { name: "Mine" })).status, 403);
+  const { id, builtin, ...fields } = wizard;
+  const copy = await callRaw("POST", "/api/agents", { ...fields, name: "Workflow Wizard copy" });
+  assert.equal(copy.status, 201);
+  assert.equal(copy.body.builtin, undefined);
+  // Reordering the user's own keeps the predefined ones first.
+  const ordered = await callRaw("PUT", "/api/agents/order", { ids: [copy.body.id] });
+  assert.equal(ordered.body.agents[0].id, wizard.id);
+  await callRaw("DELETE", `/api/agents/${copy.body.id}`);
+});
+
+test("the wizard offers LittleWhale's own folder and refuses what cannot start", async () => {
+  const wizard = (await callRaw("GET", "/api/wizard")).body;
+  assert.equal(wizard.session, null);
+  assert.equal(wizard.minContext, 100000);
+  assert.equal(wizard.folder, fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, ""));
+  assert.equal((await callRaw("POST", "/api/wizard", { providerId: "x", modelId: "y", folder: wizard.folder })).status, 400);
+  const missing = await callRaw("POST", "/api/wizard", { providerId: "99999999-9999-4999-8999-999999999999", modelId: "m", folder: tmpdir(), goal: "Compare agents" });
+  assert.equal(missing.status, 400);
+  assert.match(missing.body.error, /LittleWhale's source/);
+  const unknown = await callRaw("POST", "/api/wizard", { providerId: "99999999-9999-4999-8999-999999999999", modelId: "m", folder: wizard.folder, goal: "Compare agents" });
+  assert.equal(unknown.status, 404);
+  assert.equal((await callRaw("POST", "/api/wizard/99999999-9999-4999-8999-999999999999/messages", { text: "hi" })).status, 404);
 });

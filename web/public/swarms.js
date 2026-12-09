@@ -4,6 +4,7 @@
 // they message each other, and which of the swarm's memories each may read or write. Confirm or the close button
 // saves; when the swarm asks tools of an agent that lacks them, a dialog offers to add them to the agents.
 import { request } from "/api.js";
+import { builtinFolder, lockBuiltin } from "/builtin-items.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
@@ -19,6 +20,7 @@ const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** Fill the view's item list with Add Swarm and the saved swarms. */
 export function renderSwarms(list, view) {
   let swarms = [];
+  const folder = builtinFolder("Swarms", () => draw());
 
   const refresh = async () => {
     swarms = (await request("GET", "/api/swarms")).swarms;
@@ -28,7 +30,9 @@ export function renderSwarms(list, view) {
   function draw() {
     const add = iconItem({ label: "Add Swarm", svg: plusSvg(), className: "finder-add" });
     onOpen(add.firstChild, () => openSwarm(normalizeSwarm({})));
-    const items = swarms.map((swarm) => {
+    const builtins = swarms.filter((swarm) => swarm.builtin);
+    const shown = folder.open ? builtins : swarms.filter((swarm) => !swarm.builtin);
+    const items = shown.map((swarm) => {
       const li = iconItem({ label: swarm.name, svg: swarmSvg() });
       const button = li.firstChild;
       button.dataset.swarm = swarm.id;
@@ -47,14 +51,14 @@ export function renderSwarms(list, view) {
           at: { x: event.clientX, y: event.clientY },
           items: [
             { label: "Duplicate", action: () => duplicate(swarm) },
-            { label: "Delete", action: () => remove(swarm) },
+            ...(swarm.builtin ? [] : [{ label: "Delete", action: () => remove(swarm) }]),
           ],
         });
       });
-      makeReorderable(button, li, "[data-swarm]", (ids) => saveOrder(ids));
+      if (!swarm.builtin) makeReorderable(button, li, "[data-swarm]", (ids) => saveOrder(ids));
       return li;
     });
-    list.replaceChildren(add, ...items);
+    list.replaceChildren(...folder.head(add, builtins.length), ...items);
   }
 
   async function remove(swarm) {
@@ -400,6 +404,10 @@ function showForm(win, swarm, agents) {
     if (changed || (confirmed && swarm.id)) await offerMissingTools(current, effortAgents(memberIds()));
   };
   setWindowCloseHandler(win, () => save().catch((error) => console.warn("LittleWhale: could not save the swarm.", error)));
+  if (swarm.builtin) {
+    lockBuiltin(win, form, { item: swarm, noun: "swarm", url: "/api/swarms", changed: "swarms-changed" });
+    return;
+  }
   el.name.addEventListener("input", () => setWindowTitle(win, el.name.value.trim() || "New Swarm"));
   form.addEventListener("submit", (event) => {
     event.preventDefault();

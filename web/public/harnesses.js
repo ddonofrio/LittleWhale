@@ -4,6 +4,7 @@
 // values or from another harness's; then how each agent's context window is compacted, the same for every agent
 // or chosen for each. Confirm or the close button saves.
 import { request } from "/api.js";
+import { builtinFolder, lockBuiltin } from "/builtin-items.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import {
   COMPACTION_OPTIONS,
@@ -30,6 +31,7 @@ const presetLabel = (id) => PRESETS.find((preset) => preset.id === id)?.label ??
 /** Fill the view's item list with Add Harness and the saved harnesses. */
 export function renderHarnesses(list, view) {
   let harnesses = [];
+  const folder = builtinFolder("Harnesses", () => draw());
 
   const refresh = async () => {
     harnesses = (await request("GET", "/api/harnesses")).harnesses;
@@ -39,7 +41,9 @@ export function renderHarnesses(list, view) {
   function draw() {
     const add = iconItem({ label: "Add Harness", svg: plusSvg(), className: "finder-add" });
     onOpen(add.firstChild, () => openHarness(newHarness()));
-    const items = harnesses.map((harness) => {
+    const builtins = harnesses.filter((harness) => harness.builtin);
+    const shown = folder.open ? builtins : harnesses.filter((harness) => !harness.builtin);
+    const items = shown.map((harness) => {
       const li = iconItem({ label: harness.name, svg: harnessSvg() });
       const button = li.firstChild;
       button.dataset.harness = harness.id;
@@ -58,14 +62,14 @@ export function renderHarnesses(list, view) {
           at: { x: event.clientX, y: event.clientY },
           items: [
             { label: "Duplicate", action: () => duplicate(harness) },
-            { label: "Delete", action: () => remove(harness) },
+            ...(harness.builtin ? [] : [{ label: "Delete", action: () => remove(harness) }]),
           ],
         });
       });
-      makeReorderable(button, li, "[data-harness]", (ids) => saveOrder(ids));
+      if (!harness.builtin) makeReorderable(button, li, "[data-harness]", (ids) => saveOrder(ids));
       return li;
     });
-    list.replaceChildren(add, ...items);
+    list.replaceChildren(...folder.head(add, builtins.length), ...items);
   }
 
   async function remove(harness) {
@@ -284,6 +288,10 @@ function showForm(win, harness, swarms, agents) {
     document.dispatchEvent(new Event("harnesses-changed"));
   };
   setWindowCloseHandler(win, () => save().catch((error) => console.warn("LittleWhale: could not save the harness.", error)));
+  if (harness.builtin) {
+    lockBuiltin(win, form, { item: harness, noun: "harness", url: "/api/harnesses", changed: "harnesses-changed" });
+    return;
+  }
   el.name.addEventListener("input", () => setWindowTitle(win, el.name.value.trim() || "New Harness"));
   form.addEventListener("submit", (event) => {
     event.preventDefault();

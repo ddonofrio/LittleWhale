@@ -7,6 +7,7 @@
 // the agents alphabetically. A dot on each icon is green when the agent has a model and a prompt, and gray while it
 // lacks one.
 import { request } from "/api.js";
+import { builtinFolder, lockBuiltin } from "/builtin-items.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
@@ -24,6 +25,7 @@ const HEAD = "M10 14h36l4 4v36H14l-4-4Z";
 /** Fill the view's item list with Add Agent and the saved agents. */
 export function renderAgents(list, view) {
   let agents = [];
+  const folder = builtinFolder("Agents", () => draw());
 
   const refresh = async () => {
     agents = (await request("GET", "/api/agents")).agents;
@@ -33,7 +35,9 @@ export function renderAgents(list, view) {
   function draw() {
     const add = iconItem({ label: "Add Agent", svg: plusSvg(), className: "finder-add" });
     onOpen(add.firstChild, () => openAgent({ ...EMPTY_AGENT }));
-    const items = agents.map((agent) => {
+    const builtins = agents.filter((agent) => agent.builtin);
+    const shown = folder.open ? builtins : agents.filter((agent) => !agent.builtin);
+    const items = shown.map((agent) => {
       const li = iconItem({ label: agent.name, svg: agentSvg() });
       const button = li.firstChild;
       button.dataset.agent = agent.id;
@@ -53,14 +57,14 @@ export function renderAgents(list, view) {
           at: { x: event.clientX, y: event.clientY },
           items: [
             { label: "Duplicate", action: () => duplicate(agent) },
-            { label: "Delete", action: () => remove(agent) },
+            ...(agent.builtin ? [] : [{ label: "Delete", action: () => remove(agent) }]),
           ],
         });
       });
-      makeReorderable(button, li, "[data-agent]", (ids) => saveOrder(ids));
+      if (!agent.builtin) makeReorderable(button, li, "[data-agent]", (ids) => saveOrder(ids));
       return li;
     });
-    list.replaceChildren(add, ...items);
+    list.replaceChildren(...folder.head(add, builtins.length), ...items);
   }
 
   async function remove(agent) {
@@ -332,6 +336,10 @@ function showForm(win, agent) {
     document.dispatchEvent(new Event("agents-changed"));
   };
   setWindowCloseHandler(win, () => save().catch((error) => console.warn("LittleWhale: could not save the agent.", error)));
+  if (agent.builtin) {
+    lockBuiltin(win, form, { item: agent, noun: "agent", url: "/api/agents", changed: "agents-changed" });
+    return;
+  }
   form.elements.name.addEventListener("input", () => setWindowTitle(win, form.elements.name.value.trim() || "New Agent"));
   form.addEventListener("submit", (event) => {
     event.preventDefault();

@@ -19,6 +19,8 @@ import { normalizeHarness } from "./public/harness.js";
 import { TOOLS as SWARM_TOOL_FILES, normalizeSwarm } from "./public/swarm.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { runsApi } from "./runs-api.mjs";
+import { WIZARD, readBuiltins } from "./builtins.mjs";
+import { wizardApi } from "./wizard-api.mjs";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
 const port = Number(process.env.PORT ?? 5173);
@@ -31,6 +33,7 @@ const agentsFile = join(home, "agents.json");
 const swarmsFile = join(home, "swarms.json");
 const harnessesFile = join(home, "harnesses.json");
 const workflowsFile = join(home, "workflows.json");
+const wizardFile = join(home, "wizard.json");
 const types = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -54,17 +57,28 @@ let writing = Promise.resolve(); // serializes updates of the state files
 /** Run `task` after every update already queued, and before any queued later. */
 const serialize = (task) => (writing = writing.catch(() => {}).then(task));
 const handleRuns = runsApi({ home, readJson, json, writeState, serialize, readWorkflows: () => readWorkflows(), runtimeContext: () => runtimeContext() });
+const handleWizard = wizardApi({
+  home,
+  readJson,
+  json,
+  writeState,
+  serialize,
+  readProviders: () => readProviders(),
+  readWorkflows: () => readWorkflows(),
+  runtimeContext: () => runtimeContext(),
+  setWizardModel: (model) => serialize(() => writeState(wizardFile, { model })),
+});
 // Closing the server closes the DeepSeek Harness runtimes of the runs; running runs resume on the next start.
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, () => {
-    handleRuns.closeAll().finally(() => process.exit(0));
+    Promise.all([handleRuns.closeAll(), handleWizard.closeAll()]).finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 8000).unref();
   });
 }
 
 /** What the runtime needs to run a harness: the saved definitions, provider keys, prompt texts, and tool ids. */
 async function runtimeContext() {
-  const [harnesses, swarms, agents, providers] = await Promise.all([readHarnesses(), readSwarms(), readAgents(), readProviders()]);
+  const [harnesses, swarms, agents, providers] = await Promise.all([listHarnesses(), listSwarms(), listAgents(), readProviders()]);
   const prompts = new Map();
   const toolIds = new Map();
   for (const agent of agents) {
@@ -113,6 +127,8 @@ createServer(async (req, res) => {
     res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Not found");
   }
 }).listen(port, host, () => {
+  // Agents reach the API at this address: the Workflow Wizard, through its shell.
+  process.env.LITTLEWHALE_URL = `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
   console.log(`LittleWhale Web: http://${host}:${port}`);
 });
 
@@ -154,6 +170,7 @@ async function api(req, res, path) {
     return;
   }
   if (await handleRuns(req, res, path)) return;
+  if (await handleWizard(req, res, path)) return;
   if (path.startsWith("/api/providers")) {
     await providersApi(req, res, path);
     return;
@@ -398,7 +415,7 @@ async function listModels() {
       }
       known.providers.push(serving);
       // Each provider describes the model partly; keep whatever any of them knows.
-      for (const field of ["contextWindow", "maxOutput", "input", "price", "created", "description"]) known[field] ??= model[field];
+      for (const field of ["contextWindow", "maxOutput", "input", "price", "created", "description", "tools"]) known[field] ??= model[field];
       if (known.name === known.providers[0].modelId && model.name !== model.id) known.name = model.name;
     }
   });
@@ -515,7 +532,7 @@ async function libraryApi(req, res, list, read, all) {
  */
 async function agentsApi(req, res, path) {
   if (path === "/api/agents" && req.method === "GET") {
-    json(res, 200, { agents: await readAgents() });
+    json(res, 200, { agents: await listAgents() });
     return;
   }
   if (path === "/api/agents" && req.method === "POST") {
@@ -535,10 +552,15 @@ async function agentsApi(req, res, path) {
       json(res, 400, { error: "Expected {\"ids\": [...]}." });
       return;
     }
-    json(res, 200, { agents: await updateAgents((agents) => inOrder(agents, ids)) });
+    await updateAgents((agents) => inOrder(agents, ids));
+    json(res, 200, { agents: await listAgents() });
     return;
   }
   const route = AGENT_ROUTE.exec(path);
+  if (route && (await isBuiltin("agent", route[1]))) {
+    json(res, 403, { error: "This agent comes with LittleWhale and cannot be changed or deleted; duplicate it to change it." });
+    return;
+  }
   if (route && req.method === "PUT") {
     const fields = toAgentFields(await readJson(req, MAX_AGENT_BODY));
     if (!fields) {
@@ -639,6 +661,61 @@ function toAgentFields(value) {
   };
 }
 
+/**
+ * The predefined agents (web/builtins.mjs), marked `builtin`, then the user's own. The Workflow Wizard's agent
+ * comes without a model: it has the one last chosen in the wizard, kept in wizard.json.
+ */
+async function listAgents() {
+  const builtins = [];
+  for (const value of await readBuiltins("agents")) {
+    const fields = toAgentFields(value);
+    if (!fields) continue;
+    if (value.id === WIZARD.agentId) {
+      const model = toAgentFields({ models: [(await readWizardState()).model].filter(Boolean) })?.models ?? [];
+      fields.models = model;
+    }
+    builtins.push({ id: value.id, ...fields, builtin: true });
+  }
+  return [...builtins, ...(await readAgents())];
+}
+
+/** What the wizard remembers: the model last chosen in it. */
+async function readWizardState() {
+  try {
+    const stored = JSON.parse(await readFile(wizardFile, "utf8"));
+    return { model: stored?.model && typeof stored.model === "object" ? stored.model : null };
+  } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+    return { model: null };
+  }
+}
+
+/** Whether an id is a predefined item's: "agent", "swarm", or "harness". */
+async function isBuiltin(kind, id) {
+  const folder = { agent: "agents", swarm: "swarms", harness: "harnesses" }[kind];
+  return (await readBuiltins(folder)).some((item) => item.id === id);
+}
+
+/** The predefined swarms, marked `builtin`, then the user's own. */
+async function listSwarms() {
+  const known = await agentIds();
+  const builtins = (await readBuiltins("swarms")).flatMap((value) => {
+    const fields = normalizeSwarm(value, known);
+    return fields ? [{ id: value.id, ...fields, builtin: true }] : [];
+  });
+  return [...builtins, ...(await readSwarms())];
+}
+
+/** The predefined harnesses, marked `builtin`, then the user's own. */
+async function listHarnesses() {
+  const known = await knownForHarnesses();
+  const builtins = (await readBuiltins("harnesses")).flatMap((value) => {
+    const fields = normalizeHarness(value, known);
+    return fields ? [{ id: value.id, ...fields, builtin: true }] : [];
+  });
+  return [...builtins, ...(await readHarnesses())];
+}
+
 async function readAgents() {
   let stored;
   try {
@@ -676,7 +753,7 @@ async function updateAgents(change) {
  */
 async function swarmsApi(req, res, path) {
   if (path === "/api/swarms" && req.method === "GET") {
-    json(res, 200, { swarms: await readSwarms() });
+    json(res, 200, { swarms: await listSwarms() });
     return;
   }
   if (path === "/api/swarms/order" && req.method === "PUT") {
@@ -685,10 +762,15 @@ async function swarmsApi(req, res, path) {
       json(res, 400, { error: "Expected {\"ids\": [...]}." });
       return;
     }
-    json(res, 200, { swarms: await updateSwarms((swarms) => inOrder(swarms, ids)) });
+    await updateSwarms((swarms) => inOrder(swarms, ids));
+    json(res, 200, { swarms: await listSwarms() });
     return;
   }
   const route = SWARM_ROUTE.exec(path);
+  if (route && (await isBuiltin("swarm", route[1]))) {
+    json(res, 403, { error: "This swarm comes with LittleWhale and cannot be changed or deleted; duplicate it to change it." });
+    return;
+  }
   const adds = path === "/api/swarms" && req.method === "POST";
   if (adds || (route && req.method === "PUT")) {
     const fields = normalizeSwarm(await readJson(req), await agentIds());
@@ -724,7 +806,7 @@ const SWARM_SHAPE =
   'Expected a swarm like {"name": "LittleWhale", "agents": [{"agentId", "startOnLaunch", "memory"}], "subagents": {"enabled", "agentIds", "parallel", "serial"}}.';
 
 async function agentIds() {
-  return new Set((await readAgents()).map((agent) => agent.id));
+  return new Set((await listAgents()).map((agent) => agent.id));
 }
 
 async function readSwarms() {
@@ -766,7 +848,7 @@ async function updateSwarms(change) {
  */
 async function harnessesApi(req, res, path) {
   if (path === "/api/harnesses" && req.method === "GET") {
-    json(res, 200, { harnesses: await readHarnesses() });
+    json(res, 200, { harnesses: await listHarnesses() });
     return;
   }
   if (path === "/api/harnesses/order" && req.method === "PUT") {
@@ -775,10 +857,15 @@ async function harnessesApi(req, res, path) {
       json(res, 400, { error: "Expected {\"ids\": [...]}." });
       return;
     }
-    json(res, 200, { harnesses: await updateHarnesses((harnesses) => inOrder(harnesses, ids)) });
+    await updateHarnesses((harnesses) => inOrder(harnesses, ids));
+    json(res, 200, { harnesses: await listHarnesses() });
     return;
   }
   const route = HARNESS_ROUTE.exec(path);
+  if (route && (await isBuiltin("harness", route[1]))) {
+    json(res, 403, { error: "This harness comes with LittleWhale and cannot be changed or deleted; duplicate it to change it." });
+    return;
+  }
   const adds = path === "/api/harnesses" && req.method === "POST";
   if (adds || (route && req.method === "PUT")) {
     const fields = normalizeHarness(await readJson(req, MAX_HARNESS_BODY), await knownForHarnesses());
@@ -814,7 +901,7 @@ const HARNESS_SHAPE =
   'Expected a harness like {"name": "LittleWhale", "preset": "deepseek", "swarmIds": [...], "run": {...}, "compaction": {"scope": "all", "all": {...}, "agents": {}}}; see web/public/harness.js for the options and their ranges.';
 
 async function knownForHarnesses() {
-  return { swarmIds: new Set((await readSwarms()).map((swarm) => swarm.id)), agentIds: await agentIds() };
+  return { swarmIds: new Set((await listSwarms()).map((swarm) => swarm.id)), agentIds: await agentIds() };
 }
 
 async function readHarnesses() {
@@ -904,7 +991,7 @@ const WORKFLOW_SHAPE =
   'Expected a workflow like {"name": "Review", "startId": "n2", "nodes": [{"id": "n1", "kind": "harness", "harnessId": "...", "label": "Coders", "x": 40, "y": 60}, {"id": "n2", "kind": "user", "label": "User", "x": 300, "y": 60}], "edges": [{"from": "n2", "to": "n1"}]}; see web/public/workflow.js.';
 
 async function knownForWorkflows() {
-  return { harnessIds: new Set((await readHarnesses()).map((harness) => harness.id)) };
+  return { harnessIds: new Set((await listHarnesses()).map((harness) => harness.id)) };
 }
 
 async function readWorkflows() {

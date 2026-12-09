@@ -6,6 +6,7 @@ import { renderMyLittleWhale } from "/my-little-whale.js";
 import { isActive } from "/run.js";
 import { elapsed, openRun, playSvg, runStatus, watchRuns } from "/runs.js";
 import { openWindow } from "/window.js";
+import { openWizard, wizardSvg } from "/wizard.js";
 
 const ICONS = [
   {
@@ -13,9 +14,16 @@ const ICONS = [
     label: "My Little Whale",
     image: "/assets/little-whale-logo.png",
     position: { x: 28, y: 28 },
-    // The main window opens at the top left, just right of the icon's starting place.
-    window: { x: 148, y: 28 },
+    // The main window opens at the top left, just right of the icons' starting places.
+    window: { x: 268, y: 28 },
     render: renderMyLittleWhale,
+  },
+  {
+    id: "workflow-wizard",
+    label: "Workflow Wizard",
+    svg: wizardSvg(),
+    position: { x: 148, y: 28 },
+    open: () => openWizard(),
   },
 ];
 const DRAG_THRESHOLD = 4; // pixels the pointer must travel before a press becomes a drag
@@ -58,6 +66,7 @@ watchRuns((runs) => {
         id,
         label: run.name,
         svg: playSvg(),
+        status: true,
         position: { x: ICONS[0].position.x, y: ICONS[0].position.y + RUN_ICON_STEP * (index + 1) },
         open: () => openRun(run.workflowId),
       });
@@ -66,6 +75,14 @@ watchRuns((runs) => {
     el.querySelector(".icon-status").textContent = `${runStatus(run)} · ${elapsed(run)}`;
     el.title = `${run.workflow.name}: ${runStatus(run)}\nStarted ${new Date(run.startedAt).toLocaleString()}`;
   });
+});
+
+// Other windows ask for a location of My Little Whale, such as the Workflows view when the wizard ends: the window
+// opens, or comes to the front, on it.
+document.addEventListener("show-location", (event) => {
+  const icon = icons.get("my-little-whale");
+  const win = open(icon, elements.get(icon.id));
+  win?.querySelector(".window-body")?.showLocation?.(event.detail);
 });
 
 // A resized viewport pulls icons back into view without forgetting where they were left.
@@ -117,7 +134,7 @@ function render(icon) {
   const label = document.createElement("span");
   label.textContent = icon.label;
   el.append(label);
-  if (icon.svg) {
+  if (icon.status) {
     const status = document.createElement("small");
     status.className = "icon-status";
     el.append(status);
@@ -176,6 +193,7 @@ function open(icon, el) {
     from: { x: el.offsetLeft + el.offsetWidth / 2, y: el.offsetTop + el.offsetHeight / 2 },
   });
   icon.render?.(win.querySelector(".window-body"));
+  return win;
 }
 
 function select(el) {

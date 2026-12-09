@@ -111,6 +111,13 @@ export function renderWorkflows(list, view) {
 
 let newWorkflows = 0; // numbers the windows of workflows not yet saved, so several can be open
 
+/** Open a saved workflow's canvas, by its id; false when there is no such workflow. */
+export async function openWorkflowById(id) {
+  const workflow = (await request("GET", "/api/workflows")).workflows.find((item) => item.id === id);
+  if (workflow) await openWorkflow(workflow);
+  return Boolean(workflow);
+}
+
 /** Open a workflow's canvas in its own window; a new workflow has no id until it is saved. */
 async function openWorkflow(workflow) {
   const id = workflow.id ? `workflow-${workflow.id}` : `workflow-new-${++newWorkflows}`;

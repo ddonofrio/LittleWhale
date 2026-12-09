@@ -2852,3 +2852,148 @@ body {
 .run-message.failed .run-message-text {
   color: #ff8a8a;
 }
+
+/* The Workflow Creator Wizard: its steps above, then the step's page: the model, the workflow, and the chat with
+   the agent, laid out like a run's chat. */
+.wizard-body {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  padding: 0;
+}
+
+.wizard-steps {
+  display: flex;
+  gap: 18px;
+  margin: 0;
+  padding: 10px 18px;
+  border-bottom: 1px solid rgb(189 170 241 / 0.2);
+  list-style: none;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgb(221 221 221 / 0.45);
+}
+
+.wizard-steps .current {
+  color: var(--lw-lilac);
+}
+
+.wizard-steps .done {
+  color: rgb(221 221 221 / 0.75);
+}
+
+.wizard-page {
+  display: grid;
+  min-height: 0;
+  overflow: auto;
+}
+
+.wizard-form {
+  align-content: start;
+  padding: 16px 18px;
+}
+
+.wizard-intro {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  opacity: 0.8;
+}
+
+.wizard-checks {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.wizard-checks li::before {
+  display: inline-block;
+  width: 1.4em;
+}
+
+.wizard-checks .good::before {
+  content: "✓";
+  color: #3ddc84;
+}
+
+.wizard-checks .bad::before {
+  content: "✗";
+  color: #ff8a8a;
+}
+
+.wizard-checks .pending,
+.wizard-checks .note {
+  opacity: 0.7;
+}
+
+.wizard-checks .note {
+  padding-left: 1.4em;
+}
+
+.wizard-missing,
+.builtin-note {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 12px 14px;
+  border: 1px solid rgb(242 193 78 / 0.5);
+  background: rgb(242 193 78 / 0.08);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.wizard-missing[hidden] {
+  display: none;
+}
+
+.wizard-missing p,
+.builtin-note p {
+  margin: 0;
+}
+
+.builtin-note {
+  margin: 14px 18px 0;
+  border-color: rgb(189 170 241 / 0.45);
+  background: rgb(189 170 241 / 0.08);
+}
+
+.builtin-form {
+  opacity: 0.85;
+}
+
+.wizard-error {
+  margin: 0;
+  color: #ff8a8a;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.wizard-error[hidden] {
+  display: none;
+}
+
+.wizard-chat {
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+  border-right: 0;
+}
+
+.wizard-chat-buttons {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 10px;
+}
+
+.wizard-chat-buttons [hidden] {
+  display: none;
+}
+
+.provider-form-buttons[hidden],
+.form-button[hidden] {
+  display: none;
+}

@@ -31,6 +31,8 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that. `npm 
 | Harness definition | [`public/harness.js`](public/harness.js) | What a harness holds: its swarms, its options with each harness's values, and its compaction, shared by the server and the browser |
 | Runs | [`public/runs.js`](public/runs.js), [`runs-api.mjs`](runs-api.mjs) | The Runs view, a workflow's run window, and a run's canvas with its chat. See [Runs](#runs) |
 | Run definition | [`public/run.js`](public/run.js) | What a run holds and whose turn it is, shared by the server and the browser |
+| Workflow Creator Wizard | [`public/wizard.js`](public/wizard.js), [`wizard-api.mjs`](wizard-api.mjs) | The wizard's desktop icon and window, and the agent that builds a workflow. See [Workflow Creator Wizard](#workflow-creator-wizard) |
+| Predefined items | [`builtins.mjs`](builtins.mjs), [`public/builtin-items.js`](public/builtin-items.js) | The agents, swarms, and harnesses that come with LittleWhale, from [`../agents`](../agents/README.md), [`../swarms`](../swarms/README.md), and [`../harnesses`](../harnesses/README.md); the LittleWhale folder that shows them in their views |
 | Runtime | [`runtime/`](runtime) | Runs harness nodes on DeepSeek Harness: the Cordis patch, LittleWhale's own Cordis plugins, and the runner. See [The runtime](#the-runtime) |
 | Search select | [`public/search-select.js`](public/search-select.js) | A searchable selector: chips for what is chosen, a search box, and grouped matches |
 | API requests | [`public/api.js`](public/api.js) | JSON requests to the server |
@@ -42,7 +44,7 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that. `npm 
 | Provider catalog | [`public/provider-catalog.js`](public/provider-catalog.js) | The providers DeepSeek Harness supports, shared by the server and the browser |
 | Styles | [`public/desktop.css`](public/desktop.css) | The palette and the look of icons and windows |
 
-The first icon is **My Little Whale**, the entry point to the agent manager. Its window shows a sidebar of locations; the Inference Providers view offers **Add Provider**, the Models view lists the models those providers serve, the Prompts and Tools views browse the prompt and tool libraries, the Agents view defines agents from them, the Swarms view groups agents into swarms, the Harnesses view sets how swarms run, and the other views are empty for now. The window opens at the top left, beside the icon.
+The first icon is **My Little Whale**, the entry point to the agent manager; to its right, **Workflow Wizard** opens the [Workflow Creator Wizard](#workflow-creator-wizard). Its window shows a sidebar of locations; the Inference Providers view offers **Add Provider**, the Models view lists the models those providers serve, the Prompts and Tools views browse the prompt and tool libraries, the Agents view defines agents from them, the Swarms view groups agents into swarms, the Harnesses view sets how swarms run, and the other views are empty for now. The window opens at the top left, beside the icons.
 
 ## Inference providers
 
@@ -112,6 +114,8 @@ An agent is:
 
 Models, prompts, and tools are picked with searchable selectors. Typing filters the options, every word having to match the name, details, or group; the arrows move through the matches, Enter or a click picks one (after a pick the search stays selected, so typing starts the next one), Escape closes the list, and Backspace in an empty box removes the last choice. Models are grouped by vendor and list each provider that serves them (only online providers' models are offered); prompts list system prompts first, then agent prompts, sections, and the rest; tools are grouped by project and category.
 
+Agents that come with LittleWhale, such as the Workflow Wizard, are in a **LittleWhale** folder after Add Agent; opening it shows them, after an icon that goes back. Their form opens read-only, with **Duplicate** to make an agent of one's own from it; the Swarms and Harnesses views do the same with theirs.
+
 **Confirm** or the close button saves the agent; a new agent closed as it opened is not created. **Delete** removes it. Agents run inside harnesses, in the [runs](#runs) of workflows.
 
 ## Swarms
@@ -171,6 +175,25 @@ The Workflows view works like Harnesses: **Add Workflow** first, then the saved 
 
 [`public/workflow.js`](public/workflow.js) defines a workflow and its limits. The server stores workflows in `workflows.json` and leaves out the nodes of harnesses that no longer exist, with their arrows. [Runs](#runs) launch them.
 
+## Workflow Creator Wizard
+
+The **Workflow Wizard** icon, right of My Little Whale, opens the wizard. It builds a workflow from what the user wants, with everything it needs, in three steps:
+
+1. **Model**: the wizard is an agent, so it needs a model. The online providers' models are listed; with none, a notice asks to set up a provider that serves at least one valid LLM, with a button to Inference Providers. A chosen model is checked at once, and the wizard goes on only when it has a **context window of at least 100,000 tokens** and **calls tools**. Both come from the provider's listing (OpenRouter's `supported_parameters`, a `capabilities` list such as LM Studio's or Ollama's `/api/show`); when the listing does not say whether the model calls tools, the server asks it, with the smallest request that offers it a tool: accepted means yes, refused for the tool means no. A model whose answer cannot be confirmed is refused, with the provider's answer, and **Check Again** asks again.
+2. **Workflow**: the **main goal** in one line, a **description** of anything that helps, and **LittleWhale's source folder**, filled in with the folder this server runs from. The wizard needs it: it must hold `AGENTS.md` and `web/server.mjs`.
+3. **Wizard**: **Start the Wizard** runs the **Workflow Wizard** agent ([`../agents/littlewhale/workflow-wizard.json`](../agents/littlewhale/workflow-wizard.json), prompt [`../prompts/littlewhale/agents/workflow-wizard.md`](../prompts/littlewhale/agents/workflow-wizard.md)) on the chosen model, and the window becomes a chat with it, laid out like a run's. The agent is told to build first and to ask the user when tools are missing, then creates or reuses, in order, prompts, tools, agents, swarms, harnesses, and finally the workflow. It asks the user what it needs: its answer ends its turn and the composer shows. It keeps to workflows, and says so when asked for something else, without refusing when the user insists. **Stop the Wizard** ends it. Closing the window does not: opening it again shows the chat.
+
+The agent runs on DeepSeek Harness like a harness node of a run ([The runtime](#the-runtime)): through the predefined **Workflow Wizard** harness and swarm, in the `workspace-write` sandbox, with LittleWhale's source folder as its working folder. It writes prompts and tools there and creates the rest through the API, whose address its shell has in `LITTLEWHALE_URL`. When the workflow exists, it calls `/finish` with its id; once it has said its last words, the window closes and the workflow opens on its canvas, in front of My Little Whale's Workflows view. The chosen model becomes the Workflow Wizard agent's model (kept in `wizard.json`); the wizard in progress is kept in `wizard-session.json`, and its agent's trace in `~/.littlewhale/logs/workflow-wizard/<id>/`. A wizard that was working when the server stopped goes on when it starts again.
+
+| Request | Effect |
+|---|---|
+| `GET /api/wizard` | `{session, folder, minContext}`: the wizard in progress or last ended (`null` when none), with `working` and `activity`; LittleWhale's source folder; 100000 |
+| `POST /api/wizard/check` | `{providerId, modelId}` → `{ok, contextWindow, tools, problems, model}` |
+| `POST /api/wizard` | Start one from `{providerId, modelId, folder, goal, description}`; refused while another is open, or when the model or the folder cannot do |
+| `POST /api/wizard/<id>/messages` | The user answers the agent: `{text}`, while the agent waits |
+| `POST /api/wizard/<id>/finish` | The agent says the workflow is ready: `{workflowId}`, of a saved workflow |
+| `POST /api/wizard/<id>/stop` | End it |
+
 ## Runs
 
 The Runs view lists the workflows, each with a green play button; a dot pulses green on a workflow with a run in progress, and turns amber while that run is paused. Opening a workflow shows its **run window**:
@@ -196,7 +219,7 @@ What a run puts out goes in its log group's folder, `~/.littlewhale/logs/<log gr
 
 Everything runs in Cordis, on DeepSeek Harness ([`runtime/`](runtime)). Each harness node of a run is one DeepSeek Harness runtime, `dsh --profile sdk` from [`../vendor/deepseek`](../vendor/deepseek), driven through its SDK client. It starts on the node's first message and keeps one session per node, so a harness remembers the run's conversation; the session id is saved in the run, a restarted server resumes it, and Restart and Stop close the runtimes. [`runtime/dsh-patch.mjs`](runtime/dsh-patch.mjs) writes the Cordis patch the runtime starts with, in `~/.littlewhale/runs/<run>/`:
 
-- the providers the agents use become `llm-pi-ai` routes; their keys go to the runtime in its environment, never in the patch;
+- the providers the agents use become `llm-pi-ai` routes; their keys go to the runtime in its environment, never in the patch. A custom provider without a key, a local server, gets the placeholder key `none`, since DeepSeek Harness asks for one;
 - each agent of the harness's swarms becomes an agent preset: its prompts are its persona, and its tools mount the DeepSeek Harness plugins that run them (files, search, shell, todo, web, subagents, messaging), whichever harness the tool came from. The root agent runs the preset of the swarm's starting agent, and the launch tool offers the swarm's launchable agents;
 - the harness's options go to the plugins that own them: parallel tool calls, model retries, repeated-call reminders, how deep subagents go, how many run at once, and each agent's compaction and tool-result pruning.
 
@@ -264,17 +287,17 @@ Icon positions are kept by the server, not by the browser, so the desktop looks 
 | `GET /api/tools?path=<folder>` | Returns a folder of the tool library: `{"path", "trail", "entries": [{"type": "folder", …} \| {"type": "tool", "path", "label", "id", "summary", "experimental"}]}` |
 | `GET /api/tools?file=<tool>` | Returns one tool as in [`tools/README.md`](../tools/README.md), with `prompt` and `guidance` replaced by the prompts themselves: `{"path", "name", "kind", "text"}` |
 | `GET /api/prompts?all`, `GET /api/tools?all` | Returns every item of the library: `{"entries": [{…, "folder": ["Vendor", "Kilo", "Files"]}]}`, each with the labels of its folders |
-| `GET /api/agents` | Returns the agents in order: `{"agents": [{"id", "name", "description", "toolDescription", "models": [{"providerId", "modelId", "name", "vendor", "providerName", "effort": "<level>" \| null}], "prompts": [{"path"} \| {"text"}], "tools": ["<tool path>"]}]}` |
+| `GET /api/agents` | Returns the predefined agents, each with `"builtin": true`, then the user's in order: `{"agents": [{"id", "name", "description", "toolDescription", "models": [{"providerId", "modelId", "name", "vendor", "providerName", "effort": "<level>" \| null}], "prompts": [{"path"} \| {"text"}], "tools": ["<tool path>"]}]}` |
 | `POST /api/agents` | Adds an agent from those fields |
-| `PUT /api/agents/<id>` | Replaces an agent's fields |
+| `PUT /api/agents/<id>` | Replaces an agent's fields; a predefined agent answers 403, as it does to `DELETE`, and so do predefined swarms and harnesses |
 | `DELETE /api/agents/<id>` | Removes an agent |
 | `PUT /api/agents/order` | Reorders the agents from `{"ids": [...]}` |
-| `GET /api/swarms` | Returns the swarms in order: `{"swarms": [{"id", "name", "agents": [{"agentId", "startOnLaunch", "memory": {"fullContext", "compactedContext", "dialogue", "episodic", "plans"}}], "switchModel", "switchEffort", "subagents": {"enabled", "agentIds", "parallel", "serial", "stopOthers"}, "messaging"}]}`. A memory's access is `"none"`, `"read"`, `"write"`, or `"readwrite"`. Agents that no longer exist are left out |
+| `GET /api/swarms` | Returns the predefined swarms, then the user's in order: `{"swarms": [{"id", "name", "agents": [{"agentId", "startOnLaunch", "memory": {"fullContext", "compactedContext", "dialogue", "episodic", "plans"}}], "switchModel", "switchEffort", "subagents": {"enabled", "agentIds", "parallel", "serial", "stopOthers"}, "messaging"}]}`. A memory's access is `"none"`, `"read"`, `"write"`, or `"readwrite"`. Agents that no longer exist are left out |
 | `POST /api/swarms` | Adds a swarm from those fields; missing ones take their defaults |
 | `PUT /api/swarms/<id>` | Replaces a swarm's fields |
 | `DELETE /api/swarms/<id>` | Removes a swarm |
 | `PUT /api/swarms/order` | Reorders the swarms from `{"ids": [...]}` |
-| `GET /api/harnesses` | Returns the harnesses in order: `{"harnesses": [{"id", "name", "preset", "swarmIds", "run": {"<option>": value}, "compaction": {"scope": "all" \| "perAgent", "all": {"<option>": value}, "agents": {"<agentId>": {"<option>": value}}}}]}`. A number without limit is `null`. Swarms and agents that no longer exist are left out |
+| `GET /api/harnesses` | Returns the predefined harnesses, then the user's in order: `{"harnesses": [{"id", "name", "preset", "swarmIds", "run": {"<option>": value}, "compaction": {"scope": "all" \| "perAgent", "all": {"<option>": value}, "agents": {"<agentId>": {"<option>": value}}}}]}`. A number without limit is `null`. Swarms and agents that no longer exist are left out |
 | `POST /api/harnesses` | Adds a harness from those fields; missing ones take their preset's value |
 | `PUT /api/harnesses/<id>` | Replaces a harness's fields |
 | `DELETE /api/harnesses/<id>` | Removes a harness |
