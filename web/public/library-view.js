@@ -27,10 +27,7 @@ export const FACE = "url(#lw-library-face)";
  * @returns {() => void} stops the view
  */
 export function renderLibrary(list, view, library) {
-  const bar = document.createElement("nav");
-  bar.className = "library-path";
-  bar.setAttribute("aria-label", "Folder");
-  list.before(bar);
+  const bar = pathBar(list, go);
   const note = view.querySelector(".finder-empty");
   const description = note.textContent;
   let shown = null; // the request whose answer the view may draw
@@ -46,7 +43,7 @@ export function renderLibrary(list, view, library) {
     if (request !== shown || !list.isConnected) return;
     if (!folder && path) return go(""); // a folder that went away: start over at the top
     library.state.path = folder?.path ?? "";
-    drawBar(folder?.trail ?? []);
+    bar.draw([{ path: "", label: library.root }, ...(folder?.trail ?? [])]);
     note.textContent = !folder ? "Could not read the library." : library.state.path ? summary(folder.entries) : description;
     list.replaceChildren(...(folder?.entries ?? []).map(item));
     if (focus) list.querySelector(".finder-item")?.focus({ preventScroll: true });
@@ -61,8 +58,39 @@ export function renderLibrary(list, view, library) {
     return li;
   }
 
-  function drawBar(trail) {
-    const crumbs = [{ path: "", label: library.root }, ...trail];
+  /** What a folder holds, under the path bar. */
+  function summary(entries) {
+    const folders = entries.filter((entry) => entry.type === "folder").length;
+    const parts = [];
+    if (folders) parts.push(count(folders, ["folder", "folders"]));
+    if (entries.length - folders) parts.push(count(entries.length - folders, library.noun));
+    return parts.length ? parts.join(", ") : "This folder is empty.";
+  }
+
+  go(library.state.path, { focus: false });
+  return () => {
+    shown = null;
+    bar.remove();
+  };
+}
+
+/**
+ * The path bar above a view's item list: a crumb per folder from the top one down, each but the last going back
+ * to its folder. Backspace or Alt+Up in the list goes up one folder. The Prompts, Tools, Agents, Swarms,
+ * Harnesses, and Workflows views share it.
+ * @param {HTMLElement} list the view's item list
+ * @param {(path: string) => void} go shows the folder at a crumb's `path`
+ * @returns {{ draw: (crumbs: { path: string, label: string }[]) => void, remove: () => void }}
+ */
+export function pathBar(list, go) {
+  const bar = document.createElement("nav");
+  bar.className = "library-path";
+  bar.setAttribute("aria-label", "Folder");
+  list.before(bar);
+  let crumbs = [];
+
+  function draw(next) {
+    crumbs = next;
     bar.replaceChildren();
     crumbs.forEach((crumb, i) => {
       if (i) bar.append(Object.assign(document.createElement("span"), { className: "library-path-separator", textContent: "›" }));
@@ -76,28 +104,20 @@ export function renderLibrary(list, view, library) {
     });
   }
 
-  /** What a folder holds, under the path bar. */
-  function summary(entries) {
-    const folders = entries.filter((entry) => entry.type === "folder").length;
-    const parts = [];
-    if (folders) parts.push(count(folders, ["folder", "folders"]));
-    if (entries.length - folders) parts.push(count(entries.length - folders, library.noun));
-    return parts.length ? parts.join(", ") : "This folder is empty.";
-  }
-
   const onKey = (event) => {
     if (event.key === "Backspace" || (event.altKey && event.key === "ArrowUp")) {
       event.preventDefault();
-      if (library.state.path) go(library.state.path.split("/").slice(0, -1).join("/"));
+      if (crumbs.length > 1) go(crumbs[crumbs.length - 2].path);
     }
   };
   list.addEventListener("keydown", onKey);
 
-  go(library.state.path, { focus: false });
-  return () => {
-    shown = null;
-    list.removeEventListener("keydown", onKey);
-    bar.remove();
+  return {
+    draw,
+    remove() {
+      list.removeEventListener("keydown", onKey);
+      bar.remove();
+    },
   };
 }
 

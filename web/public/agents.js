@@ -25,7 +25,7 @@ const HEAD = "M10 14h36l4 4v36H14l-4-4Z";
 /** Fill the view's item list with Add Agent and the saved agents. */
 export function renderAgents(list, view) {
   let agents = [];
-  const folder = builtinFolder("Agents", () => draw());
+  const folder = builtinFolder(list, "Agents", () => draw());
 
   const refresh = async () => {
     agents = (await request("GET", "/api/agents")).agents;
@@ -114,6 +114,7 @@ export function renderAgents(list, view) {
     document.removeEventListener("visibilitychange", refreshWhenShown);
     window.removeEventListener("focus", refreshWhenShown);
     view.oncontextmenu = null;
+    folder.stop();
   };
 }
 

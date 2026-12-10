@@ -31,7 +31,7 @@ const presetLabel = (id) => PRESETS.find((preset) => preset.id === id)?.label ??
 /** Fill the view's item list with Add Harness and the saved harnesses. */
 export function renderHarnesses(list, view) {
   let harnesses = [];
-  const folder = builtinFolder("Harnesses", () => draw());
+  const folder = builtinFolder(list, "Harnesses", () => draw());
 
   const refresh = async () => {
     harnesses = (await request("GET", "/api/harnesses")).harnesses;
@@ -114,6 +114,7 @@ export function renderHarnesses(list, view) {
   return () => {
     for (const name of events) document.removeEventListener(name, refreshQuietly);
     view.oncontextmenu = null;
+    folder.stop();
   };
 }
 

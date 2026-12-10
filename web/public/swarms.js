@@ -20,7 +20,7 @@ const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** Fill the view's item list with Add Swarm and the saved swarms. */
 export function renderSwarms(list, view) {
   let swarms = [];
-  const folder = builtinFolder("Swarms", () => draw());
+  const folder = builtinFolder(list, "Swarms", () => draw());
 
   const refresh = async () => {
     swarms = (await request("GET", "/api/swarms")).swarms;
@@ -104,6 +104,7 @@ export function renderSwarms(list, view) {
     document.removeEventListener("swarms-changed", refreshQuietly);
     document.removeEventListener("agents-changed", refreshQuietly);
     view.oncontextmenu = null;
+    folder.stop();
   };
 }
 

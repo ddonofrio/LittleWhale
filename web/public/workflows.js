@@ -23,7 +23,7 @@ export const NODE = { width: 168, height: 64 };
 /** Fill the view's item list with Add Workflow and the saved workflows. */
 export function renderWorkflows(list, view) {
   let workflows = [];
-  const folder = builtinFolder("Workflows", () => draw());
+  const folder = builtinFolder(list, "Workflows", () => draw());
 
   const refresh = async () => {
     workflows = (await request("GET", "/api/workflows")).workflows;
@@ -110,6 +110,7 @@ export function renderWorkflows(list, view) {
   return () => {
     for (const name of events) document.removeEventListener(name, refreshQuietly);
     view.oncontextmenu = null;
+    folder.stop();
   };
 }
 
