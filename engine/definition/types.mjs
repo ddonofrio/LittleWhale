@@ -1,0 +1,211 @@
+// The shapes of a harness definition and of the declarations it is checked against: features with their options
+// and behaviors, tool families with their tools. This file holds only JSDoc type definitions; it exports nothing
+// at run time.
+
+/**
+ * Where an equivalence class or a behavior is tested: on the scripted model, on a live model, or by hand.
+ * @typedef {"scripted" | "live" | "manual"} TestedOn
+ */
+
+/**
+ * A model provider the definition's agents use. It holds no key: secrets are given to `engine.open`.
+ * @typedef {object} Provider
+ * @property {string} id  unique among the providers
+ * @property {string} kind  the kind of provider, such as `openrouter` or `ollama`
+ * @property {"openai" | "anthropic" | "google" | "azure" | "other"} api  the protocol it speaks
+ * @property {string} baseURL  an http(s) URL, or empty for the kind's own
+ */
+
+/**
+ * Sampling settings sent with an agent model's requests. Every field is optional.
+ * @typedef {object} Sampling
+ * @property {number} [temperature]  0 to 2
+ * @property {number} [topP]  0 to 1
+ * @property {number} [topK]  an integer, 0 or more
+ * @property {number} [minP]  0 to 1
+ * @property {number} [presencePenalty]  -2 to 2
+ * @property {number} [frequencyPenalty]  -2 to 2
+ * @property {number} [repetitionPenalty]  more than 0
+ * @property {number} [maxTokens]  an integer, 1 or more
+ */
+
+/**
+ * One model of an agent. The first model answers; the others take over, in order, when it fails.
+ * @typedef {object} AgentModel
+ * @property {string} providerId  the id of one of the definition's providers
+ * @property {string} modelId  the model's id at that provider
+ * @property {string} [effort]  the reasoning effort; left out, the model keeps its own
+ * @property {Sampling} [sampling]
+ * @property {string} [name]  what a provider's listing calls the model, for display
+ * @property {number} [contextWindow]  tokens, from a provider's listing, for models the runtime's catalog does not describe
+ * @property {number} [maxOutput]  tokens the model may write in one answer, from a provider's listing
+ * @property {("text" | "image")[]} input  what the model reads; `["text"]` when the definition leaves it out
+ */
+
+/**
+ * An agent: a system prompt, the models that answer it, and the tools it may call.
+ * @typedef {object} Agent
+ * @property {string} id  unique among the agents
+ * @property {string} name
+ * @property {string} description  for people
+ * @property {string} toolDescription  what other agents read when they choose which agent to launch
+ * @property {AgentModel[]} models
+ * @property {string} prompt  the system prompt
+ * @property {string[]} tools  tool ids, each listed by some tool family
+ */
+
+/**
+ * The access an agent of a swarm has to each of the swarm's memories.
+ * @typedef {object} SwarmMemory
+ * @property {"none" | "read" | "write" | "readwrite"} fullContext
+ * @property {"none" | "read" | "write" | "readwrite"} compactedContext
+ * @property {"none" | "read"} dialogue
+ * @property {"none" | "read" | "write" | "readwrite"} episodic
+ * @property {"none" | "read" | "write" | "readwrite"} plans
+ */
+
+/**
+ * One agent of a swarm.
+ * @typedef {object} SwarmAgent
+ * @property {string} agentId  the id of one of the definition's agents
+ * @property {boolean} startOnLaunch  whether it runs when the swarm starts
+ * @property {SwarmMemory} memory
+ */
+
+/**
+ * Whether and how the agents of a swarm launch subagents.
+ * @typedef {object} SwarmSubagents
+ * @property {boolean} enabled
+ * @property {string[]} agentIds  the swarm's agents that can be launched
+ * @property {number} parallel  subagents running at the same time
+ * @property {number} serial  subagents the swarm launches in all
+ * @property {boolean} stopOthers  whether an agent may stop subagents it did not launch
+ */
+
+/**
+ * A swarm: agents and what they may do together.
+ * @typedef {object} Swarm
+ * @property {string} id  unique among the swarms
+ * @property {string} name
+ * @property {SwarmAgent[]} agents
+ * @property {boolean} switchModel  agents may switch among their own models
+ * @property {boolean} switchEffort  agents may set their own reasoning effort
+ * @property {SwarmSubagents} subagents
+ * @property {boolean} messaging  agents may message each other
+ */
+
+/**
+ * Everything about a harness, as a plain JSON value.
+ * @typedef {object} Definition
+ * @property {1} version
+ * @property {string} name
+ * @property {"littlewhale" | "deepseek" | "kilo" | "unsloth"} preset  where options the definition leaves out take their values
+ * @property {Provider[]} providers
+ * @property {Agent[]} agents
+ * @property {Swarm[]} swarms
+ * @property {Record<string, Record<string, unknown>>} options  feature id → option id → value
+ * @property {Record<string, Record<string, Record<string, unknown>>>} agentOptions  agent id → feature id → option id → value, for options declared `perAgent`
+ */
+
+/**
+ * One choice of a `select` option.
+ * @typedef {object} Choice
+ * @property {string} id
+ * @property {string} [label]
+ */
+
+/**
+ * One field of a `rules` option: declared like an option of its kind, without presets.
+ * @typedef {object} RuleField
+ * @property {string} id
+ * @property {"toggle" | "select" | "number" | "slider" | "text" | "list"} kind
+ * @property {Choice[]} [choices]
+ * @property {number} [min]
+ * @property {number} [max]
+ * @property {boolean} [unlimited]
+ * @property {number} [maxLength]
+ * @property {number} [maxItems]
+ * @property {string} [label]
+ */
+
+/**
+ * An option of a feature.
+ * @typedef {object} Option
+ * @property {string} id  unique within its feature
+ * @property {"toggle" | "select" | "number" | "slider" | "text" | "list" | "rules"} kind
+ * @property {number} [min]  `number`, `slider`
+ * @property {number} [max]  `number`, `slider`
+ * @property {boolean} [unlimited]  `number`: null means no limit
+ * @property {Choice[]} [choices]  `select`
+ * @property {number} [maxLength]  `text`; `list`, for each item
+ * @property {number} [maxItems]  `list`, `rules`
+ * @property {RuleField[]} [fields]  `rules`
+ * @property {boolean} [perAgent]  whether the value may differ per agent
+ * @property {string} [label]
+ * @property {string} [help]
+ * @property {string} [group]
+ * @property {{littlewhale: unknown, deepseek: unknown, kilo: unknown, unsloth: unknown}} presets  the value each preset starts with
+ * @property {{deepseek?: string, kilo?: string, unsloth?: string}} [from]  what each source project calls it
+ */
+
+/**
+ * Something the harness does in a situation; each is an equivalence class.
+ * @typedef {object} Behavior
+ * @property {string} id  unique within its feature
+ * @property {string} text  the behavior as a sentence
+ * @property {TestedOn} on
+ */
+
+/**
+ * What a feature's or a family's `compile` returns.
+ * @typedef {object} Compiled
+ * @property {unknown[]} [root]  rows mounted at the root
+ * @property {((agent: Agent) => unknown[]) | unknown[]} [preset]  rows mounted in an agent's preset
+ * @property {unknown[]} [gateway]  gateway transforms
+ * @property {Record<string, {from: string}>} [surface]  tool id → the name the plugin registers
+ * @property {string[]} [notes]  sentences for the user
+ */
+
+/**
+ * One harness behavior with its options: the declaration in a feature's `feature.mjs`.
+ * @typedef {object} Feature
+ * @property {string} id
+ * @property {string} title
+ * @property {string} [summary]
+ * @property {Option[]} options
+ * @property {Behavior[]} [behaviors]
+ * @property {(input: object) => Compiled} compile
+ */
+
+/**
+ * One equivalence class of a tool, as its family declares it.
+ * @typedef {object} ToolClass
+ * @property {string} id  `valid`, `invalid-arguments`, `failure`, `boundary`, `limits`, `live`, or a parameter group
+ * @property {TestedOn} on
+ */
+
+/**
+ * One tool of a family.
+ * @typedef {object} Tool
+ * @property {string} id  the tool's id in the tool library
+ * @property {{binary?: string, provider?: string, client?: string, platform?: string}} [needs]
+ * @property {ToolClass[]} classes
+ */
+
+/**
+ * A set of tools that share an implementation: the declaration in a family's `family.mjs`.
+ * @typedef {object} ToolFamily
+ * @property {string} id
+ * @property {string} title
+ * @property {Tool[]} tools
+ * @property {(input: object) => Compiled} compile
+ */
+
+/**
+ * One thing wrong with a definition or a declaration.
+ * @typedef {object} Problem
+ * @property {string} path  where it is, such as `agents[1].models[0].providerId`; empty for the value itself
+ * @property {string} message  a sentence a person can act on
+ */
+
+export {};

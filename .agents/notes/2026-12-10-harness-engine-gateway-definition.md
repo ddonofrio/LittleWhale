@@ -1,0 +1,7 @@
+# Add the engine's gateway, definition, and coverage check
+
+Three parts of [Little Whale Harness](../../engine/docs/architecture.md) that the rest is built on.
+
+- **Gateway.** [`engine/gateway`](../../engine/gateway/README.md) is the HTTP server between a node's runtime and its model providers. The runtime is given the gateway's address as each provider's; the gateway forwards with the real key, so no key enters the child process, and runs transforms over the request and over the answer. Streamed answers in the OpenAI Chat Completions format are parsed, so a transform can repair what a model wrote before the runtime reads it. It keeps two time-outs, the first byte and the longest silence, and reports each exchange when it ends.
+- **Definition.** [`engine/definition`](../../engine/definition/README.md) says what a harness is and checks it: providers without keys, agents with their models and tools, swarms with the rules the Web interface already had, and options, each validated against the feature that declares it and filled from one of four presets (`littlewhale`, `deepseek`, `kilo`, `unsloth`). Every problem is reported at once, with its path.
+- **Coverage.** [`engine/testing`](../../engine/testing/README.md) derives the equivalence classes of every option, behavior, tool, and preset from the registries, and `npm run test:e2e:coverage` compares them with the classes the end-to-end tests name.
