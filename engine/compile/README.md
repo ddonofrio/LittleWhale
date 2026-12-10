@@ -1,0 +1,56 @@
+# compile
+
+## What it does
+
+Turns a checked definition into what a node starts with. It is a pure function: the same input gives the same output, and it touches no file, starts nothing, and knows no feature or tool family by name.
+
+## How to use it
+
+```js
+import { compile } from "./compile/index.mjs";
+import { gatewayRoutes } from "./compile/providers.mjs";
+
+const { routes, problems } = gatewayRoutes(definition);         // what the host registers at the gateway, without keys
+const out = compile({
+  definition, features, families,
+  paths: { environment, node, swarmMemory },
+  node: "n1",
+  baseURLs: { "<provider id>": access.baseURL("<provider id>") },
+  bridge: { address, token },
+  client: { questions: true, approvals: false },
+  vendor, catalog: (kind) => catalogChatModels(kind),
+});
+// out: { rows, env, lead, presets, notes, transforms }
+```
+
+| Output | Meaning |
+|---|---|
+| `rows` | The Cordis patch over DeepSeek Harness's `sdk` profile: rows that turn platform rows off or point them at the environment, then one `insert` of the engine's rows, the presets, and every contribution |
+| `env` | Variables the child gets: the bridge's address and token, the node id, the gateway's own key variable, `DSH_PERMISSION_MODE=workspace-write`, `DSH_MAX_TOKENS_AS_SUCCESS=false`. Never a provider key |
+| `lead` | The lead's preset, runtime route, model, and effort (`none` becomes `off`) |
+| `presets` | Preset id (`lw-<agent id>`) → `{ agentId, name }` |
+| `notes` | Sentences for the user, such as a tool an agent cannot be offered here and why |
+| `transforms` | The gateway transforms features return |
+
+## How it works
+
+[`baseline.mjs`](baseline.mjs) holds the platform baseline:
+
+- `OPTIONAL_ROWS`: every row of the `sdk` profile that does something no feature asked for, turned off, each with the feature or family that turns it back on;
+- `platformRows`: the model routes, the system prompt without the harness identity or runtime context, and the environment as the sandbox's workspace root, the file sandbox's and the shell's `cwd`, and each session's working directory;
+- `presetRow`: one `@deepseek-ai/dsh-agent-preset` per agent, with the agent's prompt as persona (`{{` broken so it is not read as a variable) and its tool surface;
+- `runtimeRows`: the bridge, health, headers, and live plugins, the preset registry whose default is the lead's preset, and the lead plugin.
+
+[`providers.mjs`](providers.mjs) builds the routes on both sides of the gateway. A runtime route takes the provider's kind as its name when the kind is a pi-ai catalog provider used by one provider only, so the catalog describes its models; otherwise it is `lw-<provider id>` and lists its models. A catalog route that serves a model the catalog lacks lists all its models. Every route points at the gateway and names `LITTLEWHALE_GATEWAY_KEY`, which holds a fixed word: the gateway replaces it with the real key.
+
+[`index.mjs`](index.mjs) merges contributions. Each feature's `compile` returns root rows, preset rows (a list, or a function of the agent), gateway transforms, and notes; each family's `compile` is called once per agent with the tools that agent has and the node can run, and returns root rows, preset rows, a surface, and notes. Two contributions that set the same row id are an error naming both; a family that returns the same root row for each agent mounts it once. A tool whose `needs` the node lacks (a client capability, a platform) is not offered, and a note names the tool, the agent, and why. The health row is told every row id the engine inserted and every preset.
+
+## What it took from which project
+
+`OPTIONAL_ROWS`, the routes, `uncatalogued` models, the preset rows, and `literalPrompt` are ported from LittleWhale's `web/runtime/dsh-patch.mjs`; the provider addresses from `web/public/provider-catalog.js`.
+
+## Limits
+
+- A row of the `sdk` profile not in `OPTIONAL_ROWS` stays on; a new DeepSeek Harness row must be added there to be turned off.
+- `needs.binary` and `needs.provider` are not checked yet; only `client` and `platform` are.
+- Two providers of the same catalog kind both get `lw-` routes and must list their models.

@@ -142,6 +142,12 @@ export async function startGateway({ log } = {}) {
           if (!entry.routes.has(routeId)) throw new Error(`The node "${node}" has no route "${routeId}"; register it with that route first.`);
           return `${url}/${token}/${encodeURIComponent(routeId)}`;
         },
+        setTransforms(list) {
+          if (!Array.isArray(list) || list.some((transform) => typeof transform?.id !== "string")) {
+            throw new Error(`The transforms of node "${node}" must be an array of objects, each with a string id.`);
+          }
+          entry.transforms = [...list];
+        },
         on(type, listener) {
           if (type !== "request") throw new Error(`The gateway has no event "${type}"; listen to "request".`);
           entry.listeners.add(listener);

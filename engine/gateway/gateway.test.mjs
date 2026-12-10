@@ -492,3 +492,13 @@ test("registering checks the node and its routes", async (t) => {
   assert.throws(() => gateway.register({ node: "n", routes: [] }), /already registered/);
   assert.throws(() => gateway.register({ node: "m", routes: [] }).baseURL("p"), /no route "p"/);
 });
+
+test("transforms set after registering apply to the next request", async (t) => {
+  const upstream = await startUpstream(t, (request, response) => json(response, 200, { n: 1 }));
+  const { gateway } = await startTestGateway(t);
+  const access = gateway.register({ node: "n1", routes: [routeTo(upstream)] });
+  assert.deepEqual(await (await post(`${access.baseURL("p")}/chat/completions`, { model: "m" })).json(), { n: 1 });
+  access.setTransforms([{ id: "add", response: (body) => ({ n: body.n + 1 }) }]);
+  assert.deepEqual(await (await post(`${access.baseURL("p")}/chat/completions`, { model: "m" })).json(), { n: 2 });
+  assert.throws(() => access.setTransforms([{}]), /must be an array of objects, each with a string id/);
+});

@@ -1,0 +1,39 @@
+# runtime
+
+## What it does
+
+The engine's Cordis plugins inside the runtime child, which every feature shares: the bridge to the host, the health report, request labels for the gateway, the tool surface of each agent preset, the lead's preset, and the live stream and controls. None of them writes to stdout, which carries the SDK protocol.
+
+## How to use it
+
+Compile mounts them ([`compile/baseline.mjs`](../compile/baseline.mjs)); features use the `littlewhale` service:
+
+| Member | Meaning |
+|---|---|
+| `littlewhale.node`, `littlewhale.paths` | The node's id and folders (`environment`, `node`, `swarmMemory`) |
+| `littlewhale.emit(type, data)` | Tell the host something: `notice` and `show` become events of those types, any other type a `feature` event. `health`, `stream`, and `agent` are the engine's own and refused |
+| `littlewhale.command(name, handler)` | Answer `node.command(name, params)` |
+| `littlewhale.request(agent, fields)` | Fields of that agent's next model request, which the gateway's transforms read; cleared once sent |
+
+## How it works
+
+| File | Job |
+|---|---|
+| [`dsh.mjs`](dsh.mjs) | The one place that knows where DeepSeek Harness's built packages are (`LITTLEWHALE_DSH`, else `vendor/deepseek`); imports them by real path; reads pi-ai's model catalog |
+| [`framing.mjs`](framing.mjs) | The bridge's framing, shared with the host: one JSON value per line; requests `{id, method, params}`, responses `{id, result}` or `{id, error: {code, message}}`, notifications `{method, params}` |
+| [`bridge.mjs`](bridge.mjs) | Connects to `LITTLEWHALE_BRIDGE`, sends `{hello: {token, node, pid}}`, waits for `{welcome: {}}`, and provides `littlewhale` |
+| [`health.mjs`](health.mjs) | After the loader settles and on every row state change, sends `health {ok, rows: [{id, state, error}], pending}`: failed rows anywhere, engine rows waiting for a service (named), rows still loading, and presets the registry marks broken |
+| [`headers.mjs`](headers.mjs) | On `llm-pi-ai/request-headers`, adds `x-littlewhale-session`, `-turn`, `-step` (followed from `step/start` events), `-purpose`, and `-request` (base64url JSON of the fields) |
+| [`surface.mjs`](surface.mjs), [`tool-surface.mjs`](tool-surface.mjs) | Each preset's tool executor: DeepSeek Harness's native pipeline with lookup narrowed to the surface. The model sees only the listed tools under their library ids; any other call gets the pipeline's unknown-tool error |
+| [`lead.mjs`](lead.mjs) | Puts each root agent on the lead's preset; a resumed session with turns is composed again with the preset its log names |
+| [`live.mjs`](live.mjs) | `stream {session, turn, step, kind, text, tool}` (`start`, `reasoning`, `text`, `tool`, `end`; deltas joined, at most one message per 50 ms per session), `agent {session, parent, name, agentId, change, status}`, and the host's `steer`, `stop`, `interrupt`, `agents` |
+
+## What it took from which project
+
+`lead.mjs` and `live.mjs` are ported from LittleWhale's `web/runtime/cordis/lead-preset.mjs` and `live.mjs` (the live side moved from files to the bridge). `tool-surface.mjs` follows DeepSeek Harness's `tool-executor-native` (MIT).
+
+## Limits
+
+- A row DeepSeek Harness's base profile leaves waiting for an optional service is not reported; only the engine's own rows (and their groups) are.
+- If the loader never settles, the health report goes out after `SETTLE_MS` as it stands.
+- DeepSeek Harness adds a runtime-context reminder (the working directory) to the first user message of a session from its agent loop; the `system-prompt` row's `includeRuntimeContext: false` does not remove it.

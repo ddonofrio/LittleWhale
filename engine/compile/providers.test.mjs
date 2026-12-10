@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { GATEWAY_KEY_ENV, gatewayRoutes, routeName, runtimeRoutes } from "./providers.mjs";
+
+/** A catalog that knows openrouter's `known/chat` (OpenAI-compatible) and `known/claude` (Anthropic). */
+const catalog = (kind) => (kind === "openrouter" ? new Map([["known/chat", "openai-completions"], ["known/claude", "anthropic-messages"]]) : null);
+
+function definition(providers, models) {
+  return {
+    providers,
+    agents: [{ id: "a", name: "A", models: models.map(([providerId, modelId, extra]) => ({ providerId, modelId, input: ["text"], ...extra })), tools: [] }],
+  };
+}
+
+test("the gateway routes hold each used provider's address and protocol, without keys", () => {
+  const def = definition(
+    [
+      { id: "or", kind: "openrouter", api: "openai", baseURL: "" },
+      { id: "local", kind: "custom", api: "openai", baseURL: "http://127.0.0.1:9/v1" },
+      { id: "unused", kind: "openai", api: "openai", baseURL: "" },
+    ],
+    [["or", "known/chat"], ["local", "m"]],
+  );
+  assert.deepEqual(gatewayRoutes(def), {
+    routes: [
+      { id: "or", api: "openai", baseURL: "https://openrouter.ai/api/v1" },
+      { id: "local", api: "openai", baseURL: "http://127.0.0.1:9/v1" },
+    ],
+    problems: [],
+  });
+});
+
+test("a provider without an address is a problem naming it", () => {
+  const def = definition([{ id: "x", kind: "custom", api: "openai", baseURL: "" }], [["x", "m"]]);
+  const { routes, problems } = gatewayRoutes(def);
+  assert.deepEqual(routes, []);
+  assert.match(problems[0], /"x" has no base URL/);
+});
+
+test("a catalog provider's route takes its kind's name, unless two providers share the kind", () => {
+  const one = [{ id: "a", kind: "openrouter" }];
+  const two = [{ id: "a", kind: "openrouter" }, { id: "b", kind: "openrouter" }];
+  assert.equal(routeName(one[0], one, catalog), "openrouter");
+  assert.equal(routeName(two[0], two, catalog), "lw-a");
+  assert.equal(routeName({ id: "c", kind: "custom" }, [{ id: "c", kind: "custom" }], catalog), "lw-c");
+});
+
+test("a route points at the gateway and names the gateway's key, never a provider key", () => {
+  const def = definition([{ id: "or", kind: "openrouter", api: "openai", baseURL: "" }], [["or", "known/chat"]]);
+  const { routes } = runtimeRoutes(def, { baseURLs: { or: "http://127.0.0.1:1/t/or" }, catalog });
+  assert.deepEqual(routes, { openrouter: { displayName: "or", baseURL: "http://127.0.0.1:1/t/or", apiKeyEnv: GATEWAY_KEY_ENV } });
+});
+
+test("a model the catalog does not describe makes the route list its models and protocol", () => {
+  const def = definition([{ id: "or", kind: "openrouter", api: "openai", baseURL: "" }], [["or", "known/chat"], ["or", "new/model", { contextWindow: 1000, maxOutput: 100 }]]);
+  const { routes, notes } = runtimeRoutes(def, { baseURLs: { or: "http://g/or" }, catalog });
+  assert.deepEqual(routes.openrouter.models, [
+    { id: "known/chat", input: ["text"] },
+    { id: "new/model", contextWindow: 1000, maxTokens: 100, input: ["text"] },
+  ]);
+  assert.equal(routes.openrouter.api, "openai-completions");
+  assert.deepEqual(notes, []);
+});
+
+test("an uncatalogued model beside a model of another protocol is left to the catalog, with a note", () => {
+  const def = definition([{ id: "or", kind: "openrouter", api: "openai", baseURL: "" }], [["or", "known/claude"], ["or", "new/model"]]);
+  const { routes, notes } = runtimeRoutes(def, { baseURLs: { or: "http://g/or" }, catalog });
+  assert.equal(routes.openrouter.models, undefined);
+  assert.match(notes[0], /does not describe new\/model, and cannot serve it beside known\/claude/);
+});
+
+test("a provider outside the catalog lists its models with what the definition says of them", () => {
+  const def = definition([{ id: "s", kind: "scripted", api: "openai", baseURL: "http://x/v1" }], [["s", "lead", { name: "Lead", contextWindow: 32000, maxOutput: 4096, input: ["text", "image"] }]]);
+  const { routes, names } = runtimeRoutes(def, { baseURLs: { s: "http://g/s" }, catalog });
+  assert.deepEqual(names, { s: "lw-s" });
+  assert.deepEqual(routes["lw-s"], {
+    displayName: "s",
+    baseURL: "http://g/s",
+    apiKeyEnv: GATEWAY_KEY_ENV,
+    api: "openai-completions",
+    models: [{ id: "lead", name: "Lead", contextWindow: 32000, maxTokens: 4096, input: ["text", "image"] }],
+  });
+});

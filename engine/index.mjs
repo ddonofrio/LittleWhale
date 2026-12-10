@@ -1,0 +1,147 @@
+// The engine's public interface (docs/api.md): `createEngine` starts the gateway and the bridge server once, and
+// `engine.open` checks a definition, registers the node at the gateway, compiles it, starts its runtime child, and
+// hands back the node (host/node.mjs). Nothing else under engine/ is a public interface.
+import { randomBytes } from "node:crypto";
+import { mkdir, realpath } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
+import { compile } from "./compile/index.mjs";
+import { gatewayRoutes } from "./compile/providers.mjs";
+import { checkDefinition } from "./definition/check.mjs";
+import { PRESETS, presetValues } from "./definition/presets.mjs";
+import { EngineError } from "./errors.mjs";
+import { features as registeredFeatures, groupOf } from "./features/index.mjs";
+import { startGateway } from "./gateway/index.mjs";
+import { startBridgeServer } from "./host/bridge-server.mjs";
+import { createEventHub } from "./host/events.mjs";
+import { wireNode } from "./host/node.mjs";
+import { prepareChild } from "./host/process.mjs";
+import { BUILD_COMMAND, catalogChatModels, DEFAULT_VENDOR, isBuilt } from "./runtime/dsh.mjs";
+import { families as registeredFamilies } from "./tools/index.mjs";
+
+export { EngineError } from "./errors.mjs";
+
+/** The form a node id takes: a short name. */
+const NODE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+/**
+ * Start an engine.
+ * @param {object} options
+ * @param {string} options.home  the folder the engine keeps its state in
+ * @param {string} [options.vendor]  the built DeepSeek Harness; the vendored one by default
+ * @param {(level: string, message: string, detail?: unknown) => void} [options.log]
+ * @param {import("./definition/types.mjs").Feature[]} [options.features]  the registry by default
+ * @param {import("./definition/types.mjs").ToolFamily[]} [options.families]  the registry by default
+ * @returns {Promise<object>}  the engine
+ */
+export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => {}, features = registeredFeatures, families = registeredFamilies } = {}) {
+  if (typeof home !== "string" || !home) throw new EngineError("INVALID_REQUEST", "createEngine needs `home`: the folder the engine keeps its state in.");
+  const vendorRoot = resolve(vendor);
+  if (!isBuilt(vendorRoot)) throw new EngineError("RUNTIME_UNAVAILABLE", `DeepSeek Harness is not built in ${vendorRoot}. Build it with: ${BUILD_COMMAND}`);
+  const root = resolve(home);
+  await mkdir(join(root, "nodes"), { recursive: true });
+  await mkdir(join(root, "swarm-memory"), { recursive: true });
+  const gateway = await startGateway({ log });
+  const bridge = await startBridgeServer({ log });
+  const nodes = new Map();
+  let closing = null;
+  const catalog = (kind) => catalogChatModels(kind, vendorRoot);
+
+  const check = (definition) => checkDefinition(definition, { features, families });
+
+  /**
+   * Start a node (api.md, "engine.open").
+   * @param {object} request
+   * @returns {Promise<object>}
+   */
+  async function open(request = {}) {
+    if (closing) throw new EngineError("INVALID_REQUEST", "The engine is closed.");
+    const checked = check(request.definition);
+    const problems = [...checked.problems];
+    const folder = request.environment?.folder;
+    if (typeof folder !== "string" || !folder) problems.push({ path: "environment.folder", message: "environment.folder is required: the folder the node's agents work in." });
+    else if (!isAbsolute(folder)) problems.push({ path: "environment.folder", message: `environment.folder must be an absolute path; it is ${JSON.stringify(folder)}.` });
+    const routes = checked.ok ? gatewayRoutes(checked.definition) : { routes: [], problems: [] };
+    for (const message of routes.problems) problems.push({ path: "providers", message });
+    if (problems.length) throw new EngineError("DEFINITION_INVALID", `The definition has ${problems.length} problem${problems.length > 1 ? "s" : ""}: ${problems.map((problem) => problem.message).join(" ")}`, { problems });
+    const definition = checked.definition;
+
+    const id = request.id ?? `node-${randomBytes(4).toString("hex")}`;
+    if (!NODE_ID.test(id)) throw new EngineError("INVALID_REQUEST", `The node id ${JSON.stringify(id)} must be a short name of letters, digits, "-" and "_".`);
+    if (nodes.has(id)) throw new EngineError("INVALID_REQUEST", `A node "${id}" is already open in this engine.`);
+    if (request.session !== undefined && (typeof request.session !== "string" || !request.session)) throw new EngineError("INVALID_REQUEST", "session must be the id of a session, a string.");
+    const client = { questions: Boolean(request.client?.questions), approvals: Boolean(request.client?.approvals), shows: [...(request.client?.shows ?? [])] };
+    const secrets = { ...request.secrets };
+
+    await mkdir(resolve(folder), { recursive: true });
+    // The tools resolve links, so the rules compare paths with the folder's real path.
+    const environment = await realpath(resolve(folder));
+    const paths = { environment, node: join(root, "nodes", id), swarmMemory: join(root, "swarm-memory") };
+    await mkdir(paths.node, { recursive: true });
+    nodes.set(id, null);
+
+    let access;
+    let bridgeEntry;
+    const release = async () => {
+      nodes.delete(id);
+      bridgeEntry?.close();
+      await access?.close();
+    };
+    try {
+      access = gateway.register({ node: id, routes: routes.routes.map((route) => ({ ...route, apiKey: secrets[route.id], headers: {} })) });
+      access.on("request", (summary) => log("debug", `node ${id}: model request ${summary.status} ${summary.route} ${summary.path}`, summary));
+      const handlers = {};
+      bridgeEntry = bridge.register(id, {
+        onNotification: (method, params) => handlers.onNotification?.(method, params),
+        onClose: () => handlers.onClose?.(),
+      });
+      const baseURLs = Object.fromEntries(routes.routes.map((route) => [route.id, access.baseURL(route.id)]));
+      const compiled = compile({ definition, features, families, paths, node: id, baseURLs, bridge: { address: bridge.address, token: bridgeEntry.token }, client, vendor: vendorRoot, catalog });
+      access.setTransforms(compiled.transforms);
+      let child;
+      try {
+        child = await prepareChild({ vendor: vendorRoot, dshHome: join(root, "dsh"), nodeFolder: paths.node, rows: compiled.rows, env: compiled.env, secrets });
+      } catch (error) {
+        throw new EngineError("RUNTIME_UNAVAILABLE", `The runtime could not be prepared: ${error?.message ?? error}`, { cause: error });
+      }
+      const hub = createEventHub();
+      const models = Object.fromEntries(definition.agents.map((agent) => [agent.id, agent.models[0]?.modelId ?? null]));
+      const node = await wireNode({
+        id,
+        client: child,
+        bridge: bridgeEntry,
+        setBridgeHandlers: (next) => Object.assign(handlers, next),
+        hub,
+        route: { cwd: environment, provider: compiled.lead.provider, model: compiled.lead.model, ...(compiled.lead.effort ? { reasoningEffort: compiled.lead.effort } : {}) },
+        capabilities: client,
+        notes: compiled.notes,
+        session: request.session,
+        context: typeof request.context === "string" && request.context.trim() ? request.context : undefined,
+        models,
+        release,
+      });
+      nodes.set(id, node);
+      for (const text of compiled.notes) setImmediate(() => hub.emit("notice", { level: "info", text, feature: null }));
+      log("info", `node ${id} opened`, { session: node.session });
+      return node;
+    } catch (error) {
+      await release().catch(() => {});
+      throw error;
+    }
+  }
+
+  return {
+    open,
+    check,
+    options: () => features.map((feature) => ({ id: feature.id, group: groupOf(feature.id), title: feature.title, summary: feature.summary, options: feature.options, behaviors: feature.behaviors ?? [] })),
+    presets: () => PRESETS.map((preset) => ({ ...preset, values: presetValues(features, preset.id) })),
+    tools: () => families.map((family) => ({ id: family.id, title: family.title, tools: family.tools.map((tool) => ({ id: tool.id, needs: tool.needs ?? {} })) })),
+    close() {
+      closing ??= (async () => {
+        await Promise.all([...nodes.values()].filter(Boolean).map((node) => node.close()));
+        await bridge.close();
+        await gateway.close();
+      })();
+      return closing;
+    },
+  };
+}

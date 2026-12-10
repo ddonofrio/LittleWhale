@@ -33,6 +33,7 @@ await gateway.close();        // ends every exchange in flight and stops listeni
 | `gateway.register(registration)` | Opens a node; throws a sentence naming the problem for a bad node id, a repeated node, a repeated route, an unknown `api`, a base URL that is not http or https, or a time-out that is not null or a positive number |
 | `access.token` | A random secret (192 bits, base64url), the first segment of every URL of the node |
 | `access.baseURL(routeId)` | The gateway URL of one route; throws for a route the node does not have |
+| `access.setTransforms(list)` | Replaces the node's transforms; an exchange already under way keeps the ones it started with. The host registers a node, compiles it with the URLs it got, then sets the transforms compile returned |
 | `access.on("request", listener)` | Called with a summary after each exchange ends; returns a function that stops listening |
 | `access.close()` | Forgets the node and ends its exchanges in flight; resolves when they have ended |
 | `gateway.close()` | Ends every exchange, forgets every node, stops listening; safe to call twice |

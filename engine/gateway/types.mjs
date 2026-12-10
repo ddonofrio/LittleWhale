@@ -82,6 +82,8 @@
  * @typedef {object} Access
  * @property {string} token
  * @property {(routeId: string) => string} baseURL
+ * @property {(transforms: Transform[]) => void} setTransforms  replaces the node's transforms; requests already
+ *   under way keep the ones they started with
  * @property {(type: "request", listener: (summary: Summary) => void) => () => void} on
  * @property {() => Promise<void>} close
  */

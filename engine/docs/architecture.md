@@ -71,7 +71,7 @@ Compile is a pure function: the same definition and paths give the same output, 
 // features/<id>/feature.mjs
 export default {
   id, title, summary,
-  options: [{ id, kind, min, max, unlimited, choices, perAgent, label, help, presets: { littlewhale, deepseek, kilo, unsloth }, from: { deepseek, kilo, unsloth } }],
+  options: [{ id, kind, min, max, unlimited, choices, perAgent, advanced, when: { option, is: [values] }, label, help, presets: { littlewhale, deepseek, kilo, unsloth }, from: { deepseek, kilo, unsloth } }],
   behaviors: [{ id, text, on: "scripted" | "live" }],
   compile({ definition, options, optionsFor(agent), paths }) {
     return { root: [rows], preset(agent) { return [rows]; }, gateway: [transforms], notes: [] };
@@ -87,6 +87,8 @@ export default {
   },
 };
 ```
+
+An option marked `advanced` is one few users change: a form shows it only when asked for every option. `when` names another option of the same feature and the values it must have for this one to matter; a form dims the option otherwise, and the engine reads it all the same.
 
 `notes` are sentences for the user: a tool an agent has that cannot run here, and why. They reach the client as events when the node opens.
 
