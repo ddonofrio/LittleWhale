@@ -13,7 +13,7 @@ Compile mounts them ([`compile/baseline.mjs`](../compile/baseline.mjs)); feature
 | `littlewhale.node`, `littlewhale.paths` | The node's id and folders (`environment`, `node`, `swarmMemory`) |
 | `littlewhale.emit(type, data)` | Tell the host something: `notice` and `show` become events of those types, any other type a `feature` event. `health`, `stream`, and `agent` are the engine's own and refused |
 | `littlewhale.command(name, handler)` | Answer `node.command(name, params)` |
-| `littlewhale.request(agent, fields)` | Fields of that agent's next model request, which the gateway's transforms read; cleared once sent |
+| `littlewhale.request(agent, fields)` | Fields of that agent's next model request, which the gateway's transforms read; cleared once sent. Calls before one request merge: a key set again moves last and replaces the earlier value, and object values merge one level deep. The well-known fields (`toolChoice`, `dropTools`, `responseFormat`, `sampling`, `templateArguments`, `stop`, `prefill`) are applied by the gateway's request-fields transform ([gateway](../gateway/README.md#request-fields)); others are read by a feature's own transform. Fields are cleared per HTTP request, so a field meant for every attempt, retries included, is set around each call (on `llm/stream`) |
 
 ## How it works
 

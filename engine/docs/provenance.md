@@ -43,8 +43,8 @@ A tool kept as a project defines it stays under `tools/vendor/<project>`; a merg
 | | `web_search` | DeepSeek Harness | its tool, with a search backend of the engine's own that needs no account |
 | | `browser_navigate`, `browser_snapshot`, `browser_find`, `browser_click`, `browser_type`, `browser_select`, `browser_scroll`, `browser_press_key`, `browser_move_mouse`, `browser_drag`, `browser_evaluate`, `browser_screenshot`, `browser_history`, `browser_tabs` | Unsloth Studio | ported: a browser the engine drives, read as text with references |
 | **Computer use** | `computer` | Unsloth Studio | ported onto the desktop driver DeepSeek Harness installs |
-| **Agents** | `subagent`, `subagent_fork`, `list_subagent_models` | DeepSeek Harness | its subagents |
-| | `send_message`, `list_agents`, `wait_agent`, `interrupt_agent` | DeepSeek Harness | its subagent control |
+| **Agents** | `subagent`, `subagent_fork`, `list_subagent_models` | LittleWhale, merging DeepSeek Harness's tools of the same names and Kilo's `task` | the engine, on DeepSeek Harness's subagent service: a swarm's limits apply, and an answer can come back in the call |
+| | `send_message`, `list_agents`, `wait_agent`, `interrupt_agent` | LittleWhale, from DeepSeek Harness's tools of the same names | the engine: they reach every agent of the node, across swarms, and follow who may stop whom |
 | | `team_task_create`, `team_task_get`, `team_task_list`, `team_task_update` | DeepSeek Harness | its team board |
 | | `workflow`, `ralph` | DeepSeek Harness | its workflow engine |
 | | `structured_output` | DeepSeek Harness | its subagents; given to an agent launched with an output schema |
@@ -94,8 +94,9 @@ A tool kept as a project defines it stays under `tools/vendor/<project>`; a merg
 | `web_search` | Unsloth `web_search`; Kilo `websearch`, which also needs Kilo's or another company's search service |
 | `browser_*` | DeepSeek Harness `stagehand_act`, `stagehand_extract`, `stagehand_navigate`, `stagehand_observe`, `stagehand_screenshot`, `stagehand_tabs`, which need a second model with its own key; Kilo `browser_open`, which needs its editor extension |
 | `computer` | Unsloth's second `computer`, the Anthropic-compatible schema of the same tool |
-| `subagent` | Kilo `task` |
-| `list_subagent_models` | Kilo `agent_manager_models` |
+| `subagent`, `subagent_fork` | DeepSeek Harness `subagent`, `subagent_fork`; Kilo `task` |
+| `list_subagent_models` | DeepSeek Harness `list_subagent_models`; Kilo `agent_manager_models` |
+| `send_message`, `list_agents`, `wait_agent`, `interrupt_agent` | DeepSeek Harness's four of the same names, which reach only one agent's own subagents |
 | `memory_read`, `memory_write`, `memory_delete` | Kilo `kilo_memory_save`, `kilo_memory_recall`, `board_read`, `board_post`; Unsloth `update_memory`, `memory` |
 | `structured_output` | Kilo `StructuredOutput` |
 | `todo_write` | Kilo `todowrite` |

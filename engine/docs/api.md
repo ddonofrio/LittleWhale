@@ -92,7 +92,7 @@ Every event is `{ type, at, … }`.
 | `interaction` | `id`, `kind`, `session`, … | The runtime needs an answer. `kind` is `approval` (`tool`, `reason`, `choices`) or `question` (`questions`) |
 | `interaction-closed` | `id`, `outcome` | An interaction was answered, expired, or was cancelled |
 | `show` | `session`, `what`, … | A tool wants the client to show something: `html`, `chart`, `file` |
-| `notice` | `level`, `text`, `feature` | Something the user should know that is not an answer |
+| `notice` | `level`, `text`, `feature` | Something the user should know that is not an answer; a sentence the gateway's transforms noted about a request comes once per text, with `feature: null` |
 | `closed` | `reason` | The node ended |
 
 ### Interactions

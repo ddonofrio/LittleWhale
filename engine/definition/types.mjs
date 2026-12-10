@@ -188,7 +188,7 @@
  * One tool of a family.
  * @typedef {object} Tool
  * @property {string} id  the tool's id in the tool library
- * @property {{binary?: string, provider?: string, client?: string, platform?: string}} [needs]
+ * @property {{binary?: string | string[], provider?: string, client?: string, platform?: string}} [needs]  `binary`: a program on the PATH, or a list of which any one will do
  * @property {ToolClass[]} classes
  */
 

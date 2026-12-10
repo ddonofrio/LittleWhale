@@ -33,6 +33,7 @@ await gateway.close();        // ends every exchange in flight and stops listeni
 | `gateway.register(registration)` | Opens a node; throws a sentence naming the problem for a bad node id, a repeated node, a repeated route, an unknown `api`, a base URL that is not http or https, or a time-out that is not null or a positive number |
 | `access.token` | A random secret (192 bits, base64url), the first segment of every URL of the node |
 | `access.baseURL(routeId)` | The gateway URL of one route; throws for a route the node does not have |
+| `access.setTimeouts({ firstByteTimeoutMs, idleTimeoutMs })` | Replaces the node's two time-outs (null: no limit), checked as `register` checks them; an exchange already under way keeps its own. The host sets those compile returned |
 | `access.setTransforms(list)` | Replaces the node's transforms; an exchange already under way keeps the ones it started with. The host registers a node, compiles it with the URLs it got, then sets the transforms compile returned |
 | `access.on("request", listener)` | Called with a summary after each exchange ends; returns a function that stops listening |
 | `access.close()` | Forgets the node and ends its exchanges in flight; resolves when they have ended |
@@ -79,7 +80,7 @@ A label that cannot be read is left out, and the summary's `malformedLabels` nam
 }
 ```
 
-`context` is `{ node, route, api, path, method, model, session, turn, step, purpose, fields, signal }`. It is the same object for a request and its answer, so a transform may keep notes on it under its own id. `signal` aborts when the exchange ends early.
+`context` is `{ node, route, api, path, method, model, session, turn, step, purpose, fields, signal, note }`. `note(text)` adds a sentence for the user to the summary's `notes`, once per text; the host sends each new one to the client as a `notice`. It is the same object for a request and its answer, so a transform may keep notes on it under its own id. `signal` aborts when the exchange ends early.
 
 - Transforms run in the order given: for the request, for the JSON answer, and for each chunk. A chunk one transform returns goes through the transforms after it; what a transform's `end` returns goes through the transforms after it before their own `end`.
 - `request`, `response`, and `chunk` may change what they are given in place and return nothing: `undefined` means "the value I was given". `null` from `chunk` holds the chunk back.
@@ -130,6 +131,26 @@ export const thinkTags = {
 };
 ```
 
+### Request fields
+
+Features set fields of an agent's next model request with `littlewhale.request(agent, fields)` ([runtime](../runtime/README.md)); they reach transforms as `context.fields`. The transform [`request-fields.mjs`](request-fields.mjs), which compile mounts first for every node, applies the well-known ones to an OpenAI Chat Completions request:
+
+| Field | Value | On the wire |
+|---|---|---|
+| `toolChoice` | `"auto"`, `"none"`, `"required"`, or `{ name }` | `tool_choice`; dropped when the request offers no tools, or not the one named |
+| `dropTools` | `true` | removes `tools`, `tool_choice`, `parallel_tool_calls` |
+| `responseFormat` | `{ type: "text" \| "json_object" }` or `{ type: "json_schema", json_schema }` | `response_format` |
+| `sampling` | `{ temperature, topP, topK, minP, presencePenalty, frequencyPenalty, repetitionPenalty }`, numbers; `null` removes one | `temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty`, `frequency_penalty`, `repetition_penalty` |
+| `templateArguments` | an object; `null` removes a key | merged into `chat_template_kwargs`, such as `enable_thinking` |
+| `stop` | a string or a list of strings | `stop` |
+| `prefill` | a string | a last assistant message holding it, with `continue_final_message: true` and `add_generation_prompt: false` |
+
+Fields set for one request merge in the order set: a key set again replaces the earlier value and objects merge one level deep, so `sampling` and `templateArguments` from two features combine. A field the route's format cannot carry (any route that is not Chat Completions), and a value the transform cannot use, is left out, and a note says which and why: `The request field "toolChoice" was not sent: the request offers no tools.` Other fields are left to the transforms that read them.
+
+### Probe
+
+`GET /<token>/<route id>/.littlewhale/probe` is answered by the gateway itself, never forwarded: `{ reachable, reason }`, after a TCP connection to the route's host and port that gives up after 5 s ([`probe.mjs`](probe.mjs)). The offline-wait feature asks it whether a provider's host is up.
+
 ### Summary
 
 ```js
@@ -143,6 +164,7 @@ export const thinkTags = {
   usage,            // the provider's `usage` (or `usageMetadata`): from the last chunk carrying one, or the JSON answer; null otherwise
   malformedLabels,  // label headers that could not be read
   transformErrors,  // [{ transform, phase, message }]
+  notes,            // sentences transforms noted for the user, each once
 }
 ```
 
@@ -158,6 +180,8 @@ An unknown token gets no summary: no node owns it.
 | [`transforms.mjs`](transforms.mjs) | Runs a node's transforms over one exchange |
 | [`labels.mjs`](labels.mjs) | Reads the `x-littlewhale-*` labels |
 | [`sse.mjs`](sse.mjs) | Server-sent events reader and writer, shared with other modules |
+| [`request-fields.mjs`](request-fields.mjs) | The well-known request fields, applied to a Chat Completions request |
+| [`probe.mjs`](probe.mjs) | Whether a provider's host accepts a connection |
 | [`errors.mjs`](errors.mjs) | The gateway's own errors and their texts |
 | [`types.mjs`](types.mjs) | Shared JSDoc types |
 

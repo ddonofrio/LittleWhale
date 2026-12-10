@@ -17,6 +17,25 @@ export const RESERVED = new Set(["health", "stream", "agent"]);
 /** Request methods the bridge itself answers. */
 const OWN_METHODS = new Set(["ping", "command"]);
 
+/**
+ * The fields of a request after a feature sets more: a field set again moves last, so later fields win over earlier
+ * ones (gateway/request-fields.mjs applies them in order), and an object field is merged one level deep, so two
+ * features may each set their own sampling settings or template arguments.
+ * @param {Record<string, unknown> | undefined} fields
+ * @param {Record<string, unknown>} values
+ * @returns {Record<string, unknown>}
+ */
+export function mergeRequestFields(fields = {}, values = {}) {
+  const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const merged = { ...fields };
+  for (const [key, value] of Object.entries(values)) {
+    const known = merged[key];
+    delete merged[key];
+    merged[key] = isObject(known) && isObject(value) ? { ...known, ...value } : value;
+  }
+  return merged;
+}
+
 /** Write a diagnostic line to stderr. */
 function warn(message) {
   process.stderr.write(`littlewhale-bridge: ${message}\n`);
@@ -141,7 +160,7 @@ export async function apply(ctx, config = {}) {
      */
     request(agent, values) {
       const id = typeof agent === "string" ? agent : String(agent.id);
-      fields.set(id, { ...fields.get(id), ...values });
+      fields.set(id, mergeRequestFields(fields.get(id), values));
     },
     /**
      * Take, and forget, the fields set for a session's next request (runtime/headers.mjs).

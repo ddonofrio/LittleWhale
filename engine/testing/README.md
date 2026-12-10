@@ -52,9 +52,11 @@ test("a read outside the environment is refused by the environment rule", async 
 |---|---|
 | `agents` | Agents as partial definitions. The first is `lead` unless it has an id, later ones `agent-<n>`; each runs the scripted model named by its id unless it gives `models`; `input` sets that model's inputs |
 | `swarm` | Fields over the swarm, which holds every agent with the first starting on launch |
+| `swarms` | The definition's swarms, in place of that one swarm |
 | `options`, `agentOptions`, `preset` | As in a definition |
 | `script` | The first agent's script, or `{ "<agent id>": script }` |
 | `routes`, `onExhausted` | Passed to the scripted model |
+| `providerURL(baseURL)` | The address the provider is reached at, given the scripted model's own: a proxy in front of it, to make the provider unreachable and bring it back |
 | `client` | What the node's client answers: `{ approvals, questions }` |
 | `files` | `{ "<path>": "<text>" }` placed in the environment before the node opens |
 | `features`, `families` | Added to the registries, for tests of the engine itself |

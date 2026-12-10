@@ -54,6 +54,18 @@ export function importDsh(path, vendor = currentVendor()) {
   return import(pathToFileURL(realpathSync(join(vendor, "packages", path))).href);
 }
 
+/**
+ * The file URL of a DeepSeek Harness package's built entry, for a patch row's `name`. Some packages are not
+ * resolvable by their bare name from an agent preset's rows (`@deepseek-ai/dsh-tool-lsp`, for one); a row names
+ * those by this URL. Pure: it builds the URL and reads nothing.
+ * @param {string} folder  the package's folder under `packages/`, such as `lsp/tool-lsp`
+ * @param {string} [vendor]  the DeepSeek Harness folder; the vendored one by default
+ * @returns {string}
+ */
+export function dshPluginURL(folder, vendor = DEFAULT_VENDOR) {
+  return pathToFileURL(join(vendor, "packages", folder, "lib/index.js")).href;
+}
+
 const catalogs = new Map();
 
 /**

@@ -1,0 +1,12 @@
+{
+  "id": "list_subagent_models",
+  "name": "List Subagent Models",
+  "summary": "Lists the models the caller may run a subagent on.",
+  "category": "agents",
+  "source": "engine/tools/agents/plugin.mjs",
+  "availability": "Given with the subagent tool when the harness lets a caller pick a subagent's model.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/list-subagent-models.md",
+  "guidance": [],
+  "parameters": []
+}

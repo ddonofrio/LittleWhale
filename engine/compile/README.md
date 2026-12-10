@@ -20,7 +20,7 @@ const out = compile({
   client: { questions: true, approvals: false },
   vendor, catalog: (kind) => catalogChatModels(kind),
 });
-// out: { rows, env, lead, presets, notes, transforms }
+// out: { rows, env, lead, presets, notes, transforms, timeouts }
 ```
 
 | Output | Meaning |
@@ -30,7 +30,8 @@ const out = compile({
 | `lead` | The lead's preset, runtime route, model, and effort (`none` becomes `off`) |
 | `presets` | Preset id (`lw-<agent id>`) → `{ agentId, name }` |
 | `notes` | Sentences for the user, such as a tool an agent cannot be offered here and why |
-| `transforms` | The gateway transforms features return |
+| `transforms` | The gateway's request-fields transform first, then the transforms features return |
+| `timeouts` | `{ firstByteTimeoutMs, idleTimeoutMs }` a feature set for the gateway, or null; the host passes it to `access.setTimeouts`. When set, every runtime route's own timers (`timeoutMs`, `streamIdleTimeoutMs`) are set to their maximum, so the gateway's decide |
 
 ## How it works
 
@@ -43,7 +44,7 @@ const out = compile({
 
 [`providers.mjs`](providers.mjs) builds the routes on both sides of the gateway. A runtime route takes the provider's kind as its name when the kind is a pi-ai catalog provider used by one provider only, so the catalog describes its models; otherwise it is `lw-<provider id>` and lists its models. A catalog route that serves a model the catalog lacks lists all its models. Every route points at the gateway and names `LITTLEWHALE_GATEWAY_KEY`, which holds a fixed word: the gateway replaces it with the real key.
 
-[`index.mjs`](index.mjs) merges contributions. Each feature's `compile` returns root rows, preset rows (a list, or a function of the agent), gateway transforms, and notes; each family's `compile` is called once per agent with the tools that agent has and the node can run, and returns root rows, preset rows, a surface, and notes. Two contributions that set the same row id are an error naming both; a family that returns the same root row for each agent mounts it once. A tool whose `needs` the node lacks (a client capability, a platform) is not offered, and a note names the tool, the agent, and why. The health row is told every row id the engine inserted and every preset.
+[`index.mjs`](index.mjs) merges contributions. Each feature's `compile` is given the definition, its options, the runtime route of each provider id (`routes`), and the gateway's URL of each provider id (`baseURLs`), and returns root rows, preset rows (a list, or a function of the agent), patches of platform rows (`patch: [{ id, config }]`, such as the subagent service's own limits, placed after the platform baseline), gateway transforms, notes, and the gateway's time-outs (one feature only); each family's `compile` is called once per agent with the tools that agent has and the node can run, and the runtime route of each provider id (`routes`), and returns root rows, preset rows, a surface, and notes. Two contributions that set the same row id are an error naming both; a family that returns the same root row for each agent mounts it once. A tool whose `needs` the node lacks (a client capability, a platform) is not offered, and a note names the tool, the agent, and why. The health row is told every row id the engine inserted and every preset.
 
 ## What it took from which project
 

@@ -82,7 +82,7 @@ test("a request reaches the provider with its method, path, query, and body, and
   assert.deepEqual(await summary, {
     node: "n1", route: "p", path: "/chat/completions", model: "m", session: null, turn: null, step: null, purpose: null,
     status: 200, ms: (await summary).ms, stream: false, aborted: false, timeout: null, closed: false,
-    usage: { total_tokens: 5 }, malformedLabels: [], transformErrors: [],
+    usage: { total_tokens: 5 }, malformedLabels: [], transformErrors: [], notes: [],
   });
   assert.equal(gateway.url, new URL(access.baseURL("p")).origin);
   assert.match(access.baseURL("p"), new RegExp(`/${access.token}/p$`));
@@ -361,7 +361,7 @@ test("the runtime's labels reach the transform context and the summary, and malf
   const access = gateway.register({
     node: "n1",
     routes: [routeTo(upstream)],
-    transforms: [{ id: "look", request(body, context) { seen = { ...context, signal: context.signal instanceof AbortSignal }; return body; } }],
+    transforms: [{ id: "look", request(body, context) { seen = { ...context, signal: context.signal instanceof AbortSignal, note: typeof context.note }; return body; } }],
   });
   const summary = nextSummary(access);
   await (await post(`${access.baseURL("p")}/chat/completions`, { model: "m" }, {
@@ -370,7 +370,7 @@ test("the runtime's labels reach the transform context and the summary, and malf
   })).arrayBuffer();
   assert.deepEqual(seen, {
     node: "n1", route: "p", api: "openai", path: "/chat/completions", method: "POST", model: "m",
-    session: "s1", turn: 2, step: null, purpose: "title", fields: { a: 1 }, signal: true,
+    session: "s1", turn: 2, step: null, purpose: "title", fields: { a: 1 }, signal: true, note: "function",
   });
   const result = await summary;
   assert.deepEqual([result.session, result.turn, result.step, result.purpose, result.malformedLabels], ["s1", 2, null, "title", ["x-littlewhale-step"]]);
@@ -501,4 +501,47 @@ test("transforms set after registering apply to the next request", async (t) => 
   access.setTransforms([{ id: "add", response: (body) => ({ n: body.n + 1 }) }]);
   assert.deepEqual(await (await post(`${access.baseURL("p")}/chat/completions`, { model: "m" })).json(), { n: 2 });
   assert.throws(() => access.setTransforms([{}]), /must be an array of objects, each with a string id/);
+});
+
+test("time-outs set after registering apply to the next request, and are checked", async (t) => {
+  const upstream = await startUpstream(t, () => {});
+  const { gateway } = await startTestGateway(t);
+  const access = gateway.register({ node: "n1", routes: [routeTo(upstream)] });
+  access.setTimeouts({ firstByteTimeoutMs: 50, idleTimeoutMs: null });
+  const response = await post(`${access.baseURL("p")}/chat/completions`, { model: "m" });
+  assert.equal(response.status, 504);
+  assert.equal((await response.json()).error.code, "littlewhale_timeout");
+  assert.throws(() => access.setTimeouts({ idleTimeoutMs: 0 }), /idleTimeoutMs must be null or a positive number/);
+});
+
+test("a transform's notes reach the summary once per text", async (t) => {
+  const upstream = await startUpstream(t, (request, response) => json(response, 200, {}));
+  const { gateway } = await startTestGateway(t);
+  const note = (body, context) => {
+    context.note("The field was dropped.");
+    context.note("The field was dropped.");
+  };
+  const access = gateway.register({ node: "n1", routes: [routeTo(upstream)], transforms: [{ id: "noting", request: note }] });
+  const summary = nextSummary(access);
+  await (await post(`${access.baseURL("p")}/chat/completions`, { model: "m" })).arrayBuffer();
+  assert.deepEqual((await summary).notes, ["The field was dropped."]);
+});
+
+test("a route's probe path says whether its provider accepts connections, and forwards nothing", async (t) => {
+  const upstream = await startUpstream(t, (request, response) => json(response, 200, {}));
+  const { gateway } = await startTestGateway(t);
+  const access = gateway.register({ node: "n1", routes: [routeTo(upstream)] });
+  assert.deepEqual(await (await fetch(`${access.baseURL("p")}/.littlewhale/probe`)).json(), { reachable: true, reason: null });
+  assert.equal(upstream.requests.length, 0);
+  // A port nothing listens on: the system refuses the connection.
+  const free = await new Promise((resolve) => {
+    const server = createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+  const away = gateway.register({ node: "n2", routes: [{ id: "q", api: "openai", baseURL: `http://127.0.0.1:${free}/v1` }] });
+  const result = await (await fetch(`${away.baseURL("q")}/.littlewhale/probe`)).json();
+  assert.deepEqual(result, { reachable: false, reason: "ECONNREFUSED" });
 });

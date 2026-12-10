@@ -114,11 +114,14 @@ export function openExchange({ request, response, node, route, target, agents, l
   const context = {
     node: node.name, route: route.id, api: route.api, path, method: request.method ?? "GET", model: modelFromPath(path),
     session: labels.session, turn: labels.turn, step: labels.step, purpose: labels.purpose, fields: labels.fields, signal: controller.signal,
+    note: (text) => {
+      if (typeof text === "string" && text && !summary.notes.includes(text)) summary.notes.push(text);
+    },
   };
   /** @type {Summary} */
   const summary = {
     node: node.name, route: route.id, path, model: null, session: labels.session, turn: labels.turn, step: labels.step, purpose: labels.purpose,
-    status: 0, ms: 0, stream: false, aborted: false, timeout: null, closed: false, usage: null, malformedLabels: labels.malformed, transformErrors: [],
+    status: 0, ms: 0, stream: false, aborted: false, timeout: null, closed: false, usage: null, malformedLabels: labels.malformed, transformErrors: [], notes: [],
   };
   const onError = (id, phase, error) => {
     const message = error instanceof Error ? error.message : String(error);

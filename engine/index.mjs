@@ -15,6 +15,7 @@ import { startBridgeServer } from "./host/bridge-server.mjs";
 import { createEventHub } from "./host/events.mjs";
 import { wireNode } from "./host/node.mjs";
 import { prepareChild } from "./host/process.mjs";
+import { onPath } from "./host/programs.mjs";
 import { BUILD_COMMAND, catalogChatModels, DEFAULT_VENDOR, isBuilt } from "./runtime/dsh.mjs";
 import { families as registeredFamilies } from "./tools/index.mjs";
 
@@ -95,8 +96,9 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
         onClose: () => handlers.onClose?.(),
       });
       const baseURLs = Object.fromEntries(routes.routes.map((route) => [route.id, access.baseURL(route.id)]));
-      const compiled = compile({ definition, features, families, paths, node: id, baseURLs, bridge: { address: bridge.address, token: bridgeEntry.token }, client, vendor: vendorRoot, catalog });
+      const compiled = compile({ definition, features, families, paths, node: id, baseURLs, bridge: { address: bridge.address, token: bridgeEntry.token }, client, binaries: (name) => onPath(name), vendor: vendorRoot, catalog });
       access.setTransforms(compiled.transforms);
+      access.setTimeouts(compiled.timeouts ?? {});
       let child;
       try {
         child = await prepareChild({ vendor: vendorRoot, dshHome: join(root, "dsh"), nodeFolder: paths.node, rows: compiled.rows, env: compiled.env, secrets });
@@ -104,6 +106,16 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
         throw new EngineError("RUNTIME_UNAVAILABLE", `The runtime could not be prepared: ${error?.message ?? error}`, { cause: error });
       }
       const hub = createEventHub();
+      // What the gateway's transforms note about a request, such as a field it could not send, reaches the client
+      // once per text as a notice.
+      const noted = new Set();
+      access.on("request", (summary) => {
+        for (const text of summary.notes ?? []) {
+          if (noted.has(text)) continue;
+          noted.add(text);
+          hub.emit("notice", { level: "warn", text, feature: null });
+        }
+      });
       const models = Object.fromEntries(definition.agents.map((agent) => [agent.id, agent.models[0]?.modelId ?? null]));
       const node = await wireNode({
         id,

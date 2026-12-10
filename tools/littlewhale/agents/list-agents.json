@@ -1,0 +1,12 @@
+{
+  "id": "list_agents",
+  "name": "List Agents",
+  "summary": "Lists every agent of the run with its status, who launched it, its task, and its last answer.",
+  "category": "agents",
+  "source": "engine/tools/agents/plugin.mjs",
+  "availability": "Given to every agent of a swarm.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/list-agents.md",
+  "guidance": [],
+  "parameters": []
+}

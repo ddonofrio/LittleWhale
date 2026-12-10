@@ -4,6 +4,7 @@
 // transforms. It merges what each feature and tool family returns and knows none of them by name. It is pure: the
 // same input gives the same output, and it touches no file. Starting anything is the host's job (host/).
 import { leadOf } from "../definition/check.mjs";
+import { requestFieldsTransform } from "../gateway/request-fields.mjs";
 import { platformRows, presetId, presetRow, runtimeRows } from "./baseline.mjs";
 import { GATEWAY_KEY, GATEWAY_KEY_ENV, runtimeRoutes } from "./providers.mjs";
 
@@ -19,23 +20,36 @@ import { GATEWAY_KEY, GATEWAY_KEY_ENV, runtimeRoutes } from "./providers.mjs";
 const NEED_TEXT = {
   client: (what) => `a client that answers ${what}, and this node's client does not`,
   platform: (what, platform) => `the ${what} platform, and this node runs on ${platform}`,
+  binary: (names) => `${names.length > 1 ? `one of the programs ${names.join(", ")}` : `the program ${names[0]}`}, and this machine has none on its PATH`,
 };
 
 /**
  * Why a node cannot run a tool, or null when it can.
  * @param {{ needs?: object }} tool
- * @param {{ client: Record<string, unknown>, platform: string }} node
+ * @param {{ client: Record<string, unknown>, platform: string, binaries?: (name: string) => boolean }} node  `binaries` says
+ *   whether a program is on the PATH; a node without it has every program
  * @returns {string | null}  what is missing, as NEED_TEXT words it
  */
-export function missingNeed(tool, { client, platform }) {
+export function missingNeed(tool, { client, platform, binaries = () => true }) {
   const needs = tool.needs ?? {};
   if (needs.client && !client?.[needs.client]) return NEED_TEXT.client(needs.client);
   if (needs.platform) {
     const fits = needs.platform === "posix" ? platform !== "win32" : platform === needs.platform;
     if (!fits) return NEED_TEXT.platform(needs.platform, platform);
   }
+  if (needs.binary) {
+    // A list names programs any one of which will do, such as the language servers of several languages.
+    const names = [needs.binary].flat();
+    if (!names.some((name) => binaries(name))) return NEED_TEXT.binary(names);
+  }
   return null;
 }
+
+/**
+ * The longest time-out a runtime route takes, in milliseconds (Node's largest timer). Routes get it when a feature
+ * sets the gateway's time-outs, so the adapter's own timers never end an answer the gateway still allows.
+ */
+export const ROUTE_TIMEOUT_MAX_MS = 2_147_483_647;
 
 /** Whether two JSON values are equal. */
 function same(a, b) {
@@ -87,14 +101,19 @@ function optionsFor(definition, featureId, agent) {
  * @param {{ address: string, token: string }} input.bridge
  * @param {{ questions?: boolean, approvals?: boolean, shows?: string[] }} [input.client]
  * @param {string} [input.platform]  `process.platform` by default
+ * @param {(name: string) => boolean} [input.binaries]  whether a program is on the PATH; every program by default
  * @param {string} [input.vendor]  the DeepSeek Harness folder the runtime loads; left out of the environment when absent
  * @param {(kind: string) => Map<string, string> | null} [input.catalog]  the installed model catalog
  * @returns {{ rows: object[], env: Record<string, string>, lead: { agentId: string, preset: string, provider: string, model: string, effort: string | null },
- *   presets: Record<string, { agentId: string, name: string }>, notes: string[], transforms: object[] }}
+ *   presets: Record<string, { agentId: string, name: string }>, notes: string[], transforms: object[],
+ *   timeouts: { firstByteTimeoutMs: number | null, idleTimeoutMs: number | null } | null }}
  */
-export function compile({ definition, features, families, paths, node, baseURLs, bridge, client = {}, platform = process.platform, vendor, catalog = () => null }) {
+export function compile({ definition, features, families, paths, node, baseURLs, bridge, client = {}, platform = process.platform, binaries = () => true, vendor, catalog = () => null }) {
   const notes = [];
-  const transforms = [];
+  // The request-fields transform comes first, so features' own transforms see the body with the fields applied.
+  const transforms = [requestFieldsTransform];
+  /** The gateway's time-outs, once a feature sets them, and the feature that did. */
+  let timeouts = null;
   const routes = runtimeRoutes(definition, { baseURLs, catalog });
   notes.push(...routes.notes);
 
@@ -106,6 +125,9 @@ export function compile({ definition, features, families, paths, node, baseURLs,
 
   // Features: root rows, per-agent preset rows, gateway transforms, notes.
   const root = rowSet("the root");
+  // Changes to the configuration of platform rows (rows of the `sdk` profile that stay on), such as the subagent
+  // service's limits: `{ id, config }`, applied after the platform baseline.
+  const patch = rowSet("the platform rows");
   const perAgent = new Map(definition.agents.map((agent) => [agent.id, { rows: rowSet(`the preset of agent "${agent.id}"`), surface: {} }]));
   for (const feature of features) {
     const out = feature.compile({
@@ -115,9 +137,16 @@ export function compile({ definition, features, families, paths, node, baseURLs,
       paths,
       client,
       platform,
+      routes: { ...routes.names },
+      baseURLs: { ...baseURLs },
     }) ?? {};
     const owner = `The feature "${feature.id}"`;
+    if (out.timeouts) {
+      if (timeouts) throw new Error(`${timeouts.owner} and ${owner} both set the gateway's time-outs. Let one feature own them.`);
+      timeouts = { owner, firstByteTimeoutMs: out.timeouts.firstByteTimeoutMs ?? null, idleTimeoutMs: out.timeouts.idleTimeoutMs ?? null };
+    }
     root.add(out.root, owner);
+    patch.add(out.patch, owner);
     for (const agent of definition.agents) {
       const rows = typeof out.preset === "function" ? out.preset(agent) : out.preset;
       perAgent.get(agent.id).rows.add(rows, owner);
@@ -133,12 +162,12 @@ export function compile({ definition, features, families, paths, node, baseURLs,
       const tools = [];
       for (const tool of family.tools) {
         if (!agent.tools.includes(tool.id)) continue;
-        const missing = missingNeed(tool, { client, platform });
+        const missing = missingNeed(tool, { client, platform, binaries });
         if (missing) notes.push(`The tool ${tool.id} is not offered to ${agent.name}: it needs ${missing}.`);
         else tools.push(tool.id);
       }
       if (!tools.length) continue;
-      const out = family.compile({ definition, agent, tools, options: definition.options, paths, client, platform }) ?? {};
+      const out = family.compile({ definition, agent, tools, options: definition.options, paths, client, platform, binaries, vendor, routes: { ...routes.names } }) ?? {};
       const owner = `The tool family "${family.id}"`;
       root.add(out.root, owner);
       own.rows.add(out.preset, owner);
@@ -170,7 +199,10 @@ export function compile({ definition, features, families, paths, node, baseURLs,
   // The health report expects every row the engine inserts at the root, its own included.
   engine.before[1].config.rows = inserted.map((row) => row.id);
 
-  const rows = [...platformRows({ routes: routes.routes, environment: paths.environment }), { insert: inserted }];
+  if (timeouts) {
+    for (const route of Object.values(routes.routes)) Object.assign(route, { timeoutMs: ROUTE_TIMEOUT_MAX_MS, streamIdleTimeoutMs: ROUTE_TIMEOUT_MAX_MS });
+  }
+  const rows = [...platformRows({ routes: routes.routes, environment: paths.environment }), ...patch.list(), { insert: inserted }];
   const env = {
     DSH_PERMISSION_MODE: "workspace-write",
     DSH_MAX_TOKENS_AS_SUCCESS: "false",
@@ -187,5 +219,6 @@ export function compile({ definition, features, families, paths, node, baseURLs,
     presets,
     notes,
     transforms,
+    timeouts: timeouts ? { firstByteTimeoutMs: timeouts.firstByteTimeoutMs, idleTimeoutMs: timeouts.idleTimeoutMs } : null,
   };
 }

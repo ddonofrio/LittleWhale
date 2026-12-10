@@ -9,6 +9,7 @@ import https from "node:https";
 import { closed, unknownNode, unknownRoute } from "./errors.mjs";
 import { openExchange } from "./exchange.mjs";
 import { APIS, parseGatewayPath } from "./forwarding.mjs";
+import { probe, PROBE_PATH } from "./probe.mjs";
 
 /** @typedef {import("./types.mjs").Access} Access */
 /** @typedef {import("./types.mjs").Registration} Registration */
@@ -81,6 +82,15 @@ export async function startGateway({ log } = {}) {
     if (!entry) return answer(response, unknownNode());
     const route = entry.routes.get(target.routeId);
     if (!route) return answer(response, unknownRoute(target.routeId, [...entry.routes.keys()]));
+    if (target.rest === PROBE_PATH) {
+      // The runtime asks whether the provider answers at all; nothing is forwarded.
+      request.resume();
+      probe(route.baseURL).then((result) => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify(result));
+      });
+      return;
+    }
     const exchange = openExchange({ request, response, node: entry, route, target, agents, log: say });
     entry.exchanges.add(exchange);
     exchange.done.then((summary) => {
@@ -141,6 +151,10 @@ export async function startGateway({ log } = {}) {
         baseURL(routeId) {
           if (!entry.routes.has(routeId)) throw new Error(`The node "${node}" has no route "${routeId}"; register it with that route first.`);
           return `${url}/${token}/${encodeURIComponent(routeId)}`;
+        },
+        setTimeouts({ firstByteTimeoutMs = null, idleTimeoutMs = null } = {}) {
+          entry.firstByteTimeoutMs = timeoutOption("firstByteTimeoutMs", firstByteTimeoutMs);
+          entry.idleTimeoutMs = timeoutOption("idleTimeoutMs", idleTimeoutMs);
         },
         setTransforms(list) {
           if (!Array.isArray(list) || list.some((transform) => typeof transform?.id !== "string")) {

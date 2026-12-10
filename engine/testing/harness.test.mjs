@@ -51,3 +51,9 @@ test("a tool result's text is the text parts of its message", () => {
   assert.equal(toolResultText({ message: { content: [{ type: "text", text: "a" }, { type: "image" }, { type: "text", text: "b" }] } }), "ab");
   assert.equal(toolResultText(undefined), "");
 });
+
+test("the spec's swarms replace the one swarm holding every agent", () => {
+  const swarms = [{ id: "a", agents: [{ agentId: "lead", startOnLaunch: true }] }, { id: "b", agents: [{ agentId: "agent-2", startOnLaunch: true }] }];
+  const definition = buildDefinition({ agents: [{}, {}], swarms }, PROVIDER);
+  assert.deepEqual(definition.swarms, swarms);
+});

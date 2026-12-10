@@ -114,7 +114,7 @@ test("a feature's root rows, per-agent preset rows, transforms, and notes are me
   const level = (agentId) => presetOf(out, agentId).config.plugins.find((row) => row.id === "watch-agent").config.level;
   assert.equal(level("lead"), "low");
   assert.equal(level("helper"), "high");
-  assert.deepEqual(out.transforms, [{ id: "watch-transform" }]);
+  assert.deepEqual(out.transforms.map((transform) => transform.id), ["request-fields", "watch-transform"]);
   assert.ok(out.notes.includes("Watching."));
 });
 
@@ -145,6 +145,14 @@ test("a tool needing another platform is not offered", () => {
   assert.equal(missingNeed({ needs: { platform: "win32" } }, { client: {}, platform: "darwin" }), "the win32 platform, and this node runs on darwin");
   assert.equal(missingNeed({ needs: { platform: "posix" } }, { client: {}, platform: "linux" }), null);
   assert.equal(missingNeed({}, { client: {}, platform: "linux" }), null);
+});
+
+test("a tool needing a program is offered only when the program, or one of several, is on the PATH", () => {
+  const node = { client: {}, platform: "linux", binaries: (name) => name === "gopls" };
+  assert.equal(missingNeed({ needs: { binary: "git" } }, node), "the program git, and this machine has none on its PATH");
+  assert.equal(missingNeed({ needs: { binary: ["clangd", "rust-analyzer"] } }, node), "one of the programs clangd, rust-analyzer, and this machine has none on its PATH");
+  assert.equal(missingNeed({ needs: { binary: ["clangd", "gopls"] } }, node), null);
+  assert.equal(missingNeed({ needs: { binary: "git" } }, { client: {}, platform: "linux" }), null);
 });
 
 test("two contributions setting one row id are an error naming both", () => {
@@ -180,4 +188,45 @@ test("the environment holds the bridge, the node, and the gateway's own key, and
     LITTLEWHALE_NODE: "n1",
     LITTLEWHALE_DSH: "/v",
   });
+});
+
+test("a feature's patch rows change platform rows after the baseline, and features and families are told each provider's route", () => {
+  let seen = null;
+  const limits = { ...feature, id: "limits", compile: ({ routes }) => ((seen = routes), { patch: [{ id: "subagent", config: { maxActiveSubagents: 99 } }] }) };
+  const out = compiled({ features: [limits] });
+  const at = out.rows.findIndex((row) => row.id === "subagent");
+  assert.deepEqual(out.rows[at], { id: "subagent", config: { maxActiveSubagents: 99 } });
+  assert.ok(at > out.rows.findIndex((row) => row.id === "working-directory") && at < out.rows.findIndex((row) => row.insert));
+  assert.deepEqual(seen, { s: "lw-s" });
+  let familySeen = null;
+  const kit = { ...family, compile: (input) => ((familySeen = input.routes), family.compile(input)) };
+  compiled({ families: [kit] });
+  assert.deepEqual(familySeen, { s: "lw-s" });
+  const twin = { ...limits, id: "twin" };
+  assert.throws(() => compiled({ features: [limits, twin] }), /both set the row "subagent" in the platform rows/);
+});
+
+test("the request-fields transform comes first, before the features' transforms", () => {
+  const out = compiled({ features: [feature] });
+  assert.equal(out.transforms[0].id, "request-fields");
+  assert.deepEqual(out.transforms.slice(1), [{ id: "watch-transform" }]);
+});
+
+test("features are told the gateway's URL of each provider", () => {
+  let seen = null;
+  const looking = { ...feature, id: "looking", compile: ({ baseURLs }) => ((seen = baseURLs), {}) };
+  compiled({ features: [looking] });
+  assert.deepEqual(seen, { s: "http://127.0.0.1:1/token/s" });
+});
+
+test("a feature's time-outs go to the gateway, and the runtime routes' own timers step aside", () => {
+  const timing = { ...feature, id: "timing", compile: () => ({ timeouts: { firstByteTimeoutMs: 1000, idleTimeoutMs: null } }) };
+  const out = compiled({ features: [timing] });
+  assert.deepEqual(out.timeouts, { firstByteTimeoutMs: 1000, idleTimeoutMs: null });
+  const route = out.rows.find((row) => row.id === "llm-pi-ai").config.providers["lw-s"];
+  assert.equal(route.timeoutMs, 2_147_483_647);
+  assert.equal(route.streamIdleTimeoutMs, 2_147_483_647);
+  assert.equal(compiled().timeouts, null);
+  assert.equal(compiled().rows.find((row) => row.id === "llm-pi-ai").config.providers["lw-s"].streamIdleTimeoutMs, undefined);
+  assert.throws(() => compiled({ features: [timing, { ...timing, id: "timing-too" }] }), /both set the gateway's time-outs/);
 });

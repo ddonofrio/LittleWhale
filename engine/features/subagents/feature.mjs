@@ -1,0 +1,167 @@
+// The subagents feature: an agent launches another agent of its swarm as a child session, within the swarm's
+// limits (subagents allowed, which agents, how many at the same time, how many in all) and the harness's depth,
+// and receives its answer in the tool result or later as a message. The swarm's limits are fields of the swarm
+// (definition/README.md); this feature's options are the harness's. The rules are rules.mjs; plugin.mjs applies
+// them; the agents tool family offers the tools.
+import { CHILD_CONTEXTS, MODEL_CHOICES, PARALLEL_SCOPES, parseModelRef, RESULT_DELIVERIES } from "./rules.mjs";
+
+/** The plugin's file URL, as the patch names it. */
+export const PLUGIN = new URL("./plugin.mjs", import.meta.url).href;
+
+/**
+ * How many subagents DeepSeek Harness's own runtime lets one subagent tree run at once. The swarm's limits are
+ * enforced by this feature, so the runtime's own limit is set past any swarm's (16 at the same time, 100 in all).
+ */
+export const RUNTIME_ACTIVE_LIMIT = 1000;
+
+/**
+ * A note for the user when `subagentModel` names no model of the definition.
+ * @param {string} value
+ * @returns {string}
+ */
+export function subagentModelNote(value) {
+  return `The subagent model "${value}" is not "<provider id>/<model id>" of a provider of this harness, so launched agents without a model of their own cannot run.`;
+}
+
+export default {
+  id: "subagents",
+  title: "Subagents",
+  summary: "How agents launch other agents of their swarm, how deep, with what context and model, and how the answer comes back.",
+  options: [
+    {
+      id: "maxDepth",
+      kind: "number",
+      min: 0,
+      max: 8,
+      label: "Delegation depth",
+      help: "How many levels of subagents may launch subagents of their own. 1 lets root agents launch, and their subagents not; 0 lets no agent launch. Small models lose track past one level.",
+      presets: { littlewhale: 1, deepseek: 1, kilo: 1, unsloth: 0 },
+      from: { deepseek: "subagent maxDepth", kilo: "subagent_depth", unsloth: "no subagents" },
+    },
+    {
+      id: "parallelScope",
+      kind: "select",
+      advanced: true,
+      label: "Running-at-once limit applies to",
+      help: "Whether a swarm's “at the same time” limit counts the subagents of the whole swarm, or of each root agent's tree separately, as DeepSeek Harness counts them.",
+      choices: [
+        { id: "swarm", label: "Each swarm", help: "Two swarms each run their own number of subagents at once." },
+        { id: "tree", label: "Each root agent's tree", help: "Each root agent and its descendants share the limit." },
+      ],
+      presets: { littlewhale: "swarm", deepseek: "tree", kilo: "tree", unsloth: "tree" },
+      from: { deepseek: "maxActiveSubagents, shared by a subagent tree", kilo: "none: no limit", unsloth: "no subagents" },
+    },
+    {
+      id: "childContext",
+      kind: "select",
+      label: "Subagent context",
+      help: "What a launched agent sees first: only its own prompt and the task (fresh), the caller's finished turns too (fork), or either, chosen by the caller with subagent or subagent_fork. A forked context overflows small windows.",
+      choices: [
+        { id: "fresh", label: "Fresh", help: "The subagent sees its prompt and the task." },
+        { id: "fork", label: "Fork", help: "The subagent is a copy of the caller that also sees its finished turns." },
+        { id: "model-chooses", label: "Caller chooses", help: "subagent starts fresh; subagent_fork forks." },
+      ],
+      presets: { littlewhale: "fresh", deepseek: "model-chooses", kilo: "fresh", unsloth: "fresh" },
+      from: { deepseek: "subagent (spawn) and subagent_fork (fork)", kilo: "task: always a fresh session", unsloth: "no subagents" },
+    },
+    {
+      id: "subagentResult",
+      kind: "select",
+      label: "Subagent answer",
+      help: "Whether the launch tool waits and returns the subagent's answer (foreground), returns at once with the answer arriving later as a message (background), or lets the caller choose each time. Small models forget to wait for a later answer.",
+      choices: [
+        { id: "foreground", label: "Wait for it", help: "The tool returns the subagent's answer." },
+        { id: "background", label: "Arrives later", help: "The tool returns at once; the answer arrives as a message." },
+        { id: "model-chooses", label: "Caller chooses", help: "The tool takes a background parameter, waiting by default." },
+      ],
+      presets: { littlewhale: "foreground", deepseek: "background", kilo: "model-chooses", unsloth: "foreground" },
+      from: { deepseek: "subagent completion notice (always background)", kilo: "task background parameter", unsloth: "no subagents" },
+    },
+    {
+      id: "childModelChoice",
+      kind: "select",
+      label: "Subagent model",
+      help: "Whether a launched agent always runs its own model, or the caller may pick another of the harness's models for it.",
+      choices: [
+        { id: "agent", label: "The agent's own", help: "A subagent runs its agent's first model." },
+        { id: "caller-may-pick", label: "Caller may pick", help: "The launch tool takes a model parameter; list_subagent_models lists the choices." },
+      ],
+      presets: { littlewhale: "agent", deepseek: "agent", kilo: "caller-may-pick", unsloth: "agent" },
+      from: { deepseek: "tool-subagent modelSelection", kilo: "task model and provider parameters", unsloth: "no subagents" },
+    },
+    {
+      id: "subagentModel",
+      kind: "text",
+      maxLength: 300,
+      advanced: true,
+      label: "Model for agents without one",
+      help: "“<provider id>/<model id>”, the model a launched agent runs when its agent has no model of its own. Empty: such an agent cannot be launched.",
+      presets: { littlewhale: "", deepseek: "", kilo: "", unsloth: "" },
+      from: { deepseek: "tool-subagent agentOptions", kilo: "subagent_model", unsloth: "no subagents" },
+    },
+    {
+      id: "childDeniedTools",
+      kind: "list",
+      maxItems: 64,
+      maxLength: 128,
+      label: "Tools subagents never get",
+      help: "Tool ids hidden from every launched agent, whatever its own tools.",
+      presets: { littlewhale: ["ask_user_question"], deepseek: ["ask_user_question"], kilo: ["todo_write", "ask_user_question"], unsloth: [] },
+      from: { deepseek: "DELEGATED_CALLER: subagents cannot ask the user", kilo: "subagent permissions: todowrite, question, suggest denied", unsloth: "no subagents" },
+    },
+    {
+      id: "resumeChild",
+      kind: "toggle",
+      label: "Continue a finished subagent",
+      help: "Whether the launch tool takes a task_id that continues a subagent the caller launched before, with its conversation.",
+      presets: { littlewhale: true, deepseek: true, kilo: true, unsloth: false },
+      from: { deepseek: "send_message to an idle child starts a turn", kilo: "task task_id", unsloth: "no subagents" },
+    },
+  ],
+  behaviors: [
+    { id: "disabled-hides-launch", text: "When a swarm does not allow subagents, no agent of it is offered the launch tool.", on: "scripted" },
+    { id: "description-lists-agents", text: "The launch tool's description lists exactly the agents the caller may launch, one line each, code then description.", on: "scripted" },
+    { id: "not-launchable-refused", text: "Launching an agent the swarm does not list is refused with AGENT_NOT_LAUNCHABLE, and no session starts.", on: "scripted" },
+    { id: "depth-limit", text: "An agent at the maximum depth is not offered the launch tool, and a call to it is refused.", on: "scripted" },
+    { id: "serial-limit", text: "A launch past the swarm's limit in all is refused, even after the earlier subagents finished.", on: "scripted" },
+    { id: "parallel-limit", text: "A launch past the swarm's limit at the same time is refused while the others run, and admitted once one ends.", on: "scripted" },
+    { id: "parallel-per-swarm", text: "Two swarms with a limit of one at a time each run one subagent at the same time.", on: "scripted" },
+    { id: "error-resume", text: "A subagent that fails is reported in an error state with a hint naming its id, and the launch tool with that task_id continues the same session.", on: "scripted" },
+    { id: "no-model-refused", text: "Launching an agent without a model, with no subagent model set, is refused with a reason, and no session starts.", on: "scripted" },
+    { id: "cancel-cascades", text: "Stopping a caller stops the subagents it is running.", on: "scripted" },
+    { id: "child-session-header", text: "A subagent's session is its own, and its header records its parent, its depth, and the origin subagent.", on: "scripted" },
+  ],
+  /**
+   * The root row that admits and starts subagents, and the subagent runtime's own limits.
+   * @param {{ definition: import("../../definition/types.mjs").Definition, options: Record<string, any>, routes: Record<string, string> }} input
+   */
+  compile({ definition, options, routes = {} }) {
+    const notes = [];
+    let subagentModel = null;
+    const ref = parseModelRef(options.subagentModel);
+    if (options.subagentModel) {
+      if (ref && routes[ref.providerId]) subagentModel = { provider: routes[ref.providerId], model: ref.modelId, effort: null };
+      else notes.push(subagentModelNote(options.subagentModel));
+    }
+    void definition;
+    return {
+      patch: [{ id: "subagent", config: { maxActiveSubagents: RUNTIME_ACTIVE_LIMIT, maxDepth: options.maxDepth } }],
+      root: [
+        {
+          id: "littlewhale-subagents",
+          name: PLUGIN,
+          config: {
+            maxDepth: options.maxDepth,
+            parallelScope: options.parallelScope,
+            childDeniedTools: [...options.childDeniedTools],
+            resumeChild: options.resumeChild,
+            subagentModel,
+          },
+        },
+      ],
+      notes,
+    };
+  },
+};
+
+export { CHILD_CONTEXTS, MODEL_CHOICES, PARALLEL_SCOPES, RESULT_DELIVERIES };

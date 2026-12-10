@@ -26,6 +26,7 @@
  * @property {string | null} purpose
  * @property {Record<string, unknown>} fields  what features set for this one request
  * @property {AbortSignal} signal  aborted when the exchange ends early
+ * @property {(text: string) => void} note  adds a sentence for the user to the summary's `notes`, once per text
  */
 
 /**
@@ -75,6 +76,7 @@
  * @property {object | null} usage  the provider's `usage` (or `usageMetadata`): from the last chunk carrying one, or the JSON answer
  * @property {string[]} malformedLabels  the label headers that could not be read
  * @property {{transform: string, phase: string, message: string}[]} transformErrors  the transforms that threw, and where
+ * @property {string[]} notes  sentences transforms reported for the user, such as a request field they could not send
  */
 
 /**
@@ -82,6 +84,8 @@
  * @typedef {object} Access
  * @property {string} token
  * @property {(routeId: string) => string} baseURL
+ * @property {(timeouts: {firstByteTimeoutMs?: number | null, idleTimeoutMs?: number | null}) => void} setTimeouts  replaces the
+ *   node's time-outs; an exchange reads them as it goes
  * @property {(transforms: Transform[]) => void} setTransforms  replaces the node's transforms; requests already
  *   under way keep the ones they started with
  * @property {(type: "request", listener: (summary: Summary) => void) => () => void} on

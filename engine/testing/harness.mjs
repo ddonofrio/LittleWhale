@@ -40,7 +40,7 @@ export function buildDefinition(spec, provider, modelFor = (agent) => ({ provide
     ...(spec.preset ? { preset: spec.preset } : {}),
     providers: [provider],
     agents,
-    swarms: [swarm],
+    swarms: spec.swarms ?? [swarm],
     ...(spec.options ? { options: spec.options } : {}),
     ...(spec.agentOptions ? { agentOptions: spec.agentOptions } : {}),
   };
@@ -217,12 +217,13 @@ async function openHarness(t, spec, { definition, secrets, model }) {
  * Start the scripted model and an engine in temporary folders, and open a node. Cleanup is registered on `t`.
  * @param {import("node:test").TestContext} t
  * @param {object} [spec]  `agents`, `swarm`, `options`, `agentOptions`, `preset`, `script` (one, or by agent id),
- *   `routes`, `client`, `files`, `features`, `families`, `answer(request, h)`, `onExhausted`
+ *   `routes`, `client`, `files`, `features`, `families`, `answer(request, h)`, `onExhausted`, and `providerURL(baseURL)`,
+ *   which returns the address the provider is reached at instead of the scripted model's own, such as a proxy's
  */
 export async function harness(t, spec = {}) {
   const definition = buildDefinition(spec, { id: SCRIPTED.provider, kind: "custom", api: "openai", baseURL: "" });
   const model = await startScriptedModel({ models: scriptedModels(spec, definition.agents.map((agent) => agent.id)), routes: spec.routes ?? [], apiKey: SCRIPTED.key, onExhausted: spec.onExhausted });
-  definition.providers[0].baseURL = model.baseURL;
+  definition.providers[0].baseURL = spec.providerURL ? spec.providerURL(model.baseURL) : model.baseURL;
   return openHarness(t, spec, { definition, secrets: { [SCRIPTED.provider]: SCRIPTED.key }, model });
 }
 
