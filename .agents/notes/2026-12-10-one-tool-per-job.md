@@ -1,0 +1,13 @@
+# Keep one tool per job in the tool library
+
+The tool library (`tools/`) held the tools of DeepSeek Harness, Kilo Code, and Unsloth Studio side by side. It now holds the tools the engine runs, one per job, as [engine/docs/provenance.md](../../engine/docs/provenance.md) decided them.
+
+- [`tools/consolidation.json`](../../tools/consolidation.json) is provenance.md's tables as data: for each of the 213 tool files the library held, `kept` (108), `merged` with `into`, the paths of the tools that do its job now (75), or `left-out` with provenance.md's reason (30). Where a not-kept tool's job is split among several kept ones, `into` lists them all (Kilo's `background_process` becomes `job_output`, `job_list`, and `job_kill`). `pending` lists the four merged tools of LittleWhale's own whose files their families have not written yet: `knowledge_search`, `generate_image`, `generate_video`, `mcp_tool_search`. The 105 files of merged and left-out tools were deleted; their prompts stay in `prompts/`.
+- Saved agents keep working: the Web server moves an agent's tool paths when it reads one, the user's and the predefined ones, and when one is saved ([`web/tool-consolidation.mjs`](../../web/tool-consolidation.mjs)). A merged path becomes the tools that do its job, each kept once; a left-out path is dropped. The agent carries `toolChanges` until it is saved again, and its form says once, under its tools, which were replaced or dropped and why; closing the form saves the agent.
+- A swarm's capabilities each name one tool ([`web/public/swarm.js`](../../web/public/swarm.js)): the subagent and messaging tools are LittleWhale's own now, and a tool of another harness no longer counts in a kept tool's place.
+- The Tools view says, for each tool, whether this installation's engine runs it, in which family, and what it needs, with whether that is here ([`web/engine-tools.mjs`](../../web/engine-tools.mjs)). The server asks the engine once, with `engine.tools()`, and closes it.
+- The old runtime ([`web/runtime/dsh-patch.mjs`](../../web/runtime/dsh-patch.mjs)) is unchanged: it already maps the kept tools' ids, LittleWhale's subagent and messaging tools among them.
+
+`web/tests/tool-library.test.mjs` checks the library against the consolidation, the kept tools' prompts, the engine families' tools, the migration of an agent's paths, and the engine status of a tool; `web/tests/api.test.mjs` checks an agent with old paths and the Tools data through the server.
+
+provenance.md says the library held 12 tools of LittleWhale's own; it held 19. Some `into` lists are this change's reading of a row that names a group (`browser_*`, `schedule_*`, the memory tools).

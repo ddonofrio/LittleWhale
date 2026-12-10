@@ -109,17 +109,17 @@ test("setting the effort needs a model with more than one level; an unknown mode
 
 test("every agent of a swarm needs the tool that lists its agents", () => {
   const swarm = normalizeSwarm({ agents: [{ agentId: A, memory: NONE }], switchModel: false, switchEffort: false, messaging: false });
-  assert.deepEqual(requiredTools(swarm, agent(A, "One")).map((need) => need.add), [TOOLS.listAgents]);
+  assert.deepEqual(requiredTools(swarm, agent(A, "One")), [TOOLS.listAgents]);
 });
 
 test("an agent with a single model gets no tool to switch models, whatever the swarm allows", () => {
   const swarm = normalizeSwarm({ agents: [{ agentId: A, memory: NONE }], switchModel: true, switchEffort: false, messaging: false });
-  assert.deepEqual(requiredTools(swarm, agent(A, "One")).map((need) => need.add), [TOOLS.listAgents]);
+  assert.deepEqual(requiredTools(swarm, agent(A, "One")), [TOOLS.listAgents]);
 });
 
 test("a swarm left as it comes lets its agents message each other and use every memory", () => {
   const swarm = normalizeSwarm({ agents: [{ agentId: A }], switchEffort: false });
-  assert.deepEqual(requiredTools(swarm, agent(A, "One")).map((need) => need.add), [
+  assert.deepEqual(requiredTools(swarm, agent(A, "One")), [
     TOOLS.listAgents, TOOLS.waitAgent, TOOLS.sendMessage,
     TOOLS.readContext, TOOLS.writeContext, TOOLS.resetContext, TOOLS.readCompactedContext, TOOLS.writeCompactedContext, TOOLS.readDialogue,
     TOOLS.memoryRead, TOOLS.memoryWrite, TOOLS.memoryDelete, TOOLS.readPlans, TOOLS.setPlan,
@@ -133,7 +133,7 @@ test("each capability asks for its tools", () => {
     messaging: true,
   });
   const two = [{ providerId: A, modelId: "m1" }, { providerId: A, modelId: "m2" }];
-  const adds = (a) => requiredTools(swarm, a).map((need) => need.add);
+  const adds = (a) => requiredTools(swarm, a);
   assert.deepEqual(adds(agent(A, "One", { models: two })), [
     TOOLS.listAgents, TOOLS.setModel, TOOLS.setEffort, TOOLS.subagent, TOOLS.waitAgent, TOOLS.interruptAgent, TOOLS.sendMessage,
     TOOLS.readContext, TOOLS.writeContext, TOOLS.resetContext, TOOLS.readCompactedContext, TOOLS.readDialogue,
@@ -145,15 +145,18 @@ test("each capability asks for its tools", () => {
     TOOLS.writeCompactedContext, TOOLS.resetContext, TOOLS.memoryRead, TOOLS.setPlan,
   ]);
   // An agent known to have a single effort level gets no effort tool.
-  assert.ok(!requiredTools(swarm, agent(B, "Two"), { effortAgents: new Set([A]) }).some((need) => need.add === TOOLS.setEffort));
+  assert.ok(!requiredTools(swarm, agent(B, "Two"), { effortAgents: new Set([A]) }).includes(TOOLS.setEffort));
 });
 
-test("a tool of another harness that does the same job counts", () => {
+test("each capability names its one tool, and an agent that has it needs no other", () => {
   const swarm = normalizeSwarm({ agents: [{ agentId: A, memory: { ...NONE, plans: "write" } }], subagents: { enabled: true }, switchEffort: false, messaging: false });
-  const kilo = agent(A, "Coder", { tools: ["vendor/kilo/agents/task.json", "vendor/kilo/planning/todowrite.json"] });
-  assert.deepEqual(missingTools(swarm, [kilo]), [{ agentId: A, name: "Coder", tools: [TOOLS.listAgents, TOOLS.waitAgent, TOOLS.interruptAgent] }]);
-  const full = agent(A, "Coder", { tools: [...kilo.tools, TOOLS.listAgents, TOOLS.waitAgent, TOOLS.interruptAgent] });
+  const coder = agent(A, "Coder", { tools: [TOOLS.subagent, TOOLS.setPlan] });
+  assert.deepEqual(missingTools(swarm, [coder]), [{ agentId: A, name: "Coder", tools: [TOOLS.listAgents, TOOLS.waitAgent, TOOLS.interruptAgent] }]);
+  const full = agent(A, "Coder", { tools: [...coder.tools, TOOLS.listAgents, TOOLS.waitAgent, TOOLS.interruptAgent] });
   assert.deepEqual(missingTools(swarm, [full]), []);
+  // A tool of another harness that did the same job no longer counts: the agent's paths move to the kept tool.
+  const old = agent(A, "Coder", { tools: ["vendor/kilo/agents/task.json", TOOLS.setPlan, TOOLS.listAgents, TOOLS.waitAgent, TOOLS.interruptAgent] });
+  assert.deepEqual(missingTools(swarm, [old]), [{ agentId: A, name: "Coder", tools: [TOOLS.subagent] }]);
 });
 
 test("missing tools skip agents the swarm does not hold", () => {

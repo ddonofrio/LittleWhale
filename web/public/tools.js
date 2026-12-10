@@ -1,7 +1,8 @@
 // The Tools view of My Little Whale: the tool library (the repository's tools/ folder, read through /api/tools)
-// as a library view of folders and tools. A tool opens in its own window: its name, id, and summary; when it is
-// offered and where it is defined; its parameters; the description the model sees; and the system-prompt
-// guidance about it, each prompt with a Copy button and a way to open it in its own prompt window.
+// as a library view of folders and tools, one tool per job. A tool opens in its own window: its name, id, and
+// summary; whether this installation's engine runs it and what it needs; when it is offered and where it is
+// defined; its parameters; the description the model sees; and the system-prompt guidance about it, each prompt
+// with a Copy button and a way to open it in its own prompt window.
 import { FACE, FACE_DEFS, factList, renderLibrary, textBlock } from "/library-view.js";
 import { openPrompt } from "/prompts.js";
 import { openWindow } from "/window.js";
@@ -21,7 +22,7 @@ export function renderTools(list, view) {
     noun: ["tool", "tools"],
     state,
     itemSvg: toolSvg,
-    itemTitle: (entry) => [entry.id, entry.summary, entry.experimental && "Experimental"].filter(Boolean).join("\n"),
+    itemTitle: (entry) => [entry.id, entry.summary, entry.experimental && "Experimental", entry.engine && engineLine(entry.engine)].filter(Boolean).join("\n"),
     open: (entry) => openTool(entry.path),
   });
 }
@@ -59,6 +60,8 @@ async function openTool(path) {
   head.querySelector(".tool-summary").textContent = tool.summary ?? "";
   head.append(
     factList([
+      ["Engine", tool.engine && engineFact(tool.engine)],
+      ["Needs", tool.engine?.needs.length ? tool.engine.needs.map(needText).join("; ") : null],
       ["Offered", tool.availability],
       ["Status", tool.experimental ? "Experimental" : null],
       ["Source", tool.source],
@@ -74,6 +77,23 @@ async function openTool(path) {
   );
   if (tool.guidance.length) parts.push(section("Guidance in the system prompt", ...tool.guidance.map(promptBlock)));
   body.replaceChildren(...parts);
+}
+
+/** A tool's line in its icon's tooltip: whether the engine runs it here. */
+function engineLine({ runnable, ready }) {
+  if (!runnable) return "Not yet runnable in the engine";
+  return ready ? "Runs in the engine" : "Runs in the engine; this installation lacks what it needs";
+}
+
+/** Whether the engine runs a tool, and in which family; why that is not known when the engine could not start. */
+function engineFact({ runnable, family, error }) {
+  if (error) return `Not known: the engine could not start. ${error}`;
+  return runnable ? `Runs, in the ${family} family` : "Not yet runnable: no tool family of the engine runs it";
+}
+
+/** One thing a tool needs, with whether this installation has it. */
+function needText({ text, met }) {
+  return met === true ? `${text} (found)` : met === false ? `${text} (missing here)` : `${text} (depends on the run)`;
 }
 
 function section(title, ...content) {

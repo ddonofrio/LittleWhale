@@ -20,9 +20,9 @@ const agents = [
     toolDescription: "",
     models: [{ providerId: PROVIDER, modelId: "gpt-x", effort: "high" }],
     prompts: [{ path: "vendor/kilo/lead.md" }, { text: "Use {{model}} wisely." }],
-    tools: ["vendor/kilo/files/read.json", "vendor/kilo/files/write.json", "vendor/deepseek-harness/agents/subagent.json", "littlewhale/memory/memory-read.json"],
+    tools: ["vendor/deepseek-harness/files/read.json", "vendor/deepseek-harness/files/write.json", "littlewhale/agents/subagent.json", "littlewhale/memory/memory-read.json"],
   },
-  { id: HELPER, name: "Helper", description: "Helps", toolDescription: "", models: [{ providerId: PROVIDER, modelId: "gpt-y", effort: null }], prompts: [], tools: ["vendor/kilo/shell/bash.json"] },
+  { id: HELPER, name: "Helper", description: "Helps", toolDescription: "", models: [{ providerId: PROVIDER, modelId: "gpt-y", effort: null }], prompts: [], tools: ["vendor/deepseek-harness/shell/bash.json"] },
 ];
 const swarms = [{ id: SWARM, ...normalizeSwarm({ name: "Team", agents: [{ agentId: LEAD, startOnLaunch: true }, { agentId: HELPER }], subagents: { enabled: true, agentIds: [HELPER] } }) }];
 const providers = [{ id: PROVIDER, kind: "openai", name: "OpenAI", baseURL: "", apiKey: "sk-secret" }];
@@ -40,9 +40,11 @@ const build = (harness) =>
     memoryDir: "/home/swarm-memory",
   });
 
-test("a tool of any harness maps to the DeepSeek Harness capability that runs it", () => {
-  assert.equal(capabilityOf("vendor/kilo/files/read.json", new Map()), "read");
-  assert.equal(capabilityOf("vendor/unsloth-studio/files/edit-file.json", new Map()), "edit");
+test("a tool of the library maps to the DeepSeek Harness capability that runs it", () => {
+  assert.equal(capabilityOf("vendor/deepseek-harness/files/read.json", new Map()), "read");
+  assert.equal(capabilityOf("vendor/deepseek-harness/files/edit.json", new Map()), "edit");
+  assert.equal(capabilityOf("littlewhale/agents/subagent.json", new Map()), "subagent");
+  assert.equal(capabilityOf("littlewhale/agents/send-message.json", new Map()), "messaging");
   assert.equal(capabilityOf("x/y.json", new Map([["x/y.json", "grep"]])), "search");
   assert.equal(capabilityOf("littlewhale/memory/memory-read.json", new Map()), "swarm");
   assert.equal(capabilityOf("vendor/kilo/other/unknown.json", new Map()), null);

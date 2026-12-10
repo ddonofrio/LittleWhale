@@ -21,7 +21,7 @@ agents/        predefined agents shown in the Web interface; agents/littlewhale 
 swarms/        predefined swarms, in swarms/littlewhale
 harnesses/     predefined harnesses, in harnesses/littlewhale
 workflows/     predefined workflows, in workflows/littlewhale, such as the Workflow Wizard's
-tools/         tool library shown in the Web interface; tools/vendor describes other projects' tools by category, each folder with its license; tools/littlewhale holds LittleWhale's own
+tools/         tool library shown in the Web interface, one tool per job; tools/vendor holds the tools kept as other projects define them, by category, each folder with its license; tools/littlewhale holds LittleWhale's own and merged ones; tools/consolidation.json records what became of the others
 engine/        Little Whale Harness, the engine that runs a harness; start at engine/docs/architecture.md, and follow engine/docs/contributing.md when changing it
 web/           the Web interface; `npm test` at the root runs its tests and the engine's unit tests, `npm run test:e2e` the engine's end-to-end tests
 .agents/

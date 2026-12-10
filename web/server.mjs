@@ -14,6 +14,8 @@ import { effortCapabilities } from "./reasoning-effort.mjs";
 import { SCALE as EFFORT_LEVELS } from "./public/reasoning-effort.js";
 import { allPrompts, listPrompts, readPrompt } from "./prompt-library.mjs";
 import { allTools, listTools, readTool } from "./tool-library.mjs";
+import { engineFamilies } from "./engine-tools.mjs";
+import { migrateToolPaths } from "./tool-consolidation.mjs";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 import { CUSTOM, CUSTOM_APIS, catalogEntry } from "./public/provider-catalog.js";
 import { normalizeHarness } from "./public/harness.js";
@@ -141,7 +143,9 @@ async function api(req, res, path) {
     return;
   }
   if (path === "/api/tools" && req.method === "GET") {
-    await libraryApi(req, res, listTools, readTool, allTools);
+    // The Tools view says what this installation's engine runs; the engine is asked once, on the first request.
+    const engine = await engineFamilies(join(home, "engine"));
+    await libraryApi(req, res, (folder) => listTools(folder, engine), (file) => readTool(file, engine), allTools);
     return;
   }
   if (path === "/api/models" && req.method === "GET") {
@@ -546,6 +550,9 @@ async function libraryApi(req, res, list, read, all) {
  * one or more prompts, from the prompt library or its own text, joined in order into its system prompt, any number
  * of tools from the tool library. Each model has its reasoning effort: a level, or null for the model's own default.
  * `description` is for people; `toolDescription` is what other agents read of it in the tool that launches agents.
+ * Tools are named by library path. A path of a tool the library no longer keeps (tools/consolidation.json) becomes
+ * the paths of the tools that do its job now, or is dropped; a listed agent whose stored paths changed so has
+ * `toolChanges` saying which and why, kept with it until it is saved again (web/tool-consolidation.mjs).
  *   GET    /api/agents           {agents: [...]}
  *   POST   /api/agents           add one from {name, description, toolDescription, models, prompts, tools}
  *   PUT    /api/agents/<id>      replace one's fields
@@ -624,9 +631,12 @@ function inOrder(items, ids) {
 /**
  * Validate an agent's fields; null when they are not well formed. Models and tools that repeat are kept once.
  * `models[].name`, `vendor`, and `providerName` are labels kept for when the provider is offline; `models[].effort`
- * is the model's reasoning effort, a level or null for its own default.
+ * is the model's reasoning effort, a level or null for its own default. Tools the library no longer keeps move to
+ * the tools that do their job now; with `stored`, for an agent as saved, the changes stay in `toolChanges`.
+ * @param {unknown} value
+ * @param {{ stored?: boolean }} [options]
  */
-function toAgentFields(value) {
+function toAgentFields(value, { stored = false } = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const { name = "", description = "", toolDescription = "", models = [], tools = [] } = value;
   // Agents saved with a single systemPrompt read as one with that prompt.
@@ -673,14 +683,25 @@ function toAgentFields(value) {
     }
   }
   if (!tools.every((tool) => text(tool, 400) && tool)) return null;
+  const migrated = migrateToolPaths([...new Set(tools)]);
   return {
     name: name.trim() || "New Agent",
     description: description.trim(),
     toolDescription: toolDescription.trim(),
     models: cleanModels,
     prompts: cleanPrompts,
-    tools: [...new Set(tools)],
+    tools: migrated.tools,
+    ...(stored && withToolChanges(value.toolChanges, migrated.changes)),
   };
+}
+
+/** `{toolChanges}` from the changes an agent was saved with and those just made; nothing when there are none. */
+function withToolChanges(saved, made) {
+  const kept = (Array.isArray(saved) ? saved : [])
+    .filter((change) => change && typeof change.path === "string" && (change.decision === "merged" || change.decision === "left-out"))
+    .slice(0, 300);
+  const changes = [...kept, ...made.filter((change) => !kept.some((known) => known.path === change.path))];
+  return changes.length ? { toolChanges: changes } : {};
 }
 
 /**
@@ -690,7 +711,7 @@ function toAgentFields(value) {
 async function listAgents() {
   const builtins = [];
   for (const value of await readBuiltins("agents")) {
-    const fields = toAgentFields(value);
+    const fields = toAgentFields(value, { stored: true });
     if (!fields) continue;
     if (value.id === WIZARD.agentId) {
       const model = toAgentFields({ models: [(await readWizardState()).model].filter(Boolean) })?.models ?? [];
@@ -747,7 +768,7 @@ async function readAgents() {
   }
   const agents = [];
   for (const value of Array.isArray(stored?.agents) ? stored.agents : []) {
-    const fields = toAgentFields(value);
+    const fields = toAgentFields(value, { stored: true });
     if (fields && typeof value.id === "string" && UUID.test(value.id)) agents.push({ id: value.id, ...fields });
   }
   return agents;

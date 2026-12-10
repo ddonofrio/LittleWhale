@@ -1,0 +1,1386 @@
+{
+  "about": "The tool library's consolidation to one tool per job, as engine/docs/provenance.md records it. `tools` has one entry per tool file the library held before: kept; merged, with `into`, the library paths of the tools that do its job now; or left out, with `reason`. `pending` lists LittleWhale's merged tools whose files their families have not written yet. See tools/README.md.",
+  "pending": [
+    {
+      "path": "littlewhale/knowledge/knowledge-search.json",
+      "id": "knowledge_search",
+      "merges": [
+        "vendor/kilo/knowledge/semantic-search.json",
+        "vendor/unsloth-studio/knowledge/search-knowledge-base.json"
+      ]
+    },
+    {
+      "path": "littlewhale/media/generate-image.json",
+      "id": "generate_image",
+      "merges": [
+        "vendor/kilo/media/generate-image.json",
+        "vendor/unsloth-studio/media/generate-image.json",
+        "vendor/unsloth-studio/media/generate-image-mcp-server.json"
+      ]
+    },
+    {
+      "path": "littlewhale/media/generate-video.json",
+      "id": "generate_video",
+      "merges": [
+        "vendor/unsloth-studio/media/generate-video.json",
+        "vendor/unsloth-studio/media/generate-video-mcp-server.json"
+      ]
+    },
+    {
+      "path": "littlewhale/mcp/mcp-tool-search.json",
+      "id": "mcp_tool_search",
+      "merges": [
+        "vendor/deepseek-harness/mcp/mcp-server-load-tools.json",
+        "vendor/unsloth-studio/mcp/mcp-tool-search.json"
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "path": "littlewhale/agents/interrupt-agent.json",
+      "id": "interrupt_agent",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/agents/list-agents.json",
+      "id": "list_agents",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/agents/list-subagent-models.json",
+      "id": "list_subagent_models",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/agents/send-message.json",
+      "id": "send_message",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/agents/set-model.json",
+      "id": "set_model",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/agents/set-reasoning-effort.json",
+      "id": "set_reasoning_effort",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/agents/subagent-fork.json",
+      "id": "subagent_fork",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/agents/subagent.json",
+      "id": "subagent",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/agents/wait-agent.json",
+      "id": "wait_agent",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/memory/memory-delete.json",
+      "id": "memory_delete",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/memory/memory-read.json",
+      "id": "memory_read",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/memory/memory-write.json",
+      "id": "memory_write",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/memory/read-compacted-context.json",
+      "id": "read_compacted_context",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/memory/read-context.json",
+      "id": "read_context",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/memory/read-dialogue.json",
+      "id": "read_dialogue",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/memory/reset-context.json",
+      "id": "reset_context",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/memory/write-compacted-context.json",
+      "id": "write_compacted_context",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/memory/write-context.json",
+      "id": "write_context",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/planning/read-plans.json",
+      "id": "read_plans",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/interrupt-agent.json",
+      "id": "interrupt_agent",
+      "decision": "merged",
+      "into": [
+        "littlewhale/agents/interrupt-agent.json"
+      ],
+      "note": "DeepSeek Harness's tool reaches only one agent's own subagents"
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/list-agents.json",
+      "id": "list_agents",
+      "decision": "merged",
+      "into": [
+        "littlewhale/agents/list-agents.json"
+      ],
+      "note": "DeepSeek Harness's tool reaches only one agent's own subagents"
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/list-subagent-models.json",
+      "id": "list_subagent_models",
+      "decision": "merged",
+      "into": [
+        "littlewhale/agents/list-subagent-models.json"
+      ]
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/ralph.json",
+      "id": "ralph",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/send-message.json",
+      "id": "send_message",
+      "decision": "merged",
+      "into": [
+        "littlewhale/agents/send-message.json"
+      ],
+      "note": "DeepSeek Harness's tool reaches only one agent's own subagents"
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/session-send-message.json",
+      "id": "session_send_message",
+      "decision": "left-out",
+      "reason": "It messages sessions of DeepSeek Harness's Web host; in LittleWhale a workflow connects harnesses"
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/structured-output.json",
+      "id": "structured_output",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/subagent-fork.json",
+      "id": "subagent_fork",
+      "decision": "merged",
+      "into": [
+        "littlewhale/agents/subagent-fork.json"
+      ]
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/subagent-oar.json",
+      "id": "subagent_oar",
+      "decision": "left-out",
+      "reason": "It runs other companies' agent programs under their accounts"
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/subagent.json",
+      "id": "subagent",
+      "decision": "merged",
+      "into": [
+        "littlewhale/agents/subagent.json"
+      ]
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/team-task-create.json",
+      "id": "team_task_create",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/team-task-get.json",
+      "id": "team_task_get",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/team-task-list.json",
+      "id": "team_task_list",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/team-task-update.json",
+      "id": "team_task_update",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/wait-agent.json",
+      "id": "wait_agent",
+      "decision": "merged",
+      "into": [
+        "littlewhale/agents/wait-agent.json"
+      ],
+      "note": "DeepSeek Harness's tool reaches only one agent's own subagents"
+    },
+    {
+      "path": "vendor/deepseek-harness/agents/workflow.json",
+      "id": "workflow",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/code/load-workspace-dependencies.json",
+      "id": "load_workspace_dependencies",
+      "decision": "left-out",
+      "reason": "It serves a runtime payload DeepSeek Harness's own distribution packages"
+    },
+    {
+      "path": "vendor/deepseek-harness/code/run-code.json",
+      "id": "run_code",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/files/apply-patch.json",
+      "id": "apply_patch",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/files/edit.json",
+      "id": "edit",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/files/glob.json",
+      "id": "glob",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/files/grep.json",
+      "id": "grep",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/files/read.json",
+      "id": "read",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/files/str-replace-editor.json",
+      "id": "str_replace_editor",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/files/edit.json"
+      ]
+    },
+    {
+      "path": "vendor/deepseek-harness/files/write.json",
+      "id": "write",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/knowledge/list-session.json",
+      "id": "list_session",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/knowledge/list-workspace.json",
+      "id": "list_workspace",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/knowledge/lsp.json",
+      "id": "lsp",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/knowledge/session-event-read.json",
+      "id": "session_event_read",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/knowledge/session-event-search.json",
+      "id": "session_event_search",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/knowledge/session-event-trace.json",
+      "id": "session_event_trace",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/knowledge/session-search.json",
+      "id": "session_search",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/knowledge/session-trace.json",
+      "id": "session_trace",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/mcp/list-mcp-resource-templates.json",
+      "id": "list_mcp_resource_templates",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/mcp/list-mcp-resources.json",
+      "id": "list_mcp_resources",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/mcp/mcp-server-load-tools.json",
+      "id": "mcp__{{serverName}}__load_tools",
+      "decision": "merged",
+      "into": [
+        "littlewhale/mcp/mcp-tool-search.json"
+      ]
+    },
+    {
+      "path": "vendor/deepseek-harness/mcp/read-mcp-resource.json",
+      "id": "read_mcp_resource",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/media/office-render.json",
+      "id": "office_render",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/media/read-image.json",
+      "id": "read_image",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/other/cordis-inspect.json",
+      "id": "cordis_inspect",
+      "decision": "left-out",
+      "reason": "They manage DeepSeek Harness's plugin system, which the engine composes itself"
+    },
+    {
+      "path": "vendor/deepseek-harness/other/enter-worktree.json",
+      "id": "enter_worktree",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/other/exit-worktree.json",
+      "id": "exit_worktree",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/other/office-convert.json",
+      "id": "office_convert",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/other/office-recalculate.json",
+      "id": "office_recalculate",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/other/plugin-manager.json",
+      "id": "plugin_manager",
+      "decision": "left-out",
+      "reason": "They manage DeepSeek Harness's plugin system, which the engine composes itself"
+    },
+    {
+      "path": "vendor/deepseek-harness/other/plugin-market.json",
+      "id": "plugin_market",
+      "decision": "left-out",
+      "reason": "They manage DeepSeek Harness's plugin system, which the engine composes itself"
+    },
+    {
+      "path": "vendor/deepseek-harness/other/present.json",
+      "id": "present",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/other/skill.json",
+      "id": "skill",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/planning/ask-user-question.json",
+      "id": "ask_user_question",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/planning/create-goal.json",
+      "id": "create_goal",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/planning/exit-plan-mode.json",
+      "id": "exit_plan_mode",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/planning/get-goal.json",
+      "id": "get_goal",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/planning/todo-write.json",
+      "id": "todo_write",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/planning/update-goal.json",
+      "id": "update_goal",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/schedule/schedule-create.json",
+      "id": "schedule_create",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/schedule/schedule-edit.json",
+      "id": "schedule_edit",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/schedule/schedule-list.json",
+      "id": "schedule_list",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/schedule/schedule-view.json",
+      "id": "schedule_view",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/shell/bash.json",
+      "id": "bash",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/shell/job-kill.json",
+      "id": "job_kill",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/shell/job-list.json",
+      "id": "job_list",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/shell/job-output.json",
+      "id": "job_output",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/shell/pwsh.json",
+      "id": "pwsh",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/shell/terminal-close.json",
+      "id": "terminal_close",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/shell/terminal-list.json",
+      "id": "terminal_list",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/shell/terminal-open.json",
+      "id": "terminal_open",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/shell/terminal-read.json",
+      "id": "terminal_read",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/shell/terminal-send.json",
+      "id": "terminal_send",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/shell/terminal-signal.json",
+      "id": "terminal_signal",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/shell/user-terminal-list.json",
+      "id": "user_terminal_list",
+      "decision": "left-out",
+      "reason": "They read terminals a person opened in DeepSeek Harness's Web interface"
+    },
+    {
+      "path": "vendor/deepseek-harness/shell/user-terminal-read.json",
+      "id": "user_terminal_read",
+      "decision": "left-out",
+      "reason": "They read terminals a person opened in DeepSeek Harness's Web interface"
+    },
+    {
+      "path": "vendor/deepseek-harness/web/stagehand-act.json",
+      "id": "stagehand_act",
+      "decision": "merged",
+      "into": [
+        "vendor/unsloth-studio/web/browser-click.json",
+        "vendor/unsloth-studio/web/browser-type.json",
+        "vendor/unsloth-studio/web/browser-select.json",
+        "vendor/unsloth-studio/web/browser-scroll.json",
+        "vendor/unsloth-studio/web/browser-press-key.json"
+      ],
+      "note": "Stagehand needs a second model with its own key"
+    },
+    {
+      "path": "vendor/deepseek-harness/web/stagehand-extract.json",
+      "id": "stagehand_extract",
+      "decision": "merged",
+      "into": [
+        "vendor/unsloth-studio/web/browser-snapshot.json"
+      ],
+      "note": "Stagehand needs a second model with its own key"
+    },
+    {
+      "path": "vendor/deepseek-harness/web/stagehand-navigate.json",
+      "id": "stagehand_navigate",
+      "decision": "merged",
+      "into": [
+        "vendor/unsloth-studio/web/browser-navigate.json"
+      ],
+      "note": "Stagehand needs a second model with its own key"
+    },
+    {
+      "path": "vendor/deepseek-harness/web/stagehand-observe.json",
+      "id": "stagehand_observe",
+      "decision": "merged",
+      "into": [
+        "vendor/unsloth-studio/web/browser-snapshot.json",
+        "vendor/unsloth-studio/web/browser-find.json"
+      ],
+      "note": "Stagehand needs a second model with its own key"
+    },
+    {
+      "path": "vendor/deepseek-harness/web/stagehand-screenshot.json",
+      "id": "stagehand_screenshot",
+      "decision": "merged",
+      "into": [
+        "vendor/unsloth-studio/web/browser-screenshot.json"
+      ],
+      "note": "Stagehand needs a second model with its own key"
+    },
+    {
+      "path": "vendor/deepseek-harness/web/stagehand-tabs.json",
+      "id": "stagehand_tabs",
+      "decision": "merged",
+      "into": [
+        "vendor/unsloth-studio/web/browser-tabs.json"
+      ],
+      "note": "Stagehand needs a second model with its own key"
+    },
+    {
+      "path": "vendor/deepseek-harness/web/web-fetch.json",
+      "id": "web_fetch",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/deepseek-harness/web/web-search.json",
+      "id": "web_search",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/kilo/agents/agent-manager-models.json",
+      "id": "agent_manager_models",
+      "decision": "merged",
+      "into": [
+        "littlewhale/agents/list-subagent-models.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/agents/agent-manager.json",
+      "id": "agent_manager",
+      "decision": "left-out",
+      "reason": "Kilo's editor extension does the work"
+    },
+    {
+      "path": "vendor/kilo/agents/board-post.json",
+      "id": "board_post",
+      "decision": "merged",
+      "into": [
+        "littlewhale/memory/memory-write.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/agents/board-read.json",
+      "id": "board_read",
+      "decision": "merged",
+      "into": [
+        "littlewhale/memory/memory-read.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/agents/task.json",
+      "id": "task",
+      "decision": "merged",
+      "into": [
+        "littlewhale/agents/subagent.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/code/execute.json",
+      "id": "execute",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/code/run-code.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/code/notebook-edit.json",
+      "id": "notebook_edit",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/kilo/code/notebook-execute.json",
+      "id": "notebook_execute",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/kilo/code/notebook-read.json",
+      "id": "notebook_read",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/kilo/files/apply-patch.json",
+      "id": "apply_patch",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/files/apply-patch.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/files/edit.json",
+      "id": "edit",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/files/edit.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/files/glob.json",
+      "id": "glob",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/files/glob.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/files/grep.json",
+      "id": "grep",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/files/grep.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/files/read.json",
+      "id": "read",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/files/read.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/files/write.json",
+      "id": "write",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/files/write.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/knowledge/kilo-local-recall.json",
+      "id": "kilo_local_recall",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/knowledge/session-search.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/knowledge/lsp.json",
+      "id": "lsp",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/knowledge/lsp.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/knowledge/repo-clone.json",
+      "id": "repo_clone",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/kilo/knowledge/repo-overview.json",
+      "id": "repo_overview",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/kilo/knowledge/semantic-search.json",
+      "id": "semantic_search",
+      "decision": "merged",
+      "into": [
+        "littlewhale/knowledge/knowledge-search.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/mcp/list-mcp-resource-templates.json",
+      "id": "list_mcp_resource_templates",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/mcp/list-mcp-resource-templates.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/mcp/list-mcp-resources.json",
+      "id": "list_mcp_resources",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/mcp/list-mcp-resources.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/mcp/read-mcp-resource.json",
+      "id": "read_mcp_resource",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/mcp/read-mcp-resource.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/media/chart.json",
+      "id": "chart",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/kilo/media/generate-image.json",
+      "id": "generate_image",
+      "decision": "merged",
+      "into": [
+        "littlewhale/media/generate-image.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/memory/kilo-memory-recall.json",
+      "id": "kilo_memory_recall",
+      "decision": "merged",
+      "into": [
+        "littlewhale/memory/memory-read.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/memory/kilo-memory-save.json",
+      "id": "kilo_memory_save",
+      "decision": "merged",
+      "into": [
+        "littlewhale/memory/memory-write.json",
+        "littlewhale/memory/memory-delete.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/other/compact.json",
+      "id": "compact",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/kilo/other/get-context-info.json",
+      "id": "get_context_info",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/kilo/other/invalid.json",
+      "id": "invalid",
+      "decision": "left-out",
+      "reason": "The engine answers a malformed call itself; no model calls this tool"
+    },
+    {
+      "path": "vendor/kilo/other/link-pr.json",
+      "id": "link_pr",
+      "decision": "left-out",
+      "reason": "It records a pull request for Kilo's session view and service"
+    },
+    {
+      "path": "vendor/kilo/other/notify-user.json",
+      "id": "notify_user",
+      "decision": "left-out",
+      "reason": "They reach the user through Kilo's own service and mobile app"
+    },
+    {
+      "path": "vendor/kilo/other/send-file.json",
+      "id": "send_file",
+      "decision": "left-out",
+      "reason": "They reach the user through Kilo's own service and mobile app"
+    },
+    {
+      "path": "vendor/kilo/other/skill.json",
+      "id": "skill",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/other/skill.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/other/structured-output.json",
+      "id": "StructuredOutput",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/agents/structured-output.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/planning/goal-report.json",
+      "id": "goal_report",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/planning/update-goal.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/planning/goal.json",
+      "id": "goal",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/planning/create-goal.json",
+        "vendor/deepseek-harness/planning/get-goal.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/planning/open-plan.json",
+      "id": "open_plan",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/planning/exit-plan-mode.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/planning/plan-exit.json",
+      "id": "plan_exit",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/planning/exit-plan-mode.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/planning/question.json",
+      "id": "question",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/planning/ask-user-question.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/planning/suggest.json",
+      "id": "suggest",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/planning/ask-user-question.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/planning/todowrite.json",
+      "id": "todowrite",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/planning/todo-write.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/schedule/cancel-wakeup.json",
+      "id": "cancel_wakeup",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/schedule/schedule-list.json",
+        "vendor/deepseek-harness/schedule/schedule-edit.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/schedule/cron-create.json",
+      "id": "cron_create",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/schedule/schedule-create.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/schedule/cron-delete.json",
+      "id": "cron_delete",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/schedule/schedule-edit.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/schedule/cron-list.json",
+      "id": "cron_list",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/schedule/schedule-list.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/schedule/schedule-wakeup.json",
+      "id": "schedule_wakeup",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/schedule/schedule-create.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/shell/background-process.json",
+      "id": "background_process",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/shell/job-output.json",
+        "vendor/deepseek-harness/shell/job-list.json",
+        "vendor/deepseek-harness/shell/job-kill.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/shell/bash.json",
+      "id": "bash",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/shell/bash.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/web/browser-open.json",
+      "id": "browser_open",
+      "decision": "merged",
+      "into": [
+        "vendor/unsloth-studio/web/browser-navigate.json"
+      ],
+      "note": "Kilo's tool needs its editor extension"
+    },
+    {
+      "path": "vendor/kilo/web/webfetch.json",
+      "id": "webfetch",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/web/web-fetch.json"
+      ]
+    },
+    {
+      "path": "vendor/kilo/web/websearch.json",
+      "id": "websearch",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/web/web-search.json"
+      ],
+      "note": "Kilo's tool also needs Kilo's or another company's search service"
+    },
+    {
+      "path": "vendor/unsloth-studio/agents/deep-research.json",
+      "id": "deep_research",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/code/python.json",
+      "id": "python",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/computer-use/computer-anthropic-compat.json",
+      "id": "computer",
+      "decision": "merged",
+      "into": [
+        "vendor/unsloth-studio/computer-use/computer.json"
+      ],
+      "note": "It is the Anthropic-compatible schema of the same tool"
+    },
+    {
+      "path": "vendor/unsloth-studio/computer-use/computer.json",
+      "id": "computer",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/files/apply-patch.json",
+      "id": "apply_patch",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/files/apply-patch.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/files/browser-edit-file.json",
+      "id": "browser_edit_file",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/files/edit.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/files/browser-read-file.json",
+      "id": "browser_read_file",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/files/read.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/files/edit-file.json",
+      "id": "edit_file",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/files/edit.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/files/str-replace-based-edit-tool.json",
+      "id": "str_replace_based_edit_tool",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/files/edit.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/knowledge/embed.json",
+      "id": "embed",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/knowledge/search-conversation.json",
+      "id": "search_conversation",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/knowledge/session-search.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/knowledge/search-knowledge-base.json",
+      "id": "search_knowledge_base",
+      "decision": "merged",
+      "into": [
+        "littlewhale/knowledge/knowledge-search.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/mcp/mcp-server-read-resource.json",
+      "id": "mcp__{server}__read_resource",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/mcp/read-mcp-resource.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/mcp/mcp-tool-search.json",
+      "id": "mcp_tool_search",
+      "decision": "merged",
+      "into": [
+        "littlewhale/mcp/mcp-tool-search.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/media/analyze-audio.json",
+      "id": "analyze_audio",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/media/generate-audio.json",
+      "id": "generate_audio",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/media/generate-image-mcp-server.json",
+      "id": "generate_image",
+      "decision": "merged",
+      "into": [
+        "littlewhale/media/generate-image.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/media/generate-image.json",
+      "id": "generate_image",
+      "decision": "merged",
+      "into": [
+        "littlewhale/media/generate-image.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/media/generate-video-mcp-server.json",
+      "id": "generate_video",
+      "decision": "merged",
+      "into": [
+        "littlewhale/media/generate-video.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/media/generate-video.json",
+      "id": "generate_video",
+      "decision": "merged",
+      "into": [
+        "littlewhale/media/generate-video.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/media/list-media.json",
+      "id": "list_media",
+      "decision": "left-out",
+      "reason": "They list Unsloth Studio's own galleries and saved voices"
+    },
+    {
+      "path": "vendor/unsloth-studio/media/render-html.json",
+      "id": "render_html",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/media/transcribe.json",
+      "id": "transcribe",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/media/view-image.json",
+      "id": "view_image",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/media/read-image.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/media/voices.json",
+      "id": "voices",
+      "decision": "left-out",
+      "reason": "They list Unsloth Studio's own galleries and saved voices"
+    },
+    {
+      "path": "vendor/unsloth-studio/memory/memory.json",
+      "id": "memory",
+      "decision": "merged",
+      "into": [
+        "littlewhale/memory/memory-read.json",
+        "littlewhale/memory/memory-write.json",
+        "littlewhale/memory/memory-delete.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/memory/update-memory.json",
+      "id": "update_memory",
+      "decision": "merged",
+      "into": [
+        "littlewhale/memory/memory-write.json",
+        "littlewhale/memory/memory-delete.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/other/cancel.json",
+      "id": "cancel",
+      "decision": "left-out",
+      "reason": "They operate Unsloth Studio: its models, training, datasets, and jobs"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/chat.json",
+      "id": "chat",
+      "decision": "left-out",
+      "reason": "They operate Unsloth Studio: its models, training, datasets, and jobs"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/create-skill.json",
+      "id": "create_skill",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/datasets.json",
+      "id": "datasets",
+      "decision": "left-out",
+      "reason": "They operate Unsloth Studio: its models, training, datasets, and jobs"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/download-model.json",
+      "id": "download_model",
+      "decision": "left-out",
+      "reason": "They operate Unsloth Studio: its models, training, datasets, and jobs"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/export-model.json",
+      "id": "export_model",
+      "decision": "left-out",
+      "reason": "They operate Unsloth Studio: its models, training, datasets, and jobs"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/get-job.json",
+      "id": "get_job",
+      "decision": "left-out",
+      "reason": "They operate Unsloth Studio: its models, training, datasets, and jobs"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/list-models.json",
+      "id": "list_models",
+      "decision": "left-out",
+      "reason": "They operate Unsloth Studio: its models, training, datasets, and jobs"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/list-training-runs.json",
+      "id": "list_training_runs",
+      "decision": "left-out",
+      "reason": "They operate Unsloth Studio: its models, training, datasets, and jobs"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/load-model.json",
+      "id": "load_model",
+      "decision": "left-out",
+      "reason": "They operate Unsloth Studio: its models, training, datasets, and jobs"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/plan-load.json",
+      "id": "plan_load",
+      "decision": "left-out",
+      "reason": "They operate Unsloth Studio: its models, training, datasets, and jobs"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/read-skill.json",
+      "id": "read_skill",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/other/skill.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/other/run-recipe.json",
+      "id": "run_recipe",
+      "decision": "left-out",
+      "reason": "They operate Unsloth Studio: its models, training, datasets, and jobs"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/start-training.json",
+      "id": "start_training",
+      "decision": "left-out",
+      "reason": "They operate Unsloth Studio: its models, training, datasets, and jobs"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/studio-status.json",
+      "id": "studio_status",
+      "decision": "left-out",
+      "reason": "They operate Unsloth Studio: its models, training, datasets, and jobs"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/system-one.json",
+      "id": "system_one",
+      "decision": "left-out",
+      "reason": "It needs decision models only Unsloth Studio serves"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/unload-model.json",
+      "id": "unload_model",
+      "decision": "left-out",
+      "reason": "They operate Unsloth Studio: its models, training, datasets, and jobs"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/unsloth-game-tools-game-template-tools.json",
+      "id": "unsloth_game_tools.GameTemplateTools",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/other/unsloth-level-tools-level-save-tools.json",
+      "id": "unsloth_level_tools.LevelSaveTools",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/shell/bash.json",
+      "id": "bash",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/shell/bash.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/shell/terminal.json",
+      "id": "terminal",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/shell/bash.json"
+      ]
+    },
+    {
+      "path": "vendor/unsloth-studio/web/browser-click.json",
+      "id": "browser_click",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/web/browser-drag.json",
+      "id": "browser_drag",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/web/browser-evaluate.json",
+      "id": "browser_evaluate",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/web/browser-find.json",
+      "id": "browser_find",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/web/browser-history.json",
+      "id": "browser_history",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/web/browser-move-mouse.json",
+      "id": "browser_move_mouse",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/web/browser-navigate.json",
+      "id": "browser_navigate",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/web/browser-press-key.json",
+      "id": "browser_press_key",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/web/browser-screenshot.json",
+      "id": "browser_screenshot",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/web/browser-scroll.json",
+      "id": "browser_scroll",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/web/browser-select.json",
+      "id": "browser_select",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/web/browser-snapshot.json",
+      "id": "browser_snapshot",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/web/browser-tabs.json",
+      "id": "browser_tabs",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/web/browser-type.json",
+      "id": "browser_type",
+      "decision": "kept"
+    },
+    {
+      "path": "vendor/unsloth-studio/web/web-search.json",
+      "id": "web_search",
+      "decision": "merged",
+      "into": [
+        "vendor/deepseek-harness/web/web-search.json"
+      ]
+    }
+  ]
+}

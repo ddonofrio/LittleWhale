@@ -59,6 +59,44 @@ test("an agent saved before the description for tools has an empty one", async (
   assert.equal(listed.body.agents.find((agent) => agent.id === old.id).toolDescription, "");
 });
 
+test("an agent saved with tools the library no longer keeps reads with the tools that do their job now", async () => {
+  const old = {
+    id: "88888888-8888-4888-8888-888888888888",
+    name: "Kilo Coder",
+    models: [],
+    prompts: [],
+    tools: ["vendor/kilo/files/read.json", "vendor/deepseek-harness/files/read.json", "vendor/kilo/other/notify-user.json", "vendor/kilo/agents/task.json"],
+  };
+  const stored = JSON.parse(await readFile(join(home, "agents.json"), "utf8"));
+  await writeFile(join(home, "agents.json"), JSON.stringify({ agents: [...stored.agents, old] }));
+  const read = (await call("GET", "/api/agents")).body.agents.find((agent) => agent.id === old.id);
+  assert.deepEqual(read.tools, ["vendor/deepseek-harness/files/read.json", "littlewhale/agents/subagent.json"]);
+  assert.deepEqual(read.toolChanges.map((change) => [change.id, change.decision]), [["read", "merged"], ["notify_user", "left-out"], ["task", "merged"]]);
+  // Another agent's change keeps the note; saving the agent itself ends it.
+  await call("POST", "/api/agents", { name: "Bystander" });
+  assert.equal((await call("GET", "/api/agents")).body.agents.find((agent) => agent.id === old.id).toolChanges.length, 3);
+  const saved = await call("PUT", `/api/agents/${old.id}`, read);
+  assert.equal(saved.body.toolChanges, undefined);
+  const again = (await call("GET", "/api/agents")).body.agents.find((agent) => agent.id === old.id);
+  assert.deepEqual([again.tools, again.toolChanges], [read.tools, undefined]);
+  // A new agent given an old path gets the kept tool, without a note.
+  const created = await call("POST", "/api/agents", { name: "New", tools: ["vendor/unsloth-studio/shell/terminal.json"] });
+  assert.deepEqual([created.body.tools, created.body.toolChanges], [["vendor/deepseek-harness/shell/bash.json"], undefined]);
+  for (const id of [old.id, created.body.id]) await call("DELETE", `/api/agents/${id}`);
+  const bystander = (await call("GET", "/api/agents")).body.agents.find((agent) => agent.name === "Bystander");
+  await call("DELETE", `/api/agents/${bystander.id}`);
+});
+
+test("the tool library says what this installation's engine runs", async () => {
+  const folder = (await call("GET", "/api/tools?path=vendor/deepseek-harness/files")).body;
+  assert.deepEqual(folder.entries.find((entry) => entry.id === "read").engine, { runnable: true, ready: true });
+  const read = (await call("GET", "/api/tools?file=vendor/deepseek-harness/files/read.json")).body;
+  assert.deepEqual(read.engine, { runnable: true, family: "Files", needs: [], ready: true, error: null });
+  const python = (await call("GET", "/api/tools?file=vendor/unsloth-studio/code/python.json")).body;
+  assert.equal(python.engine.runnable, false);
+  assert.equal((await call("GET", "/api/tools?file=vendor/kilo/files/read.json")).status, 404);
+});
+
 test("a description for tools that is too long is rejected", async () => {
   assert.equal((await call("POST", "/api/agents", { name: "Long", toolDescription: "x".repeat(1001) })).status, 400);
   assert.equal((await call("POST", "/api/agents", { name: "Wrong", toolDescription: 5 })).status, 400);

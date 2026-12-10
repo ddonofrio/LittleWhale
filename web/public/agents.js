@@ -5,7 +5,9 @@
 // prompts, and the tools. Confirm or the close button saves, whatever the form holds; Delete removes the agent. A
 // right click on an agent offers Duplicate and Delete, dragging reorders, and a right click on the empty view sorts
 // the agents alphabetically. A dot on each icon is green when the agent has a model and a prompt, and gray while it
-// lacks one.
+// lacks one. An agent saved with tools the library no longer keeps comes with them already moved to the tools that
+// do their job now (tools/consolidation.json); its form says once which were replaced or dropped and why, and
+// closing the form saves the agent so.
 import { request } from "/api.js";
 import { builtinFolder, lockBuiltin } from "/builtin-items.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
@@ -262,6 +264,7 @@ function showForm(win, agent) {
     load: loadTools,
   });
   form.querySelector('[data-field="tools"] legend').after(tools.element);
+  if (agent.toolChanges?.length) tools.element.after(toolChangesNote(agent.toolChanges));
 
   // Texts of the agent's own, each in its own box with a Remove button.
   const ownTexts = form.querySelector(".agent-own-texts");
@@ -331,7 +334,8 @@ function showForm(win, agent) {
   const save = async () => {
     const current = fields();
     // A form closed as it opened saves nothing, so an old copy of an agent never overwrites a newer one.
-    if (JSON.stringify(current) === initial) return;
+    // Tool changes the server made are saved, so the form says them only once.
+    if (JSON.stringify(current) === initial && !agent.toolChanges?.length) return;
     if (agent.id) await request("PUT", `/api/agents/${agent.id}`, current);
     else await request("POST", "/api/agents", current);
     document.dispatchEvent(new Event("agents-changed"));
@@ -413,6 +417,29 @@ function promptOption(entry) {
     group: entry.kind === undefined ? undefined : group,
     keywords: entry.path,
   };
+}
+
+/** What became of the agent's tools that the library no longer keeps: one line per tool. */
+function toolChangesNote(changes) {
+  const note = document.createElement("div");
+  note.className = "agent-tool-changes";
+  note.setAttribute("role", "note");
+  const title = document.createElement("p");
+  title.textContent = "The tool library now keeps one tool per job, so this agent's tools changed:";
+  const list = document.createElement("ul");
+  const name = (path) => path.split("/").at(-1).replace(/\.json$/, "").replaceAll("-", "_");
+  for (const change of changes) {
+    const item = document.createElement("li");
+    const id = change.id ?? name(change.path);
+    item.textContent =
+      change.decision === "merged"
+        ? `${id} was replaced by ${change.into.map(name).join(", ")}, which ${change.into.length > 1 ? "do" : "does"} its job${change.note ? ` (${change.note})` : ""}.`
+        : `${id} was dropped: ${change.reason}.`;
+    item.title = change.path;
+    list.append(item);
+  }
+  note.append(title, list);
+  return note;
 }
 
 /** Every tool of the library, grouped by project and category. */

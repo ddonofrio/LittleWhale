@@ -1,7 +1,9 @@
 // The tool library behind /api/tools: the repository's tools/ folder. A tool is a JSON file giving its id, name,
 // summary, category, source, availability, parameters, and the prompt library files holding its description and
-// guidance (see tools/README.md). Reading a tool brings those prompts along.
+// guidance (see tools/README.md). Reading a tool brings those prompts along. Given the engine's tool families
+// (engine-tools.mjs), each tool also says whether this installation's engine runs it and what it needs.
 import { fileURLToPath } from "node:url";
+import { engineStatus } from "./engine-tools.mjs";
 import { createLibrary } from "./library.mjs";
 import { readPrompt } from "./prompt-library.mjs";
 
@@ -47,13 +49,39 @@ function parse(text) {
   };
 }
 
-export const listTools = (path) => tools.list(path);
+/**
+ * The engine's families, as engine-tools.mjs gives them: `{families, error}`.
+ * @typedef {{ families: object[], error: string | null }} EngineTools
+ */
+
+/**
+ * One folder of the library; with `engine`, each tool has `engine: {runnable, ready}`: whether the engine runs it,
+ * and whether nothing it needs is known to be missing here.
+ * @param {string} path
+ * @param {EngineTools} [engine]
+ */
+export async function listTools(path, engine) {
+  const folder = await tools.list(path);
+  if (!folder || !engine) return folder;
+  const entries = folder.entries.map((entry) => {
+    if (entry.type !== "tool") return entry;
+    const { runnable, ready } = engineStatus(entry.id, engine.families);
+    return { ...entry, engine: { runnable, ready } };
+  });
+  return { ...folder, entries };
+}
 
 /** Every tool, each with the labels of its folders. */
 export const allTools = () => tools.all();
 
-/** One tool, with the text of its description prompt and of its guidance; a missing prompt is left out. */
-export async function readTool(path) {
+/**
+ * One tool, with the text of its description prompt and of its guidance; a missing prompt is left out. With
+ * `engine`, it has `engine`: whether the engine runs it, in which family, and what it needs (engine-tools.mjs),
+ * with `error` when the engine could not be asked.
+ * @param {string} path
+ * @param {EngineTools} [engine]
+ */
+export async function readTool(path, engine) {
   const tool = await tools.read(path);
   if (!tool) return null;
   const load = async (promptPath) => {
@@ -61,5 +89,10 @@ export async function readTool(path) {
     return prompt && { path: prompt.path, name: prompt.name, kind: prompt.kind ?? null, text: prompt.text };
   };
   const [prompt, ...guidance] = await Promise.all([load(tool.prompt), ...tool.guidance.map(load)]);
-  return { ...tool, prompt, guidance: guidance.filter(Boolean) };
+  return {
+    ...tool,
+    prompt,
+    guidance: guidance.filter(Boolean),
+    ...(engine && { engine: { ...engineStatus(tool.id, engine.families), error: engine.error } }),
+  };
 }

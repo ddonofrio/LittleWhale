@@ -786,6 +786,25 @@ body {
   margin: 0;
 }
 
+/* What became of an agent's tools that the library no longer keeps. */
+.agent-tool-changes {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  color: rgb(221 221 221 / 0.8);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.agent-tool-changes p,
+.agent-tool-changes ul {
+  margin: 0;
+}
+
+.agent-tool-changes ul {
+  padding-left: 16px;
+}
+
 /* A model's reasoning effort, under its chip. */
 .agent-effort {
   justify-self: start;
