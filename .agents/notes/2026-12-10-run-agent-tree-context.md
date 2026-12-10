@@ -1,0 +1,12 @@
+# Show each harness's agents as a tree, select several, and break down their context
+
+The run canvas changed in four ways.
+
+- **The agents of a harness are a tree beside it.** An arrow leads from the harness to a box for its own agent, and from each agent to the subagents it launched, with the agent icon. Boxes pulse while their agent works and stay, dimmed, afterwards. The tree goes where it covers no node and no other tree ([`web/public/agent-tree.js`](../../web/public/agent-tree.js)). The harness's own agent used to be the harness box itself; it now has its own box, so the harness (all its agents) and its own agent are separate selections.
+- **Several things can be selected** with Cmd or Ctrl and a click. The selection is reduced to a set of sessions, a harness standing for all its agents, so the journal and the statistics count each event once. The journal interleaves the selected agents' messages and tools by time, and names the sender of a message from another agent. Writing needs exactly one harness or agent selected (or nothing, the run); with several, the composer is hidden and the journal says why.
+- **The properties show what fills the context.** [`web/public/trace-stats.js`](../../web/public/trace-stats.js) folds a session's surface (following DeepSeek Harness's `surfaceOp` replacements, so compactions shrink it) into system prompt, tools, memory, added context, messages, thinking, tool calls, and tool results. Parts are priced as DeepSeek Harness's token meter prices them and scaled to the prompt the provider counted at the last call. With one session: the share of the window used, a bar, the autocompact buffer and free space, the compaction threshold and strategy, and folds listing tools, memory, and added context. With several, the parts are added up and shown against their total, with no window.
+- **Nothing that is zero or unknown is listed** in the statistics.
+
+To make this possible, the runner now keeps `request/header` in the trace, reduced to each tool's name and price, records each message's `surfaceOp` and price before it shortens long strings, and writes a `littlewhale/presets` line from [`buildPatch`](../../web/runtime/dsh-patch.mjs) naming the LittleWhale agent and compaction of each preset; sessions are matched to presets by `agent-preset/selected`. Traces written before this change lack the tools and the context places, so their context is partial.
+
+Providers do not split a prompt by part, so every context part is an estimate and shows ≈; the totals of one session follow the provider's count.

@@ -433,7 +433,7 @@ function toolOption(entry) {
 }
 
 /** An agent's icon: an extruded robot head with an antenna, two eyes, and a mouth. */
-function agentSvg() {
+export function agentSvg() {
   return `<svg viewBox="0 0 64 64" aria-hidden="true">${DEFS}
     <path d="${HEAD}" transform="translate(5 5)" fill="#3B21A0" stroke="#7A63D0"/>
     <path d="M46 14l5 5M50 54l5 5M14 54l5 5" stroke="#7A63D0"/>

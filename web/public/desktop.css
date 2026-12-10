@@ -2321,40 +2321,68 @@ body {
   color: #fff;
 }
 
-/* The subagents a harness launched, under the agent that launched them. */
+/* The agents of a harness, as a tree beside it: its own agent first, then the subagents each one launched. */
 .run-agent {
   position: absolute;
   display: grid;
   box-sizing: border-box;
-  width: 150px;
-  height: 42px;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 8px;
+  width: 156px;
+  height: 54px;
   padding: 5px 9px;
   border: 1px dashed rgb(61 220 132 / 0.6);
-  background: rgb(30 30 34 / 0.85);
+  background: rgb(30 30 34 / 0.9);
   font-size: 11px;
   cursor: pointer;
-  align-content: center;
+  align-items: center;
+}
+
+.run-agent.lead {
+  border-color: rgb(189 170 241 / 0.7);
+}
+
+.run-agent-icon svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+.run-agent-text {
+  display: grid;
+  min-width: 0;
 }
 
 .run-agent-label {
   overflow: hidden;
+  font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
+.run-agent-task,
 .run-agent-detail {
+  overflow: hidden;
   opacity: 0.6;
   font-size: 10px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.run-agent:not(.working) {
+  opacity: 0.72;
 }
 
 .run-agent.working {
   border-style: solid;
+  opacity: 1;
   animation: run-working 1.4s ease-in-out infinite;
 }
 
 .run-agent.selected {
   outline: 2px solid var(--lw-lilac);
   outline-offset: 2px;
+  opacity: 1;
 }
 
 .run-agent-edge .workflow-edge {
@@ -2484,6 +2512,111 @@ body {
 
 .run-stat-row .run-stat-key.written::before {
   color: #ff9b9b;
+}
+
+/* The context window: the share used over a bar of what fills it, each part against the window. */
+.run-stat-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.run-stat-nums {
+  display: flex;
+  gap: 10px;
+}
+
+.run-stat-share {
+  min-width: 38px;
+  opacity: 0.6;
+  text-align: right;
+}
+
+.run-context-window .run-stat-bar {
+  height: 10px;
+}
+
+.run-context-items summary {
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.run-context-items ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0 0 0 14px;
+  font-size: 11px;
+}
+
+.run-context-items li {
+  display: flex;
+  min-width: 0;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.run-context-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.run-stat-bar-part.ctx-system,
+.run-stat-key.ctx-system::before {
+  background: #6fb7ff;
+}
+
+.run-stat-bar-part.ctx-tools,
+.run-stat-key.ctx-tools::before {
+  background: #ff8a4c;
+}
+
+.run-stat-bar-part.ctx-memory,
+.run-stat-key.ctx-memory::before {
+  background: #e06fd1;
+}
+
+.run-stat-bar-part.ctx-context,
+.run-stat-key.ctx-context::before {
+  background: #2ec4b6;
+}
+
+.run-stat-bar-part.ctx-messages,
+.run-stat-key.ctx-messages::before {
+  background: #3ddc84;
+}
+
+.run-stat-bar-part.ctx-thinking,
+.run-stat-key.ctx-thinking::before {
+  background: #bdaaf1;
+}
+
+.run-stat-bar-part.ctx-toolCalls,
+.run-stat-key.ctx-toolCalls::before {
+  background: #f2c14e;
+}
+
+.run-stat-bar-part.ctx-toolResults,
+.run-stat-key.ctx-toolResults::before {
+  background: #c99a3b;
+}
+
+.run-stat-bar-part.ctx-buffer,
+.run-stat-key.ctx-buffer::before {
+  background: repeating-linear-gradient(135deg, #6a6a72 0 3px, #4a4a52 3px 6px);
+}
+
+.run-stat-bar-part.ctx-free,
+.run-stat-key.ctx-free::before {
+  background: #2a2a30;
+}
+
+.run-stat-key.ctx-free::before {
+  outline: 1px solid #6a6a72;
 }
 
 .run-stat-note {

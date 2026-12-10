@@ -17,8 +17,9 @@
 //   DELETE /api/runs/<id>/queue/<q>       drop a queued message
 //   PATCH  /api/runs/<id>                 change its {name, logGroup, environment}, as in a launch, even while it runs
 //   GET    /api/runs/<id>/trace?node=<n>  {events}: what the harness node's agents did, event by event
-//   GET    /api/runs/<id>/insight         {stats, nodes: {<node>: {stats, agents}}}: the statistics of the run's
-//                                          model calls, of each harness node's, and of each of its agents, the
+//   GET    /api/runs/<id>/insight         {stats, context, nodes: {<node>: {stats, context, agents}}}: the
+//                                          statistics of the run's model calls and what fills its agents' context
+//                                          windows, of each harness node's, and of each of its agents, the
 //                                          node's own and its subagents, each agent with its parent and state
 //   GET    /api/runs/<id>/live            {nodes: {<node>: {<session>: {reasoning, text, tools, ...}}}}: what the
 //                                          models of working nodes are writing now
@@ -44,7 +45,7 @@ import { dirname, extname, isAbsolute, join, normalize, relative } from "node:pa
 import { LIMITS, folderName, freeName, harnessAnswer, inputFor, harnessNote, interruptRun, isActive, nodeMessage, normalizeRun, queueMessage, restartRun, sendFromUser, startState, steerMessage, unqueue } from "./public/run.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { createRunner, readTrace } from "./runtime/runner.mjs";
-import { agentTree, emptyStats, traceStats } from "./public/trace-stats.js";
+import { agentTree, contextTotals, emptyStats, sumContexts, traceStats } from "./public/trace-stats.js";
 import { insideRoot } from "./runtime/cordis/harness-rules.mjs";
 
 const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|interrupt|messages|trace|files|file|insight|live))?$/;
@@ -127,12 +128,12 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       const trace = await cachedTrace(folder, node.id);
       if (!trace.insight) {
         const agents = agentTree(trace.events, run.sessions?.[node.id] ?? null).map((agent) => ({ ...agent, stats: traceStats(trace.events, { sessions: [agent.id] }) }));
-        trace.insight = { stats: traceStats(trace.events), agents };
+        trace.insight = { stats: traceStats(trace.events), context: contextTotals(trace.events, agents.map((agent) => agent.id)), agents };
       }
       nodes[node.id] = trace.insight;
       all.push(...trace.events);
     }
-    return { stats: all.length ? traceStats(all) : emptyStats(), nodes };
+    return { stats: all.length ? traceStats(all) : emptyStats(), context: sumContexts(Object.values(nodes).map((node) => node.context)), nodes };
   }
 
   /** Steer or stop one agent of a working harness node; its own when no session is given. */

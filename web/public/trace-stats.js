@@ -8,18 +8,23 @@
  * @param {object[]} events  the node's trace
  * @param {string | null} rootId  the harness's own session; the first session seen when null
  * @returns {{id: string, parent: string | null, name: string, label: string, model: string | null, active: boolean,
- *   root: boolean}[]}
+ *   root: boolean, agentName: string | null}[]}  `agentName` is the LittleWhale agent the session runs, when the
+ *   trace's `littlewhale/presets` line says
+
  */
 export function agentTree(events, rootId = null) {
   const agents = new Map();
+  let presets = null;
   const add = (id, fields = {}) => {
-    if (!agents.has(id)) agents.set(id, { id, parent: null, name: "", label: "", model: null, active: false, root: false, turns: 0, open: false });
+    if (!agents.has(id)) agents.set(id, { id, parent: null, name: "", label: "", model: null, active: false, root: false, turns: 0, open: false, preset: null });
     return Object.assign(agents.get(id), fields);
   };
   for (const event of events) {
     const agent = add(event.sessionId);
     const data = event.data ?? {};
-    if (event.type === "subagent/catalog" && data.childId) add(data.childId, { parent: event.sessionId, name: data.name ?? "", label: data.label ?? data.name ?? "" });
+    if (event.type === "littlewhale/presets") presets = data;
+    else if (event.type === "agent-preset/selected" && data.agentPreset) agent.preset = data.agentPreset;
+    else if (event.type === "subagent/catalog" && data.childId) add(data.childId, { parent: event.sessionId, name: data.name ?? "", label: data.label ?? data.name ?? "" });
     else if (event.type === "subagent/descriptor") {
       if (data.agentModel) agent.model = data.agentModel;
       if (data.label && !agent.label) agent.label = data.label;
@@ -34,7 +39,11 @@ export function agentTree(events, rootId = null) {
   for (const agent of list) {
     agent.root = agent === root;
     agent.active = agent.open;
-    if (agent.root) agent.name = agent.name || "lead";
+    // The LittleWhale agent behind the session, by the preset it runs: the lead's for the harness's own session.
+    const preset = presets?.presets?.[agent.preset ?? (agent.root ? presets.lead : agent.name)] ?? null;
+    agent.agentName = preset?.name ?? null;
+    delete agent.preset;
+    if (agent.root) agent.name = agent.name || preset?.name || "lead";
     // A subagent whose launch was not seen hangs from the harness's own agent.
     else if (!agent.parent && root) agent.parent = root.id;
     agent.label = agent.label || agent.name || agent.id.slice(0, 8);
@@ -184,4 +193,210 @@ function addCall(stats, event, data, started, firstTokens, callTimes) {
     firstTokens.push(firstChunk - started);
     callTimes.push(lastChunk - started);
   }
+}
+
+// ---- What fills an agent's context window ----
+//
+// The provider counts each request's prompt as a whole; what the prompt holds is priced here as DeepSeek Harness's
+// token meter prices it (packages/llm/token-meter/src/estimate.ts): four characters a token, with a little framing
+// for each block and message. The parts are then scaled so that, at the agent's last model call, they add up to the
+// prompt the provider counted. The runner prices each message before it shortens the trace (`event.tokens`), and
+// keeps each request's tools as their names and prices.
+
+const CHARS_PER_TOKEN = 4;
+const BLOCK_OVERHEAD = 4;
+const ROLE_OVERHEAD = 4;
+const priceText = (length) => Math.ceil(length / CHARS_PER_TOKEN);
+const SURFACE = new Set(["system/message", "developer/message", "user/message", "assistant/message", "tool/result"]);
+/** Message sources that a person or another agent wrote, as trace.js counts them. */
+const SAID_SOURCES = new Set(["user", "agent-message", "littlewhale-user"]);
+const MEMORY_TOOLS = new Set(["memory_read", "memory_write", "memory_delete"]);
+
+/** What a context holds, in the order the properties show it. */
+export const CONTEXT_PARTS = [
+  { id: "system", label: "System prompt" },
+  { id: "tools", label: "Tools" },
+  { id: "memory", label: "Memory" },
+  { id: "context", label: "Added context" },
+  { id: "messages", label: "Messages" },
+  { id: "thinking", label: "Thinking" },
+  { id: "toolCalls", label: "Tool calls" },
+  { id: "toolResults", label: "Tool results" },
+];
+const emptyParts = () => Object.fromEntries(CONTEXT_PARTS.map((part) => [part.id, 0]));
+
+/**
+ * The price of one message of a session event, by what it holds: `text` (and every block that is not reasoning or a
+ * tool call), `reasoning`, and `tools` (tool calls), with the message's framing in `text`. Null for other events.
+ */
+export function messageTokens(event) {
+  if (!SURFACE.has(event?.type)) return null;
+  const data = event.data ?? {};
+  const message = event.type === "user/message" ? data : data.message ?? {};
+  const content = Array.isArray(message.content) ? message.content : [];
+  const price = { text: 0, reasoning: 0, tools: 0 };
+  if (event.type === "system/message") {
+    let characters = 0;
+    for (const block of content) {
+      const text = block.type === "text" ? String(block.text ?? "").trim() : JSON.stringify(block);
+      if (!text.length) continue;
+      if (characters) characters += 2;
+      characters += text.length;
+    }
+    price.text = characters ? priceText(characters) + ROLE_OVERHEAD : 0;
+    return price;
+  }
+  for (const block of content) {
+    if (block.type === "text") price.text += priceText(String(block.text ?? "").length) + BLOCK_OVERHEAD;
+    else if (block.type === "reasoning") price.reasoning += priceText(String(block.text ?? "").length) + BLOCK_OVERHEAD;
+    else if (block.type === "tool-call") {
+      const args = typeof block.arguments === "string" ? block.arguments : JSON.stringify(block.arguments ?? "");
+      price.tools += priceText(String(block.name ?? "").length) + priceText(args.length) + BLOCK_OVERHEAD;
+    } else price.text += BLOCK_OVERHEAD + priceText(JSON.stringify(block).length);
+  }
+  price.text += ROLE_OVERHEAD;
+  return price;
+}
+
+/** The price of one tool's schema. */
+export const toolTokens = (schema) => priceText(JSON.stringify(schema ?? {}).length);
+
+/** A `request/header` event's tools, as the trace keeps them: each tool's name and price. */
+export function headerTools(data) {
+  return (Array.isArray(data?.tools) ? data.tools : []).map((tool) => ({ name: String(tool?.name ?? "tool"), tokens: Number.isFinite(tool?.tokens) ? tool.tokens : toolTokens(tool) }));
+}
+
+/** A context source's kind as people read it: "littlewhale-harness-rules" is "Harness rules". */
+const kindLabel = (kind) => {
+  const words = String(kind ?? "context").replace(/^littlewhale-/, "").replaceAll("-", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+/** What a piece of added context is: the names of its sections, or its summary, or its first line. */
+const contextText = (source, content) =>
+  (Array.isArray(source?.sections) && source.sections.length ? source.sections.map((section) => section.name).join(", ") : null) ?? source?.summary ?? firstLine(content);
+
+const firstLine = (content) => {
+  const text = (Array.isArray(content) ? content : []).filter((block) => block.type === "text").map((block) => block.text ?? "").join(" ").trim();
+  return text.split("\n")[0].slice(0, 80);
+};
+
+/**
+ * What fills one session's context window now, from its trace.
+ * @param {object[]} events  the trace (other sessions' events are skipped)
+ * @param {string} sessionId
+ * @returns {{sessions: 1, model: string | null, window: number | null, measured: number | null, used: number,
+ *   parts: Record<string, number>, items: {tools: object[], memory: object[], context: object[]}, compactions: number,
+ *   compaction: object | null, preset: string | null, estimated: boolean}}
+ *   `measured` is the prompt the provider counted at the last model call; `used` the parts' sum, scaled to it;
+ *   `compaction` is how the agent compacts, from the presets the runner noted, with `at`, the tokens it compacts at.
+ */
+export function sessionContext(events, sessionId) {
+  const nodes = []; // the surface, in order: {seq, part prices, item}
+  const toolNames = new Map(); // callId -> tool name
+  let tools = [];
+  let window = null;
+  let model = null;
+  let measured = null;
+  let scale = 1;
+  let compactions = 0;
+  let preset = null;
+  let presets = null;
+  let root = false;
+  const totalOf = () => tools.reduce((sum, tool) => sum + tool.tokens, tools.length ? BLOCK_OVERHEAD : 0) + nodes.reduce((sum, node) => sum + node.total, 0);
+  for (const event of events) {
+    if (event.type === "littlewhale/presets") {
+      presets = event.data ?? null;
+      if (event.sessionId === sessionId) root = true;
+      continue;
+    }
+    if (event.sessionId !== sessionId) continue;
+    const data = event.data ?? {};
+    if (event.type === "request/header") tools = headerTools(data);
+    else if (event.type === "request/context") {
+      if (Number.isFinite(data.contextWindow)) window = data.contextWindow;
+      if (data.model) model = data.model;
+    } else if (event.type === "agent-preset/selected" && data.agentPreset) preset = data.agentPreset;
+    else if (event.type === "tool/call" && data.callId) toolNames.set(data.callId, data.name ?? "tool");
+    if (!SURFACE.has(event.type)) continue;
+    if (event.type === "assistant/message" && data.usage) {
+      const usage = data.usage;
+      const prompt = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
+      const estimate = totalOf();
+      if (prompt > 0) {
+        measured = prompt;
+        if (estimate > 0) scale = prompt / estimate;
+      }
+      if (data.message?.source?.model) model = data.message.source.model;
+    }
+    const price = event.tokens ?? messageTokens(event);
+    const parts = emptyParts();
+    let item = null;
+    if (event.type === "system/message") parts.system = price.text;
+    else if (event.type === "developer/message") {
+      parts.context = price.text;
+      item = { kind: "context", label: kindLabel(data.message?.source?.kind ?? "developer"), text: contextText(data.message?.source, data.message?.content) };
+    } else if (event.type === "user/message") {
+      const source = data.source ?? {};
+      const kind = source.kind ?? "user";
+      if (SAID_SOURCES.has(kind)) parts.messages = price.text;
+      else if (kind === "littlewhale-swarm" && source.form === "notice") {
+        parts.memory = price.text;
+        item = { kind: "memory", label: "Notice", text: source.summary ?? firstLine(data.content) };
+      } else {
+        parts.context = price.text;
+        item = { kind: "context", label: kindLabel(kind), text: contextText(source, data.content) };
+      }
+    } else if (event.type === "assistant/message") {
+      parts.messages = price.text;
+      parts.thinking = price.reasoning;
+      parts.toolCalls = price.tools;
+    } else {
+      const callId = data.message?.toolCallId ?? data.message?.source?.callId;
+      const name = toolNames.get(callId) ?? "tool";
+      if (MEMORY_TOOLS.has(name)) {
+        parts.memory = price.text;
+        item = { kind: "memory", label: name, text: firstLine(data.message?.content) };
+      } else parts.toolResults = price.text;
+    }
+    const node = { seq: event.seq, parts, total: Object.values(parts).reduce((a, b) => a + b, 0), item };
+    const op = event.surfaceOp;
+    if (op && typeof op === "object" && op.op === "replace") {
+      // Every compaction, a summary, a pruning, or dropped turns, replaces part of the context.
+      compactions += 1;
+      const start = nodes.findIndex((entry) => entry.seq === op.startSeq);
+      const end = nodes.findIndex((entry) => entry.seq === op.endSeq);
+      if (start >= 0 && end >= start) nodes.splice(start, end - start + 1, node);
+      else nodes.push(node);
+    } else nodes.push(node);
+  }
+  const parts = emptyParts();
+  for (const node of nodes) for (const id of Object.keys(parts)) parts[id] += node.parts[id];
+  parts.tools = tools.length ? tools.reduce((sum, tool) => sum + tool.tokens, BLOCK_OVERHEAD) : 0;
+  for (const id of Object.keys(parts)) parts[id] = Math.round(parts[id] * scale);
+  const used = Object.values(parts).reduce((a, b) => a + b, 0);
+  const items = { tools: tools.map((tool) => ({ name: tool.name, tokens: Math.round(tool.tokens * scale) })), memory: [], context: [] };
+  for (const node of nodes) if (node.item) items[node.item.kind].push({ ...node.item, tokens: Math.round(node.total * scale) });
+  // How the agent compacts: its preset's, or the lead's for the harness's own session.
+  const named = preset ?? (root ? presets?.lead ?? null : null);
+  const setting = named ? presets?.presets?.[named]?.compaction ?? null : null;
+  const compaction = setting ? { ...setting, at: setting.auto && window ? Math.round((window * setting.thresholdPercent) / 100) : null } : null;
+  return { sessions: 1, model, window, measured, used, parts, items, compactions, compaction, preset: named, estimated: true };
+}
+
+/** What fills the context windows of several sessions, added up: the same parts, with no window. */
+export function contextTotals(events, sessionIds) {
+  return sumContexts([...new Set(sessionIds)].map((id) => sessionContext(events, id)));
+}
+
+/** Several contexts added up, those of sessions with nothing in context left out: the same parts, with no window. */
+export function sumContexts(contexts) {
+  const total = { sessions: 0, model: null, window: null, measured: null, used: 0, parts: emptyParts(), items: { tools: [], memory: [], context: [] }, compactions: 0, compaction: null, preset: null, estimated: true };
+  for (const one of contexts) {
+    if (!one?.used) continue;
+    total.sessions += one.sessions ?? 1;
+    total.used += one.used;
+    total.compactions += one.compactions;
+    for (const part of Object.keys(total.parts)) total.parts[part] += one.parts[part] ?? 0;
+  }
+  return total;
 }

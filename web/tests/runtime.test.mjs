@@ -6,6 +6,7 @@ import { normalizeSwarm } from "../public/swarm.js";
 import { announcesAction, cutOutput, insideRoot, pathsOf, textToolCalls } from "../runtime/cordis/harness-rules.mjs";
 import { turnsToDrop } from "../runtime/cordis/context-rules.mjs";
 import { buildPatch, capabilityOf, literalPrompt, modelChoices, routeName } from "../runtime/dsh-patch.mjs";
+import { traceLine } from "../runtime/runner.mjs";
 
 const LEAD = "11111111-1111-4111-8111-111111111111";
 const HELPER = "22222222-2222-4222-8222-222222222222";
@@ -164,4 +165,19 @@ test("a node with a live folder mounts the plugin that shows what models write a
   const rows = (liveDir) => buildPatch({ harness, swarms, agents, providers, prompts: new Map(), toolIds: new Map(), root: "/w", liveDir }).rows.find((row) => row.insert).insert;
   assert.deepEqual(rows("/runs/r/n/live").find((row) => row.id === "littlewhale-live").config, { folder: "/runs/r/n/live" });
   assert.equal(rows(null).some((row) => row.id === "littlewhale-live"), false);
+});
+
+test("the patch says which LittleWhale agent each preset is and how it compacts", () => {
+  const built = build(normalizeHarness({ name: "H", swarmIds: [SWARM] }));
+  assert.equal(built.presets.lead, "lw-lead");
+  assert.deepEqual(built.presets.presets["lw-lead"], { agentId: LEAD, name: "Lead", compaction: { auto: true, strategy: "summary", thresholdPercent: 75 } });
+  assert.equal(built.presets.presets["lw-helper"].name, "Helper");
+});
+
+test("a trace keeps a request's tools by name and price, and each message's place and price", () => {
+  const header = traceLine("s", { type: "request/header", seq: 3, time: 1, data: { reason: "initial", header: { config: {}, tools: [{ name: "read", description: "d".repeat(400), parameters: {} }] } } });
+  assert.deepEqual(header, { sessionId: "s", type: "request/header", seq: 3, time: 1, data: { reason: "initial", tools: [{ name: "read", tokens: 112 }] } });
+  const long = traceLine("s", { type: "user/message", seq: 4, time: 2, surfaceOp: "append", data: { content: [{ type: "text", text: "x".repeat(40_000) }] } });
+  assert.deepEqual([long.surfaceOp, long.tokens.text], ["append", 10_008]);
+  assert.ok(long.data.content[0].text.length < 40_000);
 });

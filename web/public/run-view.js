@@ -1,10 +1,14 @@
-// A run's canvas: the journal on the left, the workflow as it was launched in the middle, with the subagents each
-// harness launched hanging from it, and on the right the properties of what is selected, its statistics first.
+// A run's canvas: the journal on the left, the workflow as it was launched in the middle, with the agents of each
+// harness as a tree of boxes beside it, and on the right the properties of what is selected, its statistics first.
 // Both side panels resize by dragging their inner edge and fold to a thin bar; only the journal is open at first.
 // The journal shows what is happening now at the top: what the models are writing as they write it, then the
-// messages, the newest first. With nothing selected it is the run's; with a harness or a subagent selected, that
-// agent's own. A right click on a node, a subagent, or the canvas offers what can be done to it now.
+// messages, the newest first. With nothing selected it is the run's; with harnesses or agents selected, theirs. A
+// click selects a node or an agent, Cmd or Ctrl and a click adds it to the selection or takes it out; a harness
+// stands for all its agents. Writing goes to one selected agent, or to the run with nothing selected. A right click
+// on a node, an agent, or the canvas offers what can be done to it now.
 // See web/README.md, "Runs".
+import { AGENT, freeSpot, layoutTree } from "/agent-tree.js";
+import { agentSvg } from "/agents.js";
 import { request } from "/api.js";
 import { harnessSvg } from "/harnesses.js";
 import { openMenu } from "/menu.js";
@@ -13,6 +17,7 @@ import { composerHtml, composerMode, messageItem, queueItems, typingItem, wireCo
 import { openFileWindow, traceElement } from "/run-trace.js";
 import { openRun, runStatus, watchRuns } from "/runs.js";
 import { harnessChat } from "/trace.js";
+import { CONTEXT_PARTS, sessionContext, sumContexts, traceStats } from "/trace-stats.js";
 import { NODE, userSvg } from "/workflows.js";
 import { openWindow, setWindowCloseHandler } from "/window.js";
 
@@ -21,8 +26,6 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const STAGE = { width: 3000, height: 2000 };
 const POLL_MS = 3000;
 const LIVE_MS = 800;
-/** A subagent's box on the canvas, and how they are laid out under the agent that launched them. */
-const AGENT = { width: 150, height: 42, gapX: 14, gapY: 46, perRow: 4 };
 const PANELS = { key: "littlewhale-run-view-panels", min: 200, bar: 26 };
 const DEFAULT_PANELS = { chat: { open: true, width: 380 }, properties: { open: false, width: 380 } };
 
@@ -70,7 +73,7 @@ export function formatTime(ms) {
   return minutes < 60 ? `${minutes}m ${seconds % 60}s` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-/** The statistics of model calls, as the top of the properties panel shows them. */
+/** The statistics of model calls, as the top of the properties panel shows them; what is zero or unknown is left out. */
 export function statsElement(stats) {
   const el = element("section", "run-stats");
   if (!stats?.calls) {
@@ -86,67 +89,140 @@ export function statsElement(stats) {
     return box;
   };
   const tiles = element("div", "run-stat-tiles");
-  tiles.append(
-    tile("tokens in all", formatTokens(t.total)),
-    tile("tokens/s", stats.times.tokensPerSecond ? Math.round(stats.times.tokensPerSecond).toLocaleString("en") : "–", "Output tokens over the time the models spent writing them"),
-    tile("first token", formatTime(stats.times.firstToken), "Median time from the start of a step to the model's first chunk"),
-    tile("per call", formatTime(stats.times.call), "Median time from the start of a step to the model's last chunk"),
-  );
-  el.append(tiles);
+  if (t.total) tiles.append(tile("tokens in all", formatTokens(t.total)));
+  if (stats.times.tokensPerSecond) tiles.append(tile("tokens/s", Math.round(stats.times.tokensPerSecond).toLocaleString("en"), "Output tokens over the time the models spent writing them"));
+  if (Number.isFinite(stats.times.firstToken)) tiles.append(tile("first token", formatTime(stats.times.firstToken), "Median time from the start of a step to the model's first chunk"));
+  if (Number.isFinite(stats.times.call)) tiles.append(tile("per call", formatTime(stats.times.call), "Median time from the start of a step to the model's last chunk"));
+  if (tiles.childElementCount) el.append(tiles);
 
-  const bar = (parts, total) => {
-    const wrap = element("div", "run-stat-bar");
-    for (const part of parts) {
-      if (!part.value) continue;
-      const span = element("span", `run-stat-bar-part ${part.kind}`);
-      span.style.flexGrow = String(part.value);
-      span.title = `${part.label}: ${formatTokens(part.value)} (${Math.round((part.value / (total || 1)) * 100)}%)`;
-      wrap.append(span);
-    }
-    return wrap;
-  };
-  const rows = (list, parts) => {
-    for (const part of parts) {
-      const row = element("div", "run-stat-row");
-      row.append(element("span", `run-stat-key ${part.kind}`, part.label), element("span", "run-stat-num", `${part.approx ?? ""}${formatTokens(part.value)}`));
-      list.append(row);
-    }
-  };
   const output = [
     { kind: "thinking", label: "Thinking", value: t.reasoning, approx },
     { kind: "text", label: "Messages", value: t.text, approx },
     { kind: "tools", label: "Tool calls", value: t.tools, approx },
-  ];
+  ].filter((part) => part.value);
   const prompt = [
     { kind: "fresh", label: "New input", value: t.input },
     { kind: "cached", label: "Read from cache", value: t.cacheRead },
     { kind: "written", label: "Written to cache", value: t.cacheWrite },
-  ];
-  const outBox = element("div", "run-stat-group");
-  outBox.append(element("h5", "", `Output · ${formatTokens(t.output)}`), bar(output, t.output));
-  rows(outBox, output);
-  const inBox = element("div", "run-stat-group");
-  inBox.append(element("h5", "", `Prompts · ${formatTokens(t.prompt)}`), bar(prompt, t.prompt));
-  rows(inBox, prompt.filter((part) => part.kind !== "written" || part.value));
-  el.append(outBox, inBox);
-  if (t.estimated) el.append(element("p", "run-stat-note", "≈ The provider counts output as a whole; it is split by the characters of each part."));
+  ].filter((part) => part.value);
+  if (output.length) el.append(barGroup(`Output · ${formatTokens(t.output)}`, output, t.output));
+  if (prompt.length) el.append(barGroup(`Prompts · ${formatTokens(t.prompt)}`, prompt, t.prompt));
+  if (t.estimated && output.length) el.append(element("p", "run-stat-note", "≈ The provider counts output as a whole; it is split by the characters of each part."));
 
   const facts = element("dl", "run-facts run-stat-facts");
   const fact = (term, value) => facts.append(element("dt", "", term), element("dd", "", value));
-  fact("Model calls", `${stats.calls.toLocaleString("en")} in ${stats.steps.toLocaleString("en")} steps, ${stats.turns} turn${stats.turns === 1 ? "" : "s"}`);
-  fact("Tool calls", `${stats.toolCalls.toLocaleString("en")}${stats.toolErrors ? `, ${stats.toolErrors} failed` : ""}`);
+  const turns = stats.turns ? `, ${stats.turns} turn${stats.turns === 1 ? "" : "s"}` : "";
+  fact("Model calls", `${stats.calls.toLocaleString("en")}${stats.steps ? ` in ${stats.steps.toLocaleString("en")} steps` : ""}${turns}`);
+  if (stats.toolCalls) fact("Tool calls", `${stats.toolCalls.toLocaleString("en")}${stats.toolErrors ? `, ${stats.toolErrors} failed` : ""}`);
   if (stats.agents > 1) fact("Agents", String(stats.agents));
-  fact("In the model", formatTime(stats.times.model));
-  fact("Writing", formatTime(stats.times.generation));
-  fact("In tools", `${formatTime(stats.times.tools)}${stats.times.tool !== null ? ` (median ${formatTime(stats.times.tool)})` : ""}`);
-  fact("From first to last", formatTime(stats.times.wall));
-  const models = Object.entries(stats.models);
-  for (const [model, use] of models) fact(models.length > 1 ? model : `Model · ${model}`, `${use.calls} calls, ${formatTokens(use.prompt)} in, ${formatTokens(use.output)} out`);
-  const tools = Object.entries(stats.tools).sort((a, b) => b[1] - a[1]);
+  if (stats.times.model) fact("In the model", formatTime(stats.times.model));
+  if (stats.times.generation) fact("Writing", formatTime(stats.times.generation));
+  if (stats.times.tools) fact("In tools", `${formatTime(stats.times.tools)}${stats.times.tool ? ` (median ${formatTime(stats.times.tool)})` : ""}`);
+  if (stats.times.wall) fact("From first to last", formatTime(stats.times.wall));
+  const models = Object.entries(stats.models).filter(([, use]) => use.calls);
+  for (const [model, use] of models) {
+    const parts = [`${use.calls} call${use.calls === 1 ? "" : "s"}`, use.prompt ? `${formatTokens(use.prompt)} in` : "", use.output ? `${formatTokens(use.output)} out` : ""].filter(Boolean);
+    fact(models.length > 1 ? model : `Model · ${model}`, parts.join(", "));
+  }
+  const tools = Object.entries(stats.tools).filter(([, count]) => count).sort((a, b) => b[1] - a[1]);
   if (tools.length) fact("Tools used", tools.slice(0, 8).map(([name, count]) => `${name} ${count}`).join(" · "));
   el.append(facts);
   return el;
 }
+
+/** A heading, a bar of colored parts, and a row for each part: its tokens and, when `share` is given, its share. */
+function barGroup(title, parts, total, share = null) {
+  const box = element("div", "run-stat-group");
+  const head = element("h5", "");
+  if (Array.isArray(title)) {
+    head.classList.add("run-stat-head");
+    head.append(element("span", "", title[0]), element("span", "run-stat-num", title[1]));
+  } else head.textContent = title;
+  const bar = element("div", "run-stat-bar");
+  for (const part of parts) {
+    const span = element("span", `run-stat-bar-part ${part.kind}`);
+    span.style.flexGrow = String(part.value);
+    span.title = `${part.label}: ${formatTokens(part.value)} (${percent(part.value, share ?? total)})`;
+    bar.append(span);
+  }
+  box.append(head, bar);
+  for (const part of parts) {
+    const row = element("div", "run-stat-row");
+    const numbers = element("span", "run-stat-nums");
+    numbers.append(element("span", "run-stat-num", `${part.approx ?? ""}${formatTokens(part.value)}`));
+    if (share) numbers.append(element("span", "run-stat-share", part.noShare ? "—" : percent(part.value, share)));
+    row.append(element("span", `run-stat-key ${part.kind}`, part.label), numbers);
+    box.append(row);
+  }
+  return box;
+}
+
+/** "18%", or "0.3%" under one percent. */
+function percent(value, total) {
+  if (!total) return "–";
+  const share = (value / total) * 100;
+  if (share > 0 && share < 0.1) return "<0.1%";
+  return share < 1 ? `${share.toFixed(1)}%` : `${Math.round(share)}%`;
+}
+
+/**
+ * What fills the context: with one agent, its window: the share used, a bar, each part against the window, the
+ * buffer kept free for compacting, and the free space; with several, the parts of all their contexts added up, each
+ * against their total. What is zero is left out.
+ */
+export function contextElement(context) {
+  const el = element("section", "run-stats run-context");
+  if (!context?.used) return null;
+  const one = context.sessions === 1 && context.window > 0;
+  const parts = CONTEXT_PARTS.map((part) => ({ kind: `ctx-${part.id}`, label: part.label, value: context.parts[part.id], approx: "≈ " })).filter((part) => part.value);
+  if (one) {
+    const window = context.window;
+    const at = context.compaction?.auto && context.compaction.at ? context.compaction.at : null;
+    const buffer = at ? Math.max(0, window - at) : 0;
+    const free = Math.max(0, window - context.used - buffer);
+    const all = [...parts];
+    if (buffer) all.push({ kind: "ctx-buffer", label: "Autocompact buffer", value: buffer });
+    if (free) all.push({ kind: "ctx-free", label: "Free space", value: free });
+    const group = barGroup([`${percent(context.used, window)} used`, `${formatTokens(context.used)} / ${formatTokens(window)}`], all, window, window);
+    group.classList.add("run-context-window");
+    el.append(group);
+    const facts = element("dl", "run-facts run-stat-facts");
+    const fact = (term, value) => facts.append(element("dt", "", term), element("dd", "", value));
+    if (at) fact("Compacts at", `${formatTokens(at)} (${context.compaction.thresholdPercent}%), ${STRATEGY[context.compaction.strategy] ?? context.compaction.strategy}`);
+    else if (context.compaction) fact("Compacts", "Not on its own");
+    if (context.compactions) fact("Compacted", `${context.compactions} time${context.compactions === 1 ? "" : "s"}`);
+    if (context.model) fact("Model", context.model);
+    if (context.measured) fact("Last prompt", `${formatTokens(context.measured)}, as the provider counted it`);
+    el.append(facts);
+    for (const [kind, label] of [["tools", "Tools"], ["memory", "Memory"], ["context", "Added context"]]) {
+      const items = context.items?.[kind] ?? [];
+      if (!items.length) continue;
+      const fold = element("details", "run-context-items");
+      fold.append(element("summary", "", `${label} · ${items.length}`));
+      const list = element("ul", "");
+      for (const item of items) {
+        const li = element("li", "");
+        li.append(element("span", "run-context-item-name", item.name ?? (item.text ? `${item.label}: ${item.text}` : item.label)), element("span", "run-stat-num", `≈ ${formatTokens(item.tokens)}`));
+        list.append(li);
+      }
+      fold.append(list);
+      el.append(fold);
+    }
+  } else {
+    const title = context.sessions === 1 ? "Context" : `${context.sessions} agents' contexts`;
+    el.append(barGroup([title, `≈ ${formatTokens(context.used)}`], parts, context.used, context.used));
+    if (context.compactions) {
+      const facts = element("dl", "run-facts run-stat-facts");
+      facts.append(element("dt", "", "Compacted"), element("dd", "", `${context.compactions} time${context.compactions === 1 ? "" : "s"}`));
+      el.append(facts);
+    }
+  }
+  el.append(element("p", "run-stat-note", one && context.measured
+    ? "≈ The parts are priced at four characters a token and scaled to the prompt the provider counted at the last call."
+    : "≈ The parts are priced at four characters a token."));
+  return el;
+}
+const STRATEGY = { summary: "summarizing the older turns", rolling: "dropping the oldest turns", checkpoint: "keeping only the latest turn" };
 
 /** What one agent's model is writing now: its thinking, its text, and the tool calls it is writing. */
 function liveItem(label, stream) {
@@ -229,9 +305,10 @@ export function openRunView(runId, initial = null) {
   let drawnThread = "";
   let drawnPanel = "";
   let drawnAgents = "";
-  let selected = { kind: "run" };
+  // What is selected: harness and user nodes, agents, or one arrow. Nothing selected is the whole run.
+  let selection = [];
   let files = { folder: null, files: [] };
-  let trace = [];
+  let traces = {}; // harness node id -> its trace, for the nodes the selection needs
   let insight = { stats: null, nodes: {} };
   let live = {};
   let places = { logGroups: [], environments: [] };
@@ -301,20 +378,21 @@ export function openRunView(runId, initial = null) {
       el.classList.toggle("start", node.id === workflow.startId);
       el.style.left = `${node.x}px`;
       el.style.top = `${node.y}px`;
+      const item = { kind: "node", id: node.id };
       el.addEventListener("click", (event) => {
         event.stopPropagation();
-        select({ kind: "node", id: node.id });
+        select(item, { toggle: event.metaKey || event.ctrlKey });
       });
       el.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        select({ kind: "node", id: node.id });
+        if (!isSelected(item)) select(item);
         nodeMenu(node, event);
       });
       el.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          select({ kind: "node", id: node.id });
+          select(item, { toggle: event.metaKey || event.ctrlKey });
         }
       });
       stage.append(el);
@@ -360,64 +438,87 @@ export function openRunView(runId, initial = null) {
     return group;
   }
 
-  /** The subagents of each harness node, as boxes under the agent that launched them, with arrows both ways. */
+  /**
+   * The agents of each harness node, as a tree of boxes beside it: an arrow from the harness to its own agent, and
+   * arrows both ways between each agent and the subagents it launched. Each tree goes where it covers no node and no
+   * other tree: under its harness, else above, to the right, or to the left, else further down.
+   */
   function drawAgents() {
-    const key = JSON.stringify(Object.entries(insight.nodes).map(([id, node]) => [id, node.agents.map((agent) => [agent.id, agent.parent, agent.label])]));
+    const key = JSON.stringify([run.workflow.nodes.map((node) => [node.id, node.x, node.y]), Object.entries(insight.nodes).map(([id, node]) => [id, node.agents.map((agent) => [agent.id, agent.parent, agent.label, agent.agentName])])]);
     if (key === drawnAgents) return markAgents();
     drawnAgents = key;
     for (const el of agentElements.values()) el.remove();
     agentElements.clear();
     const lines = [];
+    const taken = run.workflow.nodes.map((node) => ({ x: node.x, y: node.y, width: NODE.width, height: NODE.height }));
+    let right = STAGE.width;
+    let bottom = STAGE.height;
     for (const node of run.workflow.nodes.filter((item) => item.kind === "harness")) {
       const agents = insight.nodes[node.id]?.agents ?? [];
       const root = agents.find((agent) => agent.root);
       if (!root) continue;
-      const boxes = new Map([[root.id, { x: node.x, y: node.y, width: NODE.width, height: NODE.height }]]);
-      // Each agent's children go in rows under it, the first launched first.
-      const place = (parentId, depth) => {
-        const parent = boxes.get(parentId);
-        const children = agents.filter((agent) => agent.parent === parentId && !agent.root);
-        children.forEach((agent, index) => {
-          const row = Math.floor(index / AGENT.perRow);
-          const column = index % AGENT.perRow;
-          const box = {
-            x: parent.x + (depth ? 0 : (NODE.width - AGENT.width) / 2) + column * (AGENT.width + AGENT.gapX) - (depth ? 0 : (Math.min(children.length, AGENT.perRow) - 1) * (AGENT.width + AGENT.gapX) * 0.5),
-            y: parent.y + parent.height + AGENT.gapY + row * (AGENT.height + AGENT.gapX + 10),
-            width: AGENT.width,
-            height: AGENT.height,
-          };
-          boxes.set(agent.id, box);
-          const el = document.createElement("div");
-          el.className = "run-agent";
-          el.tabIndex = 0;
-          el.style.left = `${Math.max(0, box.x)}px`;
-          el.style.top = `${box.y}px`;
-          el.innerHTML = `<span class="run-agent-label"></span><span class="run-agent-detail"></span>`;
-          el.querySelector(".run-agent-label").textContent = agent.label;
-          el.title = `${agent.label}${agent.name && agent.name !== agent.label ? ` (${agent.name})` : ""}\n${agent.model ?? ""}`;
-          el.addEventListener("click", (event) => {
-            event.stopPropagation();
-            select({ kind: "agent", node: node.id, session: agent.id });
-          });
-          el.addEventListener("contextmenu", (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            select({ kind: "agent", node: node.id, session: agent.id });
-            agentMenu(node, agent, event);
-          });
-          stage.append(el);
-          agentElements.set(agent.id, el);
-          lines.push(arrowGroup(boxOf(parent), boxOf({ ...box, x: Math.max(0, box.x) }), true, "run-edge run-agent-edge"), arrowGroup(boxOf({ ...box, x: Math.max(0, box.x) }), boxOf(parent), true, "run-edge run-agent-edge"));
-          place(agent.id, depth + 1);
-        });
-      };
-      place(root.id, 0);
+      const tree = layoutTree(agents, root);
+      const spot = freeSpot({ x: node.x, y: node.y, width: NODE.width, height: NODE.height }, tree, taken);
+      taken.push({ x: spot.x, y: spot.y, width: tree.width, height: tree.height });
+      const harnessBox = { x: node.x, y: node.y, width: NODE.width, height: NODE.height };
+      const boxes = new Map();
+      for (const agent of agents) {
+        const at = tree.at.get(agent.id);
+        if (!at) continue;
+        const box = { x: spot.x + at.x, y: spot.y + at.y, width: AGENT.width, height: AGENT.height };
+        boxes.set(agent.id, box);
+        right = Math.max(right, box.x + box.width + 40);
+        bottom = Math.max(bottom, box.y + box.height + 40);
+        stage.append(agentBox(node, agent, box));
+      }
+      lines.push(arrowGroup(harnessBox, boxes.get(root.id), false, "run-edge run-agent-edge run-lead-edge"));
+      for (const agent of agents) {
+        if (agent.root || !boxes.has(agent.id) || !boxes.has(agent.parent)) continue;
+        lines.push(arrowGroup(boxes.get(agent.parent), boxes.get(agent.id), true, "run-edge run-agent-edge"), arrowGroup(boxes.get(agent.id), boxes.get(agent.parent), true, "run-edge run-agent-edge"));
+      }
     }
+    stage.style.width = `${right}px`;
+    stage.style.height = `${bottom}px`;
     agentEdgeLayer.replaceChildren(...lines);
     markAgents();
   }
-  /** A box as the arrow helpers take it: a node's corner and size. */
-  const boxOf = (box) => ({ x: box.x, y: box.y, width: box.width, height: box.height });
+
+  /** One agent's box: its icon, its name, its task, and what it is doing; it selects like a node. */
+  function agentBox(node, agent, box) {
+    const el = document.createElement("div");
+    el.className = `run-agent${agent.root ? " lead" : ""}`;
+    el.tabIndex = 0;
+    el.dataset.session = agent.id;
+    el.style.left = `${box.x}px`;
+    el.style.top = `${box.y}px`;
+    el.innerHTML = `<span class="run-agent-icon"></span><span class="run-agent-text"><span class="run-agent-label"></span><span class="run-agent-task"></span><span class="run-agent-detail"></span></span>`;
+    el.querySelector(".run-agent-icon").innerHTML = agentSvg();
+    const name = agentName(agent);
+    el.querySelector(".run-agent-label").textContent = name;
+    const task = agent.root ? "Harness agent" : agent.label;
+    el.querySelector(".run-agent-task").textContent = task;
+    el.title = `${name} · ${task}${agent.model ? `\n${agent.model}` : ""}`;
+    const item = { kind: "agent", node: node.id, session: agent.id };
+    el.addEventListener("click", (event) => {
+      event.stopPropagation();
+      select(item, { toggle: event.metaKey || event.ctrlKey });
+    });
+    el.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        select(item, { toggle: event.metaKey || event.ctrlKey });
+      }
+    });
+    el.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!isSelected(item)) select(item);
+      agentMenu(node, agent, event);
+    });
+    stage.append(el);
+    agentElements.set(agent.id, el);
+    return el;
+  }
 
   function markAgents() {
     for (const [nodeId, node] of Object.entries(insight.nodes)) {
@@ -426,64 +527,114 @@ export function openRunView(runId, initial = null) {
         if (!el) continue;
         const writing = Boolean(live[nodeId]?.[agent.id]);
         el.classList.toggle("working", run.status === "running" && (agent.active || writing));
-        el.classList.toggle("selected", selected.kind === "agent" && selected.session === agent.id);
-        el.querySelector(".run-agent-detail").textContent = writing ? "Writing" : agent.active ? "Working" : `Done · ${agent.stats?.calls ?? 0} call${agent.stats?.calls === 1 ? "" : "s"}`;
+        el.classList.toggle("selected", isSelected({ kind: "agent", node: nodeId, session: agent.id }));
+        const calls = agent.stats?.calls ?? 0;
+        el.querySelector(".run-agent-detail").textContent = writing ? "Writing" : agent.active ? "Working" : calls ? `Done · ${calls} call${calls === 1 ? "" : "s"}` : "Done";
       }
     }
   }
 
   // ---- What is selected ----
 
-  const selectedNode = () => (selected.kind === "node" ? run?.workflow.nodes.find((node) => node.id === selected.id) : selected.kind === "agent" ? run?.workflow.nodes.find((node) => node.id === selected.node) : null) ?? null;
-  /** The harness node whose trace the selection needs, or null. */
-  const traceNode = () => {
-    const node = selectedNode();
-    return node?.kind === "harness" ? node : null;
+  const itemKey = (item) => (item.kind === "node" ? `node:${item.id}` : item.kind === "agent" ? `agent:${item.session}` : `edge:${item.from}>${item.to}`);
+  const isSelected = (item) => selection.some((each) => itemKey(each) === itemKey(item));
+  const nodeOf = (id) => run?.workflow.nodes.find((node) => node.id === id) ?? null;
+  const agentOf = (nodeId, sessionId) => insight.nodes[nodeId]?.agents.find((agent) => agent.id === sessionId) ?? null;
+  /** How the journal names an agent: its harness, then the agent when it is a subagent. */
+  const agentLabel = (nodeId, sessionId) => {
+    const agent = agentOf(nodeId, sessionId);
+    const node = nodeOf(nodeId);
+    return agent && !agent.root ? `${node?.label ?? nodeId} › ${agentName(agent)}` : (node?.label ?? nodeId);
   };
-  /** The agent the selection names: {node, agent} for a harness or a subagent, else null. */
+  /** What the selection is called in the panels' titles. */
+  const itemLabel = (item) => {
+    if (item.kind === "node") return nodeOf(item.id)?.label ?? item.id;
+    if (item.kind === "edge") return `${labelOf(run, item.from)} → ${labelOf(run, item.to)}`;
+    const agent = agentOf(item.node, item.session);
+    return agent ? `${nodeOf(item.node)?.label ?? item.node} › ${agentName(agent)}` : agentLabel(item.node, item.session);
+  };
+
+  /** The harness nodes whose traces the selection needs. */
+  function traceNodes() {
+    const ids = new Set();
+    for (const item of selection) {
+      if (item.kind === "agent") ids.add(item.node);
+      else if (item.kind === "node" && nodeOf(item.id)?.kind === "harness") ids.add(item.id);
+    }
+    return [...ids];
+  }
+
+  /** The sessions the selection names, each once, with its harness node: a harness node names all its agents. */
+  function selectedSessions() {
+    const sessions = new Map();
+    for (const item of selection) {
+      if (item.kind === "agent") sessions.set(item.session, item.node);
+      else if (item.kind === "node" && nodeOf(item.id)?.kind === "harness") {
+        const agents = insight.nodes[item.id]?.agents ?? [];
+        const ids = agents.length ? agents.map((agent) => agent.id) : run.sessions?.[item.id] ? [run.sessions[item.id]] : [];
+        for (const id of ids) sessions.set(id, item.id);
+      }
+    }
+    return [...sessions].map(([session, node]) => ({ session, node }));
+  }
+
+  /** The one agent the composer writes to: a lone harness (its own agent) or a lone agent, as {node, agent, sessionId}. */
   function selectedAgent() {
-    const node = traceNode();
-    if (!node) return null;
+    if (selection.length !== 1) return null;
+    const [item] = selection;
+    const node = nodeOf(item.kind === "agent" ? item.node : item.kind === "node" ? item.id : null);
+    if (node?.kind !== "harness") return null;
     const agents = insight.nodes[node.id]?.agents ?? [];
-    const agent = selected.kind === "agent" ? agents.find((item) => item.id === selected.session) : (agents.find((item) => item.root) ?? null);
+    const agent = item.kind === "agent" ? agents.find((each) => each.id === item.session) : (agents.find((each) => each.root) ?? null);
     return { node, agent, sessionId: agent?.id ?? run.sessions?.[node.id] ?? null };
   }
 
-  function select(next) {
-    selected = next;
-    for (const [id, el] of nodeElements) el.classList.toggle("selected", next.kind === "node" && next.id === id);
-    for (const [key, el] of edgeElements) el.classList.toggle("selected", next.kind === "edge" && key === `${next.from}>${next.to}`);
+  /** Select one thing, or nothing; with `toggle`, add it to the selection or take it out. An arrow is selected alone. */
+  function select(item, { toggle = false } = {}) {
+    if (!item) selection = [];
+    else if (toggle && item.kind !== "edge") selection = isSelected(item) ? selection.filter((each) => itemKey(each) !== itemKey(item)) : [...selection.filter((each) => each.kind !== "edge"), item];
+    else selection = [item];
+    applySelection();
+  }
+
+  function applySelection() {
+    // What no longer exists leaves the selection.
+    if (run) selection = selection.filter((item) => (item.kind === "edge" ? run.workflow.edges.some((edge) => edge.from === item.from && edge.to === item.to) : nodeOf(item.kind === "agent" ? item.node : item.id)));
+    for (const [id, el] of nodeElements) el.classList.toggle("selected", isSelected({ kind: "node", id }));
+    for (const [key, el] of edgeElements) el.classList.toggle("selected", selection.some((item) => item.kind === "edge" && key === `${item.from}>${item.to}`));
     drawnPanel = "";
     drawnThread = "";
     if (run) {
-      if (traceNode()?.id !== trace.nodeId) trace = [];
+      const needed = new Set(traceNodes());
+      traces = Object.fromEntries(Object.entries(traces).filter(([id]) => needed.has(id)));
       markAgents();
       redraw();
     }
     refreshDetails();
   }
-  canvas.addEventListener("click", () => select({ kind: "run" }));
+  canvas.addEventListener("click", (event) => {
+    if (!(event.metaKey || event.ctrlKey)) select(null);
+  });
   canvas.addEventListener("contextmenu", (event) => {
     if (event.target.closest(".run-node, .run-agent")) return;
     event.preventDefault();
-    select({ kind: "run" });
+    select(null);
     openMenu({ host: desktop(), at: pointAt(event), items: runItems() });
   });
 
-  /** Load what the selection shows that the run list lacks: the files, and a harness's trace. */
+  /** Load what the selection shows that the run list lacks: the files, and the traces of its harnesses. */
   async function refreshDetails() {
     if (!run) return;
-    const asked = selected;
-    const node = traceNode();
-    const [nextFiles, nextTrace] = await Promise.all([
+    const asked = selection;
+    const ids = traceNodes();
+    const [nextFiles, loaded] = await Promise.all([
       request("GET", `/api/runs/${runId}/files`).catch(() => files),
-      node ? request("GET", `/api/runs/${runId}/trace?node=${node.id}`).then((answer) => answer.events, () => trace) : Promise.resolve([]),
+      Promise.all(ids.map((id) => request("GET", `/api/runs/${runId}/trace?node=${id}`).then((answer) => [id, answer.events], () => [id, traces[id] ?? []]))),
     ]);
     // A selection changed while loading is drawn by its own load.
-    if (asked !== selected) return;
+    if (asked !== selection) return;
     files = nextFiles;
-    trace = nextTrace;
-    trace.nodeId = node?.id ?? null;
+    traces = Object.fromEntries(loaded);
     redraw();
   }
 
@@ -563,48 +714,61 @@ export function openRunView(runId, initial = null) {
 
   // ---- The journal ----
 
-  /** The live items of what the models are writing now: of one agent, or of every agent of the run. */
+  /** The live items of what the models are writing now: of the sessions given, or of every agent of the run. */
   function liveItems(only = null) {
     const items = [];
     for (const [nodeId, sessions] of Object.entries(live)) {
-      const agents = insight.nodes[nodeId]?.agents ?? [];
       for (const [sessionId, stream] of Object.entries(sessions)) {
-        if (only && only !== sessionId) continue;
-        const agent = agents.find((item) => item.id === sessionId);
-        const label = agent && !agent.root ? `${labelOf(run, nodeId)} › ${agent.label}` : labelOf(run, nodeId);
-        items.push(liveItem(label, stream));
+        if (only && !only.has(sessionId)) continue;
+        items.push(liveItem(agentLabel(nodeId, sessionId), stream));
       }
     }
     return items;
   }
 
-  /** An agent's own journal: what it was told and answered, with the tools it used, the newest first. */
-  function agentThread(node, sessionId, label) {
-    const items = harnessChat(trace, sessionId).map((entry) => {
-      if (entry.role === "tool") return element("li", `run-message run-chat-tool${entry.error ? " failed" : ""}`, `${entry.error ? "✕" : "⚙"} Used ${entry.text} · ${clock(entry.time)}`);
+  /**
+   * The journal of the selected agents: what each was told and answered, with the tools it used, all in the order
+   * it happened, the newest first. Each event belongs to one agent, so none shows twice.
+   */
+  function agentsThread(sessions) {
+    const entries = [];
+    for (const { session, node } of sessions) {
+      const label = agentLabel(node, session);
+      const lead = agentOf(node, session)?.root ?? session === run.sessions?.[node];
+      for (const entry of harnessChat(traces[node] ?? [], session)) entries.push({ ...entry, label, lead, node });
+    }
+    entries.sort((a, b) => a.time - b.time);
+    const several = sessions.length > 1;
+    const items = entries.map((entry) => {
+      if (entry.role === "tool") return element("li", `run-message run-chat-tool${entry.error ? " failed" : ""}`, `${entry.error ? "✕" : "⚙"} ${several ? `${entry.label} used` : "Used"} ${entry.text} · ${clock(entry.time)}`);
       const fromUser = entry.role === "user";
+      // A message another agent sent shows who sent it.
+      const sender = entry.from ? agentLabel(entry.node, entry.from) : null;
       return messageItem({
         side: fromUser ? "user" : "harness",
-        avatar: fromUser ? userSvg() : harnessSvg(),
-        meta: `${fromUser ? "To" : "From"} ${label} · ${clock(entry.time)}`,
+        avatar: sender ? agentSvg() : fromUser ? userSvg() : entry.lead ? harnessSvg() : agentSvg(),
+        meta: `${sender ? `${sender} → ${entry.label}` : `${fromUser ? "To" : "From"} ${entry.label}`} · ${clock(entry.time)}`,
         text: entry.text,
       });
     });
     items.reverse();
-    const now = liveItems(sessionId);
-    if (!now.length && working(node.id) && (selected.kind !== "agent" || insight.nodes[node.id]?.agents.find((agent) => agent.id === sessionId)?.active)) {
-      now.push(typingItem({ avatar: harnessSvg(), meta: `${label} · ${run.status === "paused" ? "paused" : (run.activity?.[node.id] ?? "working")}` }));
+    const now = liveItems(new Set(sessions.map((each) => each.session)));
+    const writing = new Set(Object.values(live).flatMap((each) => Object.keys(each)));
+    for (const { session, node } of sessions) {
+      const agent = agentOf(node, session);
+      const lead = agent?.root ?? session === run.sessions?.[node];
+      if (writing.has(session) || !working(node) || !(lead || agent?.active)) continue;
+      now.push(typingItem({ avatar: lead ? harnessSvg() : agentSvg(), meta: `${agentLabel(node, session)} · ${run.status === "paused" ? "paused" : lead ? (run.activity?.[node] ?? "working") : "working"}` }));
     }
     return [...now, ...items];
   }
 
   function drawThread() {
-    const picked = selectedAgent();
+    const sessions = selectedSessions();
     const title = body.querySelector(".run-chat .run-chat-title");
-    if (picked) {
-      const label = picked.agent && !picked.agent.root ? `${picked.node.label} › ${picked.agent.label}` : picked.node.label;
-      title.textContent = `Journal · ${label}`;
-      const items = picked.sessionId ? agentThread(picked.node, picked.sessionId, label) : [];
+    if (traceNodes().length) {
+      title.textContent = `Journal · ${selection.length === 1 ? itemLabel(selection[0]) : `${selection.length} selected`}`;
+      const items = agentsThread(sessions);
       if (!items.length) items.push(element("li", "run-chat-empty", "Nothing has happened here yet."));
       thread.replaceChildren(...items);
       return;
@@ -634,8 +798,10 @@ export function openRunView(runId, initial = null) {
   }
 
   function redrawThread() {
-    const picked = selectedAgent();
-    const key = JSON.stringify([run.status, run.waitingOn, run.messages.length, run.queue ?? [], run.activity ?? {}, selected, picked ? trace.length : 0, live, picked?.agent?.active ?? null]);
+    const sessions = selectedSessions();
+    const traced = Object.fromEntries(Object.entries(traces).map(([id, events]) => [id, events.length]));
+    const active = sessions.map(({ node, session }) => agentOf(node, session)?.active ?? null);
+    const key = JSON.stringify([run.status, run.waitingOn, run.messages.length, run.queue ?? [], run.activity ?? {}, selection, traced, live, active]);
     if (key === drawnThread) return;
     drawnThread = key;
     const atTop = log.scrollTop < 40;
@@ -649,11 +815,13 @@ export function openRunView(runId, initial = null) {
   // stop button stops that agent.
   const chatBox = wireComposer(composer, {
     send: (text) => {
+      if (selection.length > 1) return false;
       const picked = selectedAgent();
       if (picked && working(picked.node.id)) return act("POST", `/api/runs/${runId}/nodes/${picked.node.id}/message`, { text, sessionId: picked.sessionId });
       return run && act("POST", `/api/runs/${runId}/messages`, { text });
     },
     stop: () => {
+      if (selection.length > 1) return false;
       const picked = selectedAgent();
       if (picked && working(picked.node.id)) return act("POST", `/api/runs/${runId}/nodes/${picked.node.id}/stop`, { sessionId: picked.sessionId });
       return run && act("POST", `/api/runs/${runId}/interrupt`);
@@ -663,8 +831,10 @@ export function openRunView(runId, initial = null) {
     const picked = selectedAgent();
     let mode;
     let placeholder = "";
-    if (picked) {
-      const label = picked.agent && !picked.agent.root ? picked.agent.label : picked.node.label;
+    // Writing goes to one agent, or to the run with nothing selected; with several selected there is nowhere to write.
+    if (selection.length > 1) mode = "none";
+    else if (picked) {
+      const label = picked.agent && !picked.agent.root ? agentName(picked.agent) : picked.node.label;
       const busy = working(picked.node.id) && (!picked.agent || picked.agent.root || picked.agent.active || Boolean(live[picked.node.id]?.[picked.agent.id]));
       mode = busy ? "queue" : "none";
       placeholder = `Message ${label}: it reads it at its next step…`;
@@ -682,11 +852,13 @@ export function openRunView(runId, initial = null) {
           ? "The run has stopped."
           : run.status === "finished"
             ? "The run has finished."
-            : picked && mode === "none"
-              ? `${picked.agent && !picked.agent.root ? picked.agent.label : picked.node.label} is not working now.`
-              : !picked && !run.messages.length && !run.waitingOn.length && mode === "none"
-                ? "Nothing has been said yet."
-                : "";
+            : selection.length > 1
+              ? `${selection.length} are selected: select one agent to write to it.`
+              : picked && mode === "none"
+                ? `${picked.agent && !picked.agent.root ? agentName(picked.agent) : picked.node.label} is not working now.`
+                : !picked && !run.messages.length && !run.waitingOn.length && mode === "none"
+                  ? "Nothing has been said yet."
+                  : "";
     note.hidden = !note.textContent;
   }
 
@@ -725,17 +897,34 @@ export function openRunView(runId, initial = null) {
     return wrap;
   }
 
+  /** What fills the context of the selected sessions: one session's window, or several added up. */
+  function selectionContext(sessions) {
+    const contexts = sessions.map(({ node, session }) => sessionContext(traces[node] ?? [], session));
+    const filled = contexts.filter((context) => context.used);
+    return filled.length === 1 ? filled[0] : sumContexts(filled);
+  }
+
+  /** The statistics and the context of the selection, under one heading. */
+  function statistics(title, stats, context) {
+    panel.append(heading(`Statistics · ${title}`), statsElement(stats));
+    const shown = contextElement(context);
+    if (shown) panel.append(heading(`Context · ${title}`), shown);
+  }
+
   function drawPanel(force = false) {
     if (!run || !panels.properties.open) return;
-    const key = JSON.stringify([selected, run.status, run.turn, run.waitingOn, run.activity ?? {}, run.messages.length, run.name, run.environmentId, run.logGroupId, files, trace.length, insight]);
+    const traced = Object.fromEntries(Object.entries(traces).map(([id, events]) => [id, events.length]));
+    const key = JSON.stringify([selection, run.status, run.turn, run.waitingOn, run.activity ?? {}, run.messages.length, run.name, run.environmentId, run.logGroupId, files, traced, insight]);
     if (key === drawnPanel && !force) return;
     drawnPanel = key;
     const scroll = panel.scrollTop;
     const openFolds = new Set([...panel.querySelectorAll("details[open] > summary")].map((item) => item.textContent));
     panel.replaceChildren();
     const facts = element("dl", "run-facts");
-    if (selected.kind === "run") {
-      panel.append(heading("Statistics · the whole run"), statsElement(insight.stats), heading("Run"));
+    const [only] = selection;
+    if (!selection.length) {
+      statistics("the whole run", insight.stats, insight.context);
+      panel.append(heading("Run"));
       const group = places.logGroups.find((item) => item.id === run.logGroupId);
       const place = places.environments.find((item) => item.id === run.environmentId);
       fact(facts, "Name", run.name);
@@ -744,32 +933,47 @@ export function openRunView(runId, initial = null) {
       fact(facts, "Started", new Date(run.startedAt).toLocaleString());
       fact(facts, "Log group", group ? group.name : run.logGroupId);
       fact(facts, "Environment", place ? `${place.name}: ${place.folder}` : (files.folder ?? run.environmentId));
-      fact(facts, "Messages", String(run.messages.length));
+      if (run.messages.length) fact(facts, "Messages", String(run.messages.length));
       const settings = element("button", "form-button", "Edit settings");
       settings.type = "button";
       settings.addEventListener("click", () => openRun(run.workflowId));
       panel.append(facts, settings, heading("Files written"), fileList());
-    } else if (selected.kind === "agent") {
-      const picked = selectedAgent();
-      if (!picked?.agent) {
+    } else if (selection.length > 1) {
+      const sessions = selectedSessions();
+      const events = traceNodes().flatMap((id) => traces[id] ?? []);
+      statistics(`${selection.length} selected`, traceStats(events, { sessions: sessions.map((each) => each.session) }), selectionContext(sessions));
+      panel.append(heading("Selected"));
+      for (const item of selection) {
+        const kind = item.kind === "agent" ? (agentOf(item.node, item.session)?.root ? "Harness's own agent" : "Subagent") : item.kind === "edge" ? "Arrow" : nodeOf(item.id)?.kind === "user" ? "User" : "Harness, all its agents";
+        fact(facts, itemLabel(item), kind);
+      }
+      panel.append(facts);
+    } else if (only.kind === "agent") {
+      const node = nodeOf(only.node);
+      const agent = agentOf(only.node, only.session);
+      if (!agent) {
         panel.append(element("p", "run-properties-empty", "Loading…"));
         return;
       }
-      const { node, agent } = picked;
-      panel.append(heading(`Statistics · ${agent.label}`), statsElement(agent.stats), heading("Subagent"));
-      fact(facts, "Name", agent.name || agent.label);
-      fact(facts, "Task", agent.label);
+      statistics(agentName(agent), agent.stats, selectionContext([{ node: node.id, session: agent.id }]));
+      panel.append(heading(agent.root ? "Agent" : "Subagent"));
+      fact(facts, "Name", agentName(agent));
+      if (!agent.root) fact(facts, "Task", agent.label);
       fact(facts, "Harness", node.label);
-      const parent = insight.nodes[node.id]?.agents.find((item) => item.id === agent.parent);
-      fact(facts, "Launched by", parent ? (parent.root ? node.label : parent.label) : "—");
-      fact(facts, "Model", agent.model ?? "—");
+      const parent = agentOf(node.id, agent.parent);
+      if (parent) fact(facts, "Launched by", agentName(parent));
+      if (agent.model) fact(facts, "Model", agent.model);
       fact(facts, "State", live[node.id]?.[agent.id] ? "Writing" : agent.active ? "Working" : "Done");
       fact(facts, "Session", agent.id);
-      panel.append(facts, heading("Trace"), traceElement(trace, run.sessions?.[node.id] ?? null, { only: agent.id }));
-    } else if (selected.kind === "node") {
-      const node = run.workflow.nodes.find((item) => item.id === selected.id);
-      if (!node) return select({ kind: "run" });
-      if (node.kind === "harness") panel.append(heading(`Statistics · ${node.label}`), statsElement(insight.nodes[node.id]?.stats));
+      const traceHead = heading("Trace");
+      const open = element("button", "form-button run-trace-open", "Open in a window");
+      open.type = "button";
+      open.addEventListener("click", () => openTraceWindow(runId, node, run.sessions?.[node.id] ?? null, agent));
+      traceHead.append(open);
+      panel.append(facts, traceHead, traceElement(traces[node.id] ?? [], run.sessions?.[node.id] ?? null, { only: agent.id }));
+    } else if (only.kind === "node") {
+      const node = nodeOf(only.id);
+      if (node.kind === "harness") statistics(node.label, insight.nodes[node.id]?.stats, selectionContext(selectedSessions()));
       panel.append(heading(node.kind === "user" ? "User" : "Harness"));
       fact(facts, "Name", node.label);
       fact(facts, "Start", node.id === run.workflow.startId ? "Yes" : "No");
@@ -777,15 +981,15 @@ export function openRunView(runId, initial = null) {
       fact(facts, "State", state);
       const sent = run.messages.filter((message) => message.from === node.id).length;
       const received = run.messages.filter((message) => message.to.includes(node.id)).length;
-      fact(facts, "Messages", `${sent} sent, ${received} received`);
+      if (sent || received) fact(facts, "Messages", [sent ? `${sent} sent` : "", received ? `${received} received` : ""].filter(Boolean).join(", "));
       const outgoing = run.workflow.edges.filter((edge) => edge.from === node.id).map((edge) => labelOf(run, edge.to));
       const incoming = run.workflow.edges.filter((edge) => edge.to === node.id).map((edge) => labelOf(run, edge.from));
-      fact(facts, "Sends to", outgoing.join(", ") || "Nobody");
-      fact(facts, "Hears from", incoming.join(", ") || "Nobody");
+      if (outgoing.length) fact(facts, "Sends to", outgoing.join(", "));
+      if (incoming.length) fact(facts, "Hears from", incoming.join(", "));
       if (node.kind === "harness") {
         const subagents = (insight.nodes[node.id]?.agents ?? []).filter((agent) => !agent.root);
-        fact(facts, "Subagents", subagents.length ? `${subagents.length} (${subagents.filter((agent) => agent.active).length} working)` : "None");
-        fact(facts, "Session", run.sessions?.[node.id] ?? "Not started");
+        if (subagents.length) fact(facts, "Subagents", `${subagents.length}${subagents.some((agent) => agent.active) ? ` (${subagents.filter((agent) => agent.active).length} working)` : ""}`);
+        if (run.sessions?.[node.id]) fact(facts, "Session", run.sessions[node.id]);
       }
       panel.append(facts);
       if (node.kind === "harness") {
@@ -795,14 +999,14 @@ export function openRunView(runId, initial = null) {
         open.type = "button";
         open.addEventListener("click", () => openTraceWindow(runId, node, run.sessions?.[node.id] ?? null));
         traceHead.append(open);
-        panel.append(traceHead, traceElement(trace, run.sessions?.[node.id] ?? null));
+        panel.append(traceHead, traceElement(traces[node.id] ?? [], run.sessions?.[node.id] ?? null));
       }
     } else {
       panel.append(heading("Arrow"));
-      fact(facts, "From", labelOf(run, selected.from));
-      fact(facts, "To", labelOf(run, selected.to));
-      const carried = run.messages.filter((message) => message.from === selected.from && message.to.includes(selected.to));
-      fact(facts, "Messages", String(carried.length));
+      fact(facts, "From", labelOf(run, only.from));
+      fact(facts, "To", labelOf(run, only.to));
+      const carried = run.messages.filter((message) => message.from === only.from && message.to.includes(only.to));
+      if (carried.length) fact(facts, "Messages", String(carried.length));
       panel.append(facts);
       if (carried.length) {
         const list = element("ol", "run-carried");
@@ -836,7 +1040,7 @@ export function openRunView(runId, initial = null) {
       drawWorkflow(run.workflow);
       drawnWorkflow = workflowKey;
       drawnAgents = "";
-      select(selected);
+      applySelection();
     }
     for (const [id, el] of nodeElements) {
       el.classList.toggle("turn", run.status === "running" && run.turn === id);
@@ -846,7 +1050,7 @@ export function openRunView(runId, initial = null) {
     }
     body.querySelector(".run-view-status").textContent = runStatus(run);
     body.querySelector(".run-view-status").dataset.status = run.status;
-    body.querySelector(".workflow-hint").textContent = `${run.workflow.name} · started ${new Date(run.startedAt).toLocaleString()} · right-click a node or a subagent for what it can do`;
+    body.querySelector(".workflow-hint").textContent = `${run.workflow.name} · started ${new Date(run.startedAt).toLocaleString()} · click to select, ${navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"}+click to select more, right-click for what it can do`;
     redraw();
     if (before !== run) {
       refreshDetails();
@@ -884,7 +1088,7 @@ export function openRunView(runId, initial = null) {
   const detailTimer = setInterval(() => {
     if (run && run.status === "running" && run.waitingOn.length) {
       refreshInsight();
-      if (traceNode()) refreshDetails();
+      if (traceNodes().length) refreshDetails();
     }
   }, POLL_MS);
 
@@ -914,7 +1118,7 @@ export function openRunView(runId, initial = null) {
 
 /** Open a harness node's trace in a window of its own, the newest first, refreshed while the window is open. */
 function openTraceWindow(runId, node, rootId, agent = null) {
-  const win = openWindow({ id: `run-trace-${runId}-${node.id}${agent ? `-${agent.id}` : ""}`, title: `Trace: ${node.label}${agent ? ` › ${agent.label}` : ""}`, host: desktop() });
+  const win = openWindow({ id: `run-trace-${runId}-${node.id}${agent ? `-${agent.id}` : ""}`, title: `Trace: ${node.label}${agent && !agent.root ? ` › ${agentName(agent)}` : ""}`, host: desktop() });
   const body = win.querySelector(".window-body");
   if (body.childElementCount) return;
   win.style.width = `${Math.max(420, Math.min(860, desktop().clientWidth - win.offsetLeft - 24))}px`;
@@ -934,6 +1138,11 @@ function openTraceWindow(runId, node, rootId, agent = null) {
   load();
   const timer = setInterval(load, POLL_MS);
   setWindowCloseHandler(win, () => clearInterval(timer));
+}
+
+/** An agent's name: the LittleWhale agent it runs, else the name or the task it was launched with. */
+function agentName(agent) {
+  return agent.agentName || (agent.root ? agent.name : agent.label) || agent.name || agent.id.slice(0, 8);
 }
 
 function formatSize(bytes) {

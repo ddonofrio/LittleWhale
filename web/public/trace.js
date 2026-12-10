@@ -26,6 +26,8 @@ export function traceTree(events, rootId = null) {
       session.turns.push({ turn: event.data?.turn ?? session.turns.length + 1, start: event.time, end: null, reason: null, steps: [] });
       continue;
     }
+    const entry = ["turn/end", "step/start", "step/end", "tool/result"].includes(event.type) ? null : entryOf(event, results);
+    if (!entry && !["turn/end", "step/start"].includes(event.type)) continue;
     let turn = session.turns.at(-1);
     if (!turn) {
       turn = { turn: 0, start: event.time, end: null, reason: null, steps: [] };
@@ -40,14 +42,12 @@ export function traceTree(events, rootId = null) {
       turn.steps.push({ step: event.data?.step ?? turn.steps.length + 1, entries: [] });
       continue;
     }
-    if (event.type === "step/end" || event.type === "tool/result") continue;
     let step = turn.steps.at(-1);
     if (!step) {
       step = { step: 0, entries: [] };
       turn.steps.push(step);
     }
-    const entry = entryOf(event, results);
-    if (entry) step.entries.push(entry);
+    step.entries.push(entry);
   }
   const list = [...sessions.values()];
   const root = list.find((session) => session.id === rootId) ?? list[0];
@@ -98,7 +98,8 @@ function entryOf(event, results) {
 /**
  * A harness's own chat, from its trace: what its agent was told and what it answered, in order, with each tool it
  * used named. Only the harness's own agent, not its subagents.
- * @returns {{role: "user" | "agent" | "tool", text: string, time: number, error?: boolean}[]}
+ * @returns {{role: "user" | "agent" | "tool", text: string, time: number, error?: boolean, from?: string}[]}  `from` is
+ *   the session of the agent that sent a message, when another agent sent it
  */
 export function harnessChat(events, rootId = null) {
   const root = rootId ?? events[0]?.sessionId;
@@ -107,7 +108,8 @@ export function harnessChat(events, rootId = null) {
   for (const event of events) {
     if (event.sessionId !== root) continue;
     if (event.type === "user/message" && SAID.has(event.data?.source?.kind ?? "user")) {
-      chat.push({ role: "user", text: textOf(event.data.content), time: event.time });
+      const source = event.data.source ?? {};
+      chat.push({ role: "user", text: textOf(event.data.content), time: event.time, ...(source.kind === "agent-message" && source.senderSessionId ? { from: source.senderSessionId } : {}) });
     } else if (event.type === "assistant/message") {
       const text = textOf(event.data?.message?.content);
       if (text.trim()) chat.push({ role: "agent", text, time: event.time });

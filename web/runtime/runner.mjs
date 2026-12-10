@@ -8,13 +8,14 @@ import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "nod
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildPatch } from "./dsh-patch.mjs";
+import { headerTools, messageTokens } from "../public/trace-stats.js";
 
 const VENDOR = fileURLToPath(new URL("../../vendor/deepseek/", import.meta.url));
 const SDK_CLIENT = join(VENDOR, "packages/sdk/client/lib/index.js");
 const DSH_BIN = join(VENDOR, "apps/cli/lib/bin.js");
 
-/** Session events left out of a trace: the request's whole tool list and the inbox's bookkeeping. */
-const UNTRACED = new Set(["request/header", "agent/inbox/spliced"]);
+/** Session events left out of a trace: the inbox's bookkeeping. */
+const UNTRACED = new Set(["agent/inbox/spliced"]);
 /** Characters of one string kept in a trace. */
 const TRACE_TEXT = 20000;
 
@@ -46,6 +47,23 @@ export async function readTrace(folder, nodeId) {
   } catch {
     return [];
   }
+}
+
+/**
+ * One trace line for a session event. A request's tools are kept as their names and prices; a message keeps its
+ * place in the model's context (`surfaceOp`) and its price (`tokens`), both taken before long strings are cut.
+ */
+export function traceLine(sessionId, event) {
+  const line = { sessionId, type: event.type, seq: event.seq, time: event.time };
+  if (event.type === "request/header") {
+    line.data = { reason: event.data?.reason ?? null, tools: headerTools(event.data?.header ?? event.data) };
+    return line;
+  }
+  const tokens = messageTokens(event);
+  if (tokens) line.tokens = tokens;
+  if (event.surfaceOp !== undefined) line.surfaceOp = event.surfaceOp;
+  line.data = shorten(event.data);
+  return line;
 }
 
 /** Why DeepSeek Harness cannot start here, or null when it can. */
@@ -126,7 +144,7 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
       await dsh.close().catch(() => {});
       throw error;
     }
-    const entry = { dsh, session, notes: built.notes };
+    const entry = { dsh, session, notes: built.notes, presets: built.presets };
     nodes.set(id, entry);
     return entry;
   }
@@ -152,7 +170,8 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
         const logs = await logFolder(run);
         await mkdir(logs, { recursive: true });
         const file = traceFile(logs, nodeId);
-        let writing = Promise.resolve();
+        // Which LittleWhale agent each preset is and how it compacts, under the harness's own session.
+        let writing = appendFile(file, `${JSON.stringify({ sessionId: entry.session.id, type: "littlewhale/presets", seq: null, time: Date.now(), data: entry.presets })}\n`).catch(() => {});
         let failure = null; // why the agent's last turn ended in an error, as DeepSeek Harness says it
         const result = await entry.session.run(text, {
           onNotification: (notification) => {
@@ -161,7 +180,7 @@ export function createRunner({ home, context, onAnswer, logFolder }) {
             const event = notification.params?.event;
             if (event?.type === "turn/end" && event.data?.reason?.kind === "error") failure = event.data.reason.error?.message ?? null;
             if (notification.method !== "session.event" || !event || UNTRACED.has(event.type)) return;
-            const line = `${JSON.stringify({ sessionId: notification.params.sessionId, type: event.type, seq: event.seq, time: event.time, data: shorten(event.data) })}\n`;
+            const line = `${JSON.stringify(traceLine(notification.params.sessionId, event))}\n`;
             writing = writing.then(() => appendFile(file, line)).catch(() => {});
           },
         });

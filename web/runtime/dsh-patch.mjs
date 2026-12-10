@@ -119,7 +119,8 @@ export function routeName(provider) {
  * @param {string} [input.stateDir]  where the node's agents leave their conversations and handed contexts
  * @param {string} [input.memoryDir] where each swarm's episodic memory is kept, one file per swarm
  * @returns {{ rows: object[], env: Record<string, string>, route: {provider: string, model: string, effort: string | null} | null,
- *   lead: object | null, notes: string[] }}
+ *   lead: object | null, presets: {lead: string, presets: Record<string, {agentId: string, name: string, compaction: object}>},
+ *   notes: string[] }}  `presets` says which LittleWhale agent each preset is and how it compacts
  */
 export function buildPatch({ harness, swarms, agents, providers, prompts, toolIds, root, toolSpecs = new Map(), stateDir = root, memoryDir = root, liveDir = null, catalogChatModels = installedCatalog }) {
   const notes = [];
@@ -173,6 +174,8 @@ export function buildPatch({ harness, swarms, agents, providers, prompts, toolId
   }
 
   const presetId = (agent) => `lw-${codes.get(agent.id)}`;
+  // Which LittleWhale agent each preset is and how it compacts, for the run's statistics.
+  const presetInfo = {};
   const presets = members.map(({ agent, swarm }) => {
     const capabilities = new Set(agent.tools.map((path) => capabilityOf(path, toolIds)).filter(Boolean));
     const unknownTools = agent.tools.filter((path) => !capabilityOf(path, toolIds));
@@ -182,6 +185,7 @@ export function buildPatch({ harness, swarms, agents, providers, prompts, toolId
       .filter(Boolean)
       .join("\n\n");
     const compaction = compactionFor(harness, agent.id);
+    presetInfo[presetId(agent)] = { agentId: agent.id, name: agent.name, compaction: { auto: compaction.auto === true, strategy: compaction.strategy, thresholdPercent: compaction.thresholdPercent } };
     // The `sdk` profile already gives every agent the time context.
     const plugins = [{ id: "persona", name: "@deepseek-ai/dsh-persona", config: { prefix: literalPrompt(prompt || `You are ${agent.name}.`) } }];
     const fs = { read: capabilities.has("read"), readImage: capabilities.has("read"), write: capabilities.has("write"), edit: capabilities.has("edit"), applyPatch: capabilities.has("applyPatch") };
@@ -320,8 +324,9 @@ export function buildPatch({ harness, swarms, agents, providers, prompts, toolId
 
   const model = leadMember.agent.models[0];
   const provider = providers.find((item) => item.id === model.providerId);
-  if (!provider) return { rows, env, route: null, lead: leadMember.agent, notes: [...notes, `${leadMember.agent.name}'s provider no longer exists.`] };
-  return { rows, env, route: { provider: routeName(provider), model: model.modelId, effort: model.effort === "none" ? "off" : model.effort }, lead: leadMember.agent, notes };
+  const presetsNote = { lead: presetId(leadMember.agent), presets: presetInfo };
+  if (!provider) return { rows, env, route: null, lead: leadMember.agent, presets: presetsNote, notes: [...notes, `${leadMember.agent.name}'s provider no longer exists.`] };
+  return { rows, env, route: { provider: routeName(provider), model: model.modelId, effort: model.effort === "none" ? "off" : model.effort }, lead: leadMember.agent, presets: presetsNote, notes };
 }
 
 /** An agent's models as set_model offers them: ids unique among the agent's models, with their route. */
