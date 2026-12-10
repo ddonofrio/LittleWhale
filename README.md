@@ -13,6 +13,7 @@ Early development. The Web interface is being rebuilt from scratch; until it lan
 | Path | Contents |
 |---|---|
 | [`vendor/deepseek/`](vendor/deepseek/README.md) | DeepSeek Harness monorepo, kept as a self-contained pnpm workspace |
+| [`engine/`](engine/docs/architecture.md) | Little Whale Harness, the engine that runs a harness: agents, loop, tools, and context |
 | [`web/`](web/README.md) | LittleWhale Web interface and UI palette; run it with `npm run start:web` from the repository root |
 | [`.agents/notes/`](.agents/notes/README.md) | Development log |
 | [`AGENTS.md`](AGENTS.md) | Instructions for coding agents working in this repository |

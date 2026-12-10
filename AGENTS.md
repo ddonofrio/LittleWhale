@@ -22,7 +22,8 @@ swarms/        predefined swarms, in swarms/littlewhale
 harnesses/     predefined harnesses, in harnesses/littlewhale
 workflows/     predefined workflows, in workflows/littlewhale, such as the Workflow Wizard's
 tools/         tool library shown in the Web interface; tools/vendor describes other projects' tools by category, each folder with its license; tools/littlewhale holds LittleWhale's own
-web/           the Web interface; `npm test` at the root runs its tests
+engine/        Little Whale Harness, the engine that runs a harness; start at engine/docs/architecture.md, and follow engine/docs/contributing.md when changing it
+web/           the Web interface; `npm test` at the root runs its tests and the engine's unit tests, `npm run test:e2e` the engine's end-to-end tests
 .agents/
   notes/       development log of LittleWhale
   skills/      agent skills; entries linking into vendor/deepseek/.agents/skills expose the DeepSeek skills
