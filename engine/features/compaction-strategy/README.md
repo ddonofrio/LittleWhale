@@ -1,0 +1,38 @@
+# compaction-strategy
+
+## What it does
+
+Chooses how an agent's context is freed when a trigger asks, and does the one strategy that is its own:
+
+- `summary`: the older part is summarized by a model call (summary-compaction, with the verbatim-tail feature's tail);
+- `rolling`: the oldest whole turns are dropped (rolling-drop);
+- `checkpoint`: everything before the newest turn is dropped and the user's own earlier instructions are carried forward (checkpoint-reset); when even that cannot fit, the same compaction is a rolling drop, recorded with `fallback: "rolling"`;
+- `middleOut`: the first turn and the last three message groups stay, middle groups go oldest first, and if that is not enough long tool results and user messages are clipped in the middle, to 1500 characters at each end and then 400; once it clipped, touching user messages are merged, long reasoning is clipped, and the reply is capped at a quarter of the window (at least 1024);
+- `by-provider`: a checkpoint for a provider on this machine or a private network, a summary for the others.
+
+Each compaction is recorded as `plugin:littlewhale/compaction-strategy` `{ reason, turn, step, strategy, before, after, changed, fallback?, error?, detail? }`.
+
+## How to use it
+
+| Option | Kind | Values | littlewhale | deepseek | kilo | unsloth |
+|---|---|---|---|---|---|---|
+| `compactionStrategy` | select, per agent | `summary`, `rolling`, `checkpoint`, `middleOut`, `by-provider` | checkpoint | summary | summary | by-provider |
+
+Mount the feature of the chosen strategy with it: a strategy whose feature is not mounted records an error and compacts nothing.
+
+Behaviors: `marker-shapes`, `checkpoint-falls-back`, `middle-out-keeps-ends`, `middle-out-caps-reply`, `per-agent-strategies`, `live-keeps-working` (live), `by-provider`.
+
+## How it works
+
+[plugin.mjs](plugin.mjs), at the root, provides `littlewhaleCompaction.compact(agent, request)`, which the triggers call: one compaction per agent at a time, over the surface read as items ([surface.mjs](surface.mjs): groups, balanced cuts, protected groups, eviction units) and priced by the token budget. It dispatches to `littlewhaleSummary`, `littlewhaleRollingDrop`, or `littlewhaleCheckpoint`, or runs middle-out itself ([rules.mjs](rules.mjs)). Every strategy changes the session the same way ([transaction.mjs](transaction.mjs)): inside `compaction/start … compaction/end`, a `compaction/prune` prices what goes, then a replace operation swaps the span for a marker (an empty developer message, or a user message with the drop notice). The request-time half of middle-out is a gateway transform ([transforms.mjs](transforms.mjs)) on Chat Completions requests. A compaction asked for while the agent is idle is filed under the session's latest turn.
+
+A node another feature protects (the instruction-pins feature's `littlewhalePins.protects(agent, seq)`, not part of this group) is never dropped or clipped.
+
+## What it took from which project
+
+The summary strategy and the event shapes (`compaction/start`, `compaction/summary`, `compaction/prune`, `compaction/end`, the replace operation) are DeepSeek Harness's (MIT) compaction. Rolling and checkpoint are Unsloth Studio's (AGPL-3.0, commit 2453070) `context_overflow` modes, and middle-out is its `truncate_middle` (`_truncate_middle_messages`, `_apply_overflow_truncation`), whose marker and clip lengths are kept. Choosing by provider follows Unsloth Studio, which summarizes for cloud connections and resets local engines.
+
+## Limits
+
+- The middle-out request-time rules, like every request-time addition of the compaction features, apply only to routes that speak OpenAI Chat Completions.
+- The spec's 800-character reasoning clip is Unsloth Studio's documentation; its code clips at 400 at each end, which is what runs.

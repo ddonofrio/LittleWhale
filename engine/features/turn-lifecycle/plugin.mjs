@@ -7,6 +7,7 @@
 // It provides `littlewhaleCancelPolicy`, which tells the runtime's `stop` whether a stop keeps the agent's queue.
 // The commands `queue`, `unqueue`, and `promote` show and change an agent's queue.
 import { importDsh } from "../../runtime/dsh.mjs";
+import { wakeQueue as wake } from "../../runtime/live.mjs";
 import {
   DISMISSED_TEXT, incomingAction, lastTurnInterrupted, isUserPrompt, JOB_STOP_REASON, jobsToStop, locate, QUESTION_TOOL, queueAfterStop, queueOf, RESUME_NOTICE,
   quietsNotice, stoppedByUser, SUPERSEDED_REASON, withNotice,
@@ -73,14 +74,6 @@ export async function apply(ctx, config) {
     } catch (error) {
       warn(`could not move a message into the current turn: ${error?.message ?? error}`);
     }
-  };
-
-  /** Take up an idle agent's kept queue: put each message back in order, the last one waking the agent. */
-  const wake = (agent) => {
-    const steps = agent.inbox.splice("next-step", 0, agent.inbox.nextStep.length, []);
-    const turns = agent.inbox.splice("next-turn", 0, agent.inbox.nextTurn.length, []);
-    const all = [...steps.map((message) => ["next-step", message]), ...turns.map((message) => ["next-turn", message])];
-    all.forEach(([list, message], index) => agent.send(message, list, index === all.length - 1));
   };
 
   ctx.on("agent/inbox/inserted", ({ agent, message }) => {

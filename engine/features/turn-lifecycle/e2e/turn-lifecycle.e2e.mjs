@@ -222,34 +222,38 @@ async function queued(h, count) {
   throw new Error(`The lead's queue did not reach ${count} messages.`);
 }
 
-/** Start a background job, hang, stop the lead, and list the jobs in the next turn: the listing's text. */
+/**
+ * Start a background job, hang, stop the lead, and list the jobs in the next turn, sent at once after the stop; then,
+ * once the job has settled, send one more message. Resolves with the listing's text and the harness.
+ */
 async function jobsAfterStop(t, cancelStopsJobs) {
   const h = await harness(t, {
     features: FEATURES,
     agents: [{ tools: ["bash", "job_list"] }],
     options: { "turn-lifecycle": { cancelStopsJobs } },
-    script: [call("bash", { description: "Sleep", command: "sleep 30", run_in_background: true }), hang(), call("job_list", {}), say("Listed.")],
+    script: [call("bash", { description: "Sleep", command: "sleep 30", run_in_background: true }), hang(), call("job_list", {}), say("Listed."), say("Nothing else.")],
   });
   const answered = h.send("Start a job.");
   await h.requested(2);
   await h.node.stop("lead");
   await answered;
-  // A job the stop ends settles after the turn has ended, and its notice opens a turn the runtime ends at once; the
-  // listing waits for that turn's end.
-  if (cancelStopsJobs) {
-    const settled = await h.seen("session", (event) => event.event.type === "job/settled");
-    await h.seen("session", (event) => event.event.type === "turn/end", 20_000, h.events.indexOf(settled));
-  }
-  await h.send("List the jobs.");
-  return { text: toolResults(h.requests().at(-1)).at(-1).text, requests: h.requests().length, last: messagesOf(h.requests()[2]) };
+  // The listing is sent at once: it may reach the lead before, while, or after the killed job's notice opens a turn.
+  const listed = await h.send("List the jobs.");
+  assert.equal(listed.text, "Listed.");
+  const text = toolResults(h.requests()[3]).at(-1).text;
+  if (cancelStopsJobs) await h.seen("session", (event) => event.event.type === "job/settled");
+  return { h, text };
 }
 
-test("cancelStopsJobs on: stopping the lead stops its background jobs, whose notice waits for the next turn", POSIX, async (t) => {
+test("cancelStopsJobs on: stopping the lead stops its background jobs, whose notice waits for the user's next message", POSIX, async (t) => {
   covers(t, "turn-lifecycle.cancelStopsJobs:on");
-  const { text, requests, last } = await jobsAfterStop(t, true);
+  const { h, text } = await jobsAfterStop(t, true);
   assert.match(text, /\] killed/);
-  assert.equal(requests, 4);
-  assert.match(last, /killed/);
+  // The notice opened no request of its own: the next message the user sends brings it.
+  assert.equal(h.requests().length, 4);
+  assert.equal((await h.send("Anything else?")).text, "Nothing else.");
+  assert.equal(h.requests().length, 5);
+  assert.match(messagesOf(h.requests()[4]), /background job bash-\S+ \(bash: sleep 30\) finished \[status: killed/);
 });
 
 test("cancelStopsJobs off: background jobs outlive a stopped turn", POSIX, async (t) => {

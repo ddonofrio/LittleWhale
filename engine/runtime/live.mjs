@@ -20,6 +20,18 @@ export const STREAM_MS = 50;
  */
 export const EARLY_STOP_MS = 5000;
 
+/**
+ * Wake an idle agent on its own queue: take every pending message out and put it back in order, the last one waking
+ * the agent, so that its next turn takes them all up as they were queued.
+ * @param {object} agent  a DeepSeek Harness agent
+ */
+export function wakeQueue(agent) {
+  const steps = agent.inbox.splice("next-step", 0, agent.inbox.nextStep.length, []);
+  const turns = agent.inbox.splice("next-turn", 0, agent.inbox.nextTurn.length, []);
+  const all = [...steps.map((message) => ["next-step", message]), ...turns.map((message) => ["next-turn", message])];
+  all.forEach(([list, message], index) => agent.send(message, list, index === all.length - 1));
+}
+
 /** The source of a message the host steers in. */
 const SOURCE = { kind: "littlewhale-user" };
 
@@ -148,6 +160,32 @@ export async function apply(ctx, config) {
     return next();
   });
 
+  // A prompt the host sends while the agent runs is a followup the running driver should take up, but DeepSeek
+  // Harness's driver stops without looking at its queue when a turn ends before its first step (a turn whose
+  // waking message was taken out, such as a job notice turn-lifecycle holds) or when a step is refused. A prompt
+  // left behind so would never be answered: once the agent is idle with such a prompt still pending, it is woken.
+  /** Session → ids of the host's prompts that came while the agent ran. */
+  const arrivedRunning = new Map();
+  ctx.on("agent/inbox/inserted", ({ agent, message }) => {
+    if (message?.source?.kind !== "user" || agent.status !== "running") return;
+    const session = String(agent.session.id);
+    if (!arrivedRunning.has(session)) arrivedRunning.set(session, new Set());
+    arrivedRunning.get(session).add(String(message.id));
+  });
+  ctx.on("agent/status", ({ agent, status }) => {
+    if (status !== "idle") return;
+    const session = String(agent.session.id);
+    const ids = arrivedRunning.get(session);
+    if (!ids) return;
+    arrivedRunning.delete(session);
+    setImmediate(() => {
+      if (agent.status !== "idle") return;
+      const pending = [...agent.inbox.nextStep, ...agent.inbox.nextTurn];
+      if (!pending.some((message) => ids.has(String(message.id)))) return;
+      wakeQueue(agent);
+    });
+  });
+
   const agentOf = (session) => {
     const agent = ctx.agents.get(session);
     if (!agent) throw Object.assign(new Error(`No agent of this node runs the session ${session}.`), { code: "UNKNOWN_SESSION" });
@@ -182,5 +220,6 @@ export async function apply(ctx, config) {
     for (const stream of streams.values()) if (stream.timer) clearTimeout(stream.timer);
     streams.clear();
     held.clear();
+    arrivedRunning.clear();
   }, "littlewhale-live.handlers");
 }
