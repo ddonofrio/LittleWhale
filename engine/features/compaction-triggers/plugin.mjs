@@ -23,6 +23,14 @@ export const inject = ["littlewhale", "littlewhaleTokenBudget", "agentPresets", 
 /** The record type of this feature's entries in a session log. */
 export const RECORD = "plugin:littlewhale/compaction-triggers";
 
+/**
+ * The services of the features that free context without a model call, in the order they run: receipts for large
+ * arguments of calls that already ran (tool-argument-elision), old tool results shrunk (tool-result-pruning), and
+ * images offloaded (media-in-context). Each may offer `beforeCompaction(agent, input)` and `afterCompaction(agent,
+ * input)`, answering `{ changed }`; `input` is `{ reason, turn, step, signal, entering, limits, threshold }`.
+ */
+export const RELIEFS = ["littlewhaleArgumentElision", "littlewhaleToolResultPruner", "littlewhaleMedia"];
+
 /** The source of the note after a cut thought: a harness notice. */
 export const NOTE_SOURCE = { kind: "littlewhale-compaction-triggers", form: "notice", summary: "Thinking stopped" };
 
@@ -58,6 +66,27 @@ export async function apply(ctx, config) {
   const warn = (agent, text) => ctx.littlewhale.emit("notice", { level: "warn", feature: "compaction-triggers", text: `${budget.agentName(agent)}: ${text}` });
 
   /**
+   * Ask each mounted relief (RELIEFS, in order) to free context without a model call, at one point of a compaction:
+   * `beforeCompaction` once a trigger fired, `afterCompaction` after each compaction that changed the context.
+   * @returns {Promise<boolean>}  whether one of them changed the context
+   */
+  async function relieveAt(point, agent, input) {
+    let changed = false;
+    for (const id of RELIEFS) {
+      const relief = ctx.get(id);
+      if (typeof relief?.[point] !== "function") continue;
+      try {
+        if ((await relief[point](agent, input))?.changed) changed = true;
+      } catch (error) {
+        process.stderr.write(`littlewhale-compaction-triggers: ${id}.${point} failed: ${error?.message ?? error}\n`);
+      }
+    }
+    return changed;
+  }
+  const relieveFirst = (agent, input) => relieveAt("beforeCompaction", agent, input);
+  const relieveAfter = (agent, input) => relieveAt("afterCompaction", agent, input);
+
+  /**
    * Compact an agent until its prompt is under the threshold, as many times as the limits allow, then decide what a
    * prompt still over the budget does.
    * @returns {Promise<{ ran: number, after: number }>}
@@ -70,6 +99,10 @@ export async function apply(ctx, config) {
     let after = measured;
     let last = null;
     const initial = measured;
+    // Reliefs that need no model call run first, before any turn is summarized or dropped; a prompt they bring under
+    // the threshold is not compacted unless the compaction was asked for.
+    const relief = { reason, turn, step, signal, entering, limits, threshold };
+    if (await relieveFirst(agent, relief)) after = budget.measure(agent, { entering }).measured;
     while (forced || after > threshold) {
       if (caps ? !caps.allow(agent, turn) : ran >= 1) break;
       caps?.count(agent, turn);
@@ -82,6 +115,7 @@ export async function apply(ctx, config) {
       }
       if (!last.changed) break;
       after = last.after;
+      if (await relieveAfter(agent, relief)) after = budget.measure(agent, { entering }).measured;
       forced = false;
       target = undefined;
     }
@@ -114,8 +148,9 @@ export async function apply(ctx, config) {
             if (bytes > options.maxRequestBytes) {
               const pruner = ctx.get("littlewhaleToolResultPruner");
               record(agent.session, { kind: "payload", turn, step, bytes, limit: options.maxRequestBytes });
-              if (pruner?.prune) await pruner.prune(agent, { reason: "payload", turn, step, signal });
-              else reason = "payload";
+              // A pruner that frees nothing leaves the request to a compaction.
+              const pruned = pruner?.prune ? await pruner.prune(agent, { reason: "payload", turn, step, signal }) : null;
+              if (!pruned?.changed) reason = "payload";
             }
           }
           if (reason) await relieve(agent, { reason, turn, step, entering, signal, forced: reason !== "pressure", limits, threshold, measured });

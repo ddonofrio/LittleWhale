@@ -68,7 +68,7 @@ export async function apply(ctx, config) {
     const measurement = budget.measure(agent, { entering });
     const pins = ctx.get("littlewhalePins");
     const priced = new Map(measurement.nodes.map((node) => [node.seq, node.tokens]));
-    const items = measurement.surface.map((node) => ({ seq: node.seq, event: node.event, message: node.message, tokens: priced.get(node.seq) ?? 0, protected: Boolean(pins?.protects?.(agent, node.seq)) }));
+    const items = measurement.surface.map((node) => ({ seq: node.seq, event: node.event, message: node.message, tokens: priced.get(node.seq) ?? 0, protected: Boolean(pins?.protects?.(agent, node.seq, { budget: limits.budget, entering })) }));
     for (const message of entering) items.push({ seq: null, event: null, message, tokens: budget.price(agent, [message]), protected: true });
     return { limits, measurement, items, readable: measurement.readable };
   }

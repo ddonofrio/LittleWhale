@@ -67,7 +67,7 @@ function readWhole(request, signal) {
  * @param {object} options
  * @param {import("node:http").IncomingMessage} options.request
  * @param {import("node:http").ServerResponse} options.response
- * @param {{name: string, transforms: Transform[], firstByteTimeoutMs: number | null, idleTimeoutMs: number | null}} options.node
+ * @param {{name: string, routes?: Map<string, Route>, transforms: Transform[], firstByteTimeoutMs: number | null, idleTimeoutMs: number | null}} options.node
  * @param {Route} options.route
  * @param {{rest: string, query: string}} options.target  the path below the route, and the query
  * @param {{http: import("node:http").Agent, https: import("node:https").Agent}} options.agents
@@ -118,6 +118,9 @@ export function openExchange({ request, response, node, route, target, agents, l
       if (typeof text === "string" && text && !summary.notes.includes(text)) summary.notes.push(text);
     },
   };
+  // The node's provider keys, for a transform that keeps them out of what a model reads (secret-redaction). Not
+  // enumerable, so a transform that copies or logs its context does not carry them.
+  Object.defineProperty(context, "keys", { value: Object.freeze([...(node.routes?.values() ?? [])].map((each) => each.apiKey).filter(Boolean)), enumerable: false });
   /** @type {Summary} */
   const summary = {
     node: node.name, route: route.id, path, model: null, session: labels.session, turn: labels.turn, step: labels.step, purpose: labels.purpose,

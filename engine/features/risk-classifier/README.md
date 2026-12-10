@@ -14,5 +14,5 @@ Unsloth Studio (AGPL-3.0, commit 2453070, `studio/backend/core/inference/tools.p
 
 ## Limits
 
-- Shell text is split, not parsed: variables, aliases, and functions are not expanded.
+- Shell text is split, not parsed, unless the shell-command-policy feature is mounted, whose reader adds the commands inside substitutions and nested shells; variables, aliases, and functions are never expanded.
 - Unsloth Studio's model review of a call and its Python classifier are not ported.

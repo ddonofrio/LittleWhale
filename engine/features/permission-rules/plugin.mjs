@@ -70,6 +70,8 @@ export async function apply(ctx, config) {
       saved: (permission, subject) => approvals?.allows(exec.agent, permission, [subject]) ?? false,
       sensitivePaths: config.sensitivePaths,
       protectedPaths: config.protectedPaths,
+      // Looked up when needed: with the shell-command-policy feature, each command of a line is matched on its own.
+      split: ctx.get("littlewhaleShellCommands")?.parts,
     });
     let action = decision.action;
     let reason = askText(exec.name, decision.patterns);

@@ -10,8 +10,8 @@
 // (packages/core/src/util/wildcard.ts `match`), the evaluation (packages/core/src/permission.ts `evaluate`,
 // `ignoresCase`), the aliases and tool hiding (packages/opencode/src/permission/index.ts), the denial text
 // (packages/core/src/v1/permission.ts `DeniedError`), and the ignore file's migration to rules
-// (packages/opencode/src/kilocode/permission/*). Shell commands are matched on their whole text; splitting them into
-// the commands they run is the shell-command-policy feature's.
+// (packages/opencode/src/kilocode/permission/*). Shell commands are matched on their whole text, or, given the
+// shell-command-policy feature's reader (`split`), each command they run on its own.
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { commandsOfCall, pathsOfCall, urlsOfCall } from "../../definition/arguments.mjs";
 
@@ -108,9 +108,11 @@ export function permissionOf(tool) {
  * @param {Record<string, unknown>} args
  * @param {{ paths?: unknown[], urls?: string[], commands?: string[] } | undefined} declaration
  * @param {string} folder
+ * @param {(text: string) => string[]} [split]  the commands a shell command line runs (the shell-command-policy
+ *   feature's); without it, a line is matched whole
  * @returns {{ kind: "path" | "url" | "command" | "none", values: string[] }}
  */
-export function subjectsOf(args, declaration, folder) {
+export function subjectsOf(args, declaration, folder, split = (text) => [text]) {
   const paths = pathsOfCall(declaration, args);
   if (paths.length) {
     return {
@@ -126,7 +128,7 @@ export function subjectsOf(args, declaration, folder) {
   const urls = urlsOfCall(declaration, args);
   if (urls.length) return { kind: "url", values: urls };
   const commands = commandsOfCall(declaration, args).map((command) => command.trim()).filter(Boolean);
-  if (commands.length) return { kind: "command", values: commands };
+  if (commands.length) return { kind: "command", values: [...new Set(commands.flatMap((command) => split(command)).map((part) => part.trim()).filter(Boolean))] };
   return { kind: "none", values: ["*"] };
 }
 
@@ -226,11 +228,12 @@ export function hiddenTools(tools, rules) {
  * @param {string[]} [input.sensitivePaths]
  * @param {string[]} [input.protectedPaths]
  * @param {string} [input.platform]
+ * @param {(text: string) => string[]} [input.split]  the commands a shell command line runs, matched one by one
  * @returns {Decision}
  */
-export function decide({ tool, args, declaration, folder, rules, ignore = [], saved = () => false, sensitivePaths = [], protectedPaths = [], platform = process.platform }) {
+export function decide({ tool, args, declaration, folder, rules, ignore = [], saved = () => false, sensitivePaths = [], protectedPaths = [], platform = process.platform, split }) {
   const permission = permissionOf(tool);
-  const subjects = subjectsOf(args ?? {}, declaration, folder);
+  const subjects = subjectsOf(args ?? {}, declaration, folder, split);
   const fold = ignoresCase(permission, platform) || subjects.kind === "path" && platform === "darwin";
   const table = subjects.kind === "path" ? [...rules, ...ignore] : rules;
   let action = "allow";

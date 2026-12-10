@@ -376,6 +376,19 @@ test("the runtime's labels reach the transform context and the summary, and malf
   assert.deepEqual([result.session, result.turn, result.step, result.purpose, result.malformedLabels], ["s1", 2, null, "title", ["x-littlewhale-step"]]);
 });
 
+test("a transform reads the node's provider keys from its context, which a copy of the context leaves out", async (t) => {
+  const upstream = await startUpstream(t, (request, response) => json(response, 200, {}));
+  const { gateway } = await startTestGateway(t);
+  let seen;
+  const access = gateway.register({
+    node: "n1",
+    routes: [routeTo(upstream), routeTo(upstream, { id: "q", apiKey: "sk-other" }), routeTo(upstream, { id: "none", apiKey: undefined })],
+    transforms: [{ id: "look", request(body, context) { seen = { keys: [...context.keys], copied: Object.hasOwn({ ...context }, "keys"), logged: JSON.stringify({ ...context, signal: null }).includes("sk-real") }; return body; } }],
+  });
+  await (await post(`${access.baseURL("p")}/chat/completions`, { model: "m" })).arrayBuffer();
+  assert.deepEqual(seen, { keys: ["sk-real", "sk-other"], copied: false, logged: false });
+});
+
 test("a body that is not JSON is piped through unchanged and not shown to transforms", async (t) => {
   const upstream = await startUpstream(t, (request, response) => json(response, 200, { text: "heard" }));
   const { gateway } = await startTestGateway(t);

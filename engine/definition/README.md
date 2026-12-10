@@ -8,7 +8,7 @@ A definition is a plain JSON value that says everything about a harness: its pro
 |---|---|
 | [`types.mjs`](types.mjs) | The JSDoc shapes: `Definition`, `Provider`, `Agent`, `AgentModel`, `Swarm`, `Feature`, `Option`, `Behavior`, `ToolFamily`, `Tool`, `Problem` |
 | [`options.mjs`](options.mjs) | The option kinds, `validValue`, `allowedText`, `problemsOfFeature`, `problemsOfFamily` |
-| [`presets.mjs`](presets.mjs) | `PRESETS`, `DEFAULT_PRESET`, `presetValues`, `matchPreset` |
+| [`presets.mjs`](presets.mjs) | `PRESETS` (each with its id, label, and a one-line summary), `DEFAULT_PRESET`, `presetValues`, `matchPreset` |
 | [`arguments.mjs`](arguments.mjs) | What a tool's arguments name, from its declaration (`paths`, `urls`, `commands`, `readOnly`): `pathsOfCall`, `urlsOfCall`, `commandsOfCall`, `toolDeclarations`, `globRoot`, `patchPaths`, and `problemsOfArguments`, which `problemsOfFamily` reports |
 | [`check.mjs`](check.mjs) | `checkDefinition`, `leadOf`, and the limits and memory types a swarm keeps |
 

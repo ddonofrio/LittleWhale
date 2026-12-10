@@ -80,7 +80,7 @@ A label that cannot be read is left out, and the summary's `malformedLabels` nam
 }
 ```
 
-`context` is `{ node, route, api, path, method, model, session, turn, step, purpose, fields, signal, note }`. `note(text)` adds a sentence for the user to the summary's `notes`, once per text; the host sends each new one to the client as a `notice`. It is the same object for a request and its answer, so a transform may keep notes on it under its own id. `signal` aborts when the exchange ends early.
+`context` is `{ node, route, api, path, method, model, session, turn, step, purpose, fields, signal, note }`. It also has `keys`, the node's provider keys, which is not enumerable, so a copy or a log of the context leaves them out: a transform reads it to keep a key out of what a model reads (the secret-redaction feature). `note(text)` adds a sentence for the user to the summary's `notes`, once per text; the host sends each new one to the client as a `notice`. It is the same object for a request and its answer, so a transform may keep notes on it under its own id. `signal` aborts when the exchange ends early.
 
 - Transforms run in the order given: for the request, for the JSON answer, and for each chunk. A chunk one transform returns goes through the transforms after it; what a transform's `end` returns goes through the transforms after it before their own `end`.
 - `request`, `response`, and `chunk` may change what they are given in place and return nothing: `undefined` means "the value I was given". `null` from `chunk` holds the chunk back.

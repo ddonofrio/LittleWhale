@@ -16,3 +16,20 @@ liveTest("a live small model writes a three-step plan and reads the plans back",
   const writes = h.sessionEvents().filter((event) => event.type === "todo/write");
   assert.ok(writes.length > 0 && writes.at(-1).data.todos.length >= 2);
 });
+
+liveTest("a live small model in plan mode presents its plan with exit_plan_mode", async (t, live) => {
+  covers(t, "tool.exit_plan_mode:live");
+  const h = await liveHarness(t, {
+    features: ["plan-mode"],
+    agents: [{ tools: ["exit_plan_mode", "read"], prompt: "You are a careful software planner." }],
+    options: { "plan-mode": { planMode: true } },
+    client: { questions: true },
+    answer: () => ({ cancelled: true }),
+  }, live);
+  await h.send("Hello.");
+  await h.node.command("plan-mode", { session: h.node.session, active: true });
+  const answer = await h.send("Plan how to add a contact page to a static website, then present the plan for my review.");
+  assert.equal(answer.error, false, answer.text);
+  const calls = h.sessionEvents().filter((event) => event.type === "tool/call").map((event) => event.data.name);
+  assert.ok(calls.includes("exit_plan_mode"), `the model called ${calls.join(", ") || "no tool"}`);
+});

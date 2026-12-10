@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { EngineError } from "../errors.mjs";
 import { answerOf } from "./answer.mjs";
+import { attachmentBlock, filesProblem } from "./attachments.mjs";
 import { answeredOutcome, approvalAnswerProblem, approvalFields, expiresAt, SDK_CHOICES, SDK_OUTCOMES } from "./approvals.mjs";
 import { createEventHub } from "./events.mjs";
 import { createSendLedger } from "./sends.mjs";
@@ -50,9 +51,11 @@ function emptyAnswer(session, fields) {
  * @param {string} [input.context]
  * @param {Record<string, string>} input.models  agent id → the model it runs
  * @param {() => Promise<void>} input.release  closes what the node holds outside the client: gateway access, bridge entry
+ * @param {Record<string, (params: object) => unknown>} [input.hostRequests]  bridge requests the engine answers, by method
+ * @param {Record<string, (params: object) => void>} [input.hostNotifications]  bridge notifications the engine takes, by method
  * @returns {Promise<object>}  the node
  */
-export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, route, capabilities, notes, session: resumed, context, models, release }) {
+export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, route, capabilities, notes, session: resumed, context, models, release, hostRequests = {}, hostNotifications = {} }) {
   let status = "idle";
   let closed = null;
   let session = resumed ?? newSessionId();
@@ -118,9 +121,16 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
     }
   };
   setBridgeHandlers({
-    onNotification: (method, params) => (method === "approval-close" ? closeApproval(params) : onNotification(method, params)),
+    onNotification: (method, params) => {
+      if (method === "approval-close") return closeApproval(params);
+      // Notifications the engine itself answers, such as a scheduled run's end (host/schedules.mjs).
+      if (Object.hasOwn(hostNotifications, method)) return hostNotifications[method](params);
+      return onNotification(method, params);
+    },
     onRequest: (method, params) => {
       if (method === "approval") return askApproval(params);
+      // Requests the engine itself answers, such as the schedule tools' (host/schedules.mjs).
+      if (Object.hasOwn(hostRequests, method)) return hostRequests[method](params);
       throw Object.assign(new Error(`The host does not answer "${method}".`), { code: "UNKNOWN_METHOD" });
     },
     onClose: () => {
@@ -363,6 +373,7 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
     if (firstSend && context) blocks.push({ type: "text", text: context });
     firstSend = false;
     if (message.text) blocks.push({ type: "text", text: message.text });
+    for (const file of message.files ?? []) blocks.push(attachmentBlock(file));
     for (const image of message.images ?? []) blocks.push({ type: "image", data: image.data, mimeType: image.mimeType, ...(image.name ? { name: image.name } : {}) });
     try {
       ledger.acknowledge(send, await client.prompt(session, blocks));
@@ -384,12 +395,15 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
       if (closed) return Promise.reject(new EngineError("NODE_CLOSED", `The node "${id}" is closed.`));
       const text = typeof message === "string" ? message : message.text;
       const images = Array.isArray(message.images) ? message.images : [];
-      if ((typeof text !== "string" || !text.trim()) && !images.length) return Promise.reject(new EngineError("INVALID_REQUEST", "A message needs text or images."));
+      const problem = filesProblem(message.files);
+      if (problem) return Promise.reject(new EngineError("INVALID_REQUEST", problem));
+      const files = message.files ?? [];
+      if ((typeof text !== "string" || !text.trim()) && !images.length && !files.length) return Promise.reject(new EngineError("INVALID_REQUEST", "A message needs text, images, or files."));
       const queuedAt = epoch;
       const { send, answered } = newSend();
       ledger.add(send);
       setStatus("working");
-      delivery = delivery.then(() => deliver(send, { text, images }, queuedAt));
+      delivery = delivery.then(() => deliver(send, { text, images, files }, queuedAt));
       return answered;
     },
     async steer(target, text) {

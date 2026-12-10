@@ -36,6 +36,12 @@ test("clips go to tool results first, then user messages, then the last message"
   assert.deepEqual(clipOrder(list), [2, 0, 3]);
 });
 
+test("a protected item is never clipped", () => {
+  const list = items([user("u1"), assistant("", ["c1"]), tool("c1"), user("u2")]);
+  list[0].protected = true;
+  assert.deepEqual(clipOrder(list), [2, 3]);
+});
+
 test("the reply cap after clipping is a quarter of the window, at least 1024", () => {
   assert.equal(middleOutReplyCap(8000), 2000);
   assert.equal(middleOutReplyCap(2000), 1024);

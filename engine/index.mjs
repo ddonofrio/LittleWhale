@@ -16,7 +16,8 @@ import { createEventHub } from "./host/events.mjs";
 import { wireNode } from "./host/node.mjs";
 import { prepareChild } from "./host/process.mjs";
 import { onPath } from "./host/programs.mjs";
-import { BUILD_COMMAND, catalogChatModels, DEFAULT_VENDOR, isBuilt } from "./runtime/dsh.mjs";
+import { createScheduler, systemClock } from "./host/schedules.mjs";
+import { BUILD_COMMAND, catalogChatModels, DEFAULT_VENDOR, importDsh, isBuilt } from "./runtime/dsh.mjs";
 import { families as registeredFamilies } from "./tools/index.mjs";
 
 export { EngineError } from "./errors.mjs";
@@ -32,9 +33,10 @@ const NODE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
  * @param {(level: string, message: string, detail?: unknown) => void} [options.log]
  * @param {import("./definition/types.mjs").Feature[]} [options.features]  the registry by default
  * @param {import("./definition/types.mjs").ToolFamily[]} [options.families]  the registry by default
+ * @param {{ now: () => number, setTimeout: Function, clearTimeout: Function }} [options.clock]  times the schedules; the system's by default
  * @returns {Promise<object>}  the engine
  */
-export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => {}, features = registeredFeatures, families = registeredFamilies } = {}) {
+export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => {}, features = registeredFeatures, families = registeredFamilies, clock = systemClock } = {}) {
   if (typeof home !== "string" || !home) throw new EngineError("INVALID_REQUEST", "createEngine needs `home`: the folder the engine keeps its state in.");
   const vendorRoot = resolve(vendor);
   if (!isBuilt(vendorRoot)) throw new EngineError("RUNTIME_UNAVAILABLE", `DeepSeek Harness is not built in ${vendorRoot}. Build it with: ${BUILD_COMMAND}`);
@@ -43,6 +45,10 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
   await mkdir(join(root, "swarm-memory"), { recursive: true });
   const gateway = await startGateway({ log });
   const bridge = await startBridgeServer({ log });
+  // The engine's own events (api.md, "Engine events"), and its schedules (host/schedules.mjs), which outlive nodes.
+  const engineEvents = createEventHub();
+  const { RRule } = await importDsh("util/time/lib/index.js", vendorRoot);
+  const scheduler = createScheduler({ file: join(root, "schedules.json"), clock, parseRule: (expression) => RRule.parse(expression), emit: (type, data) => engineEvents.emit(type, data), log });
   const nodes = new Map();
   let closing = null;
   const catalog = (kind) => catalogChatModels(kind, vendorRoot);
@@ -82,8 +88,10 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
 
     let access;
     let bridgeEntry;
+    let detachSchedules = () => {};
     const release = async () => {
       nodes.delete(id);
+      detachSchedules();
       bridgeEntry?.close();
       await access?.close();
     };
@@ -134,6 +142,13 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
         context: typeof request.context === "string" && request.context.trim() ? request.context : undefined,
         models,
         release,
+        hostRequests: { schedule: (params) => scheduler.request(id, params) },
+        hostNotifications: { "schedule-done": (params) => scheduler.done(params) },
+      });
+      detachSchedules = scheduler.attach(id, {
+        session: () => node.session,
+        deliver: (params) => bridgeEntry.request("command", { name: "scheduling-fire", params }),
+        stop: (session) => bridgeEntry.request("stop", { session }),
       });
       nodes.set(id, node);
       for (const text of compiled.notes) setImmediate(() => hub.emit("notice", { level: "info", text, feature: null }));
@@ -151,8 +166,12 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
     options: () => features.map((feature) => ({ id: feature.id, group: groupOf(feature.id), title: feature.title, summary: feature.summary, options: feature.options, behaviors: feature.behaviors ?? [] })),
     presets: () => PRESETS.map((preset) => ({ ...preset, values: presetValues(features, preset.id) })),
     tools: () => families.map((family) => ({ id: family.id, title: family.title, tools: family.tools.map((tool) => ({ id: tool.id, needs: tool.needs ?? {} })) })),
+    schedules: () => scheduler.list(),
+    cancelSchedule: (id) => ({ cancelled: scheduler.cancel(id) }),
+    on: (type, listener) => engineEvents.on(type, listener),
     close() {
       closing ??= (async () => {
+        scheduler.close();
         await Promise.all([...nodes.values()].filter(Boolean).map((node) => node.close()));
         await bridge.close();
         await gateway.close();

@@ -347,7 +347,9 @@ export async function apply(ctx, config) {
         ...(cap ? { maxTokens: cap } : {}),
         ...(outcome.usage ? { usage: outcome.usage } : {}),
       });
-      session.append("user/message", createUserMessage({ content: frameSummary(style, outcome.text), source: compactCheckpointSource(compactionId) }), {
+      // What the instruction-pins feature keeps word for word from the span follows the summary (its `kept`).
+      const kept = ctx.get("littlewhalePins")?.kept?.(agent, spanItems) ?? "";
+      session.append("user/message", createUserMessage({ content: frameSummary(style, `${outcome.text}${kept}`), source: compactCheckpointSource(compactionId) }), {
         surfaceOp: { op: "replace", startSeq: seqs[0], endSeq: seqs.at(-1) },
         sourceEventSeqs: [startEvent.seq, summaryEvent.seq, ...seqs],
       });

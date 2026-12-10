@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { problemsOfFeature } from "../../definition/options.mjs";
 import { optionsIn, optionTable } from "./agents.mjs";
 import { anchorHolds, limitsOf, measure, reserveOf, roomOf, windowOf } from "./budget.mjs";
-import { IMAGE_TOKENS, messageTokens, textTokens, toolsTokens, usageTokens } from "./estimate.mjs";
+import { IMAGE_TOKENS, messageTokens, OFFLOADED_IMAGE_TOKENS, textTokens, toolsTokens, usageTokens } from "./estimate.mjs";
 import feature from "./feature.mjs";
 import { createLogIndex } from "./log.mjs";
 
@@ -26,6 +26,10 @@ test("dense prices 400 CJK characters as 400 tokens and a 400-character base64 r
 
 test("padded is the plain price times 1.3, rounded up", () => {
   assert.equal(messageTokens(user("a".repeat(400)), "padded"), Math.ceil(108 * 1.3));
+});
+
+test("an offloaded image counts as its placeholder line", () => {
+  assert.equal(messageTokens({ role: "user", content: [{ type: "image", attachment: {}, offloaded: true }] }, "plain"), OFFLOADED_IMAGE_TOKENS + 4);
 });
 
 test("an image counts 1024 tokens, and a system message is priced as its text", () => {

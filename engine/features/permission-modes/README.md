@@ -23,4 +23,4 @@ Unsloth Studio (AGPL-3.0, commit 2453070): the modes ask, auto, off, full and th
 
 ## Limits
 
-- `off` asks whenever nothing says the shell runs under OS isolation: no feature provides the `littlewhaleSandbox` service yet, so every shell call is classified.
+- `off` classifies a shell call unless the os-sandbox feature's `littlewhaleSandbox` service says it runs under OS isolation; without that feature, every shell call is classified.

@@ -115,3 +115,14 @@ test("the texts shown to the person name the tool and what it names", () => {
   assert.equal(askText("todo_write", ["*"]), "todo_write needs approval.");
   assert.equal(riskText("bash", ["sudo ls"]), "bash was judged high-risk: sudo ls.");
 });
+
+test("given a reader of shell lines, each command of a line is matched on its own and the strictest decides", () => {
+  const declaration = { paths: [], urls: [], commands: ["command"], readOnly: false };
+  const rules = [{ permission: "bash", pattern: "echo *", action: "allow" }];
+  const split = (text) => text.split("&&").map((part) => part.trim());
+  const whole = decide({ tool: "bash", args: { command: "echo a && rm b" }, declaration, folder: "/w", rules });
+  assert.equal(whole.action, "allow");
+  const parts = decide({ tool: "bash", args: { command: "echo a && rm b" }, declaration, folder: "/w", rules, split });
+  assert.equal(parts.action, "ask");
+  assert.deepEqual(parts.patterns, ["echo a", "rm b"]);
+});

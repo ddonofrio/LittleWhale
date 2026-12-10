@@ -94,12 +94,13 @@ export function clipMiddle(text, keep) {
 }
 
 /**
- * The order middle-out clips in: tool results, then user messages but the last, then the last message.
- * @param {{ message: object | null, seq: number | null }[]} items
+ * The order middle-out clips in: tool results, then user messages but the last, then the last message. A protected
+ * item (one another feature keeps, such as a pinned instruction) is never clipped.
+ * @param {{ message: object | null, seq: number | null, protected?: boolean }[]} items
  * @returns {number[]}  item indexes of surface nodes it may rewrite
  */
 export function clipOrder(items) {
-  const onSurface = (at) => items[at].seq !== null && items[at].seq !== undefined && !isSummary(items[at].message);
+  const onSurface = (at) => items[at].seq !== null && items[at].seq !== undefined && !isSummary(items[at].message) && !items[at].protected;
   const indexes = items.map((_, at) => at).filter(onSurface);
   const last = indexes.at(-1);
   const tools = indexes.filter((at) => roleOf(items[at].message) === "tool" && at !== last);

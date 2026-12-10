@@ -39,10 +39,13 @@ export default {
     { id: "job_kill", classes: [{ id: "valid", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "live", on: "live" }] },
   ],
   /**
-   * The row of one agent's preset for the job tools it has.
-   * @param {{ tools: string[] }} input
+   * The row of one agent's preset for the job tools it has. The background-jobs feature's `jobCompletionWakes`,
+   * when it is set, chooses whether a settled job wakes its idle owner; otherwise DeepSeek Harness's default holds.
+   * @param {{ tools: string[], options?: Record<string, any> }} input
    */
-  compile({ tools }) {
-    return { preset: [JOBS_ROW], surface: Object.fromEntries(tools.map((id) => [id, { from: id }])) };
+  compile({ tools, options = {} }) {
+    const wakes = options["background-jobs"]?.jobCompletionWakes;
+    const row = typeof wakes === "boolean" ? { ...JOBS_ROW, config: { completionDelivery: wakes ? "wakeup" : "quiet" } } : JOBS_ROW;
+    return { preset: [row], surface: Object.fromEntries(tools.map((id) => [id, { from: id }])) };
   },
 };

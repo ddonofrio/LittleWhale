@@ -65,6 +65,7 @@ test("a read outside the environment is refused by the environment rule", async 
 | `families` | Tool families mounted besides those that list a tool of some agent: ids or family objects; `"all"` for the whole registry |
 | `answer(request, h)` | Answers each interaction; return `undefined` to answer by hand with `h.answer(id, response)` |
 | `log` | The engine's log function |
+| `clock` | The engine's clock, `{ now, setTimeout, clearTimeout }`, which times its schedules; a test's own clock lets it move time ([features/scheduling/clock.mjs](../features/scheduling/clock.mjs)) |
 
 | Member of the result | Meaning |
 |---|---|

@@ -17,7 +17,7 @@ The rule table that decides, for every tool call of every agent, whether it runs
 options: { "permission-rules": { permissionRules: [{ permission: "bash", pattern: "*", action: "allow" }, { permission: "bash", pattern: "rm *", action: "deny" }] } }
 ```
 
-A permission is a tool id, `*`, or a name tools share: `edit` (write, edit, apply_patch), `bash` (bash, pwsh), `read` (MCP resources), `external_directory` (the environment feature's). A pattern matches what the call names, from its tool's declaration: paths relative to the folder, addresses, or a shell command's whole text; `*` is any text, `?` one character, a trailing ` *` is optional. A refusal reads Kilo Code's text, prefixed `Error:` by DeepSeek Harness, with the rules that decided. A permission whose last rule denies `*` hides its tools.
+A permission is a tool id, `*`, or a name tools share: `edit` (write, edit, apply_patch), `bash` (bash, pwsh), `read` (MCP resources), `external_directory` (the environment feature's). A pattern matches what the call names, from its tool's declaration: paths relative to the folder, addresses, or a shell command's whole text (each command it runs, with the shell-command-policy feature); `*` is any text, `?` one character, a trailing ` *` is optional. A refusal reads Kilo Code's text, prefixed `Error:` by DeepSeek Harness, with the rules that decided. A permission whose last rule denies `*` hides its tools.
 
 ## How it works
 
@@ -29,5 +29,5 @@ Kilo Code (MIT, commit 7c44bcc): the rule model, wildcard matching, last match w
 
 ## Limits
 
-- A shell command is matched on its whole text; splitting it into commands is the shell-command-policy feature's.
+- A shell command is matched on its whole text unless the shell-command-policy feature is mounted; then each command the line runs (`echo a && rm b` is `echo a` and `rm b`) is matched on its own, and the strictest decision wins.
 - An ignore file is read when the node opens.

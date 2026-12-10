@@ -25,6 +25,9 @@ export const PADDING = 1.3;
 /** Tokens of an image a route does not price (Unsloth Studio's portable default, U3.44). */
 export const IMAGE_TOKENS = 1024;
 
+/** Tokens of an image offloaded from requests (`offloaded: true`): every route sends a one-line placeholder for it. */
+export const OFFLOADED_IMAGE_TOKENS = 64;
+
 /** An unbroken run this long is priced as a blob (Unsloth Studio's `_DENSE_RUN_CHARS`: base64 wraps at 76). */
 export const DENSE_RUN_CHARS = 64;
 
@@ -71,7 +74,7 @@ export function blockTokens(block, estimator) {
     case "tool-call":
       return textTokens(block.name ?? "", estimator) + textTokens(typeof block.arguments === "string" ? block.arguments : JSON.stringify(block.arguments ?? {}), estimator) + BLOCK_OVERHEAD;
     case "image":
-      return IMAGE_TOKENS;
+      return block.offloaded === true ? OFFLOADED_IMAGE_TOKENS : IMAGE_TOKENS;
     default:
       return textTokens(JSON.stringify(block ?? null), estimator) + BLOCK_OVERHEAD;
   }

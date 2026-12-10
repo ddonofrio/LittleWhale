@@ -20,6 +20,7 @@ await engine.close();
 | `home` | Folder the engine keeps its state in: sessions, node folders, the swarm memories. Required |
 | `vendor` | Folder of the built DeepSeek Harness. Default: `vendor/deepseek` next to `engine/` |
 | `log` | `(level, message, detail) => void` for the engine's own diagnostics. Default: none |
+| `clock` | `{ now, setTimeout, clearTimeout }` that times the [schedules](#schedules). Default: the system's |
 
 Returns an engine. It throws when DeepSeek Harness is not built, with the command that builds it.
 
@@ -28,8 +29,9 @@ Returns an engine. It throws when DeepSeek Harness is not built, with the comman
 | `engine.open(request)` | Start a node; see below |
 | `engine.check(definition)` | `{ ok, problems, definition }`: every problem of a definition, and the definition completed from its preset |
 | `engine.options()` | The option registry: every feature with its options, for building a form |
-| `engine.presets()` | The presets, each with its id, label, and values |
+| `engine.presets()` | The presets, each with its id, label, a one-line summary, and values |
 | `engine.tools()` | The tool families and their tools, each with what it needs |
+| `engine.schedules()`, `engine.cancelSchedule(id)`, `engine.on(type, listener)` | The engine's [schedules](#schedules) and its own events |
 | `engine.close()` | Close every node and the gateway |
 
 ## `engine.open(request)`
@@ -59,12 +61,12 @@ Resolves with a node once the runtime reports healthy. Rejects with an `EngineEr
 |---|---|
 | `node.id`, `node.session` | The node's id; the lead agent's session id |
 | `node.notes` | Sentences for the user from compiling the definition |
-| `node.send({ text, images })` | Give the lead agent a message. Resolves with the answer of the turn that took the message up. What a message sent while the lead works does (joins its turn, waits for the next one, or replaces it) is the `turn-lifecycle` feature's `incomingMessages` option; messages joined into one turn get that turn's answer |
+| `node.send({ text, images, files })` | Give the lead agent a message. `images` are `{ data, mimeType, name? }` (base64); `files` are `{ name, text }`, a file's text (turning a document into text is the client's job), each sent as `<attachment name=NAME>` … `</attachment>`, which the `attachments-in-context` feature delivers as its options say. Resolves with the answer of the turn that took the message up. What a message sent while the lead works does (joins its turn, waits for the next one, or replaces it) is the `turn-lifecycle` feature's `incomingMessages` option; messages joined into one turn get that turn's answer |
 | `node.steer(target, text)` | A working agent reads `text` at its next step. `target` is a session id, or `"lead"`. Resolves `false` when that agent is not working |
 | `node.stop(target)` | Stop what one agent is doing. Stopping the lead ends the turn; its answer has `stopped: true`. A stop sent before the runtime received the lead's message stops that message's turn. Whether the agent's queued messages and background jobs survive is the `turn-lifecycle` feature's choice |
 | `node.interrupt()` | Stop every agent and drop every queued message. Pending `send`s resolve with `interrupted: true`. Conversations are kept |
 | `node.answer(id, response)` | Answer an interaction |
-| `node.command(name, params)` | A command a feature offers, such as `"compact"`, or `"permission-mode"` with `{ session, mode }` to change a live session's permission mode (`read-only`, `ask`, `auto`, `rules`, `off`, `full`) |
+| `node.command(name, params)` | A command a feature offers, such as `"compact"`, or `"permission-mode"` with `{ session, mode }` to change a live session's permission mode (`read-only`, `ask`, `auto`, `rules`, `off`, `full`); `"plan-mode"` and `"goal"` are the plan-mode and goal-mode features' |
 | `node.agents()` | The agents alive now: `[{ session, parent, name, agentId, status, model }]` |
 | `node.events()` | An async iterator over every event from now on |
 | `node.on(type, listener)` | Listen to one event type; returns a function that stops listening |
@@ -122,6 +124,23 @@ An approval asks whether one tool call may run. Its fields:
 | `expiresAt` | When it expires unanswered, as an ISO time; `null` for never |
 
 The answer is `{ choice, feedback?, lasts? }`: `choice` one of `choices`; `feedback` with `reject` when offered; `lasts` with `always`, to keep it for another of the four times. An answer the approval does not offer, or a second answer, is refused with `INVALID_REQUEST`. The approval-flow feature chooses the answers offered, how long they last, and when the approval expires; without it, an approval offers `once` and `reject`, with no feedback, and never expires. A client that does not answer approvals gets none: the call is refused, and the model is told nobody can approve it, unless the feature lets it run.
+
+## Schedules
+
+The tasks agents schedule with the schedule tools (the `scheduling` feature) belong to the engine: they are kept in its home and outlive nodes and the engine itself.
+
+| Member | Meaning |
+|---|---|
+| `engine.schedules()` | Every task: `{ id, title, prompt, rrule, target, status, node, session, scheduledAt, createdAt, updatedAt, due, running, lastDelivery, history }`. `status` is `active`, `paused`, or `ended`; `due` the occurrences waiting to be delivered; `history` the last runs, each `{ scheduledAt, deliveredAt, status }` with `status` `completed`, `stopped`, `timeout`, `failed`, `interrupted`, `handed`, or the turn's end |
+| `engine.cancelSchedule(id)` | `{ cancelled }`: the task is removed and never fires again; a run already delivered goes on |
+| `engine.on(type, listener)` | Listen to one of the engine's events; returns a function that stops listening |
+
+When a task comes due and an open node holds its session, the engine delivers it to that node as a turn of its own. Otherwise it emits one event per occurrence, and the client decides whether to open the session; opening it (`engine.open({ session })`) delivers what is due.
+
+| Engine event | Fields | When |
+|---|---|---|
+| `schedule-due` | `schedule`, `node`, `session`, `scheduledAt`, `text` | An occurrence is due and no open node holds its session (`session` is the one to open), or the task targets a new session (`session: null`: the client opens one and sends `text`) |
+| `schedule-run` | `schedule` (its id), `session`, `scheduledAt`, `deliveredAt`, `status` | A delivered run ended, was stopped at its time limit (`timeout`), or could not be delivered (`failed`) |
 
 ## Errors
 

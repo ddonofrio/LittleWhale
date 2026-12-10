@@ -119,6 +119,7 @@ async function openHarness(t, spec, { definition, secrets, mounts, model }) {
     log: spec.log,
     features: mounts.features,
     families: mounts.families,
+    ...(spec.clock ? { clock: spec.clock } : {}),
   });
   closers.push(() => engine.close());
 
@@ -245,8 +246,9 @@ async function openHarness(t, spec, { definition, secrets, mounts, model }) {
  * `"all"`), so that a module's tests do not change when another module's default does.
  * @param {import("node:test").TestContext} t
  * @param {object} [spec]  `agents`, `swarm`, `options`, `agentOptions`, `preset`, `script` (one, or by agent id),
- *   `routes`, `client`, `files`, `features`, `families`, `answer(request, h)`, `onExhausted`, and `providerURL(baseURL)`,
- *   which returns the address the provider is reached at instead of the scripted model's own, such as a proxy's
+ *   `routes`, `client`, `files`, `features`, `families`, `answer(request, h)`, `onExhausted`, `clock` (the engine's, which
+ *   times its schedules), and `providerURL(baseURL)`, which returns the address the provider is reached at instead of
+ *   the scripted model's own, such as a proxy's
  */
 export async function harness(t, spec = {}) {
   const definition = buildDefinition(spec, { id: SCRIPTED.provider, kind: "custom", api: "openai", baseURL: "" });

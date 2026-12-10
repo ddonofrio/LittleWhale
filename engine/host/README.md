@@ -14,8 +14,10 @@ Clients use it through [`engine/index.mjs`](../index.mjs); nothing here is a pub
 | [`bridge-server.mjs`](bridge-server.mjs) | One socket server per engine (a short Unix socket path in the temporary folder, or a named pipe on Windows); one token per node; the hello/welcome handshake |
 | [`node.mjs`](node.mjs) | The node: handshake, health, sends, steering, stopping, interactions, events |
 | [`approvals.mjs`](approvals.mjs) | The approval interaction's fields, the answers it accepts, and when it expires: `approvalFields`, `approvalAnswerProblem`, `expiresAt`. The SDK's approvals offer `once` and `reject`; the approval-flow feature's (bridge request `approval`, closed early by the notification `approval-close`) offer what it chose and expire after the seconds it gives |
+| [`attachments.mjs`](attachments.mjs) | The files of a message (`send({ files })`), checked and turned into one `<attachment name=…>` text block each |
 | [`answer.mjs`](answer.mjs) | The answer of one send, from the lead's session events; error sentences |
 | [`events.mjs`](events.mjs) | Event listeners and iterators |
+| [`schedules.mjs`](schedules.mjs) | The engine's schedules (the scheduling feature): kept in `<home>/schedules.json`, timed with the engine's clock, delivered to the open node that holds their session through the command `scheduling-fire`, announced with the engine event `schedule-due` otherwise; answers the schedule tools' bridge request `schedule` and the runtime's notification `schedule-done`, and stops a run past its limit |
 
 ## How it works
 
@@ -23,11 +25,13 @@ Clients use it through [`engine/index.mjs`](../index.mjs); nothing here is a pub
 
 **The child runs outside the environment.** Its process folder is `<home>/nodes/<id>/`. The sandbox's workspace root, the file sandbox, the shell's `cwd`, each session's working directory, and the SDK's session `cwd` point at the environment, and the end-to-end tests show the file tools and the sandbox act there.
 
-**Sends** run one at a time, in order. A send prompts the lead's session, waits for the prompt's receipt (`agent/inbox/spliced` with its message id), collects the lead's session events, and ends at the lead's next `idle`. `answer.mjs` reads the answer: the last text, the usage summed over the turn's steps (`input`, `output`, `cached` = cache reads), and the reason from `turn/end`: `aborted` is `stopped`, or `interrupted` after `node.interrupt()`.
+**Sends** run one at a time, in order. A send's blocks are the open request's `context` (first send only), its text, one text block per file in the attachment wrapper, then its images. A send prompts the lead's session, waits for the prompt's receipt (`agent/inbox/spliced` with its message id), collects the lead's session events, and ends at the lead's next `idle`. `answer.mjs` reads the answer: the last text, the usage summed over the turn's steps (`input`, `output`, `cached` = cache reads), and the reason from `turn/end`: `aborted` is `stopped`, or `interrupted` after `node.interrupt()`.
 
 **Control** goes over the bridge, never through closing the child: `steer` (resolves `false` when the agent is not running), `stop` (cancels the agent and keeps its queued messages), `interrupt` (cancels every agent and clears their queues; sends still waiting resolve with `interrupted: true` without running), `agents`, `command`.
 
 **Interactions.** An approval request (`approval/request`) becomes an `interaction` of kind `approval` with the choices `once`, `always`, `reject`; a question (`user-question/ask`) one of kind `question`. Each waits for `node.answer` and then emits `interaction-closed` with `allowed`, `rejected`, `answered`, or `cancelled`. The node's status is `waiting` while one is open. A client that did not declare approvals gets none: the runtime's approvals fail closed and the model reads DeepSeek Harness's sentence that no approval channel is available. Without `questions` the tools that ask are not offered at all (compile's note says so).
+
+**Requests the engine answers.** `wireNode` takes `hostRequests` and `hostNotifications`, bridge methods the engine itself answers before the node's own (`schedule`, `schedule-done`, from [`index.mjs`](../index.mjs)).
 
 **Events.** `session` carries every session's log entries unchanged; `stream`, `agent`, `notice`, `show`, and `feature` come from the bridge; `status`, `interaction`, `interaction-closed`, and `closed` from the host. Compile's notes are emitted as `notice` events right after the node opens.
 

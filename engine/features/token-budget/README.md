@@ -29,7 +29,7 @@ A model of a provider with no catalog (its route is LittleWhale's own, `lw-<prov
 
 ## What it took from which project
 
-The reserve is DeepSeek Harness's (MIT) reply share and Kilo Code's (MIT, commit 7c44bcc) `reserved` cap of 20,000 tokens; the 25% cap and the dense estimator are Unsloth Studio's (AGPL-3.0, commit 2453070) `CHARS_PER_TOKEN` and CJK handling; padded is Kilo Code's 1.3 padding; an image is priced at 1024 tokens as Unsloth Studio does. Anchoring on the provider's usage is DeepSeek Harness's compaction accounting.
+The reserve is DeepSeek Harness's (MIT) reply share and Kilo Code's (MIT, commit 7c44bcc) `reserved` cap of 20,000 tokens; the 25% cap and the dense estimator are Unsloth Studio's (AGPL-3.0, commit 2453070) `CHARS_PER_TOKEN` and CJK handling; padded is Kilo Code's 1.3 padding; an image is priced at 1024 tokens as Unsloth Studio does, and an offloaded one (`offloaded: true`, sent as a line of text) at 64. Anchoring on the provider's usage is DeepSeek Harness's compaction accounting.
 
 ## Limits
 

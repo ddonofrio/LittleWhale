@@ -1,0 +1,36 @@
+# process-environment
+
+## What it does
+
+What the processes an agent's tools start get: their environment variables and their resource limits. Credential-shaped variables never reach them, under either choice and at every sandbox level. The [os-sandbox](../os-sandbox/README.md) feature's launcher applies it to every launch; mounted without that feature, it does nothing and a note says so.
+
+## How to use it
+
+| Option | Kind | Effect | `littlewhale` | `deepseek` | `kilo` | `unsloth` |
+|---|---|---|---|---|---|---|
+| `childEnvironment` | select, per agent | `scrubbed-parent`: the runtime's own variables less credentials; `allowlist`: PATH, the locale, USER, SHELL, a dumb terminal, Python's output settings, DeepSeek Harness's `DSH_*` facts, HOME = the environment folder | allowlist | scrubbed-parent | scrubbed-parent | allowlist |
+| `extraEnv` | list, per agent | `NAME=value` entries every command gets; a credential-shaped one is left out | [] | [] | [] | [] |
+| `memoryLimitGb` | number 1–4096, or none | Address space (Linux only) | 8 | none | none | 8 |
+| `fileSizeLimitMb` | number 1–1048576, or none | Largest file written | 4096 | none | none | 4096 |
+| `maxProcesses` | number 16–100000, or none | Processes of the user | 10000 | none | none | 10000 |
+| `cpuSeconds` | number 1–86400, or none | CPU time | 600 | none | none | 600 |
+| `openFiles` | number 64–1048576, or none | Open files | 16384 | none | none | 16384 |
+
+Under both choices TMPDIR is the environment's `.littlewhale/tmp`, and every launch sets `umask 077`. A limit above the system's hard limit is lowered to it. A process stopped by the CPU or file-size limit gets a note in the result, such as `[the command was stopped: it used more than 1 seconds of CPU time, this agent's limit]`.
+
+Behaviors: `no-credentials`, `allowlist-home`, `dotenv-ignored`, `file-size-limit`, `cpu-limit`, `extra-env`.
+
+## How it works
+
+[`rule.mjs`](rule.mjs) decides which variables pass (`isSecretName`, `isSecretValue`, `childEnvironment`) and writes the bash prelude that sets the limits (`limitPrelude`, process count last, since a subshell may not start once it is set). [`plugin.mjs`](plugin.mjs) provides `littlewhaleProcessEnvironment.launch(preset, { facts, network })`, which the launcher calls for each launch, and adds the limit note on `tools/post-execute`. The runtime itself starts outside the environment folder with an environment scrubbed by the host ([`host/process.mjs`](../../host/process.mjs)), so a `.env` file in the environment reaches neither it nor its children.
+
+## What it took from which project
+
+Unsloth Studio (AGPL-3.0, commit 2453070, `tools.py`): `_build_safe_env`, the secret names, prefixes, markers, kept names, credential-URL and connection-string patterns, the credential-location names, the limits and their values. DeepSeek Harness (MIT): the `KEY` marker of `SENSITIVE_ENV_PATTERN` and the terminal overrides of `bash-local`.
+
+## Limits
+
+- The memory limit is not enforced on macOS (RLIMIT_AS does not work there; Unsloth Studio uses a watchdog this feature does not have), and `auto` (the larger of 8 GiB and half the machine's memory) is not offered: the presets give 8.
+- The process limit counts every process of the user, as the system does.
+- An approved escalation (os-sandbox) runs its command as DeepSeek Harness does, with DeepSeek Harness's own scrubbed environment and no limits.
+- On Windows nothing is applied.

@@ -27,6 +27,7 @@
  * @property {Record<string, unknown>} fields  what features set for this one request
  * @property {AbortSignal} signal  aborted when the exchange ends early
  * @property {(text: string) => void} note  adds a sentence for the user to the summary's `notes`, once per text
+ * @property {readonly string[]} keys  the node's provider keys, not enumerable: for a transform that masks them in what a model reads
  */
 
 /**

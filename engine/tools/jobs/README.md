@@ -18,7 +18,7 @@ Name the tools in an agent's `tools` next to the tools that start jobs (`bash`, 
 
 ## How it works
 
-`compile` mounts DeepSeek Harness's `@deepseek-ai/dsh-tool-jobs` (row `tool-jobs`) in the agent's preset, over the platform's `jobs` service at the root. `hasJobTools(agent)` is what the shell, terminals, and workflow families ask before they turn background runs on.
+`compile` mounts DeepSeek Harness's `@deepseek-ai/dsh-tool-jobs` (row `tool-jobs`) in the agent's preset, over the platform's `jobs` service at the root. With the [background-jobs](../../features/background-jobs/README.md) feature, its `jobCompletionWakes` sets the row's `completionDelivery` (`wakeup` or `quiet`); that feature also sets how many jobs an agent may run. `hasJobTools(agent)` is what the shell, terminals, and workflow families ask before they turn background runs on.
 
 ## What it took from which project
 
