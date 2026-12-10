@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GATEWAY_KEY_ENV, gatewayRoutes, routeName, runtimeRoutes } from "./providers.mjs";
+import { GATEWAY_KEY_ENV, gatewayRoutes, reasoningEfforts, routeName, runtimeRoutes } from "./providers.mjs";
 
 /** A catalog that knows openrouter's `known/chat` (OpenAI-compatible) and `known/claude` (Anthropic). */
 const catalog = (kind) => (kind === "openrouter" ? new Map([["known/chat", "openai-completions"], ["known/claude", "anthropic-messages"]]) : null);
@@ -67,6 +67,20 @@ test("an uncatalogued model beside a model of another protocol is left to the ca
   const { routes, notes } = runtimeRoutes(def, { baseURLs: { or: "http://g/or" }, catalog });
   assert.equal(routes.openrouter.models, undefined);
   assert.match(notes[0], /does not describe new\/model, and cannot serve it beside known\/claude/);
+});
+
+test("a model's reasoning levels are declared on its route's profile, not thinking sending nothing", () => {
+  assert.deepEqual(reasoningEfforts(["none", "low", "high"]), { off: null, low: "low", high: "high" });
+  assert.deepEqual(reasoningEfforts(["off"]), false);
+  assert.equal(reasoningEfforts(undefined), undefined);
+  const def = definition([{ id: "s", kind: "scripted", api: "openai", baseURL: "http://x/v1" }], [["s", "lead", { efforts: ["low", "high"] }]]);
+  assert.deepEqual(runtimeRoutes(def, { baseURLs: { s: "http://g/s" }, catalog }).routes["lw-s"].models, [{ id: "lead", input: ["text"], reasoningEfforts: { low: "low", high: "high" } }]);
+  // A catalogued model listed beside an uncatalogued one keeps the catalog's levels.
+  const mixed = definition([{ id: "or", kind: "openrouter", api: "openai", baseURL: "" }], [["or", "known/chat", { efforts: ["low"] }], ["or", "new/model", { efforts: ["high"] }]]);
+  assert.deepEqual(runtimeRoutes(mixed, { baseURLs: { or: "http://g/or" }, catalog }).routes.openrouter.models, [
+    { id: "known/chat", input: ["text"] },
+    { id: "new/model", input: ["text"], reasoningEfforts: { high: "high" } },
+  ]);
 });
 
 test("a provider outside the catalog lists its models with what the definition says of them", () => {

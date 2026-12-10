@@ -15,7 +15,10 @@ import { DEFAULT_PRESET, PRESETS, presetValues } from "./presets.mjs";
 const FIELDS = ["version", "name", "preset", "providers", "agents", "swarms", "options", "agentOptions"];
 const PROVIDER_FIELDS = ["id", "kind", "api", "baseURL"];
 const AGENT_FIELDS = ["id", "name", "description", "toolDescription", "models", "prompt", "tools"];
-const MODEL_FIELDS = ["providerId", "modelId", "effort", "sampling", "name", "contextWindow", "maxOutput", "input"];
+const MODEL_FIELDS = ["providerId", "modelId", "effort", "efforts", "sampling", "name", "contextWindow", "maxOutput", "input"];
+
+/** The reasoning levels a model may offer, lowest first; `none` and `off` both mean not thinking. */
+export const EFFORT_LEVELS = ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const SWARM_FIELDS = ["id", "name", "agents", "switchModel", "switchEffort", "subagents", "messaging"];
 const SWARM_AGENT_FIELDS = ["agentId", "startOnLaunch", "memory"];
 const SUBAGENT_FIELDS = ["enabled", "agentIds", "parallel", "serial", "stopOthers"];
@@ -264,6 +267,20 @@ function checkModel(model, path, noun, providerIds, report) {
   if (model.effort !== undefined) {
     if (typeof model.effort !== "string") report(at(path, "effort"), `The effort of ${lower(noun)} must be a string, such as "low" or "high".`);
     completed.effort = model.effort;
+  }
+  if (model.efforts !== undefined) {
+    if (!Array.isArray(model.efforts) || !model.efforts.length) {
+      report(at(path, "efforts"), `The efforts of ${lower(noun)} must be a non-empty array of the levels it offers, such as ["low", "high"].`);
+    } else {
+      const efforts = [];
+      model.efforts.forEach((level, index) => {
+        const where = at(at(path, "efforts"), index);
+        if (!EFFORT_LEVELS.includes(level)) report(where, `Effort ${shown(level)} is not a reasoning level. Use ${EFFORT_LEVELS.join(", ")}.`);
+        else if (efforts.includes(level)) report(where, `Effort ${shown(level)} is listed twice. List each level once.`);
+        else efforts.push(level);
+      });
+      completed.efforts = efforts;
+    }
   }
   if (model.sampling !== undefined) {
     if (!isObject(model.sampling)) {

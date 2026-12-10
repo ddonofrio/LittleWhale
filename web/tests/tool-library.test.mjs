@@ -7,6 +7,7 @@ import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { CONSOLIDATION, migrateToolPaths } from "../tool-consolidation.mjs";
+import { createEngine } from "../../engine/index.mjs";
 import { engineFamilies, engineStatus } from "../engine-tools.mjs";
 import { readPrompt } from "../prompt-library.mjs";
 
@@ -71,7 +72,9 @@ test("every kept tool's description and guidance are in the prompt library", asy
 });
 
 test("every tool an engine family lists has a library file", async (t) => {
-  const engine = await engineFamilies(await tempHome(t));
+  const started = await createEngine({ home: await tempHome(t) });
+  t.after(() => started.close());
+  const engine = await engineFamilies(async () => started);
   assert.equal(engine.error, null);
   assert.ok(engine.families.length);
   const ids = new Set();

@@ -1,0 +1,174 @@
+// A saved harness, its swarms, agents, and providers become an engine definition and its secrets.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { checkDefinition } from "../../engine/definition/check.mjs";
+import { features } from "../../engine/features/index.mjs";
+import { families } from "../../engine/tools/index.mjs";
+import { compactionOf, compactionOptions, effortsOf, harnessDefinition, modelSettingsKey, runOptions, samplingOf } from "../harness-definition.mjs";
+import { normalizeHarness } from "../public/harness.js";
+import { normalizeSwarm } from "../public/swarm.js";
+import { readTool } from "../tool-library.mjs";
+
+const OPENROUTER = { id: "11111111-1111-4111-8111-111111111111", kind: "openrouter", name: "OpenRouter", baseURL: "", apiKey: "sk-or" };
+const LOCAL = { id: "22222222-2222-4222-8222-222222222222", kind: "custom", name: "Local", baseURL: "http://127.0.0.1:1234/v1", apiKey: "", api: "openai" };
+const CODER = {
+  id: "33333333-3333-4333-8333-333333333333",
+  name: "Coder",
+  description: "Writes code.",
+  toolDescription: "Give it a change to make.",
+  models: [
+    { providerId: OPENROUTER.id, modelId: "qwen/qwen3-8b", name: "Qwen3 8B", vendor: "Qwen", effort: "low" },
+    { providerId: LOCAL.id, modelId: "local-model", name: "local-model", vendor: "Other", effort: null },
+  ],
+  prompts: [{ path: "littlewhale/agents/coder.md" }, { text: "  Keep it short.  " }],
+  tools: ["vendor/deepseek-harness/files/read.json", "vendor/deepseek-harness/files/write.json", "vendor/unsloth-studio/code/python.json"],
+};
+const HELPER = { id: "44444444-4444-4444-8444-444444444444", name: "Helper", description: "", toolDescription: "", models: [{ providerId: OPENROUTER.id, modelId: "qwen/qwen3-8b", vendor: "Qwen", effort: null }], prompts: [], tools: [] };
+const SWARM = { id: "55555555-5555-4555-8555-555555555555", ...normalizeSwarm({ name: "Pair", agents: [{ agentId: CODER.id, startOnLaunch: true }, { agentId: HELPER.id }], subagents: { enabled: true, agentIds: [HELPER.id] } }, new Set([CODER.id, HELPER.id])), builtin: true };
+const PROMPTS = new Map([["littlewhale/agents/coder.md", "You write code."]]);
+const TOOL_IDS = new Map([
+  ["vendor/deepseek-harness/files/read.json", "read"],
+  ["vendor/deepseek-harness/files/write.json", "write"],
+  ["vendor/unsloth-studio/code/python.json", "python"],
+]);
+const RUNNABLE = new Set(families.flatMap((family) => family.tools.map((tool) => tool.id)));
+const REGISTRY = features.map((feature) => ({ id: feature.id, options: feature.options }));
+
+const build = (harness, more = {}) =>
+  harnessDefinition({ harness: { id: "h", ...normalizeHarness({ name: "Main", swarmIds: [SWARM.id], ...harness }) }, swarms: [SWARM], agents: [CODER, HELPER], providers: [OPENROUTER, LOCAL], prompts: PROMPTS, toolIds: TOOL_IDS, runnable: RUNNABLE, features: REGISTRY, ...more });
+
+test("a saved harness becomes a definition the engine accepts", () => {
+  const { definition } = build({});
+  const checked = checkDefinition(definition, { features, families });
+  assert.deepEqual(checked.problems, []);
+  assert.equal(definition.preset, "deepseek");
+  assert.deepEqual(definition.agents.map((agent) => agent.id), [CODER.id, HELPER.id]);
+  assert.deepEqual(definition.swarms[0].agents.map((member) => [member.agentId, member.startOnLaunch]), [[CODER.id, true], [HELPER.id, false]]);
+  assert.deepEqual(definition.swarms[0].subagents.agentIds, [HELPER.id]);
+});
+
+test("an agent's prompts are joined into its prompt, and its tools become tool ids", () => {
+  const coder = build({}).definition.agents[0];
+  assert.equal(coder.prompt, "You write code.\n\nKeep it short.");
+  assert.deepEqual(coder.tools, ["read", "write"]);
+  assert.equal(coder.toolDescription, "Give it a change to make.");
+});
+
+test("a tool the engine does not run is left out and named", () => {
+  const { notes } = build({});
+  assert.ok(notes.includes("Coder: the engine does not run python yet, so it is left out."));
+});
+
+test("a model carries its provider, id, effort, sampling, and what its provider's listing says", () => {
+  const listings = { [OPENROUTER.id]: [{ id: "qwen/qwen3-8b", name: "Qwen: Qwen3 8B", contextWindow: 40960, maxOutput: 8192, input: ["text", "image", "file"] }] };
+  const saved = { [modelSettingsKey("Qwen", "qwen/qwen3-8b")]: { temperature: 0.3 } };
+  const [first, second] = build({}, { listings, modelSettings: saved }).definition.agents[0].models;
+  assert.deepEqual(first, { providerId: OPENROUTER.id, modelId: "qwen/qwen3-8b", name: "Qwen: Qwen3 8B", contextWindow: 40960, maxOutput: 8192, input: ["text", "image"], effort: "low", sampling: { ...samplingOf("qwen/qwen3-8b"), temperature: 0.3 } });
+  assert.equal(second.effort, undefined);
+  assert.equal(second.contextWindow, undefined);
+});
+
+test("a model carries the reasoning levels it offers at its provider, when it takes levels", () => {
+  assert.deepEqual(effortsOf({ kind: "openai" }, "gpt-5.1"), ["none", "low", "medium", "high"]);
+  assert.equal(effortsOf(LOCAL, "local-model"), null);
+  const built = build({}, { providers: [{ ...OPENROUTER, kind: "openai" }, LOCAL], agents: [{ ...CODER, models: [{ providerId: OPENROUTER.id, modelId: "gpt-5.1", vendor: "OpenAI", effort: "low" }] }, HELPER] });
+  assert.deepEqual(built.definition.agents[0].models[0].efforts, ["none", "low", "medium", "high"]);
+  assert.deepEqual(checkDefinition(built.definition, { features, families }).problems, []);
+});
+
+test("Unsloth's sampling is sent in the definition's names, without a top K of no limit", () => {
+  const sampling = samplingOf("qwen3-8b", { top_k: -1, min_p: 0.05, temperature: 0.4 });
+  assert.equal(sampling.topK, undefined);
+  assert.equal(sampling.minP, 0.05);
+  assert.equal(sampling.temperature, 0.4);
+  for (const key of Object.keys(samplingOf("any-model"))) assert.ok(["temperature", "topP", "topK", "minP", "presencePenalty"].includes(key));
+});
+
+test("providers go without keys; keys go in secrets, from the saved key or the provider's variable", () => {
+  const saved = build({});
+  assert.deepEqual(saved.definition.providers, [
+    { id: OPENROUTER.id, kind: "openrouter", api: "openai", baseURL: "https://openrouter.ai/api/v1" },
+    { id: LOCAL.id, kind: "custom", api: "openai", baseURL: "http://127.0.0.1:1234/v1" },
+  ]);
+  assert.deepEqual(saved.secrets, { [OPENROUTER.id]: "sk-or" });
+  const fromEnv = build({}, { providers: [{ ...OPENROUTER, apiKey: "" }, LOCAL], env: { OPENROUTER_API_KEY: "sk-env" } });
+  assert.deepEqual(fromEnv.secrets, { [OPENROUTER.id]: "sk-env" });
+  assert.equal(JSON.stringify(fromEnv.definition).includes("sk-"), false);
+});
+
+test("each old run option goes to the engine option that does its job now", () => {
+  assert.deepEqual(
+    runOptions({ maxSteps: 40, maxToolCallsPerMessage: 30, maxParallelToolCalls: 3, toolTimeout: 60, modelRetries: null, repeatAction: "skip", repeatLimit: 4, healToolCalls: true, nudgeToolCalls: false, toolOutputMaxLines: 100, toolOutputMaxBytes: 2048, maxDepth: 2 }).values,
+    {
+      "step-limit": { maxSteps: 30 },
+      "tool-call-parallelism": { maxParallelToolCalls: 3 },
+      "tool-call-timeout": { toolTimeout: 60 },
+      "model-request-retry": { modelRetries: null },
+      "repeated-calls": { repeatAction: "skip", repeatThresholds: [{ count: 4 }] },
+      "text-tool-calls": { textToolCalls: true },
+      nudges: { actNudge: false },
+      "tool-result-limits": { toolResultMaxLines: 100, toolResultMaxSize: 2048, toolResultSizeUnit: "bytes" },
+      subagents: { maxDepth: 2 },
+    },
+  );
+  assert.deepEqual(runOptions({ repeatAction: "off", maxSteps: null, maxToolCallsPerMessage: null, toolOutputMaxLines: null }).values, { "step-limit": { maxSteps: null }, "repeated-calls": { repeatDetection: "off" } });
+});
+
+test("each old compaction option goes to its engine option; pruning before a summary has none", () => {
+  const mapped = compactionOptions({ auto: true, strategy: "rolling", thresholdPercent: 70, retainPercent: 20, headroomPercent: 25, tailTurns: 2, reservedTokens: 20000, summaryMaxTokens: 100, compactionRetries: 12, overflowRetries: 2, pruneToolResults: true });
+  assert.deepEqual(mapped.values, {
+    "compaction-triggers": { autoCompact: true, thresholdPercent: 70, overflowRetries: 2 },
+    "compaction-strategy": { compactionStrategy: "rolling" },
+    "verbatim-tail": { retainPercent: 20, tailTurns: 2 },
+    "rolling-drop": { headroomPercent: 25 },
+    "token-budget": { reserveMaxTokens: 20000 },
+    "summary-compaction": { summaryMaxTokens: 256 },
+    "compaction-limits-and-refusals": { compactionAttempts: 10 },
+  });
+  assert.equal(mapped.dropped.length, 1);
+  assert.equal(compactionOptions({ pruneToolResults: false }).dropped.length, 0);
+});
+
+test("a harness saved with an old preset names that preset, and a pruning harness says what it drops", () => {
+  const { definition, notes } = build({ preset: "kilo", compaction: { all: { pruneToolResults: false } } });
+  assert.equal(definition.preset, "kilo");
+  assert.equal(definition.options["repeated-calls"].repeatAction, "ask");
+  assert.equal(notes.some((note) => note.includes("pruneToolResults")), false);
+  const pruning = build({ preset: "deepseek" }).notes.find((note) => note.includes("pruneToolResults"));
+  assert.match(pruning, /no engine option/);
+});
+
+test("a compaction chosen for each agent becomes that agent's options", () => {
+  const { definition } = build({ compaction: { scope: "perAgent", all: { strategy: "summary" }, agents: { [HELPER.id]: { strategy: "checkpoint", thresholdPercent: 60 } } } });
+  assert.deepEqual(definition.agentOptions[HELPER.id]["compaction-strategy"], { compactionStrategy: "checkpoint" });
+  assert.equal(definition.options["compaction-strategy"].compactionStrategy, "summary");
+  const checked = checkDefinition(definition, { features, families });
+  assert.deepEqual(checked.problems, []);
+  assert.deepEqual(compactionOf(checked.definition, HELPER.id), { auto: true, strategy: "checkpoint", thresholdPercent: 60 });
+  assert.deepEqual(compactionOf(checked.definition, CODER.id), { auto: true, strategy: "summary", thresholdPercent: 75 });
+});
+
+test("an option the engine does not declare is left out and named", () => {
+  const { definition, notes } = build({}, { features: REGISTRY.filter((feature) => feature.id !== "nudges") });
+  assert.equal(definition.options.nudges, undefined);
+  assert.ok(notes.some((note) => note.includes("nudges actNudge")));
+});
+
+test("a model whose provider is gone is left out and named", () => {
+  const { definition, notes } = build({}, { providers: [OPENROUTER] });
+  assert.deepEqual(definition.agents[0].models.map((model) => model.modelId), ["qwen/qwen3-8b"]);
+  assert.ok(notes.some((note) => note.startsWith("Coder: the provider of local-model")));
+});
+
+test("the predefined Workflow Wizard, given a model, is a definition the engine runs whole", async () => {
+  const read = async (path) => JSON.parse(await readFile(new URL(`../../${path}`, import.meta.url), "utf8"));
+  const [agent, swarm, harness] = await Promise.all(["agents", "swarms", "harnesses"].map((kind) => read(`${kind}/littlewhale/workflow-wizard.json`)));
+  const toolIds = new Map(await Promise.all(agent.tools.map(async (path) => [path, (await readTool(path)).id])));
+  const wizard = { ...agent, models: [{ providerId: LOCAL.id, modelId: "local-model", vendor: "Other", effort: null }] };
+  const built = harnessDefinition({ harness: { ...harness, ...normalizeHarness(harness) }, swarms: [{ ...swarm, ...normalizeSwarm(swarm, new Set([agent.id])) }], agents: [wizard], providers: [LOCAL], prompts: new Map([[agent.prompts[0].path, "You build workflows."]]), toolIds, runnable: RUNNABLE, features: REGISTRY });
+  assert.deepEqual(checkDefinition(built.definition, { features, families }).problems, []);
+  assert.deepEqual(built.definition.agents[0].tools.length, agent.tools.length);
+  // DeepSeek Harness's preset pruned tool results before a summary, which the engine has no option for.
+  assert.deepEqual(built.notes.map((note) => /pruneToolResults/.test(note)), [true]);
+});

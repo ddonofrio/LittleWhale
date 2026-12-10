@@ -13,7 +13,7 @@ import { request } from "/api.js";
 import { harnessSvg } from "/harnesses.js";
 import { openMenu } from "/menu.js";
 import { renderMarkdown } from "/markdown.js";
-import { composerHtml, composerMode, messageItem, queueItems, typingItem, wireComposer } from "/run-chat.js";
+import { composerHtml, composerMode, interactionItem, messageItem, queueItems, typingItem, wireComposer } from "/run-chat.js";
 import { openFileWindow, traceElement } from "/run-trace.js";
 import { openRun, runStatus, watchRuns } from "/runs.js";
 import { harnessChat } from "/trace.js";
@@ -222,7 +222,7 @@ export function contextElement(context) {
     : "≈ The parts are priced at four characters a token."));
   return el;
 }
-const STRATEGY = { summary: "summarizing the older turns", rolling: "dropping the oldest turns", checkpoint: "keeping only the latest turn" };
+const STRATEGY = { summary: "summarizing the older turns", rolling: "dropping the oldest turns", checkpoint: "keeping only the latest turn", middleOut: "dropping turns from the middle", "by-provider": "as its provider suits" };
 
 /** What one agent's model is writing now: its thinking, its text, and the tool calls it is writing. */
 function liveItem(label, stream) {
@@ -737,9 +737,15 @@ export function openRunView(runId, initial = null) {
       const lead = agentOf(node, session)?.root ?? session === run.sessions?.[node];
       for (const entry of harnessChat(traces[node] ?? [], session)) entries.push({ ...entry, label, lead, node });
     }
+    // The approvals and questions of the selected agents show where they happened.
+    const asked = new Set(sessions.map((each) => each.session));
+    for (const item of run.interactions ?? []) {
+      if (asked.has(item.session)) entries.push({ role: "ask", asked: item, time: Date.parse(item.at), label: agentLabel(item.node, item.session) });
+    }
     entries.sort((a, b) => a.time - b.time);
     const several = sessions.length > 1;
     const items = entries.map((entry) => {
+      if (entry.role === "ask") return interactionItem({ asked: entry.asked, runId, label: entry.label, avatar: harnessSvg(), act });
       if (entry.role === "tool") return element("li", `run-message run-chat-tool${entry.error ? " failed" : ""}`, `${entry.error ? "✕" : "⚙"} ${several ? `${entry.label} used` : "Used"} ${entry.text} · ${clock(entry.time)}`);
       const fromUser = entry.role === "user";
       // A message another agent sent shows who sent it.
@@ -775,18 +781,25 @@ export function openRunView(runId, initial = null) {
     }
     title.textContent = "Journal · the whole run";
     const kinds = new Map(run.workflow.nodes.map((node) => [node.id, node.kind]));
-    const messages = run.messages.map((message) => {
+    const entries = run.messages.map((message) => {
       const fromUser = kinds.get(message.from) === "user";
-      return messageItem({
-        side: fromUser ? "user" : "harness",
-        avatar: fromUser ? userSvg() : harnessSvg(),
-        meta: `${labelOf(run, message.from)} → ${names(run, message.to)}${message.steer ? " · steered" : ""}${message.note ? " · update, still working" : ""} · ${clock(message.at)}`,
-        text: message.text,
-        error: message.error,
-        stopped: message.stopped,
-        steer: message.steer,
-      });
+      const notice = message.notice ? ` · ${message.notice === "info" ? "note" : "notice"}` : "";
+      return {
+        at: message.at,
+        el: messageItem({
+          side: fromUser ? "user" : "harness",
+          avatar: fromUser ? userSvg() : harnessSvg(),
+          meta: `${labelOf(run, message.from)} → ${names(run, message.to)}${message.steer ? " · steered" : ""}${message.note ? " · update, still working" : ""}${notice} · ${clock(message.at)}`,
+          text: message.text,
+          error: message.error || message.notice === "error",
+          stopped: message.stopped,
+          steer: message.steer,
+        }),
+      };
     });
+    // Each approval or question shows where it happened, among the messages.
+    for (const asked of run.interactions ?? []) entries.push({ at: asked.at, el: interactionItem({ asked, runId, label: labelOf(run, asked.node), avatar: harnessSvg(), act }) });
+    const messages = entries.sort((a, b) => a.at.localeCompare(b.at)).map((entry) => entry.el);
     messages.reverse();
     const now = liveItems();
     // A harness at work that is not writing right now shows what it is doing.
@@ -801,7 +814,7 @@ export function openRunView(runId, initial = null) {
     const sessions = selectedSessions();
     const traced = Object.fromEntries(Object.entries(traces).map(([id, events]) => [id, events.length]));
     const active = sessions.map(({ node, session }) => agentOf(node, session)?.active ?? null);
-    const key = JSON.stringify([run.status, run.waitingOn, run.messages.length, run.queue ?? [], run.activity ?? {}, selection, traced, live, active]);
+    const key = JSON.stringify([run.status, run.waitingOn, run.messages.length, run.queue ?? [], run.interactions ?? [], run.activity ?? {}, selection, traced, live, active]);
     if (key === drawnThread) return;
     drawnThread = key;
     const atTop = log.scrollTop < 40;

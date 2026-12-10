@@ -35,7 +35,7 @@ A prompt is a Markdown file with front matter under `prompts/` (`prompts/README.
 
 ## Tools
 
-A tool is a JSON file under `tools/` (`tools/README.md`). An agent's tools are paths in that library. Only tools that DeepSeek Harness runs are mounted (`web/runtime/dsh-patch.mjs`, `CAPABILITIES`); others are listed as missing when the run starts.
+A tool is a JSON file under `tools/` (`tools/README.md`). An agent's tools are paths in that library. Only tools the engine runs are given to an agent (`GET /api/tools` says which, and `engine/tools/` holds them); the others are left out, and the run says so in its chat when it starts.
 
 - **What it decides**: what the agent can do at all. Without `bash` it cannot run anything; without `write` it cannot produce a file; without `subagent` and `wait_agent` it cannot delegate.
 - **Why it matters**: every tool is also a way to go wrong. Give an agent the tools its task needs and no more: a tester that only writes one file does not need `web_fetch`; a judge that only reads and runs checks does not need `edit`.

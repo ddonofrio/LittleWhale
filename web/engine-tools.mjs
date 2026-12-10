@@ -8,20 +8,13 @@ let asked = null;
 
 /**
  * The engine's tool families, asked once: `{families, error}`, `error` saying why there are none when the engine
- * could not start (for example, DeepSeek Harness is not built). The engine is loaded only then, so the server
- * starts whatever state it is in, and is closed again right after.
- * @param {string} home  the folder the engine keeps its state in
+ * could not start (for example, DeepSeek Harness is not built).
+ * @param {() => Promise<{ tools: () => object[] }>} engine  the server's engine
  */
-export function engineFamilies(home) {
+export function engineFamilies(engine) {
   asked ??= (async () => {
     try {
-      const { createEngine } = await import("../engine/index.mjs");
-      const engine = await createEngine({ home });
-      try {
-        return { families: engine.tools(), error: null };
-      } finally {
-        await engine.close();
-      }
+      return { families: (await engine()).tools(), error: null };
     } catch (error) {
       return { families: [], error: error?.message ?? String(error) };
     }

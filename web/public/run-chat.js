@@ -1,9 +1,13 @@
 // What a run's chat shows, shared by a run's canvas (runs.js) and the Workflow Creator Wizard (wizard.js):
-// messages rendered as Markdown, the typing line of a harness at work, the queue of messages the user wrote while
-// harnesses worked (each with Steer and Delete), and the composer. The composer sends on the user's turn; while
+// messages rendered as Markdown, the typing line of a harness at work, the approvals and questions harnesses ask
+// (with a button for each choice), the queue of messages the user wrote while harnesses worked (each with Steer and
+// Delete), and the composer. The composer sends on the user's turn; while
 // harnesses work it queues, and its stop button (or Escape) interrupts them. See web/README.md, "Runs".
 import { renderMarkdown } from "/markdown.js";
-import { LIMITS } from "/run.js";
+import { APPROVAL_LASTS, LIMITS } from "/run.js";
+
+/** How long an "always" lasts, in the user's words. */
+const LASTS = { once: "for this call", turn: "until the agent's turn ends", environment: "in this folder, for every harness", engine: "everywhere, for every harness" };
 
 const time = (at) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -36,6 +40,140 @@ export function typingItem({ avatar = null, meta }) {
   li.className = "run-message from-harness working";
   li.innerHTML = `${avatar ? `<span class="run-message-avatar">${avatar}</span>` : ""}<div class="run-message-body"><span class="run-message-meta"></span><div class="run-message-text"><span class="run-typing"><i></i><i></i><i></i></span></div></div>`;
   li.querySelector(".run-message-meta").textContent = meta;
+  return li;
+}
+
+/** What an approval asks, in the user's terms: which agent, which tool, on what, why, and until when. */
+function approvalText(asked) {
+  const who = asked.agentName ?? (asked.parent ? "A subagent" : "The agent");
+  const on = asked.patterns?.length ? ` on ${asked.patterns.map((pattern) => `\`${pattern.replaceAll("`", "'")}\``).join(", ")}` : "";
+  const lines = [`${who} asks to run **${asked.tool ?? "a tool"}**${on}.`];
+  if (asked.reason) lines.push(asked.reason);
+  if (asked.expiresAt) {
+    const until = new Date(asked.expiresAt);
+    if (!Number.isNaN(until.getTime())) lines.push(`_Unanswered, it is refused at ${until.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}._`);
+  }
+  return lines.join("\n\n");
+}
+
+/** What became of an approval or questions, in a few words. */
+function outcomeText(asked) {
+  if (asked.outcome === "allowed") {
+    const choice = asked.answer?.choice;
+    if (choice === "always") return `Always allowed ${LASTS[asked.answer.lasts ?? asked.lasts] ?? ""}`.trim();
+    return choice === "allow-rest-full" ? "Allowed for the rest of the turn" : "Allowed once";
+  }
+  if (asked.outcome === "rejected") return asked.answer?.feedback ? `Rejected: ${asked.answer.feedback}` : "Rejected";
+  if (asked.outcome === "answered") {
+    const picked = (asked.answer?.answers ?? []).flatMap((item) => [...item.selected, ...(item.custom ? [item.custom] : [])]);
+    return picked.length ? `Answered: ${picked.join(", ")}` : "Answered";
+  }
+  if (asked.outcome === "expired") return "Expired: no answer came in time";
+  return asked.outcome === "cancelled" ? "Cancelled" : "Closed";
+}
+
+/**
+ * An approval or questions a harness asks, where it happened in the chat: what is asked, and buttons for the choices
+ * (an approval: allow once, always, or reject; questions: their options and words of one's own), sent with
+ * `act(method, url, body)`. Once answered, it says what became of it and offers nothing.
+ */
+export function interactionItem({ asked, runId, label, avatar = null, act }) {
+  const li = document.createElement("li");
+  li.className = `run-message from-harness run-ask${asked.outcome ? ` answered ${asked.outcome}` : ""}`;
+  li.innerHTML = `${avatar ? `<span class="run-message-avatar">${avatar}</span>` : ""}<div class="run-message-body"><span class="run-message-meta"></span><div class="run-message-text md"></div></div>`;
+  const body = li.querySelector(".run-message-body");
+  const text = li.querySelector(".run-message-text");
+  li.querySelector(".run-message-meta").textContent = `${label} ${asked.kind === "approval" ? "asks to go on" : "asks you"} · ${time(asked.at)}${asked.outcome ? ` · ${outcomeText(asked)}` : ""}`;
+  const answer = (payload) => act("POST", `/api/runs/${runId}/interactions/${asked.id}`, payload);
+  const chip = (caption, onClick, title = "") => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "run-chip";
+    button.textContent = caption;
+    if (title) button.title = title;
+    button.addEventListener("click", onClick);
+    return button;
+  };
+  if (asked.kind === "approval") {
+    text.append(renderMarkdown(approvalText(asked)));
+    if (asked.outcome) return li;
+    const actions = document.createElement("div");
+    actions.className = "run-queued-actions run-ask-options";
+    const offered = asked.choices ?? ["once", "reject"];
+    const captions = {
+      once: ["Allow once", "Let this call run"],
+      always: ["Always allow", `Let calls like this run without asking${asked.always?.length ? `: ${asked.always.join(", ")}` : ""}`],
+      "allow-rest-full": ["Allow the rest of the turn", "Let every call run until the agent's turn ends"],
+      reject: ["Reject", "Refuse this call"],
+    };
+    // "Always" lasts as long as the approval says, unless the user picks another of the times it may last.
+    let lasts = null;
+    if (offered.includes("always")) {
+      lasts = document.createElement("select");
+      lasts.className = "run-ask-own run-ask-lasts";
+      lasts.setAttribute("aria-label", "How long Always allow lasts");
+      for (const value of APPROVAL_LASTS) lasts.append(new Option(LASTS[value], value, false, value === (asked.lasts ?? "once")));
+    }
+    let feedback = null;
+    if (asked.feedback && offered.includes("reject")) {
+      feedback = document.createElement("input");
+      feedback.className = "run-ask-own";
+      feedback.maxLength = LIMITS.feedback;
+      feedback.placeholder = "Why reject? The agent reads this (optional)";
+      feedback.setAttribute("aria-label", "Feedback with a rejection");
+    }
+    for (const choice of offered.filter((item) => captions[item])) {
+      actions.append(
+        chip(captions[choice][0], () => {
+          const words = choice === "reject" ? feedback?.value.trim() : "";
+          answer({ choice, ...(words ? { feedback: words } : {}), ...(choice === "always" && lasts ? { lasts: lasts.value } : {}) });
+        }, captions[choice][1]),
+      );
+    }
+    if (lasts) actions.append(lasts);
+    body.append(actions);
+    if (feedback) body.append(feedback);
+    return li;
+  }
+  const picked = new Map();
+  const words = new Map();
+  for (const question of asked.questions ?? []) {
+    const part = document.createElement("div");
+    part.className = "run-ask-question";
+    part.append(renderMarkdown([question.header ? `**${question.header}**` : "", question.question, question.detail ?? ""].filter(Boolean).join("\n\n")));
+    text.append(part);
+    if (asked.outcome) continue;
+    picked.set(question.id, new Set());
+    const options = document.createElement("div");
+    options.className = "run-queued-actions run-ask-options";
+    for (const option of question.options ?? []) {
+      const button = chip(option.label, () => {
+        const chosen = picked.get(question.id);
+        if (!question.multiSelect) {
+          chosen.clear();
+          for (const other of options.querySelectorAll(".run-chip")) other.classList.remove("chosen");
+        }
+        if (chosen.has(option.label)) chosen.delete(option.label);
+        else chosen.add(option.label);
+        button.classList.toggle("chosen", chosen.has(option.label));
+      }, option.description ?? "");
+      options.append(button);
+    }
+    const own = document.createElement("input");
+    own.className = "run-ask-own";
+    own.placeholder = question.options?.length ? "Or say it in your own words" : "Your answer";
+    own.setAttribute("aria-label", `Answer to: ${question.question}`);
+    words.set(question.id, own);
+    part.append(options, own);
+  }
+  if (asked.outcome) return li;
+  const actions = document.createElement("div");
+  actions.className = "run-queued-actions";
+  actions.append(
+    chip("Send", () => answer({ answers: [...picked].map(([id, chosen]) => ({ id, selected: [...chosen], ...(words.get(id).value.trim() ? { custom: words.get(id).value.trim() } : {}) })) })),
+    chip("Dismiss", () => answer({ cancelled: true }), "Answer nothing: the agent is told you dismissed it"),
+  );
+  body.append(actions);
   return li;
 }
 

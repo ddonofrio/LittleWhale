@@ -76,6 +76,7 @@ export default {
     { id: "window-budget", text: "With a window of 8192 tokens, a request whose prompt is estimated at about half of it carries a thinking budget that leaves the answer a quarter of the room.", on: "scripted" },
     { id: "inline-think-split", text: "An answer <think>a</think>b ends as reasoning a and text b; a <think> never closed is all reasoning; text with no opening tag is the answer as written.", on: "scripted" },
     { id: "inline-streams-live", text: "With the split on, an answer without a tag streams to the client while the model writes it, and a stream that breaks after text counts as output.", on: "scripted" },
+    { id: "declared-efforts", text: "An agent's model on a custom route, with effort high, is refused without the levels it offers, and sends reasoning_effort high once the definition says it offers low and high.", on: "scripted" },
     { id: "template-opened-thought", text: "For an agent whose template opens the thought, a request that thinks streams reasoning from its first character, then the answer after the closing tag.", on: "scripted" },
   ],
   /**

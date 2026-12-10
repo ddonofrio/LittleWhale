@@ -34,7 +34,7 @@ Unsloth Studio (AGPL-3.0, commit 2453070): the small-Qwen thinking default and i
 
 ## Limits
 
-- An effort is not clamped to the levels a model offers (Unsloth Studio's `_clamp_reasoning_effort_to_levels`): the definition does not say which levels a model offers, and DeepSeek Harness refuses at start an effort a route's catalog lacks; a custom route offers none.
+- An effort is not clamped to the levels a model offers (Unsloth Studio's `_clamp_reasoning_effort_to_levels`). DeepSeek Harness refuses at start an effort its route lacks. A model the definition gives `efforts` declares those levels on a route the catalog does not describe, such as a custom route, which otherwise offers none; an effort outside them is still refused, not moved to the nearest.
 - `preserveThinking: template` cannot read the server's template, so it sends nothing.
 - The window budget room is capped at the request's output cap, which DeepSeek Harness always sets to the room it computes; Unsloth Studio keeps its own budget when the cap is below the room.
 - `foreignReasoning` (another model's thoughts in history) is not offered: pi-ai drops them, which is the `drop` choice; `as-text` and `keep` would need DeepSeek Harness to rewrite the request.

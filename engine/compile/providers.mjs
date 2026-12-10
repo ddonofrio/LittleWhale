@@ -100,14 +100,37 @@ export function routeName(provider, providers, catalog) {
   return !shared && catalog(provider.kind) ? provider.kind : `lw-${provider.id}`;
 }
 
-/** A model of an agent as a route lists it, with what the definition says about it. */
-function modelEntry(model) {
+/**
+ * The reasoning levels a model offers, as DeepSeek Harness's `llm-pi-ai` route declares them on a model profile
+ * (`reasoningEfforts`): each level with the value the request sends for it, the level's own name, and not thinking
+ * (`none` or `off`) as `off` sending nothing. A model that offers only not thinking does not reason (`false`).
+ * Undefined when the definition does not say.
+ * @param {string[] | undefined} efforts
+ * @returns {false | Record<string, string | null> | undefined}
+ */
+export function reasoningEfforts(efforts) {
+  if (!efforts?.length) return undefined;
+  const declared = {};
+  for (const level of efforts) {
+    if (level === "none" || level === "off") declared.off = null;
+    else declared[level] = level;
+  }
+  return Object.keys(declared).some((level) => level !== "off") ? declared : false;
+}
+
+/**
+ * A model of an agent as a route lists it, with what the definition says about it. The reasoning levels go only
+ * on a model the runtime's catalog does not describe (`described` false): a catalogued model keeps the catalog's.
+ */
+function modelEntry(model, described = false) {
+  const efforts = described ? undefined : reasoningEfforts(model.efforts);
   return {
     id: model.modelId,
     ...(model.name ? { name: model.name } : {}),
     ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
     ...(model.maxOutput ? { maxTokens: model.maxOutput } : {}),
     ...(model.input ? { input: [...model.input] } : {}),
+    ...(efforts !== undefined ? { reasoningEfforts: efforts } : {}),
   };
 }
 
@@ -140,14 +163,14 @@ export function runtimeRoutes(definition, { baseURLs, catalog }) {
     const api = WIRE[provider.api];
     const known = name === provider.kind ? catalog(provider.kind) : null;
     if (!known) {
-      Object.assign(route, { api, models: models.map(modelEntry) });
+      Object.assign(route, { api, models: models.map((model) => modelEntry(model)) });
     } else {
       const missing = models.filter((model) => !known.has(model.modelId));
       const others = models.filter((model) => known.has(model.modelId) && known.get(model.modelId) !== api);
       if (missing.length && others.length) {
         notes.push(`${provider.id}: DeepSeek Harness's catalog does not describe ${missing.map((model) => model.modelId).join(", ")}, and cannot serve it beside ${others.map((model) => model.modelId).join(", ")}, which speak another protocol.`);
       } else if (missing.length) {
-        Object.assign(route, { api, models: models.map(modelEntry) });
+        Object.assign(route, { api, models: models.map((model) => modelEntry(model, known.has(model.modelId))) });
       }
     }
     routes[name] = route;

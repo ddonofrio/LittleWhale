@@ -1,0 +1,172 @@
+// A run on the real server and engine, against the engine's scripted model: a workflow from the user to one harness
+// is launched over HTTP; its agent writes a file in the run's environment, takes a steered message at its next step,
+// asks to write outside the folder and does once the approval is answered, and answers; the node's trace holds the
+// turn; and a restarted server continues the same conversation.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { call, lastUserText, say, startScriptedModel } from "../../../engine/testing/scripted-model/index.mjs";
+
+const SERVER = fileURLToPath(new URL("../../server.mjs", import.meta.url));
+const WRITE = "vendor/deepseek-harness/files/write.json";
+
+/** Start the server on `home` and `port`; resolves once it listens, with a function that stops it. */
+async function startServer(home, port) {
+  const child = spawn(process.execPath, [SERVER], {
+    env: { ...process.env, PORT: String(port), HOST: "127.0.0.1", LITTLEWHALE_HOME: home },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let errors = "";
+  child.stderr.on("data", (chunk) => (errors += chunk));
+  await new Promise((resolve, reject) => {
+    child.stdout.once("data", resolve);
+    child.once("exit", () => reject(new Error(`The server did not start.\n${errors}`)));
+  });
+  const stop = async () => {
+    if (child.exitCode !== null) return;
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    child.kill("SIGTERM");
+    await exited;
+  };
+  return Object.assign(stop, { errors: () => errors });
+}
+
+/**
+ * Wait until `check()` gives something, polling every 50 ms, for at most `ms`: a runtime starts slowly when the
+ * end-to-end tests run side by side. `more()` adds what explains a timeout, such as the server's errors.
+ */
+async function until(check, what, ms = 120_000, more = () => "") {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}.\n${more()}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+/** Every file under `folder` whose name is `name`. */
+async function findFiles(folder, name) {
+  const found = [];
+  for (const dirent of await readdir(folder, { withFileTypes: true, recursive: true })) {
+    if (dirent.isFile() && dirent.name === name) found.push(join(dirent.parentPath, dirent.name));
+  }
+  return found;
+}
+
+test("a run's harness works on the engine: files, answer, steering, approval, trace, and a restart", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "littlewhale-e2e-"));
+  const away = await realpath(await mkdtemp(join(tmpdir(), "littlewhale-away-")));
+  t.after(() => Promise.all([rm(home, { recursive: true, force: true, maxRetries: 5 }), rm(away, { recursive: true, force: true })]));
+
+  let release;
+  const steered = new Promise((resolve) => (release = resolve));
+  const model = await startScriptedModel({
+    models: {
+      lead: {
+        contextWindow: 32_000,
+        maxOutput: 4096,
+        script: [
+          call("write", { file_path: "a.txt", content: "hello" }, { until: () => steered }),
+          call("write", { file_path: join(away, "b.txt"), content: "allowed" }),
+          say("All done."),
+          say("Still here."),
+        ],
+      },
+    },
+  });
+  t.after(() => model.close());
+
+  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  const base = `http://127.0.0.1:${port}`;
+  const api = async (method, path, body) => {
+    const response = await fetch(base + path, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    const answer = await response.json();
+    assert.ok(response.ok, `${method} ${path}: ${response.status} ${JSON.stringify(answer)}`);
+    return answer;
+  };
+  let stop = await startServer(home, port);
+  t.after(() => stop());
+
+  // A provider on the scripted model, an agent that writes, a harness asking before a call leaves its folder.
+  const provider = await api("POST", "/api/providers", { kind: "custom", name: "Scripted", baseURL: model.baseURL, api: "openai" });
+  const agent = await api("POST", "/api/agents", { name: "Writer", models: [{ providerId: provider.id, modelId: "lead" }], prompts: [{ text: "You write files." }], tools: [WRITE] });
+  const swarm = await api("POST", "/api/swarms", { name: "Solo", agents: [{ agentId: agent.id, startOnLaunch: true }] });
+  const harness = await api("POST", "/api/harnesses", { name: "Doer", preset: "kilo", swarmIds: [swarm.id], compaction: { all: { pruneToolResults: false } } });
+  const workflow = await api("POST", "/api/workflows", {
+    name: "Chat",
+    startId: "u",
+    nodes: [
+      { id: "u", kind: "user", label: "User", x: 0, y: 0 },
+      { id: "h", kind: "harness", harnessId: harness.id, label: "Doer", x: 200, y: 0 },
+    ],
+    edges: [
+      { from: "u", to: "h" },
+      { from: "h", to: "u" },
+    ],
+  });
+  const run = await api("POST", "/api/runs", { workflowId: workflow.id, name: "Chat", logGroup: { name: "Chat" }, environment: { name: "Chat" } });
+  const readRun = async () => (await api("GET", "/api/runs")).runs.find((item) => item.id === run.id);
+
+  await api("POST", `/api/runs/${run.id}/messages`, { text: "Write a.txt." });
+  // A harness that cannot start answers with why, in red: the test says so at once instead of waiting.
+  await until(async () => {
+    if (model.requestsFor("lead").length === 1) return true;
+    const last = (await readRun()).messages.at(-1);
+    if (last.error) throw new Error(`The harness could not start: ${last.text}`);
+    return false;
+  }, "the first model request", undefined, () => stop.errors());
+
+  // A message written while the harness works waits in the queue; steered, it reaches the agent's next step.
+  const queued = await api("POST", `/api/runs/${run.id}/messages`, { text: "Mention the color blue." });
+  await api("POST", `/api/runs/${run.id}/queue/${queued.queue[0].id}/steer`);
+  release();
+
+  // The write outside the folder waits for an approval, which the API lists and answers.
+  const [approval] = await until(async () => {
+    const open = (await api("GET", `/api/runs/${run.id}/interactions`)).interactions;
+    return open.length ? open : null;
+  }, "the approval");
+  // The preset decides what an approval offers; allowing once and rejecting are always among it.
+  assert.deepEqual([approval.kind, approval.tool, approval.agentName], ["approval", "write", "Writer"]);
+  assert.ok(approval.choices.includes("once") && approval.choices.at(-1) === "reject", `offered ${approval.choices}`);
+  await api("POST", `/api/runs/${run.id}/interactions/${approval.id}`, { choice: "once" });
+
+  const answered = await until(async () => {
+    const current = await readRun();
+    return current.turn === "u" && current.messages.at(-1).from === "h" ? current : null;
+  }, "the answer");
+  assert.equal(answered.messages.at(-1).text, "All done.");
+  assert.equal(answered.interactions[0].outcome, "allowed");
+  const environment = (await api("GET", "/api/environments")).environments.find((item) => item.id === run.environmentId);
+  assert.equal(await readFile(join(environment.folder, "a.txt"), "utf8"), "hello");
+  assert.equal(await readFile(join(away, "b.txt"), "utf8"), "allowed");
+  const [, second] = model.requestsFor("lead");
+  assert.ok(JSON.stringify(second.body.messages).includes("Mention the color blue."), "the steered message reached the second step");
+
+  // The node's trace holds the turn, and names the agent behind its session.
+  const [trace] = await findFiles(join(home, "logs"), "h.trace.jsonl");
+  const lines = (await readFile(trace, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+  const types = lines.map((line) => line.type);
+  for (const type of ["littlewhale/agent", "turn/start", "tool/call", "assistant/message", "turn/end"]) assert.ok(types.includes(type), `the trace has ${type}`);
+  assert.equal(lines.find((line) => line.type === "littlewhale/agent").data.name, "Writer");
+
+  // A restarted server continues the same conversation.
+  await stop();
+  stop = await startServer(home, port);
+  await api("POST", `/api/runs/${run.id}/messages`, { text: "Are you there?" });
+  const again = await until(async () => {
+    const current = await readRun();
+    return current.turn === "u" && current.messages.at(-1).text === "Still here." ? current : null;
+  }, "the answer after the restart");
+  assert.equal(again.sessions.h, answered.sessions.h);
+  const fourth = model.requestsFor("lead")[3];
+  // A preset may add its own context around a message (Kilo's environment details): the message is there.
+  assert.ok(lastUserText(fourth).includes("Are you there?"), "the message after the restart reached the model");
+  assert.ok(JSON.stringify(fourth.body.messages).includes("Write a.txt."), "the conversation before the restart is still there");
+  model.assertDone();
+});

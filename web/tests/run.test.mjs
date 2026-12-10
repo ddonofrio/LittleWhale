@@ -7,8 +7,13 @@ import {
   folderName,
   freeName,
   harnessAnswer,
+  closeInteraction,
   harnessNote,
+  harnessNotice,
   inputFor,
+  interactionResponse,
+  openInteraction,
+  openInteractions,
   interruptRun,
   nodeMessage,
   normalizeRun,
@@ -162,4 +167,89 @@ test("a working harness's note reaches its users and leaves the run as it was", 
   assert.deepEqual([noted.turn, noted.waitingOn], [talking.turn, talking.waitingOn]);
   assert.equal(inputFor(noted, "a"), "Make it");
   assert.ok(harnessNote(noted, "u", "Hi").error);
+});
+
+test("the engine's notes about a harness show once each, as its own, and are nobody's input", () => {
+  const talking = sendFromUser(run, "Make it", "t0").run;
+  const noticed = harnessNotice(talking, "a", "Coder: the engine does not run python yet.", { level: "warn", at: "t1" }).run;
+  assert.deepEqual(noticed.messages.at(-1), { id: "m2", from: "a", to: ["u"], text: "Coder: the engine does not run python yet.", at: "t1", notice: "warn" });
+  assert.equal(harnessNotice(noticed, "a", "Coder: the engine does not run python yet.").run.messages.length, 2);
+  assert.equal(inputFor(noticed, "a"), "Make it");
+  assert.deepEqual([noticed.turn, noticed.waitingOn], [talking.turn, talking.waitingOn]);
+});
+
+test("a run holds a harness's approval until it is answered, and checks the answer", () => {
+  const talking = sendFromUser(run, "Make it", "t0").run;
+  const request = {
+    id: "i1",
+    kind: "approval",
+    session: "s",
+    parent: null,
+    agent: "a1",
+    agentName: "Coder",
+    tool: "write",
+    call: "c1",
+    reason: "write wants to reach /etc",
+    permission: "external_directory",
+    patterns: ["/etc/x"],
+    always: ["/etc/*"],
+    lasts: "environment",
+    choices: ["once", "always", "reject"],
+    feedback: true,
+    expiresAt: "2026-12-11T10:05:00.000Z",
+  };
+  const asked = openInteraction(talking, "a", request, "t1").run;
+  const [approval] = openInteractions(asked);
+  assert.deepEqual(approval, {
+    id: "x1",
+    node: "a",
+    engineId: "i1",
+    session: "s",
+    kind: "approval",
+    at: "t1",
+    agent: "a1",
+    agentName: "Coder",
+    parent: null,
+    tool: "write",
+    reason: "write wants to reach /etc",
+    permission: "external_directory",
+    patterns: ["/etc/x"],
+    always: ["/etc/*"],
+    lasts: "environment",
+    choices: ["once", "always", "reject"],
+    feedback: true,
+    expiresAt: "2026-12-11T10:05:00.000Z",
+    outcome: null,
+    answer: null,
+  });
+  assert.deepEqual(interactionResponse(approval, { choice: "always", lasts: "turn" }), { response: { choice: "always", lasts: "turn" } });
+  assert.deepEqual(interactionResponse(approval, { choice: "reject", feedback: " not there " }), { response: { choice: "reject", feedback: "not there" } });
+  // Only what the approval offers: no answer it does not list, no feedback but on a rejection, no lasts but with always.
+  assert.ok(interactionResponse(approval, { choice: "allow-rest-full" }).error);
+  assert.ok(interactionResponse(approval, { choice: "once", feedback: "ok" }).error);
+  assert.ok(interactionResponse(approval, { choice: "once", lasts: "turn" }).error);
+  assert.ok(interactionResponse(approval, { choice: "always", lasts: "forever" }).error);
+  assert.ok(interactionResponse({ ...approval, feedback: false }, { choice: "reject", feedback: "why" }).error);
+  const answered = closeInteraction(asked, "x1", "allowed", { choice: "once" }).run;
+  assert.deepEqual(openInteractions(answered), []);
+  assert.deepEqual([answered.interactions[0].outcome, answered.interactions[0].answer], ["allowed", { choice: "once" }]);
+  assert.equal(closeInteraction(answered, "x1", "cancelled").run.interactions[0].outcome, "allowed");
+  assert.deepEqual(normalizeRun(answered, normalizeWorkflow).interactions, answered.interactions);
+  assert.deepEqual(restartRun(answered, workflow).interactions, []);
+});
+
+test("an approval offers what the engine says, reject always, and closes as expired or cancelled", () => {
+  const asked = openInteraction(run, "a", { id: "i2", kind: "approval", session: "s", tool: "bash", choices: ["once", "sometimes"] }, "t1").run;
+  const [approval] = openInteractions(asked);
+  assert.deepEqual([approval.choices, approval.feedback, approval.patterns, approval.agentName], [["once", "reject"], false, [], null]);
+  assert.equal(closeInteraction(asked, "x1", "expired").run.interactions[0].outcome, "expired");
+  assert.equal(closeInteraction(asked, "x1", "vanished").run.interactions[0].outcome, "cancelled");
+});
+
+test("questions are answered with options and words of one's own, or dismissed", () => {
+  const asked = openInteraction(run, "a", { id: "i2", kind: "question", session: "s", questions: [{ id: "q1", question: "Which?", options: [{ label: "A" }, { label: "B" }] }] }, "t1").run;
+  const [question] = openInteractions(asked);
+  assert.deepEqual(interactionResponse(question, { answers: [{ id: "q1", selected: ["A"], custom: " and more " }] }), { response: { answers: [{ id: "q1", selected: ["A"], custom: "and more" }] } });
+  assert.deepEqual(interactionResponse(question, { cancelled: true }), { response: { cancelled: true } });
+  assert.ok(interactionResponse(question, { answers: [{ id: "q9", selected: [] }] }).error);
 });

@@ -3391,6 +3391,56 @@ body {
   display: none;
 }
 
+.run-chip.chosen {
+  background: rgb(189 170 241 / 0.28);
+}
+
+/* An approval or questions a harness asks: dashed while it waits, dimmed once answered. */
+.run-message.run-ask .run-message-text {
+  border: 1px dashed rgb(189 170 241 / 0.55);
+}
+
+.run-message.run-ask.answered .run-message-text {
+  opacity: 0.7;
+}
+
+/* An approval nobody answered in time, or that was withdrawn, reads struck through. */
+.run-message.run-ask.expired .run-message-text,
+.run-message.run-ask.cancelled .run-message-text {
+  font-style: italic;
+  text-decoration: line-through;
+  text-decoration-color: rgb(221 221 221 / 0.4);
+}
+
+.run-ask-question + .run-ask-question {
+  margin-top: 8px;
+}
+
+.run-ask-options {
+  flex-wrap: wrap;
+  margin: 6px 0;
+}
+
+.run-ask-own {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 3px 8px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  border-radius: 6px;
+  background: rgb(30 30 34 / 0.6);
+  color: var(--lw-light);
+  font: 12px/1.5 var(--lw-font);
+}
+
+.run-ask-lasts {
+  width: auto;
+}
+
+.run-ask-own:focus-visible {
+  outline: none;
+  border-color: var(--lw-lilac);
+}
+
 .run-typing {
   display: inline-flex;
   gap: 4px;

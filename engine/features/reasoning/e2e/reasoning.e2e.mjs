@@ -135,3 +135,18 @@ test("two agents of one harness read a template-opened thought each by its own s
   const blocks = answered().data.message.content;
   assert.equal(blocks.filter((block) => block.type === "text").map((block) => block.text).join(""), text);
 });
+
+test("an effort a custom route refused is accepted once the model says the levels it offers", async (t) => {
+  covers(t, "reasoning#declared-efforts");
+  const lead = (extra) => ({ features: FEATURES, agents: [{ models: [{ providerId: "scripted", modelId: "thinker", contextWindow: 32768, maxOutput: 4096, effort: "high", ...extra }] }], options: { reasoning: BASE }, script: [], routes: [{ match: (request) => request.model === "thinker", respond: say("Done.") }] });
+  // Without the levels, the route offers none, and DeepSeek Harness refuses the effort.
+  const refused = await harness(t, lead({})).then(
+    async (h) => h.send("Hello.").then((answer) => answer.error, () => true),
+    () => true,
+  );
+  assert.equal(refused, true);
+  const h = await harness(t, lead({ efforts: ["none", "low", "high"] }));
+  const answer = await h.send("Hello.");
+  assert.equal(answer.error, false);
+  assert.equal(h.model.requests[0].body.reasoning_effort, "high");
+});

@@ -236,9 +236,20 @@ test("a model's listing fields must be well formed", () => {
   assert.deepEqual(paths(changed((definition) => { definition.agents[0].models[0].input = "text"; })), ["agents[0].models[0].input"]);
 });
 
+test("a model may say the reasoning levels it offers, each a known level, once", () => {
+  const ok = check(changed((definition) => { definition.agents[0].models[0].efforts = ["none", "low", "high"]; }));
+  assert.deepEqual(ok.problems, []);
+  assert.deepEqual(ok.definition.agents[0].models[0].efforts, ["none", "low", "high"]);
+  assert.deepEqual(check(changed((definition) => { definition.agents[0].models[0].efforts = ["low", "huge", "low"]; })).problems, [
+    { path: "agents[0].models[0].efforts[1]", message: 'Effort "huge" is not a reasoning level. Use none, off, minimal, low, medium, high, xhigh, max.' },
+    { path: "agents[0].models[0].efforts[2]", message: 'Effort "low" is listed twice. List each level once.' },
+  ]);
+  assert.deepEqual(paths(changed((definition) => { definition.agents[0].models[0].efforts = []; })), ["agents[0].models[0].efforts"]);
+});
+
 test("an unknown field of a model is a problem", () => {
   assert.deepEqual(check(changed((definition) => { definition.agents[0].models[0].context = 4096; })).problems, [
-    { path: "agents[0].models[0].context", message: 'Unknown model field "context". Use providerId, modelId, effort, sampling, name, contextWindow, maxOutput, input.' },
+    { path: "agents[0].models[0].context", message: 'Unknown model field "context". Use providerId, modelId, effort, efforts, sampling, name, contextWindow, maxOutput, input.' },
   ]);
 });
 

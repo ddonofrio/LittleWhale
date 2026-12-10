@@ -2,6 +2,8 @@
 // layout (icon positions) on disk behind /api/desktop, the inference providers behind /api/providers, and the
 // models those providers serve behind /api/models, the agents behind /api/agents, the swarms behind /api/swarms,
 // the harnesses behind /api/harnesses, the workflows behind /api/workflows, their runs behind /api/runs (runs-api.mjs), and the prompt and tool libraries behind /api/prompts and /api/tools.
+// The server starts one engine (engine/index.mjs) on the LittleWhale home folder, which runs the harnesses of every
+// run, and closes it when it stops.
 // POST /api/reset deletes all of it but the providers, which {"providers": true} deletes too.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -19,7 +21,7 @@ import { migrateToolPaths } from "./tool-consolidation.mjs";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 import { CUSTOM, CUSTOM_APIS, catalogEntry } from "./public/provider-catalog.js";
 import { normalizeHarness } from "./public/harness.js";
-import { TOOLS as SWARM_TOOL_FILES, normalizeSwarm } from "./public/swarm.js";
+import { normalizeSwarm } from "./public/swarm.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { runsApi } from "./runs-api.mjs";
 import { WIZARD, readBuiltins } from "./builtins.mjs";
@@ -59,7 +61,16 @@ const MAX_WORKFLOW_BODY = 128 * 1024; // a workflow holds its nodes and arrows
 let writing = Promise.resolve(); // serializes updates of the state files
 /** Run `task` after every update already queued, and before any queued later. */
 const serialize = (task) => (writing = writing.catch(() => {}).then(task));
-const handleRuns = runsApi({ home, readJson, json, writeState, serialize, readWorkflows: () => listWorkflows(), runtimeContext: () => runtimeContext() });
+/**
+ * The server's engine, started once on the LittleWhale home folder, where DeepSeek Harness's sessions of earlier
+ * runs already are. It is loaded here rather than imported, so the server starts whatever state the engine is in;
+ * it rejects, with the reason, when it cannot start, such as when DeepSeek Harness is not built.
+ */
+const engine = import("../engine/index.mjs").then(({ createEngine }) =>
+  createEngine({ home, log: (level, message) => level !== "debug" && console.error(`LittleWhale engine (${level}): ${message}`) }),
+);
+engine.catch((error) => console.error(`LittleWhale: the engine could not start. ${error?.message ?? error}`));
+const handleRuns = runsApi({ home, readJson, json, writeState, serialize, readWorkflows: () => listWorkflows(), runtimeContext: () => runtimeContext(), engine: () => engine });
 const handleWizard = wizardApi({
   json,
   readJson,
@@ -69,17 +80,44 @@ const handleWizard = wizardApi({
   readWizardModel: async () => (await readWizardState()).model ?? null,
   setWizardModel: (model) => serialize(() => writeState(wizardFile, { model })),
 });
-// Closing the server closes the DeepSeek Harness runtimes of the runs; running runs resume on the next start.
+// Closing the server closes the runs' nodes and the engine; running runs go on at the next start.
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, () => {
-    handleRuns.closeAll().finally(() => process.exit(0));
+    handleRuns
+      .closeAll()
+      .then(() => engine.then((started) => started.close(), () => {}))
+      .finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 8000).unref();
   });
 }
 
-/** What the runtime needs to run a harness: the saved definitions, provider keys, prompt texts, and tool ids. */
+/** How long a provider's model listing is reused for the definitions of runs, in milliseconds. */
+const LISTING_TTL = 60_000;
+const listingCache = new Map(); // provider id -> {at, models}
+
+/** The model listings of some providers, by provider id, each asked at most once a minute. */
+async function providerListings(ids) {
+  const providers = (await readProviders()).filter((provider) => ids.includes(provider.id));
+  const entries = await Promise.all(
+    providers.map(async (provider) => {
+      const known = listingCache.get(provider.id);
+      if (known && Date.now() - known.at < LISTING_TTL) return [provider.id, known.models];
+      const answer = await checkProvider(provider).catch(() => ({ models: null }));
+      const models = answer.models ?? [];
+      if (answer.models) listingCache.set(provider.id, { at: Date.now(), models });
+      return [provider.id, models];
+    }),
+  );
+  return Object.fromEntries(entries);
+}
+
+/**
+ * What a harness's definition is built from: the saved harnesses, swarms, agents, and providers (with keys), the
+ * prompt texts and tool ids, the saved sampling settings, the environment (for keys no provider saved), and the
+ * providers' model listings.
+ */
 async function runtimeContext() {
-  const [harnesses, swarms, agents, providers] = await Promise.all([listHarnesses(), listSwarms(), listAgents(), readProviders()]);
+  const [harnesses, swarms, agents, providers, modelSettings] = await Promise.all([listHarnesses(), listSwarms(), listAgents(), readProviders(), readModelSettings()]);
   const prompts = new Map();
   const toolIds = new Map();
   for (const agent of agents) {
@@ -90,13 +128,7 @@ async function runtimeContext() {
       if (!toolIds.has(path)) toolIds.set(path, (await readTool(path))?.id ?? path);
     }
   }
-  // LittleWhale's own swarm tools, which its Cordis plugin registers with these descriptions and parameters.
-  const toolSpecs = new Map();
-  for (const path of Object.values(SWARM_TOOL_FILES).filter((file) => file.startsWith("littlewhale/"))) {
-    const tool = await readTool(path);
-    if (tool) toolSpecs.set(tool.id, { description: tool.prompt?.text ?? tool.summary, parameters: tool.parameters });
-  }
-  return { harnesses, swarms, agents, providers, prompts, toolIds, toolSpecs };
+  return { harnesses, swarms, agents, providers, prompts, toolIds, modelSettings, env: process.env, listings: providerListings };
 }
 
 createServer(async (req, res) => {
@@ -144,8 +176,8 @@ async function api(req, res, path) {
   }
   if (path === "/api/tools" && req.method === "GET") {
     // The Tools view says what this installation's engine runs; the engine is asked once, on the first request.
-    const engine = await engineFamilies(join(home, "engine"));
-    await libraryApi(req, res, (folder) => listTools(folder, engine), (file) => readTool(file, engine), allTools);
+    const families = await engineFamilies(() => engine);
+    await libraryApi(req, res, (folder) => listTools(folder, families), (file) => readTool(file, families), allTools);
     return;
   }
   if (path === "/api/models" && req.method === "GET") {

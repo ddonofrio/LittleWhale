@@ -35,6 +35,8 @@
  * @property {string} providerId  the id of one of the definition's providers
  * @property {string} modelId  the model's id at that provider
  * @property {string} [effort]  the reasoning effort; left out, the model keeps its own
+ * @property {string[]} [efforts]  the reasoning levels the model offers (`none` or `off`, `minimal`, `low`, `medium`,
+ *   `high`, `xhigh`, `max`), from what the client knows of it; left out, the runtime's catalog decides
  * @property {Sampling} [sampling]
  * @property {string} [name]  what a provider's listing calls the model, for display
  * @property {number} [contextWindow]  tokens, from a provider's listing, for models the runtime's catalog does not describe

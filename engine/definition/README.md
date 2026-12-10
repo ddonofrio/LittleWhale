@@ -109,6 +109,7 @@ The tools and options above are only accepted once a family lists `read`, `grep`
 | `models[].providerId` | The id of one of the definition's providers | |
 | `models[].modelId` | A non-empty string | |
 | `models[].effort` | A string, when given | Left out: the model keeps its own |
+| `models[].efforts` | A non-empty array of reasoning levels, each once: `none` or `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. The levels the model offers, which a route the runtime's catalog does not describe declares ([compile](../compile/README.md)) | Left out: the catalog's levels, or none |
 | `models[].name` | A string, when given: what a provider's listing calls the model | |
 | `models[].contextWindow`, `maxOutput` | Integers of 1 or more, when given: tokens, from a provider's listing | |
 | `models[].input` | An array of `"text"` and `"image"`, each once | `["text"]` |

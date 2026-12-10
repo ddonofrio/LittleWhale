@@ -4,13 +4,41 @@
 // what they were sent. See web/README.md, "Runs".
 //
 // The rules of the turn: the user's message goes to every node its arrows reach; the harnesses among them work on
-// DeepSeek Harness (web/runtime), and when the last one has answered, the turn comes back to the user who wrote.
+// the engine (web/run-nodes.mjs), and when the last one has answered, the turn comes back to the user who wrote.
 // While harnesses work, the user may queue messages, which go out when the turn comes back, steer a queued one
 // into the harnesses' work, or stop them. A user node with no arrow out is where a workflow ends: an answer that
 // reaches it finishes the run, and shows there as its result.
 import { uniqueLabel } from "./workflow.js";
 
-export const LIMITS = { name: 120, text: 16000, messages: 1000, folder: 1024, queue: 20, context: 4000 };
+export const LIMITS = { name: 120, text: 16000, messages: 1000, folder: 1024, queue: 20, context: 4000, interactions: 200, feedback: 4000 };
+/** What an approval offers, in the engine's words: allow this call, allow such calls from now on, or refuse it. */
+/** The answers an approval may offer, as the engine names them; an approval offers some of them, `reject` always. */
+export const APPROVAL_CHOICES = ["once", "always", "allow-rest-full", "reject"];
+/** How long an "always" may last: this call, the agent's turn, every node in this folder, every node of the engine. */
+export const APPROVAL_LASTS = ["once", "turn", "environment", "engine"];
+/** What became of an interaction once closed. */
+export const INTERACTION_OUTCOMES = ["allowed", "rejected", "answered", "expired", "cancelled"];
+
+const texts = (value, max, count = 50) => (Array.isArray(value) ? value.filter((item) => typeof item === "string").map((item) => item.slice(0, max)).slice(0, count) : []);
+
+/** What an approval asks, kept in the run: the engine's fields, the asking agent's name, and what it may answer. */
+function approvalFields(request) {
+  const choices = texts(request.choices, 40).filter((choice) => APPROVAL_CHOICES.includes(choice));
+  return {
+    agent: typeof request.agent === "string" ? request.agent : null,
+    agentName: typeof request.agentName === "string" ? request.agentName.slice(0, 200) : null,
+    parent: typeof request.parent === "string" ? request.parent : null,
+    tool: typeof request.tool === "string" ? request.tool : null,
+    reason: typeof request.reason === "string" ? request.reason.slice(0, LIMITS.context) : null,
+    permission: typeof request.permission === "string" ? request.permission.slice(0, 200) : null,
+    patterns: texts(request.patterns, 2000),
+    always: texts(request.always, 2000),
+    lasts: APPROVAL_LASTS.includes(request.lasts) ? request.lasts : null,
+    choices: choices.includes("reject") ? choices : [...choices, "reject"],
+    feedback: request.feedback === true,
+    expiresAt: typeof request.expiresAt === "string" ? request.expiresAt.slice(0, 40) : null,
+  };
+}
 export const STATUSES = ["running", "paused", "stopped", "finished"];
 /** A run in progress, which shows an icon on the desktop. */
 export const isActive = (run) => run.status === "running" || run.status === "paused";
@@ -122,10 +150,86 @@ export function harnessNote(run, nodeId, text, at = new Date().toISOString()) {
   if (!note || note.length > LIMITS.text) return { error: `Write a note of 1 to ${LIMITS.text} characters.` };
   if (run.status !== "running" || !run.waitingOn.includes(nodeId)) return { error: "This harness is not working now." };
   if (run.messages.length >= LIMITS.messages) return { error: "The run holds as many messages as it can." };
+  return { run: { ...run, messages: [...run.messages, { id: `m${run.messages.length + 1}`, from: nodeId, to: usersOf(run, nodeId), text: note, at, note: true }] } };
+}
+
+/** The users a harness's arrows reach, else every user of the run: who hears what the harness says on its own. */
+function usersOf(run, nodeId) {
   const users = new Set(run.workflow.nodes.filter((node) => node.kind === "user").map((node) => node.id));
   const reached = run.workflow.edges.filter((edge) => edge.from === nodeId && users.has(edge.to)).map((edge) => edge.to);
-  const to = reached.length ? reached : [...users];
-  return { run: { ...run, messages: [...run.messages, { id: `m${run.messages.length + 1}`, from: nodeId, to, text: note, at, note: true }] } };
+  return reached.length ? reached : [...users];
+}
+
+/**
+ * The engine says something about a harness that is not an answer: a note from building its definition, or a
+ * notice while it works. It shows in the chat as the harness's, once per text, and is nobody's input.
+ */
+export function harnessNotice(run, nodeId, text, { level = "info", at = new Date().toISOString() } = {}) {
+  const notice = typeof text === "string" ? text.trim().slice(0, LIMITS.text) : "";
+  if (!notice) return { error: "A notice needs text." };
+  if (run.messages.length >= LIMITS.messages) return { error: "The run holds as many messages as it can." };
+  if (run.messages.some((m) => m.from === nodeId && m.notice && m.text === notice)) return { run };
+  return { run: { ...run, messages: [...run.messages, { id: `m${run.messages.length + 1}`, from: nodeId, to: usersOf(run, nodeId), text: notice, at, notice: level === "warn" || level === "error" ? level : "info" }] } };
+}
+
+/**
+ * A harness asks the user something: an approval of a tool call or questions. The run holds it, open, until it is
+ * answered or closed. `request` is the engine's interaction event.
+ */
+export function openInteraction(run, nodeId, request, at = new Date().toISOString()) {
+  const interactions = run.interactions ?? [];
+  if (interactions.length >= LIMITS.interactions) return { error: "The run holds as many questions as it can." };
+  const id = `x${interactions.length + 1}`;
+  const asked = {
+    id,
+    node: nodeId,
+    engineId: String(request.id),
+    session: request.session ?? null,
+    kind: request.kind === "question" ? "question" : "approval",
+    at,
+    ...(request.kind === "question" ? { questions: Array.isArray(request.questions) ? request.questions : [] } : approvalFields(request)),
+    outcome: null,
+    answer: null,
+  };
+  return { run: { ...run, interactions: [...interactions, asked] } };
+}
+
+/** An interaction of a run closes: allowed, rejected, or answered (with what was answered), expired, or cancelled. */
+export function closeInteraction(run, id, outcome, answer = null) {
+  const asked = (run.interactions ?? []).find((item) => item.id === id);
+  if (!asked) return { error: "No such question." };
+  if (!INTERACTION_OUTCOMES.includes(outcome)) outcome = "cancelled";
+  // Closed already, as the engine said: what was answered is still kept.
+  if (asked.outcome && (!answer || asked.answer)) return { run };
+  return { run: { ...run, interactions: run.interactions.map((item) => (item.id === id ? { ...item, outcome: item.outcome ?? outcome, ...(answer ? { answer } : {}) } : item)) } };
+}
+
+/** The interactions of a run that wait for an answer. */
+export const openInteractions = (run) => (run.interactions ?? []).filter((item) => !item.outcome);
+
+/**
+ * Check an answer to an interaction and give it in the engine's shape: an approval's `{choice, feedback?, lasts?}`,
+ * with a choice it offers, feedback only on a rejection that takes it, and `lasts` only with `always`; or a
+ * question's `{answers: [{id, selected, custom?}]}` or `{cancelled: true}`. Returns {response} or {error}.
+ */
+export function interactionResponse(asked, body) {
+  if (asked.kind === "approval") {
+    const offered = asked.choices ?? ["once", "reject"];
+    if (!offered.includes(body?.choice)) return { error: `Answer this approval with one of: ${offered.join(", ")}.` };
+    const feedback = typeof body.feedback === "string" ? body.feedback.trim().slice(0, LIMITS.feedback) : "";
+    if (feedback && !(body.choice === "reject" && asked.feedback)) return { error: "Only a rejection of an approval that takes feedback may carry it." };
+    if (body.lasts !== undefined && body.lasts !== null && (body.choice !== "always" || !APPROVAL_LASTS.includes(body.lasts))) {
+      return { error: `Only "always" may say how long it lasts: ${APPROVAL_LASTS.join(", ")}.` };
+    }
+    return { response: { choice: body.choice, ...(feedback ? { feedback } : {}), ...(body.lasts ? { lasts: body.lasts } : {}) } };
+  }
+  if (body?.cancelled === true) return { response: { cancelled: true } };
+  const ids = new Set((asked.questions ?? []).map((question) => question.id));
+  if (!Array.isArray(body?.answers) || !body.answers.every((item) => ids.has(item?.id) && Array.isArray(item.selected) && item.selected.every((choice) => typeof choice === "string"))) {
+    return { error: 'Answer questions with {"answers": [{"id": "<question id>", "selected": ["<option>"], "custom": "<your own words>"}]}, or {"cancelled": true}.' };
+  }
+  const answers = body.answers.map((item) => ({ id: item.id, selected: item.selected.slice(0, 50), ...(typeof item.custom === "string" && item.custom.trim() ? { custom: item.custom.trim().slice(0, LIMITS.feedback) } : {}) }));
+  return { response: { answers } };
 }
 
 /** When a user has the turn and messages wait in the queue, they go out together as that user's message. */
@@ -225,7 +329,7 @@ export const START_TEXT = "Begin the work you are here to do.";
 
 /** A run back at its start, with no messages, running on a fresh copy of its workflow. */
 export function restartRun(run, workflow) {
-  return { ...run, workflow, status: "running", ...startState(workflow), messages: [], queue: [], outcome: null, sessions: {}, startedAt: new Date().toISOString() };
+  return { ...run, workflow, status: "running", ...startState(workflow), messages: [], queue: [], interactions: [], outcome: null, sessions: {}, startedAt: new Date().toISOString() };
 }
 
 const UUID = /^[a-f0-9-]{36}$/;
@@ -234,7 +338,7 @@ const isText = (value, max) => typeof value === "string" && value.length <= max;
 /** Check a stored run and return it, or null when it is malformed. `normalizeWorkflow` checks its copy. */
 export function normalizeRun(value, normalizeWorkflow) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { id, workflowId, name, logGroupId, environmentId, status, startedAt, turn = null, waitingOn = [], replyTo = null, messages = [], sessions = {}, queue = [], outcome = null } = value;
+  const { id, workflowId, name, logGroupId, environmentId, status, startedAt, turn = null, waitingOn = [], replyTo = null, messages = [], sessions = {}, queue = [], interactions = [], outcome = null } = value;
   if (![id, workflowId, logGroupId, environmentId].every((part) => typeof part === "string" && UUID.test(part))) return null;
   if (!isText(name, LIMITS.name) || !STATUSES.includes(status) || !isText(startedAt, 40)) return null;
   const workflow = normalizeWorkflow(value.workflow);
@@ -253,5 +357,8 @@ export function normalizeRun(value, normalizeWorkflow) {
   const keptSessions = Object.fromEntries(
     Object.entries(sessions && typeof sessions === "object" ? sessions : {}).filter(([nodeId, sessionId]) => known(nodeId) && isText(sessionId, 200)),
   );
-  return { id, workflowId, name, logGroupId, environmentId, status, startedAt, workflow, turn, waitingOn, replyTo, messages: kept, sessions: keptSessions, queue: keptQueue, outcome: keptOutcome };
+  const keptInteractions = (Array.isArray(interactions) ? interactions : [])
+    .filter((item) => item && isText(item.id, 20) && known(item.node) && isText(item.engineId, 100) && (item.kind === "approval" || item.kind === "question") && isText(item.at, 40))
+    .slice(0, LIMITS.interactions);
+  return { id, workflowId, name, logGroupId, environmentId, status, startedAt, workflow, turn, waitingOn, replyTo, messages: kept, sessions: keptSessions, queue: keptQueue, interactions: keptInteractions, outcome: keptOutcome };
 }

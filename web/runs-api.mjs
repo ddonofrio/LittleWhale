@@ -3,8 +3,9 @@
 // What a run puts out goes in its log group's folder, <home>/logs/<log group>/<run id>/: run.json (the run as it is
 // now, its chat included), events.jsonl (what happened to it, one line each), and <node>.trace.jsonl (the session
 // events of each harness node's agents). Logs will grow; for now they hold what the run's views need.
-// The harnesses of a run work on DeepSeek Harness through runtime/runner.mjs: whenever a run is running and waits on
-// harnesses that are not working yet, they are sent what they have to work on.
+// The harnesses of a run work on the engine through run-nodes.mjs: whenever a run is running and waits on harnesses
+// that are not working yet, they are sent what they have to work on. A run holds the approvals and questions its
+// harnesses ask, open until answered, and the notes and notices the engine gives about them, as messages.
 //   GET    /api/runs                       {runs: [...]}, newest first, each with `activity`: what its working
 //                                          harnesses are doing
 //   POST   /api/runs                       launch one from {workflowId, name, logGroup, environment}; logGroup is
@@ -14,6 +15,10 @@
 //   POST   /api/runs/<id>/messages        the user whose turn it is writes {text}; while harnesses work, it is queued
 //   POST   /api/runs/<id>/interrupt       stop what the harnesses are doing; the turn goes to the user
 //   POST   /api/runs/<id>/queue/<q>/steer send a queued message to the working harnesses now
+//   GET    /api/runs/<id>/interactions    {interactions}: the approvals and questions that wait for an answer
+//   POST   /api/runs/<id>/interactions/<x> answer one: {choice: "once"|"always"|"reject", feedback?} for an
+//                                          approval, {answers: [{id, selected, custom?}]} or {cancelled: true}
+//                                          for questions
 //   DELETE /api/runs/<id>/queue/<q>       drop a queued message
 //   PATCH  /api/runs/<id>                 change its {name, logGroup, environment}, as in a launch, even while it runs
 //   GET    /api/runs/<id>/trace?node=<n>  {events}: what the harness node's agents did, event by event
@@ -41,14 +46,37 @@
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, extname, isAbsolute, join, normalize, relative } from "node:path";
-import { LIMITS, folderName, freeName, harnessAnswer, inputFor, harnessNote, interruptRun, isActive, nodeMessage, normalizeRun, queueMessage, restartRun, sendFromUser, startState, steerMessage, unqueue } from "./public/run.js";
+import { dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import {
+  LIMITS,
+  closeInteraction,
+  folderName,
+  freeName,
+  harnessAnswer,
+  harnessNote,
+  harnessNotice,
+  inputFor,
+  interactionResponse,
+  interruptRun,
+  isActive,
+  nodeMessage,
+  normalizeRun,
+  openInteraction,
+  openInteractions,
+  queueMessage,
+  restartRun,
+  sendFromUser,
+  startState,
+  steerMessage,
+  unqueue,
+} from "./public/run.js";
 import { normalizeWorkflow } from "./public/workflow.js";
-import { createRunner, readTrace } from "./runtime/runner.mjs";
+import { createRunNodes } from "./run-nodes.mjs";
+import { readTrace } from "./trace-log.mjs";
 import { agentTree, contextTotals, emptyStats, sumContexts, traceStats } from "./public/trace-stats.js";
-import { insideRoot } from "./runtime/cordis/harness-rules.mjs";
 
-const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|interrupt|messages|trace|files|file|insight|live))?$/;
+const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|interrupt|messages|trace|files|file|insight|live|interactions))?$/;
+const INTERACTION_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})\/interactions\/(x\d{1,6})$/;
 const NODE_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})\/nodes\/([\w-]{1,64})\/(message|stop)$/;
 const QUEUE_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})\/queue\/(q\d{1,6})(\/steer)?$/;
 const NAMED_ROUTE = /^\/api\/(log-groups|environments)\/([a-f0-9-]{36})$/;
@@ -63,12 +91,20 @@ const MAX_RUN_BODY = 64 * 1024;
 const RUN_SHAPE =
   'Expected {"workflowId": "...", "name": "Review 2026-12-09 12:00", "logGroup": {"id": "..."} or {"name": "..."}, "environment": {"id": "..."} or {"name": "...", "folder": "/absolute/path"}}.';
 
+/** Whether `path`, relative to `folder`, stays inside it. */
+function inside(folder, path) {
+  if (isAbsolute(path)) return false;
+  const full = resolve(folder, path);
+  return full.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
+}
+
 /**
  * The runs API. It gets what the server shares: its home folder, how it reads a request body and answers, writes a
- * state file, serializes updates (`serialize`), reads the saved workflows, and gathers what the runtime needs
- * (`runtimeContext`: harnesses, swarms, agents, providers with their keys, prompts, and tool ids).
+ * state file, serializes updates (`serialize`), reads the saved workflows, its engine (`engine`, a function that
+ * resolves with it), and gathers what a harness's definition needs (`runtimeContext`: harnesses, swarms, agents,
+ * providers with their keys, prompts, tool ids, saved model settings, the environment, and the providers' listings).
  */
-export function runsApi({ home, readJson, json, writeState, serialize, readWorkflows, runtimeContext }) {
+export function runsApi({ home, readJson, json, writeState, serialize, readWorkflows, runtimeContext, engine }) {
   const files = { runs: join(home, "runs.json"), logGroups: join(home, "log-groups.json"), environments: join(home, "environments.json") };
   const environmentsRoot = join(home, "environments");
   const logsRoot = join(home, "logs");
@@ -142,11 +178,11 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     if (!run) return { status: 404, error: "No such run." };
     const node = run.workflow.nodes.find((item) => item.id === nodeId && item.kind === "harness");
     if (!node) return { status: 404, error: "No such harness in this run." };
-    const own = runner.sessionOf(id, nodeId);
+    const own = nodes.sessionOf(id, nodeId);
     const sessionId = typeof body?.sessionId === "string" && body.sessionId ? body.sessionId : own;
     const text = typeof body?.text === "string" ? body.text.trim() : "";
     if (action === "message" && (!text || text.length > LIMITS.text)) return { status: 400, error: `Write a message of 1 to ${LIMITS.text} characters.` };
-    if (!sessionId || !(await runner.command(id, nodeId, { sessionId, action, text }))) return { status: 409, error: `${node.label} is not working now.` };
+    if (!sessionId || !(await nodes.command(id, nodeId, { sessionId, action, text }))) return { status: 409, error: `${node.label} is not working now.` };
     if (action === "message" && sessionId === own) {
       const result = await changeRun(id, `message to ${nodeId}`, (current) => nodeMessage(current, nodeId, text));
       if (result.run) return { status: 200, run: result.run };
@@ -158,8 +194,8 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     (await readList(files.environments, "environments")).filter((item) => isNamed(item) && typeof item.folder === "string" && isAbsolute(item.folder));
   const readRuns = async () => (await readList(files.runs, "runs")).map((run) => normalizeRun(run, normalizeWorkflow)).filter(Boolean);
 
-  const runner = createRunner({
-    home,
+  const nodes = createRunNodes({
+    engine,
     logFolder,
     context: async () => ({ ...(await runtimeContext()), environments: await readEnvironments() }),
     onAnswer: async (runId, nodeId, answer) => {
@@ -171,21 +207,39 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       });
       if (result.run) await settle(result.run);
     },
+    // The session a node opened on is saved at once, so a restarted server continues it.
+    onSession: (runId, nodeId, sessionId) =>
+      changeRun(runId, `session of ${nodeId}`, (run) => ({ run: run.sessions?.[nodeId] === sessionId ? run : { ...run, sessions: { ...run.sessions, [nodeId]: sessionId } } })),
+    onInteraction: (runId, nodeId, request) => changeRun(runId, `${request.kind} from ${nodeId}`, (run) => openInteraction(run, nodeId, request)),
+    onInteractionClosed: (runId, nodeId, engineId, outcome) =>
+      changeRun(runId, `${outcome} interaction of ${nodeId}`, (run) => {
+        const asked = (run.interactions ?? []).findLast((item) => item.node === nodeId && item.engineId === engineId);
+        return asked ? closeInteraction(run, asked.id, outcome) : { run };
+      }),
+    onNotice: (runId, nodeId, { level, text }) => changeRun(runId, `notice about ${nodeId}`, (run) => harnessNotice(run, nodeId, text, { level })),
   });
 
-  /** Set every harness the run waits on to work, unless it already does; close the runtimes of a run that ended. */
+  /** Set every harness the run waits on to work, unless it already does; close the nodes of a run that ended. */
   async function settle(run) {
     if (run.status === "stopped" || run.status === "finished") {
-      await runner.close(run.id);
+      await nodes.close(run.id);
       return;
     }
     if (run.status !== "running") return;
-    for (const nodeId of run.waitingOn) if (!runner.busy(run.id, nodeId)) runner.send(run, nodeId, inputFor(run, nodeId));
+    for (const nodeId of run.waitingOn) if (!nodes.busy(run.id, nodeId)) nodes.send(run, nodeId, inputFor(run, nodeId));
   }
+
+  /** The interactions a run held when the server stopped can no longer be answered: they close as cancelled. */
+  const cancelStale = (run) =>
+    openInteractions(run).reduce(async (previous, asked) => {
+      const current = await previous;
+      const result = await changeRun(run.id, "interaction cancelled by a restart", (latest) => closeInteraction(latest, asked.id, "cancelled"));
+      return result.run ?? current;
+    }, Promise.resolve(run));
 
   // Runs that were running when the server stopped go on where they were.
   readRuns()
-    .then((runs) => runs.forEach((run) => settle(run)))
+    .then((runs) => Promise.all(runs.map(async (run) => settle(await cancelStale(run)))))
     .catch((error) => console.error("LittleWhale: could not resume the runs.", error));
 
   /** A folder the user typed: "~/" is their home folder; anything else must be an absolute path. */
@@ -232,6 +286,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
         messages: [],
         sessions: {},
         queue: [],
+        interactions: [],
         outcome: null,
       };
       await writeState(files.logGroups, { logGroups });
@@ -273,9 +328,9 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     resume: (run) => (run.status === "paused" ? { run: { ...run, status: "running" } } : { error: "Only a paused run can resume." }),
     stop: (run) => (isActive(run) ? { run: { ...run, status: "stopped", turn: null, waitingOn: [], replyTo: null } } : { error: "The run has already stopped." }),
     restart: async (run) => {
-      // The agents start over: their runtimes close, and the restarted run opens new sessions.
-      await runner.close(run.id);
-      await runner.clearTraces(run);
+      // The agents start over: their nodes close, and the restarted run opens new sessions.
+      await nodes.close(run.id);
+      await nodes.clearTraces(run);
       // A restart takes the workflow as it is now, and makes sure the environment's folder is still there.
       const workflow = (await readWorkflows()).find((item) => item.id === run.workflowId);
       if (!workflow?.startId) return { error: "The workflow is gone or has no start." };
@@ -306,7 +361,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     return { group, place };
   }
 
-  /** Change a run's name, log group, or environment; a run that moves to another folder restarts its runtimes there. */
+  /** Change a run's name, log group, or environment; a run that moves to another folder opens its nodes again there. */
   async function editRun(id, body) {
     const { name, logGroup, environment } = body ?? {};
     if (name !== undefined && (typeof name !== "string" || !name.trim() || name.length > LIMITS.name)) return { status: 400, error: RUN_SHAPE };
@@ -346,7 +401,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       }
     }
     if (result.run) await writeRunLog(result.run, "settings changed");
-    if (moved) await runner.close(id);
+    if (moved) await nodes.close(id);
     if (result.run) await settle(result.run);
     return result;
   }
@@ -403,11 +458,11 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       await writeState(file, { [key]: items.map((entry) => (entry.id === id ? changed : entry)) });
       result = { status: 200, item: changed };
     });
-    // Runs working in a folder that moved start their runtimes again in the new one.
+    // Runs working in a folder that moved open their nodes again in the new one.
     if (movedFolder) {
       for (const run of await readRuns()) {
         if (run.environmentId !== id) continue;
-        await runner.close(run.id);
+        await nodes.close(run.id);
         await settle(run);
       }
     }
@@ -478,7 +533,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
   /** Send one file of a run's environment. */
   async function sendFile(res, run, path) {
     const place = (await readEnvironments()).find((item) => item.id === run.environmentId);
-    if (!place || typeof path !== "string" || !path || !insideRoot(place.folder, path)) {
+    if (!place || typeof path !== "string" || !path || !inside(place.folder, path)) {
       json(res, 404, { error: "No such file." });
       return;
     }
@@ -492,7 +547,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
   }
 
-  const answerRun = (res, result) => json(res, result.status, result.run ? { ...result.run, activity: runner.activityOf(result.run.id) } : { error: result.error });
+  const answerRun = (res, result) => json(res, result.status, result.run ? { ...result.run, activity: nodes.activityOf(result.run.id) } : { error: result.error });
 
   /**
    * The user writes: on their turn the message goes out, with `context` for the harnesses only; while harnesses
@@ -504,9 +559,9 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     return result;
   }
 
-  /** Stop the working harnesses: their runtimes close, and the turn goes to the user. */
+  /** Stop the working harnesses: their nodes stay open with their conversations, and the turn goes to the user. */
   async function interrupt(id) {
-    const sessions = await runner.interrupt(id);
+    const sessions = await nodes.interrupt(id);
     const result = await changeRun(id, "interrupted", (run) => {
       const stopped = interruptRun(run);
       if (stopped.error) return stopped;
@@ -519,17 +574,17 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
 
   /** Send a queued message to the working harnesses now. */
   async function steer(id, queueId) {
-    let nodes = [];
+    let steered = [];
     let text = "";
     const result = await changeRun(id, "steered", (run) => {
-      const steered = steerMessage(run, queueId);
-      if (steered.error) return steered;
-      nodes = steered.nodes;
-      text = steered.run.messages.at(-1).text;
-      return { run: steered.run };
+      const changed = steerMessage(run, queueId);
+      if (changed.error) return changed;
+      steered = changed.nodes;
+      text = changed.run.messages.at(-1).text;
+      return { run: changed.run };
     });
     if (result.run) {
-      const reached = await Promise.all(nodes.map((nodeId) => runner.steer(id, nodeId, text)));
+      const reached = await Promise.all(steered.map((nodeId) => nodes.steer(id, nodeId, text)));
       // A harness that was not at work yet reads it with what it is sent.
       if (!reached.every(Boolean)) await settle(result.run);
     }
@@ -538,6 +593,26 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
 
   /** A working harness tells its users how it is going, and goes on working. */
   const note = (id, nodeId, text) => changeRun(id, `note from ${nodeId}`, (run) => harnessNote(run, nodeId, text));
+
+  /** Answer one of a run's interactions; the node it came from takes the answer at once. */
+  async function answerInteraction(id, interactionId, body) {
+    const run = (await readRuns()).find((item) => item.id === id);
+    if (!run) return { status: 404, error: "No such run." };
+    const asked = (run.interactions ?? []).find((item) => item.id === interactionId);
+    if (!asked) return { status: 404, error: "No such question." };
+    if (asked.outcome) return { status: 409, error: "This has already been answered or has closed." };
+    const { response, error } = interactionResponse(asked, body);
+    if (error) return { status: 400, error };
+    let taken;
+    try {
+      taken = nodes.answer(id, asked.node, asked.engineId, response);
+    } catch (failure) {
+      return { status: 409, error: failure?.message ?? String(failure) };
+    }
+    if (!taken) return { status: 409, error: "The harness no longer waits for this answer." };
+    const outcome = response.cancelled ? "cancelled" : asked.kind === "approval" ? (response.choice === "reject" ? "rejected" : "allowed") : "answered";
+    return changeRun(id, `${asked.kind} answered`, (latest) => closeInteraction(latest, interactionId, outcome, response));
+  }
 
   /** Set a run's outcome: once its harnesses have answered, it finishes. */
   const setOutcome = (id, outcome) => changeRun(id, "outcome set", (run) => (isActive(run) ? { run: { ...run, outcome } } : { error: "The run has ended." }));
@@ -564,7 +639,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
     if (!path.startsWith("/api/runs")) return false;
     if (path === "/api/runs" && req.method === "GET") {
-      json(res, 200, { runs: (await readRuns()).map((run) => ({ ...run, activity: runner.activityOf(run.id) })) });
+      json(res, 200, { runs: (await readRuns()).map((run) => ({ ...run, activity: nodes.activityOf(run.id) })) });
       return true;
     }
     if (path === "/api/runs" && req.method === "POST") {
@@ -574,7 +649,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
     const route = RUN_ROUTE.exec(path);
     if (route && req.method === "DELETE" && !route[2]) {
-      await runner.close(route[1]);
+      await nodes.close(route[1]);
       await serialize(async () => {
         const runs = await readRuns();
         await writeState(files.runs, { runs: runs.filter((run) => run.id !== route[1]) });
@@ -584,10 +659,10 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
     if (route && req.method === "PATCH" && !route[2]) {
       const result = await editRun(route[1], await readJson(req, MAX_RUN_BODY));
-      json(res, result.status, result.run ? { ...result.run, activity: runner.activityOf(result.run.id) } : { error: result.error });
+      json(res, result.status, result.run ? { ...result.run, activity: nodes.activityOf(result.run.id) } : { error: result.error });
       return true;
     }
-    if (route && req.method === "GET" && ["trace", "files", "file", "insight", "live"].includes(route[2])) {
+    if (route && req.method === "GET" && ["trace", "files", "file", "insight", "live", "interactions"].includes(route[2])) {
       const run = (await readRuns()).find((item) => item.id === route[1]);
       if (!run) {
         json(res, 404, { error: "No such run." });
@@ -596,10 +671,11 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       const query = new URL(req.url, "http://x").searchParams;
       if (route[2] === "trace") json(res, 200, { events: /^[\w-]+$/.test(query.get("node") ?? "") ? (await cachedTrace(await logFolder(run), query.get("node"))).events : [] });
       else if (route[2] === "insight") json(res, 200, await insight(run));
+      else if (route[2] === "interactions") json(res, 200, { interactions: openInteractions(run) });
       else if (route[2] === "live") {
-        const nodes = {};
-        for (const node of run.workflow.nodes.filter((item) => item.kind === "harness")) nodes[node.id] = await runner.live(run.id, node.id);
-        json(res, 200, { nodes });
+        const live = {};
+        for (const node of run.workflow.nodes.filter((item) => item.kind === "harness")) live[node.id] = nodes.live(run.id, node.id);
+        json(res, 200, { nodes: live });
       }
       else if (route[2] === "files") json(res, 200, await runFiles(run));
       else await sendFile(res, run, query.get("path"));
@@ -619,7 +695,12 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     const command = NODE_ROUTE.exec(path);
     if (command && req.method === "POST") {
       const result = await nodeCommand(command[1], command[2], command[3], await readJson(req, MAX_RUN_BODY));
-      json(res, result.status, result.run ? { ...result.run, activity: runner.activityOf(result.run.id) } : { error: result.error });
+      json(res, result.status, result.run ? { ...result.run, activity: nodes.activityOf(result.run.id) } : { error: result.error });
+      return true;
+    }
+    const interaction = INTERACTION_ROUTE.exec(path);
+    if (interaction && req.method === "POST") {
+      answerRun(res, await answerInteraction(interaction[1], interaction[2], await readJson(req, MAX_RUN_BODY)));
       return true;
     }
     const queued = QUEUE_ROUTE.exec(path);
@@ -630,13 +711,13 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     json(res, 404, { error: "Not found" });
     return true;
   };
-  handle.closeAll = () => runner.closeAll();
+  handle.closeAll = () => nodes.closeAll();
   // Before a reset to factory defaults deletes the home folder: stop every run and forget what was read from it.
   handle.reset = async () => {
-    await runner.closeAll();
+    await nodes.closeAll();
     traces.clear();
   };
   // What the Workflow Creator Wizard drives: it launches its workflow's run and talks through it.
-  Object.assign(handle, { launch, message, note, setOutcome, readRuns, readEnvironments, activityOf: (id) => runner.activityOf(id), readLogGroups });
+  Object.assign(handle, { launch, message, note, setOutcome, readRuns, readEnvironments, activityOf: (id) => nodes.activityOf(id), readLogGroups });
   return handle;
 }
