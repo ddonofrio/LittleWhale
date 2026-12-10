@@ -3,6 +3,9 @@
 // progress adds an icon of its own in the next free place of the icon grid, filling down from the top left and
 // then right, that shows its state and opens its run window, the Workflow Wizard's runs included. A run that comes to need
 // the user, or finishes with results, opens its canvas by itself; a wizard's run that built a workflow opens it.
+// A right click on an icon opens a menu with what the icon can do now: a run's icon offers its run window's buttons
+// that are on.
+import { request } from "/api.js";
 import { openMenu } from "/menu.js";
 import { renderMyLittleWhale } from "/my-little-whale.js";
 import { isActive } from "/run.js";
@@ -109,6 +112,7 @@ watchRuns((runs) => {
         status: true,
         open: () => openRun(run.workflowId),
       });
+    icons.get(id).run = run;
     el.classList.add("run-icon");
     el.dataset.status = run.status;
     el.querySelector("span").textContent = run.name;
@@ -192,6 +196,13 @@ function render(icon) {
 
   el.addEventListener("pointerdown", (event) => startPress(event, icon, el));
   el.addEventListener("dblclick", () => open(icon, el));
+  el.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    el.focus();
+    select(el);
+    openMenu({ host: desktop, at: { x: event.clientX, y: event.clientY }, items: iconItems(icon, el) });
+  });
   el.addEventListener("focus", () => select(el));
   el.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
@@ -200,6 +211,24 @@ function render(icon) {
     }
   });
   return el;
+}
+
+/** An icon's menu: Open, and for a run the buttons its run window has on while it runs. */
+function iconItems(icon, el) {
+  const items = [{ label: "Open", action: () => open(icon, el) }];
+  const run = icon.run;
+  if (!run || !isActive(run)) return items;
+  const act = (action) => () =>
+    request("POST", `/api/runs/${run.id}/${action}`)
+      .then(() => document.dispatchEvent(new Event("runs-changed")))
+      .catch((error) => console.warn(`LittleWhale: could not ${action} the run.`, error));
+  items.push(
+    { label: "View", action: () => openRunView(run.id) },
+    run.status === "paused" ? { label: "Resume", action: act("resume") } : { label: "Pause", action: act("pause") },
+    { label: "Restart", action: act("restart") },
+    { label: "Stop", action: act("stop") },
+  );
+  return items;
 }
 
 function startPress(event, icon, el) {
