@@ -7,6 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { call, covers, harness, say, test, toolResults } from "../../../testing/index.mjs";
 
+/** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
+const FEATURES = ["environment"];
+
 /** A folder outside every environment, holding `outside.txt`, removed when the test ends. */
 async function awayFolder(t) {
   const folder = await realpath(await mkdtemp(join(tmpdir(), "lw-away-")));
@@ -18,6 +21,7 @@ async function awayFolder(t) {
 /** A harness whose lead reads `away.read`, then writes `away.write`, then answers. */
 function readThenWrite(t, away, spec = {}) {
   return harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["read", "write"] }],
     script: [call("read", { file_path: away.read }), call("write", { file_path: away.write, content: "escaped" }), say("Done.")],
     ...spec,
@@ -61,6 +65,7 @@ test("under ask, an allowed read outside runs, and the approval reaches the clie
   covers(t, "environment.outside:ask", "preset:kilo");
   const away = await awayFolder(t);
   const h = await harness(t, {
+    features: FEATURES,
     preset: "kilo",
     agents: [{ tools: ["read"] }],
     client: { approvals: true },
@@ -82,6 +87,7 @@ test("under ask, an allowed write outside writes the file", async (t) => {
   covers(t, "environment.outside:ask");
   const away = await awayFolder(t);
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["write"] }],
     options: { environment: { outside: "ask" } },
     client: { approvals: true },
@@ -97,6 +103,7 @@ test("under ask, a refused write outside is not run, and the model is told the u
   covers(t, "environment.outside:ask", "preset:unsloth");
   const away = await awayFolder(t);
   const h = await harness(t, {
+    features: FEATURES,
     preset: "unsloth",
     agents: [{ tools: ["write"] }],
     client: { approvals: true },
@@ -127,6 +134,7 @@ test("under ask, a client that cannot answer approvals gets no interaction, and 
 test("a read and a write inside the folder run without asking, under ask", async (t) => {
   covers(t, "environment#inside-allowed");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["read", "write"] }],
     options: { environment: { outside: "ask" } },
     client: { approvals: true },

@@ -4,6 +4,9 @@
 import assert from "node:assert/strict";
 import { call, covers, harness, lastUserText, say, systemText, test, toolNames, toolResults } from "../../../testing/index.mjs";
 
+/** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
+const FEATURES = ["agent-definition", "subagents", "agent-messaging"];
+
 const SUBAGENTS = { enabled: true, agentIds: ["coder"], parallel: 1, serial: 4, stopOthers: false };
 
 /** Wait a moment, for an agent that must not start to have had its chance. */
@@ -11,7 +14,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
 
 test("a root agent's first request carries its prompt as the system message and offers only its tools", async (t) => {
   covers(t, "agent-definition#root-persona-and-tools", "agent-definition.agentMode:all");
-  const h = await harness(t, { agents: [{ prompt: "You are the whale keeper.", tools: ["read", "list_agents"] }], script: [say("Hi.")] });
+  const h = await harness(t, { features: FEATURES, agents: [{ prompt: "You are the whale keeper.", tools: ["read", "list_agents"] }], script: [say("Hi.")] });
   await h.send("Hello.");
   const [first] = h.requests();
   assert.match(systemText(first), /You are the whale keeper\./);
@@ -21,6 +24,7 @@ test("a root agent's first request carries its prompt as the system message and 
 test("under first, only the lead starts, though another agent is marked to run when the swarm starts", async (t) => {
   covers(t, "agent-definition.startAgents:first", "preset:deepseek");
   const h = await harness(t, {
+    features: FEATURES,
     preset: "deepseek",
     agents: [{}, { id: "critic" }],
     swarm: { agents: [{ agentId: "lead", startOnLaunch: true }, { agentId: "critic", startOnLaunch: true }] },
@@ -34,6 +38,7 @@ test("under first, only the lead starts, though another agent is marked to run w
 test("under all-marked, every marked agent of the swarm starts as its own root agent with the lead's first message", async (t) => {
   covers(t, "agent-definition#marked-agents-start", "agent-definition.startAgents:all-marked", "preset:littlewhale");
   const h = await harness(t, {
+    features: FEATURES,
     preset: "littlewhale",
     agents: [{}, { id: "critic", prompt: "You are the critic." }, { id: "idle" }],
     swarm: { agents: [{ agentId: "lead", startOnLaunch: true }, { agentId: "critic", startOnLaunch: true }, { agentId: "idle", startOnLaunch: false }] },
@@ -56,6 +61,7 @@ test("under all-marked, every marked agent of the swarm starts as its own root a
 test("a harness of two swarms starts the marked agents of both", async (t) => {
   covers(t, "agent-definition#all-swarms-start");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{}, { id: "scout" }],
     swarms: [
       { id: "home", name: "Home", agents: [{ agentId: "lead", startOnLaunch: true }] },
@@ -71,6 +77,7 @@ test("a harness of two swarms starts the marked agents of both", async (t) => {
 test("an agent whose mode is subagent does not start with its swarm, even when marked", async (t) => {
   covers(t, "agent-definition#subagent-mode-never-root", "agent-definition.agentMode:subagent", "agent-definition.agentMode:per-agent");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{}, { id: "helper" }],
     swarm: { agents: [{ agentId: "lead", startOnLaunch: true }, { agentId: "helper", startOnLaunch: true }] },
     options: { "agent-definition": { startAgents: "all-marked" } },
@@ -85,6 +92,7 @@ test("an agent whose mode is subagent does not start with its swarm, even when m
 test("an agent whose mode is primary is not offered by the launch tool, and launching it is refused", async (t) => {
   covers(t, "agent-definition#primary-mode-not-launchable", "agent-definition.agentMode:primary");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder" }, { id: "boss" }],
     swarm: { subagents: { ...SUBAGENTS, agentIds: ["coder", "boss"] } },
     agentOptions: { boss: { "agent-definition": { agentMode: "primary" } } },
@@ -101,7 +109,7 @@ test("an agent whose mode is primary is not offered by the launch tool, and laun
 
 test("a continued session runs the agent its log records, even when the definition's lead changed", async (t) => {
   covers(t, "agent-definition#resume-keeps-preset");
-  const h = await harness(t, { agents: [{ prompt: "You are the first lead." }, { id: "second", prompt: "You are the second lead." }], script: { lead: [say("One."), say("Two.")] } });
+  const h = await harness(t, { features: FEATURES, agents: [{ prompt: "You are the first lead." }, { id: "second", prompt: "You are the second lead." }], script: { lead: [say("One."), say("Two.")] } });
   await h.send("Hello.");
   const session = h.node.session;
   await h.node.close();
@@ -117,6 +125,7 @@ test("a continued session runs the agent its log records, even when the definiti
 test("a model the lead chose with set_model is still its model after its session is continued", async (t) => {
   covers(t, "agent-definition#resume-keeps-model", "tool.set_model:valid");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["set_model"], models: [{ providerId: "scripted", modelId: "lead" }, { providerId: "scripted", modelId: "big" }] }, { id: "big" }],
     script: { lead: [call("set_model", { model: "big" })], big: [say("Big now."), say("Still big.")] },
   });

@@ -139,6 +139,9 @@ export async function startScriptedModel({ models, routes = [], onExhausted = "e
       promptTokens: promptTokens(record.body),
       contextWindow: script.contextWindow(record.model),
     };
+    // A step held until an event the test waits for; a client that goes away meanwhile gets nothing.
+    if (step.until) await Promise.race([step.until(record), closed(response)]);
+    if (response.destroyed) return;
     return answer(response, record, step, record.body.stream === true, context);
   }
 

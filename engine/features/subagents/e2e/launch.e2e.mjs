@@ -8,8 +8,17 @@ import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { call, calls, covers, fail, harness, hang, say, systemText, test, toolNames, toolResults } from "../../../testing/index.mjs";
 
+/** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
+const FEATURES = ["agent-definition", "subagents", "agent-messaging"];
+
 const SUBAGENTS = { enabled: true, agentIds: ["coder"], parallel: 1, serial: 4, stopOthers: false };
 const launch = (extra = {}) => call("subagent", { description: "fix the bug", prompt: "Fix the bug in a.txt.", agent: "coder", ...extra });
+
+/** A tool call's arguments as text, whether the log holds them as text or as an object. */
+const argumentsText = (args) => (typeof args === "string" ? args : JSON.stringify(args));
+
+/** Whether an event is a tool result that refuses a launch for the limit at the same time. */
+const parallelRefusal = (event) => event.event.type === "tool/result" && JSON.stringify(event.event.data).includes("subagent at a time");
 
 /** The text of the last tool result in an agent's request at an index. */
 const resultAt = (h, index, agentId = "lead") => toolResults(h.requests(agentId)[index]).at(-1)?.text ?? "";
@@ -43,6 +52,7 @@ test("a foreground launch returns the subagent's answer wrapped as a task, and t
     "subagents#child-session-header",
   );
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder", prompt: "You are the coder.", toolDescription: "Fixes bugs." }, { id: "writer" }],
     swarm: { subagents: { ...SUBAGENTS, agentIds: ["coder", "writer"] } },
     script: { lead: [launch(), say("All done.")], coder: [say("Fixed it.")] },
@@ -69,7 +79,7 @@ test("a foreground launch returns the subagent's answer wrapped as a task, and t
 
 test("when the swarm does not allow subagents, the launch tool is not offered and a note says why", async (t) => {
   covers(t, "subagents#disabled-hides-launch");
-  const h = await harness(t, { agents: [{ tools: ["subagent", "list_agents"] }, { id: "coder" }], script: [say("Alone.")] });
+  const h = await harness(t, { features: FEATURES, agents: [{ tools: ["subagent", "list_agents"] }, { id: "coder" }], script: [say("Alone.")] });
   await h.send("Go.");
   assert.deepEqual(toolNames(h.requests()[0]), ["list_agents"]);
   assert.ok(h.node.notes.includes("The tool subagent is not offered to Lead: its swarm does not let agents launch subagents."), h.node.notes.join("\n"));
@@ -78,6 +88,7 @@ test("when the swarm does not allow subagents, the launch tool is not offered an
 test("launching an agent the swarm does not list is refused, and no session starts", async (t) => {
   covers(t, "subagents#not-launchable-refused", "tool.subagent:refused");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder" }, { id: "spy" }],
     swarm: { subagents: SUBAGENTS },
     script: { lead: [launch({ agent: "spy" }), say("Refused.")], spy: [say("In.")] },
@@ -91,6 +102,7 @@ test("launching an agent the swarm does not list is refused, and no session star
 test("a call without the task's prompt is refused by the tool's schema", async (t) => {
   covers(t, "tool.subagent:invalid-arguments");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder" }],
     swarm: { subagents: SUBAGENTS },
     script: { lead: [call("subagent", { description: "x", agent: "coder" }), say("Oops.")] },
@@ -103,6 +115,7 @@ test("a call without the task's prompt is refused by the tool's schema", async (
 test("at depth 1, a subagent is not offered the launch tool, and its call to it is refused", async (t) => {
   covers(t, "subagents#depth-limit", "subagents.maxDepth:typical");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder", tools: ["subagent"] }],
     swarm: { subagents: SUBAGENTS },
     options: { subagents: { maxDepth: 1 } },
@@ -117,7 +130,7 @@ test("at depth 1, a subagent is not offered the launch tool, and its call to it 
 
 test("at depth 0, no agent is offered the launch tool", async (t) => {
   covers(t, "subagents.maxDepth:min", "preset:unsloth");
-  const h = await harness(t, { preset: "unsloth", agents: [{ tools: ["subagent", "list_agents"] }, { id: "coder" }], swarm: { subagents: SUBAGENTS }, script: [say("Alone.")] });
+  const h = await harness(t, { features: FEATURES, preset: "unsloth", agents: [{ tools: ["subagent", "list_agents"] }, { id: "coder" }], swarm: { subagents: SUBAGENTS }, script: [say("Alone.")] });
   await h.send("Go.");
   assert.deepEqual(toolNames(h.requests()[0]), ["list_agents"]);
   assert.ok(h.node.notes.includes("The tool subagent is not offered to Lead: the harness's delegation depth is 0."), h.node.notes.join("\n"));
@@ -126,6 +139,7 @@ test("at depth 0, no agent is offered the launch tool", async (t) => {
 test("at depth 8, a subagent launches a subagent of its own", async (t) => {
   covers(t, "subagents.maxDepth:max");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder", tools: ["subagent"] }],
     swarm: { subagents: { ...SUBAGENTS, parallel: 2 } },
     options: { subagents: { maxDepth: 8 } },
@@ -140,6 +154,7 @@ test("at depth 8, a subagent launches a subagent of its own", async (t) => {
 test("a launch past the swarm's limit in all is refused, though the earlier subagents finished", async (t) => {
   covers(t, "subagents#serial-limit");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder" }],
     swarm: { subagents: { ...SUBAGENTS, serial: 2 } },
     script: { lead: [launch(), launch(), launch(), say("Done.")], coder: [say("One."), say("Two."), say("Three.")] },
@@ -153,12 +168,17 @@ test("a launch past the swarm's limit in all is refused, though the earlier suba
 
 test("a launch past the swarm's limit at the same time is refused while the other runs, and admitted after", async (t) => {
   covers(t, "subagents#parallel-limit", "subagents.parallelScope:swarm");
-  const h = await harness(t, {
+  // The first subagent answers only once the second launch of the batch has started, so it runs while that launch
+  // is admitted or refused. (The batch logs its results in call order, so the refusal itself is logged only after.)
+  const secondLaunch = (event) => event.event.type === "tool/call" && event.event.data.name === "subagent" && /"description":\s*"b"/.test(argumentsText(event.event.data.arguments));
+  let h;
+  h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder" }],
     swarm: { subagents: { ...SUBAGENTS, parallel: 1 } },
     script: {
       lead: [calls([{ name: "subagent", args: { description: "a", prompt: "A.", agent: "coder" } }, { name: "subagent", args: { description: "b", prompt: "B.", agent: "coder" } }]), launch(), say("Done.")],
-      coder: [say("First.", { delayMs: 300 }), say("Third.")],
+      coder: [say("First.", { until: () => h.seen("session", secondLaunch) }), say("Third.")],
     },
   });
   await h.send("Go.");
@@ -170,13 +190,16 @@ test("a launch past the swarm's limit at the same time is refused while the othe
 
 test("two swarms with a limit of one at a time each run one subagent at the same time", async (t) => {
   covers(t, "subagents#parallel-per-swarm");
-  const h = await harness(t, {
+  // The first subagent answers only once the second has started, so both run at the same time.
+  let h;
+  h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "scout", tools: ["subagent"] }, { id: "coder" }],
     swarms: [
       { id: "home", name: "Home", agents: [{ agentId: "lead", startOnLaunch: true }, { agentId: "coder", startOnLaunch: false }], subagents: SUBAGENTS },
       { id: "away", name: "Away", agents: [{ agentId: "scout", startOnLaunch: true }, { agentId: "coder", startOnLaunch: false }], subagents: SUBAGENTS },
     ],
-    script: { lead: [launch(), say("Lead done.")], scout: [launch(), say("Scout done.")], coder: [say("Slow.", { delayMs: 800 }), say("Slow too.", { delayMs: 800 })] },
+    script: { lead: [launch(), say("Lead done.")], scout: [launch(), say("Scout done.")], coder: [say("Slow.", { until: () => h.requested(2, "coder") }), say("Slow too.")] },
   });
   await h.send("Go.");
   await h.requested(2, "scout");
@@ -186,18 +209,23 @@ test("two swarms with a limit of one at a time each run one subagent at the same
 
 test("with the limit per tree, two root agents of one swarm each run one subagent at once; per swarm, one waits", async (t) => {
   covers(t, "subagents.parallelScope:tree");
+  // Per tree, the first subagent answers only once the second has started, so both run at once; per swarm, only
+  // once the other launch has been refused.
+  let h;
+  const held = (scope) => (scope === "tree" ? () => h.requested(2, "coder") : () => h.seen("session", parallelRefusal));
   const spec = (scope) => ({
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "critic", tools: ["subagent"] }, { id: "coder" }],
     swarm: { agents: [{ agentId: "lead", startOnLaunch: true }, { agentId: "critic", startOnLaunch: true }, { agentId: "coder", startOnLaunch: false }], subagents: SUBAGENTS },
     options: { subagents: { parallelScope: scope }, "agent-definition": { startAgents: "all-marked" } },
-    script: { lead: [launch(), say("Lead done.")], critic: [launch({ description: "check" }), say("Critic done.")], coder: [say("Slow.", { delayMs: 800 }), say("Slow too.", { delayMs: 800 })] },
+    script: { lead: [launch(), say("Lead done.")], critic: [launch({ description: "check" }), say("Critic done.")], coder: [say("Slow.", { until: held(scope) }), say("Slow too.")] },
   });
-  const tree = await harness(t, spec("tree"));
+  const tree = (h = await harness(t, spec("tree")));
   await tree.send("Go.");
   await tree.requested(2, "critic");
   assert.match(resultAt(tree, 1), /state="completed"/);
   assert.match(resultAt(tree, 1, "critic"), /state="completed"/);
-  const swarm = await harness(t, spec("swarm"));
+  const swarm = (h = await harness(t, spec("swarm")));
   await swarm.send("Go.");
   await swarm.requested(2, "critic");
   const both = [resultAt(swarm, 1), resultAt(swarm, 1, "critic")];
@@ -207,6 +235,7 @@ test("with the limit per tree, two root agents of one swarm each run one subagen
 test("a failed subagent is reported with a resume hint, and the launch tool with its task_id continues the same session", async (t) => {
   covers(t, "subagents#error-resume", "tool.subagent:resume", "subagents.resumeChild:on");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder" }],
     swarm: { subagents: SUBAGENTS },
     script: { lead: [launch(), call("subagent", { description: "retry", prompt: "Try again.", agent: "coder", task_id: "coder-1" }), say("Done.")], coder: [fail(400), say("Recovered.")] },
@@ -225,7 +254,7 @@ test("a failed subagent is reported with a resume hint, and the launch tool with
 
 test("without resumeChild, the launch tool takes no task_id", async (t) => {
   covers(t, "subagents.resumeChild:off");
-  const h = await harness(t, { agents: [{ tools: ["subagent"] }, { id: "coder" }], swarm: { subagents: SUBAGENTS }, options: { subagents: { resumeChild: false } }, script: [say("Ok.")] });
+  const h = await harness(t, { features: FEATURES, agents: [{ tools: ["subagent"] }, { id: "coder" }], swarm: { subagents: SUBAGENTS }, options: { subagents: { resumeChild: false } }, script: [say("Ok.")] });
   await h.send("Go.");
   const tool = h.requests()[0].body.tools.find((item) => item.function.name === "subagent");
   assert.equal("task_id" in tool.function.parameters.properties, false);
@@ -234,6 +263,7 @@ test("without resumeChild, the launch tool takes no task_id", async (t) => {
 test("launching an agent without a model is refused with a reason, and no session starts", async (t) => {
   covers(t, "subagents#no-model-refused");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder", models: [] }],
     swarm: { subagents: SUBAGENTS },
     script: { lead: [launch(), say("Refused.")] },
@@ -246,6 +276,7 @@ test("launching an agent without a model is refused with a reason, and no sessio
 test("the harness's subagent model runs an agent that has none", async (t) => {
   covers(t, "subagents.subagentModel:set");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder", models: [] }, { id: "spare" }],
     swarm: { subagents: SUBAGENTS },
     options: { subagents: { subagentModel: "scripted/spare" } },
@@ -257,7 +288,7 @@ test("the harness's subagent model runs an agent that has none", async (t) => {
 
 test("stopping a caller stops the subagent it is running", async (t) => {
   covers(t, "subagents#cancel-cascades");
-  const h = await harness(t, { agents: [{ tools: ["subagent"] }, { id: "coder" }], swarm: { subagents: SUBAGENTS }, script: { lead: [launch()], coder: [hang()] } });
+  const h = await harness(t, { features: FEATURES, agents: [{ tools: ["subagent"] }, { id: "coder" }], swarm: { subagents: SUBAGENTS }, script: { lead: [launch()], coder: [hang()] } });
   const answered = h.send("Go.");
   await h.requested(1, "coder");
   const coder = (await h.node.agents()).find((agent) => agent.agentId === "coder");
@@ -271,6 +302,7 @@ test("stopping a caller stops the subagent it is running", async (t) => {
 test("under fork, a subagent is a copy of the caller that sees its finished turns", async (t) => {
   covers(t, "subagents.childContext:fork");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder" }],
     swarm: { subagents: { ...SUBAGENTS, agentIds: ["coder"] } },
     options: { subagents: { childContext: "fork" } },
@@ -288,6 +320,7 @@ test("under fork, a subagent is a copy of the caller that sees its finished turn
 test("when the caller chooses, subagent starts fresh and subagent_fork forks", async (t) => {
   covers(t, "subagents.childContext:model-chooses", "tool.subagent_fork:valid", "preset:kilo");
   const h = await harness(t, {
+    features: FEATURES,
     preset: "kilo",
     agents: [{ tools: ["subagent", "subagent_fork"] }, { id: "coder" }],
     swarm: { subagents: SUBAGENTS },
@@ -302,6 +335,7 @@ test("when the caller chooses, subagent starts fresh and subagent_fork forks", a
 test("a fork past the swarm's limit in all is refused", async (t) => {
   covers(t, "tool.subagent_fork:refused");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent_fork"] }, { id: "coder" }],
     swarm: { subagents: { ...SUBAGENTS, serial: 1 } },
     options: { subagents: { childContext: "model-chooses" } },
@@ -313,11 +347,14 @@ test("a fork past the swarm's limit in all is refused", async (t) => {
 
 test("in the background, the launch returns at once and the answer arrives later as a message that wakes the caller", async (t) => {
   covers(t, "subagents.subagentResult:background", "tool.subagent:background");
-  const h = await harness(t, {
+  // The subagent answers only once its caller's turn has taken its second request, after the launch returned.
+  let h;
+  h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder" }],
     swarm: { subagents: SUBAGENTS },
     options: { subagents: { subagentResult: "background" } },
-    script: { lead: [launch(), say("Launched."), say("Got the answer.")], coder: [say("Background answer.", { delayMs: 300 })] },
+    script: { lead: [launch(), say("Launched."), say("Got the answer.")], coder: [say("Background answer.", { until: () => h.requested(2) })] },
   });
   const answer = await h.send("Go.");
   assert.equal(answer.text, "Launched.");
@@ -329,6 +366,7 @@ test("in the background, the launch returns at once and the answer arrives later
 test("when the caller chooses, the launch tool takes a background parameter and waits by default", async (t) => {
   covers(t, "subagents.subagentResult:model-chooses");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder" }],
     swarm: { subagents: SUBAGENTS },
     options: { subagents: { subagentResult: "model-chooses" } },
@@ -343,6 +381,7 @@ test("when the caller chooses, the launch tool takes a background parameter and 
 test("when the caller may pick, list_subagent_models lists the models, an unknown one gets the closest, and a picked one runs", async (t) => {
   covers(t, "subagents.childModelChoice:caller-may-pick", "tool.list_subagent_models:valid", "tool.list_subagent_models:unknown-model");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent", "list_subagent_models"] }, { id: "coder" }, { id: "helper" }],
     swarm: { subagents: SUBAGENTS },
     options: { subagents: { childModelChoice: "caller-may-pick" } },
@@ -359,6 +398,7 @@ test("the tools kept from subagents are hidden from a launched agent; with none 
   covers(t, "subagents.childDeniedTools:one", "subagents.childDeniedTools:many", "subagents.childDeniedTools:empty");
   const run = async (denied) => {
     const h = await harness(t, {
+      features: FEATURES,
       agents: [{ tools: ["subagent"] }, { id: "coder", tools: ["ask_user_question", "read", "list_agents"] }],
       swarm: { subagents: SUBAGENTS },
       client: { questions: true },
@@ -377,6 +417,7 @@ test("a subagent launched with an output schema answers through structured_outpu
   covers(t, "tool.structured_output:valid");
   const schema = { type: "object", properties: { verdict: { type: "string" } }, required: ["verdict"], additionalProperties: false };
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder", tools: ["structured_output"] }],
     swarm: { subagents: SUBAGENTS },
     script: { lead: [launch({ output_schema: schema }), say("Done.")], coder: [call("structured_output", { verdict: "fixed" })] },

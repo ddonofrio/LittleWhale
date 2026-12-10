@@ -3,14 +3,17 @@ import assert from "node:assert/strict";
 import { call, harness, hang, lastUserText, say, test } from "../../testing/index.mjs";
 
 test("a steered message is in the model's next request of the same turn", async (t) => {
+  // The model's first answer is held until the message has been steered in, so the lead is working when it arrives.
+  const steered = Promise.withResolvers();
   const h = await harness(t, {
     agents: [{ tools: ["read"] }],
     files: { "a.txt": "x" },
-    script: [call("read", { file_path: "a.txt" }, { delayMs: 200, chunkSize: 16 }), say("Noted.")],
+    script: [call("read", { file_path: "a.txt" }, { until: () => steered.promise }), say("Noted.")],
   });
   const answered = h.send("Read a.txt.");
   await h.requested(1);
   assert.equal(await h.node.steer("lead", "Also mention the colour blue."), true);
+  steered.resolve();
   const answer = await answered;
   assert.equal(answer.text, "Noted.");
   const [, second] = h.requests();

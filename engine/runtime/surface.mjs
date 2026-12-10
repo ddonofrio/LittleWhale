@@ -35,3 +35,47 @@ export function offered(surface, registered) {
 export function registeredName(surface, called) {
   return Object.hasOwn(surface, called) ? surface[called].from : undefined;
 }
+
+/**
+ * The registered definitions the surface offers, each under its library id: a definition whose registered name is
+ * its library id is itself; another is a view of it whose `name` is the library id, so its schema, its execution,
+ * and its policy hooks all see the name the model uses. Programs (tools/code/executor.mjs) bind these.
+ * @template {{ name: string }} T
+ * @param {Surface} surface
+ * @param {readonly T[]} registered  the tools visible in the agent's scope
+ * @returns {T[]}
+ */
+export function boundDefinitions(surface, registered) {
+  return offered(surface, registered).map(({ id, tool }) =>
+    tool.name === id ? tool : Object.create(tool, { name: { value: id, enumerable: true }, [ORIGIN]: { value: tool } }),
+  );
+}
+
+/** Where a renamed view keeps the definition it shows. */
+const ORIGIN = Symbol("littlewhale.surface.origin");
+
+/** The registered definition behind a bound definition. */
+const originOf = (tool) => (Object.hasOwn(tool, ORIGIN) ? tool[ORIGIN] : tool);
+
+/**
+ * Whether two lists of bound definitions name the same tools, built from the same registered definitions, in
+ * the same order: then a program tool built over one serves the other.
+ * @param {readonly { name: string }[]} a
+ * @param {readonly { name: string }[]} b
+ * @returns {boolean}
+ */
+export function sameDefinitions(a, b) {
+  return a.length === b.length && a.every((tool, index) => tool.name === b[index].name && originOf(tool) === originOf(b[index]));
+}
+
+/**
+ * A tool batch with the agent's own limit on calls running at once. The agent loop passes the root's limit with
+ * every batch, and DeepSeek Harness's scheduler prefers it to the executor's, so the agent's limit replaces it.
+ * @template {{ maxParallelToolCalls?: number }} T
+ * @param {T} input
+ * @param {number | undefined} limit  the agent's limit; undefined keeps the loop's
+ * @returns {T}
+ */
+export function withParallelLimit(input, limit) {
+  return limit === undefined ? input : { ...input, maxParallelToolCalls: limit };
+}

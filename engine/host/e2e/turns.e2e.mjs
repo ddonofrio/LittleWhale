@@ -5,9 +5,12 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { call, covers, fail, harness, say, SCRIPTED, test } from "../../testing/index.mjs";
 
+/** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
+const FEATURES = ["turn-lifecycle"];
+
 test("a text turn answers with its text, and the node goes idle, working, then idle", async (t) => {
   covers(t, "preset:littlewhale");
-  const h = await harness(t, { script: [say("Hello from the lead.")] });
+  const h = await harness(t, { features: FEATURES, script: [say("Hello from the lead.")] });
   assert.equal(h.node.status, "idle");
   const answer = await h.send("Say hello.");
   assert.deepEqual(answer, {
@@ -29,7 +32,7 @@ test("a text turn answers with its text, and the node goes idle, working, then i
 });
 
 test("the provider key reaches the model through the gateway, and neither the patch nor the runtime holds it", async (t) => {
-  const h = await harness(t, { script: [say("Done.")] });
+  const h = await harness(t, { features: FEATURES, script: [say("Done.")] });
   await h.send("Go.");
   const [request] = h.requests();
   assert.equal(request.authorization, `Bearer ${SCRIPTED.key}`);
@@ -43,7 +46,7 @@ test("the provider key reaches the model through the gateway, and neither the pa
 });
 
 test("reasoning and text stream before the answer resolves", async (t) => {
-  const h = await harness(t, { script: [say("A streamed answer.", { reasoning: "Thinking first.", chunkSize: 4, delayMs: 5 })] });
+  const h = await harness(t, { features: FEATURES, script: [say("A streamed answer.", { reasoning: "Thinking first.", chunkSize: 4, delayMs: 5 })] });
   let resolvedAt = null;
   const answer = await h.send("Stream.").then((value) => {
     resolvedAt = h.events.length;
@@ -58,8 +61,8 @@ test("reasoning and text stream before the answer resolves", async (t) => {
   assert.equal(answer.text, "A streamed answer.");
 });
 
-test("two sends without waiting are answered in order", async (t) => {
-  const h = await harness(t, { script: [say("First answer.", { delayMs: 20, chunkSize: 3 }), say("Second answer.")] });
+test("two sends without waiting are answered in order, each by its own turn when messages wait for the next turn", async (t) => {
+  const h = await harness(t, { features: FEATURES, options: { "turn-lifecycle": { incomingMessages: "next-turn" } }, script: [say("First answer.", { delayMs: 20, chunkSize: 3 }), say("Second answer.")] });
   const order = [];
   const first = h.send("One.").then((answer) => order.push(answer.text));
   const second = h.send("Two.").then((answer) => order.push(answer.text));
@@ -72,6 +75,7 @@ test("two sends without waiting are answered in order", async (t) => {
 
 test("the usage of an answer is what the provider reported, summed over the turn's steps", async (t) => {
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["read"] }],
     files: { "a.txt": "x" },
     script: [
@@ -84,7 +88,7 @@ test("the usage of an answer is what the provider reported, summed over the turn
 });
 
 test("a turn cut by the token limit ends with reason max-tokens", async (t) => {
-  const h = await harness(t, { script: [say("Half an ans", { finish: "length" })] });
+  const h = await harness(t, { features: FEATURES, script: [say("Half an ans", { finish: "length" })] });
   const answer = await h.send("Write a lot.");
   assert.equal(answer.reason, "max-tokens");
   assert.equal(answer.error, false);
@@ -92,7 +96,7 @@ test("a turn cut by the token limit ends with reason max-tokens", async (t) => {
 });
 
 test("a provider error that is not retried answers with error true and a sentence", async (t) => {
-  const h = await harness(t, { script: [fail(400, { message: "The model does not exist." })] });
+  const h = await harness(t, { features: FEATURES, script: [fail(400, { message: "The model does not exist." })] });
   const answer = await h.send("Hello?");
   assert.equal(answer.error, true);
   assert.equal(answer.reason, "error");

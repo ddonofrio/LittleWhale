@@ -34,6 +34,18 @@ test("a failed turn answers with error true and the provider's words in a senten
   assert.equal(answer.text, "The model request failed (HTTP 400): No such model.");
 });
 
+test("a feature's record of how it ended the turn gives the answer's reason, and its text when it has one", () => {
+  const record = (turnEnd) => ({ type: "plugin:littlewhale/turn-lifecycle", data: { turn: 1, turnEnd } });
+  const superseded = answerOf({ session: "s", events: run(message("Partial."), record({ reason: "superseded" }), end({ kind: "blocked" })) });
+  assert.equal(superseded.reason, "superseded");
+  assert.equal(superseded.text, "Partial.");
+  assert.equal(superseded.error, false);
+  const limited = answerOf({ session: "s", events: run(record({ reason: "tool-limit-no-answer", text: "No answer." }), end({ kind: "blocked" })) });
+  assert.deepEqual([limited.reason, limited.text], ["tool-limit-no-answer", "No answer."]);
+  assert.equal(answerOf({ session: "s", events: [...run(record({ reason: "superseded" }), end({ kind: "blocked" })), ...run(end({ kind: "completed" }))] }).reason, "completed");
+  assert.equal(answerOf({ session: "s", events: run(record({ reason: "superseded" }), end({ kind: "aborted", reason: { kind: "user" } })) }).reason, "stopped");
+});
+
 test("a run without a turn is an error saying so", () => {
   assert.equal(answerOf({ session: "s", events: [] }).text, NO_TURN_TEXT);
 });

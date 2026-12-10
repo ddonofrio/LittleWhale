@@ -59,10 +59,10 @@ Resolves with a node once the runtime reports healthy. Rejects with an `EngineEr
 |---|---|
 | `node.id`, `node.session` | The node's id; the lead agent's session id |
 | `node.notes` | Sentences for the user from compiling the definition |
-| `node.send({ text, images })` | Give the lead agent a message. Resolves with the answer when the node is idle again. A message sent while the node works waits its turn |
+| `node.send({ text, images })` | Give the lead agent a message. Resolves with the answer of the turn that took the message up. What a message sent while the lead works does (joins its turn, waits for the next one, or replaces it) is the `turn-lifecycle` feature's `incomingMessages` option; messages joined into one turn get that turn's answer |
 | `node.steer(target, text)` | A working agent reads `text` at its next step. `target` is a session id, or `"lead"`. Resolves `false` when that agent is not working |
-| `node.stop(target)` | Stop what one agent is doing. Stopping the lead ends the turn; its answer has `stopped: true` |
-| `node.interrupt()` | Stop every agent. Pending `send`s resolve with `interrupted: true`. Conversations are kept |
+| `node.stop(target)` | Stop what one agent is doing. Stopping the lead ends the turn; its answer has `stopped: true`. A stop sent before the runtime received the lead's message stops that message's turn. Whether the agent's queued messages and background jobs survive is the `turn-lifecycle` feature's choice |
+| `node.interrupt()` | Stop every agent and drop every queued message. Pending `send`s resolve with `interrupted: true`. Conversations are kept |
 | `node.answer(id, response)` | Answer an interaction |
 | `node.command(name, params)` | A command a feature offers, such as `"compact"` |
 | `node.agents()` | The agents alive now: `[{ session, parent, name, agentId, status, model }]` |
@@ -77,7 +77,7 @@ Resolves with a node once the runtime reports healthy. Rejects with an `EngineEr
 { text, error: false, stopped: false, interrupted: false, reason: "completed", session: "<id>", usage: { input, output, cached } }
 ```
 
-`reason` is how the turn ended: `completed`, `stopped`, `interrupted`, `max-tokens`, `blocked`, or `error`. With `error: true`, `text` says what went wrong in words a user can act on.
+`reason` is how the turn ended: `completed`, `stopped`, `interrupted`, `max-tokens`, `blocked`, `superseded` (a newer message replaced the turn), `tool-limit-no-answer` (the step limit ended the turn while the model still asked for tools), `removed` (the message was taken out of the queue and never ran), or `error`. With `error: true`, `text` says what went wrong in words a user can act on.
 
 ### Events
 

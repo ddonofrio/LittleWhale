@@ -1,0 +1,11 @@
+# Isolate the engine's end-to-end tests
+
+An end-to-end test of the engine now runs a harness with exactly the features it names. The `harness` helper used to start every registered feature, so a feature whose default touches every turn changed the outcome of other modules' tests: under the `littlewhale` defaults, `nudges` appended a sentence to every tool error and `repeated-calls` skipped identical calls, and 35 tests of other modules failed.
+
+- [`engine/testing/mounts.mjs`](../../engine/testing/mounts.mjs) decides what a test's engine mounts: the features named in `features` (registry ids or feature objects, or `"all"`), the tool families of the agents' tools plus those named in `families` (or `"all"`). A spec that sets options for a feature it does not name fails at once, saying to name it. `covers` still checks ids against the whole registry.
+- Every `*.e2e.mjs` under `engine/` names what it needs, with a second feature only where it depends on it (the files family's boundary tests name `environment`; the agents family's tools name `agent-definition`, `subagents`, and `agent-messaging`). Assertions that had been loosened to an error's first line, or to a prefix, compare the exact text again.
+- [`engine/e2e/`](../../engine/e2e/) holds the tests of the whole harness, with every feature and family: one per preset, and one per pair of features that touch the same thing (nudges with tool-result-notes, repeated-calls with step-limit, repeated-calls with the subagents limits).
+- The scripted model's steps take `until`, a promise the answer waits for, and the harness has `h.seen(type, match)`. Tests that acted while an agent worked (agent messaging, subagent limits, shared state, turn control) wait for the event they mean instead of a delay.
+- The rule and its reason are in [testing.md](../../engine/docs/testing.md#a-test-runs-exactly-the-features-it-names), [`engine/testing/README.md`](../../engine/testing/README.md), and [contributing.md](../../engine/docs/contributing.md).
+
+Left for later: a message sent while the runtime opens and ends the turn a settled background job's notice starts is moved into that turn and never answered; the turn-lifecycle test waits for that turn's end.

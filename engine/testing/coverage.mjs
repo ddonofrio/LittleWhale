@@ -57,17 +57,42 @@ export async function declaredClasses(files) {
   return declared;
 }
 
+/** Keywords after which a `/` starts a regular expression literal rather than a division. */
+const REGEX_AFTER_WORDS = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+
+/**
+ * Whether a `/` that starts no comment starts a regular expression literal, judged by the significant token before
+ * it: after a value (a name, a number, a string, `)` or `]`) it is a division; after an operator, punctuation, a
+ * keyword such as `return`, or nothing, a literal.
+ * @param {string | null} previous  the previous significant token: a word, or one punctuation character
+ * @returns {boolean}
+ */
+export function startsRegex(previous) {
+  if (previous === null) return true;
+  if (/^[\w$]/.test(previous)) return REGEX_AFTER_WORDS.has(previous);
+  return previous !== ")" && previous !== "]" && previous !== "value";
+}
+
 /** The `covers(` calls of a source text: the string literals among their arguments, and their line. */
 function coversCalls(source) {
   const calls = [];
   let line = 1;
   let i = 0;
+  /** The previous significant token, to tell a regular expression literal from a division. */
+  let previous = null;
+  /** For each open parenthesis, the token before it: `if (…) /re/` holds a literal, `f(…) / 2` a division. */
+  const parens = [];
+  const closeParen = () => {
+    const opener = parens.pop();
+    previous = opener === "if" || opener === "while" || opener === "for" || opener === "with" ? ";" : ")";
+  };
   const skipString = (quote) => {
     let text = "";
     let plain = true;
     i += 1;
     while (i < source.length && source[i] !== quote) {
       if (source[i] === "\\") {
+        if (source[i + 1] === "\n") line += 1;
         text += source[i + 1] ?? "";
         i += 2;
         continue;
@@ -78,6 +103,7 @@ function coversCalls(source) {
       i += 1;
     }
     i += 1;
+    previous = "value";
     return plain ? text : null;
   };
   const skipComment = () => {
@@ -93,45 +119,81 @@ function coversCalls(source) {
     }
     return false;
   };
-
-  while (i < source.length) {
+  // A regular expression literal: up to the `/` that closes it outside a character class, then its flags. A line
+  // break ends it, as it would end it for JavaScript.
+  const skipRegex = () => {
+    let inClass = false;
+    i += 1;
+    while (i < source.length && source[i] !== "\n") {
+      const char = source[i];
+      if (char === "\\") {
+        i += 2;
+        continue;
+      }
+      if (char === "[") inClass = true;
+      else if (char === "]") inClass = false;
+      else if (char === "/" && !inClass) break;
+      i += 1;
+    }
+    i += 1;
+    while (i < source.length && /[a-z]/i.test(source[i])) i += 1;
+    previous = "value";
+  };
+  // One token that is not a covers call; returns the text of a plain string literal, or undefined.
+  const skipToken = () => {
     const char = source[i];
     if (char === "\n") {
       line += 1;
       i += 1;
+    } else if (/\s/.test(char)) {
+      i += 1;
     } else if (char === "/" && skipComment()) {
-      continue;
+      return undefined;
+    } else if (char === "/" && startsRegex(previous)) {
+      skipRegex();
     } else if (char === '"' || char === "'" || char === "`") {
-      skipString(char);
-    } else if (/[A-Za-z_$]/.test(char)) {
+      return skipString(char);
+    } else if (/[\w$]/.test(char)) {
       const start = i;
       while (i < source.length && /[\w$]/.test(source[i])) i += 1;
-      if (source.slice(start, i) !== "covers" || source[start - 1] === "." || /function\s+$/.test(source.slice(Math.max(0, start - 16), start))) continue;
+      previous = /^\d/.test(source[start]) ? "value" : source.slice(start, i);
+    } else if (char === "(") {
+      parens.push(previous);
+      previous = char;
+      i += 1;
+    } else if (char === ")") {
+      closeParen();
+      i += 1;
+    } else {
+      previous = char;
+      i += 1;
+    }
+    return undefined;
+  };
+
+  while (i < source.length) {
+    if (/[A-Za-z_$]/.test(source[i])) {
+      const start = i;
+      while (i < source.length && /[\w$]/.test(source[i])) i += 1;
+      const word = source.slice(start, i);
+      previous = word;
+      if (word !== "covers" || source[start - 1] === "." || /function\s+$/.test(source.slice(Math.max(0, start - 16), start))) continue;
       let j = i;
       while (/\s/.test(source[j] ?? "")) j += 1;
       if (source[j] !== "(") continue;
       const call = { line, ids: [] };
+      for (; i < j; i += 1) if (source[i] === "\n") line += 1;
       i = j + 1;
-      let depth = 1;
-      while (i < source.length && depth > 0) {
-        const inner = source[i];
-        if (inner === "\n") {
-          line += 1;
-          i += 1;
-        } else if (inner === "/" && skipComment()) {
-          continue;
-        } else if (inner === '"' || inner === "'" || inner === "`") {
-          const text = skipString(inner);
-          if (text !== null) call.ids.push(text);
-        } else {
-          if (inner === "(") depth += 1;
-          if (inner === ")") depth -= 1;
-          i += 1;
-        }
+      parens.push(previous);
+      previous = "(";
+      const depth = parens.length;
+      while (i < source.length && parens.length >= depth) {
+        const text = skipToken();
+        if (typeof text === "string") call.ids.push(text);
       }
       calls.push(call);
     } else {
-      i += 1;
+      skipToken();
     }
   }
   return calls;

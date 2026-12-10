@@ -50,7 +50,7 @@ test("a read of a missing file is reported as an error", async (t) => {
 
 test("a read outside the environment is refused by the environment rule", async (t) => {
   covers(t, "tool.read:boundary");
-  const h = await harness(t, { agents: [{ tools: ["read"] }], script: [call("read", { file_path: "/etc/hosts" }), say("Refused.")] });
+  const h = await harness(t, { features: ["environment"], agents: [{ tools: ["read"] }], script: [call("read", { file_path: "/etc/hosts" }), say("Refused.")] });
   await h.send("Read /etc/hosts.");
   const result = h.lastToolResult();
   assert.equal(result.error, true);
@@ -59,7 +59,7 @@ test("a read outside the environment is refused by the environment rule", async 
 
 test("a write outside the environment is refused and writes nothing", async (t) => {
   covers(t, "tool.write:boundary");
-  const h = await harness(t, { agents: [{ tools: ["write"] }], script: [call("write", { file_path: "../escaped.txt", content: "no" }), say("Refused.")] });
+  const h = await harness(t, { features: ["environment"], agents: [{ tools: ["write"] }], script: [call("write", { file_path: "../escaped.txt", content: "no" }), say("Refused.")] });
   await h.send("Write outside.");
   assert.match(h.lastToolResult().text, /write was refused: .*escaped\.txt is outside this agent.s folder/);
   assert.deepEqual(await h.files(), {});

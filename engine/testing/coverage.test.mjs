@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { coverage, declaredClasses, findTestFiles, report } from "./coverage.mjs";
+import { coverage, declaredClasses, findTestFiles, report, startsRegex } from "./coverage.mjs";
 
 const presets = (value) => ({ littlewhale: value, deepseek: value, kilo: value, unsloth: value });
 const features = [{
@@ -63,6 +63,31 @@ test("covers in comments and strings, other functions' calls, and interpolated t
     ].join("\n"),
   });
   assert.deepEqual((await declaredClasses([join(folder, "b.e2e.mjs")])).map((item) => item.id), ["turns.nudge:on", "turns.nudge:off"]);
+});
+
+test("a quote or an apostrophe inside a regular expression literal does not hide the covers calls after it", async (t) => {
+  const folder = await root(t, {
+    "r.e2e.mjs": [
+      "assert.match(text, /it's here/);",
+      'const quoted = /say "hi"[\'"]/g.test(text) ? a / b : c / d;',
+      "const slash = /[/'`]\\/x/;",
+      "if (ok) /don't/.test(text);",
+      'covers(t, "turns.nudge:on");',
+      'covers(t, "turns.nudge:off", /x"y/.source);',
+      "const half = total / 2; const ratio = (a + b) / c; // it's division",
+      'covers(t, "turns#stops");',
+    ].join("\n"),
+  });
+  assert.deepEqual((await declaredClasses([join(folder, "r.e2e.mjs")])).map((item) => [item.id, item.line]), [
+    ["turns.nudge:on", 5],
+    ["turns.nudge:off", 6],
+    ["turns#stops", 8],
+  ]);
+});
+
+test("a slash after a value is a division, and after an operator, punctuation, or a keyword like return a literal", () => {
+  for (const previous of ["value", ")", "]", "total", "x1"]) assert.equal(startsRegex(previous), false, previous);
+  for (const previous of [null, "(", ",", "=", ";", "!", "{", "}", "return", "typeof", "await"]) assert.equal(startsRegex(previous), true, String(previous));
 });
 
 test("the test files are the e2e files under engine, outside node_modules", async (t) => {

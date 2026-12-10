@@ -1,12 +1,13 @@
 // One running harness, as the client holds it (api.md, "Node"): it starts the runtime child (host/process.mjs),
 // connects the bridge, waits for the health report, and then turns the client's calls into SDK prompts and bridge
-// requests, and the runtime's notifications into events. Sends run one at a time, in order. Approvals and
-// questions become `interaction` events that wait for `node.answer`; what the client did not declare it can
-// answer is refused at once.
+// requests, and the runtime's notifications into events. Each send reaches the runtime at once, in order, and is
+// answered by the lead's turn that takes it up (host/sends.mjs). Approvals and questions become `interaction`
+// events that wait for `node.answer`; what the client did not declare it can answer is refused at once.
 import { randomUUID } from "node:crypto";
 import { EngineError } from "../errors.mjs";
 import { answerOf } from "./answer.mjs";
 import { createEventHub } from "./events.mjs";
+import { createSendLedger } from "./sends.mjs";
 
 /** Longest wait for the runtime's bridge connection and first healthy report after the handshake, in milliseconds. */
 export const HEALTH_TIMEOUT_MS = 30_000;
@@ -26,11 +27,6 @@ export const CLOSED_TEXT = "The node closed before the agent answered.";
  */
 export function newSessionId() {
   return `session-${randomUUID().replaceAll("-", "")}`;
-}
-
-/** Whether a session event is the durable receipt of the prompt with `messageId`. */
-function isReceipt(event, messageId) {
-  return event?.type === "agent/inbox/spliced" && Array.isArray(event.data?.inserted) && event.data.inserted.some((message) => message?.id === messageId);
 }
 
 /** An answer for a send that never ran. */
@@ -60,9 +56,10 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
   let status = "idle";
   let closed = null;
   let session = resumed ?? newSessionId();
-  /** The run of the send under way: the lead's notifications since its prompt, and its outcome. */
-  let run = null;
-  let chain = Promise.resolve();
+  /** The sends not yet answered, and where the lead's log says each message went. */
+  const ledger = createSendLedger();
+  /** Prompts reach the runtime one at a time, in the order sent. */
+  let delivery = Promise.resolve();
   let epoch = 0;
   let firstSend = !resumed;
   const interactions = new Map();
@@ -79,34 +76,7 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
     status = effective;
     hub.emit("status", { status });
   };
-  const baseStatus = () => (run ? "working" : "idle");
-
-  // ---- runtime notifications (SDK) ----
-  const feedRun = (notification) => {
-    if (!run) return;
-    run.pending.push(notification);
-    drainRun();
-  };
-  const drainRun = () => {
-    if (!run || run.messageId === null) return;
-    while (run.pending.length) {
-      const { method, params } = run.pending.shift();
-      if (!run.received) {
-        if (method === "session.event" && isReceipt(params.event, run.messageId)) run.received = true;
-        else continue;
-      }
-      if (method === "session.event") run.events.push(params.event);
-      else if (method === "session.status" && params.status === "idle") {
-        finishRun(answerOf({ events: run.events, session, interrupted: run.interrupted }));
-        return;
-      }
-    }
-  };
-  const finishRun = (answer) => {
-    const finished = run;
-    run = null;
-    finished?.resolve(answer);
-  };
+  const baseStatus = () => (ledger.pending().length ? "working" : "idle");
 
   const subscription = client.subscribe();
   const pumping = (async () => {
@@ -116,9 +86,9 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
         const { method, params } = notification;
         if (method === "session.event") {
           hub.emit("session", { session: params.sessionId, event: params.event });
-          if (params.sessionId === session) feedRun(notification);
+          if (params.sessionId === session) ledger.event(params.event);
         } else if (method === "session.status") {
-          if (params.sessionId === session) feedRun(notification);
+          if (params.sessionId === session && params.status === "idle") ledger.idle();
         }
       }
     } catch (error) {
@@ -268,7 +238,10 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
       hub.emit("interaction-closed", { id: interactionId, outcome: "cancelled" });
     }
     const text = reason === "runtime-exited" ? `The runtime stopped: ${error?.message ?? error}` : CLOSED_TEXT;
-    finishRun(emptyAnswer(session, { text, error: true, reason: "error" }));
+    for (const send of ledger.pending()) {
+      ledger.drop(send);
+      send.resolve(emptyAnswer(session, { text, error: true, reason: "error" }));
+    }
     epoch++;
     status = "closed";
     hub.emit("status", { status });
@@ -281,30 +254,45 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
 
   const resolveTarget = (target) => (target === "lead" || target === undefined ? session : String(target));
 
-  const runOne = async (message, queuedAt) => {
-    if (closed) return emptyAnswer(session, { text: CLOSED_TEXT, error: true, reason: "error" });
-    if (queuedAt !== epoch) return emptyAnswer(session, { interrupted: true, reason: "interrupted" });
+  /**
+   * One send: it is answered by the turn that takes its message up, or, when its message leaves the lead's queue
+   * without a turn, as removed (interrupted when the node was interrupted).
+   */
+  const newSend = () => {
+    let resolve;
+    const answered = new Promise((done) => (resolve = done));
+    const send = {
+      messageId: null,
+      interrupted: false,
+      resolve: (answer) => {
+        resolve(answer);
+        setStatus(baseStatus());
+      },
+      settle: (outcome) => {
+        if (outcome.kind === "turn") send.resolve(answerOf({ events: outcome.events, session, interrupted: send.interrupted }));
+        else send.resolve(emptyAnswer(session, send.interrupted ? { interrupted: true, reason: "interrupted" } : { reason: "removed" }));
+      },
+    };
+    return { send, answered };
+  };
+
+  const deliver = async (send, message, queuedAt) => {
+    const fail = (answer) => {
+      ledger.drop(send);
+      send.resolve(answer);
+    };
+    if (closed) return fail(emptyAnswer(session, { text: CLOSED_TEXT, error: true, reason: "error" }));
+    if (queuedAt !== epoch) return fail(emptyAnswer(session, { interrupted: true, reason: "interrupted" }));
     const blocks = [];
     if (firstSend && context) blocks.push({ type: "text", text: context });
     firstSend = false;
     if (message.text) blocks.push({ type: "text", text: message.text });
     for (const image of message.images ?? []) blocks.push({ type: "image", data: image.data, mimeType: image.mimeType, ...(image.name ? { name: image.name } : {}) });
-    const answered = new Promise((resolve) => {
-      run = { messageId: null, pending: [], received: false, events: [], interrupted: false, resolve };
-    });
-    setStatus("working");
     try {
-      const messageId = await client.prompt(session, blocks);
-      if (run) {
-        run.messageId = messageId;
-        drainRun();
-      }
+      ledger.acknowledge(send, await client.prompt(session, blocks));
     } catch (error) {
-      if (run) finishRun(emptyAnswer(session, { text: `The message was not delivered: ${error?.message ?? error}`, error: true, reason: "error" }));
+      fail(emptyAnswer(session, { text: `The message was not delivered: ${error?.message ?? error}`, error: true, reason: "error" }));
     }
-    const answer = await answered;
-    setStatus("idle");
-    return answer;
   };
 
   const node = {
@@ -322,15 +310,17 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
       const images = Array.isArray(message.images) ? message.images : [];
       if ((typeof text !== "string" || !text.trim()) && !images.length) return Promise.reject(new EngineError("INVALID_REQUEST", "A message needs text or images."));
       const queuedAt = epoch;
-      const result = chain.then(() => runOne({ text, images }, queuedAt));
-      chain = result.catch(() => {});
-      return result;
+      const { send, answered } = newSend();
+      ledger.add(send);
+      setStatus("working");
+      delivery = delivery.then(() => deliver(send, { text, images }, queuedAt));
+      return answered;
     },
     async steer(target, text) {
       if (closed) throw new EngineError("NODE_CLOSED", `The node "${id}" is closed.`);
       if (typeof text !== "string" || !text.trim()) throw new EngineError("INVALID_REQUEST", "A steered message needs text.");
       const target_ = resolveTarget(target);
-      const working = statuses.get(target_) === "running" || (target_ === session && run !== null);
+      const working = statuses.get(target_) === "running" || (target_ === session && ledger.pending().length > 0);
       if (!working) return false;
       try {
         await bridge.request("steer", { session: target_, text });
@@ -343,8 +333,10 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
     async stop(target) {
       if (closed) throw new EngineError("NODE_CLOSED", `The node "${id}" is closed.`);
       const target_ = resolveTarget(target);
+      // A stop that comes before the runtime received the lead's message waits there for the turn that takes it up.
+      const early = target_ === session && ledger.pending().some((send) => !ledger.received(send));
       try {
-        await bridge.request("stop", { session: target_ });
+        await bridge.request("stop", { session: target_, ...(early ? { early: true } : {}) });
         return true;
       } catch (error) {
         if (error?.code === "UNKNOWN_SESSION") return false;
@@ -354,7 +346,7 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
     async interrupt() {
       if (closed) throw new EngineError("NODE_CLOSED", `The node "${id}" is closed.`);
       epoch++;
-      if (run) run.interrupted = true;
+      for (const send of ledger.pending()) send.interrupted = true;
       await bridge.request("interrupt", {});
     },
     answer(interactionId, response) {

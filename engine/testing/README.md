@@ -18,7 +18,7 @@ Every option, behavior, tool, and preset is split into equivalence classes ([tes
 | Function | Returns |
 |---|---|
 | `findTestFiles(root)` | The `*.e2e.mjs` files under `<root>/engine`, outside `node_modules` |
-| `declaredClasses(files)` | `[{ id, file, line }]`: each string literal passed to a `covers(` call, read without running the file. Calls in comments and strings are skipped, and so are template literals with `${…}` |
+| `declaredClasses(files)` | `[{ id, file, line }]`: each string literal passed to a `covers(` call, read without running the file. Calls in comments, strings, and regular expression literals are skipped, and so are template literals with `${…}`. A `/` that starts no comment is a regular expression literal or a division by the token before it, as JavaScript reads it (`startsRegex`) |
 | `coverage({ root, features, families })` | `{ required, declared, missing, unknown, manual }`: `missing` holds the required classes no test names, manual ones aside; `unknown` the names that are no class; `manual` the classes tested by hand |
 | `report(result)` | `{ text, exitCode }` |
 
@@ -36,7 +36,7 @@ import { call, covers, harness, say, test } from "../../../testing/index.mjs";
 
 test("a read outside the environment is refused by the environment rule", async (t) => {
   covers(t, "tool.read:boundary");
-  const h = await harness(t, { agents: [{ tools: ["read"] }], script: [call("read", { file_path: "/etc/hosts" }), say("Refused.")] });
+  const h = await harness(t, { features: ["environment"], agents: [{ tools: ["read"] }], script: [call("read", { file_path: "/etc/hosts" }), say("Refused.")] });
   await h.send("Read /etc/hosts.");
   assert.equal(h.lastToolResult().error, true);
 });
@@ -47,6 +47,8 @@ test("a read outside the environment is refused by the environment rule", async 
 ### `harness(t, spec)`
 
 [`harness.mjs`](harness.mjs) starts the scripted model and an engine in temporary folders, places files in the environment, opens a node, and registers cleanup on `t`.
+
+**The engine runs exactly the features the test names** ([`mounts.mjs`](mounts.mjs)), so that a module's tests do not change when another module's default does. Without `features`, no feature is mounted; a feature the test depends on, such as `environment` for a refusal outside the folder, is named with the one under test. The tool families are those that list a tool of some agent of the spec, plus those named. A spec that sets options for a feature it does not name throws at once, saying to name it. `covers` checks class ids against the whole registry whatever is mounted. [testing.md](../docs/testing.md#a-test-runs-exactly-the-features-it-names) gives the rule and its reason.
 
 | Spec field | Meaning |
 |---|---|
@@ -59,7 +61,8 @@ test("a read outside the environment is refused by the environment rule", async 
 | `providerURL(baseURL)` | The address the provider is reached at, given the scripted model's own: a proxy in front of it, to make the provider unreachable and bring it back |
 | `client` | What the node's client answers: `{ approvals, questions }` |
 | `files` | `{ "<path>": "<text>" }` placed in the environment before the node opens |
-| `features`, `families` | Added to the registries, for tests of the engine itself |
+| `features` | The features the engine mounts: ids of the registry or feature objects (a test's fixture), in the registry's order then the objects in the order named; `"all"` for the whole registry; none when left out |
+| `families` | Tool families mounted besides those that list a tool of some agent: ids or family objects; `"all"` for the whole registry |
 | `answer(request, h)` | Answers each interaction; return `undefined` to answer by hand with `h.answer(id, response)` |
 | `log` | The engine's log function |
 
@@ -72,9 +75,14 @@ test("a read outside the environment is refused by the environment rule", async 
 | `h.lastToolResult(session)` | `{ name, text, error, data }` of the last `tool/result` |
 | `h.files()` | `{ "<path>": "<text>" }` of the environment |
 | `h.next(type, match)` | The next matching event |
+| `h.seen(type, match)` | The first matching event of any node, whether it came already or not: what a step's `until` waits for |
 | `h.open(overrides)`, `h.request(overrides)` | Open another node of the engine (with `{ session }` to continue one); the open request it uses |
 
-`buildDefinition(spec, provider, modelFor)` and `scriptedModels(spec, agentIds)` are the pure parts, tested in [`harness.test.mjs`](harness.test.mjs).
+`buildDefinition(spec, provider, modelFor)` and `scriptedModels(spec, agentIds)` are the pure parts, tested in [`harness.test.mjs`](harness.test.mjs). `mountsOf(spec, definition)` gives the features and families the engine mounts, from [`mounts.mjs`](mounts.mjs): `mountedFeatures(named, registry)`, `mountedFamilies(named, agents, registry)`, and `checkNamedOptions(spec, features)`, tested in [`mounts.test.mjs`](mounts.test.mjs).
+
+### Waiting for an event
+
+A test that acts while an agent works holds the model's answer with the step option `until` (a function returning a promise, called with the request; see the [scripted model](scripted-model/README.md#steps)) and resolves it on the event it means: `h.requested(n, agentId)`, `h.seen(type, match)`, or a `Promise.withResolvers()` it resolves after steering or stopping. A delay (`delayMs`) shapes a stream; it never orders two events.
 
 ### Live tests
 
@@ -92,4 +100,4 @@ liveTest("a live small model asked to create a file writes it with the given con
 
 ### Limits
 
-- The coverage script reads `covers(` calls without parsing JavaScript, so a regular expression literal holding a quote earlier in the file hides the calls after it; write such a character as `.` or use a string.
+- The coverage script reads `covers(` calls with a tokenizer, not a JavaScript parser: a `/` after a `}` is read as the start of a regular expression literal, which is wrong after an object literal (`({}) / 2` is fine, `x = {} / 2` is not).

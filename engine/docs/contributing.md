@@ -32,7 +32,8 @@ Tests are written first. A change without a failing test that it makes pass is n
 - **Unit tests** are `<name>.test.mjs` next to the code, on `node:test` and `node:assert/strict`. `npm test` at the repository root runs them. They start no runtime and call no network.
 - **End-to-end tests** are `<name>.e2e.mjs` in the module's `e2e/` folder. They drive the engine only through its public API ([api.md](api.md)) with the helpers in [`testing/`](../testing/README.md), against the scripted model or a live model. `npm run test:e2e` runs them.
 - A test's name is the behavior as a sentence: `a tool call past the limit is refused`. One behavior per test.
-- A test never depends on another test, on the clock, on a fixed port, or on the user's home folder. Each uses its own temporary folders and removes them.
+- A test never depends on another test, on the clock, on a fixed port, or on the user's home folder. Each uses its own temporary folders and removes them. A test that acts while an agent works waits for the event it means (a scripted step's `until`), not for a delay.
+- **An end-to-end test runs exactly the features it names** (`harness(t, { features: [...] })`), and names a second feature only when it really depends on it. A module's tests must not change when another module's default does. The tests of the whole harness, with every feature, are in [`e2e/`](../e2e/). [testing.md](testing.md#a-test-runs-exactly-the-features-it-names) gives the rule.
 - **Equivalence classes.** Every option, every tool, and every behavior a module declares is split into classes, and each class has at least one end-to-end test that names it with `covers("<class id>")`. `npm run test:e2e:coverage` fails when a class has no test. [testing.md](testing.md) defines the classes.
 
 ## Documentation

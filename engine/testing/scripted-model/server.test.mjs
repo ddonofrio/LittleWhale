@@ -199,6 +199,23 @@ test("a function step decides from the recorded request", async () => {
   });
 });
 
+test("a step with until answers only once the promise it returns resolves", async () => {
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const seen = [];
+  await withModel({ models: { lead: { script: [say("Now.", { until: (request) => (seen.push(lastUserText(request)), held) })] } } }, async (model) => {
+    let done = false;
+    const answered = chat(model, { model: "lead", stream: false }).then(async (response) => ((done = true), response.json()));
+    await until(() => seen.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(done, false);
+    release();
+    assert.equal((await answered).choices[0].message.content, "Now.");
+    assert.deepEqual(seen, ["Hello"]);
+  });
+  assert.throws(() => say("x", { until: 5 }), /until must be a function/);
+});
+
 test("routes answer before the queue and consume nothing", async () => {
   const routes = [{ match: (request) => lastUserText(request).includes("Summarize"), respond: say("summary") }];
   await withModel({ models: { lead: { script: [say("queued")] } }, routes }, async (model) => {

@@ -27,7 +27,8 @@ test("opening an unknown session is refused with SESSION_UNAVAILABLE", async (t)
 });
 
 test("a definition with problems is refused with DEFINITION_INVALID listing every problem", async (t) => {
-  const h = await harness(t, { script: [] });
+  // The option's value is checked against the environment feature's choices, so the node mounts it.
+  const h = await harness(t, { features: ["environment"], script: [] });
   const definition = { ...h.definition, name: 7, agents: [{ ...h.definition.agents[0], tools: ["no-such-tool"] }], options: { environment: { outside: "sometimes" } } };
   await assert.rejects(h.engine.open(h.request({ definition })), (error) => {
     assert.equal(error.code, "DEFINITION_INVALID");

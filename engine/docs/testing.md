@@ -99,6 +99,7 @@ import { covers, test, harness, say, call } from "../../testing/index.mjs";
 test("a write outside the environment is refused", async (t) => {
   covers(t, "environment#refuses-writes-outside");
   const h = await harness(t, {
+    features: ["environment"],
     agents: [{ tools: ["write"] }],
     script: [call("write", { path: "/etc/x", content: "no" }), say("I could not write it.")],
   });
@@ -109,3 +110,19 @@ test("a write outside the environment is refused", async (t) => {
 ```
 
 `harness` starts the scripted model and an engine in temporary folders, opens a node from a short description of a definition, and cleans up when the test ends. It exposes what a test asserts on: the answers, the events, the requests the model received, the files in the environment, and the interactions, which a test answers itself.
+
+### A test runs exactly the features it names
+
+**An end-to-end test runs a harness that has exactly the features it names.** A module's tests must not change when another module's default does: if every test ran every feature, a feature whose default touches every turn (a sentence after each tool error, a skipped repeat) would change the outcome of tests that have nothing to do with it, and each new feature would break more of them.
+
+- `harness(t, { features: ["repeated-calls"], … })` mounts those features and no other. An entry is an id of the registry or a feature object, such as a test's fixture. Left out, no feature is mounted.
+- The tool families are taken from the agents' tools: every family that lists a tool some agent has is mounted, plus any named in `families` (ids or family objects).
+- A test that sets `options` or `agentOptions` for a feature it does not name fails at once, with a message that says to name it.
+- A test that really depends on a second feature names both: the files family's boundary tests name `environment`, whose rule refuses the call; a test of the agents family's tools names `agent-definition`, `subagents`, and `agent-messaging`, whose services those tools call.
+- `covers` still checks class ids against the whole registry, whatever the test mounts.
+
+The tests of the whole harness, in [`e2e/`](../e2e/), mount `features: "all"` and `families: "all"`: one per preset, whose turn reads, writes, runs a failing command, and answers, asserted with matchers that hold whatever notes the features add; and one per pair of features known to touch the same thing, asserting the combined behavior their READMEs promise.
+
+### Waiting for events, not for time
+
+A test that needs something to happen while an agent works waits for the event it means, never for a delay: the suite runs four files at once (`--test-concurrency=4`), and a delay that is long enough alone is not under load. A scripted step's `until` holds the model's answer until a promise resolves, such as `h.requested(2, "coder")` (the coder's second request arrived), `h.seen("session", match)` (a log entry, whether it came already or not), or a promise the test resolves after it has steered or stopped an agent. A wait for something that must not happen, such as an agent that must not start, is the only place a short pause belongs.

@@ -4,11 +4,15 @@ import assert from "node:assert/strict";
 import { covers, disconnect, hang, harness, say, test } from "../../../testing/index.mjs";
 import { INLINE_NOTE } from "../transforms.mjs";
 
+/** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
+const FEATURES = ["reasoning", "model-request-retry", "agent-definition"];
+
 const BASE = { thinkingDefault: "provider", preserveThinking: "template", windowThinkingBudget: false, inlineThinkTags: false, thoughtOpenedByTemplate: false };
 
 /** A lead running `modelId`, with the reasoning options over BASE, answered by `answer`. */
 function on(t, { modelId = "plain", reasoning = {}, contextWindow = 32768, maxOutput = 4096, answer = say("Done."), more = {} }) {
   return harness(t, {
+    features: FEATURES,
     agents: [{ models: [{ providerId: "scripted", modelId, contextWindow, maxOutput }] }],
     options: { reasoning: { ...BASE, ...reasoning } },
     script: [],
@@ -115,6 +119,7 @@ test("two agents of one harness read a template-opened thought each by its own s
   covers(t, "reasoning.thoughtOpenedByTemplate:per-agent");
   const text = "Weigh it.</think>The answer.";
   const h = await harness(t, {
+    features: FEATURES,
     preset: "littlewhale",
     agents: [{}, { id: "critic" }],
     swarm: { agents: [{ agentId: "lead", startOnLaunch: true }, { agentId: "critic", startOnLaunch: true }] },

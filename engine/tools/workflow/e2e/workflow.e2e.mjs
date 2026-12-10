@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { call, covers, harness, say, test, toolNames, toolResults } from "../../../testing/index.mjs";
 import { answered, userText } from "./children.mjs";
 
+/** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
+const FEATURES = ["agent-definition", "subagents", "agent-messaging"];
+
 /** A child that answers a workflow's `agent()` call with a fixed word, and repeats the word it was given. */
 const ECHO = { match: (request) => /CHILD-TASK/.test(userText(request)), respond: (request) => say(/two/.test(userText(request)) ? "kelp two" : "kelp one") };
 
@@ -15,7 +18,7 @@ function worker(marker, status) {
 
 /** Run the lead through `calls` with `tools`; resolve with the harness and each tool result's text. */
 async function lead(t, calls, { tools = ["workflow", "ralph", "structured_output"], routes = [ECHO] } = {}) {
-  const h = await harness(t, { agents: [{ tools }], routes, script: [...calls, say("Done.")] });
+  const h = await harness(t, { features: FEATURES, agents: [{ tools }], routes, script: [...calls, say("Done.")] });
   await h.send("Run the workflow.");
   return { h, texts: toolResults(h.requests().at(-1)).map((result) => result.text) };
 }

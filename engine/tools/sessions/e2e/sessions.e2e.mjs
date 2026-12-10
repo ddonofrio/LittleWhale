@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { call, covers, harness, say, test, toolNames, toolResults } from "../../../testing/index.mjs";
 
+/** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
+const FEATURES = ["environment"];
+
 const SESSION_TOOLS = ["list_session", "list_workspace", "session_search", "session_trace", "session_event_read", "session_event_search", "session_event_trace"];
 
 /**
@@ -16,6 +19,7 @@ const SESSION_TOOLS = ["list_session", "list_workspace", "session_search", "sess
 async function lookBack(t, calls, second = {}) {
   let earlier;
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: SESSION_TOOLS }],
     script: [say("The secret word is narwhal."), ...calls.map((step) => (typeof step === "function" ? () => step(earlier) : step)), say("Done.")],
   });

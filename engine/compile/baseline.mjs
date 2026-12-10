@@ -106,10 +106,11 @@ export function platformRows({ routes, environment }) {
 /**
  * An agent's preset row: its prompt as persona, the tool surface, then the rows features and families give it.
  * @param {import("../definition/types.mjs").Agent} agent
- * @param {{ surface: Record<string, { from: string }>, rows: object[] }} parts
+ * @param {{ surface: Record<string, { from: string }>, executor?: Record<string, unknown>, rows: object[] }} parts  `executor`:
+ *   settings features give the agent's tool executor, beside its surface
  * @returns {object}
  */
-export function presetRow(agent, { surface, rows }) {
+export function presetRow(agent, { surface, executor = {}, rows }) {
   const id = presetId(agent.id);
   return {
     id: `preset-${id}`,
@@ -120,7 +121,7 @@ export function presetRow(agent, { surface, rows }) {
       description: agent.toolDescription || agent.description || agent.name,
       plugins: [
         { id: "persona", name: "@deepseek-ai/dsh-persona", config: { prefix: literalPrompt(agent.prompt.trim() || `You are ${agent.name}.`) } },
-        { id: "littlewhale-tool-surface", name: TOOL_SURFACE_PLUGIN, config: { tools: surface } },
+        { id: "littlewhale-tool-surface", name: TOOL_SURFACE_PLUGIN, config: { ...executor, tools: surface } },
         ...rows,
       ],
     },

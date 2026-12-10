@@ -13,6 +13,13 @@ export const inject = ["littlewhale", "agents"];
 /** Shortest time between two `stream` messages of one session, in milliseconds: deltas between are joined. */
 export const STREAM_MS = 50;
 
+/**
+ * How long a stop that arrives before its turn is held for the turn that takes the message up, in milliseconds.
+ * Unsloth Studio stashes an early cancel "briefly" (g4-agents.md, interrupt-cancel-resume); five seconds is ample
+ * for a prompt already on its way.
+ */
+export const EARLY_STOP_MS = 5000;
+
 /** The source of a message the host steers in. */
 const SOURCE = { kind: "littlewhale-user" };
 
@@ -128,6 +135,19 @@ export async function apply(ctx, config) {
     bridge.notify("agent", describe(agent, "disposed", "idle"));
   });
 
+  /** Stops that came before their turn: session → when the hold lapses. */
+  const held = new Map();
+  ctx.on("agent/pre-step", (payload, next) => {
+    const session = String(payload.agent.session.id);
+    const until = held.get(session);
+    if (until !== undefined) {
+      held.delete(session);
+      // The turn ends as stopped before it calls the model.
+      if (Date.now() <= until) payload.agent.cancel({ kind: "user" }, { keepInbox: true });
+    }
+    return next();
+  });
+
   const agentOf = (session) => {
     const agent = ctx.agents.get(session);
     if (!agent) throw Object.assign(new Error(`No agent of this node runs the session ${session}.`), { code: "UNKNOWN_SESSION" });
@@ -139,9 +159,15 @@ export async function apply(ctx, config) {
       agentOf(session).steer(createUserMessage({ content: [{ type: "text", text }], source: { ...SOURCE, summary: text.split("\n")[0].slice(0, 100) } }));
       return { steered: true };
     }),
-    bridge.handle("stop", ({ session }) => {
-      // The agent's queued messages stay; it takes them up when it is next woken.
-      agentOf(session).cancel({ kind: "user" }, { keepInbox: true });
+    bridge.handle("stop", ({ session, early }) => {
+      // A stop sent before the runtime received the lead's message is held for the turn that takes it up.
+      if (early && ctx.agents.get(session)?.status !== "running") {
+        held.set(String(session), Date.now() + EARLY_STOP_MS);
+        return { stopped: true };
+      }
+      // The agent's queued messages stay unless the turn-lifecycle feature's policy drops them.
+      const keepInbox = ctx.get("littlewhaleCancelPolicy")?.keepQueue() ?? true;
+      agentOf(session).cancel({ kind: "user" }, { keepInbox });
       return { stopped: true };
     }),
     bridge.handle("interrupt", () => {
@@ -155,5 +181,6 @@ export async function apply(ctx, config) {
     for (const off of offs) off();
     for (const stream of streams.values()) if (stream.timer) clearTimeout(stream.timer);
     streams.clear();
+    held.clear();
   }, "littlewhale-live.handlers");
 }

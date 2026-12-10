@@ -17,7 +17,7 @@ const consumer = {
 const on = (t, auxiliaryModel, models = [{ providerId: "scripted", modelId: "lead" }]) =>
   harness(t, {
     agents: [{ models }],
-    features: [consumer],
+    features: ["auxiliary-model", consumer],
     options: { "auxiliary-model": { auxiliaryModel } },
     script: [],
     routes: [{ match: () => true, respond: say("Done.") }],

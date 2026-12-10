@@ -9,6 +9,7 @@ import { dirname, join, relative } from "node:path";
 import { createEngine } from "../index.mjs";
 import { features as registeredFeatures } from "../features/index.mjs";
 import { families as registeredFamilies } from "../tools/index.mjs";
+import { checkNamedOptions, mountedFamilies, mountedFeatures } from "./mounts.mjs";
 import { startScriptedModel } from "./scripted-model/index.mjs";
 
 /** The provider id and key of the scripted model in every harness definition. */
@@ -81,12 +82,25 @@ export function toolResultText(data) {
 }
 
 /**
+ * What a test's engine mounts (mounts.mjs): exactly the features the spec names, and the tool families its agents'
+ * tools need plus those it names. Throws at once when the spec sets options for a feature it does not name.
+ * @param {object} spec
+ * @param {{ agents: object[] }} definition
+ * @returns {{ features: object[], families: object[] }}
+ */
+export function mountsOf(spec, definition) {
+  const features = mountedFeatures(spec.features, registeredFeatures);
+  checkNamedOptions(spec, features);
+  return { features, families: mountedFamilies(spec.families, definition.agents, registeredFamilies) };
+}
+
+/**
  * Open a node on an engine in temporary folders and record what a test asserts on.
  * @param {import("node:test").TestContext} t
  * @param {object} spec
- * @param {{ definition: object, secrets: Record<string, string>, model?: object }} setup
+ * @param {{ definition: object, secrets: Record<string, string>, mounts: { features: object[], families: object[] }, model?: object }} setup
  */
-async function openHarness(t, spec, { definition, secrets, model }) {
+async function openHarness(t, spec, { definition, secrets, mounts, model }) {
   const root = await mkdtemp(join(tmpdir(), "lw-e2e-"));
   const folder = join(root, "env");
   const closers = [];
@@ -103,8 +117,8 @@ async function openHarness(t, spec, { definition, secrets, model }) {
   const engine = await createEngine({
     home: join(root, "home"),
     log: spec.log,
-    features: [...registeredFeatures, ...(spec.features ?? [])],
-    families: [...registeredFamilies, ...(spec.families ?? [])],
+    features: mounts.features,
+    families: mounts.families,
   });
   closers.push(() => engine.close());
 
@@ -193,7 +207,18 @@ async function openHarness(t, spec, { definition, secrets, model }) {
      * @param {number} [timeoutMs]
      */
     next(type, match = () => true, timeoutMs = 20_000) {
-      const seen = h.events.length;
+      return h.seen(type, match, timeoutMs, h.events.length);
+    },
+    /**
+     * The first event of a type that matches, of any node of the harness, whether it has come already or not: what a
+     * scripted step's `until` waits for when the event may come before the step is chosen.
+     * @param {string} type
+     * @param {(event: object) => boolean} [match]
+     * @param {number} [timeoutMs]
+     * @param {number} [from]  the index in `h.events` to look from; the start by default
+     */
+    seen(type, match = () => true, timeoutMs = 20_000, from = 0) {
+      const seen = from;
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           clearInterval(poll);
@@ -215,6 +240,9 @@ async function openHarness(t, spec, { definition, secrets, model }) {
 
 /**
  * Start the scripted model and an engine in temporary folders, and open a node. Cleanup is registered on `t`.
+ * The engine mounts exactly the features the spec names (`features`: ids of the registry or feature objects, or
+ * `"all"`; none when left out), and the tool families of its agents' tools plus those named in `families` (or
+ * `"all"`), so that a module's tests do not change when another module's default does.
  * @param {import("node:test").TestContext} t
  * @param {object} [spec]  `agents`, `swarm`, `options`, `agentOptions`, `preset`, `script` (one, or by agent id),
  *   `routes`, `client`, `files`, `features`, `families`, `answer(request, h)`, `onExhausted`, and `providerURL(baseURL)`,
@@ -222,9 +250,10 @@ async function openHarness(t, spec, { definition, secrets, model }) {
  */
 export async function harness(t, spec = {}) {
   const definition = buildDefinition(spec, { id: SCRIPTED.provider, kind: "custom", api: "openai", baseURL: "" });
+  const mounts = mountsOf(spec, definition);
   const model = await startScriptedModel({ models: scriptedModels(spec, definition.agents.map((agent) => agent.id)), routes: spec.routes ?? [], apiKey: SCRIPTED.key, onExhausted: spec.onExhausted });
   definition.providers[0].baseURL = spec.providerURL ? spec.providerURL(model.baseURL) : model.baseURL;
-  return openHarness(t, spec, { definition, secrets: { [SCRIPTED.provider]: SCRIPTED.key }, model });
+  return openHarness(t, spec, { definition, secrets: { [SCRIPTED.provider]: SCRIPTED.key }, mounts, model });
 }
 
 /**
@@ -236,5 +265,5 @@ export async function harness(t, spec = {}) {
 export async function liveHarness(t, spec, { key, model }) {
   const provider = { id: "openrouter", kind: "openrouter", api: "openai", baseURL: "" };
   const definition = buildDefinition(spec, provider, () => ({ providerId: provider.id, modelId: model }));
-  return openHarness(t, spec, { definition, secrets: { openrouter: key } });
+  return openHarness(t, spec, { definition, secrets: { openrouter: key }, mounts: mountsOf(spec, definition) });
 }

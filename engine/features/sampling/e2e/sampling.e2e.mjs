@@ -11,10 +11,14 @@ const sent = (request) => {
   return out;
 };
 
-/** A lead running `modelId` on the scripted provider, answered by `answers` in order. */
-function on(t, { modelId, effort, sampling, options, reasoning, answers = [say("Done.")] }) {
+/**
+ * A lead running `modelId` on the scripted provider, answered by `answers` in order. The reasoning feature, whose
+ * thinkingDefault decides whether a request thinks, is mounted only when its options are given; `features` adds others.
+ */
+function on(t, { modelId, effort, sampling, options, reasoning, answers = [say("Done.")], features = [] }) {
   let count = 0;
   return harness(t, {
+    features: ["sampling", ...(reasoning ? ["reasoning"] : []), ...features],
     agents: [{ models: [{ providerId: "scripted", modelId, contextWindow: 32768, maxOutput: 4096, ...(effort ? { effort } : {}), ...(sampling ? { sampling } : {}) }] }],
     options: { sampling: { ...NULLS, ...options }, ...(reasoning ? { reasoning } : {}) },
     script: [],
@@ -82,7 +86,7 @@ test("Unsloth Studio's table gives Qwen3 its thinking settings, or its non-think
 
 test("a retried request is sent with the same settings as the first", async (t) => {
   covers(t, "sampling#same-on-retry");
-  const h = await on(t, { modelId: "plain", sampling: { temperature: 0.4, topK: 30 }, options: { samplingDefaults: "none" }, answers: [serverError(), say("Done.")] });
+  const h = await on(t, { modelId: "plain", sampling: { temperature: 0.4, topK: 30 }, options: { samplingDefaults: "none" }, answers: [serverError(), say("Done.")], features: ["model-request-retry"] });
   await h.send("Hello.");
   const [first, second] = requestsOf(h, "plain");
   assert.deepEqual(sent(first), { temperature: 0.4, top_k: 30 });

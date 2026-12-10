@@ -4,6 +4,9 @@
 import assert from "node:assert/strict";
 import { call, covers, harness, hang, say, test, toolNames, toolResults } from "../../../testing/index.mjs";
 
+/** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
+const FEATURES = ["agent-definition", "subagents", "agent-messaging"];
+
 const SUBAGENTS = { enabled: true, agentIds: ["coder"], parallel: 2, serial: 8, stopOthers: false };
 const launch = (extra = {}) => call("subagent", { description: "fix the bug", prompt: "Fix the bug.", agent: "coder", ...extra });
 const TOOLS = ["subagent", "send_message", "list_agents", "wait_agent", "interrupt_agent"];
@@ -25,14 +28,17 @@ async function until(check, timeoutMs = 10_000) {
 
 test("a message to a working agent appears in its next request", async (t) => {
   covers(t, "agent-messaging#message-running", "tool.send_message:valid", "preset:littlewhale");
+  // The coder's first answer waits until the lead has sent its message, so the coder is working when it arrives.
+  const sent = Promise.withResolvers();
   const h = await harness(t, {
+    features: FEATURES,
     preset: "littlewhale",
     agents: [{ tools: TOOLS }, { id: "coder", tools: ["list_agents"] }],
     swarm: { subagents: SUBAGENTS },
     options: { subagents: { subagentResult: "background" } },
     script: {
-      lead: [launch(), call("send_message", { agent: "coder-1", message: "Use the blue paint." }), say("Sent.")],
-      coder: [call("list_agents", {}, { delayMs: 600 }), say("Painted.")],
+      lead: [launch(), call("send_message", { agent: "coder-1", message: "Use the blue paint." }), () => (sent.resolve(), say("Sent."))],
+      coder: [call("list_agents", {}, { until: () => sent.promise }), say("Painted.")],
     },
   });
   await h.send("Go.");
@@ -46,6 +52,7 @@ test("a message to a working agent appears in its next request", async (t) => {
 test("a message to an idle agent starts a turn that carries it", async (t) => {
   covers(t, "agent-messaging#message-idle");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: TOOLS }, { id: "coder" }],
     swarm: { subagents: SUBAGENTS },
     script: { lead: [launch(), call("send_message", { agent: "coder-1", message: "One more thing." }), say("Sent.")], coder: [say("Fixed."), say("Did the other thing.")] },
@@ -58,13 +65,16 @@ test("a message to an idle agent starts a turn that carries it", async (t) => {
 
 test("an agent messages a root agent of another swarm by name", async (t) => {
   covers(t, "agent-messaging#message-other-swarm");
-  const h = await harness(t, {
+  // The lead's message waits until the scout has started and answered its first request.
+  let h;
+  h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["send_message"] }, { id: "scout" }],
     swarms: [
       { id: "home", name: "Home", agents: [{ agentId: "lead", startOnLaunch: true }] },
       { id: "away", name: "Away", agents: [{ agentId: "scout", startOnLaunch: true }] },
     ],
-    script: { lead: [call("send_message", { agent: "scout-1", message: "Report back." }, { delayMs: 300 }), say("Sent.")], scout: [say("Scouting."), say("Reporting.")] },
+    script: { lead: [call("send_message", { agent: "scout-1", message: "Report back." }, { until: () => h.requested(1, "scout") }), say("Sent.")], scout: [say("Scouting."), say("Reporting.")] },
   });
   await h.send("Go.");
   assert.match(resultAt(h, 1), /^Delivered to scout-1/);
@@ -75,6 +85,7 @@ test("an agent messages a root agent of another swarm by name", async (t) => {
 test("a message to an unknown name is refused with a text pointing to list_agents; one without a message by the schema", async (t) => {
   covers(t, "agent-messaging#unknown-name", "tool.send_message:unknown-agent", "tool.send_message:invalid-arguments");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: ["send_message"] }],
     script: [call("send_message", { agent: "ghost", message: "Boo." }), call("send_message", { agent: "ghost" }), say("Done.")],
   });
@@ -86,6 +97,7 @@ test("a message to an unknown name is refused with a text pointing to list_agent
 test("list_agents lists every instance of the node, running or finished, with its status", async (t) => {
   covers(t, "agent-messaging#list-all", "tool.list_agents:valid");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: TOOLS }, { id: "coder" }, { id: "critic" }],
     swarm: { agents: [{ agentId: "lead", startOnLaunch: true }, { agentId: "coder", startOnLaunch: false }, { agentId: "critic", startOnLaunch: true }], subagents: SUBAGENTS },
     options: { "agent-definition": { startAgents: "all-marked" } },
@@ -101,6 +113,7 @@ test("list_agents lists every instance of the node, running or finished, with it
 test("wait_agent returns when the named agent finishes, with its answer", async (t) => {
   covers(t, "tool.wait_agent:valid");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: TOOLS }, { id: "coder" }],
     swarm: { subagents: SUBAGENTS },
     options: { subagents: { subagentResult: "background" } },
@@ -113,6 +126,7 @@ test("wait_agent returns when the named agent finishes, with its answer", async 
 test("wait_agent says the wait timed out while the agent still works", async (t) => {
   covers(t, "tool.wait_agent:timeout");
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: TOOLS }, { id: "coder" }],
     swarm: { subagents: SUBAGENTS },
     options: { subagents: { subagentResult: "background" } },
@@ -124,11 +138,14 @@ test("wait_agent says the wait timed out while the agent still works", async (t)
 
 test("an agent stops its own subagent's turn", async (t) => {
   covers(t, "agent-messaging#stop-own-child", "tool.interrupt_agent:valid");
-  const h = await harness(t, {
+  // The lead stops the coder once the coder's request is in flight.
+  let h;
+  h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: TOOLS }, { id: "coder" }],
     swarm: { subagents: SUBAGENTS },
     options: { subagents: { subagentResult: "background" } },
-    script: { lead: [launch(), call("interrupt_agent", { agent: "coder-1" }, { delayMs: 300 }), say("Stopped it."), say("Noted the notice.")], coder: [hang()] },
+    script: { lead: [launch(), call("interrupt_agent", { agent: "coder-1" }, { until: () => h.requested(1, "coder") }), say("Stopped it."), say("Noted the notice.")], coder: [hang()] },
   });
   await h.send("Go.");
   assert.match(resultAt(h, 2), /^Stopped coder-1.s current turn\./);
@@ -140,12 +157,15 @@ test("an agent stops its own subagent's turn", async (t) => {
 test("without stopOthers, stopping another agent's subagent is refused; with it, allowed; a root agent never", async (t) => {
   covers(t, "agent-messaging#stop-others-refused", "tool.interrupt_agent:refused");
   const run = async (stopOthers) => {
-    const h = await harness(t, {
+    // The lead tries to stop the coder once the critic's coder has its request in flight.
+    let h;
+    h = await harness(t, {
+      features: FEATURES,
       agents: [{ tools: TOOLS }, { id: "critic", tools: TOOLS }, { id: "coder" }],
       swarm: { agents: [{ agentId: "lead", startOnLaunch: true }, { agentId: "critic", startOnLaunch: true }, { agentId: "coder", startOnLaunch: false }], subagents: { ...SUBAGENTS, stopOthers } },
       options: { subagents: { subagentResult: "background" }, "agent-definition": { startAgents: "all-marked" } },
       script: {
-        lead: [call("interrupt_agent", { agent: "coder-1" }, { delayMs: 500 }), call("interrupt_agent", { agent: "critic-1" }), say("Tried.")],
+        lead: [call("interrupt_agent", { agent: "coder-1" }, { until: () => h.requested(1, "coder") }), call("interrupt_agent", { agent: "critic-1" }), say("Tried.")],
         critic: [launch(), say("Launched.")],
         coder: [hang()],
       },
@@ -162,15 +182,19 @@ test("without stopOthers, stopping another agent's subagent is refused; with it,
 
 test("the user's message to a subagent reaches only it, and its parent gets a notice naming it", async (t) => {
   covers(t, "agent-messaging#user-message-child", "agent-messaging.notifyParentOfUserSteer:on");
+  // The coder's first answer waits until the user has steered it, so the coder is working when the message arrives.
+  const steered = Promise.withResolvers();
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: TOOLS }, { id: "coder", tools: ["list_agents"] }],
     swarm: { subagents: SUBAGENTS },
     options: { subagents: { subagentResult: "background" }, "agent-messaging": { notifyParentOfUserSteer: true } },
-    script: { lead: [launch(), call("wait_agent", { agents: ["coder-1"] }), say("Saw it.")], coder: [call("list_agents", {}, { delayMs: 800 }), say("Red it is.")] },
+    script: { lead: [launch(), call("wait_agent", { agents: ["coder-1"] }), say("Saw it.")], coder: [call("list_agents", {}, { until: () => steered.promise }), say("Red it is.")] },
   });
   const answered = h.send("Go.");
   await h.requested(1, "coder");
   assert.equal(await h.node.steer(sessionOf(h, "coder"), "Use red."), true);
+  steered.resolve();
   await answered;
   await h.requested(2, "coder");
   assert.match(JSON.stringify(h.requests("coder")[1].body.messages), /Use red\./);
@@ -181,16 +205,19 @@ test("the user's message to a subagent reaches only it, and its parent gets a no
 
 test("without the notice option, the parent hears nothing of the user's message to its subagent", async (t) => {
   covers(t, "agent-messaging.notifyParentOfUserSteer:off", "preset:deepseek");
+  const steered = Promise.withResolvers();
   const h = await harness(t, {
+    features: FEATURES,
     preset: "deepseek",
     agents: [{ tools: TOOLS }, { id: "coder", tools: ["list_agents"] }],
     swarm: { subagents: SUBAGENTS },
     options: { subagents: { subagentResult: "foreground", childContext: "fresh" } },
-    script: { lead: [launch(), say("Done.")], coder: [call("list_agents", {}, { delayMs: 800 }), say("Red it is.")] },
+    script: { lead: [launch(), say("Done.")], coder: [call("list_agents", {}, { until: () => steered.promise }), say("Red it is.")] },
   });
   const answered = h.send("Go.");
   await h.requested(1, "coder");
   assert.equal(await h.node.steer(sessionOf(h, "coder"), "Use red."), true);
+  steered.resolve();
   await answered;
   assert.match(JSON.stringify(h.requests("coder")[1].body.messages), /Use red\./);
   assert.doesNotMatch(h.requests().map((request) => JSON.stringify(request.body.messages)).join("\n"), /steered this subagent/);
@@ -198,13 +225,17 @@ test("without the notice option, the parent hears nothing of the user's message 
 
 test("the user's stop of a subagent stops only it and keeps the messages queued for it", async (t) => {
   covers(t, "agent-messaging#user-stop-keeps-inbox");
+  // The coder's first answer never comes, so the user's stop ends that turn; the lead's message to the coder waits
+  // until the stop is done.
+  const stopped = Promise.withResolvers();
   const h = await harness(t, {
+    features: FEATURES,
     agents: [{ tools: TOOLS }, { id: "coder", tools: ["list_agents"] }],
     swarm: { subagents: SUBAGENTS },
     options: { subagents: { subagentResult: "background" } },
     script: {
-      lead: [launch(), call("list_agents", {}, { delayMs: 1200 }), call("send_message", { agent: "coder-1", message: "Carry on." }), say("Done.")],
-      coder: [call("list_agents", {}, { delayMs: 800 }), say("Carried on.")],
+      lead: [launch(), call("list_agents", {}, { until: () => stopped.promise }), call("send_message", { agent: "coder-1", message: "Carry on." }), say("Done.")],
+      coder: [hang(), say("Carried on.")],
     },
   });
   const answered = h.send("Go.");
@@ -212,6 +243,7 @@ test("the user's stop of a subagent stops only it and keeps the messages queued 
   const coder = sessionOf(h, "coder");
   assert.equal(await h.node.steer(coder, "Use red."), true);
   assert.equal(await h.node.stop(coder), true);
+  stopped.resolve();
   const answer = await answered;
   assert.equal(answer.text, "Done.");
   await h.requested(2, "coder");
@@ -224,6 +256,7 @@ test("with messaging off, send_message is not offered, and wait_agent only while
   covers(t, "agent-messaging#messaging-off");
   const offered = async (enabled) => {
     const h = await harness(t, {
+      features: FEATURES,
       agents: [{ tools: ["send_message", "wait_agent", "list_agents"] }, { id: "coder" }],
       swarm: { messaging: false, subagents: { ...SUBAGENTS, enabled } },
       script: [say("Ok.")],

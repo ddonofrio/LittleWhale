@@ -7,11 +7,14 @@ import { fileURLToPath } from "node:url";
 import { call, covers, harness, say, test, toolNames, toolResults } from "../../../testing/index.mjs";
 import { branches, commitAll } from "./repo.mjs";
 
+/** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
+const FEATURES = ["environment"];
+
 const TOOLS = ["enter_worktree", "exit_worktree"];
 
 /** Open a node on a git checkout holding `files`, run `script`, and resolve with the harness and each tool result's text. */
 async function inCheckout(t, script, files = { "a.txt": "a" }) {
-  const h = await harness(t, { agents: [{ tools: TOOLS }], files, script: [...script, say("Done.")] });
+  const h = await harness(t, { features: FEATURES, agents: [{ tools: TOOLS }], files, script: [...script, say("Done.")] });
   commitAll(h.folder);
   await h.send("Work in a worktree.");
   return { h, texts: toolResults(h.requests().at(-1)).map((result) => result.text) };
@@ -61,7 +64,7 @@ test("a worktree that would be created outside the environment is denied by the 
   await mkdir(join(repository, "env"));
   await writeFile(join(repository, "env/a.txt"), "a");
   commitAll(repository);
-  const h = await harness(t, { agents: [{ tools: TOOLS }], script: [call("enter_worktree", { name: "away" }), say("Denied.")] });
+  const h = await harness(t, { features: FEATURES, agents: [{ tools: TOOLS }], script: [call("enter_worktree", { name: "away" }), say("Denied.")] });
   const node = await h.open({ environment: { folder: join(repository, "env") } });
   t.after(() => node.close());
   await node.send({ text: "Make a worktree." });

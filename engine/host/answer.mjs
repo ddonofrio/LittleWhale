@@ -50,6 +50,22 @@ export function providerMessage(message) {
   return body.replace(/\s+/g, " ");
 }
 
+/** The prefix of the session records features write (`plugin:littlewhale/<feature id>`). */
+const RECORD_PREFIX = "plugin:littlewhale/";
+
+/**
+ * How a feature says it ended a turn in a way DeepSeek Harness has no reason for, such as a turn superseded by a
+ * newer message: a `plugin:littlewhale/<feature id>` record whose data holds `turnEnd: { reason, text? }`, written
+ * before the turn's `turn/end`. The answer takes that reason, and the text when one is given.
+ * @param {{ type: string, data: any }} event
+ * @returns {{ reason: string, text?: string } | null}
+ */
+export function turnEndOf(event) {
+  if (typeof event?.type !== "string" || !event.type.startsWith(RECORD_PREFIX)) return null;
+  const turnEnd = event.data?.turnEnd;
+  return turnEnd && typeof turnEnd.reason === "string" && turnEnd.reason ? turnEnd : null;
+}
+
 /** The text parts of an assistant message, joined. */
 function textOf(message) {
   return (message?.content ?? []).filter((part) => part?.type === "text").map((part) => part.text ?? "").join("");
@@ -67,8 +83,14 @@ function textOf(message) {
 export function answerOf({ events, session, interrupted = false }) {
   const usage = { input: 0, output: 0, cached: 0 };
   let text = "";
+  /** The ending a feature recorded for the last turn, if any. */
+  let recorded = null;
   for (const event of events) {
-    if (event.type === "turn/start") text = "";
+    if (event.type === "turn/start") {
+      text = "";
+      recorded = null;
+    }
+    recorded = turnEndOf(event) ?? recorded;
     if (event.type !== "assistant/message") continue;
     const reported = event.data?.usage;
     if (reported) {
@@ -85,6 +107,10 @@ export function answerOf({ events, session, interrupted = false }) {
   else if (end.kind === "aborted") reason = interrupted ? "interrupted" : "stopped";
   else reason = REASONS[end.kind] ?? "completed";
   if (interrupted && reason !== "completed") reason = "interrupted";
+  if (recorded && end && reason !== "interrupted" && reason !== "stopped") {
+    reason = recorded.reason;
+    if (typeof recorded.text === "string") text = recorded.text;
+  }
   const error = reason === "error";
   if (error) text = end ? errorSentence(end.error) : NO_TURN_TEXT;
   else if (reason === "max-tokens" && !text) text = MAX_TOKENS_TEXT;

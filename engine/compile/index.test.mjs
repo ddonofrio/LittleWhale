@@ -130,6 +130,22 @@ test("an agent without tools still gets an empty tool surface", () => {
   assert.deepEqual(presetOf(out, "lead").config.plugins.find((row) => row.id === "littlewhale-tool-surface").config.tools, {});
 });
 
+test("a feature's executor settings join each agent's tool surface row", () => {
+  const tuning = { id: "tuning", options: [], compile: () => ({ executor: (agent) => ({ maxParallel: agent.id === "lead" ? 2 : 5 }) }) };
+  const out = compiled({ features: [feature, tuning] });
+  const config = (agentId) => presetOf(out, agentId).config.plugins.find((row) => row.id === "littlewhale-tool-surface").config;
+  assert.deepEqual(config("lead"), { maxParallel: 2, tools: { hammer: { from: "kit_hammer" }, ask: { from: "kit_ask" } } });
+  assert.equal(config("helper").maxParallel, 5);
+});
+
+test("two features setting one executor setting, or a feature setting the surface, are errors", () => {
+  const one = { id: "one", options: [], compile: () => ({ executor: { maxParallel: 1 } }) };
+  const two = { id: "two", options: [], compile: () => ({ executor: { maxParallel: 2 } }) };
+  assert.throws(() => compiled({ features: [one, two] }), /The feature "one" and The feature "two" both set the tool executor's "maxParallel" for agent "lead"/);
+  const surface = { id: "surface", options: [], compile: () => ({ executor: { tools: {} } }) };
+  assert.throws(() => compiled({ features: [surface] }), /the tool families own the surface/);
+});
+
 test("a family's identical root row, given for each agent, is mounted once", () => {
   assert.equal(inserted(compiled()).filter((row) => row.id === "kit-service").length, 1);
 });

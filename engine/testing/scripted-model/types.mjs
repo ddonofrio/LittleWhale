@@ -17,6 +17,8 @@
  * @property {{prompt_tokens?: number, completion_tokens?: number}} [usage]  overrides the estimated usage
  * @property {number} [chunkSize]  characters per delta; the whole text in one delta when not set
  * @property {number} [delayMs]  milliseconds between two chunks
+ * @property {(request: object) => Promise<unknown>} [until]  called with the recorded request when the step is chosen;
+ *   the answer starts once the promise it returns resolves, so a test can hold an answer until an event it waits for
  */
 
 /**

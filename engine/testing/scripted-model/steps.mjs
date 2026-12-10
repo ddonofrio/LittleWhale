@@ -15,11 +15,12 @@ function refuse(message) {
 
 /** The shared answer options, checked and with their defaults. */
 function answerOptions(options, finish) {
-  const { reasoning = "", usage = null, chunkSize = null, delayMs = 0 } = options;
+  const { reasoning = "", usage = null, chunkSize = null, delayMs = 0, until = null } = options;
   if (typeof reasoning !== "string") refuse("reasoning must be a string.");
   if (chunkSize !== null && !(Number.isInteger(chunkSize) && chunkSize > 0)) refuse("chunkSize must be a positive integer, or left out to send the whole text at once.");
   if (!(Number.isFinite(delayMs) && delayMs >= 0)) refuse("delayMs must be a number of milliseconds, zero or more.");
-  return { reasoning, finish: options.finish ?? finish, usage, chunkSize, delayMs };
+  if (until !== null && typeof until !== "function") refuse("until must be a function that returns a promise, or left out to answer at once.");
+  return { reasoning, finish: options.finish ?? finish, usage, chunkSize, delayMs, ...(until ? { until } : {}) };
 }
 
 /** One tool call, checked. */
@@ -36,8 +37,8 @@ function toolCall(name, argumentsText, id, caller) {
  */
 export function say(text, options = {}) {
   if (typeof text !== "string") refuse("say(text) takes a string.");
-  const { reasoning, finish, usage, chunkSize, delayMs } = answerOptions(options, "stop");
-  return { kind: "answer", reasoning, text, toolCalls: [], finish, usage, chunkSize, delayMs };
+  const { reasoning, finish, usage, chunkSize, delayMs, until } = answerOptions(options, "stop");
+  return { kind: "answer", reasoning, text, toolCalls: [], finish, usage, chunkSize, delayMs, ...(until ? { until } : {}) };
 }
 
 /**

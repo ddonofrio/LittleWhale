@@ -128,7 +128,7 @@ export function compile({ definition, features, families, paths, node, baseURLs,
   // Changes to the configuration of platform rows (rows of the `sdk` profile that stay on), such as the subagent
   // service's limits: `{ id, config }`, applied after the platform baseline.
   const patch = rowSet("the platform rows");
-  const perAgent = new Map(definition.agents.map((agent) => [agent.id, { rows: rowSet(`the preset of agent "${agent.id}"`), surface: {} }]));
+  const perAgent = new Map(definition.agents.map((agent) => [agent.id, { rows: rowSet(`the preset of agent "${agent.id}"`), surface: {}, executor: {}, executorOwners: {} }]));
   for (const feature of features) {
     const out = feature.compile({
       definition,
@@ -148,8 +148,17 @@ export function compile({ definition, features, families, paths, node, baseURLs,
     root.add(out.root, owner);
     patch.add(out.patch, owner);
     for (const agent of definition.agents) {
+      const own = perAgent.get(agent.id);
       const rows = typeof out.preset === "function" ? out.preset(agent) : out.preset;
-      perAgent.get(agent.id).rows.add(rows, owner);
+      own.rows.add(rows, owner);
+      // Settings of the agent's tool executor (runtime/tool-surface.mjs), such as how many calls run at once.
+      const settings = (typeof out.executor === "function" ? out.executor(agent) : out.executor) ?? {};
+      for (const [key, value] of Object.entries(settings)) {
+        if (key === "tools") throw new Error(`${owner} set the tool executor's "tools" for agent "${agent.id}"; the tool families own the surface.`);
+        if (Object.hasOwn(own.executor, key)) throw new Error(`${own.executorOwners[key]} and ${owner} both set the tool executor's "${key}" for agent "${agent.id}". Let one feature own it.`);
+        own.executor[key] = value;
+        own.executorOwners[key] = owner;
+      }
     }
     transforms.push(...(out.gateway ?? []));
     notes.push(...(out.notes ?? []));
@@ -183,7 +192,7 @@ export function compile({ definition, features, families, paths, node, baseURLs,
   const presetRows = definition.agents.map((agent) => {
     presets[presetId(agent.id)] = { agentId: agent.id, name: agent.name };
     const own = perAgent.get(agent.id);
-    return presetRow(agent, { surface: own.surface, rows: own.rows.list() });
+    return presetRow(agent, { surface: own.surface, executor: own.executor, rows: own.rows.list() });
   });
   const contributed = root.list();
   const engine = runtimeRows({

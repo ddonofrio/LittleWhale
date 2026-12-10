@@ -3,6 +3,9 @@
 import assert from "node:assert/strict";
 import { covers, liveHarness, liveTest } from "../../../testing/index.mjs";
 
+/** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
+const FEATURES = ["agent-definition", "subagents", "agent-messaging"];
+
 /** The tool calls the lead logged, by name. */
 function calledTools(h) {
   return h.sessionEvents().filter((event) => event.type === "tool/call").map((event) => event.data.name);
@@ -10,7 +13,7 @@ function calledTools(h) {
 
 liveTest("a live small model writes a workflow that asks two children and returns their answers", async (t, live) => {
   covers(t, "tool.workflow:live");
-  const h = await liveHarness(t, { agents: [{ tools: ["workflow"], prompt: "You are a helpful assistant who can run workflows." }] }, live);
+  const h = await liveHarness(t, { features: FEATURES, agents: [{ tools: ["workflow"], prompt: "You are a helpful assistant who can run workflows." }] }, live);
   const answer = await h.send("Run a workflow that asks two subagents in parallel, one for the capital of France and one for the capital of Spain, and returns both answers. Then tell me both capitals.");
   assert.equal(answer.error, false, answer.text);
   assert.ok(calledTools(h).includes("workflow"), `the model called ${calledTools(h).join(", ") || "no tool"}`);
@@ -20,7 +23,7 @@ liveTest("a live small model writes a workflow that asks two children and return
 
 liveTest("a live small model starts a Ralph loop whose worker reports the objective done", async (t, live) => {
   covers(t, "tool.ralph:live");
-  const h = await liveHarness(t, { agents: [{ tools: ["ralph", "structured_output"], prompt: "You are a helpful assistant who can run Ralph loops." }] }, live);
+  const h = await liveHarness(t, { features: FEATURES, agents: [{ tools: ["ralph", "structured_output"], prompt: "You are a helpful assistant who can run Ralph loops." }] }, live);
   const answer = await h.send("Start a Ralph loop with at most 2 rounds whose objective is: reply that 2 + 2 is 4 and report the objective complete. Then tell me how it ended.");
   assert.equal(answer.error, false, answer.text);
   assert.ok(calledTools(h).includes("ralph"), `the model called ${calledTools(h).join(", ") || "no tool"}`);

@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { createServer, connect } from "node:net";
 import { covers, harness, hang, say, test } from "../../../testing/index.mjs";
 
+/** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
+const FEATURES = ["model-request-retry", "stream-timeouts", "offline-wait"];
+
 const records = (h) => h.sessionEvents().filter((event) => event.type === "plugin:littlewhale/offline-wait").map((event) => event.data);
 
 /**
@@ -48,7 +51,7 @@ async function proxy(t) {
 
 /** A harness whose provider is reached through `gate`. */
 const behind = (t, gate, offlineWait, script = [say("Done.")]) =>
-  harness(t, { options: { "offline-wait": { offlineWait }, "model-request-retry": { modelRetries: 0 } }, script, providerURL: (url) => gate.url(url) });
+  harness(t, { features: FEATURES, options: { "offline-wait": { offlineWait }, "model-request-retry": { modelRetries: 0 } }, script, providerURL: (url) => gate.url(url) });
 
 /** Send while the provider is down, and bring it back once the agent waits for it. */
 async function downThenBack(t, offlineWait) {
@@ -106,6 +109,7 @@ test("a provider that is slow but there never enters the offline wait", async (t
   covers(t, "offline-wait#slow-is-not-offline");
   const gate = await proxy(t);
   const h = await harness(t, {
+    features: FEATURES,
     options: { "offline-wait": { offlineWait: 1 }, "stream-timeouts": { firstTokenTimeout: 1, stallTimeout: 120, stallRetries: 0 }, "model-request-retry": { retryInitialDelayMs: 100 } },
     script: [hang(), say("Done.")],
     providerURL: (url) => gate.url(url),
