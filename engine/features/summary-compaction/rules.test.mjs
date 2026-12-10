@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chunkMessages, failureKind, foldChunks, frameSummary, kiloChunkSize, kiloNeedsChunks, kiloSerialize, stripThink, summaryCap, summaryTimeout, unslothTranscript } from "./rules.mjs";
+import { chunkMessages, failureKind, foldChunks, frameSummary, kiloChunkSize, kiloNeedsChunks, kiloSerialize, stripThink, summaryCap, summaryFirstChunkTimeout, summaryTimeout, summaryWatchdog, unslothTranscript } from "./rules.mjs";
 import { applyAck } from "./transforms.mjs";
 import { summaryRoute } from "./feature.mjs";
 import { UNSLOTH_ACK, UNSLOTH_HEADER } from "./texts.mjs";
@@ -79,4 +79,35 @@ test("a summary model names a provider of the harness and, for a provider with n
   assert.deepEqual(summaryRoute("openrouter/qwen/qwen3", definition, routes), { provider: "openrouter", model: "qwen/qwen3" });
   assert.throws(() => summaryRoute("scripted/other", definition, routes), /not a model of any agent/);
   assert.throws(() => summaryRoute("nowhere/x", definition, routes), /names no provider/);
+});
+
+test("a summary call times out without a first chunk, after 120 s without a chunk, or past its total time from the first chunk", () => {
+  let now = 0;
+  const timers = [];
+  const clock = { now: () => now, setTimeout: (fn, ms) => timers.push({ at: now + ms, fn }) - 1, clearTimeout: (id) => (timers[id] = null) };
+  const run = (until) => {
+    for (const [id, timer] of timers.entries()) if (timer && timer.at <= until) { timers[id] = null; now = timer.at; timer.fn(); }
+    now = until;
+  };
+  const expired = [];
+  const watch = summaryWatchdog({ firstMs: summaryFirstChunkTimeout(100), totalMs: 600_000 }, (kind) => expired.push(kind), clock);
+  run(299_000);
+  assert.deepEqual(expired, []);
+  watch.chunk();
+  run(299_000 + 119_000);
+  watch.chunk();
+  run(299_000 + 119_000 + 121_000);
+  assert.deepEqual(expired, ["idle"]);
+  assert.equal(summaryFirstChunkTimeout(100), 300_000);
+  assert.equal(summaryFirstChunkTimeout(50 * 400), 400_000);
+  const first = [];
+  summaryWatchdog({ firstMs: 300_000, totalMs: 600_000 }, (kind) => first.push(kind), clock);
+  run(now + 300_000);
+  assert.deepEqual(first, ["first"]);
+  const total = [];
+  const steady = summaryWatchdog({ firstMs: 300_000, idleMs: 120_000, totalMs: 200_000 }, (kind) => total.push(kind), clock);
+  steady.chunk();
+  for (let step = 0; step < 4; step += 1) { run(now + 60_000); steady.chunk(); }
+  assert.deepEqual(total, ["total"]);
+  assert.equal(failureKind(Object.assign(new Error("x"), { code: "SUMMARY_TIMEOUT" })), "timeout");
 });

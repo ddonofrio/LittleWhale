@@ -77,7 +77,7 @@ test("under ask, an allowed read outside runs, and the approval reaches the clie
   assert.equal(interaction.kind, "approval");
   assert.equal(interaction.tool, "read");
   assert.equal(interaction.session, h.node.session);
-  assert.deepEqual(interaction.choices, ["once", "always", "reject"]);
+  assert.deepEqual(interaction.choices, ["once", "reject"]);
   assert.deepEqual(h.eventsOf("interaction-closed").map((event) => [event.id, event.outcome]), [[interaction.id, "allowed"]]);
   assert.match(h.lastToolResult().text, /far away/);
   assert.equal(h.node.status, "idle");
@@ -91,7 +91,7 @@ test("under ask, an allowed write outside writes the file", async (t) => {
     agents: [{ tools: ["write"] }],
     options: { environment: { outside: "ask" } },
     client: { approvals: true },
-    answer: () => ({ choice: "always" }),
+    answer: () => ({ choice: "once" }),
     script: [call("write", { file_path: away.write, content: "allowed" }), say("Written.")],
   });
   await h.send("Write outside.");

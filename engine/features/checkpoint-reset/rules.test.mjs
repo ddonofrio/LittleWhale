@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockItems, carriedItems, CLOSE, holdTarget, isSubstantive, neutralise, NOT_SEARCHABLE, OPEN, pick, renderBlock, SEARCHABLE } from "./rules.mjs";
+import { blockItems, carriedItems, CLOSE, completedToolAnswer, holdTarget, isSubstantive, neutralise, NOT_SEARCHABLE, OPEN, pick, renderBlock, SEARCHABLE } from "./rules.mjs";
 import { applyBlock } from "./transforms.mjs";
 
 const price = (text) => Math.ceil(text.length / 4);
@@ -41,4 +41,19 @@ test("the block renders and reads back its items, ends with the sentence for the
   assert.equal(body.messages[0].content, `You are lead.\n\n${text}`);
   assert.equal(applyBlock({ messages: [{ role: "user", content: "hi" }] }, { text }).messages[0].role, "system");
   assert.equal(holdTarget(1600), 1200);
+});
+
+test("the previous question and answer are found only when the answer closed a tool loop", () => {
+  const user = (text, source) => ({ role: "user", content: [{ type: "text", text }], ...(source ? { source } : {}) });
+  const assistant = (text) => ({ role: "assistant", content: [{ type: "text", text }] });
+  const callBlock = { role: "assistant", content: [{ type: "tool-call", id: "1", name: "read", arguments: {} }] };
+  const result = { role: "tool", content: [{ type: "text", text: "hi" }] };
+  const reminder = user("<system-reminder>", { kind: "runtime-context" });
+  const isStart = (message) => message.role === "user" && (!message.source || message.source.kind === "user");
+  const loop = [{ role: "system", content: [] }, user("q"), callBlock, result, assistant("a"), reminder, user("next")];
+  assert.deepEqual(completedToolAnswer(loop, 6, isStart), [1, 4]);
+  const plain = [{ role: "system", content: [] }, user("q"), assistant("a"), user("next")];
+  assert.equal(completedToolAnswer(plain, 3, isStart), null);
+  const empty = [user("q"), callBlock, result, assistant(" "), user("next")];
+  assert.equal(completedToolAnswer(empty, 4, isStart), null);
 });

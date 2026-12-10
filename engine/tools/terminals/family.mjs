@@ -41,12 +41,12 @@ export default {
   id: "terminals",
   title: "Terminals",
   tools: [
-    { id: "terminal_open", classes: [VALID, { id: "cwd", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "boundary", on: "scripted" }, LIVE] },
-    { id: "terminal_send", classes: [VALID, { id: "background", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "boundary", on: "scripted" }, { id: "limits", on: "scripted" }, LIVE] },
-    { id: "terminal_read", classes: [VALID, { id: "failure", on: "scripted" }, LIVE] },
+    { id: "terminal_open", paths: ["cwd"], classes: [VALID, { id: "cwd", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "boundary", on: "scripted" }, LIVE] },
+    { id: "terminal_send", commands: ["text"], classes: [VALID, { id: "background", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "boundary", on: "scripted" }, { id: "limits", on: "scripted" }, LIVE] },
+    { id: "terminal_read", readOnly: true, classes: [VALID, { id: "failure", on: "scripted" }, LIVE] },
     { id: "terminal_signal", classes: [VALID, { id: "invalid-arguments", on: "scripted" }, LIVE] },
     { id: "terminal_close", classes: [VALID, { id: "failure", on: "scripted" }, LIVE] },
-    { id: "terminal_list", classes: [VALID, LIVE] },
+    { id: "terminal_list", readOnly: true, classes: [VALID, LIVE] },
   ],
   /**
    * The rows of one agent's preset for the terminal tools it has.

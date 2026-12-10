@@ -13,7 +13,7 @@ import { replaceSpans, shadowPrice } from "../compaction-strategy/transaction.mj
 import { tailStart } from "../verbatim-tail/rules.mjs";
 import {
   chunkMessages, failureKind, foldChunks, frameSummary, KILO_CONCURRENCY, KILO_CHUNK_OUTPUT, KILO_DEPTH, kiloChunkSize, kiloNeedsChunks, kiloSerialize,
-  stripThink, summaryCap, summaryTimeout, unslothTranscript,
+  stripThink, summaryCap, summaryFirstChunkTimeout, summaryTimeout, summaryWatchdog, timeoutText, unslothTranscript,
 } from "./rules.mjs";
 import {
   DSH_CLOSE_TAG, DSH_INSTRUCTION, DSH_OPEN_TAG, DSH_PREAMBLE, KILO_EMPTY_SUMMARY, KILO_SYSTEM, KILO_TRUNCATED_SUMMARY, kiloChunkPrompt, kiloPartials, kiloPrompt,
@@ -25,7 +25,7 @@ import { FIELD } from "./transforms.mjs";
 export const name = "littlewhale-summary-compaction";
 
 /** The bridge (request fields), the model runtime, the token budget, the preset registry, the agents. */
-export const inject = ["littlewhale", "llm", "littlewhaleTokenBudget", "agentPresets", "agents"];
+export const inject = ["littlewhale", "llm", "littlewhaleTokenBudget", "agentPresets", "agents", "sessionProjections"];
 
 /** The record type of this feature's entries in a session log. */
 export const RECORD = "plugin:littlewhale/summary-compaction";
@@ -44,6 +44,9 @@ export function unframe(message) {
   return text.trim();
 }
 
+/** The reasoning efforts that turn a route's thinking off. */
+const OFF_EFFORTS = ["off", "none"];
+
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
  * @param {{ table: { options: object, agents: Record<string, object> }, routes: { options: object | null, agents: Record<string, object | null> }, local: Record<string, boolean> }} config
@@ -58,8 +61,29 @@ export async function apply(ctx, config) {
   const budget = ctx.littlewhaleTokenBudget;
   const optionsOf = agentOptions(ctx, config.table);
   const presetOfOptions = (agent) => Object.keys(config.table.agents).find((id) => config.table.agents[id] === optionsOf(agent));
-  /** Agents and models whose summaries failed under `evict`: their automatic compactions evict instead. */
-  const blocked = new Set();
+  /**
+   * The models whose summaries failed under `evict`, per session: an agent's automatic compactions with one of them
+   * evict instead. Each is a `blocked` record in the session log, folded into a session projection, so a session a
+   * restarted node continues keeps its blocks.
+   */
+  const blockedModels = await ctx.sessionProjections.register({
+    key: "littlewhaleSummaryBlocked",
+    stateVersion: 1,
+    stateSchema: { parse: (value) => (Array.isArray(value) ? value.filter((item) => typeof item === "string") : []) },
+    init: () => [],
+    apply: (state, event) => {
+      if (event?.type !== RECORD || event.data?.kind !== "blocked") return state;
+      const key = `${event.data.provider}\n${event.data.model}`;
+      return state.includes(key) ? state : [...state, key];
+    },
+  });
+  const isBlocked = (agent, route) => {
+    try {
+      return blockedModels.stateOf(agent.session).includes(`${route.provider}\n${route.model}`);
+    } catch {
+      return false;
+    }
+  };
 
   const record = (session, data) => {
     try {
@@ -81,12 +105,29 @@ export async function apply(ctx, config) {
    * provider's.
    */
   async function call(agent, { route, messages, tools, toolHistory, maxTokens, signal, style }) {
-    if (style === "unsloth" && config.local[presetOfOptions(agent)] !== false) ctx.littlewhale.request(String(agent.session.id), { templateArguments: { enable_thinking: false } });
     const assembler = new BlockAssembler();
-    const timeout = AbortSignal.timeout(summaryTimeout(maxTokens));
-    const bound = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    const options = { provider: route.provider, model: route.model, messages, ...(tools?.length ? { tools } : {}), ...(toolHistory ? { toolHistory } : {}), ...(maxTokens ? { maxTokens } : {}), sessionId: agent.session.id, purpose: "compaction", signal: bound };
-    for await (const chunk of ctx.llm.stream(options)) assembler.push(chunk);
+    const off = await offEffort(route, signal);
+    // Unsloth Studio's time-outs: the first chunk, the wait between chunks, and the total from the first chunk.
+    const controller = new AbortController();
+    let expired = null;
+    const watch = summaryWatchdog({ firstMs: summaryFirstChunkTimeout(budget.price(agent, messages)), totalMs: summaryTimeout(maxTokens) }, (kind) => {
+      expired = kind;
+      controller.abort();
+    });
+    const bound = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    const options = { provider: route.provider, model: route.model, ...(off ? { reasoningEffort: off } : {}), messages, ...(tools?.length ? { tools } : {}), ...(toolHistory ? { toolHistory } : {}), ...(maxTokens ? { maxTokens } : {}), sessionId: agent.session.id, purpose: "compaction", signal: bound };
+    const session = String(agent.session.id);
+    if (config.local[presetOfOptions(agent)] !== false) thinkingOff.add(session);
+    try {
+      for await (const chunk of ctx.llm.stream(options)) {
+        watch.chunk();
+        assembler.push(chunk);
+      }
+    } finally {
+      watch.stop();
+      thinkingOff.delete(session);
+    }
+    if (expired && assembler.finish?.kind !== "stop" && assembler.finish?.kind !== "max-tokens") throw Object.assign(new Error(timeoutText(expired)), { code: "SUMMARY_TIMEOUT" });
     const finish = assembler.finish;
     if (finish?.kind === "error" || finish?.kind === "aborted") throw LlmError.fromFailure(finish.failure);
     if (finish?.kind === "max-tokens") throw Object.assign(new Error("summarization truncated at the token cap (incomplete checkpoint)"), { code: "MAX_TOKENS" });
@@ -96,6 +137,31 @@ export async function apply(ctx, config) {
     if (!text.trim()) throw Object.assign(new Error("summarization produced no text summary content"), { code: "EMPTY_SUMMARY" });
     return { text, usage: assembler.usage, rawOutput: blocks };
   }
+
+  /**
+   * The route's own effort that turns thinking off ("off" or "none"), when the adapter lists one for the model: a
+   * summary is written with thinking off, so a reasoning model's thought does not use up the summary's cap.
+   */
+  async function offEffort(route, signal) {
+    try {
+      const efforts = (await ctx.llm.resolveModelInfo(route.provider, route.model, signal)).reasoning?.efforts ?? [];
+      return efforts.find((effort) => OFF_EFFORTS.includes(effort.id))?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Sessions whose summary call is under way on a route that reads chat-template arguments (a local server): their
+  // request turns the template's thinking off. The fields are set after the rest of the `llm/stream` waterfall has
+  // run, so a feature that sets the template's thinking for every request (reasoning) does not turn it back on; the
+  // request's headers, which carry the fields, are built only once the stream is read.
+  const thinkingOff = new Set();
+  ctx.on("llm/stream", (request, next) => {
+    const stream = next();
+    const session = request?.sessionId === undefined ? null : String(request.sessionId);
+    if (request?.purpose === "compaction" && thinkingOff.has(session)) ctx.littlewhale.request(session, { templateArguments: { enable_thinking: false } });
+    return stream;
+  });
 
   const system = (text) => ({ role: "system", content: [{ type: "text", text }] });
   const user = (text) => ({ role: "user", content: [{ type: "text", text }] });
@@ -245,26 +311,28 @@ export async function apply(ctx, config) {
     }
     const cap = summaryCap(options, job.limits, outputLimit);
     const seqs = spanItems.map((item) => item.seq);
-    const key = `${agent.id}\n${route.provider}\n${route.model}`;
     const compactionId = randomUUID();
-    const lifecycle = { compactionId, turn: job.turn ?? null };
+    // The bracket names the open turn, or none between turns, as DeepSeek Harness's log requires.
+    const lifecycle = { compactionId, turn: job.owner ?? null };
+    let ended = false;
     const startEvent = session.append("compaction/start", lifecycle);
     try {
-      const outcome = options.summaryFailure === "evict" && blocked.has(key) && job.reason !== "manual"
+      const outcome = options.summaryFailure === "evict" && isBlocked(agent, route) && job.reason !== "manual"
         ? { evict: true, error: null }
         : await summarizeWithPolicy(agent, { style, chunking: options.summaryChunking, route, head, span, previous, previousNode: style === "deepseek" ? previousNode : null, cap, limits: job.limits, signal: job.signal }, options.summaryFailure);
       const current = session.surface.nodes;
       const at = current.indexOf(seqs[0]);
       if (at < 0 || seqs.some((seq, index) => current[at + index] !== seq)) throw new Error("compaction: the selected span changed during summarization");
       if (outcome.evict) {
-        if (outcome.error && !blocked.has(key)) {
-          blocked.add(key);
+        if (outcome.error && !isBlocked(agent, route)) {
           record(session, { kind: "blocked", provider: route.provider, model: route.model, reason: failureKind(outcome.error), message: String(outcome.error?.message ?? outcome.error), ...(outcome.maxTokens ? { maxTokens: outcome.maxTokens } : {}) });
         }
+        // The bracket ends with the summary's failure, since it holds no summary; the drop is priced outside it.
+        ended = true;
+        session.append("compaction/end", { ...lifecycle, error: outcome.error ? `The summary failed, so the span was dropped: ${outcome.error?.message ?? outcome.error}` : "The summary model is blocked, so the span was dropped." });
         const turns = spanItems.filter((item) => isTurnStart(item.message)).length;
         const text = ctx.get("littlewhaleRollingDrop")?.notice?.(agent, turns) ?? null;
-        replaceSpans(dsh, session, { turn: job.turn ?? 0, step: job.step ?? 0, spans: [{ items: spanItems, text, data: { strategy: "summary-evict", turns } }] });
-        session.append("compaction/end", lifecycle);
+        replaceSpans(dsh, session, { turn: job.turn ?? 0, step: job.step ?? 0, open: job.open, spans: [{ items: spanItems, text, data: { strategy: "summary-evict", turns } }] });
         return { changed: true, detail: { style, evicted: true, ...tailDetail } };
       }
       const summaryEvent = session.append("compaction/summary", {
@@ -287,7 +355,7 @@ export async function apply(ctx, config) {
       return { changed: true, detail: { style, calls: outcome.calls, provider: route.provider, model: route.model, ...tailDetail } };
     } catch (error) {
       try {
-        session.append("compaction/end", { ...lifecycle, error: String(error?.message ?? error) });
+        if (!ended) session.append("compaction/end", { ...lifecycle, error: String(error?.message ?? error) });
       } catch {
         // The bracket stays open; DeepSeek Harness reads that as a compaction still under way.
       }
@@ -306,5 +374,5 @@ export async function apply(ctx, config) {
     return next();
   });
 
-  ctx.provide("littlewhaleSummary", { run, unframe, blocked: (agent, route) => blocked.has(`${agent.id}\n${route.provider}\n${route.model}`) });
+  ctx.provide("littlewhaleSummary", { run, unframe, blocked: isBlocked });
 }

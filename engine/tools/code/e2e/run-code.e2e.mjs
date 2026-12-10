@@ -9,6 +9,19 @@ const FEATURES = ["tool-presentation"];
 
 const PTC = { "tool-presentation": { toolPresentation: "ptc" } };
 
+/**
+ * A test feature that sets the program executor's nested-call rate (`ptcLimits`): at one call a minute, a program
+ * given a minute may make one nested call, whatever the load on the machine.
+ */
+const oneCallAMinute = {
+  id: "ptc-limits-fixture",
+  title: "PTC limits fixture",
+  summary: "Sets the nested-call rate of programs.",
+  options: [],
+  behaviors: [],
+  compile: () => ({ executor: { ptcLimits: { maxSubCallsPerMinute: 1 } } }),
+};
+
 /** A harness whose lead, presented as programs with `tools`, makes one call and then answers. */
 function program(t, step, tools = ["read", "grep"]) {
   return harness(t, { features: FEATURES, agents: [{ tools }], options: PTC, files: { "a.txt": "alpha", "b.txt": "beta" }, script: [step, say("Done.")] });
@@ -67,8 +80,13 @@ test("a program cannot call a tool the agent was not given, and the agent cannot
 
 test("a program past its nested-call allowance is stopped, and the call that went over does not run", async (t) => {
   covers(t, "tool.run_code:limits");
-  // At 1024 calls a minute, a program given 100 ms may make one nested call.
-  const h = await program(t, runCode("await tools.read({ file_path: 'a.txt' }); await tools.read({ file_path: 'b.txt' }); inspect('both')", { timeoutMs: 100 }));
+  const h = await harness(t, {
+    features: [...FEATURES, oneCallAMinute],
+    agents: [{ tools: ["read", "grep"] }],
+    options: PTC,
+    files: { "a.txt": "alpha", "b.txt": "beta" },
+    script: [runCode("await tools.read({ file_path: 'a.txt' }); await tools.read({ file_path: 'b.txt' }); inspect('both')", { timeoutMs: 60_000 }), say("Done.")],
+  });
   await h.send("Read both.");
   const result = h.lastToolResult();
   assert.equal(result.error, true);

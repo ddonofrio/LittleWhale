@@ -12,7 +12,7 @@ Behaviors: `reset-shape`, `block-caps`, `no-continuations`, `opening-pair`, `mer
 
 ## How it works
 
-[plugin.mjs](plugin.mjs), at the root, provides `littlewhaleCheckpoint.run(agent, job)` to compaction-strategy. It picks the items ([rules.mjs](rules.mjs) `carriedItems`, `pick`), evicts through compaction-strategy's transaction, and records the block as `plugin:littlewhale/checkpoint-reset` `{ kind: "block", items, text }`, which is read back after a restart. The block is appended to the first system message when the request is built ([transforms.mjs](transforms.mjs)) and priced by the token budget. When the reset still does not fit the budget it answers `cannotFit`, and compaction-strategy runs a rolling drop in the same compaction.
+[plugin.mjs](plugin.mjs), at the root, provides `littlewhaleCheckpoint.run(agent, job)` to compaction-strategy. It picks the items ([rules.mjs](rules.mjs) `carriedItems`, `pick`), evicts through compaction-strategy's transaction, and records the block as `plugin:littlewhale/checkpoint-reset` `{ kind: "block", items, text }`, folded into a session projection (`littlewhaleCheckpointBlock`), so a session a restarted node continues keeps its block. A reset that is not manual keeps the previous question and its final answer when that answer closed a tool loop, without the tool exchanges, if they fit under the hold target ([rules.mjs](rules.mjs) `completedToolAnswer`, Unsloth Studio's `_try_completed_tool_answer`; the record's detail says `restoredAnswer`). The block is appended to the first system message when the request is built ([transforms.mjs](transforms.mjs)) and priced by the token budget. When the reset still does not fit the budget it answers `cannotFit`, and compaction-strategy runs a rolling drop in the same compaction.
 
 With the conversation archive (not part of this group), `littlewhaleArchive.searchable(agent)` makes the block name `search_conversation`, and `littlewhaleArchive.transcriptPath(agent)` adds the transcript's path; neither feature exists yet, so no end-to-end test covers them.
 
@@ -22,5 +22,6 @@ The block's header, sentences, caps (1024 tokens, a tenth of the budget, eight i
 
 ## Limits
 
-- Unsloth Studio also restores the previous question and answer after a reset, and keeps a manual reset's epoch; neither is done here.
+- Unsloth Studio keeps a reset's epoch and replays it on each request, since it fits a copy of the history and never changes it; a manual reset's epoch stays in force even with automatic compaction off. Here a reset rewrites the session's surface through DeepSeek Harness's replace operation, so every reset, manual or not, stays in force until the next one, and there is no epoch to keep or replay.
+- The previous question and answer are restored from a reset's own span only: Unsloth Studio can also restore them when it replays an epoch, which does not happen here.
 - The block needs a Chat Completions route.

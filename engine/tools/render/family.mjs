@@ -10,7 +10,7 @@ export default {
   title: "Render",
   tools: [
     {
-      id: "present",
+      id: "present", paths: ["files[].path"], readOnly: true,
       classes: [
         { id: "valid", on: "scripted" },
         { id: "invalid-arguments", on: "scripted" },

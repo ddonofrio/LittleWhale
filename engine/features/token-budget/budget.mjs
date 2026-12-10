@@ -32,6 +32,16 @@ export function reserveOf({ window, outputLimit, reserveMaxTokens, reserveMaxPer
 }
 
 /**
+ * The room a prompt of `measured` tokens leaves in a window for the reply: null when the window is unknown, never
+ * less than 0.
+ * @param {{ window: number | null, measured: number }} input
+ * @returns {number | null}
+ */
+export function roomOf({ window, measured }) {
+  return window === null || window === undefined ? null : Math.max(0, window - measured);
+}
+
+/**
  * The window, reserve, and prompt budget of one model for one agent's options.
  * @param {{ declared?: number | null, outputLimit?: number | null, options: { assumedContextWindow: number | null, reserveMaxTokens: number | null, reserveMaxPercent: number } }} input
  * @returns {{ window: number | null, source: string, reserve: number, budget: number | null }}

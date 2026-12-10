@@ -39,7 +39,7 @@ export default {
     { id: "pairs-together", text: "A tool call and its result are dropped together or kept together.", on: "scripted" },
     { id: "under-trim-target", text: "After a drop the prompt is under the trim target, headroom included, and the next request of about the same size drops nothing.", on: "scripted" },
     { id: "placeholder-between-users", text: "Two user messages a drop left touching have the placeholder assistant text between them in the request.", on: "scripted" },
-    { id: "priced-drop", text: "A drop is priced by a compaction/prune event before it, inside a compaction/start … compaction/end bracket.", on: "scripted" },
+    { id: "priced-drop", text: "A drop is priced by a compaction/prune event right before its marker, outside any compaction/start … compaction/end bracket, which DeepSeek Harness reserves for summaries.", on: "scripted" },
     { id: "drop-notice", text: "With dropNotice on, the marker says how many turns were dropped; off, it holds no text.", on: "scripted" },
     { id: "nothing-to-drop", text: "With nothing left to drop and the prompt still over the budget, the compaction reports that nothing could be dropped.", on: "scripted" },
   ],

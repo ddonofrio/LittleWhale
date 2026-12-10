@@ -23,7 +23,7 @@ test("over the threshold a compaction is recorded before the step's request, in 
   assert.ok(first, "a compaction ran");
   assert.ok(first.before > 1500 && first.before <= 2000 + 500, `compacted at ${first.before} tokens`);
   const events = h.sessionEvents();
-  const start = events.findIndex((event) => event.type === "compaction/start");
+  const start = events.findIndex((event) => event.type === "compaction/prune");
   const header = events.findIndex((event, index) => index > start && event.type === "request/header");
   const turnStart = events.findLastIndex((event, index) => index < start && event.type === "turn/start");
   assert.ok(start > turnStart && header > start, "the compaction comes inside the turn, before the request");
@@ -116,7 +116,7 @@ test("with overflowRetries 0 the first overflow ends the turn, with no compactio
   await h.send("Hello.");
   const answer = await h.send("Again.");
   assert.equal(answer.error, true);
-  assert.ok(!typesOf(h).includes("compaction/start"));
+  assert.ok(!typesOf(h).includes("compaction/prune"));
 });
 
 test("with overflowRetries at its most an overflow is recovered", async (t) => {
@@ -136,26 +136,32 @@ test("with autoCompact off nothing compacts at any size and an overflow ends the
     script: [say("One."), say("Two."), say("Three."), overflow()],
   });
   for (const word of turns.slice(0, 3)) await h.send(long(word));
-  assert.ok(!typesOf(h).includes("compaction/start"));
+  assert.ok(!typesOf(h).includes("compaction/prune"));
   const answer = await h.send("And now?");
   assert.equal(answer.error, true);
   const done = await h.node.command("compact", { session: h.node.session });
   assert.equal(done.compacted, true);
-  assert.equal(typesOf(h).filter((type) => type === "compaction/start").length, 1);
+  assert.equal(typesOf(h).filter((type) => type === "compaction/prune").length, 1);
 });
 
 test("the compact command on a context below the threshold runs exactly one compaction", async (t) => {
   covers(t, "compaction-triggers#manual-below-threshold");
-  const h = await harness(t, { features: FEATURES, agents: [smallAgent({ contextWindow: 8000 })], options: rolling(), script: [say("One."), say("Two."), say("Three.")] });
+  const h = await harness(t, { features: FEATURES, agents: [smallAgent({ contextWindow: 8000 })], options: rolling(), script: [say("One."), say("Two."), say("Three."), say("Four.")] });
   await h.send("first message");
   await h.send("second message");
   const done = await h.node.command("compact", { session: h.node.session });
   assert.equal(done.compacted, true);
-  assert.equal(typesOf(h).filter((type) => type === "compaction/start").length, 1);
+  assert.equal(typesOf(h).filter((type) => type === "compaction/prune").length, 1);
   assert.equal(compactions(h)[0].reason, "manual");
   // The agent keeps working after a compaction made while it was idle.
   const after = await h.send("Still there?");
   assert.equal(after.error, false, after.text);
+  // A restarted node continues the compacted session.
+  const session = h.node.session;
+  await h.node.close();
+  const again = await h.open({ session });
+  const resumed = await again.send("And after a restart?");
+  assert.equal(resumed.error, false, resumed.text);
 });
 
 test("a request larger than maxRequestBytes is made smaller before it is sent", async (t) => {
@@ -238,7 +244,7 @@ test("an agent's own trigger options override the harness's", async (t) => {
   const zero = await harness(t, { features: FEATURES, agents: [smallAgent()], options: rolling(), agentOptions: { lead: { "compaction-triggers": { overflowRetries: 0 } } }, script: [say("One."), overflow()] });
   await zero.send("Hello.");
   assert.equal((await zero.send("Again.")).error, true);
-  assert.ok(!typesOf(zero).includes("compaction/start"), "the agent's 0 re-sends win");
+  assert.ok(!typesOf(zero).includes("compaction/prune"), "the agent's 0 re-sends win");
   const cut = say("", { reasoning: "Thinking about it ".repeat(20), finish: "length", usage: { prompt_tokens: 1900, completion_tokens: 100 } });
   const note = await harness(t, { features: FEATURES, agents: [smallAgent()], options: rolling(), agentOptions: { lead: { "compaction-triggers": { recoverCutThought: true } } }, script: [cut, say("Answered.")] });
   await note.send("Think.");

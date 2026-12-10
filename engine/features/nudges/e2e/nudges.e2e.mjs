@@ -83,9 +83,10 @@ test("a reply after a nudge that only plans a tool call is not the answer, and a
   assert.equal(h.requests().length, 2);
   assert.equal(answer.text, "I'll search for the file now.");
   assert.equal(answer.reason, "completed");
-  assert.deepEqual(h.eventsOf("notice").filter((event) => event.feature === "nudges").map((event) => event.text), [
-    "The model's reply after the nudge only announced a tool call again, so it is not shown as the answer.",
-  ]);
+  // The notice comes over the bridge, the answer over the SDK protocol: it may arrive after the answer.
+  const notice = await h.seen("notice", (event) => event.feature === "nudges");
+  assert.equal(notice.text, "The model's reply after the nudge only announced a tool call again, so it is not shown as the answer.");
+  assert.equal(h.eventsOf("notice").filter((event) => event.feature === "nudges").length, 1);
 });
 
 test("a reply after a nudge that holds answer words is the answer", async (t) => {

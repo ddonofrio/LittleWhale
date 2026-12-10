@@ -6,7 +6,7 @@
 // Ported from Kilo Code (MIT, commit 7c44bcc), packages/core/src/session/compaction.ts (`serialize`, `truncate`)
 // and packages/opencode/src/kilocode/session/compaction-chunks.ts (the chunk constants); and from Unsloth Studio
 // (AGPL-3.0, commit 2453070), studio/backend/core/inference/cloud_compaction.py (`render_transcript`,
-// `summary_chunks`, `summary_max_tokens`, the transcript caps, `<think>` stripping).
+// `summary_chunks`, `summary_max_tokens`, the transcript caps, `<think>` stripping, and `collect_summary`'s time-outs).
 import { DSH_CLOSE_TAG, DSH_OPEN_TAG, DSH_PREAMBLE, UNSLOTH_HEADER } from "./texts.mjs";
 
 /** The styles, chunkings, and failure policies, in the order a form shows them. */
@@ -36,6 +36,14 @@ export const SUMMARY_MIN_TOKENS = 1024;
 /** Unsloth Studio's total time for a summary call: at least 600 s, or 2 tokens a second of the cap. */
 export const SUMMARY_TIMEOUT_MS = 600_000;
 export const SUMMARY_MIN_DECODE_TOKENS_PER_S = 2;
+/**
+ * Unsloth Studio's other summary time-outs: the wait for the first chunk, at least 300 s or 50 prompt tokens a second
+ * (`SUMMARY_FIRST_LINE_TIMEOUT_S`, `SUMMARY_MIN_PREFILL_TOKENS_PER_S`), and the longest wait between two chunks
+ * (`SUMMARY_IDLE_TIMEOUT_S`).
+ */
+export const SUMMARY_FIRST_LINE_TIMEOUT_MS = 300_000;
+export const SUMMARY_MIN_PREFILL_TOKENS_PER_S = 50;
+export const SUMMARY_IDLE_TIMEOUT_MS = 120_000;
 
 const blocksOf = (message) => (Array.isArray(message?.content) ? message.content : typeof message?.content === "string" ? [{ type: "text", text: message.content }] : []);
 const textBlocks = (message) => blocksOf(message).filter((block) => block?.type === "text").map((block) => block.text).join("\n");
@@ -203,13 +211,63 @@ export function summaryTimeout(maxTokens) {
 }
 
 /**
+ * The wait for a summary call's first chunk (Unsloth Studio `summary_first_line_timeout`).
+ * @param {number | undefined} promptTokens
+ * @returns {number}  milliseconds
+ */
+export function summaryFirstChunkTimeout(promptTokens) {
+  return Math.max(SUMMARY_FIRST_LINE_TIMEOUT_MS, Math.ceil(((promptTokens ?? 0) / SUMMARY_MIN_PREFILL_TOKENS_PER_S) * 1000));
+}
+
+/**
+ * A summary call's watchdog (Unsloth Studio `collect_summary`): `expire` is called with "first" when no chunk came
+ * within `firstMs`, "idle" when `idleMs` passed after a chunk without another, or "total" when `totalMs` passed since
+ * the first chunk. Call `chunk()` on each chunk and `stop()` when the call ends.
+ * @param {{ firstMs: number, idleMs?: number, totalMs: number }} limits
+ * @param {(kind: "first" | "idle" | "total") => void} expire
+ * @param {{ now?: () => number, setTimeout?: typeof setTimeout, clearTimeout?: typeof clearTimeout }} [clock]
+ * @returns {{ chunk(): void, stop(): void }}
+ */
+export function summaryWatchdog({ firstMs, idleMs = SUMMARY_IDLE_TIMEOUT_MS, totalMs }, expire, clock = {}) {
+  const now = clock.now ?? Date.now;
+  const set = clock.setTimeout ?? setTimeout;
+  const clear = clock.clearTimeout ?? clearTimeout;
+  let deadline = null;
+  let timer = set(() => expire("first"), firstMs);
+  return {
+    chunk() {
+      const at = now();
+      if (deadline === null) deadline = at + totalMs;
+      clear(timer);
+      const idle = at + idleMs;
+      timer = idle < deadline ? set(() => expire("idle"), idleMs) : set(() => expire("total"), Math.max(0, deadline - at));
+    },
+    stop() {
+      clear(timer);
+    },
+  };
+}
+
+/**
+ * Why a summary call timed out, as its error says.
+ * @param {"first" | "idle" | "total"} kind
+ * @returns {string}
+ */
+export function timeoutText(kind) {
+  if (kind === "first") return "the summary call sent nothing before its time-out";
+  if (kind === "idle") return `the summary call sent nothing for ${SUMMARY_IDLE_TIMEOUT_MS / 1000} seconds`;
+  return "the summary call ran past its total time";
+}
+
+/**
  * Why a summary call failed, as the failure policies read it.
  * @param {unknown} error
- * @returns {"cut" | "empty" | "payload" | "error"}
+ * @returns {"cut" | "empty" | "payload" | "timeout" | "error"}
  */
 export function failureKind(error) {
   const code = error?.code;
   if (code === "MAX_TOKENS") return "cut";
+  if (code === "SUMMARY_TIMEOUT") return "timeout";
   if (code === "EMPTY_SUMMARY") return "empty";
   if (/request entity too large|function_payload_too_large/i.test(String(error?.message ?? ""))) return "payload";
   return "error";

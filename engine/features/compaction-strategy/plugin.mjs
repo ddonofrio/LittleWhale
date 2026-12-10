@@ -9,7 +9,7 @@ import { importDsh } from "../../runtime/dsh.mjs";
 import { agentOptions } from "../token-budget/agents.mjs";
 import { CLIP_ROUNDS, clipMiddle, clipOrder, middleDrop, middleOutReplyCap, MIDDLE_OUT_TARGET_FRACTION, resolveStrategy } from "./rules.mjs";
 import { runsOf, textOf, tokensOf } from "./surface.mjs";
-import { bracket, replaceSpans, rewriteNodes } from "./transaction.mjs";
+import { openTurn, replaceSpans, rewriteNodes, stepOpen } from "./transaction.mjs";
 import { FIELD } from "./transforms.mjs";
 
 /** Cordis plugin name. */
@@ -77,7 +77,7 @@ export async function apply(ctx, config) {
    * Clip the middle out of an agent's surface (Unsloth Studio's truncate_middle): drop middle groups, then clip
    * long texts in two rounds.
    */
-  function middleOut(agent, { items, measured, target, turn, step, window }) {
+  function middleOut(agent, { items, measured, target, turn, step, open, window }) {
     const outcome = middleDrop({ items, current: measured, target });
     const session = agent.session;
     let after = outcome.after;
@@ -104,10 +104,8 @@ export async function apply(ctx, config) {
     }
     if (!outcome.drop.length && !rewrites.length) return { changed: false, after: measured };
     const spans = runsOf(outcome.drop).map((run) => ({ items: run.map((at) => items[at]), data: { strategy: "middleOut" } }));
-    bracket(session, turn, () => {
-      replaceSpans(dsh, session, { turn, step, spans });
-      rewriteNodes(dsh, session, rewrites);
-    });
+    replaceSpans(dsh, session, { turn, step, open, spans });
+    rewriteNodes(dsh, session, rewrites);
     return { changed: true, after, dropped: outcome.drop.length, clipped: rewrites.length, middleOut: true, detail: { dropped: outcome.drop.length, clipped: rewrites.length, replyCap: middleOutReplyCap(window) } };
   }
 
@@ -145,7 +143,11 @@ export async function apply(ctx, config) {
     const latest = request.turn ? null : budget.log.events(agent.session).findLast((event) => Number.isInteger(event.data?.turn) && event.data.turn > 0)?.data ?? null;
     const turn = request.turn ?? latest?.turn ?? 1;
     const step = request.turn ? (request.step ?? 1) : Math.max(1, latest?.step ?? 1);
-    const job = { ...request, items, measured, limits, threshold, window, dsh, session: agent.session, step, turn };
+    // `owner`: the turn a compaction bracket names, the open one or null; `open`: whether that turn's step is open.
+    const events = budget.log.events(agent.session);
+    const owner = openTurn(events);
+    const open = stepOpen(events, turn, step);
+    const job = { ...request, items, measured, limits, threshold, window, dsh, session: agent.session, step, turn, owner, open };
     let outcome;
     let fallback;
     try {

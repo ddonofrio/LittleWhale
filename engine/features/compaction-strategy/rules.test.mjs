@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { stepOpen } from "./transaction.mjs";
 import { test } from "node:test";
 import { CLIP_MARKER, clipMiddle, clipOrder, isLocalAddress, middleDrop, middleOutReplyCap, resolveStrategy } from "./rules.mjs";
 import { applyMiddleOut } from "./transforms.mjs";
@@ -76,4 +77,13 @@ test("eviction units start at a user turn and take what follows it; the protecte
 
 test("positions become contiguous runs", () => {
   assert.deepEqual(runsOf([1, 2, 3, 7, 8, 10]), [[1, 2, 3], [7, 8], [10]]);
+});
+
+test("a step is open only between its step/start and step/end, for that turn and step", () => {
+  const start = (turn, step) => ({ type: "step/start", data: { turn, step } });
+  const end = (turn, step) => ({ type: "step/end", data: { turn, step } });
+  assert.equal(stepOpen([start(1, 1)], 1, 1), true);
+  assert.equal(stepOpen([start(1, 1), end(1, 1)], 1, 1), false);
+  assert.equal(stepOpen([start(1, 1), end(1, 1), { type: "turn/start", data: { turn: 2 } }], 2, 1), false);
+  assert.equal(stepOpen([start(2, 2)], 2, 1), false);
 });

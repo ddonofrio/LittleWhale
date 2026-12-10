@@ -13,7 +13,7 @@ export default {
   title: "Ask the user",
   tools: [
     {
-      id: "ask_user_question",
+      id: "ask_user_question", readOnly: true,
       needs: { client: "questions" },
       classes: [
         { id: "valid", on: "scripted" },

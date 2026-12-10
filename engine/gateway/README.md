@@ -144,6 +144,7 @@ Features set fields of an agent's next model request with `littlewhale.request(a
 | `templateArguments` | an object; `null` removes a key | merged into `chat_template_kwargs`, such as `enable_thinking` |
 | `stop` | a string or a list of strings | `stop` |
 | `prefill` | a string | a last assistant message holding it, with `continue_final_message: true` and `add_generation_prompt: false` |
+| `maxTokens` | a whole number, 1 or more | the reply's limit, in `max_completion_tokens` when the request uses that name, else `max_tokens`; it replaces the limit the runtime's adapter wrote |
 
 Fields set for one request merge in the order set: a key set again replaces the earlier value and objects merge one level deep, so `sampling` and `templateArguments` from two features combine. A field the route's format cannot carry (any route that is not Chat Completions), and a value the transform cannot use, is left out, and a note says which and why: `The request field "toolChoice" was not sent: the request offers no tools.` Other fields are left to the transforms that read them.
 

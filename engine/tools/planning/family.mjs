@@ -28,7 +28,7 @@ export default {
   title: "Planning",
   tools: [
     { id: "todo_write", classes: [VALID, { id: "invalid-arguments", on: "scripted" }, BOUNDARY, LIVE] },
-    { id: "read_plans", classes: [VALID, { id: "failure", on: "scripted" }, BOUNDARY, LIVE] },
+    { id: "read_plans", readOnly: true, classes: [VALID, { id: "failure", on: "scripted" }, BOUNDARY, LIVE] },
   ],
   /**
    * The rows of one agent's preset for the planning tools it has, and a note for each its swarm withholds.

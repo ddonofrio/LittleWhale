@@ -13,8 +13,10 @@ test("the presets set outside: littlewhale refuses, deepseek allows reads, kilo 
   assert.deepEqual(environment.options[0].presets, { littlewhale: "refuse", deepseek: "allow-reads", kilo: "ask", unsloth: "ask" });
 });
 
-test("compile mounts the plugin at the root with the folder and the option", () => {
-  assert.deepEqual(environment.compile({ options: { outside: "ask" }, paths: { environment: "/env" } }), {
-    root: [{ id: "littlewhale-environment", name: PLUGIN, config: { folder: "/env", outside: "ask" } }],
+test("compile mounts the plugin at the root with the folder, the option, and the declarations of the agents' tools", () => {
+  const families = [{ tools: [{ id: "read", paths: ["file_path"], readOnly: true }, { id: "bash", paths: ["workdir"], commands: ["command"] }] }];
+  const definition = { agents: [{ tools: ["read"] }] };
+  assert.deepEqual(environment.compile({ definition, options: { outside: "ask" }, paths: { environment: "/env" }, families }), {
+    root: [{ id: "littlewhale-environment", name: PLUGIN, config: { folder: "/env", outside: "ask", tools: { read: { paths: ["file_path"], urls: [], commands: [], readOnly: true } } } }],
   });
 });

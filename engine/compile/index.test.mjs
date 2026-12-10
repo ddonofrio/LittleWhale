@@ -146,6 +146,17 @@ test("two features setting one executor setting, or a feature setting the surfac
   assert.throws(() => compiled({ features: [surface] }), /the tool families own the surface/);
 });
 
+test("a feature may add a tool of its own to an agent's surface, after the families' tools, but not take a family's tool id", () => {
+  const own = { id: "own", options: [], compile: () => ({ tools: (agent) => (agent.id === "lead" ? { finish: { from: "finish" } } : {}) }) };
+  const out = compiled({ features: [feature, own] });
+  const tools = (agentId) => presetOf(out, agentId).config.plugins.find((row) => row.id === "littlewhale-tool-surface").config.tools;
+  assert.deepEqual(Object.keys(tools("lead")), ["hammer", "ask", "finish"]);
+  assert.deepEqual(tools("lead").finish, { from: "finish" });
+  assert.equal(tools("helper").finish, undefined);
+  const clash = { id: "clash", options: [], compile: () => ({ tools: { hammer: { from: "mine" } } }) };
+  assert.throws(() => compiled({ features: [clash] }), /The feature "clash" added the tool hammer to agent "lead", which the tool family "kit" offers/);
+});
+
 test("a family's identical root row, given for each agent, is mounted once", () => {
   assert.equal(inserted(compiled()).filter((row) => row.id === "kit-service").length, 1);
 });
@@ -245,4 +256,11 @@ test("a feature's time-outs go to the gateway, and the runtime routes' own timer
   assert.equal(compiled().timeouts, null);
   assert.equal(compiled().rows.find((row) => row.id === "llm-pi-ai").config.providers["lw-s"].streamIdleTimeoutMs, undefined);
   assert.throws(() => compiled({ features: [timing, { ...timing, id: "timing-too" }] }), /both set the gateway's time-outs/);
+});
+
+test("a feature's compile is given the tool families, to read what each tool's arguments are", () => {
+  let seen = null;
+  const reader = { id: "reader", title: "Reader", options: [], compile: ({ families }) => ((seen = families), {}) };
+  compile({ definition: checked(), features: [reader], families: [family], paths: PATHS, node: "n1", baseURLs: { s: "http://127.0.0.1:1/token/s" }, bridge: { address: "/tmp/lw.sock", token: "t" }, client: { questions: true }, platform: "darwin" });
+  assert.deepEqual(seen, [family]);
 });

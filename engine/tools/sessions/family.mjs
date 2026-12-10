@@ -31,13 +31,13 @@ export default {
   id: "sessions",
   title: "Past sessions",
   tools: [
-    { id: "list_session", classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "live", on: "live" }] },
-    { id: "list_workspace", classes: [{ id: "valid", on: "scripted" }, { id: "live", on: "live" }] },
-    { id: "session_search", classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "boundary", on: "scripted" }, { id: "live", on: "live" }] },
-    { id: "session_trace", classes: [{ id: "valid", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "live", on: "live" }] },
-    { id: "session_event_read", classes: [{ id: "valid", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "live", on: "live" }] },
-    { id: "session_event_search", classes: [{ id: "valid", on: "scripted" }, { id: "live", on: "live" }] },
-    { id: "session_event_trace", classes: [{ id: "valid", on: "scripted" }, { id: "live", on: "live" }] },
+    { id: "list_session", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "live", on: "live" }] },
+    { id: "list_workspace", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "live", on: "live" }] },
+    { id: "session_search", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "boundary", on: "scripted" }, { id: "live", on: "live" }] },
+    { id: "session_trace", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "live", on: "live" }] },
+    { id: "session_event_read", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "live", on: "live" }] },
+    { id: "session_event_search", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "live", on: "live" }] },
+    { id: "session_event_trace", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "live", on: "live" }] },
   ],
   /**
    * The rows of one agent's preset for the session tools it has.

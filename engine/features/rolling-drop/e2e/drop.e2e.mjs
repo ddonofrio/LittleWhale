@@ -19,14 +19,15 @@ async function fiveTurns(t, rolling = {}, more = {}) {
   return h;
 }
 
-test("over the threshold the oldest turns go first, priced before and bracketed, and node 0 and the newest message stay", async (t) => {
+test("over the threshold the oldest turns go first, each span priced right before it goes, and node 0 and the newest message stay", async (t) => {
   covers(t, "rolling-drop#oldest-first", "rolling-drop#priced-drop", "rolling-drop.dropNotice:off", "rolling-drop.headroomPercent:typical", "compaction-strategy.compactionStrategy:rolling");
   const h = await fiveTurns(t);
   const types = typesOf(h);
-  const start = types.indexOf("compaction/start");
-  assert.ok(start > 0, "a compaction ran");
-  assert.equal(types[start + 1], "compaction/prune");
-  assert.ok(types.indexOf("compaction/end", start) > start);
+  const prune = types.indexOf("compaction/prune");
+  assert.ok(prune > 0, "a compaction ran");
+  assert.ok(["user/message", "developer/message"].includes(types[prune + 1]), "the span's marker follows its price");
+  // A drop holds no summary, so it is not bracketed: DeepSeek Harness would not continue such a session.
+  assert.ok(!types.includes("compaction/start"));
   const last = agentRequests(h).at(-1);
   assert.equal(messagesOf(last)[0].role, "system");
   const texts = userTexts(last);

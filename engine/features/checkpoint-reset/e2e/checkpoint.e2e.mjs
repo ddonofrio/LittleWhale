@@ -2,7 +2,7 @@
 // items and caps, continuations left out, the opening pair, delimiters defanged, the sentence without the archive,
 // a second reset merging the first block, and no new reset while the context fits.
 import assert from "node:assert/strict";
-import { covers, harness, say, test } from "../../../testing/index.mjs";
+import { call, covers, harness, say, test } from "../../../testing/index.mjs";
 import { agentRequests, CORE, contextOptions, long, messagesOf, recordsOf, smallAgent, userTexts, wireText } from "../../compaction-strategy/e2e/helpers.mjs";
 import { CLOSE, MAX_ITEMS, NOT_SEARCHABLE, OPEN } from "../rules.mjs";
 
@@ -56,4 +56,40 @@ test("the block carries at most 8 of the user's own messages within a tenth of t
   assert.ok(first.items.some((item) => second.items.includes(item)), "the second block holds items of the first");
   const system = wireText(messagesOf(agentRequests(h).at(-1))[0]);
   assert.equal(system.split(OPEN).length - 1, 1, "one block");
+});
+
+test("a reset keeps the previous question and its final answer after a tool loop, without the tool exchanges", async (t) => {
+  covers(t, "checkpoint-reset#previous-answer");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [smallAgent({ tools: ["read"] })],
+    files: { "a.txt": "hi" },
+    options: options(),
+    script: [say("Done first."), call("read", { path: "a.txt" }), say("The file says hi."), say("Done third.")],
+  });
+  await h.send(long("first", 3200));
+  await h.send("Look up the file a.txt.");
+  await h.send(long("third", 2400));
+  const [reset] = resets(h);
+  assert.equal(reset?.detail?.restoredAnswer, true);
+  const all = messagesOf(agentRequests(h).at(-1));
+  const texts = all.map(wireText);
+  assert.ok(texts.some((text) => text.includes("Look up the file a.txt.")), "the previous question is kept");
+  assert.ok(all.some((message) => message.role === "assistant" && wireText(message) === "The file says hi."), "its final answer is kept");
+  assert.ok(!all.some((message) => message.role === "tool" || message.tool_calls), "its tool exchanges are not");
+  assert.ok(!texts.some((text) => text.startsWith("first")), "the turn before it is dropped");
+});
+
+test("a session a restarted node continues still carries its block", async (t) => {
+  covers(t, "checkpoint-reset#block-survives-restart");
+  const messages = ["Instruction one: write in French.", "Instruction two: be brief.", "Instruction three: use lists.", "Instruction four: cite sources.", "Instruction five: sign off."];
+  const h = await harness(t, { features: FEATURES, agents: [smallAgent()], options: options(), script: [...messages.map((_, index) => say(long(`Answer ${index}`, 1600))), say("Bonjour.")] });
+  for (const text of messages) await h.send(text);
+  assert.equal(resets(h).length, 1);
+  const session = h.node.session;
+  await h.node.close();
+  const again = await h.open({ session });
+  await again.send("A short question.");
+  const system = wireText(messagesOf(agentRequests(h).at(-1))[0]);
+  assert.ok(system.includes(OPEN) && system.includes("- Instruction one: write in French."));
 });

@@ -64,7 +64,7 @@ Resolves with a node once the runtime reports healthy. Rejects with an `EngineEr
 | `node.stop(target)` | Stop what one agent is doing. Stopping the lead ends the turn; its answer has `stopped: true`. A stop sent before the runtime received the lead's message stops that message's turn. Whether the agent's queued messages and background jobs survive is the `turn-lifecycle` feature's choice |
 | `node.interrupt()` | Stop every agent and drop every queued message. Pending `send`s resolve with `interrupted: true`. Conversations are kept |
 | `node.answer(id, response)` | Answer an interaction |
-| `node.command(name, params)` | A command a feature offers, such as `"compact"` |
+| `node.command(name, params)` | A command a feature offers, such as `"compact"`, or `"permission-mode"` with `{ session, mode }` to change a live session's permission mode (`read-only`, `ask`, `auto`, `rules`, `off`, `full`) |
 | `node.agents()` | The agents alive now: `[{ session, parent, name, agentId, status, model }]` |
 | `node.events()` | An async iterator over every event from now on |
 | `node.on(type, listener)` | Listen to one event type; returns a function that stops listening |
@@ -89,8 +89,8 @@ Every event is `{ type, at, … }`.
 | `session` | `session`, `event` | The runtime appended an entry to a session log. `event` is DeepSeek Harness's `{ type, seq, time, data }`, unchanged. Subagents' entries come too |
 | `stream` | `session`, `turn`, `step`, `kind`, `text`, `tool` | A model is writing: `kind` is `start`, `reasoning`, `text`, `tool`, or `end` |
 | `agent` | `session`, `parent`, `name`, `agentId`, `change` | An agent started or finished |
-| `interaction` | `id`, `kind`, `session`, … | The runtime needs an answer. `kind` is `approval` (`tool`, `reason`, `choices`) or `question` (`questions`) |
-| `interaction-closed` | `id`, `outcome` | An interaction was answered, expired, or was cancelled |
+| `interaction` | `id`, `kind`, `session`, … | The runtime needs an answer. `kind` is `approval` (fields [below](#approvals)) or `question` (`questions`) |
+| `interaction-closed` | `id`, `outcome` | An interaction was answered, expired, or was cancelled. An approval's `outcome` is `allowed`, `rejected`, `expired`, or `cancelled` |
 | `show` | `session`, `what`, … | A tool wants the client to show something: `html`, `chart`, `file` |
 | `notice` | `level`, `text`, `feature` | Something the user should know that is not an answer; a sentence the gateway's transforms noted about a request comes once per text, with `feature: null` |
 | `closed` | `reason` | The node ended |
@@ -99,12 +99,29 @@ Every event is `{ type, at, … }`.
 
 ```js
 node.on("interaction", (request) => {
-  if (request.kind === "approval") node.answer(request.id, { choice: "once" });      // "once" | "always" | "reject", with optional `feedback`
+  if (request.kind === "approval") node.answer(request.id, { choice: "once" });      // one of request.choices, with `feedback` when request.feedback
   if (request.kind === "question") node.answer(request.id, { answers: [{ id: request.questions[0].id, selected: ["Yes"] }] });
 });
 ```
 
 An interaction the client did not declare it can answer never arrives: the runtime is refused at once. An interaction left unanswered expires after the time its feature sets, and the agent is told.
+
+#### Approvals
+
+An approval asks whether one tool call may run. Its fields:
+
+| Field | Meaning |
+|---|---|
+| `session`, `parent`, `agent` | The asking agent's session, its parent's session (`null` for the lead), and its agent id (`null` when unknown) |
+| `tool`, `call` | The tool's id and the call's id |
+| `reason` | A sentence saying why it asks, or `null` |
+| `permission`, `patterns` | The permission the asking rule names (a tool id, `edit`, `bash`, `external_directory`…) and what the call names under it: paths relative to the folder, addresses, or a command's whole text. `null` and `[]` when the rule said nothing |
+| `always`, `lasts` | What an `always` answer saves (patterns under `permission`) and how long it lasts: `once`, `turn`, `environment` (every node in this folder), or `engine` (every node of this engine). `[]` and `null` when `always` is not offered |
+| `choices` | The answers offered, in order: `once`, `always`, `allow-rest-full` (every call until the agent's turn ends), and `reject`, always last |
+| `feedback` | Whether a rejection may carry `feedback`, a sentence the model reads |
+| `expiresAt` | When it expires unanswered, as an ISO time; `null` for never |
+
+The answer is `{ choice, feedback?, lasts? }`: `choice` one of `choices`; `feedback` with `reject` when offered; `lasts` with `always`, to keep it for another of the four times. An answer the approval does not offer, or a second answer, is refused with `INVALID_REQUEST`. The approval-flow feature chooses the answers offered, how long they last, and when the approval expires; without it, an approval offers `once` and `reject`, with no feedback, and never expires. A client that does not answer approvals gets none: the call is refused, and the model is told nobody can approve it, unless the feature lets it run.
 
 ## Errors
 

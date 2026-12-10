@@ -73,7 +73,7 @@ export default {
   id, title, summary,
   options: [{ id, kind, min, max, unlimited, choices, perAgent, advanced, when: { option, is: [values] }, label, help, presets: { littlewhale, deepseek, kilo, unsloth }, from: { deepseek, kilo, unsloth } }],
   behaviors: [{ id, text, on: "scripted" | "live" }],
-  compile({ definition, options, optionsFor(agent), paths }) {
+  compile({ definition, options, optionsFor(agent), paths, families }) {   // families: the tool families, for their tools' declarations
     return { root: [rows], preset(agent) { return [rows]; }, gateway: [transforms], notes: [] };
   },
 };
@@ -81,12 +81,14 @@ export default {
 // tools/<id>/family.mjs
 export default {
   id, title,
-  tools: [{ id, needs: { binary, provider, client, platform }, classes: [...] }],
+  tools: [{ id, needs: { binary, provider, client, platform }, paths: ["file_path", { arg: "input", as: "patch" }], urls: ["url"], commands: ["command"], readOnly: true, classes: [...] }],
   compile({ definition, agent, tools, options, paths }) {
     return { root: [rows], preset: [rows], surface: { "<tool id>": { from: "<name the plugin registers>" } }, notes: [] };
   },
 };
 ```
+
+A tool declares what its arguments name, so that rules read it instead of keeping their own lists of argument names ([`definition/arguments.mjs`](../definition/arguments.mjs)): `paths` are the arguments that hold a path, each an argument name, a dotted path with `[]` for every item of a list (`files[].path`), or `{ arg, as }` with `as` one of `path`, `glob` (the fixed folder before the first wildcard is the path), or `patch` (the paths an `apply_patch` text names); `urls` the arguments that hold an address; `commands` those that hold a shell command's text; `readOnly` that the tool changes nothing. The environment, permission-rules, and risk-classifier features read them; a tool that names none is left out of their path and address checks.
 
 An option marked `advanced` is one few users change: a form shows it only when asked for every option. `when` names another option of the same feature and the values it must have for this one to matter; a form dims the option otherwise, and the engine reads it all the same.
 
@@ -109,7 +111,7 @@ The node the client holds ([api.md](api.md)):
 
 Events are the engine's own, documented in [api.md](api.md#events). One of them, `session`, carries the runtime's session log entries as DeepSeek Harness writes them; a client that draws traces or counts tokens reads those.
 
-**Interactions.** When a tool needs approval or an agent asks a question, the host emits an `interaction` event and holds the runtime's request until `node.answer`. A client declares what it can answer when it opens the node; an interaction nobody can answer is refused at once, and the agent is told why.
+**Interactions.** When a tool needs approval or an agent asks a question, the host emits an `interaction` event and holds the runtime's request until `node.answer`. A client declares what it can answer when it opens the node; an interaction nobody can answer is refused at once, and the agent is told why. With the approval-flow feature mounted, an approval comes to the host as a bridge request (`approval`) that carries what the call names, the answers offered, and when it expires; the host times it and answers with the client's choice ([`host/approvals.mjs`](../host/approvals.mjs)). Without it, the host answers DeepSeek Harness's own `approval/request` with once or reject.
 
 ## Bridge
 

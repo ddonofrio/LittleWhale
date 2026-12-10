@@ -45,9 +45,9 @@ export default {
   id: "office",
   title: "Office documents",
   tools: [
-    { id: "office_render", classes: [{ id: "valid", on: "scripted" }, { id: "pages", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "boundary", on: "scripted" }, LIVE] },
-    { id: "office_convert", classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "boundary", on: "scripted" }, LIVE] },
-    { id: "office_recalculate", classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, LIVE] },
+    { id: "office_render", paths: ["input"], classes: [{ id: "valid", on: "scripted" }, { id: "pages", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "boundary", on: "scripted" }, LIVE] },
+    { id: "office_convert", paths: ["input"], classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "boundary", on: "scripted" }, LIVE] },
+    { id: "office_recalculate", paths: ["input"], classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, LIVE] },
   ],
   /**
    * The rows of one agent's preset for the office tools it has.

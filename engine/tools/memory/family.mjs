@@ -18,15 +18,16 @@ export default {
   id: "memory",
   title: "Shared memory",
   tools: [
-    { id: "memory_read", classes: [VALID, FAILURE, BOUNDARY, LIVE] },
+    { id: "memory_read", readOnly: true, classes: [VALID, FAILURE, BOUNDARY, LIVE] },
     { id: "memory_write", classes: [VALID, { id: "invalid-arguments", on: "scripted" }, BOUNDARY, LIVE] },
     { id: "memory_delete", classes: [VALID, FAILURE, LIVE] },
-    { id: "read_context", classes: [VALID, FAILURE, { id: "limits", on: "scripted" }, LIVE] },
+    // compact-first: a context that fits only once the reader's own conversation is compacted.
+    { id: "read_context", readOnly: true, classes: [VALID, FAILURE, { id: "limits", on: "scripted" }, { id: "compact-first", on: "scripted" }, LIVE] },
     { id: "write_context", classes: [VALID, FAILURE, LIVE] },
-    { id: "read_compacted_context", classes: [VALID, LIVE] },
+    { id: "read_compacted_context", readOnly: true, classes: [VALID, LIVE] },
     { id: "write_compacted_context", classes: [VALID, LIVE] },
     { id: "reset_context", classes: [VALID, FAILURE, LIVE] },
-    { id: "read_dialogue", classes: [VALID, FAILURE, BOUNDARY, LIVE] },
+    { id: "read_dialogue", readOnly: true, classes: [VALID, FAILURE, BOUNDARY, LIVE] },
   ],
   /**
    * The family's row in one agent's preset, and a note for each tool its swarm withholds.

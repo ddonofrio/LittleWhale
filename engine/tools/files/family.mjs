@@ -13,13 +13,13 @@ export default {
   id: "files",
   title: "Files",
   tools: [
-    { id: "read", classes: [{ id: "valid", on: "scripted" }, { id: "boundary", on: "scripted" }, { id: "failure", on: "scripted" }] },
-    { id: "read_image", classes: [{ id: "valid", on: "scripted" }, { id: "failure", on: "scripted" }] },
-    { id: "write", classes: [{ id: "valid", on: "scripted" }, { id: "boundary", on: "scripted" }, { id: "live", on: "live" }] },
-    { id: "edit", classes: [{ id: "valid", on: "scripted" }] },
-    { id: "apply_patch", classes: [{ id: "valid", on: "scripted" }] },
-    { id: "glob", classes: [{ id: "valid", on: "scripted" }] },
-    { id: "grep", classes: [{ id: "valid", on: "scripted" }] },
+    { id: "read", paths: ["file_path"], readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "boundary", on: "scripted" }, { id: "failure", on: "scripted" }] },
+    { id: "read_image", paths: ["file_path"], readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "failure", on: "scripted" }] },
+    { id: "write", paths: ["file_path"], classes: [{ id: "valid", on: "scripted" }, { id: "boundary", on: "scripted" }, { id: "live", on: "live" }] },
+    { id: "edit", paths: ["file_path"], classes: [{ id: "valid", on: "scripted" }] },
+    { id: "apply_patch", paths: [{ arg: "input", as: "patch" }], classes: [{ id: "valid", on: "scripted" }] },
+    { id: "glob", paths: ["path", { arg: "pattern", as: "glob" }], readOnly: true, classes: [{ id: "valid", on: "scripted" }] },
+    { id: "grep", paths: ["path"], readOnly: true, classes: [{ id: "valid", on: "scripted" }] },
   ],
   /**
    * The rows of one agent's preset for the file tools it has.

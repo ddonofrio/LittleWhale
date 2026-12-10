@@ -80,11 +80,14 @@ export function programTools(build) {
 /**
  * The executor of one preset whose agents' tools are programs.
  * @param {import("@deepseek-ai/cordis").Context} ctx  the preset's context
- * @param {{ surface: Record<string, { from: string }>, maxParallel: number, limited: boolean }} options  `limited`:
- *   a feature set `maxParallel`, which then replaces the loop's limit for the program calls of one step
+ * @param {{ surface: Record<string, { from: string }>, maxParallel: number, limited: boolean, limits?: { maxSubCallsPerMinute?: number } }} options
+ *   `limited`: a feature set `maxParallel`, which then replaces the loop's limit for the program calls of one step;
+ *   `limits`: a feature's nested-call rate, over `PTC_LIMITS`
  * @returns {Promise<object>}  a DeepSeek Harness ToolExecutor
  */
-export async function createPtcExecutor(ctx, { surface, maxParallel, limited }) {
+export async function createPtcExecutor(ctx, { surface, maxParallel, limited, limits }) {
+  const rate = limits?.maxSubCallsPerMinute;
+  const programLimits = Number.isInteger(rate) && rate >= 1 ? { ...PTC_LIMITS, maxSubCallsPerMinute: rate } : PTC_LIMITS;
   const [{ projectToolSchema, ToolNotFoundError }, { ToolExecutionPipeline, executeToolBatch }, { renderToolsSdk }, { createRunCodeTool }] = await Promise.all([
     importDsh("core/tools/lib/index.js"),
     importDsh("core/tools/lib/pipeline.js"),
@@ -99,7 +102,7 @@ export async function createPtcExecutor(ctx, { surface, maxParallel, limited }) 
   };
   const programTool = programTools((definitions) => {
     const found = runtime();
-    return createRunCodeTool(ctx, { name: RUN_CODE, description: runCodeDescription(found.programFormat), runtime: found, tools: definitions, limits: PTC_LIMITS });
+    return createRunCodeTool(ctx, { name: RUN_CODE, description: runCodeDescription(found.programFormat), runtime: found, tools: definitions, limits: programLimits });
   });
   /** The program tool over what an agent sees now. */
   const runCodeFor = (visible) => programTool(boundDefinitions(surface, visible));

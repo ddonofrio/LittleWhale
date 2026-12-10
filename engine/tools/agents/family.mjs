@@ -51,10 +51,10 @@ export default {
   tools: [
     { id: "subagent", classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "refused", on: "scripted" }, { id: "background", on: "scripted" }, { id: "resume", on: "scripted" }, live] },
     { id: "subagent_fork", classes: [{ id: "valid", on: "scripted" }, { id: "refused", on: "scripted" }, live] },
-    { id: "list_subagent_models", classes: [{ id: "valid", on: "scripted" }, { id: "unknown-model", on: "scripted" }, live] },
+    { id: "list_subagent_models", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "unknown-model", on: "scripted" }, live] },
     { id: "send_message", classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "unknown-agent", on: "scripted" }, live] },
-    { id: "list_agents", classes: [{ id: "valid", on: "scripted" }, live] },
-    { id: "wait_agent", classes: [{ id: "valid", on: "scripted" }, { id: "timeout", on: "scripted" }, live] },
+    { id: "list_agents", readOnly: true, classes: [{ id: "valid", on: "scripted" }, live] },
+    { id: "wait_agent", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "timeout", on: "scripted" }, live] },
     { id: "interrupt_agent", classes: [{ id: "valid", on: "scripted" }, { id: "refused", on: "scripted" }, live] },
     { id: "structured_output", classes: [{ id: "valid", on: "scripted" }, live] },
     { id: "set_model", classes: [{ id: "valid", on: "scripted" }, { id: "unknown-model", on: "scripted" }, live] },

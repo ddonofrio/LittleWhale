@@ -27,7 +27,7 @@ export default {
   title: "Shell",
   tools: [
     {
-      id: "bash",
+      id: "bash", paths: ["workdir"], commands: ["command"],
       needs: { platform: "posix" },
       classes: [
         { id: "valid", on: "scripted" },
@@ -41,7 +41,7 @@ export default {
       ],
     },
     {
-      id: "pwsh",
+      id: "pwsh", paths: ["workdir"], commands: ["command"],
       needs: { platform: "win32" },
       classes: [
         { id: "unavailable", on: "scripted" },

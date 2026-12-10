@@ -46,6 +46,14 @@ test("a feature's record of how it ended the turn gives the answer's reason, and
   assert.equal(answerOf({ session: "s", events: run(record({ reason: "superseded" }), end({ kind: "aborted", reason: { kind: "user" } })) }).reason, "stopped");
 });
 
+test("a feature that records an error ending with a text gives the answer that text, not a request failure", () => {
+  const record = { type: "plugin:littlewhale/structured-output", data: { turn: 1, turnEnd: { reason: "error", text: "Model did not produce structured output" } } };
+  const answer = answerOf({ session: "s", events: run(message("Just prose."), record, end({ kind: "completed" })) });
+  assert.deepEqual([answer.reason, answer.error, answer.text], ["error", true, "Model did not produce structured output"]);
+  const bare = answerOf({ session: "s", events: run(message("x"), { ...record, data: { turn: 1, turnEnd: { reason: "error" } } }, end({ kind: "completed" })) });
+  assert.equal(bare.text, errorSentence(undefined));
+});
+
 test("a run without a turn is an error saying so", () => {
   assert.equal(answerOf({ session: "s", events: [] }).text, NO_TURN_TEXT);
 });

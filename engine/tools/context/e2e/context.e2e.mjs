@@ -62,7 +62,7 @@ test("compact schedules one compaction, which runs when the turn ends", async (t
   assert.equal(record.reason, "manual");
   assert.equal(record.changed, true);
   const types = h.sessionEvents().map((event) => event.type);
-  assert.ok(types.indexOf("compaction/start") > types.lastIndexOf("turn/end"), "the compaction ran after the turn");
+  assert.ok(types.indexOf("compaction/prune") > types.lastIndexOf("turn/end"), "the compaction ran after the turn");
   await h.send("And now?");
   assert.ok(!userTexts(h.requests().at(-1)).some((text) => text.startsWith("first")));
 });

@@ -218,3 +218,42 @@ test("an agent's own summary options override the harness's", async (t) => {
   // Scaled to the budget: max(1024, min(300, 1600 / 4)).
   assert.equal(summary.maxTokens, 1024);
 });
+
+test("a summary is written with thinking off, even when the reasoning feature turns thinking on, so a thought does not use up its cap", async (t) => {
+  covers(t, "summary-compaction#thinking-off");
+  const features = [...FEATURES, "reasoning"];
+  // A reasoning model: with thinking on it thinks past the cap and writes nothing; with it off it writes the summary.
+  const thinker = {
+    match: isSummaryCall,
+    respond: (request) => (request.body.chat_template_kwargs?.enable_thinking === false ? say("## Goal\nKeep going.") : say("", { reasoning: "Let me think. ".repeat(400), finish: "length" })),
+  };
+  for (const style of ["unsloth", "kilo", "deepseek"]) {
+    const own = contextOptions({ "compaction-strategy": { compactionStrategy: "summary" }, "summary-compaction": { summaryStyle: style }, reasoning: { thinkingDefault: "on" } }, features);
+    const h = await harness(t, { features, agents: [smallAgent()], options: own, routes: [thinker], script: turns.map((word) => say(`Done ${word}.`)) });
+    for (const word of turns) await h.send(long(word));
+    const calls = summaryRequests(h);
+    assert.ok(calls.length >= 1, `${style}: a summary ran`);
+    for (const request of calls) assert.equal(request.body.chat_template_kwargs?.enable_thinking, false, `${style}: the summary request turns thinking off`);
+    // The agent's own requests still think, as the reasoning feature asks.
+    assert.equal(agentRequests(h).at(-1).body.chat_template_kwargs?.enable_thinking, true);
+    assert.ok(compactions(h).some((record) => record.changed), `${style}: the summary landed`);
+    assert.equal(summaries(h).length, calls.length);
+  }
+});
+
+test("a model blocked under evict stays blocked when a restarted node continues the session", async (t) => {
+  covers(t, "summary-compaction#blocked-survives-restart");
+  const more = ["sixth", "seventh", "eighth"];
+  const cut = summaryRoute(say("## Goal\nCut", { finish: "length" }));
+  const h = await harness(t, { features: FEATURES, agents: [smallAgent()], options: options({ summaryFailure: "evict", summaryMaxTokens: 300 }), routes: [cut], script: [...turns, ...more].map((word) => say(`Done ${word}.`)) });
+  for (const word of turns) await h.send(long(word));
+  assert.ok(recordsOf(h, "summary-compaction").some((record) => record.kind === "blocked"));
+  const calls = summaryRequests(h).length;
+  const evictions = compactions(h).filter((record) => record.changed).length;
+  const session = h.node.session;
+  await h.node.close();
+  const again = await h.open({ session });
+  for (const word of more) await again.send(long(word));
+  assert.ok(compactions(h).filter((record) => record.changed).length > evictions, "the continued session compacted again");
+  assert.equal(summaryRequests(h).length, calls, "without a summary call");
+});

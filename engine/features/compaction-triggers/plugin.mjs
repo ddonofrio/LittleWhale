@@ -248,6 +248,18 @@ export async function apply(ctx, config) {
     optionsOf,
     /** Compact an agent once, now or after its turn; what the context family's compact tool schedules. */
     compactWhenIdle,
+    /**
+     * Compact an agent now, inside its turn (a tool that needs room, such as read_context), aiming at `target`
+     * tokens of the token budget's measure. The turn in progress is kept as every strategy keeps it.
+     * @param {object} agent
+     * @param {{ target: number, signal?: AbortSignal, reason?: string }} input
+     * @returns {Promise<{ changed: boolean, after: number, error?: string }>}
+     */
+    async compactFor(agent, { target, signal, reason = "room" }) {
+      const compaction = ctx.get("littlewhaleCompaction");
+      if (!compaction) return { changed: false, after: budget.measure(agent).measured, error: "No compaction strategy is mounted." };
+      return compaction.compact(agent, { reason, turn: null, step: 0, signal, target: Math.max(0, target), forced: true });
+    },
     /** Whether a compaction is already scheduled for after an agent's turn. */
     scheduled: (agent) => Boolean(states.get(String(agent.id))?.pending),
   });

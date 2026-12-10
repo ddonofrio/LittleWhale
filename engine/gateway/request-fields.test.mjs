@@ -75,6 +75,15 @@ test("prefill appends the assistant's start and asks the server to continue it",
   assert.equal(body.add_generation_prompt, false);
 });
 
+test("maxTokens replaces the reply's limit in the field the request already uses, max_tokens by default", () => {
+  assert.equal(applyRequestFields(request({ max_tokens: 27000 }), { maxTokens: 4096 }, CHAT).body.max_tokens, 4096);
+  const completion = applyRequestFields(request({ max_completion_tokens: 27000 }), { maxTokens: 512 }, CHAT).body;
+  assert.equal(completion.max_completion_tokens, 512);
+  assert.equal(completion.max_tokens, undefined);
+  assert.equal(applyRequestFields(request(), { maxTokens: 300 }, CHAT).body.max_tokens, 300);
+  for (const bad of [0, 1.5, "100"]) assert.equal(applyRequestFields(request({ max_tokens: 9 }), { maxTokens: bad }, CHAT).dropped[0].field, "maxTokens");
+});
+
 test("fields this transform does not know are left alone", () => {
   const { body, dropped } = applyRequestFields(request(), { thinkingWindow: 8192 }, CHAT);
   assert.deepEqual(body, request());

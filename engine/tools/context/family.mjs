@@ -10,7 +10,7 @@ export default {
   title: "Context",
   tools: [
     {
-      id: "get_context_info",
+      id: "get_context_info", readOnly: true,
       classes: [
         { id: "valid", on: "scripted" },
         // The model declares no window: the limit and what remains are null.

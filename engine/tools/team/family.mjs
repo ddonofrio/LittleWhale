@@ -15,8 +15,8 @@ export default {
   title: "Team task board",
   tools: [
     { id: "team_task_create", classes: [VALID, { id: "invalid-arguments", on: "scripted" }, { id: "boundary", on: "scripted" }, LIVE] },
-    { id: "team_task_get", classes: [VALID, { id: "failure", on: "scripted" }, LIVE] },
-    { id: "team_task_list", classes: [VALID, { id: "filters", on: "scripted" }, LIVE] },
+    { id: "team_task_get", readOnly: true, classes: [VALID, { id: "failure", on: "scripted" }, LIVE] },
+    { id: "team_task_list", readOnly: true, classes: [VALID, { id: "filters", on: "scripted" }, LIVE] },
     { id: "team_task_update", classes: [VALID, { id: "invalid-arguments", on: "scripted" }, { id: "failure", on: "scripted" }, LIVE] },
   ],
   /**

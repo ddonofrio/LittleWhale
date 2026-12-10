@@ -5,7 +5,7 @@
 // left for other transforms to read, and it decides nothing about when a field should be set.
 
 /** The fields this transform applies, as `littlewhale.request` takes them. */
-export const REQUEST_FIELDS = ["toolChoice", "dropTools", "responseFormat", "sampling", "templateArguments", "stop", "prefill"];
+export const REQUEST_FIELDS = ["toolChoice", "dropTools", "responseFormat", "sampling", "templateArguments", "stop", "prefill", "maxTokens"];
 
 /** The sampling fields, by the name a field uses, with the name the wire uses. */
 export const SAMPLING_WIRE = {
@@ -115,6 +115,13 @@ const APPLY = {
     body.messages.push({ role: "assistant", content: value });
     body.continue_final_message = true;
     body.add_generation_prompt = false;
+    return null;
+  },
+  maxTokens(body, value) {
+    if (!Number.isInteger(value) || value < 1) return `it must be a whole number of tokens, 1 or more, and it is ${JSON.stringify(value)}`;
+    // The runtime's adapter writes one of the two names, by provider; the limit goes where it wrote it.
+    if (body.max_completion_tokens !== undefined) body.max_completion_tokens = value;
+    if (body.max_tokens !== undefined || body.max_completion_tokens === undefined) body.max_tokens = value;
     return null;
   },
 };

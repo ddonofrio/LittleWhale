@@ -7,7 +7,7 @@
 // notice and one record saying its context is not compacted automatically.
 import { importDsh } from "../../runtime/dsh.mjs";
 import { agentOptions } from "./agents.mjs";
-import { anchorHolds, limitsOf, measure, unknownWindowText } from "./budget.mjs";
+import { anchorHolds, limitsOf, measure, roomOf, unknownWindowText } from "./budget.mjs";
 import { messagesTokens, toolsTokens, usageTokens } from "./estimate.mjs";
 import { createLogIndex } from "./log.mjs";
 
@@ -141,31 +141,51 @@ export async function apply(ctx, config) {
     })();
   });
 
+  /** The tokens of one request as it leaves: anchored on the usage of its newest answered message when that holds. */
+  function measureRequest(agent, options) {
+    const estimator = optionsOf(agent).tokenEstimator;
+    // This request's route, with the tools of the session's latest header (the form an anchor's header has).
+    const header = { config: { provider: options.provider, model: options.model }, tools: agent.session.requestHeader()?.tools ?? [] };
+    const nodes = log.nodes(agent.session) ?? [];
+    const anchor = anchorOf(agent.session, nodes, header);
+    const messages = options.messages ?? [];
+    let measured;
+    let kind = "estimate";
+    const at = anchor ? messages.findIndex((message) => message?.id !== undefined && message.id === nodes[anchor.index]?.message?.id) : -1;
+    if (anchor && at >= 0) {
+      measured = usageTokens(anchor.usage) + messagesTokens(messages.slice(at + 1), estimator);
+      kind = "usage";
+    } else {
+      measured = toolsTokens(options.tools, estimator) + messagesTokens(messages, estimator);
+    }
+    return { measured: measured + added(agent, messages, estimator), anchor: kind, estimator };
+  }
+
   /** Measure one request as it leaves and record it. */
   async function recordRequest(agent, options) {
     try {
       const own = await limits(agent, { provider: options.provider, model: options.model });
-      const estimator = optionsOf(agent).tokenEstimator;
-      // This request's route, with the tools of the session's latest header (the form an anchor's header has).
-      const header = { config: { provider: options.provider, model: options.model }, tools: agent.session.requestHeader()?.tools ?? [] };
-      const nodes = log.nodes(agent.session) ?? [];
-      const anchor = anchorOf(agent.session, nodes, header);
-      const messages = options.messages ?? [];
-      let measured;
-      let kind = "estimate";
-      const at = anchor ? messages.findIndex((message) => message?.id !== undefined && message.id === nodes[anchor.index]?.message?.id) : -1;
-      if (anchor && at >= 0) {
-        measured = usageTokens(anchor.usage) + messagesTokens(messages.slice(at + 1), estimator);
-        kind = "usage";
-      } else {
-        measured = toolsTokens(options.tools, estimator) + messagesTokens(messages, estimator);
-      }
-      measured += added(agent, messages, estimator);
+      const { measured, anchor, estimator } = measureRequest(agent, options);
       windows.set(String(agent.id), own.window);
-      record(agent.session, { kind: "request", provider: options.provider, model: options.model, window: own.window, reserve: own.reserve, budget: own.budget, measured, anchor: kind, estimator });
+      record(agent.session, { kind: "request", provider: options.provider, model: options.model, window: own.window, reserve: own.reserve, budget: own.budget, measured, anchor, estimator });
     } catch (error) {
       process.stderr.write(`littlewhale-token-budget: could not measure a request: ${error?.message ?? error}\n`);
     }
+  }
+
+  /**
+   * The reply's share of an agent's window: the reserve kept for it, and the room the prompt leaves. With `request`
+   * (an `llm/stream` request: provider, model, messages, tools), the prompt is that request, measured as it leaves;
+   * without, the agent's next prompt on its current model. Room is null when the window is unknown.
+   * @param {object} agent
+   * @param {{ provider: string, model: string, messages?: object[], tools?: object[] } | null} [request]
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<{ window: number | null, reserve: number, measured: number, room: number | null }>}
+   */
+  async function reply(agent, request = null, signal) {
+    const own = await limits(agent, request ? { provider: request.provider, model: request.model } : undefined, signal);
+    const measured = request ? measureRequest(agent, request).measured : measureAgent(agent).measured;
+    return { window: own.window, reserve: own.reserve, measured, room: roomOf({ window: own.window, measured }) };
   }
 
   ctx.provide("littlewhaleTokenBudget", {
@@ -173,6 +193,8 @@ export async function apply(ctx, config) {
     optionsOf,
     limits,
     measure: measureAgent,
+    /** The reserve kept for an agent's reply and the room its prompt leaves (`reply` above), for the reply's cap. */
+    reply,
     /** The window of an agent's latest request, or null. */
     lastWindow: (agent) => windows.get(String(agent.id)) ?? null,
     /** Tokens of messages under an agent's estimator. */

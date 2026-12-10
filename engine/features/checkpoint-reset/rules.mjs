@@ -4,7 +4,8 @@
 // Ported from Unsloth Studio (AGPL-3.0, commit 2453070): studio/backend/core/inference/checkpoint.py (`MAX_TOKENS`,
 // `MAX_FRACTION`, `MAX_ITEMS`, `_HEADER`, `_SEARCHABLE`, `_NOT_SEARCHABLE`, `_neutralise`, `_pick`,
 // `carried_forward_items`, `render_checkpoint`, `_block_items`, `_recap`, the hold ratio), instruction_pin.py
-// (`_CONTINUATIONS`, `_PUNCTUATION`, `is_substantive`), and compaction_transcript.py (`mention`).
+// (`_CONTINUATIONS`, `_PUNCTUATION`, `is_substantive`), and compaction_transcript.py (`mention`); checkpoint.py's
+// `_tool_answer_before` and `_with_completed_tool_answer` (`completedToolAnswer`).
 
 /** The block's caps: tokens, share of the prompt budget, and items (Unsloth Studio). */
 export const MAX_TOKENS = 1024;
@@ -175,4 +176,37 @@ export function carriedItems({ dropped, prior, budget, price }) {
  */
 export function holdTarget(budget) {
   return budget - Math.floor(budget * HOLD_RATIO);
+}
+
+const isTextOnly = (message) => (message?.content ?? []).every((block) => block?.type === "text");
+const hasText = (message) => (message?.content ?? []).some((block) => block?.type === "text" && block.text.trim());
+
+/**
+ * The previous question and its final answer, when that answer came after a tool loop: the positions of the user
+ * message that opened the turn before `newest` and of the assistant's closing text, or null. The answer is the last
+ * assistant message before `newest`, text only and not empty; between the question and it there are only the
+ * assistant's tool calls, tool results, and messages the runtime added (a user message that opens no turn), at least
+ * one tool result among them. A question with an image or a file is not restored (Unsloth Studio's
+ * `_tool_answer_before`).
+ * @param {object[]} messages
+ * @param {number} newest  the position of the newest turn's user message
+ * @param {(message: object) => boolean} isTurnStart
+ * @returns {[number, number] | null}
+ */
+export function completedToolAnswer(messages, newest, isTurnStart) {
+  let answer = newest - 1;
+  while (answer >= 0 && messages[answer]?.role === "user" && !isTurnStart(messages[answer])) answer -= 1;
+  const reply = messages[answer];
+  if (reply?.role !== "assistant" || !isTextOnly(reply) || !hasText(reply)) return null;
+  let usedTools = false;
+  for (let index = answer - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role === "user") {
+      if (!isTurnStart(message)) continue;
+      return usedTools && isTextOnly(message) ? [index, answer] : null;
+    }
+    if (message?.role !== "assistant" && message?.role !== "tool") return null;
+    usedTools = usedTools || message.role === "tool";
+  }
+  return null;
 }

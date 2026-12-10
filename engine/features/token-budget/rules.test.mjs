@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { problemsOfFeature } from "../../definition/options.mjs";
 import { optionsIn, optionTable } from "./agents.mjs";
-import { anchorHolds, limitsOf, measure, reserveOf, windowOf } from "./budget.mjs";
+import { anchorHolds, limitsOf, measure, reserveOf, roomOf, windowOf } from "./budget.mjs";
 import { IMAGE_TOKENS, messageTokens, textTokens, toolsTokens, usageTokens } from "./estimate.mjs";
 import feature from "./feature.mjs";
 import { createLogIndex } from "./log.mjs";
@@ -99,4 +99,10 @@ test("option tables give each agent its own options, and others the harness's", 
   const table = optionTable({ definition: { agents: [{ id: "a" }] }, options: { x: 1 }, optionsFor: () => ({ x: 2 }) });
   assert.deepEqual(optionsIn(table, "lw-a"), { x: 2 });
   assert.deepEqual(optionsIn(table, undefined), { x: 1 });
+});
+
+test("the room a prompt leaves for the reply is the window less the prompt, never below 0, and unknown without a window", () => {
+  assert.equal(roomOf({ window: 16000, measured: 11000 }), 5000);
+  assert.equal(roomOf({ window: 16000, measured: 17000 }), 0);
+  assert.equal(roomOf({ window: null, measured: 100 }), null);
 });

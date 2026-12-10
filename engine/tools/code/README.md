@@ -21,7 +21,7 @@ The model then calls `run_code({ code, description, timeoutMs? })`, and inside t
 | `invalid-arguments` | A call without `description` is an error naming it |
 | `failure` | A program that throws is `code run failed` with its message |
 | `boundary` | A program sees no binding for a tool the agent lacks (`glob` beside `grep`), and a direct call to `grep` is refused |
-| `limits` | A program given 100 ms may make one nested call; the second stops it |
+| `limits` | At one nested call a minute (a test feature sets `ptcLimits`), a program given a minute may make one nested call; the second stops it |
 | `live` | A live small model reads a file through a program |
 
 ## How it works
@@ -33,7 +33,7 @@ The model then calls `run_code({ code, description, timeoutMs? })`, and inside t
 - `run_code` is DeepSeek Harness's public `createRunCodeTool` over those same definitions, so a program's nested calls go through the tool pipeline with pre-execute policy (the environment rule included, which sees the library id), approvals, guards, and `tool/ptc-dispatch` logs. One program tool is built for each distinct set of definitions and reused;
 - a direct call to any other tool gets DeepSeek Harness's refusal.
 
-The program runtime is the root's `ptc-runtime` row (`@deepseek-ai/dsh-ptc-runtime-node`, persistent REPL, 120 s by default and 600 s at most). Nested calls: 1024 a minute of the program's time-out, 10 at once (DeepSeek Harness's defaults). The agent's own limit on calls at once (tool-call-parallelism) applies to its `run_code` calls.
+The program runtime is the root's `ptc-runtime` row (`@deepseek-ai/dsh-ptc-runtime-node`, persistent REPL, 120 s by default and 600 s at most). Nested calls: 1024 a minute of the program's time-out, 10 at once (DeepSeek Harness's defaults); a feature may set another rate with the executor setting `ptcLimits: { maxSubCallsPerMinute }`. The agent's own limit on calls at once (tool-call-parallelism) applies to its `run_code` calls.
 
 ## What it took from which project
 

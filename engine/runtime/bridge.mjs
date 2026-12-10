@@ -141,6 +141,16 @@ export async function apply(ctx, config = {}) {
       peer.notify(type, data);
     },
     /**
+     * Ask the host something and wait for its answer: an approval (`approval`), which the host turns into an
+     * interaction. The host answers only the methods it knows; any other is refused with an error.
+     * @param {string} method
+     * @param {Record<string, unknown>} params
+     * @returns {Promise<unknown>}
+     */
+    hostRequest(method, params = {}) {
+      return peer.request(method, params);
+    },
+    /**
      * Answer a command the host sends with `node.command(name, params)`.
      * @param {string} name
      * @param {(params: object) => unknown} handler

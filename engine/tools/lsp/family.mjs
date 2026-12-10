@@ -59,7 +59,7 @@ export default {
   title: "Language servers",
   tools: [
     {
-      id: "lsp",
+      id: "lsp", paths: ["file_path"], readOnly: true,
       needs: { binary: Object.values(SERVERS).map((server) => server.command) },
       classes: [
         { id: "valid", on: "scripted" },

@@ -6,7 +6,7 @@
 import { importDsh } from "../../runtime/dsh.mjs";
 import {
   CANNOT_COMPACT_TEXT, compactedResultText, contextResultText, contextText, dialogueText, EMPTY_SUMMARY_TEXT, fitDecision, hasConversation,
-  NO_MODEL_TEXT, noConversationText, roughTokens, SOURCE_KIND, SUMMARY_INSTRUCTION, summaryFailedText, tooLargeText,
+  NO_MODEL_TEXT, noConversationText, RESERVE_TOKENS, roughTokens, SOURCE_KIND, SUMMARY_INSTRUCTION, summaryFailedText, tooLargeText,
 } from "../../features/swarm-shared-state/context.mjs";
 import { memoryText, missingKeyText, removedText, setText } from "../../features/swarm-shared-state/memory.mjs";
 import { libraryTool, noAccessText } from "./texts.mjs";
@@ -96,10 +96,16 @@ export async function apply(ctx, config) {
       const decision = fitDecision({ size, used, window });
       if (decision === "too-large") throw toolError("CONTEXT_TOO_LARGE", tooLargeText(agent, size, window));
       if (decision === "compact-first") {
-        // Each agent preset mounts its own compaction service, which this plugin does not require.
-        const compaction = ctx.get("compaction");
-        if (!compaction) throw toolError("CONTEXT_TOO_LARGE", CANNOT_COMPACT_TEXT);
-        await compaction.compactIfNeeded(exec.agent, "pressure", exec.signal);
+        // The engine's compaction (compaction-triggers' `compactFor`, which compacts inside the turn) frees what the
+        // reader's conversation holds beyond the room the context needs; it is not required, and without it the
+        // context is refused.
+        const triggers = ctx.get("littlewhaleCompactionTriggers");
+        if (!triggers?.compactFor) throw toolError("CONTEXT_TOO_LARGE", CANNOT_COMPACT_TEXT);
+        const excess = used + size + RESERVE_TOKENS - window;
+        const measured = ctx.get("littlewhaleTokenBudget")?.measure(exec.agent).measured ?? used;
+        await triggers.compactFor(exec.agent, { target: measured - excess, signal: exec.signal, reason: "read-context" });
+        const after = roughTokens(contextText(exec.agent.session.deriveMessages()));
+        if (fitDecision({ size, used: after, window }) !== "load") throw toolError("CONTEXT_TOO_LARGE", CANNOT_COMPACT_TEXT);
       }
       return contextResultText(agent, text);
     },

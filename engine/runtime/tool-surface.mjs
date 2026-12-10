@@ -4,7 +4,7 @@
 // preset, so it overrides the root's native executor for that preset's agents. Features set two things beside the
 // surface: `maxParallel`, the agent's limit on calls running at once (tool-call-parallelism), and `presentation:
 // "ptc"`, which hands the agent's tools to a program executor (tool-presentation; tools/code/executor.mjs) that
-// offers only `run_code` and binds the same surface inside programs.
+// offers only `run_code` and binds the same surface inside programs, with `ptcLimits` over its nested calls.
 import { importDsh } from "./dsh.mjs";
 import { offered, registeredName, withParallelLimit } from "./surface.mjs";
 
@@ -19,14 +19,14 @@ export const MAX_PARALLEL = 10;
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
- * @param {{ tools: Record<string, { from: string }>, maxParallel?: number, presentation?: "native" | "ptc" }} config
+ * @param {{ tools: Record<string, { from: string }>, maxParallel?: number, presentation?: "native" | "ptc", ptcLimits?: { maxSubCallsPerMinute?: number } }} config
  */
 export async function apply(ctx, config) {
   const surface = config.tools ?? {};
   const limit = Number.isInteger(config.maxParallel) && config.maxParallel >= 1 ? config.maxParallel : undefined;
   if (config.presentation === "ptc") {
     const { createPtcExecutor } = await import("../tools/code/executor.mjs");
-    ctx.tools.setExecutor(await createPtcExecutor(ctx, { surface, maxParallel: limit ?? MAX_PARALLEL, limited: limit !== undefined }));
+    ctx.tools.setExecutor(await createPtcExecutor(ctx, { surface, maxParallel: limit ?? MAX_PARALLEL, limited: limit !== undefined, limits: config.ptcLimits }));
     return;
   }
   const [{ projectToolSchema }, { ToolExecutionPipeline, executeToolBatch }] = await Promise.all([

@@ -1,23 +1,17 @@
 // The environment rule: whether a tool call reaches outside the environment's folder, and what to do then, as a
-// plain function of the tool, its arguments, the folder, and the `outside` option. It knows the file tools'
-// parameters; a tool it does not know is allowed, and left to the sandbox. plugin.mjs applies it.
+// plain function of the call, the tool's declaration (which arguments name paths and addresses, and whether it only
+// reads: definition/arguments.mjs), the folder, and the `outside` option. A path is compared after its links are
+// resolved, with a function the caller gives. A tool that declares no path or address is allowed, and left to the
+// sandbox. plugin.mjs applies it.
 import { homedir } from "node:os";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { pathsOfCall } from "../../definition/arguments.mjs";
 
 /** The values of the `outside` option. */
 export const OUTSIDE = ["refuse", "ask", "allow-reads"];
 
-/** Tools that only read, with the parameters that hold their paths. */
-export const READ_TOOLS = { read: ["file_path"], read_image: ["file_path"], glob: ["path", "pattern"], grep: ["path"] };
-
-/** Tools that write, with the parameters that hold their paths; `apply_patch` names its paths inside the patch. */
-export const WRITE_TOOLS = { write: ["file_path"], edit: ["file_path"], apply_patch: [] };
-
-/** The lines of a patch that name a file it changes. */
-const PATCH_PATH = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm;
-
-/** The characters that start a glob pattern's wildcard part. */
-const GLOB_MAGIC = /[*?[{]/;
+/** The permission an approval to reach outside the folder is asked and saved under, as Kilo Code names it. */
+export const EXTERNAL_DIRECTORY = "external_directory";
 
 /**
  * Sent to the model when a call is refused: the tool, the path, and the folder it may use.
@@ -76,42 +70,46 @@ export function isInside(folder, path) {
 }
 
 /**
- * The paths a call names, as written.
- * @param {string} tool
+ * The paths a call names, as written: its declared path arguments. Addresses are not read: a tool that takes a
+ * `file:` address (none of the library's does) declares it as a path.
+ * @param {{ paths?: unknown[] } | undefined} declaration
  * @param {Record<string, unknown>} args
  * @returns {string[]}
  */
-export function pathsOf(tool, args = {}) {
-  if (tool === "apply_patch") return [...String(args.input ?? "").matchAll(PATCH_PATH)].map((match) => match[1].trim());
-  const keys = READ_TOOLS[tool] ?? WRITE_TOOLS[tool] ?? [];
-  const paths = [];
-  for (const key of keys) {
-    const value = args[key];
-    if (typeof value !== "string" || !value) continue;
-    if (key === "pattern") {
-      // A pattern reaches outside only through an absolute or home prefix before its wildcards.
-      if (!isAbsolute(value) && !value.startsWith("~")) continue;
-      const fixed = value.split(/[\\/]/).findIndex((part) => GLOB_MAGIC.test(part));
-      paths.push(fixed < 0 ? value : value.split(/[\\/]/).slice(0, fixed).join("/") || "/");
-    } else {
-      paths.push(value);
-    }
-  }
-  return paths;
+export function pathsOf(declaration, args = {}) {
+  return pathsOfCall(declaration, args);
+}
+
+/**
+ * The folder pattern an approval to reach a path is asked and saved for, as Kilo Code's external-directory check
+ * writes it: the path's folder followed by `/*`.
+ * @param {string} path  resolved
+ * @param {boolean} [isFolder]  the path is a folder itself
+ * @returns {string}
+ */
+export function folderPattern(path, isFolder = false) {
+  return join(isFolder ? path : dirname(path), "*").replaceAll("\\", "/");
 }
 
 /**
  * What to do with a tool call.
- * @param {{ tool: string, args: Record<string, unknown>, folder: string, outside: string }} input
- * @returns {{ kind: "allow" } | { kind: "deny", reason: string } | { kind: "ask", reason: string }}
+ * @param {object} input
+ * @param {string} input.tool
+ * @param {Record<string, unknown>} input.args
+ * @param {{ paths?: unknown[], urls?: string[], readOnly?: boolean } | undefined} input.declaration  the tool's declaration
+ * @param {string} input.folder  the environment's real path
+ * @param {string} input.outside
+ * @param {(path: string) => string} [input.real]  resolves a path's links; as written by default
+ * @returns {{ kind: "allow" } | { kind: "deny", reason: string } | { kind: "ask", reason: string, path: string }}  `path` is the real one
  */
-export function decide({ tool, args, folder, outside }) {
-  const writes = Object.hasOwn(WRITE_TOOLS, tool);
-  if (!writes && !Object.hasOwn(READ_TOOLS, tool)) return { kind: "allow" };
-  const away = pathsOf(tool, args).find((path) => !isInside(folder, resolvePath(path, folder)));
-  if (away === undefined) return { kind: "allow" };
-  const shown = resolvePath(away, folder);
-  if (outside === "ask") return { kind: "ask", reason: askText(tool, shown, folder) };
-  if (outside === "allow-reads") return writes ? { kind: "deny", reason: readOnlyText(tool, shown, folder) } : { kind: "allow" };
-  return { kind: "deny", reason: refusalText(tool, shown, folder) };
+export function decide({ tool, args, declaration, folder, outside, real = (path) => path }) {
+  // Decided on the real path; the texts name the path as the call wrote it, resolved against the folder.
+  const found = pathsOf(declaration, args)
+    .map((path) => ({ written: resolvePath(path, folder), real: real(resolvePath(path, folder)) }))
+    .find((path) => !isInside(folder, path.real));
+  if (found === undefined) return { kind: "allow" };
+  const away = found.written;
+  if (outside === "ask") return { kind: "ask", reason: askText(tool, away, folder), path: found.real };
+  if (outside === "allow-reads") return declaration?.readOnly ? { kind: "allow" } : { kind: "deny", reason: readOnlyText(tool, away, folder) };
+  return { kind: "deny", reason: refusalText(tool, away, folder) };
 }

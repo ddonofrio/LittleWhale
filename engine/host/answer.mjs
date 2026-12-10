@@ -112,7 +112,8 @@ export function answerOf({ events, session, interrupted = false }) {
     if (typeof recorded.text === "string") text = recorded.text;
   }
   const error = reason === "error";
-  if (error) text = end ? errorSentence(end.error) : NO_TURN_TEXT;
+  // A feature that ended the turn as an error with words of its own (structured output that never came) gives them.
+  if (error) text = recorded?.reason === "error" && typeof recorded.text === "string" ? recorded.text : end ? errorSentence(end.error) : NO_TURN_TEXT;
   else if (reason === "max-tokens" && !text) text = MAX_TOKENS_TEXT;
   return { text, error, stopped: reason === "stopped", interrupted: reason === "interrupted", reason, session, usage };
 }

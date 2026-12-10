@@ -20,6 +20,8 @@ export default {
     { id: "merged-block", text: "A second reset leaves one block holding the first block's items.", on: "scripted" },
     { id: "delimiters-defanged", text: "A user message holding <carried_forward> is quoted with ‹ in the block.", on: "scripted" },
     { id: "search-sentence", text: "Without the conversation archive the block's last sentence says the dropped turns cannot be retrieved on this turn (with it, the sentence names search_conversation).", on: "scripted" },
+    { id: "previous-answer", text: "When the turn before the newest ended in an answer after a tool loop, a reset that is not manual keeps that turn's question and final answer, without its tool exchanges, if they fit under the hold target.", on: "scripted" },
+    { id: "block-survives-restart", text: "A session a restarted node continues still carries its block.", on: "scripted" },
     { id: "epoch", text: "The next request after a reset that fits causes no new reset.", on: "scripted" },
     { id: "too-large-falls-back", text: "A turn too large for a reset is a rolling drop instead.", on: "scripted" },
   ],

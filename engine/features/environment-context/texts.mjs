@@ -1,0 +1,133 @@
+// The texts the environment-context feature tells a model about where it works, in each project's words: the
+// runtime context of DeepSeek Harness (the file policy and the approval policy), LittleWhale's short version of it,
+// Kilo Code's `<env>` block and its project references, and Kilo Code's per-message `<environment_details>`. Plain
+// functions of values; the plugin decides where each goes.
+import { isAbsolute, resolve } from "node:path";
+import { isInside } from "../environment/rule.mjs";
+
+/** The values of `environmentBlock`. */
+export const BLOCKS = ["off", "system-env", "runtime-context"];
+
+/**
+ * LittleWhale's runtime context about the environment folder: it names the folder and says it is the only place to
+ * read and write.
+ * @param {string} folder
+ * @returns {string}
+ */
+export function littlewhaleFolderText(folder) {
+  return `Environment folder: ${JSON.stringify(folder)}. Read and write files only inside it.`;
+}
+
+/** LittleWhale's runtime context when the client answers approvals. */
+export const LITTLEWHALE_APPROVAL_ASK = "Some actions need the user's approval before they run; the user is asked.";
+
+/** LittleWhale's runtime context when nobody answers approvals: what needs approval is refused. */
+export const LITTLEWHALE_APPROVAL_NONE = "No one can approve actions in this session: an action that needs approval is refused, so do not try it another way.";
+
+/**
+ * DeepSeek Harness's file policy context for the workspace-write sandbox the engine runs. From
+ * packages/sandbox/sandbox-policy/src/index.ts (`workspace-write`), MIT.
+ * @param {string} folder
+ * @returns {string}
+ */
+export function dshSandboxText(folder) {
+  return `Current DSH file policy: workspace-write. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: ${JSON.stringify(folder)}. Some platform temporary areas may also be writable.`;
+}
+
+/** DeepSeek Harness's approval context under the `ask` policy. From packages/interaction/user-approval/src/index.ts, MIT. */
+export const DSH_APPROVAL_ASK = "Approval prompts are enabled in this session: operations that require approval may ask through the configured answerers; without an available answerer, the request fails closed.";
+
+/**
+ * DeepSeek Harness's approval context under the `never` policy, which is what holds when the client answers no
+ * approvals. From packages/interaction/user-approval/src/index.ts (`NEVER_SENTENCE`), MIT.
+ */
+export const DSH_APPROVAL_NONE = "Approval prompts are disabled in this session: actions that require approval are rejected automatically — do not request sandbox escalation (do not set `sandbox_permissions`).";
+
+/**
+ * The runtime contexts of an agent, by name and DeepSeek Harness context order: the file policy and the approval
+ * policy, in DeepSeek Harness's words for the `deepseek` style and in LittleWhale's for the others.
+ * @param {{ style: string, folder: string, approvals: boolean }} input
+ * @returns {{ name: string, order: number, text: string }[]}
+ */
+export function runtimeContexts({ style, folder, approvals }) {
+  if (style === "deepseek") {
+    return [
+      { name: "littlewhale:sandbox-policy", order: 110, text: dshSandboxText(folder) },
+      { name: "littlewhale:approval-policy", order: 115, text: approvals ? DSH_APPROVAL_ASK : DSH_APPROVAL_NONE },
+    ];
+  }
+  return [
+    { name: "littlewhale:environment-folder", order: 110, text: littlewhaleFolderText(folder) },
+    { name: "littlewhale:approval-policy", order: 115, text: approvals ? LITTLEWHALE_APPROVAL_ASK : LITTLEWHALE_APPROVAL_NONE },
+  ];
+}
+
+/**
+ * Kilo Code's environment block for the system prompt, with LittleWhale's line naming the environment folder as the
+ * only place to read and write. Kilo's project and global configuration lines are left out: there is no Kilo
+ * configuration in an environment. The date line is the date-time feature's to add. From
+ * packages/opencode/src/kilocode/system-prompt.ts (`environment`), MIT, commit 7c44bcc.
+ * @param {{ model: string, providerId: string, folder: string, git: boolean, platform: string }} input
+ * @returns {string}
+ */
+export function kiloEnvironmentText({ model, providerId, folder, git, platform }) {
+  return [
+    `You are powered by the model named ${model}. The exact model ID is ${providerId}/${model}`,
+    "Here is some useful information about the environment you are running in:",
+    "<env>",
+    `  Environment folder (the only place to read and write files): ${folder}`,
+    `  Is directory a git repo: ${git ? "yes" : "no"}`,
+    `  Platform: ${platform}`,
+    "</env>",
+  ].join("\n");
+}
+
+/**
+ * The reference folders, as Kilo Code lists them (sorted by name, only those with a description) for the `kilo`
+ * style, and as a plain list for the others. From packages/opencode/src/session/system.ts, MIT. Empty when none.
+ * @param {{ name: string, path: string, description: string }[]} references  paths resolved
+ * @param {string} style
+ * @returns {string}
+ */
+export function referencesText(references, style) {
+  if (style === "kilo") {
+    const described = references.filter((reference) => reference.description).toSorted((a, b) => a.name.localeCompare(b.name));
+    if (!described.length) return "";
+    return [
+      "Project references provide additional directories that can be accessed when relevant.",
+      "<available_references>",
+      ...described.flatMap((reference) => ["  <reference>", `    <name>${reference.name}</name>`, `    <path>${reference.path}</path>`, `    <description>${reference.description}</description>`, "  </reference>"]),
+      "</available_references>",
+    ].join("\n");
+  }
+  if (!references.length) return "";
+  return ["Reference folders, to read when they help:", ...references.map((reference) => `- ${reference.name}: ${reference.path}${reference.description ? `. ${reference.description}` : ""}`)].join("\n");
+}
+
+/**
+ * The references with their paths resolved against the environment folder, each checked to be inside it.
+ * @param {{ name: string, path: string, description: string }[]} references
+ * @param {string} folder
+ * @returns {{ name: string, path: string, description: string }[]}
+ * @throws {Error}  naming the first reference outside the folder
+ */
+export function resolveReferences(references, folder) {
+  return (references ?? []).map((reference) => {
+    const path = isAbsolute(reference.path) ? resolve(reference.path) : resolve(folder, reference.path);
+    if (!isInside(folder, path)) {
+      throw new Error(`The reference "${reference.name}" points to ${path}, outside the environment folder ${folder}. Give it a folder inside the environment.`);
+    }
+    return { name: reference.name, path, description: reference.description ?? "" };
+  });
+}
+
+/**
+ * Kilo Code's per-message details, appended to a user message, with its two leading blank lines. From
+ * packages/opencode/src/kilocode/editor-context.ts (`environmentDetails`), MIT; the editor's files are left out.
+ * @param {{ now: number, directory: string, root: string }} input
+ * @returns {string}
+ */
+export function environmentDetails({ now, directory, root }) {
+  const time = new Date(now).toISOString().replace(/\.\d+Z$/, "Z");
+  return ["", "", "<environment_details>", `Message time: ${time}`, `Working directory: ${directory}`, `Workspace root folder: ${root}`, "</environment_details>"].join("\n");
+}

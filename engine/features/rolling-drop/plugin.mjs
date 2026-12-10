@@ -7,7 +7,7 @@
 import { importDsh } from "../../runtime/dsh.mjs";
 import { agentOptions } from "../token-budget/agents.mjs";
 import { isDropMarker, isTurnStart, roleOf, runsOf } from "../compaction-strategy/surface.mjs";
-import { bracket, replaceSpans } from "../compaction-strategy/transaction.mjs";
+import { replaceSpans } from "../compaction-strategy/transaction.mjs";
 import { dropNoticeText, OMITTED_TOOL_EXCHANGE, planDrop, RECALL_RESERVE, trimTarget } from "./rules.mjs";
 import { FIELD } from "./transforms.mjs";
 
@@ -73,7 +73,7 @@ export async function apply(ctx, config) {
       const turns = items.reduce((count, item) => count + (isDropMarker(item.message) ? (item.message.source?.turns ?? 0) : isTurnStart(item.message) ? 1 : 0), 0);
       return { items, turns, text: options.dropNotice ? dropNoticeText(Math.max(1, turns), canSearch) : null, data: { strategy: "rolling", turns } };
     });
-    bracket(agent.session, job.turn, () => replaceSpans(dsh, agent.session, { turn: job.turn ?? 0, step: job.step, spans }));
+    replaceSpans(dsh, agent.session, { turn: job.turn ?? 0, step: job.step, open: job.open, spans });
     const markers = spans.reduce((total, span) => total + (span.text ? budget.price(agent, [createUserMessage({ content: [{ type: "text", text: span.text }], source: { kind: "user" } })]) : 0), 0);
     return { changed: true, after: plan.after + markers, dropped: plan.drop.length, turns: plan.turns, detail: { target, dropped: plan.drop.length } };
   }

@@ -33,7 +33,7 @@ export default {
   title: "Web",
   tools: [
     {
-      id: "web_fetch",
+      id: "web_fetch", urls: ["url"], readOnly: true,
       classes: [
         { id: "valid", on: "scripted" },
         { id: "invalid-arguments", on: "scripted" },

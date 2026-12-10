@@ -2,21 +2,21 @@
 // connects the bridge, waits for the health report, and then turns the client's calls into SDK prompts and bridge
 // requests, and the runtime's notifications into events. Each send reaches the runtime at once, in order, and is
 // answered by the lead's turn that takes it up (host/sends.mjs). Approvals and questions become `interaction`
-// events that wait for `node.answer`; what the client did not declare it can answer is refused at once.
+// events that wait for `node.answer`; what the client did not declare it can answer is refused at once. An approval
+// comes either from the approval-flow feature over the bridge, with its choices and expiry (host/approvals.mjs), or
+// from DeepSeek Harness's own channel, which can only allow once or reject.
 import { randomUUID } from "node:crypto";
 import { EngineError } from "../errors.mjs";
 import { answerOf } from "./answer.mjs";
+import { answeredOutcome, approvalAnswerProblem, approvalFields, expiresAt, SDK_CHOICES, SDK_OUTCOMES } from "./approvals.mjs";
 import { createEventHub } from "./events.mjs";
 import { createSendLedger } from "./sends.mjs";
 
 /** Longest wait for the runtime's bridge connection and first healthy report after the handshake, in milliseconds. */
 export const HEALTH_TIMEOUT_MS = 30_000;
 
-/** The choices an approval interaction offers. "always" is answered as allowed once (README, "Limits"). */
-export const APPROVAL_CHOICES = ["once", "always", "reject"];
-
-/** What the SDK is told for each approval choice. */
-const APPROVAL_OUTCOMES = { once: "allowed-once", always: "allowed-once", reject: "rejected" };
+/** The choices an approval from DeepSeek Harness's own channel offers (host/approvals.mjs). */
+export const APPROVAL_CHOICES = SDK_CHOICES;
 
 /** The text of an answer the node could not give because it closed or its runtime stopped. */
 export const CLOSED_TEXT = "The node closed before the agent answered.";
@@ -118,16 +118,20 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
     }
   };
   setBridgeHandlers({
-    onNotification,
+    onNotification: (method, params) => (method === "approval-close" ? closeApproval(params) : onNotification(method, params)),
+    onRequest: (method, params) => {
+      if (method === "approval") return askApproval(params);
+      throw Object.assign(new Error(`The host does not answer "${method}".`), { code: "UNKNOWN_METHOD" });
+    },
     onClose: () => {
       if (!closed) hub.emit("notice", { level: "warn", text: "The runtime's bridge connection closed.", feature: null });
     },
   });
 
   // ---- interactions ----
-  const openInteraction = (kind, fields, settle) => {
+  const openInteraction = (kind, fields, settle, offer = null) => {
     const interactionId = `i${++interactionSerial}`;
-    interactions.set(interactionId, { kind, settle });
+    interactions.set(interactionId, { kind, settle, offer });
     setStatus("waiting");
     hub.emit("interaction", { id: interactionId, kind, ...fields });
     return interactionId;
@@ -159,17 +163,89 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
       });
   }
 
+  /** The approval interaction of each key the approval-flow feature gave, by key. */
+  const approvalKeys = new Map();
+
+  /**
+   * An approval the approval-flow feature asks for over the bridge: with no client that answers approvals, it is
+   * unavailable at once; otherwise it waits for the client's answer, or expires after the seconds it gives.
+   * @param {Record<string, any>} params
+   * @returns {Promise<{ outcome: "answered" | "expired" | "unavailable" | "cancelled" | "closed", choice?: string, feedback?: string, lasts?: string }>}
+   */
+  function askApproval(params) {
+    if (!capabilities.approvals || closed) return Promise.resolve({ outcome: "unavailable" });
+    const seconds = Number.isFinite(params.expiresAfter) && params.expiresAfter > 0 ? params.expiresAfter : null;
+    const fields = approvalFields(params, expiresAt(Date.now(), seconds));
+    return new Promise((resolve) => {
+      let timer = null;
+      const interactionId = openInteraction(
+        "approval",
+        fields,
+        (response) => {
+          clearTimeout(timer);
+          approvalKeys.delete(params.key);
+          if (response === null) {
+            resolve({ outcome: "cancelled" });
+            return "cancelled";
+          }
+          if (response.expired) {
+            resolve({ outcome: "expired" });
+            return "expired";
+          }
+          if (response.closed) {
+            resolve({ outcome: "closed" });
+            return response.closed;
+          }
+          resolve({ outcome: "answered", choice: response.choice, ...(typeof response.feedback === "string" ? { feedback: response.feedback } : {}), ...(response.lasts ? { lasts: response.lasts } : {}) });
+          return answeredOutcome(response.choice);
+        },
+        { choices: fields.choices, feedback: fields.feedback },
+      );
+      // A client may answer while the interaction event is emitted: nothing is left to close or time.
+      if (!interactions.has(interactionId)) return;
+      if (params.key !== undefined) approvalKeys.set(params.key, interactionId);
+      if (seconds !== null) {
+        timer = setTimeout(() => {
+          const interaction = interactions.get(interactionId);
+          if (!interaction) return;
+          closeInteraction(interactionId, interaction.settle({ expired: true }));
+        }, seconds * 1000);
+      }
+    });
+  }
+
+  /**
+   * The approval-flow feature closed an approval itself: another answer covered it, a rejection cascaded to it, or
+   * its call was cancelled.
+   * @param {{ key: string, outcome: string }} params
+   */
+  function closeApproval(params) {
+    const interactionId = approvalKeys.get(params.key);
+    const interaction = interactionId && interactions.get(interactionId);
+    if (!interaction) return;
+    const outcome = ["allowed", "rejected", "cancelled"].includes(params.outcome) ? params.outcome : "cancelled";
+    closeInteraction(interactionId, interaction.settle({ closed: outcome }));
+  }
+
   client.start();
   client.onRequest(async (method, params) => {
     if (method !== "approval/request") throw new Error(`This host does not answer "${method}".`);
     if (!capabilities.approvals || closed) return { outcome: "cancelled" };
     return new Promise((resolve) => {
-      const interactionId = openInteraction("approval", { session: params.sessionId, tool: params.toolName, reason: params.reason ?? null, choices: APPROVAL_CHOICES }, (response) => {
-        if (response === null) return resolve({ outcome: "cancelled" });
-        resolve({ outcome: APPROVAL_OUTCOMES[response.choice] });
-        return APPROVAL_OUTCOMES[response.choice] === "rejected" ? "rejected" : "allowed";
-      });
-      void interactionId;
+      const fields = { session: params.sessionId, tool: params.toolName, call: params.callId ?? null, reason: params.reason ?? null, choices: [...SDK_CHOICES], feedback: false, expiresAt: null };
+      openInteraction(
+        "approval",
+        fields,
+        (response) => {
+          if (response === null) {
+            resolve({ outcome: "cancelled" });
+            return "cancelled";
+          }
+          resolve({ outcome: SDK_OUTCOMES[response.choice] });
+          return answeredOutcome(response.choice);
+        },
+        { choices: [...SDK_CHOICES], feedback: false },
+      );
     });
   });
   // ---- handshake, health, session ----
@@ -352,8 +428,9 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
     answer(interactionId, response) {
       const interaction = interactions.get(interactionId);
       if (!interaction) throw new EngineError("INVALID_REQUEST", `No interaction "${interactionId}" is waiting for an answer.`);
-      if (interaction.kind === "approval" && !APPROVAL_OUTCOMES[response?.choice]) {
-        throw new EngineError("INVALID_REQUEST", `An approval is answered with a choice: ${APPROVAL_CHOICES.join(", ")}.`);
+      if (interaction.kind === "approval") {
+        const problem = approvalAnswerProblem(interaction.offer, response);
+        if (problem) throw new EngineError("INVALID_REQUEST", problem);
       }
       if (interaction.kind === "question" && !response?.cancelled && !Array.isArray(response?.answers)) {
         throw new EngineError("INVALID_REQUEST", "A question is answered with { answers: [{ id, selected }] }, or { cancelled: true }.");

@@ -13,6 +13,7 @@ Clients use it through [`engine/index.mjs`](../index.mjs); nothing here is a pub
 | [`process.mjs`](process.mjs) | Writes the patch (`nodes/<id>/patch.cordis.yml`, mode 0600) and builds the SDK client: profile `sdk`, `processCwd` the node folder, `dshHome` the shared `<home>/dsh`, and the environment from DeepSeek Harness's `scrubbedParentEnv` plus compile's variables and the loopback hosts in `NO_PROXY`. It refuses to start when a provider key appears in either |
 | [`bridge-server.mjs`](bridge-server.mjs) | One socket server per engine (a short Unix socket path in the temporary folder, or a named pipe on Windows); one token per node; the hello/welcome handshake |
 | [`node.mjs`](node.mjs) | The node: handshake, health, sends, steering, stopping, interactions, events |
+| [`approvals.mjs`](approvals.mjs) | The approval interaction's fields, the answers it accepts, and when it expires: `approvalFields`, `approvalAnswerProblem`, `expiresAt`. The SDK's approvals offer `once` and `reject`; the approval-flow feature's (bridge request `approval`, closed early by the notification `approval-close`) offer what it chose and expire after the seconds it gives |
 | [`answer.mjs`](answer.mjs) | The answer of one send, from the lead's session events; error sentences |
 | [`events.mjs`](events.mjs) | Event listeners and iterators |
 

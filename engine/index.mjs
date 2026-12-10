@@ -93,6 +93,10 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
       const handlers = {};
       bridgeEntry = bridge.register(id, {
         onNotification: (method, params) => handlers.onNotification?.(method, params),
+        onRequest: (method, params) => {
+          if (!handlers.onRequest) throw Object.assign(new Error(`The host does not answer "${method}" yet.`), { code: "UNKNOWN_METHOD" });
+          return handlers.onRequest(method, params);
+        },
         onClose: () => handlers.onClose?.(),
       });
       const baseURLs = Object.fromEntries(routes.routes.map((route) => [route.id, access.baseURL(route.id)]));

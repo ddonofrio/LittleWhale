@@ -76,7 +76,7 @@ export default {
       advanced: true,
       label: "Longest summary (tokens)",
       help: "The summary call's reply cap. No limit leaves it to the model's output limit.",
-      presets: { littlewhale: 2048, deepseek: 8192, kilo: null, unsloth: 4096 },
+      presets: { littlewhale: 4096, deepseek: 8192, kilo: null, unsloth: 4096 },
       from: { deepseek: "maxTokens 8192", unsloth: "SUMMARY_MAX_TOKENS 4096" },
     },
     {
@@ -131,6 +131,8 @@ export default {
     { id: "chunking", text: "mapReduce summarizes a long span in several calls, at most three at once; fold calls one after another, each carrying the summary so far.", on: "scripted" },
     { id: "failure-policies", text: "A summary cut at its cap fails the compaction (error), ends with Kilo Code's text (retryThenError), or is retried with twice the tokens and then dropped (evict).", on: "scripted" },
     { id: "empty-never-lands", text: "An empty summary is never landed.", on: "scripted" },
+    { id: "thinking-off", text: "The summary request turns thinking off where the route lets a request do so (the template's enable_thinking on a local server, or the route's off effort), even when the reasoning feature turns it on; a reasoning model's thought does not use up the summary's cap.", on: "scripted" },
+    { id: "blocked-survives-restart", text: "A model blocked under evict stays blocked in a session a restarted node continues: its automatic compactions evict without a summary call.", on: "scripted" },
     { id: "payload-retry", text: "A payload-limit error on the summary call is retried without tool results or media, starting with Kilo Code's notice.", on: "scripted" },
   ],
   compile({ definition, options, optionsFor, routes = {} }) {

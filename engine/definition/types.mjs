@@ -190,6 +190,11 @@
  * @property {string} id  the tool's id in the tool library
  * @property {{binary?: string | string[], provider?: string, client?: string, platform?: string}} [needs]  `binary`: a program on the PATH, or a list of which any one will do
  * @property {ToolClass[]} classes
+ * @property {(string | {arg: string, as?: "path" | "glob" | "patch"})[]} [paths]  the arguments that name files or folders:
+ *   a place such as `"file_path"` or `"files[].path"`, or `{ arg, as }` for a glob pattern or a patch (arguments.mjs)
+ * @property {string[]} [urls]  the arguments that name addresses, such as `["url"]`
+ * @property {string[]} [commands]  the arguments that hold a command a shell runs, such as `["command"]`
+ * @property {boolean} [readOnly]  true when the tool changes nothing: no file, no process, nothing outside the agent
  */
 
 /**

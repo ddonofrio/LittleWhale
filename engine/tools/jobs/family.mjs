@@ -25,7 +25,7 @@ export default {
   title: "Background jobs",
   tools: [
     {
-      id: "job_output",
+      id: "job_output", readOnly: true,
       classes: [
         { id: "valid", on: "scripted" },
         { id: "wait", on: "scripted" },
@@ -35,7 +35,7 @@ export default {
         { id: "live", on: "live" },
       ],
     },
-    { id: "job_list", classes: [{ id: "valid", on: "scripted" }, { id: "live", on: "live" }] },
+    { id: "job_list", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "live", on: "live" }] },
     { id: "job_kill", classes: [{ id: "valid", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "live", on: "live" }] },
   ],
   /**

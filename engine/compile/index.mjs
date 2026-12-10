@@ -128,7 +128,7 @@ export function compile({ definition, features, families, paths, node, baseURLs,
   // Changes to the configuration of platform rows (rows of the `sdk` profile that stay on), such as the subagent
   // service's limits: `{ id, config }`, applied after the platform baseline.
   const patch = rowSet("the platform rows");
-  const perAgent = new Map(definition.agents.map((agent) => [agent.id, { rows: rowSet(`the preset of agent "${agent.id}"`), surface: {}, executor: {}, executorOwners: {} }]));
+  const perAgent = new Map(definition.agents.map((agent) => [agent.id, { rows: rowSet(`the preset of agent "${agent.id}"`), surface: {}, executor: {}, executorOwners: {}, featureTools: [] }]));
   for (const feature of features) {
     const out = feature.compile({
       definition,
@@ -139,6 +139,8 @@ export function compile({ definition, features, families, paths, node, baseURLs,
       platform,
       routes: { ...routes.names },
       baseURLs: { ...baseURLs },
+      // The tool families' declarations, so a feature reads what a tool's arguments are (definition/arguments.mjs).
+      families,
     }) ?? {};
     const owner = `The feature "${feature.id}"`;
     if (out.timeouts) {
@@ -159,6 +161,9 @@ export function compile({ definition, features, families, paths, node, baseURLs,
         own.executor[key] = value;
         own.executorOwners[key] = owner;
       }
+      // Tools a feature registers itself (not library tools), offered to this agent after the families' tools.
+      const added = (typeof out.tools === "function" ? out.tools(agent) : out.tools) ?? {};
+      for (const [id, entry] of Object.entries(added)) own.featureTools.push({ id, from: entry.from, owner });
     }
     transforms.push(...(out.gateway ?? []));
     notes.push(...(out.notes ?? []));
@@ -185,6 +190,13 @@ export function compile({ definition, features, families, paths, node, baseURLs,
         own.surface[id] = { from: entry.from };
       }
       notes.push(...(out.notes ?? []));
+    }
+    for (const { id, from, owner } of own.featureTools) {
+      if (Object.hasOwn(own.surface, id)) {
+        const family = families.find((item) => item.tools.some((tool) => tool.id === id));
+        throw new Error(`${owner} added the tool ${id} to agent "${agent.id}", which the tool family "${family?.id ?? "unknown"}" offers. Give the feature's tool another id.`);
+      }
+      own.surface[id] = { from };
     }
   }
 

@@ -12,13 +12,14 @@ Nine tools over what a swarm shares ([swarm-shared-state](../../features/swarm-s
 
 Name the tools in an agent's `tools`; the agent's swarm memory table decides which it is offered. Agents are named as the agents family names them (`lead`, `coder-1`), across the whole node.
 
-Classes: `memory_read` `valid`, `failure` (missing key), `boundary` (read-only access), `live`; `memory_write` `valid`, `invalid-arguments` (key past 128 characters), `boundary`, `live`; `memory_delete` `valid`, `failure`, `live`; `read_context` `valid`, `failure` (unknown agent), `limits` (too large for the window), `live`; `write_context` and `reset_context` `valid`, `failure` (oneself), `live`; `read_compacted_context` and `write_compacted_context` `valid`, `live`; `read_dialogue` `valid`, `failure`, `boundary`, `live`.
+Classes: `memory_read` `valid`, `failure` (missing key), `boundary` (read-only access), `live`; `memory_write` `valid`, `invalid-arguments` (key past 128 characters), `boundary`, `live`; `memory_delete` `valid`, `failure`, `live`; `read_context` `valid`, `failure` (unknown agent), `limits` (too large for the window), `compact-first` (fits only once the reader's conversation is compacted), `live`; `write_context` and `reset_context` `valid`, `failure` (oneself), `live`; `read_compacted_context` and `write_compacted_context` `valid`, `live`; `read_dialogue` `valid`, `failure`, `boundary`, `live`.
 
 ## How it works
 
 `compile` withholds each tool the swarm's table does not allow, with a note, and mounts [plugin.mjs](plugin.mjs) with the allowed ones. Descriptions and parameters come from the library: `prompts/littlewhale/tools/<tool>.md` and `tools/littlewhale/memory/<tool>.json` ([texts.mjs](texts.mjs)). The plugin calls the feature's `littlewhaleSwarmState`.
 
 - `read_context` refuses a context that would not fit the reader's window, less 8 192 tokens, even with the reader's own conversation compacted, and points to the compacted context or the dialogue.
+- A context that fits only once the reader's own conversation is compacted is read after a compaction by the engine's compaction features: compaction-triggers' `littlewhaleCompactionTriggers.compactFor(agent, { target })`, aiming at the reader's measure less what the context needs, with the reader's own compaction strategy. If the context still does not fit, or no compaction feature is mounted, it is refused as one that cannot be compacted here.
 - The compacted tools summarize with the caller's model (`ctx.llm.stream`, purpose `compaction`) over the other agent's messages and a summary instruction; a failed summary is an error naming the provider's message. `write_compacted_context` refuses oneself before it spends a request.
 - Read-only tools may run in parallel with other calls.
 
