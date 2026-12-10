@@ -631,6 +631,11 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     return true;
   };
   handle.closeAll = () => runner.closeAll();
+  // Before a reset to factory defaults deletes the home folder: stop every run and forget what was read from it.
+  handle.reset = async () => {
+    await runner.closeAll();
+    traces.clear();
+  };
   // What the Workflow Creator Wizard drives: it launches its workflow's run and talks through it.
   Object.assign(handle, { launch, message, note, setOutcome, readRuns, readEnvironments, activityOf: (id) => runner.activityOf(id), readLogGroups });
   return handle;

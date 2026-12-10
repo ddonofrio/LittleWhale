@@ -1635,6 +1635,20 @@ body {
   font-size: 12px;
 }
 
+.lw-dialog-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+.lw-dialog-check input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--lw-lilac);
+}
+
 /* The harness form: the swarm form, with what a swarm hands down under its chip, rows of options, and sliders. */
 .harness-form {
   width: min(700px, 100%);

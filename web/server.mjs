@@ -2,9 +2,10 @@
 // layout (icon positions) on disk behind /api/desktop, the inference providers behind /api/providers, and the
 // models those providers serve behind /api/models, the agents behind /api/agents, the swarms behind /api/swarms,
 // the harnesses behind /api/harnesses, the workflows behind /api/workflows, their runs behind /api/runs (runs-api.mjs), and the prompt and tool libraries behind /api/prompts and /api/tools.
+// POST /api/reset deletes all of it but the providers, which {"providers": true} deletes too.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -173,6 +174,12 @@ async function api(req, res, path) {
     await providersApi(req, res, path);
     return;
   }
+  if (path === "/api/reset" && req.method === "POST") {
+    const body = await readJson(req);
+    await serialize(() => resetHome({ providers: body?.providers === true }));
+    json(res, 200, { reset: true, providers: body?.providers === true });
+    return;
+  }
   if (path === "/api/desktop" && req.method === "GET") {
     json(res, 200, await readDesktop());
     return;
@@ -251,6 +258,23 @@ async function writeDesktop(desktop) {
 }
 
 /** Replace a state file atomically; it may hold API keys, so only the user can read it. */
+/**
+ * Reset to factory defaults: stop every run, then delete everything in the LittleWhale home folder (agents, swarms,
+ * harnesses, workflows, runs, logs, memories, settings, the desktop layout) but providers.json, unless `providers`.
+ * Folders outside the home folder, such as a run environment the user chose, are left alone.
+ */
+async function resetHome({ providers }) {
+  await handleRuns.reset();
+  const entries = await readdir(home).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  for (const name of entries) {
+    if (!providers && name === "providers.json") continue;
+    await rm(join(home, name), { recursive: true, force: true });
+  }
+}
+
 async function writeState(file, value) {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const temporary = `${file}.${process.pid}.tmp`;

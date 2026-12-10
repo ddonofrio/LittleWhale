@@ -4,8 +4,9 @@
 // then right, that shows its state and opens its run window, the Workflow Wizard's runs included. A run that comes to need
 // the user, or finishes with results, opens its canvas by itself; a wizard's run that built a workflow opens it.
 // A right click on an icon opens a menu with what the icon can do now: a run's icon offers its run window's buttons
-// that are on.
+// that are on; My Little Whale's also offers Reset to Factory Defaults.
 import { request } from "/api.js";
+import { confirmDialog } from "/dialog.js";
 import { openMenu } from "/menu.js";
 import { renderMyLittleWhale } from "/my-little-whale.js";
 import { isActive } from "/run.js";
@@ -213,9 +214,10 @@ function render(icon) {
   return el;
 }
 
-/** An icon's menu: Open, and for a run the buttons its run window has on while it runs. */
+/** An icon's menu: Open, for My Little Whale Reset to Factory Defaults, and for a run the buttons its run window has on while it runs. */
 function iconItems(icon, el) {
   const items = [{ label: "Open", action: () => open(icon, el) }];
+  if (icon.id === "my-little-whale") items.push({ label: "Reset to Factory Defaults", action: resetToFactoryDefaults });
   const run = icon.run;
   if (!run || !isActive(run)) return items;
   const act = (action) => () =>
@@ -229,6 +231,27 @@ function iconItems(icon, el) {
     { label: "Stop", action: act("stop") },
   );
   return items;
+}
+
+/**
+ * Ask, then delete the user's LittleWhale data on the server: everything but the providers, or the providers too
+ * when the user ticks the box. The page then loads again, empty.
+ */
+async function resetToFactoryDefaults() {
+  const answer = await confirmDialog({
+    title: "Reset to factory defaults?",
+    text: "This stops every run and deletes your agents, swarms, harnesses, workflows, runs, logs, memories, and settings. It cannot be undone.",
+    check: "Delete providers also",
+    confirm: "Reset",
+    cancel: "Cancel",
+  });
+  if (!answer) return;
+  try {
+    await request("POST", "/api/reset", { providers: answer.checked });
+  } catch (error) {
+    console.warn("LittleWhale: could not reset to factory defaults.", error);
+  }
+  location.reload();
 }
 
 function startPress(event, icon, el) {

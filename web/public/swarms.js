@@ -5,6 +5,7 @@
 // saves; when the swarm asks tools of an agent that lacks them, a dialog offers to add them to the agents.
 import { request } from "/api.js";
 import { builtinFolder, lockBuiltin } from "/builtin-items.js";
+import { confirmDialog } from "/dialog.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
@@ -450,42 +451,6 @@ async function offerMissingTools(swarm, effortAgents) {
     await request("PUT", `/api/agents/${id}`, { ...agent, tools: [...agent.tools, ...tools] });
   }
   document.dispatchEvent(new Event("agents-changed"));
-}
-
-/** Ask a yes-or-no question in a dialog over the desktop; resolves to whether the answer was yes. */
-function confirmDialog({ title, text, items, confirm, cancel }) {
-  return new Promise((resolve) => {
-    const dialog = document.createElement("dialog");
-    dialog.className = "lw-dialog";
-    dialog.innerHTML = `
-      <form method="dialog">
-        <h3></h3>
-        <p></p>
-        <dl></dl>
-        <div class="provider-form-buttons">
-          <button class="form-button" value="cancel"></button>
-          <button class="form-button primary" value="confirm"></button>
-        </div>
-      </form>`;
-    dialog.querySelector("h3").textContent = title;
-    dialog.querySelector("p").textContent = text;
-    for (const { label, detail } of items) {
-      const dt = document.createElement("dt");
-      dt.textContent = label;
-      const dd = document.createElement("dd");
-      dd.textContent = detail;
-      dialog.querySelector("dl").append(dt, dd);
-    }
-    dialog.querySelector('[value="cancel"]').textContent = cancel;
-    dialog.querySelector('[value="confirm"]').textContent = confirm;
-    dialog.addEventListener("close", () => {
-      dialog.remove();
-      resolve(dialog.returnValue === "confirm");
-    });
-    document.body.append(dialog);
-    dialog.showModal();
-    dialog.querySelector('[value="confirm"]').focus();
-  });
 }
 
 /** A swarm's icon: three extruded heads, linked. */
