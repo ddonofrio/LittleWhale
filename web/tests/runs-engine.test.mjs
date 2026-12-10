@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkDefinition } from "../../engine/definition/check.mjs";
+import { presetValues } from "../../engine/definition/presets.mjs";
 import { features } from "../../engine/features/index.mjs";
 import { families } from "../../engine/tools/index.mjs";
 import { normalizeHarness } from "../public/harness.js";
@@ -17,7 +18,7 @@ import { runsApi } from "../runs-api.mjs";
 const PROVIDER = { id: "11111111-1111-4111-8111-111111111111", kind: "custom", name: "Local", baseURL: "http://127.0.0.1:9/v1", apiKey: "", api: "openai" };
 const AGENT = { id: "22222222-2222-4222-8222-222222222222", name: "Coder", description: "", toolDescription: "", models: [{ providerId: PROVIDER.id, modelId: "lead", vendor: "Other", effort: null }], prompts: [{ text: "You code." }], tools: ["vendor/deepseek-harness/files/write.json"] };
 const SWARM = { id: "33333333-3333-4333-8333-333333333333", ...normalizeSwarm({ name: "Solo", agents: [{ agentId: AGENT.id }] }, new Set([AGENT.id])) };
-const HARNESS = { id: "44444444-4444-4444-8444-444444444444", ...normalizeHarness({ name: "Doer", swarmIds: [SWARM.id], compaction: { all: { pruneToolResults: false } } }) };
+const HARNESS = { id: "44444444-4444-4444-8444-444444444444", ...normalizeHarness({ name: "Doer", swarmIds: [SWARM.id] }) };
 const WORKFLOW = {
   id: "55555555-5555-4555-8555-555555555555",
   ...normalizeWorkflow({
@@ -191,7 +192,9 @@ test("the engine's session events go to the node's trace, with a line naming the
   const run = await s.until((current) => current.turn === "u");
   const trace = (await s.call("GET", `/api/runs/${run.id}/trace?node=h`)).value.events;
   assert.deepEqual(trace.map((line) => line.type), ["littlewhale/agent", "turn/start"]);
-  assert.deepEqual(trace[0].data, { agentId: AGENT.id, name: "Coder", parent: null, compaction: { auto: true, strategy: "summary", thresholdPercent: 75 } });
+  const littlewhale = presetValues(features, "littlewhale");
+  const compaction = { auto: littlewhale["compaction-triggers"].autoCompact, strategy: littlewhale["compaction-strategy"].compactionStrategy, thresholdPercent: littlewhale["compaction-triggers"].thresholdPercent };
+  assert.deepEqual(trace[0].data, { agentId: AGENT.id, name: "Coder", parent: null, compaction });
   const insight = (await s.call("GET", `/api/runs/${run.id}/insight`)).value;
   assert.equal(insight.nodes.h.agents[0].agentName, "Coder");
 });

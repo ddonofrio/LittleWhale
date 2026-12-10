@@ -5,8 +5,11 @@ import { test } from "node:test";
 import { checkDefinition } from "../../engine/definition/check.mjs";
 import { features } from "../../engine/features/index.mjs";
 import { families } from "../../engine/tools/index.mjs";
-import { compactionOf, compactionOptions, effortsOf, harnessDefinition, modelSettingsKey, runOptions, samplingOf } from "../harness-definition.mjs";
+import { PRESETS, presetValues } from "../../engine/definition/presets.mjs";
+import { groupOf } from "../../engine/features/index.mjs";
+import { compactionOf, compactionOptions, convertOldHarness, effortsOf, harnessDefinition, modelSettingsKey, runOptions, samplingOf } from "../harness-definition.mjs";
 import { normalizeHarness } from "../public/harness.js";
+import { completeOptions, optionRegistry } from "../public/harness-options.js";
 import { normalizeSwarm } from "../public/swarm.js";
 import { readTool } from "../tool-library.mjs";
 
@@ -34,15 +37,22 @@ const TOOL_IDS = new Map([
 ]);
 const RUNNABLE = new Set(families.flatMap((family) => family.tools.map((tool) => tool.id)));
 const REGISTRY = features.map((feature) => ({ id: feature.id, options: feature.options }));
+const FORM_REGISTRY = optionRegistry(
+  features.map((feature) => ({ id: feature.id, group: groupOf(feature.id), title: feature.title, summary: feature.summary, options: feature.options })),
+  PRESETS.map((preset) => ({ ...preset, values: presetValues(features, preset.id) })),
+);
 
+/** A saved harness running SWARM, with every value LittleWhale's but those given. */
+const saved = ({ options = {}, agentOptions = {}, ...rest } = {}) => ({ id: "h", ...normalizeHarness({ name: "Main", swarmIds: [SWARM.id], options: completeOptions(FORM_REGISTRY, options), agentOptions, ...rest }) });
 const build = (harness, more = {}) =>
-  harnessDefinition({ harness: { id: "h", ...normalizeHarness({ name: "Main", swarmIds: [SWARM.id], ...harness }) }, swarms: [SWARM], agents: [CODER, HELPER], providers: [OPENROUTER, LOCAL], prompts: PROMPTS, toolIds: TOOL_IDS, runnable: RUNNABLE, features: REGISTRY, ...more });
+  harnessDefinition({ harness: saved(harness), swarms: [SWARM], agents: [CODER, HELPER], providers: [OPENROUTER, LOCAL], prompts: PROMPTS, toolIds: TOOL_IDS, runnable: RUNNABLE, features: REGISTRY, ...more });
 
 test("a saved harness becomes a definition the engine accepts", () => {
   const { definition } = build({});
   const checked = checkDefinition(definition, { features, families });
   assert.deepEqual(checked.problems, []);
-  assert.equal(definition.preset, "deepseek");
+  assert.equal(definition.preset, undefined, "a harness holds every value, so it names no preset");
+  assert.deepEqual(checked.definition.options, presetValues(features, "littlewhale"));
   assert.deepEqual(definition.agents.map((agent) => agent.id), [CODER.id, HELPER.id]);
   assert.deepEqual(definition.swarms[0].agents.map((member) => [member.agentId, member.startOnLaunch]), [[CODER.id, true], [HELPER.id, false]]);
   assert.deepEqual(definition.swarms[0].subagents.agentIds, [HELPER.id]);
@@ -130,23 +140,46 @@ test("each old compaction option goes to its engine option; pruning before a sum
   assert.equal(compactionOptions({ pruneToolResults: false }).dropped.length, 0);
 });
 
-test("a harness saved with an old preset names that preset, and a pruning harness says what it drops", () => {
-  const { definition, notes } = build({ preset: "kilo", compaction: { all: { pruneToolResults: false } } });
-  assert.equal(definition.preset, "kilo");
-  assert.equal(definition.options["repeated-calls"].repeatAction, "ask");
-  assert.equal(notes.some((note) => note.includes("pruneToolResults")), false);
-  const pruning = build({ preset: "deepseek" }).notes.find((note) => note.includes("pruneToolResults"));
-  assert.match(pruning, /no engine option/);
+test("an old harness becomes its old preset's values, with each old option at the engine option that does its job", () => {
+  const old = { name: "Kilo-like", preset: "kilo", swarmIds: [SWARM.id], run: { maxSteps: 30, repeatAction: "skip", healToolCalls: true }, compaction: { scope: "all", all: { thresholdPercent: 60, pruneToolResults: true }, agents: {} } };
+  const converted = convertOldHarness(old, FORM_REGISTRY);
+  const expected = presetValues(features, "kilo");
+  expected["step-limit"].maxSteps = 30;
+  expected["repeated-calls"].repeatAction = "skip";
+  expected["text-tool-calls"].textToolCalls = true;
+  expected["compaction-triggers"].thresholdPercent = 60;
+  assert.deepEqual(converted, { name: "Kilo-like", swarmIds: [SWARM.id], options: expected, agentOptions: {} });
+  assert.deepEqual(checkDefinition({ version: 1, options: converted.options }, { features, families }).problems.filter((problem) => problem.path.startsWith("options")), []);
 });
 
-test("a compaction chosen for each agent becomes that agent's options", () => {
-  const { definition } = build({ compaction: { scope: "perAgent", all: { strategy: "summary" }, agents: { [HELPER.id]: { strategy: "checkpoint", thresholdPercent: 60 } } } });
+test("an old harness without a preset was DeepSeek Harness's", () => {
+  assert.deepEqual(convertOldHarness({ name: "Plain", swarmIds: [], run: {} }, FORM_REGISTRY).options, presetValues(features, "deepseek"));
+});
+
+test("an old compaction chosen for each agent gives each agent the values that differ from the shared ones", () => {
+  const old = { preset: "deepseek", swarmIds: [], compaction: { scope: "perAgent", all: { strategy: "summary", thresholdPercent: 70 }, agents: { [HELPER.id]: { strategy: "checkpoint", thresholdPercent: 70 }, [CODER.id]: { strategy: "summary" } } } };
+  const converted = convertOldHarness(old, FORM_REGISTRY);
+  assert.equal(converted.options["compaction-strategy"].compactionStrategy, "summary");
+  assert.deepEqual(converted.agentOptions, { [HELPER.id]: { "compaction-strategy": { compactionStrategy: "checkpoint" } } });
+  // Old-shape values the engine does not take stay at the preset's; without the registry only the old options are kept.
+  const refused = convertOldHarness({ preset: "kilo", run: { maxParallelToolCalls: 3 } }, FORM_REGISTRY, (featureId) => featureId !== "tool-call-parallelism");
+  assert.deepEqual(refused.options["tool-call-parallelism"], presetValues(features, "kilo")["tool-call-parallelism"]);
+  assert.deepEqual(convertOldHarness({ run: { maxParallelToolCalls: 3 } }).options, { "tool-call-parallelism": { maxParallelToolCalls: 3 } });
+});
+
+test("agents' own values go to the definition for the agents its swarms run, and only options that may differ", () => {
+  const stranger = "66666666-6666-4666-8666-666666666666";
+  const agentOptions = {
+    [HELPER.id]: { "compaction-strategy": { compactionStrategy: "checkpoint" }, "compaction-triggers": { thresholdPercent: 60 } },
+    [stranger]: { "compaction-strategy": { compactionStrategy: "rolling" } },
+  };
+  const { definition } = build({ options: { "compaction-strategy": { compactionStrategy: "summary" } }, agentOptions });
+  assert.deepEqual(Object.keys(definition.agentOptions), [HELPER.id]);
   assert.deepEqual(definition.agentOptions[HELPER.id]["compaction-strategy"], { compactionStrategy: "checkpoint" });
-  assert.equal(definition.options["compaction-strategy"].compactionStrategy, "summary");
   const checked = checkDefinition(definition, { features, families });
   assert.deepEqual(checked.problems, []);
   assert.deepEqual(compactionOf(checked.definition, HELPER.id), { auto: true, strategy: "checkpoint", thresholdPercent: 60 });
-  assert.deepEqual(compactionOf(checked.definition, CODER.id), { auto: true, strategy: "summary", thresholdPercent: 75 });
+  assert.equal(compactionOf(checked.definition, CODER.id).strategy, "summary");
 });
 
 test("an option the engine does not declare is left out and named", () => {
@@ -169,6 +202,5 @@ test("the predefined Workflow Wizard, given a model, is a definition the engine 
   const built = harnessDefinition({ harness: { ...harness, ...normalizeHarness(harness) }, swarms: [{ ...swarm, ...normalizeSwarm(swarm, new Set([agent.id])) }], agents: [wizard], providers: [LOCAL], prompts: new Map([[agent.prompts[0].path, "You build workflows."]]), toolIds, runnable: RUNNABLE, features: REGISTRY });
   assert.deepEqual(checkDefinition(built.definition, { features, families }).problems, []);
   assert.deepEqual(built.definition.agents[0].tools.length, agent.tools.length);
-  // DeepSeek Harness's preset pruned tool results before a summary, which the engine has no option for.
-  assert.deepEqual(built.notes.map((note) => /pruneToolResults/.test(note)), [true]);
+  assert.deepEqual(built.notes, []);
 });

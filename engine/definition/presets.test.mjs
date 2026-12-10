@@ -21,13 +21,14 @@ const features = [
   },
 ];
 
-test("there are four presets and LittleWhale's is the default", () => {
-  assert.deepEqual(PRESETS, [
+test("there are four presets, each with a one-line summary, and LittleWhale's is the default", () => {
+  assert.deepEqual(PRESETS.map(({ id, label }) => ({ id, label })), [
     { id: "littlewhale", label: "LittleWhale" },
     { id: "deepseek", label: "DeepSeek Harness" },
     { id: "kilo", label: "Kilo Code" },
     { id: "unsloth", label: "Unsloth Studio" },
   ]);
+  for (const preset of PRESETS) assert.ok(typeof preset.summary === "string" && preset.summary.length > 0 && !preset.summary.includes("\n"), `${preset.id} has a one-line summary`);
   assert.equal(DEFAULT_PRESET, "littlewhale");
 });
 

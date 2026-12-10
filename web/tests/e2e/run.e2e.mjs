@@ -96,7 +96,8 @@ test("a run's harness works on the engine: files, answer, steering, approval, tr
   const provider = await api("POST", "/api/providers", { kind: "custom", name: "Scripted", baseURL: model.baseURL, api: "openai" });
   const agent = await api("POST", "/api/agents", { name: "Writer", models: [{ providerId: provider.id, modelId: "lead" }], prompts: [{ text: "You write files." }], tools: [WRITE] });
   const swarm = await api("POST", "/api/swarms", { name: "Solo", agents: [{ agentId: agent.id, startOnLaunch: true }] });
-  const harness = await api("POST", "/api/harnesses", { name: "Doer", preset: "kilo", swarmIds: [swarm.id], compaction: { all: { pruneToolResults: false } } });
+  const kilo = (await api("GET", "/api/harness/options")).presets.find((preset) => preset.id === "kilo").values;
+  const harness = await api("POST", "/api/harnesses", { name: "Doer", swarmIds: [swarm.id], options: kilo });
   const workflow = await api("POST", "/api/workflows", {
     name: "Chat",
     startId: "u",

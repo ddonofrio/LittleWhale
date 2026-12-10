@@ -1,12 +1,14 @@
 // What a saved harness becomes for the engine (engine/docs/api.md): an engine definition and the providers' keys.
 // A saved harness, its swarms, their agents, and the providers they use are turned into a definition
-// (engine/definition/README.md); keys go in `secrets`, never in the definition. A harness still saved in the Web
-// interface's shape (web/public/harness.js: `preset`, `run`, `compaction`) has each old option mapped to the engine
-// option that now does its job; the old preset names the definition's preset for everything else, and an old
-// option with no engine option is named in the notes. This module touches no file and starts nothing.
+// (engine/definition/README.md); keys go in `secrets`, never in the definition. A harness holds a value for every
+// engine option (web/public/harness.js); one the engine no longer declares is left out and named in the notes.
+// A harness still stored in the shape saved before (`preset`, `run`, `compaction`) is converted when it is read
+// (`convertOldHarness`): each old option goes to the engine option that now does its job, and its old preset gives
+// every other value. This module touches no file and starts nothing.
 import { CUSTOM, catalogEntry } from "./public/provider-catalog.js";
 import { SCALE, hasLevels } from "./public/reasoning-effort.js";
 import { effortCapabilities } from "./reasoning-effort.mjs";
+import { findOption, presetOptions, sameValue } from "./public/harness-options.js";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 
 /**
@@ -67,9 +69,9 @@ export function samplingOf(modelId, saved = null) {
 }
 
 /**
- * The engine options a saved harness's run options set, by feature and option. Each old option goes to the
+ * The engine options an old harness's run options set, by feature and option. Each old option goes to the
  * engine option that does its job now; one with no engine option is named in `dropped`.
- * @param {Record<string, unknown>} run  web/public/harness.js RUN_OPTIONS values
+ * @param {Record<string, unknown>} run  the `run` of a harness in the old shape
  * @returns {{ values: Record<string, Record<string, unknown>>, dropped: string[] }}
  */
 export function runOptions(run) {
@@ -97,9 +99,9 @@ export function runOptions(run) {
 }
 
 /**
- * The engine options one saved compaction sets, by feature and option; the tool-result pruning before a summary
+ * The engine options one old compaction sets, by feature and option; the tool-result pruning before a summary
  * has no engine option and is named in `dropped` when it is on.
- * @param {Record<string, unknown>} compaction  web/public/harness.js COMPACTION_OPTIONS values
+ * @param {Record<string, unknown>} compaction  a compaction of a harness in the old shape
  * @returns {{ values: Record<string, Record<string, unknown>>, dropped: string[] }}
  */
 export function compactionOptions(compaction) {
@@ -118,6 +120,51 @@ export function compactionOptions(compaction) {
   if (Number.isInteger(compaction.compactionRetries)) set("compaction-limits-and-refusals", "compactionAttempts", Math.min(MAX_COMPACTION_ATTEMPTS, compaction.compactionRetries + 1));
   if (compaction.pruneToolResults === true) dropped.push("cutting long tool results to their beginning and end before summarizing (pruneToolResults)");
   return { values, dropped };
+}
+
+/** The presets a harness saved in the old shape could name, and the one it took when it named none. */
+const OLD_PRESETS = ["deepseek", "kilo", "unsloth"];
+const OLD_DEFAULT_PRESET = "deepseek";
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * A harness stored in the old shape (`preset`, `run`, `compaction`), in the new one: its old preset's values for
+ * every option, with each old option it set at the engine option that does its job now (`runOptions`,
+ * `compactionOptions`). A compaction chosen for each agent gives each agent the values that differ from the shared
+ * ones, for the options that may differ per agent. An old option without an engine option is dropped.
+ * @param {object} value  the stored harness
+ * @param {{ groups: object[], presets: object[] } | null} registry  the option registry (harness-options.js); without
+ *   one, only the old options' values are kept
+ * @param {(featureId: string, optionId: string, value: unknown) => boolean} [accepts]  whether the engine takes a
+ *   value; a value it does not take is left at the preset's
+ * @returns {{ name: unknown, swarmIds: unknown, options: object, agentOptions: object }}  for normalizeHarness
+ */
+export function convertOldHarness(value, registry = null, accepts = () => true) {
+  const preset = OLD_PRESETS.includes(value.preset) ? value.preset : OLD_DEFAULT_PRESET;
+  const options = registry ? presetOptions(registry, preset) : {};
+  const declared = (featureId, optionId) => (registry ? findOption(registry, featureId, optionId).option : { perAgent: true });
+  const each = (values, take) => {
+    for (const [featureId, byOption] of Object.entries(values)) {
+      for (const [optionId, given] of Object.entries(byOption)) {
+        const option = declared(featureId, optionId);
+        if (option && accepts(featureId, optionId, given)) take(featureId, optionId, given, option);
+      }
+    }
+  };
+  const compaction = isObject(value.compaction) ? value.compaction : {};
+  const all = isObject(compaction.all) ? compaction.all : {};
+  each(runOptions(isObject(value.run) ? value.run : {}).values, (featureId, optionId, given) => ((options[featureId] ??= {})[optionId] = given));
+  each(compactionOptions(all).values, (featureId, optionId, given) => ((options[featureId] ??= {})[optionId] = given));
+  const agentOptions = {};
+  if (compaction.scope === "perAgent" && isObject(compaction.agents)) {
+    for (const [agentId, own] of Object.entries(compaction.agents)) {
+      if (!isObject(own)) continue;
+      each(compactionOptions({ ...all, ...own }).values, (featureId, optionId, given, option) => {
+        if (option.perAgent && !sameValue(given, options[featureId]?.[optionId])) ((agentOptions[agentId] ??= {})[featureId] ??= {})[optionId] = given;
+      });
+    }
+  }
+  return { name: value.name, swarmIds: value.swarmIds, options, agentOptions };
 }
 
 /**
@@ -221,12 +268,11 @@ export function harnessDefinition({ harness, swarms, agents, providers, prompts,
   }));
 
   const { options, agentOptions, dropped } = harnessOptions(harness, members, features);
-  if (dropped.length) notes.push(`This harness's ${dropped.join("; ")} ${dropped.length > 1 ? "have" : "has"} no engine option, so ${dropped.length > 1 ? "they are" : "it is"} left out.`);
+  if (dropped.length) notes.push(`The engine has no option ${dropped.join(", ")}, so this harness's value${dropped.length > 1 ? "s are" : " is"} left out.`);
 
   const definition = {
     version: 1,
     name: harness.name,
-    preset: harness.preset,
     providers: definitionProviders,
     agents: definitionAgents,
     swarms: definitionSwarms,
@@ -237,50 +283,35 @@ export function harnessDefinition({ harness, swarms, agents, providers, prompts,
 }
 
 /**
- * The definition's options and agent options from a saved harness: its run options, and its compaction, the same
- * for every agent or each agent's own. Only options the registry declares are kept; an agent's own value goes to
- * `agentOptions` when the option may differ per agent, else the shared compaction's value holds.
+ * The definition's options and agent options from a saved harness: its values, and the own values of the agents its
+ * swarms run, for the options that may differ per agent. With the registry, an option it does not declare is left
+ * out and named in `dropped`, as `<feature id> <option id>`.
  * @returns {{ options: object, agentOptions: object, dropped: string[] }}
  */
 function harnessOptions(harness, members, features) {
-  const dropped = [];
+  const dropped = new Set();
   const declared = (featureId, optionId) => {
     if (!features) return { perAgent: true };
     return features.find((feature) => feature.id === featureId)?.options?.find((option) => option.id === optionId) ?? null;
   };
-  const options = {};
-  const keep = (target, values, onlyPerAgent = false) => {
-    for (const [featureId, byOption] of Object.entries(values)) {
-      for (const [optionId, value] of Object.entries(byOption)) {
+  const keep = (values, onlyPerAgent) => {
+    const kept = {};
+    for (const [featureId, byOption] of Object.entries(values ?? {})) {
+      for (const [optionId, value] of Object.entries(byOption ?? {})) {
         const option = declared(featureId, optionId);
-        if (!option) {
-          dropped.push(`${featureId} ${optionId}`);
-          continue;
-        }
-        if (onlyPerAgent && !option.perAgent) continue;
-        (target[featureId] ??= {})[optionId] = value;
+        if (!option) dropped.add(`${featureId} ${optionId}`);
+        else if (!onlyPerAgent || option.perAgent) (kept[featureId] ??= {})[optionId] = value;
       }
     }
+    return kept;
   };
-  const run = runOptions(harness.run ?? {});
-  const shared = compactionOptions(harness.compaction?.all ?? {});
-  keep(options, run.values);
-  keep(options, shared.values);
-  dropped.push(...run.dropped, ...shared.dropped);
-
+  const options = keep(harness.options, false);
   const agentOptions = {};
-  if (harness.compaction?.scope === "perAgent") {
-    for (const agent of members) {
-      const own = harness.compaction.agents?.[agent.id];
-      if (!own) continue;
-      const mapped = compactionOptions(own);
-      const values = {};
-      keep(values, mapped.values, true);
-      for (const text of mapped.dropped) if (!dropped.includes(text)) dropped.push(text);
-      if (Object.keys(values).length) agentOptions[agent.id] = values;
-    }
+  for (const agent of members) {
+    const own = keep(harness.agentOptions?.[agent.id], true);
+    if (Object.keys(own).length) agentOptions[agent.id] = own;
   }
-  return { options, agentOptions, dropped: [...new Set(dropped)] };
+  return { options, agentOptions, dropped: [...dropped] };
 }
 
 /**

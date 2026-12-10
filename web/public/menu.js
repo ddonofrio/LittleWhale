@@ -3,8 +3,8 @@ let current = null;
 
 /**
  * Open a menu at a point, replacing any menu already open.
- * @param {{ host: HTMLElement, at: { x: number, y: number }, items: { label: string, action: () => void }[] }} options
- *   `at` is in host coordinates.
+ * @param {{ host: HTMLElement, at: { x: number, y: number }, items: { label: string, detail?: string, action: () => void }[] }} options
+ *   `at` is in host coordinates; an item's `detail` is a line in small text under its label.
  */
 export function openMenu({ host, at, items }) {
   closeMenu();
@@ -17,6 +17,12 @@ export function openMenu({ host, at, items }) {
     button.className = "menu-item";
     button.setAttribute("role", "menuitem");
     button.textContent = item.label;
+    if (item.detail) {
+      const detail = document.createElement("span");
+      detail.className = "menu-detail";
+      detail.textContent = item.detail;
+      button.append(detail);
+    }
     button.addEventListener("click", () => {
       closeMenu();
       item.action();

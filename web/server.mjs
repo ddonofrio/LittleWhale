@@ -20,7 +20,9 @@ import { engineFamilies } from "./engine-tools.mjs";
 import { migrateToolPaths } from "./tool-consolidation.mjs";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 import { CUSTOM, CUSTOM_APIS, catalogEntry } from "./public/provider-catalog.js";
-import { normalizeHarness } from "./public/harness.js";
+import { convertOldHarness } from "./harness-definition.mjs";
+import { isOldHarness, normalizeHarness } from "./public/harness.js";
+import { completeAgentOptions, completeOptions, optionRegistry } from "./public/harness-options.js";
 import { normalizeSwarm } from "./public/swarm.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { runsApi } from "./runs-api.mjs";
@@ -55,7 +57,7 @@ const WORKFLOW_ROUTE = /^\/api\/workflows\/([a-f0-9-]{36})$/;
 const UUID = /^[a-f0-9-]{36}$/;
 const MAX_BODY = 16 * 1024;
 const MAX_AGENT_BODY = 256 * 1024; // an agent may carry prompt text of its own
-const MAX_HARNESS_BODY = 128 * 1024; // a harness may hold a compaction for each agent
+const MAX_HARNESS_BODY = 512 * 1024; // a harness holds every option's value, and agents' own values
 const MAX_WORKFLOW_BODY = 128 * 1024; // a workflow holds its nodes and arrows
 
 let writing = Promise.resolve(); // serializes updates of the state files
@@ -70,6 +72,13 @@ const engine = import("../engine/index.mjs").then(({ createEngine }) =>
   createEngine({ home, log: (level, message) => level !== "debug" && console.error(`LittleWhale engine (${level}): ${message}`) }),
 );
 engine.catch((error) => console.error(`LittleWhale: the engine could not start. ${error?.message ?? error}`));
+/** The engine, or null when it could not start. */
+const startedEngine = () => engine.catch(() => null);
+/**
+ * The engine's option registry as the harness form draws it (web/public/harness-options.js): the groups of
+ * features with their options, and the presets with their values. Null when the engine could not start.
+ */
+const harnessRegistry = engine.then((started) => optionRegistry(started.options(), started.presets()), () => null);
 const handleRuns = runsApi({ home, readJson, json, writeState, serialize, readWorkflows: () => listWorkflows(), runtimeContext: () => runtimeContext(), engine: () => engine });
 const handleWizard = wizardApi({
   json,
@@ -194,6 +203,12 @@ async function api(req, res, path) {
   }
   if (path.startsWith("/api/swarms")) {
     await swarmsApi(req, res, path);
+    return;
+  }
+  if (path === "/api/harness/options" && req.method === "GET") {
+    const registry = await harnessRegistry;
+    if (registry) json(res, 200, registry);
+    else json(res, 503, { error: await engineUnavailable() });
     return;
   }
   if (path.startsWith("/api/harnesses")) {
@@ -784,10 +799,11 @@ async function listSwarms() {
 /** The predefined harnesses, marked `builtin`, then the user's own. */
 async function listHarnesses() {
   const known = await knownForHarnesses();
-  const builtins = (await readBuiltins("harnesses")).flatMap((value) => {
-    const fields = normalizeHarness(value, known);
-    return fields ? [{ id: value.id, ...fields, builtin: true }] : [];
-  });
+  const builtins = [];
+  for (const value of await readBuiltins("harnesses")) {
+    const fields = await readHarness(value, known);
+    if (fields) builtins.push({ id: value.id, ...fields, builtin: true });
+  }
   return [...builtins, ...(await readHarnesses())];
 }
 
@@ -912,11 +928,13 @@ async function updateSwarms(change) {
 }
 
 /**
- * Harnesses, kept in harnesses.json in the order the user arranged them. A harness runs one or more swarms with
- * options of its own and a compaction of each agent's context (web/public/harness.js checks and completes its
- * fields). Swarms and agents that no longer exist are left out.
+ * Harnesses, kept in harnesses.json in the order the user arranged them. A harness runs one or more swarms with a
+ * value for every engine option (web/public/harness.js checks its shape; the engine checks its values when it is
+ * saved, and an option it leaves out takes LittleWhale's value). Swarms and agents that no longer exist are left
+ * out. A harness stored in the old shape is converted when it is read (harness-definition.mjs, convertOldHarness).
+ *   GET    /api/harness/options     the option registry the form draws (web/public/harness-options.js)
  *   GET    /api/harnesses           {harnesses: [...]}
- *   POST   /api/harnesses           add one from {name, preset, swarmIds, run, compaction}
+ *   POST   /api/harnesses           add one from {name, swarmIds, options, agentOptions}
  *   PUT    /api/harnesses/<id>      replace one's fields
  *   DELETE /api/harnesses/<id>      remove one
  *   PUT    /api/harnesses/order     reorder from {ids: [...]}
@@ -943,11 +961,24 @@ async function harnessesApi(req, res, path) {
   }
   const adds = path === "/api/harnesses" && req.method === "POST";
   if (adds || (route && req.method === "PUT")) {
-    const fields = normalizeHarness(await readJson(req, MAX_HARNESS_BODY), await knownForHarnesses());
+    const body = await readJson(req, MAX_HARNESS_BODY);
+    const fields = isOldHarness(body) ? null : normalizeHarness(body, await knownForHarnesses());
     if (!fields) {
       json(res, 400, { error: HARNESS_SHAPE });
       return;
     }
+    const [started, registry] = await Promise.all([startedEngine(), harnessRegistry]);
+    if (!started || !registry) {
+      json(res, 503, { error: await engineUnavailable() });
+      return;
+    }
+    const problems = optionProblems(started, fields);
+    if (problems.length) {
+      json(res, 400, { error: `Some options cannot take the values given. ${problems.map((problem) => problem.message).join(" ")}`, problems });
+      return;
+    }
+    fields.options = completeOptions(registry, fields.options);
+    fields.agentOptions = completeAgentOptions(registry, fields.agentOptions);
     let saved = null;
     await updateHarnesses((harnesses) => {
       if (adds) {
@@ -973,7 +1004,36 @@ async function harnessesApi(req, res, path) {
 }
 
 const HARNESS_SHAPE =
-  'Expected a harness like {"name": "LittleWhale", "preset": "deepseek", "swarmIds": [...], "run": {...}, "compaction": {"scope": "all", "all": {...}, "agents": {}}}; see web/public/harness.js for the options and their ranges.';
+  'Expected a harness like {"name": "LittleWhale", "swarmIds": [...], "options": {"<feature id>": {"<option id>": value}}, "agentOptions": {"<agent id>": {"<feature id>": {"<option id>": value}}}}; GET /api/harness/options lists every option with what it takes.';
+
+/** Why the engine is not there, for a person. */
+async function engineUnavailable() {
+  const reason = await engine.then(() => null, (error) => error?.message ?? String(error));
+  return `The engine could not start, so a harness's options cannot be read or checked.${reason ? ` ${reason}` : ""}`;
+}
+
+/**
+ * What the engine finds wrong with a harness's values: an unknown option, a value outside what it takes, or an
+ * agent's own value of an option that is the same for every agent. Each problem is `{ path, message }`.
+ */
+function optionProblems(started, fields) {
+  const agents = Object.keys(fields.agentOptions).map((id) => ({ id, name: "Agent" }));
+  const { problems } = started.check({ version: 1, name: "Check", agents, swarms: [], options: fields.options, agentOptions: fields.agentOptions });
+  return problems.filter((problem) => /^(options|agentOptions)\b/.test(problem.path));
+}
+
+/**
+ * A stored harness as the API gives it: converted when it is in the old shape, checked, and with a value for every
+ * option the engine has. Null when it is not well formed. Without the engine its values are kept as stored.
+ */
+async function readHarness(value, known) {
+  const [started, registry] = await Promise.all([startedEngine(), harnessRegistry]);
+  // A converted value the engine does not take stays at the old preset's.
+  const accepts = started ? (featureId, optionId, given) => !optionProblems(started, { options: { [featureId]: { [optionId]: given } }, agentOptions: {} }).length : undefined;
+  const fields = normalizeHarness(isOldHarness(value) ? convertOldHarness(value, registry, accepts) : value, known);
+  if (!fields || !registry) return fields;
+  return { ...fields, options: completeOptions(registry, fields.options), agentOptions: completeAgentOptions(registry, fields.agentOptions) };
+}
 
 async function knownForHarnesses() {
   return { swarmIds: new Set((await listSwarms()).map((swarm) => swarm.id)), agentIds: await agentIds() };
@@ -989,7 +1049,7 @@ async function readHarnesses() {
   const known = await knownForHarnesses();
   const harnesses = [];
   for (const value of Array.isArray(stored?.harnesses) ? stored.harnesses : []) {
-    const fields = normalizeHarness(value, known);
+    const fields = await readHarness(value, known);
     if (fields && typeof value.id === "string" && UUID.test(value.id)) harnesses.push({ id: value.id, ...fields });
   }
   return harnesses;

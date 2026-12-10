@@ -5,12 +5,12 @@
 
 /** @typedef {import("./types.mjs").Feature} Feature */
 
-/** The presets, in the order a client shows them. */
+/** The presets, in the order a client shows them, each with a line a client shows beside its label. */
 export const PRESETS = [
-  { id: "littlewhale", label: "LittleWhale" },
-  { id: "deepseek", label: "DeepSeek Harness" },
-  { id: "kilo", label: "Kilo Code" },
-  { id: "unsloth", label: "Unsloth Studio" },
+  { id: "littlewhale", label: "LittleWhale", summary: "Tuned for small models: tight limits, repairs of their mistakes, and nudges back to work." },
+  { id: "deepseek", label: "DeepSeek Harness", summary: "Behaves as DeepSeek Harness does; what it lacks is off." },
+  { id: "kilo", label: "Kilo Code", summary: "Behaves as Kilo Code does; what it lacks is off." },
+  { id: "unsloth", label: "Unsloth Studio", summary: "Behaves as Unsloth Studio does; what it lacks is off." },
 ];
 
 /** The preset a definition takes its options from when it names none. */

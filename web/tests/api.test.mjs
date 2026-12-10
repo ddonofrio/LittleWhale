@@ -148,24 +148,78 @@ test("a swarm forgets an agent that was deleted", async () => {
   assert.deepEqual(unknown.body.agents, []);
 });
 
+test("the harness form's options come from the engine, with its four presets and no source project", async () => {
+  const { status, body } = await call("GET", "/api/harness/options");
+  assert.equal(status, 200);
+  assert.deepEqual(body.presets.map((preset) => preset.id), ["littlewhale", "deepseek", "kilo", "unsloth"]);
+  for (const preset of body.presets) assert.ok(preset.label && preset.summary && preset.values, preset.id);
+  assert.ok(body.groups.length > 1);
+  const options = body.groups.flatMap((group) => group.features.flatMap((feature) => feature.options));
+  assert.ok(options.length > 100);
+  for (const option of options) assert.ok(option.id && option.kind && option.label, JSON.stringify(option));
+  assert.equal(/"from"|"presets"/.test(JSON.stringify(body.groups)), false);
+});
+
 test("harnesses are added, listed, changed, reordered, and removed", async () => {
   const [swarm] = (await call("GET", "/api/swarms")).body.swarms;
   assert.ok(swarm, "an earlier test left a swarm");
+  const littlewhale = (await call("GET", "/api/harness/options")).body.presets[0].values;
   assert.deepEqual((await call("GET", "/api/harnesses")).body, { harnesses: [] });
   const created = await call("POST", "/api/harnesses", { name: "Main", swarmIds: [swarm.id] });
   assert.equal(created.status, 201);
-  assert.equal(created.body.preset, "deepseek");
+  assert.deepEqual(Object.keys(created.body).sort(), ["agentOptions", "id", "name", "options", "swarmIds"]);
   assert.deepEqual(created.body.swarmIds, [swarm.id]);
-  assert.equal(created.body.compaction.all.thresholdPercent, 75);
-  const second = await call("POST", "/api/harnesses", { name: "Kilo-like", preset: "kilo" });
-  const changed = await call("PUT", `/api/harnesses/${created.body.id}`, { ...created.body, run: { ...created.body.run, maxSteps: 30 } });
-  assert.equal(changed.body.run.maxSteps, 30);
+  assert.deepEqual(created.body.options, littlewhale, "every option left out takes LittleWhale's value");
+  const second = await call("POST", "/api/harnesses", { name: "Short", options: { "step-limit": { maxSteps: 5 } } });
+  assert.equal(second.body.options["step-limit"].maxSteps, 5);
+  const agentId = swarm.agents[0].agentId;
+  const options = { ...created.body.options, "step-limit": { ...created.body.options["step-limit"], maxSteps: 30 } };
+  const changed = await call("PUT", `/api/harnesses/${created.body.id}`, { ...created.body, options, agentOptions: { [agentId]: { "compaction-strategy": { compactionStrategy: "rolling" } } } });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.body.options["step-limit"].maxSteps, 30);
+  assert.deepEqual(changed.body.agentOptions, { [agentId]: { "compaction-strategy": { compactionStrategy: "rolling" } } });
   const reordered = await call("PUT", "/api/harnesses/order", { ids: [second.body.id, created.body.id] });
-  assert.deepEqual(reordered.body.harnesses.map((harness) => harness.name), ["Kilo-like", "Main"]);
-  assert.equal((await call("POST", "/api/harnesses", { run: { maxParallelToolCalls: 0 } })).status, 400);
+  assert.deepEqual(reordered.body.harnesses.map((harness) => harness.name), ["Short", "Main"]);
   assert.equal((await call("PUT", "/api/harnesses/99999999-9999-4999-8999-999999999999", { name: "Gone" })).status, 404);
   await call("DELETE", `/api/harnesses/${second.body.id}`);
   assert.deepEqual((await call("GET", "/api/harnesses")).body.harnesses.map((harness) => harness.name), ["Main"]);
+});
+
+test("a harness's values are checked by the engine when it is saved, and refused saying which", async () => {
+  const [swarm] = (await call("GET", "/api/swarms")).body.swarms;
+  const refused = async (body) => {
+    const answer = await call("POST", "/api/harnesses", { name: "Bad", ...body });
+    assert.equal(answer.status, 400, JSON.stringify(body));
+    return answer.body;
+  };
+  const range = await refused({ options: { "tool-call-parallelism": { maxParallelToolCalls: 0 } } });
+  assert.match(range.error, /maxParallelToolCalls/);
+  assert.deepEqual(range.problems.map((problem) => problem.path), ['options["tool-call-parallelism"].maxParallelToolCalls']);
+  assert.match((await refused({ options: { "no-such-feature": { x: 1 } } })).error, /no-such-feature/);
+  assert.match((await refused({ agentOptions: { [swarm.agents[0].agentId]: { "turn-lifecycle": { resumeNotice: true } } } })).error, /same for every agent/);
+  assert.match((await refused({ preset: "kilo", run: { maxSteps: 3 } })).error, /options/, "the old shape is no longer saved");
+  // Incomplete in other ways, it is saved all the same.
+  const bare = await call("POST", "/api/harnesses", { name: "No swarm" });
+  assert.equal(bare.status, 201);
+  await call("DELETE", `/api/harnesses/${bare.body.id}`);
+});
+
+test("a harness stored in the old shape reads as its old preset's values with its own over them", async () => {
+  const [swarm] = (await call("GET", "/api/swarms")).body.swarms;
+  const { presets } = (await call("GET", "/api/harness/options")).body;
+  const old = { id: "77777777-7777-4777-8777-777777777777", name: "Old Kilo", preset: "kilo", swarmIds: [swarm.id], run: { maxSteps: 12, maxParallelToolCalls: 0 }, compaction: { scope: "all", all: { thresholdPercent: 60 }, agents: {} } };
+  const stored = JSON.parse(await readFile(join(home, "harnesses.json"), "utf8"));
+  await writeFile(join(home, "harnesses.json"), JSON.stringify({ harnesses: [...stored.harnesses, old] }));
+  const read = (await call("GET", "/api/harnesses")).body.harnesses.find((harness) => harness.id === old.id);
+  const expected = structuredClone(presets.find((preset) => preset.id === "kilo").values);
+  expected["step-limit"].maxSteps = 12;
+  expected["compaction-triggers"].thresholdPercent = 60;
+  assert.deepEqual(read, { id: old.id, name: "Old Kilo", swarmIds: [swarm.id], options: expected, agentOptions: {} }, "a value the engine refuses stays at the preset's");
+  const saved = await call("PUT", `/api/harnesses/${old.id}`, read);
+  assert.equal(saved.status, 200);
+  const again = JSON.parse(await readFile(join(home, "harnesses.json"), "utf8")).harnesses.find((harness) => harness.id === old.id);
+  assert.deepEqual(Object.keys(again).sort(), ["agentOptions", "id", "name", "options", "swarmIds"]);
+  await call("DELETE", `/api/harnesses/${old.id}`);
 });
 
 test("a harness forgets a swarm that was deleted", async () => {
@@ -312,6 +366,7 @@ test("the predefined Workflow Wizard comes first, cannot change, and duplicates 
   assert.deepEqual(swarm.agents.map((member) => member.agentId), [wizard.id]);
   const harness = (await callRaw("GET", "/api/harnesses")).body.harnesses.find((item) => item.builtin);
   assert.deepEqual(harness.swarmIds, [swarm.id]);
+  assert.equal(harness.options["text-tool-calls"].textToolCalls, true);
   assert.equal((await callRaw("PUT", `/api/agents/${wizard.id}`, { name: "Mine" })).status, 403);
   assert.equal((await callRaw("DELETE", `/api/swarms/${swarm.id}`)).status, 403);
   assert.equal((await callRaw("PUT", `/api/harnesses/${harness.id}`, { name: "Mine" })).status, 403);

@@ -65,43 +65,17 @@ A swarm (`POST /api/swarms`) is one or more agents and what they may do together
 
 ## Harnesses
 
-A harness (`POST /api/harnesses`) runs one or more swarms: it enforces what each swarm allows and adds options of its own. It starts from the values of a preset (DeepSeek Harness, Kilo Code, or Unsloth Studio); every option can then be set. `web/public/harness.js` lists every option with its range and each preset's value. A harness left at its preset was not configured: look at every option for the agents it runs.
+A harness (`POST /api/harnesses`) runs one or more swarms: it enforces what each swarm allows and sets every option of Little Whale Harness, the engine that runs it. `GET /api/harness/options` lists the options by group and feature, each with its kind, range or choices, help, whether it may differ per agent (`perAgent`), and when it matters (`when`), and the four presets with their values: **LittleWhale** (tuned for small models), **DeepSeek Harness**, **Kilo Code**, and **Unsloth Studio**. A harness is saved as `{"name", "swarmIds", "options": {"<feature id>": {"<option id>": value}}, "agentOptions": {"<agent id>": {"<feature id>": {"<option id>": value}}}}`; an option left out takes LittleWhale's value, and the server refuses a value an option does not take, saying which. Start from the values of the preset that fits (copy them from `presets`), then look at the options that matter for the agents it runs: a harness left at a preset was not configured.
 
-### Turns
+What to look at first, by group:
 
-- **Steps an agent takes in a turn before it must answer in text** (`maxSteps`): the main guard against an agent that keeps calling tools without end. Unlimited by default in the DeepSeek preset.
-- **Tool calls an agent makes in a turn** (`maxToolCallsPerMessage`): a second guard, counted in calls instead of steps.
-- **Tool calls at the same time in one step** (`maxParallelToolCalls`): 1 runs them one by one.
-- **Seconds a tool call may run** (`toolTimeout`): a command that hangs (a server left in the foreground, a watcher, a prompt waiting for input) holds the agent until this ends it. Unlimited by default in the DeepSeek preset.
-- **Retries of a failed model request** (`modelRetries`): how long a flaky provider is tolerated.
+- **Turns**: how many steps an agent takes before it must answer in text, how many tool calls run at once, and how long a tool call may run. A command that hangs (a server left in the foreground, a watcher, a prompt waiting for input) holds the agent until the time limit ends it; an agent that keeps calling tools without end is stopped by the step limit.
+- **Tool calls**: whether calls a small model writes as text are run, how broken calls are repaired, what happens when an agent repeats the same call (remind it, ask the user, or answer that the result still holds), and whether a model that stops at a plan is nudged to act. "Ask the user" stops a workflow that runs on its own until someone answers. These help small models a great deal and cost little.
+- **Model**: sampling, reasoning, the reply's length, retries of a failed request, and time-outs.
+- **Context**: when and how an agent's context is compacted (a summary, dropping the oldest turns, or keeping only the latest turn), how much recent context is kept word for word, and how long tool results may be. A long task on a small window compacts many times; an agent whose instructions are lost in a summary forgets its task. Match the strategy to the agent, and set it per agent (`agentOptions`) where agents differ.
+- **Prompt**, **Permissions**, and **Agents**: what goes into the system prompt, what an agent may do outside its folder and whom it asks, and how subagents, messages, questions, and plans work.
 
-### Repeated tool calls
-
-- **What happens** (`repeatAction`) when an agent calls the same tool with the same arguments, one call after another: nothing, remind it, stop and ask the user, or answer that the result still holds.
-- **After how many** (`repeatLimit`).
-
-Small models loop. "Ask the user" stops a workflow that runs on its own until someone answers; "remind" or "skip" keep it going.
-
-### Tool calls
-
-- **Repair malformed tool calls** (`healToolCalls`): a small model often writes a tool call as text (`<tool_call>` JSON, `<function=…>` blocks, fenced JSON). With repair, the harness runs them.
-- **Nudge a model that stops at a plan** (`nudgeToolCalls`): a model that says "I will now write the file" and stops is told to do it.
-
-Both help small models a great deal and cost little.
-
-### Tool output
-
-- **Lines** (`toolOutputMaxLines`) and **bytes** (`toolOutputMaxBytes`) of a tool's output the agent sees; the rest is saved to a file it can read. Unlimited by default in the DeepSeek preset: one long build log or `cat` of a big file can fill a small model's context.
-
-### Subagents
-
-- **Levels of subagents** (`maxDepth`): 1 lets the agents a swarm starts launch subagents, and those launch none.
-- **Their model**: a subagent runs on the model of the agent that launched it, whatever the launched agent's own models say. Work that must run on another model (one model under test per task, a strong judge) needs its own agent with that model at the head of a harness of its own, or a swarm whose `set_model` lets the agent switch.
-- **Waiting**: `wait_agent` waits for the given time (`timeout_ms`, from 10 seconds to an hour, 30 seconds by default) and returns what has finished; it has no deadline of its own beyond that. Call it again until every subagent has answered, and give the subagents limits (steps, tool calls, command timeouts) so that none can keep it waiting forever.
-
-### Context compaction
-
-The same for every agent, or chosen for each agent. Whether to compact automatically, how (summarize the older turns, drop the oldest turns, or keep only the latest turn), at what share of the window, how much recent context is kept word for word, and the reserve, summary length, retries, and how long tool results are cut before summarizing. A long task on a small window compacts many times; an agent whose instructions are lost in a summary forgets its task. Match the strategy to the agent: summaries for long conversations, dropping turns for agents whose prompt and latest turn are all they need.
+Subagents run on the model of the agent that launched it, whatever the launched agent's own models say. Work that must run on another model (one model under test per task, a strong judge) needs its own agent with that model at the head of a harness of its own, or a swarm whose `set_model` lets the agent switch. `wait_agent` waits for the given time (`timeout_ms`, from 10 seconds to an hour, 30 seconds by default) and returns what has finished: call it again until every subagent has answered, and give the subagents limits (steps, time) so that none can keep it waiting forever.
 
 ## Workflows
 

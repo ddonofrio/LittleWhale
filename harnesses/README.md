@@ -8,4 +8,4 @@ harnesses/
     <name>.json
 ```
 
-Each file holds one item in the shape the API takes (`web/README.md`, "Saved layout"), with a fixed `id` of its own. Predefined items may refer to each other and to the prompt and tool libraries by those ids and paths. The server lists them before the user's own and refuses to change or delete them.
+Each file holds one item in the shape the API takes (`web/README.md`, "Saved layout"), with a fixed `id` of its own: its name, its swarms, and `options`, a value for every engine option by feature (an option left out takes LittleWhale's value), with `agentOptions` for agents' own values. Predefined items may refer to each other and to the prompt and tool libraries by those ids and paths. The server lists them before the user's own and refuses to change or delete them.

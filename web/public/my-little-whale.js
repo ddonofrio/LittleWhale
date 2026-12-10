@@ -58,7 +58,7 @@ const LOCATIONS = [
     id: "harnesses",
     label: "Harnesses",
     icon: "harness",
-    description: "Your harnesses: each runs one or more swarms, enforces what they allow, and adds options of its own and how each agent's context is compacted.",
+    description: "Your harnesses: each runs one or more swarms, enforces what they allow, and sets every option of Little Whale Harness, starting from a preset.",
     view: renderHarnesses,
   },
   {
