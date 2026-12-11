@@ -21,6 +21,7 @@ A commit is authored by the person who asked for the change, and every agent tha
 | Kilo Code | `Kilo Code <240665456+kiloconnect[bot]@users.noreply.github.com>` | `Co-authored-by: Kilo Code <240665456+kiloconnect[bot]@users.noreply.github.com>` |
 | GitHub Copilot | `Copilot <198982749+Copilot@users.noreply.github.com>` | `Co-authored-by: Copilot <198982749+Copilot@users.noreply.github.com>` |
 | Cursor | `Cursor Agent <cursoragent@cursor.com>` | `Co-authored-by: Cursor <cursoragent@cursor.com>` |
+| DeepSeek Harness | `DeepSeek Harness <288162816+deepseek-harness@users.noreply.github.com>` | `Co-authored-by: DeepSeek Harness <288162816+deepseek-harness@users.noreply.github.com>` |
 
 
 Place the trailers after a blank line at the end of the commit message. Preserve the trailers when preparing a squash commit.
