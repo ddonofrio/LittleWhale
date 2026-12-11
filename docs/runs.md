@@ -1,0 +1,181 @@
+# Runs
+
+A run is one execution of a workflow. It has a name, a log group where it writes its logs, and an environment: the folder its agents work in, the only place they may write.
+
+## Launching a run
+
+Open **My Little Whale** → **Runs**. It lists your workflows, each with a green play button. A dot **pulses green** on a workflow with a run in progress and turns **amber** while that run is paused.
+
+Click a workflow to open its **run window**:
+
+| Field | What it is |
+|---|---|
+| **Name of the run** | By default the workflow's name and the date and time, such as `Review 2026-12-09 12:00` |
+| **Log group** | Where the run logs. By default a new group named like the run; or choose a saved one. Changing the name of a saved group renames it |
+| **Environment** | The folder the agents work in. By default a new environment named like the run, in `~/.littlewhale/environments/<name>`. Type any folder or choose one with **Browse…**, or pick a saved environment. A missing folder is created |
+
+To let agents work on an existing project, point the environment at the project's folder.
+
+Buttons:
+
+| Button | Effect |
+|---|---|
+| **Launch** | Starts the run |
+| **Save** | Applies changed settings to the run in progress. A run moved to another folder restarts its harnesses there, keeping their conversations |
+| **Pause** / **Resume** | Holds and releases the run |
+| **Restart** | Clears its messages and starts it again from the workflow as it is now |
+| **View** | Opens the run's canvas |
+| **Stop** | Ends the run |
+
+A workflow has one run in progress at a time. Its settings stay editable while it runs.
+
+A run in progress has an **icon on the desktop** with its state and how long it has run; a click opens its run window, and a right click offers its controls. The desktop opens a run's window by itself when the turn comes to you, a harness asks something, or the run finishes.
+
+## The run canvas
+
+**View** opens the run canvas in three columns. Drag a side panel's inner edge to resize it; click its arrow to fold it to a thin bar, and click the bar to open it again. At first only the journal is open. In a narrow window, **Journal**, **Canvas**, and **Properties** switch between the three.
+
+### Left: the journal
+
+The journal is the conversation, newest first.
+
+- **At the top, what is happening now**: what each model is writing as it writes it (its thinking, its text, and the tool calls it is writing), or what a harness at work is doing.
+- **Then the queue and the messages**: yours in bubbles on the right, the harnesses' answers on the left, rendered as Markdown. An answer that says why a harness could not work shows in red.
+
+#### The composer
+
+- **Enter** sends; **Shift+Enter** starts a new line.
+- The **paperclip**, or dropping files on the composer, attaches images (PNG, JPEG, GIF, WebP) and text files, up to ten. Attachments show under the message and open as they were attached.
+- Type **`/`** for the commands that work in the harnesses your message would reach: control commands, the harness's command files, and its skills. Pick one with the arrows and Enter or Tab, or a click.
+- While harnesses work, the send button becomes a **stop button**, and **Escape** does the same: it interrupts their work, the turn comes back to you, and the conversations are kept.
+
+#### The queue
+
+A message you write while harnesses work waits in a queue (up to 20):
+
+- **Steer** sends it to the working harnesses now; they read it at their next step, within the same turn. A message with attachments cannot be steered.
+- **Delete** drops it.
+- When the turn comes back to you, the first queued message goes out.
+
+#### Whose journal
+
+- With **nothing selected**, the journal is the run's: every message.
+- With **harnesses or agents selected**, it is theirs: what each was told and answered, by whom, with each tool it used, in order.
+- With **one harness or one agent selected**, the composer talks to that agent alone: your message reaches it at its next step, and the stop button stops only it.
+- With **several selected**, there is no composer, so a message never goes to the wrong agent.
+
+### Middle: the workflow
+
+The workflow as it was launched:
+
+- the node whose turn it is **glows green**; a harness at work **pulses**;
+- from each harness that has run, an arrow leads to its **agents**: a tree of boxes with the harness's own agent and, under each agent, the subagents it launched. A box appears when its subagent is launched, pulses while it works, and stays, dimmed, once it is done.
+
+Selecting:
+
+- **Click** a node, an agent, or an arrow to select it.
+- **Cmd/Ctrl+click** adds a node or agent to the selection, or removes it.
+- **Click the empty canvas** to select nothing, which means the whole run.
+
+**Right-click** for what can be done now:
+
+| On | Offers |
+|---|---|
+| A harness at work | Send it a message; stop what it is doing |
+| A subagent at work | The same, for that subagent |
+| A user whose turn it is | Write as that user |
+| The empty canvas | Pause, resume, or stop the run; interrupt the harnesses; fold or open the panels |
+
+Each also opens the statistics or the trace.
+
+### Right: the properties
+
+The properties of what is selected.
+
+#### Statistics
+
+First, with the **cost** when the harness counts costs (models without a price are named):
+
+- tokens in all and per second; the median time to the first token and per call;
+- the output split into **thinking**, **messages**, and **tool calls**, and the prompt split into **new input**, **read from cache**, and **written to cache**, each with a bar;
+- model calls, steps, turns, tool calls and how many failed; time in the model, writing, and in tools; tokens per model; tools used.
+
+With several things selected, the statistics add up all their agents, each counted once. Nothing zero or unknown is listed.
+
+#### Context
+
+What fills the agents' context windows now, split into: system prompt, tools, memory, added context (what the harness adds, such as the time and the working folder), messages, thinking, tool calls, and tool results.
+
+With **one agent** selected, it is that agent's window: the share used, tokens used over the window, each part against the window, the **autocompact buffer** (the share above the point where it compacts on its own), free space, how and when it compacts and how many times it did, and its last prompt as the provider counted it. Folds list its tools, memory, and added context with their tokens. With several agents, the parts are added up, without a window. Values marked **≈** are estimates scaled to the provider's count.
+
+#### What else each selection shows
+
+| Selected | Shows |
+|---|---|
+| **Nothing** (the run) | Its settings, state, and the files written in its environment since it started |
+| **A user** | Its turn, messages, and arrows |
+| **An arrow** | What went along it |
+| **A harness** | Its state, subagents, session, conversation title, **While it runs**, **Changes by turn**, the files its tools wrote, and its **trace** |
+| **An agent** | Its task, who launched it, its model and state, its conversation title, **While it runs** for its own session, and its own trace |
+| **Several things** | What each is |
+
+The **trace** shows, newest first, each agent and subagent, each turn (the latest open), each step, and in it what the agent was told, what it thought and said, and each tool call with its arguments and result. **Open in a window** shows a trace in its own window that keeps up with the run.
+
+A **file** opens in its own window: text, images, and PDFs show there, and **Open raw** gives the file as it is.
+
+## While it runs
+
+Controls for a live harness or agent, each shown only when the harness turns the feature on:
+
+| Control | What it does |
+|---|---|
+| **Permission mode** | Changes what the agent may do without asking (when the harness lets you) |
+| **Plan mode** | On (with what to plan) or off; shows the latest plan |
+| **Goal** | **Show**, **Pause**, **Resume**, **Clear**, and **Set** a goal the agent keeps working toward |
+| **Compact now** | Compacts the agent's context |
+| **Working directory** | **Show** and **Move** the session's working folder |
+| **Continue from a transcript…** | Loads a Claude Code or Codex session (JSONL) as the harness's conversation |
+
+A command opens the harness when it is not open, and its outcome shows under the controls.
+
+## Changes by turn
+
+For a harness that keeps a file history, **Changes by turn** lists what each of its turns changed in the environment: each file with lines added and removed. Click a file to see its diff.
+
+**Revert to before this turn** first shows what it would do: the files put back, deleted, and left alone because someone changed them since. On confirmation, the files go back and the conversation continues from before that turn, in a new session. Each revert can be undone.
+
+## Approvals and questions
+
+When a harness needs your approval for a tool call (for example, one reaching outside the environment under a harness that asks), or an agent asks you questions, the journal shows it where it happened, the harness waits, and its node says so.
+
+An **approval** says which agent asks, which tool, on what (paths, addresses, or the command), why, and when it is refused if nobody answers. It offers only the answers the harness allows:
+
+| Answer | Effect |
+|---|---|
+| **Allow once** | Runs this call |
+| **Always allow** | Runs it and similar calls from now on, for as long as you choose: this call, the agent's turn, this folder for every harness, or everywhere |
+| **Allow the rest of the turn** | Runs every call until the turn ends |
+| **Reject** | Refuses the call, with a line of feedback the agent reads when the harness takes one |
+
+**Questions** show their options, a box for an answer in your own words, **Send**, and **Dismiss**.
+
+Afterwards the journal says what became of each: allowed (and for how long), rejected (with the feedback), answered, expired without an answer in time, or cancelled.
+
+## What agents show you
+
+Tools can show things in the journal, and they stay there when you open the run again:
+
+- **Files** as cards: an image inline, audio and video with a player, any other file opening in its window. A file outside the environment is named but not served.
+- **Charts**, drawn by LittleWhale itself: bar, line, pie, doughnut, polar area, scatter, and bubble. Under **Data**, every chart shows its numbers as a table.
+- **Pages** (HTML) in a sandboxed frame with no access to LittleWhale. A page whose code would reach the network is shown only after you click **Show the page**.
+- **Research**: a research run says when it starts and when its plan is approved, and shows its report whole when done. Approving its plan is a question like any other.
+
+Notes from the engine about a harness, such as an option it ignored or a tool it does not run, show in the journal once per run.
+
+## Turns nobody asked for
+
+A harness may start a turn on its own: a [scheduled task](schedules-and-logs.md#schedules) came due, a background job finished and woke its agent, or a goal went into its next round. The journal shows a scheduled task's message under its schedule's name, and the answer follows the harness's arrows like any answer no user asked for.
+
+## Continuity
+
+Each harness keeps its conversation in a session saved with the run, so a harness remembers the conversation, and a run continues after the server restarts. Restart, Stop, and moving a run to another folder close its harnesses; the next message opens them again. Approvals left open when the server stops close as withdrawn.

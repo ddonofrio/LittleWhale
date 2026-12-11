@@ -79,12 +79,13 @@ cd ../..
 npm run start:web
 ```
 
-It serves a desktop in the browser at `http://127.0.0.1:5173`. Add an inference provider in **My Little Whale**, then open the **Workflow Wizard**. `npm test` runs the unit tests, and `npm run test:e2e` the end-to-end tests.
+It serves a desktop in the browser at `http://127.0.0.1:5173`. Add an inference provider in **My Little Whale**, then open the **Workflow Wizard**. The [user guide](docs/README.md) starts with a [quick start](docs/quick-start.md) and describes every part of the interface. `npm test` runs the unit tests, and `npm run test:e2e` the end-to-end tests.
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
+| [`docs/`](docs/README.md) | The user guide: a quick start and every part of the Web interface |
 | [`engine/`](engine/README.md) | Little Whale Harness, the engine that runs a harness; start at its README |
 | [`web/`](web/README.md) | The Web interface: libraries, agents, swarms, harnesses, workflows, the Wizard, and runs |
 | [`tools/`](tools/README.md), [`prompts/`](prompts/README.md) | The tool and prompt libraries agents are built from |

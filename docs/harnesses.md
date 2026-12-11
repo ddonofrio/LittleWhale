@@ -1,0 +1,256 @@
+# Harnesses
+
+A harness decides how its swarms run: the loop each agent turns in, its limits, how its context is managed, what it may do without asking, how it is kept safe, and what it connects to. The same agents behave very differently under different harnesses, which is why LittleWhale makes every behavior an option.
+
+Open **My Little Whale** → **Harnesses**. The view works like every [collection view](desktop.md#collection-views): **Add Harness**, the **LittleWhale** folder of predefined harnesses, **Duplicate** and **Delete** on right click, drag to reorder, **Sort Alphabetically** on the empty view. A **green dot** marks a harness that runs at least one swarm; only those can be placed in a [workflow](workflows.md).
+
+## The harness form
+
+The window opens wide enough for its two option panes and remembers the size you give it. **Confirm** or the close button saves; when the server refuses a value, the form says why under the options. A predefined harness is read-only: browse its options, and **Duplicate** it to make your own.
+
+### Name
+
+How the harness is shown in the palette of the workflow canvas.
+
+### Models for other jobs
+
+Some tools need a model that does not chat. For each such service you choose a provider and a model, or **None**:
+
+| Service | Needed by tools that… |
+|---|---|
+| **Embeddings** | search by meaning (knowledge search, past conversation) |
+| **Images** | generate or edit images |
+| **Video** | generate video |
+| **Speech** | turn text into audio |
+| **Transcription** | turn audio into text |
+
+Under each service the form says what it is for and which tools need it. A tool whose service has no model is not offered, and the run says so. The model can be picked from what the provider lists or typed.
+
+### MCP servers
+
+Connect [Model Context Protocol](https://modelcontextprotocol.io) servers to give agents their tools. Each server has:
+
+- a **name**: its tools are called `mcp__<name>__<tool>`;
+- a **title**, shown before its tools' descriptions;
+- how it runs: a **local command** with its arguments (one per line) and its folder (the run's environment by default), or a **remote address**;
+- **On**, to turn it on or off;
+- which agents are given its tools: **Every agent** by default, or a selection;
+- its **secrets**: environment variables for a local command, headers for a remote address.
+
+Secrets are kept apart from the harness, in `~/.littlewhale/mcp-secrets.json`, readable only by your user. Once saved, the form only says that a secret is set; typing a new value replaces it.
+
+### Swarms
+
+Pick one or more [swarms](swarms.md), in order. Under each, read-only, is what the harness inherits from it and enforces: its agents and which start, whether agents switch their own model and effort, subagents (which, how many at once and in all, who stops whom), messages, and the memory table. Change those in the swarm itself.
+
+### Options
+
+Every option of LittleWhale's engine: more than 80 features with more than 270 options, in eleven groups.
+
+**The bar** above the options holds:
+
+- **Search**: filters options by the words of their label, help, feature, and group.
+- **Presets**: sets every option at once (below).
+- A **status line** saying where the values stand, such as "LittleWhale values" or "LittleWhale values, 3 changed": the nearest preset and how many options differ from it.
+- **Changed only**: shows only options that differ from the nearest preset.
+- **All options**: also shows the options few users change (a changed option always shows).
+
+**The left pane** lists the groups. Open a group to see its features, each with the count of its changed options. Selecting a group shows its features; selecting a feature shows it alone; a search shows every match across groups.
+
+**The right pane** shows each feature as a block: its title and summary, then one row per option with its label, its control, and its help underneath. Controls:
+
+| Kind | Control |
+|---|---|
+| Toggle | A switch |
+| Choice | A list |
+| Number | A field, with **No limit** when the option allows it |
+| Percent | A slider |
+| Text | A field |
+| List | An editor, one item per line |
+| Rules | A table: add, remove, and move rows |
+
+A **mark** beside an option means its value differs from the nearest preset; hovering says the preset's value, and clicking puts it back. An option that matters only when another option has some value is dimmed until it does, and says which.
+
+**For each agent**: a feature whose options may differ per agent has this switch. Off, there is one set of values. On, there is an **Every agent** tab and one tab per agent of the harness's swarms; each agent's options read "Same as every agent" until you set them, and **Use every agent's** goes back. Turning the switch off drops the agents' own values.
+
+Everything is reachable by keyboard: entries and tabs are buttons (arrow keys move between tabs), and Enter in a field does not confirm the form.
+
+## Presets
+
+A preset is a set of values for every option. Choosing one in **Presets** sets every option to its values and drops agents' own values, after asking when you had changed any. The harness keeps only the values, not the preset's name: the status line works out which preset they are nearest to.
+
+| Preset | What it is | Use it for |
+|---|---|---|
+| **LittleWhale** (default) | Tuned for small models: tight limits, repairs of their mistakes, nudges back to work | Local and small models (9B–30B), or whenever a model stumbles on tool calls |
+| **DeepSeek Harness** | Behaves as DeepSeek Harness does; what it lacks is off | Large models; DeepSeek models |
+| **Kilo Code** | Behaves as Kilo Code does; what it lacks is off | Large coding models used the way a coding agent uses them |
+| **Unsloth Studio** | Behaves as Unsloth Studio does; what it lacks is off | Chat-style use of local models |
+
+Options added in a later version take the LittleWhale value until you set them. The [option reference](../engine/docs/options.md) lists every option with each preset's value.
+
+## The option groups
+
+What each group controls, feature by feature. The [option reference](../engine/docs/options.md) gives every option.
+
+### Turns
+
+| Feature | Controls |
+|---|---|
+| Turns | How a turn ends; what a message sent during a turn does (join the turn, wait for the next, or replace it); what stopping keeps |
+| Step limit | How many steps a turn may take, and how the model is brought to answer when they run out |
+| Tool call caps | How many times a tool may run in one turn |
+| Parallel tool calls | How many of a step's tool calls run at once |
+| Tool call time limit | How long one tool call may run |
+| Tool presentation | Whether the model calls tools directly or writes programs that call them |
+
+### Tool calls
+
+| Feature | Controls |
+|---|---|
+| Tool calls written as text | Runs tool calls a model wrote in its text, in the dialects of Hermes, Qwen, GLM, Gemma, Llama, Mistral, DeepSeek, Kimi, MiniMax, and LFM models |
+| Tool call repair | Fixes slightly wrong tool names, broken or cut arguments, missing call ids |
+| Malformed call breaker | Ends a turn after too many invalid calls in a row |
+| Repeated tool calls | What happens when the same call is made again: a reminder, a question to you, or the call skipped |
+| Tool result notes | Tells the model when a result will not change, or had no room |
+| Nudges | Nudges a model that announces an action without taking it, or whose call failed |
+
+### Model
+
+| Feature | Controls |
+|---|---|
+| Sampling | The sampling each request is sent with (see [model settings](providers-and-models.md#model-settings-sampling)) |
+| Reasoning | Whether models think by default, whether past thoughts are kept, the thinking budget |
+| Reply length | The most tokens one reply may take |
+| Cut replies | Recovering a reply cut by its token limit |
+| Empty and blocked replies | Asking again for an empty reply; handling filtered replies |
+| Structured output | Making the lead's answer a JSON object that fits a schema |
+| Model request retries | Retries, waits between them, and handing over to the agent's next model |
+| Answer time-outs | How long to wait for an answer to start or while it is silent |
+| Offline wait | Waiting for an unreachable provider to come back instead of ending the turn |
+| Provider connections | Refusing addresses that are not providers; adapting requests to a provider |
+| Auxiliary model | The model that titles, summaries, and other side requests go to |
+
+### Context
+
+How an agent's conversation is kept within its model's context window.
+
+| Feature | Controls |
+|---|---|
+| Token budget | How tokens are estimated and how much of the window the prompt may use, keeping room for the reply |
+| Compaction triggers | When to compact: over a threshold (a share of the window), after a provider overflow, on a model switch, or on request |
+| Compaction strategy | How to free room (below) |
+| Summary compaction, Rolling drop, Checkpoint reset, Verbatim tail | The settings of each strategy |
+| Instruction pins | Keeps your latest standing instructions in view after compaction |
+| Tool result limits | How much of one tool result the model reads; the rest is saved to a file it can read |
+| Tool result pruning | Shrinks old tool results without a model call |
+| Tool argument receipts | Replaces large arguments of past calls with short receipts |
+| Compaction limits and refusals | How many compactions a turn may run, and what happens when it still does not fit |
+| Continue after compaction | Tells the model to go on after a compaction |
+| Conversation archive | Keeps what compaction removed searchable |
+| Images in context, Attachments in context | How images and attached files enter the context |
+| Knowledge injection | Gives the agent passages of its folder that match a new message, without a tool call |
+
+Compaction strategies:
+
+| Strategy | What it does | Default in |
+|---|---|---|
+| **Summary** | A model call condenses the older conversation into one summary | DeepSeek Harness, Kilo Code |
+| **Drop oldest turns** | Drops whole old turns, tool calls with their results, until the prompt fits; no model call | |
+| **Checkpoint** | Resets to the system prompt, your earlier instructions word for word, and the newest turn | LittleWhale |
+| **Clip the middle** | Keeps the start and the end of the conversation and clips the middle | |
+| **By provider** | Chooses the strategy by where the model runs | Unsloth Studio |
+
+### Prompt
+
+| Feature | Controls |
+|---|---|
+| System prompt | How each agent's system prompt is assembled and in what order |
+| Environment context | What an agent is told about where it works |
+| Date and time | Where the date is told |
+| Project instructions | Instruction files in the environment, such as `AGENTS.md`, and the harness's global instructions |
+| Tool guidance | What the system prompt says about using tools |
+| Skills and commands | Skills agents load when a task fits, and the slash commands you type in the journal |
+| Memory | What agents remember across runs |
+| Conversation reminders | A reminder when the agent or model answering changes |
+| Untrusted content | Neutralizes chat-template markup in files, pages, and tool output |
+
+### Permissions
+
+| Feature | Controls |
+|---|---|
+| Permission mode | What an agent may do without asking (below) |
+| Permission rules | Rules that allow, ask about, or refuse a tool call by what it names; sensitive and protected paths |
+| Environment | What happens when a tool call reaches outside the run's folder |
+| Risk classifier | Which calls are risky enough to ask about in the Automatic mode |
+| Approvals | The answers offered when you are asked, how long "always" lasts, how long an approval waits, and what happens with nobody to answer |
+
+Permission modes:
+
+| Mode | Behavior |
+|---|---|
+| **Read only** | Refuses every tool that changes something |
+| **Ask** | Asks about everything except the agent's notes, plans, and context |
+| **Automatic** | Lets ordinary work run and asks about what the risk classifier finds risky (LittleWhale's default) |
+| **Rules** | Only the permission rules decide (DeepSeek Harness's and Kilo Code's default) |
+| **Off** | Allows everything, but still classifies shell commands that run without OS isolation |
+| **Full access** | Allows everything |
+
+In every mode, the environment feature decides first: writes outside the run's folder are refused or asked about. The mode can differ per agent, and you can change it for a live agent from the run's properties if the harness allows it.
+
+### Safety
+
+| Feature | Controls |
+|---|---|
+| OS sandbox | The sandbox shell commands run under: what they may read and write, the `.git` folder, whether a command may ask for more |
+| Shell command policy | Commands a shell may never run; screening of inline Python |
+| Process environment | Environment variables and resource limits of processes tools start |
+| Network egress | Where shell commands and web tools may reach |
+| Secret redaction | Credentials in tool results reach the model as `[redacted]` |
+| Read before edit | A file must be read before it is changed, and read again if it changed since |
+
+### Files
+
+| Feature | Controls |
+|---|---|
+| File history and revert | Records what each turn changed, so you can see diffs and revert to before any turn ([Runs](runs.md#changes-by-turn)) |
+| Edit feedback | Runs formatters after a change and adds a language server's errors to the result |
+| Lifecycle hooks | Commands that run at moments of a run and may block a prompt or tool call, add context, or keep a turn going |
+| Project folder | Each session's folder inside the environment, and git worktrees |
+
+### Agents
+
+| Feature | Controls |
+|---|---|
+| Agents | Whether each agent may start a run, be launched, or both |
+| Subagents | How agents launch others: how deep, with what context and model, how the answer comes back |
+| Messages between agents | How agents message, wait for, and stop each other |
+| Shared memory | What a swarm's agents share, as its memory table allows |
+| Questions to the user | Whether an agent may stop to ask you questions, and how long it waits |
+| Todo list | An agent's plan as a list of steps |
+| Plan mode | A session that explores and writes a plan for you to review before anything changes |
+| Goals | One goal per session that the agent works toward in automatic rounds until done, blocked, or paused |
+
+### Integrations
+
+| Feature | Controls |
+|---|---|
+| MCP servers | Offering the tools of the harness's MCP servers |
+| Client tools | Tools the client runs itself |
+| Scheduled tasks | Tasks an agent schedules for later ([Schedules](schedules-and-logs.md#schedules)) |
+| Background jobs | Commands run in the background, and whether a finished one wakes its agent |
+| Web search | Where `web_search` and research search: a public results page, the encyclopedia, or your own search server |
+| Computer use | Whether agents may see and control this computer's desktop (macOS only) |
+| Browser agent | Whether agents drive a browser, shown or not, and what they may do on each site |
+| Deep research | Research runs that plan, search, read, and write a cited report |
+
+### Sessions
+
+| Feature | Controls |
+|---|---|
+| Session store | How long sessions are kept, whether agents may search past ones, importing another tool's transcript |
+| Session titles | A short title for each conversation |
+| Cost accounting | Tokens and cost per turn, agent, and node, shown in the run's statistics |
+
+## Validation
+
+When you save, the server checks the option values, the models for other jobs, and the MCP servers with the engine, and refuses invalid ones, saying which. A harness incomplete in other ways (no swarm, an agent without a model) is saved anyway; a run that cannot start it lists every problem in its journal.

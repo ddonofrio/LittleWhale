@@ -5,6 +5,7 @@ LittleWhale builds and runs agentic workflows whose nodes are whole agent harnes
 ## Standing orders
 
 - **Log every development** in the [development log](.agents/notes/README.md): one entry per change that alters behavior, structure, or tooling, in the same commit.
+- **Keep the user guide current.** A change that alters what a user sees or does (a view, a form field, a button, a default, a preset, an option group, a tool family, a file LittleWhale writes) updates the matching page of the [user guide](docs/README.md) in the same commit. [Maintaining this guide](docs/README.md#maintaining-this-guide) says which page covers what.
 - **Version frozen at `1.0.0`:** no version bumps, release tags, or upgrade guides until the maintainer starts SemVer releases.
 - **English only** for code, comments, documentation, records, and UI copy.
 - **Licenses stay with their code.** LittleWhale's own code is AGPL-3.0 ([LICENSE](LICENSE)). Each vendored tree keeps its own license file and notices; never relicense or strip them.
@@ -38,6 +39,7 @@ harnesses/     predefined harnesses, in harnesses/littlewhale
 workflows/     predefined workflows, in workflows/littlewhale, such as the Workflow Wizard's
 tools/         tool library shown in the Web interface, one tool per job; tools/vendor holds the tools kept as other projects define them, by category, each folder with its license; tools/littlewhale holds LittleWhale's own and merged ones; tools/consolidation.json records what became of the others
 engine/        Little Whale Harness, the engine that runs a harness; start at engine/README.md, follow engine/docs/contributing.md when changing it, and run `npm run docs` after changing a feature or a tool (it writes engine/docs/options.md and tools.md)
+docs/          the user guide: how to use LittleWhale from the Web interface (see the standing order above)
 web/           the Web interface, whose runs work on the engine; `npm test` at the root runs its tests and the engine's unit tests, `npm run test:e2e` the engine's end-to-end tests and the Web's, in web/tests/e2e
 .agents/
   notes/       development log of LittleWhale

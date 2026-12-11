@@ -1,0 +1,96 @@
+# Desktop and My Little Whale
+
+LittleWhale opens in the browser as a desktop: an animated ASCII whale on a dark background, icons you open with one click, and windows you move and resize.
+
+## The desktop
+
+### Icons
+
+| Icon | Opens |
+|---|---|
+| **My Little Whale** | The main window, where you manage providers, models, libraries, agents, swarms, harnesses, workflows, runs, and schedules |
+| **Workflow Wizard** | The wizard that builds a workflow from a goal ([Workflow Wizard](workflow-wizard.md)). While a wizard run is in progress, it opens that run instead |
+| One icon per **run in progress** | That run's window. The icon shows the run's state and how long it has run. Runs' icons appear under My Little Whale |
+
+- **Open** an icon with a click, a tap, Enter, or Space.
+- **Move** an icon by dragging it. Its position is saved on the server, so it follows you to another browser.
+- **Right-click** an icon for its menu:
+  - every icon: **Open**;
+  - a run's icon: also the run's controls that apply now, **View**, **Pause** or **Resume**, **Restart**, and **Stop**;
+  - My Little Whale: also **Reset to Factory Defaults** (see below).
+- **Right-click the empty desktop** and choose **Arrange Icons** to put every icon back on the grid, runs in the order they started.
+
+A new icon takes the first free place on the grid, filling each column top to bottom, then the next column to the right.
+
+### Reset to Factory Defaults
+
+Right-click **My Little Whale** and choose **Reset to Factory Defaults**. After you confirm, the server stops every run and deletes everything in LittleWhale's home folder (`~/.littlewhale`) except your providers. Tick **Delete providers also** (unticked by default) to delete them too. This cannot be undone. See [Data and settings on disk](data.md).
+
+### Windows
+
+- Drag a window by its title bar; resize it at its right and bottom edges.
+- Close it with its close button or Escape. Keyboard focus returns to the control that opened it.
+- On a phone, windows fill the screen.
+
+## My Little Whale
+
+My Little Whale is a window with a sidebar of locations on the left, like a file browser, and the selected location's view on the right. In a narrow window, the **Location** button at the top opens the sidebar.
+
+### The sidebar
+
+| Section | Locations | Starts |
+|---|---|---|
+| **Workspace** | The overview (below) | Always at the top |
+| **Favorites** | Your shortcuts. By default: Providers, Models, Prompts, Tools, Agents, Swarms, Harnesses, Workflows, Runs, Logs | Expanded |
+| **Build** | Workflows, Agents, Swarms, Harnesses | Collapsed |
+| **Library** | Prompts, Tools | Collapsed |
+| **Connections** | Providers, Models | Collapsed |
+| **Activity** | Runs, Schedules, Logs | Collapsed |
+
+Managing Favorites:
+
+- **Add** a location: open its section and click its star, or drag it into Favorites.
+- **Remove** one: click its star again.
+- **Reorder**: drag a favorite by its name or grip, or use **Move Up** and **Move Down** in its menu.
+- Right-click a location, or open a favorite's grip menu, for the same actions.
+
+Favorites are saved on the server with the desktop layout.
+
+### Workspace
+
+The Workspace overview gathers what you use most:
+
+- **Workflow Wizard**: **Create a workflow** opens the wizard.
+- **Workflows**: your latest workflows; a click opens one on its canvas. **View all** goes to Workflows.
+- **Recent runs**: the latest runs with their state; a click opens a run's canvas. **Open Runs** goes to Runs.
+- **Schedules**: the tasks your agents scheduled and when each is due; a click opens its details. **Open Schedules** goes to Schedules.
+
+### Locations
+
+| Location | What you do there | Page |
+|---|---|---|
+| **Providers** (Inference Providers) | Connect the services that supply models | [Inference providers and models](providers-and-models.md) |
+| **Models** | See the models your providers serve; set their sampling | [Inference providers and models](providers-and-models.md#models) |
+| **Prompts** | Browse the prompt library | [Libraries](libraries.md#prompts) |
+| **Tools** | Browse the tool library | [Libraries](libraries.md#tools) |
+| **Agents** | Give each agent its models, prompts, and tools | [Agents](agents.md) |
+| **Swarms** | Group agents and define how they work together | [Swarms](swarms.md) |
+| **Harnesses** | Configure how swarms run | [Harnesses](harnesses.md) |
+| **Workflows** | Connect harnesses and users on a canvas | [Workflows](workflows.md) |
+| **Runs** | Launch a workflow or follow a run in progress | [Runs](runs.md) |
+| **Schedules** | Review tasks your agents scheduled | [Schedules and logs](schedules-and-logs.md#schedules) |
+| **Logs** | Points you to Runs, where each run's journal and trace are read | [Schedules and logs](schedules-and-logs.md#logs) |
+
+## Collection views
+
+Providers, Agents, Swarms, Harnesses, and Workflows share the same layout and gestures:
+
+- An **Add** tile comes first (**Add Provider**, **Add Agent**, and so on).
+- Predefined items, for agents, swarms, harnesses, and workflows, are in a **LittleWhale** folder right after it. Open the folder to see them; an icon inside goes back.
+- Your own items follow, in the order you left them. **Drag** an item to move it among the others.
+- **Open** an item with a click, tap, Enter, or Space.
+- **Right-click** an item for **Duplicate** and **Delete** (providers: **Delete**).
+- **Right-click the empty view** for **Sort Alphabetically** (providers also offer **Sort by Online**).
+- A **green dot** marks an item that is ready to use; a dimmed item lacks something, and hovering it says what.
+
+Forms save with **Confirm** or the close button. A new item closed without changes is not created. A predefined item opens read-only, with **Duplicate** to make an editable copy.

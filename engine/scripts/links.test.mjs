@@ -6,15 +6,20 @@ import { test } from "node:test";
 import { REPOSITORY } from "./docs.mjs";
 import { anchorsOf, brokenLinks, linksOf } from "./links.mjs";
 
-/** The documents whose links must lead somewhere: the engine's, and the tool library's and Web interface's READMEs. */
+/** The documents whose links must lead somewhere: the engine's, the user guide's, and the tool library's and Web interface's READMEs. */
 async function documentsToCheck() {
-  const engine = join(REPOSITORY, "engine");
-  const entries = await readdir(engine, { recursive: true, withFileTypes: true });
-  const files = entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
-    .map((entry) => join(entry.parentPath, entry.name))
-    .filter((path) => !relative(engine, path).split(/[\\/]/).includes("node_modules"))
-    .sort();
+  const files = [];
+  for (const folder of ["engine", "docs"]) {
+    const root = join(REPOSITORY, folder);
+    const entries = await readdir(root, { recursive: true, withFileTypes: true });
+    files.push(
+      ...entries
+        .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+        .map((entry) => join(entry.parentPath, entry.name))
+        .filter((path) => !relative(root, path).split(/[\\/]/).includes("node_modules"))
+        .sort(),
+    );
+  }
   return [...files, join(REPOSITORY, "tools/README.md"), join(REPOSITORY, "web/README.md")];
 }
 

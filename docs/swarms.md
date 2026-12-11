@@ -1,0 +1,61 @@
+# Swarms
+
+A swarm is one or more agents and what they may do together: which start when the swarm starts, whether they may launch each other as subagents, message each other, switch their own models, and what each may read and write of the swarm's shared memory. One agent is enough: the swarm still decides what that agent may do.
+
+Open **My Little Whale** → **Swarms**. The view works like every [collection view](desktop.md#collection-views): **Add Swarm**, the **LittleWhale** folder of predefined swarms, **Duplicate** and **Delete** on right click, drag to reorder, **Sort Alphabetically** on the empty view.
+
+## The swarm form
+
+### Name and agents
+
+- **Name** of the swarm.
+- **Agents**, picked in order like an agent's models.
+- Under each agent, **Run when the swarm starts**. The only agent of a swarm always starts; with several, at least one must. The first agent that starts (and has a model) is the **lead**: the one that receives the messages of the workflow.
+
+Agents that do not start on launch wait to be launched as subagents.
+
+### What agents may do
+
+| Setting | Default | What it allows |
+|---|---|---|
+| **Let each agent switch its own model, among its own models** | On | The agent may move to another of its models with `set_model`. Shown off, and unavailable, while no agent has more than one model |
+| **Let each agent set its own reasoning effort** | On | The agent may raise or lower its own reasoning effort. Shown off, and unavailable, while the agents' models offer a single level |
+| **Let agents launch subagents** | Off | Agents may launch others as subagents (below) |
+| **Let agents send messages to each other** | On | Running agents may message each other by name with `send_message` |
+
+### Subagents
+
+With **Let agents launch subagents** on:
+
+- **Agents that can be launched**: at least one agent of the swarm, the first by default.
+- **At the same time**: how many subagents may run at once (default 1).
+- **In all**: how many subagents the swarm launches, one after another (default 4). The harness refuses the next one.
+- **Let agents stop subagents of the swarm that they did not launch**. An agent can always stop the subagents it launched.
+
+An agent chooses whom to launch by reading the launch tool's description, which lists the launchable agents with their **description for agents** (see [Agents](agents.md#the-agent-form)). Each running instance gets a unique name, such as `coder-1`, and `list_agents` lists them with their status.
+
+### Memory
+
+A table with one row per agent and one column per kind of shared memory. Each cell is **None**, **Read**, **Write**, or **Read & Write**. An agent added to a swarm starts with full access to every memory.
+
+| Memory | Read gives | Write gives |
+|---|---|---|
+| **Full Context** | `read_context`: load another agent's whole context. The harness checks first whether it fits, compacting the reader's conversation if needed | `write_context`: hand one's own context to another agent; `reset_context` returns an agent to its original context |
+| **Compacted Context** | `read_compacted_context`: the same, summarized, for when the whole context does not fit | `write_compacted_context`, and `reset_context` |
+| **Dialogue** | `read_dialogue`: another agent's visible conversation, with tool calls named but not shown | Nothing: an agent writes its dialogue by speaking |
+| **Episodic Memory** | `memory_read`: a key-value memory that lasts as long as the swarm. Readers are told of every change, and new agents start with it | `memory_write`, `memory_delete` |
+| **Plans** | `read_plans`: the other agents' plans and goals | Setting one's own plan with a planning tool such as `todo_write` |
+
+Every agent can list the swarm's agents, so listing is not in the table.
+
+## Saving and tools
+
+**Confirm** or the close button saves. Because a swarm's settings need tools (`subagent`, `wait_agent`, `interrupt_agent`, `send_message`, `list_agents`, the memory tools…), saving checks each agent: when an agent lacks a tool its swarm asks of it, a dialog lists the missing tools per agent, and **Add Tools** adds them. **Confirm** on a saved swarm asks even when nothing in the swarm changed, since its agents may have.
+
+## Patterns
+
+- **Single agent**: one agent, defaults. The simplest harness node.
+- **Lead and workers**: a lead that starts, and worker agents that do not, launchable as subagents. Raise **At the same time** to let workers run in parallel, and **In all** to allow more tasks.
+- **Peers**: several agents that all start, with messages on, sharing Episodic Memory and Plans.
+
+A swarm runs inside a [harness](harnesses.md); the harness shows, read-only, what it inherits from each of its swarms.

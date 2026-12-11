@@ -1,0 +1,69 @@
+# Agents
+
+An agent is a role a model plays: a name, descriptions, the models it runs on, the prompts that make its system prompt, and the tools it may call. Agents do nothing alone: they run inside a [swarm](swarms.md), which runs inside a [harness](harnesses.md), which is a node of a [workflow](workflows.md).
+
+Open **My Little Whale** → **Agents**. The view works like every [collection view](desktop.md#collection-views):
+
+- **Add Agent** creates one.
+- The **LittleWhale** folder holds the predefined agents, such as the **Workflow Wizard**. They open read-only; **Duplicate** makes an editable copy.
+- Right-click an agent for **Duplicate** and **Delete**; drag to reorder; right-click the empty view for **Sort Alphabetically**.
+- A **green dot** marks an agent with at least one model and one prompt. An agent lacking either is dimmed, and hovering it says what is missing and how many models, prompts, and tools it has. An incomplete agent is still saved.
+
+## The agent form
+
+| Field | What it is |
+|---|---|
+| **Name** | How people and the interface refer to the agent |
+| **Description** | What the agent is for, for people |
+| **Description for agents** | What other agents read when they choose which agent to launch as a subagent: what it does and when to use it. Left empty, they read the description |
+| **Models** | One or more models, each with its reasoning effort |
+| **Prompts** | Library prompts and texts of your own, joined in order into its system prompt |
+| **Tools** | The tools it may call |
+
+**Confirm** or the close button saves. **Delete** removes the agent.
+
+### Models
+
+Pick one or more models. Only models of **online** providers are offered, grouped by vendor, each listing the providers that serve it.
+
+- The **first** model answers. The others take over, in order, when it fails (for example, when its provider is down).
+- A chip's **↑** moves a model up.
+- If the agent's swarm allows it, the agent may also switch among its own models with the `set_model` tool.
+
+### Reasoning effort
+
+Under each model chip is its reasoning effort. The list shows only the levels that model supports: **Off** (when it can be turned off), **Minimal**, **Low**, **Medium**, **High**, **Extra High**, **Max**. The model's own level is marked **(default)** and selected until you choose another: High or Extra High for Anthropic models, High for OpenAI, otherwise Medium, unless the model names its own. A model that only turns thinking on and off offers **On** and, when possible, **Off**. A model without reasoning says **No reasoning**.
+
+Choosing the default again stores nothing, so the agent keeps following the model's own default.
+
+### Prompts
+
+The system prompt is built in order from:
+
+1. prompts from the [prompt library](libraries.md#prompts), ordered like the models (↑ moves one up);
+2. any number of texts of your own: click **Add Text of Your Own**.
+
+**Show the system prompt** previews the result. Write the agent's job, inputs, outputs, and rules in your own text; keep it short for small models.
+
+### Tools
+
+Pick any number of tools from the [tool library](libraries.md#tools), grouped by project and category. None is required: without tools, the model answers in plain text, which ends its turn.
+
+Some tools come from the agent's swarm rather than from this list: launching subagents, messaging, shared memory, and switching models are given by the [swarm's settings](swarms.md). When a swarm needs a tool the agent lacks, the swarm form offers to add it.
+
+If the tool library changes and a tool you saved is no longer kept, LittleWhale replaces it with the tools that do its job now, or drops it when no tool does. The form says once, under the tools, which were replaced or dropped and why; closing the form saves the agent with its new tools.
+
+## Searchable selectors
+
+Models, prompts, and tools are picked with the same selector:
+
+- Type to filter; every word must match the name, details, or group.
+- **Arrow keys** move through matches; **Enter** or a click picks one. After a pick, the search stays selected so you can type the next one.
+- **Escape** closes the list; **Backspace** in an empty box removes the last choice.
+
+## Tips for small models
+
+- Give each agent one clear job and only the tools that job needs. Every tool's description takes room in the context window.
+- Put the most specific instructions in your own text, last: the harness puts the agent's own words at the end of the system prompt.
+- Add a second, larger model as a fallback when the first one is local and might fail.
+- Use several narrow agents in a swarm (or several harnesses in a workflow) rather than one agent that does everything.

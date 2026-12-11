@@ -10,6 +10,8 @@ npm run start:web
 
 It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that. `npm test` runs the tests in [`tests/`](tests) with Node's test runner; `npm run test:e2e` also runs [`tests/e2e/`](tests/e2e), which launch a run on the real server and engine against the engine's scripted model.
 
+This README is for developers. What a user sees and does is described in the [user guide](../docs/README.md): a change to a view, a form, a button, or a default updates the matching page of the guide in the same commit ([which page](../docs/README.md#maintaining-this-guide)).
+
 ## Desktop
 
 | Piece | File | What it does |
