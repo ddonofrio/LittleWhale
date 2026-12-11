@@ -12,6 +12,7 @@ A definition is a plain JSON value that says everything about a harness: its pro
 | [`arguments.mjs`](arguments.mjs) | What a tool's arguments name, from its declaration (`paths`, `urls`, `commands`, `readOnly`): `pathsOfCall`, `urlsOfCall`, `commandsOfCall`, `toolDeclarations`, `globRoot`, `patchPaths`, and `problemsOfArguments`, which `problemsOfFamily` reports |
 | [`check.mjs`](check.mjs) | `checkDefinition`, `leadOf`, and the limits and memory types a swarm keeps |
 | [`mcp-servers.mjs`](mcp-servers.mjs) | `checkMcpServers` and `checkAgentMcpServers`: the MCP servers of a definition and the servers each agent is given |
+| [`services.mjs`](services.mjs) | `SERVICE_IDS`, `checkServices`, and `serviceProviderIds`: the definition's models that are not chat models |
 
 ## How to use it
 
@@ -134,6 +135,7 @@ The tools and options above are only accepted once a family lists `read`, `grep`
 | `options` | `{ <feature id>: { <option id>: value } }`. An unknown feature or option is a problem; a value outside the option's kind and range is a problem naming what is allowed | Every option left out takes the preset's value |
 | `agentOptions` | `{ <agent id>: { <feature id>: { <option id>: value } } }`. The agent must exist, and the option must be declared `perAgent: true` | Kept as given |
 | `mcpServers` | An array of MCP servers: `name` (1 to 32 letters, digits, `-`, `_`; unique: its tools are `mcp__<name>__<tool>`), `title` (at most 80 characters), `transport` `stdio` (with `command`, optional `args` and `cwd`) or `http` (with an http(s) `url`), optional `enabled`. A field of the other transport, `env` or `headers` (secrets: [api.md](../docs/api.md#mcp-servers)), or another field is a problem | Left out of the completed definition when not given; `title` the name, `args` `[]`, `cwd` `""` (the environment), `enabled` `true` |
+| `services` | `{ <service id>: { providerId, modelId, …settings } }`: models that are not chat models, for the tools that need them ([`services.mjs`](services.mjs)). The ids are `embeddings`, `image`, `video`, `speech`, and `transcription`; another id is a problem, and so is a provider the definition lacks or an empty `modelId`. Other fields are the service's settings, kept as given, such as `dimensions` for embeddings | Left out of the completed definition when not given |
 | the lead | Some agent, in swarm order, starts on launch and has a model ([`leadOf`](check.mjs)) | |
 
 ### Option kinds

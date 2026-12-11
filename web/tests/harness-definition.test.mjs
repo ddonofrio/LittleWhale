@@ -25,7 +25,7 @@ const CODER = {
     { providerId: LOCAL.id, modelId: "local-model", name: "local-model", vendor: "Other", effort: null },
   ],
   prompts: [{ path: "littlewhale/agents/coder.md" }, { text: "  Keep it short.  " }],
-  tools: ["vendor/deepseek-harness/files/read.json", "vendor/deepseek-harness/files/write.json", "vendor/unsloth-studio/code/python.json"],
+  tools: ["vendor/deepseek-harness/files/read.json", "vendor/deepseek-harness/files/write.json", "test/made-up/no-family-tool.json"],
 };
 const HELPER = { id: "44444444-4444-4444-8444-444444444444", name: "Helper", description: "", toolDescription: "", models: [{ providerId: OPENROUTER.id, modelId: "qwen/qwen3-8b", vendor: "Qwen", effort: null }], prompts: [], tools: [] };
 const SWARM = { id: "55555555-5555-4555-8555-555555555555", ...normalizeSwarm({ name: "Pair", agents: [{ agentId: CODER.id, startOnLaunch: true }, { agentId: HELPER.id }], subagents: { enabled: true, agentIds: [HELPER.id] } }, new Set([CODER.id, HELPER.id])), builtin: true };
@@ -33,7 +33,7 @@ const PROMPTS = new Map([["littlewhale/agents/coder.md", "You write code."]]);
 const TOOL_IDS = new Map([
   ["vendor/deepseek-harness/files/read.json", "read"],
   ["vendor/deepseek-harness/files/write.json", "write"],
-  ["vendor/unsloth-studio/code/python.json", "python"],
+  ["test/made-up/no-family-tool.json", "no_family_tool"],
 ]);
 const RUNNABLE = new Set(families.flatMap((family) => family.tools.map((tool) => tool.id)));
 const REGISTRY = features.map((feature) => ({ id: feature.id, options: feature.options }));
@@ -67,7 +67,7 @@ test("an agent's prompts are joined into its prompt, and its tools become tool i
 
 test("a tool the engine does not run is left out and named", () => {
   const { notes } = build({});
-  assert.ok(notes.includes("Coder: the engine does not run python yet, so it is left out."));
+  assert.ok(notes.includes("Coder: the engine does not run no_family_tool yet, so it is left out."));
 });
 
 test("a model carries its provider, id, effort, sampling, and what its provider's listing says", () => {

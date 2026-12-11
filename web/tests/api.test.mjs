@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { createEngine } from "../../engine/index.mjs";
 
 const port = 20000 + Math.floor(Math.random() * 20000);
 const base = `http://127.0.0.1:${port}`;
@@ -92,8 +93,15 @@ test("the tool library says what this installation's engine runs", async () => {
   assert.deepEqual(folder.entries.find((entry) => entry.id === "read").engine, { runnable: true, ready: true });
   const read = (await call("GET", "/api/tools?file=vendor/deepseek-harness/files/read.json")).body;
   assert.deepEqual(read.engine, { runnable: true, family: "Files", needs: [], ready: true, error: null });
-  const python = (await call("GET", "/api/tools?file=vendor/unsloth-studio/code/python.json")).body;
-  assert.equal(python.engine.runnable, false);
+  // Each tool of a folder is runnable exactly when one of the engine's families runs it, whichever tools those are.
+  const engine = await createEngine({ home: await mkdtemp(join(tmpdir(), "littlewhale-engine-")) });
+  const runs = new Set(engine.tools().flatMap((family) => family.tools.map((tool) => tool.id)));
+  await engine.close();
+  for (const path of ["vendor/unsloth-studio/code", "vendor/kilo/other", "littlewhale/agents"]) {
+    for (const entry of (await call("GET", `/api/tools?path=${path}`)).body.entries.filter((item) => item.type !== "folder")) {
+      assert.equal(entry.engine.runnable, runs.has(entry.id), `${path}: ${entry.id}`);
+    }
+  }
   assert.equal((await call("GET", "/api/tools?file=vendor/kilo/files/read.json")).status, 404);
 });
 

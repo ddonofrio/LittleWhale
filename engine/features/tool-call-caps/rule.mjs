@@ -8,8 +8,11 @@ export const THEN = ["notice", "final-answer"];
 /** Unsloth Studio's one-shot tool. */
 export const RENDER_HTML = "render_html";
 
-/** Unsloth Studio's knowledge-base search tools, which share one cap. */
-export const KNOWLEDGE_SEARCH_TOOLS = ["search_knowledge_base", "search_conversation"];
+/**
+ * The knowledge search, whose scopes share one cap: Unsloth Studio caps its `search_knowledge_base` and
+ * `search_conversation` together, which the engine runs as knowledge_search's files and conversation scopes.
+ */
+export const KNOWLEDGE_SEARCH_TOOLS = ["knowledge_search"];
 
 /** Unsloth Studio's caps, as the `unsloth` and `littlewhale` presets give them. */
 export const UNSLOTH_CAPS = [

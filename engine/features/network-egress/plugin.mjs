@@ -2,15 +2,16 @@
 // os-sandbox feature's launcher asks, for each launch, how the agent's processes reach the network: directly, or
 // through an egress proxy (proxy.mjs) that refuses what the agent's `shellNetwork` forbids, one proxy per agent,
 // started at its first launch and closed with the plugin. Before a web tool's call (`tools/pre-execute`) it applies
-// the website policy (rule.mjs) to the addresses the tool declares; it states the policy in the agent's system
-// prompt, and it hides the web tools from an agent whose network is denied.
+// the website policy (rule.mjs) to the addresses the tool declares; it states the policy once in the system prompt of
+// an agent with any web tool, `web_search` included, and it hides the web tools from an agent whose network is
+// denied.
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { presetOf } from "../provider-connections/agent-models.mjs";
 import { urlsOfCall } from "../../definition/arguments.mjs";
 import { PRIVATE_TMP } from "../os-sandbox/rule.mjs";
 import { startProxy } from "./proxy.mjs";
-import { proxyEnvironment, RC_FILES, urlRefusal, websitePolicyPrompt } from "./rule.mjs";
+import { proxyEnvironment, RC_FILES, SEARCH_TOOLS, urlRefusal, websitePolicyPrompt } from "./rule.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-network-egress";
@@ -29,7 +30,8 @@ export const SECTION = "littlewhale:website-policy";
 export function apply(ctx, config) {
   const environment = realpathSync(config.environment);
   const entryOf = (preset) => config.agents[preset] ?? config.agents[config.fallback];
-  const webTools = new Set(Object.entries(config.tools ?? {}).filter(([, declaration]) => declaration.urls?.length).map(([id]) => id));
+  // The web tools: those that declare addresses, and the search tools, whose backend scopes their queries.
+  const webTools = new Set(Object.entries(config.tools ?? {}).filter(([id, declaration]) => declaration.urls?.length || SEARCH_TOOLS.includes(id)).map(([id]) => id));
   /** Each agent's proxy, by preset, as a promise, so concurrent launches share one. */
   const proxies = new Map();
 

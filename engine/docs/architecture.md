@@ -50,6 +50,7 @@ A definition is a plain JSON value that says everything about a harness; [concep
   swarms:    [{ id, name, agents: [{ agentId, startOnLaunch, memory }], switchModel, switchEffort, subagents, messaging }],
   options:   { "<feature id>": { "<option id>": value } },
   agentOptions: { "<agent id>": { "<feature id>": { "<option id>": value } } },   // for options a feature lets differ per agent
+  services:  { "<service id>": { providerId, modelId, …settings } },               // models that are not chat models (below)
 }
 ```
 
@@ -93,6 +94,20 @@ A tool declares what its arguments name, so that rules read it instead of keepin
 An option marked `advanced` is one few users change: a form shows it only when asked for every option. `when` names another option of the same feature and the values it must have for this one to matter; a form dims the option otherwise, and the engine reads it all the same.
 
 `notes` are sentences for the user: a tool an agent has that cannot run here, and why. They reach the client as events when the node opens.
+
+### Services: models that are not chat models
+
+Some tools need a model that does not chat: an embeddings model for search by meaning, an image or video model, a speech or transcription model. A definition names them in `services`, by service id, each with a provider of the definition, a model of it, and settings of its own ([`definition/services.mjs`](../definition/services.mjs)):
+
+```js
+services: { embeddings: { providerId: "openrouter", modelId: "baai/bge-base-en-v1.5", dimensions: 768 } }
+```
+
+- **Ids.** The engine knows `embeddings`, `image`, `video`, `speech`, and `transcription`; another id, a provider the definition lacks, or an empty model is a problem of the definition.
+- **Needs.** A tool that needs one declares `needs: { service: "<id>" }` in its family. When the definition names no model for it, compile leaves the tool out and a note says which and why, as for the other needs (`embed` needs `embeddings`).
+- **Routes.** Every provider a service names gets a gateway route, so its key stays in the host like a chat provider's; compile gives the runtime each service's gateway URL, wire format, model, and settings (`serviceRoutes`), and no chat route for a provider only a service uses.
+- **Reaching one.** In the runtime, [`runtime/services.mjs`](../runtime/services.mjs) provides `littlewhaleServices`: `request(id, { path, body })` sends a JSON request to a path under the service's provider through the gateway, which forwards any path under a provider's route and adds the key, with the service's model when the body names none, and returns the provider's answer as it came (`{ ok, status, json, text, bytes }`). What to ask for is the caller's: the knowledge index asks `embeddings` for `POST /embeddings`. A plugin that may run without the service asks `has(id)` first.
+- **Tests.** The scripted model answers OpenAI's embeddings, image, speech, and transcription endpoints ([testing/scripted-model](../testing/scripted-model/README.md)); a test declares a service with `harness(t, { services: { embeddings: {} } })` and sets the answers it needs with `endpoints`.
 
 ## Host
 
@@ -149,6 +164,7 @@ The runtime labels every request with headers naming the session, the turn, the 
 - **`tool-surface.mjs`**: the tool executor of each agent's preset. It decides which tools the model sees, under which name and description, and maps each call back to the plugin that runs it. Tool plugins register what they register; the surface shows the agent only the tools its definition lists.
 - **`lead.mjs`**: puts the node's root agent on its preset, and again on resume.
 - **`headers.mjs`**: labels model requests for the gateway.
+- **`services.mjs`**: `littlewhaleServices`, which reaches the definition's services through the gateway (above).
 
 A feature's plugin uses DeepSeek Harness's hooks ([the table](../../vendor/deepseek/docs/event-producer-consumer.md)):
 
@@ -170,6 +186,8 @@ The engine adds no package of its own. It uses Node's built-in modules and, thro
 |---|---|---|
 | DeepSeek Harness's own packages | `runtime/`, `host/` | The loop, sessions, tools, the SDK client |
 | `@modelcontextprotocol/server`, `@modelcontextprotocol/node`, `zod`, dependencies of DeepSeek Harness's MCP client (through `runtime/dsh.mjs` `importDshDependency`) | `features/mcp/e2e/fixture-server.mjs` | The MCP server the end-to-end tests run |
+| `playwright-core`, a dependency of the `@playwright/mcp` that DeepSeek Harness's experimental Playwright plugin installs (through `runtime/dsh.mjs` `importDshDependencyOf`), driving a Chrome or Chromium of the machine | `tools/browser/plugin.mjs` | The browser the browser tools drive |
+| Node's `node:sqlite`, with its full-text search (FTS5) | `tools/knowledge/store.mjs` | The knowledge index: passages searched by words; vectors are kept beside them and compared in JavaScript |
 
 ## What the engine does not do
 

@@ -6,8 +6,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-/** The live models, each under one dollar per million tokens on OpenRouter. */
-export const LIVE_MODELS = { primary: "qwen/qwen4-35b-a3b", second: "qwen/qwen3.5-9b" };
+/**
+ * The live models, each under one dollar per million tokens on OpenRouter: two chat models, and an embeddings model
+ * for the tests whose definition declares the `embeddings` service (`liveHarness`, `services: { embeddings: {} }`).
+ */
+export const LIVE_MODELS = { primary: "qwen/qwen4-35b-a3b", second: "qwen/qwen3.5-9b", embeddings: "baai/bge-base-en-v1.5" };
 
 /** Tries a live test gets: live models vary from run to run (docs/testing.md). */
 export const LIVE_TRIES = 3;

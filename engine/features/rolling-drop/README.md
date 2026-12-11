@@ -19,7 +19,7 @@ Behaviors: `oldest-first`, `pairs-together`, `under-trim-target`, `placeholder-b
 
 [plugin.mjs](plugin.mjs), at the root, provides `littlewhaleRollingDrop.run(agent, job)` to compaction-strategy: [rules.mjs](rules.mjs) `planDrop` takes eviction units (a user turn with what follows it) oldest first, pass after pass, each pass at least 5% when a headroom is kept, and the spans go through compaction-strategy's transaction (a `compaction/prune`, then a replace with the marker). The placeholder is a gateway transform ([transforms.mjs](transforms.mjs)), priced by the token budget. A turn counts when the user wrote it; the runtime's context reminders do not.
 
-When the conversation archive (not part of this group) is mounted, `littlewhaleArchive.searchable(agent)` makes the notice name `search_conversation` and keeps 2048 tokens for recalling dropped turns; that feature does not exist yet, so no end-to-end test covers it. Nodes the [instruction-pins](../instruction-pins/README.md) feature protects (`littlewhalePins.protects`) are never dropped; its tests cover that.
+When the [conversation archive](../conversation-archive/README.md) is mounted and searchable for the agent, `littlewhaleArchive.searchable(agent)` makes the notice end `Search them with knowledge_search, scope "conversation".` and keeps 2048 tokens for recalling dropped turns; the conversation-archive feature's tests cover it. Nodes the [instruction-pins](../instruction-pins/README.md) feature protects (`littlewhalePins.protects`) are never dropped; its tests cover that.
 
 ## What it took from which project
 

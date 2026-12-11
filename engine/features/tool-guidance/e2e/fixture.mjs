@@ -1,5 +1,5 @@
 // Test tools standing in for tools the engine's families do not have but the guidance speaks of: Unsloth Studio's
-// `web_search`, `update_memory`, `search_knowledge_base`, and `search_conversation`. Each returns "ok". Mounted in
+// `update_memory` (`web_search` is the web family's, `knowledge_search` the knowledge family's). Each returns "ok". Mounted in
 // the agent's preset by the fixture family `namedTools` (below), which the tests of this folder name in `families`;
 // an agent offers the ones its `tools` list. Also a fixture feature providing the `littlewhaleAttachments` service
 // with fixed document names. Not a test file itself.
@@ -9,7 +9,7 @@ export const name = "littlewhale-named-tools-fixture";
 export const inject = ["tools"];
 
 /** The tools the fixture family registers. */
-export const NAMED_TOOLS = ["web_search", "update_memory", "search_knowledge_base", "search_conversation"];
+export const NAMED_TOOLS = ["update_memory"];
 
 /** The fixture family. */
 export const namedTools = {

@@ -171,9 +171,9 @@ test("a working harness's note reaches its users and leaves the run as it was", 
 
 test("the engine's notes about a harness show once each, as its own, and are nobody's input", () => {
   const talking = sendFromUser(run, "Make it", "t0").run;
-  const noticed = harnessNotice(talking, "a", "Coder: the engine does not run python yet.", { level: "warn", at: "t1" }).run;
-  assert.deepEqual(noticed.messages.at(-1), { id: "m2", from: "a", to: ["u"], text: "Coder: the engine does not run python yet.", at: "t1", notice: "warn" });
-  assert.equal(harnessNotice(noticed, "a", "Coder: the engine does not run python yet.").run.messages.length, 2);
+  const noticed = harnessNotice(talking, "a", "Coder: the engine does not run no_family_tool yet.", { level: "warn", at: "t1" }).run;
+  assert.deepEqual(noticed.messages.at(-1), { id: "m2", from: "a", to: ["u"], text: "Coder: the engine does not run no_family_tool yet.", at: "t1", notice: "warn" });
+  assert.equal(harnessNotice(noticed, "a", "Coder: the engine does not run no_family_tool yet.").run.messages.length, 2);
   assert.equal(inputFor(noticed, "a"), "Make it");
   assert.deepEqual([noticed.turn, noticed.waitingOn], [talking.turn, talking.waitingOn]);
 });

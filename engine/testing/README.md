@@ -61,6 +61,8 @@ test("a read outside the environment is refused by the environment rule", async 
 | `providerURL(baseURL)` | The address the provider is reached at, given the scripted model's own: a proxy in front of it, to make the provider unreachable and bring it back |
 | `client` | What the node's client answers: `{ approvals, questions }`, and the tools it runs (`tools`) |
 | `mcpServers` | The definition's MCP servers; agents name theirs in `mcpServers` |
+| `services` | The definition's services, by id, each on the scripted provider with the model `<id>` unless it names another (`servicesOf`): `services: { embeddings: {} }`. A live harness gives `embeddings` the live embeddings model |
+| `endpoints` | The scripted model's answers of its other endpoints, such as `{ embeddings: (request) => answer }`, to set the vectors a test needs |
 | `secrets` | Secrets besides the scripted provider's key, such as an MCP server's (`{ "mcp:<name>": { env, headers } }`) |
 | `files` | `{ "<path>": "<text>" }` placed in the environment before the node opens |
 | `features` | The features the engine mounts: ids of the registry or feature objects (a test's fixture), in the registry's order then the objects in the order named; `"all"` for the whole registry; none when left out |
@@ -89,7 +91,7 @@ A test that acts while an agent works holds the model's answer with the step opt
 
 ### Live tests
 
-[`live.mjs`](live.mjs) holds the live models (`LIVE_MODELS.primary` `qwen/qwen4-35b-a3b`, `LIVE_MODELS.second` `qwen/qwen3.5-9b`), `e2eMode()` (`LITTLEWHALE_E2E`: `scripted` by default, `live`, or `all`), and `liveKey()`, which reads the OpenRouter provider's key from `~/.littlewhale/providers.json`. The key goes to the engine as a node secret only; it is never printed or written.
+[`live.mjs`](live.mjs) holds the live models (`LIVE_MODELS.primary` `qwen/qwen4-35b-a3b`, `LIVE_MODELS.second` `qwen/qwen3.5-9b`, and `LIVE_MODELS.embeddings` `baai/bge-base-en-v1.5`, OpenRouter's embeddings model for a harness that declares the `embeddings` service), `e2eMode()` (`LITTLEWHALE_E2E`: `scripted` by default, `live`, or `all`), and `liveKey()`, which reads the OpenRouter provider's key from `~/.littlewhale/providers.json`. The key goes to the engine as a node secret only; it is never printed or written.
 
 ```js
 liveTest("a live small model asked to create a file writes it with the given content", async (t, live) => {

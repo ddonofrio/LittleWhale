@@ -50,7 +50,7 @@ test("a call within its cap is allowed; one past it is denied with the cap's tex
 
 test("render_html and the knowledge-base searches get Unsloth Studio's texts; other tools a sentence naming the cap", () => {
   assert.equal(capText("render_html", 1), RENDER_HTML_REPEAT_TEXT);
-  assert.equal(capText("search_conversation", 3), KNOWLEDGE_SEARCH_CAP_TEXT);
+  assert.equal(capText("knowledge_search", 3), KNOWLEDGE_SEARCH_CAP_TEXT);
   assert.equal(capText("write", 1), "This call was not run because write may run at most 1 time in a turn, and it already has. Continue with the results you have, and do not call write again this turn.");
   assert.match(capText("write", 3), /at most 3 times in a turn/);
 });

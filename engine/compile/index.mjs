@@ -6,7 +6,7 @@
 import { leadOf } from "../definition/check.mjs";
 import { requestFieldsTransform } from "../gateway/request-fields.mjs";
 import { platformRows, presetId, presetRow, runtimeRows } from "./baseline.mjs";
-import { GATEWAY_KEY, GATEWAY_KEY_ENV, runtimeRoutes } from "./providers.mjs";
+import { GATEWAY_KEY, GATEWAY_KEY_ENV, runtimeRoutes, serviceRoutes } from "./providers.mjs";
 
 /** @typedef {import("../definition/types.mjs").Definition} Definition */
 /** @typedef {import("../definition/types.mjs").Agent} Agent */
@@ -21,17 +21,19 @@ const NEED_TEXT = {
   client: (what) => `a client that answers ${what}, and this node's client does not`,
   platform: (what, platform) => `the ${what} platform, and this node runs on ${platform}`,
   binary: (names) => `${names.length > 1 ? `one of the programs ${names.join(", ")}` : `the program ${names[0]}`}, and this machine has none on its PATH`,
+  service: (id) => `the ${id} service, and the harness's definition names no model for it (services.${id})`,
 };
 
 /**
  * Why a node cannot run a tool, or null when it can.
  * @param {{ needs?: object }} tool
- * @param {{ client: Record<string, unknown>, platform: string, binaries?: (name: string) => boolean }} node  `binaries` says
- *   whether a program is on the PATH; a node without it has every program
+ * @param {{ client: Record<string, unknown>, platform: string, binaries?: (name: string) => boolean, services?: Record<string, unknown> }} node  `binaries` says
+ *   whether a program is on the PATH; a node without it has every program. `services`: the definition's services
  * @returns {string | null}  what is missing, as NEED_TEXT words it
  */
-export function missingNeed(tool, { client, platform, binaries = () => true }) {
+export function missingNeed(tool, { client, platform, binaries = () => true, services = {} }) {
   const needs = tool.needs ?? {};
+  if (needs.service && !services?.[needs.service]) return NEED_TEXT.service(needs.service);
   if (needs.client && !client?.[needs.client]) return NEED_TEXT.client(needs.client);
   if (needs.platform) {
     const fits = needs.platform === "posix" ? platform !== "win32" : platform === needs.platform;
@@ -72,8 +74,9 @@ function rowSet(where) {
         if (typeof row?.id !== "string" || !row.id) throw new Error(`${owner} returned a row without an id for ${where}; give every row an id.`);
         const known = rows.get(row.id);
         if (known) {
-          // The same family gives the same root row for each agent it serves; that row is mounted once.
-          if (known.owner === owner && same(known.row, row)) continue;
+          // The same family gives the same root row for each agent it serves, and features and families may give
+          // the same row of a service they share (the knowledge index); a row given identically is mounted once.
+          if (same(known.row, row)) continue;
           throw new Error(`${known.owner} and ${owner} both set the row "${row.id}" in ${where}. Give one of them another id.`);
         }
         rows.set(row.id, { row, owner });
@@ -176,7 +179,7 @@ export function compile({ definition, features, families, paths, node, baseURLs,
       const tools = [];
       for (const tool of family.tools) {
         if (!agent.tools.includes(tool.id)) continue;
-        const missing = missingNeed(tool, { client, platform, binaries });
+        const missing = missingNeed(tool, { client, platform, binaries, services: definition.services });
         if (missing) notes.push(`The tool ${tool.id} is not offered to ${agent.name}: it needs ${missing}.`);
         else tools.push(tool.id);
       }
@@ -212,6 +215,7 @@ export function compile({ definition, features, families, paths, node, baseURLs,
     lead: presetId(lead.id),
     presets,
     expected: { rows: [], presets: Object.keys(presets) },
+    services: serviceRoutes(definition, baseURLs),
   });
   const inserted = [...engine.before, ...presetRows, ...engine.after, ...contributed];
   for (const row of [...engine.before, ...engine.after]) {

@@ -99,13 +99,13 @@ export function requestBytes({ messages, tools = [] }) {
 
 /**
  * The note after a thought the window cut: Unsloth Studio's `note` (cut_thought.py).
- * @param {boolean} searchable  whether search_conversation can find the thought
+ * @param {boolean} searchable  whether the conversation archive can find the thought (knowledge_search's conversation scope)
  * @param {string | null} transcriptPath  where the transcript is, when one is kept
  * @returns {string}
  */
 export function cutThoughtNote(searchable, transcriptPath) {
   const where = [];
-  if (searchable) where.push("re-check via search_conversation");
+  if (searchable) where.push('re-check via knowledge_search (scope "conversation")');
   if (transcriptPath) where.push(`read the transcript at ${transcriptPath}`);
   if (!where.length) return "The previous model stopped thinking before it answered. Continue the work and answer the user's request.";
   return `The previous model stopped thinking, so ${where.join(" or ")} and continue work.`;

@@ -1,7 +1,7 @@
 // The tool-guidance feature's Cordis plugin, mounted in each agent's preset. It registers one system-prompt
 // section whose text is computed at each assembly from the tools the agent is offered there, and, unless the mode
 // keeps them, empties DeepSeek Harness's own tool sections in the `system-prompt/assemble` waterfall. The
-// compaction nudge follows the session's compaction records; the grounding nudge names the documents the
+// compaction nudge follows the session's compaction records and needs the conversation archive (`littlewhaleArchive`); the grounding nudge names the documents the
 // `littlewhaleAttachments` service lists for the session, when a feature provides one. The texts are rules.mjs.
 import { isDshToolSection, registerSection } from "../system-prompt-assembly/sections.mjs";
 import { compactionNudge, groundingNudge, isCompact, littlewhaleGuidance, unslothNudge } from "./rules.mjs";
@@ -38,7 +38,11 @@ export function apply(ctx, config) {
     const parts = [];
     if (config.mode === "littlewhale") parts.push(littlewhaleGuidance({ names, compact }));
     if (config.mode === "unsloth-nudge") parts.push(unslothNudge({ names, compact }));
-    if (config.compaction) parts.push(compactionNudge(names, compactions.get(String(context.session?.id)) ?? { compacted: false, checkpoint: false }));
+    if (config.compaction) {
+      // The conversation archive's scope of knowledge_search, when that feature is mounted and searchable for the agent.
+      const searchable = Boolean(context.agent && ctx.get("littlewhaleArchive")?.searchable?.(context.agent));
+      parts.push(compactionNudge(names, compactions.get(String(context.session?.id)) ?? { compacted: false, checkpoint: false }, searchable));
+    }
     if (config.grounding) {
       /** @type {AttachmentsService | undefined} */
       const attachments = ctx.get("littlewhaleAttachments");

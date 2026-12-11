@@ -66,9 +66,11 @@ test("the roster cleans, escapes, cuts, and counts the names left out", () => {
 
 test("the grounding and compaction nudges need their tools", () => {
   assert.equal(groundingNudge(new Set(), ["a"]), "");
-  assert.match(groundingNudge(new Set(["search_knowledge_base"]), []), /^The user has attached documents.*relevant\.$/);
-  assert.equal(compactionNudge(new Set(["search_conversation"]), { compacted: false, checkpoint: false }), "");
-  assert.equal(compactionNudge(new Set(["search_conversation"]), { compacted: true, checkpoint: true }), `${COMPACTED_NUDGE} ${CHECKPOINT_NUDGE}`);
+  assert.match(groundingNudge(new Set(["knowledge_search"]), []), /^The user has attached documents.*You can also call knowledge_search to look for more\..*relevant\.$/);
+  assert.equal(compactionNudge(new Set(["knowledge_search"]), { compacted: false, checkpoint: false }), "");
+  assert.equal(compactionNudge(new Set(["knowledge_search"]), { compacted: true, checkpoint: true }), `${COMPACTED_NUDGE} ${CHECKPOINT_NUDGE}`);
+  assert.equal(compactionNudge(new Set(["knowledge_search"]), { compacted: true, checkpoint: false }, false), "", "not without the conversation archive");
+  assert.match(COMPACTED_NUDGE, /call knowledge_search with scope "conversation" before answering/);
   assert.equal(compactionNudge(new Set(), { compacted: true, checkpoint: false }), "");
 });
 

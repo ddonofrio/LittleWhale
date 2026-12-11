@@ -78,6 +78,7 @@ export default {
     { id: "allowed-domains", text: "With only docs.python.org allowed, web_fetch of another site is refused and the system prompt holds the Only search or fetch these domains line.", on: "scripted" },
     { id: "credentials-url", text: "A URL with credentials (https://user:pw@host/) is refused with Blocked: URL credentials or encoded hostnames are not allowed.", on: "scripted" },
     { id: "metadata-refused", text: "web_fetch of a cloud metadata address is refused under every policy.", on: "scripted" },
+    { id: "search-scoped", text: "web_search counts as a web tool: an agent with it, with or without web_fetch, reads the website policy once in its system prompt, its queries are scoped to the allowed domains, and refused results are dropped.", on: "scripted" },
   ],
   /**
    * The plugin's root row, and a note when the launcher is not mounted.

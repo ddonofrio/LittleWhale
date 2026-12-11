@@ -3,7 +3,7 @@
 // engine shares each module instance with the runtime instead of loading a second copy. It also reads the model
 // catalog of the pi-ai package DeepSeek Harness routes through. It starts nothing and holds no state but a cache.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** The vendored DeepSeek Harness next to `engine/`, used when no other folder is given. */
@@ -136,6 +136,31 @@ export function importDshDependency(folder, specifier, vendor = currentVendor())
   const name = parts.slice(0, length).join("/");
   const subpath = parts.length > length ? `./${parts.slice(length).join("/")}` : ".";
   const root = realpathSync(join(vendor, "packages", folder, "node_modules", name));
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const target = manifest.exports === undefined ? (subpath === "." ? (manifest.module ?? manifest.main ?? "index.js") : subpath) : exportTarget(manifest.exports, subpath);
+  if (!target) throw new Error(`${name} does not export ${subpath} to an ES module import.`);
+  return import(pathToFileURL(join(root, target)).href);
+}
+
+/**
+ * Import a package that a dependency of one of DeepSeek Harness's packages depends on, as that dependency resolves
+ * it: from the `node_modules` folder that holds the dependency, by its ES module entry. The browser family reaches
+ * `playwright-core` this way, through the `@playwright/mcp` of DeepSeek Harness's experimental Playwright plugin.
+ * @param {string} folder  the depending package's folder under `packages/`, such as `experimental/browser-use-playwright-mcp`
+ * @param {string} via  its dependency, such as `@playwright/mcp`
+ * @param {string} specifier  a package name with an optional subpath, such as `playwright-core`
+ * @param {string} [vendor]
+ * @returns {Promise<any>}  the module's namespace
+ */
+export function importDshDependencyOf(folder, via, specifier, vendor = currentVendor()) {
+  const parts = specifier.split("/");
+  const length = specifier.startsWith("@") ? 2 : 1;
+  const name = parts.slice(0, length).join("/");
+  const subpath = parts.length > length ? `./${parts.slice(length).join("/")}` : ".";
+  const viaRoot = realpathSync(join(vendor, "packages", folder, "node_modules", via));
+  // The node_modules folder holding `via` holds its dependencies too, as pnpm lays them out.
+  const modules = viaRoot.slice(0, viaRoot.lastIndexOf(`${sep}node_modules${sep}`) + `${sep}node_modules`.length);
+  const root = realpathSync(join(modules, name));
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   const target = manifest.exports === undefined ? (subpath === "." ? (manifest.module ?? manifest.main ?? "index.js") : subpath) : exportTarget(manifest.exports, subpath);
   if (!target) throw new Error(`${name} does not export ${subpath} to an ES module import.`);

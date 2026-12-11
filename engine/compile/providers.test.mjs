@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GATEWAY_KEY_ENV, gatewayRoutes, reasoningEfforts, routeName, runtimeRoutes } from "./providers.mjs";
+import { GATEWAY_KEY_ENV, gatewayRoutes, reasoningEfforts, routeName, runtimeRoutes, serviceRoutes } from "./providers.mjs";
 
 /** A catalog that knows openrouter's `known/chat` (OpenAI-compatible) and `known/claude` (Anthropic). */
 const catalog = (kind) => (kind === "openrouter" ? new Map([["known/chat", "openai-completions"], ["known/claude", "anthropic-messages"]]) : null);
@@ -28,6 +28,17 @@ test("the gateway routes hold each used provider's address and protocol, without
     ],
     problems: [],
   });
+});
+
+test("a provider only a service names has a gateway route, and no runtime route", () => {
+  const def = {
+    ...definition([{ id: "chat", kind: "custom", api: "openai", baseURL: "http://127.0.0.1:9/v1" }, { id: "vectors", kind: "openrouter", api: "openai", baseURL: "" }], [["chat", "m"]]),
+    services: { embeddings: { providerId: "vectors", modelId: "baai/bge-base-en-v1.5" } },
+  };
+  assert.deepEqual(gatewayRoutes(def).routes.map((route) => route.id), ["chat", "vectors"]);
+  assert.deepEqual(Object.keys(runtimeRoutes(def, { baseURLs: { chat: "http://g/chat", vectors: "http://g/vectors" }, catalog }).names), ["chat"]);
+  assert.deepEqual(serviceRoutes(def, { vectors: "http://g/t/vectors" }), { embeddings: { providerId: "vectors", modelId: "baai/bge-base-en-v1.5", baseURL: "http://g/t/vectors", api: "openai", settings: {} } });
+  assert.deepEqual(serviceRoutes(def, {}), {});
 });
 
 test("a provider without an address is a problem naming it", () => {

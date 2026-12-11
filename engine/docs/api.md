@@ -41,7 +41,7 @@ Returns an engine. It throws when DeepSeek Harness is not built, with the comman
 |---|---|
 | `definition` | The harness to run ([concepts.md](concepts.md)). Required |
 | `environment.folder` | The only folder the node's agents may read and write. Created when missing. Required |
-| `secrets` | `{ "<provider id>": "<api key>" }`, and an MCP server's secrets under `mcp:<name>` ([below](#mcp-servers)). Kept on the host side |
+| `secrets` | `{ "<provider id>": "<api key>" }`, and an MCP server's secrets under `mcp:<name>` ([below](#mcp-servers)). Kept on the host side. A provider the definition's `services` name (an embeddings model, say) takes its key here like any other |
 | `id` | The node's id, a short name unique in this engine. Default: a new one |
 | `session` | The id of a session this definition's lead agent ran before, to continue it |
 | `client` | What the client can do: `{ questions: true, approvals: true, shows: ["html", "chart", "file"], tools: [...] }`; `tools` are the tools it runs itself ([below](#client-tools)). Default: none of them |

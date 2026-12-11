@@ -30,5 +30,5 @@ test("a request's bytes count its messages and tools as UTF-8", () => {
 
 test("the cut-thought note names where the thought can be found, or none", () => {
   assert.equal(cutThoughtNote(false, null), "The previous model stopped thinking before it answered. Continue the work and answer the user's request.");
-  assert.equal(cutThoughtNote(true, "/t/x.md"), "The previous model stopped thinking, so re-check via search_conversation or read the transcript at /t/x.md and continue work.");
+  assert.equal(cutThoughtNote(true, "/t/x.md"), 'The previous model stopped thinking, so re-check via knowledge_search (scope "conversation") or read the transcript at /t/x.md and continue work.');
 });

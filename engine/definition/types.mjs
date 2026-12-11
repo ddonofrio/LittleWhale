@@ -133,6 +133,15 @@
  * @property {Record<string, Record<string, unknown>>} options  feature id → option id → value
  * @property {Record<string, Record<string, Record<string, unknown>>>} agentOptions  agent id → feature id → option id → value, for options declared `perAgent`
  * @property {McpServer[]} [mcpServers]  the MCP servers its agents may be given; present only when the definition gives them
+ * @property {Record<string, Service>} [services]  models that are not chat models, by service id (`embeddings`, `image`,
+ *   `video`, `speech`, `transcription`); present only when the definition gives them (services.mjs)
+ */
+
+/**
+ * A model that is not a chat model, which tools that need its service reach through the gateway.
+ * @typedef {object} Service
+ * @property {string} providerId  the id of one of the definition's providers
+ * @property {string} modelId  the model's id at that provider
  */
 
 /**
@@ -216,7 +225,8 @@
  * One tool of a family.
  * @typedef {object} Tool
  * @property {string} id  the tool's id in the tool library
- * @property {{binary?: string | string[], provider?: string, client?: string, platform?: string}} [needs]  `binary`: a program on the PATH, or a list of which any one will do
+ * @property {{binary?: string | string[], provider?: string, client?: string, platform?: string, service?: string}} [needs]  `binary`: a program on the PATH, or a list of which any one will do;
+ *   `service`: a service the definition must name (services.mjs), such as `embeddings`
  * @property {ToolClass[]} classes
  * @property {(string | {arg: string, as?: "path" | "glob" | "patch"})[]} [paths]  the arguments that name files or folders:
  *   a place such as `"file_path"` or `"files[].path"`, or `{ arg, as }` for a glob pattern or a patch (arguments.mjs)

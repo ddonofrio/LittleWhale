@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_VENDOR, dshPluginURL, exportTarget, importDshDependency } from "./dsh.mjs";
+import { DEFAULT_VENDOR, dshPluginURL, exportTarget, importDshDependency, importDshDependencyOf } from "./dsh.mjs";
 
 test("a package's plugin URL is its built entry under the given DeepSeek Harness folder", () => {
   assert.equal(dshPluginURL("lsp/tool-lsp", "/opt/dsh"), "file:///opt/dsh/packages/lsp/tool-lsp/lib/index.js");
@@ -25,4 +25,9 @@ test("a dependency of a DeepSeek Harness package is imported from that package's
   assert.equal(typeof z.object, "function");
   const { serveStdio } = await importDshDependency("mcp/mcp-client", "@modelcontextprotocol/server/stdio");
   assert.equal(typeof serveStdio, "function");
+});
+
+test("a dependency of a DeepSeek Harness package's dependency is imported from the folder that holds them both", { skip: !existsSync(`${DEFAULT_VENDOR}/packages/experimental/browser-use-playwright-mcp/node_modules/@playwright/mcp`) }, async () => {
+  const { chromium } = await importDshDependencyOf("experimental/browser-use-playwright-mcp", "@playwright/mcp", "playwright-core");
+  assert.equal(typeof chromium.launch, "function");
 });

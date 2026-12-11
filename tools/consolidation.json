@@ -2,14 +2,6 @@
   "about": "The tool library's consolidation to one tool per job, as engine/docs/provenance.md records it. `tools` has one entry per tool file the library held before: kept; merged, with `into`, the library paths of the tools that do its job now; or left out, with `reason`. `pending` lists LittleWhale's merged tools whose files their families have not written yet. See tools/README.md.",
   "pending": [
     {
-      "path": "littlewhale/knowledge/knowledge-search.json",
-      "id": "knowledge_search",
-      "merges": [
-        "vendor/kilo/knowledge/semantic-search.json",
-        "vendor/unsloth-studio/knowledge/search-knowledge-base.json"
-      ]
-    },
-    {
       "path": "littlewhale/media/generate-image.json",
       "id": "generate_image",
       "merges": [
@@ -116,6 +108,11 @@
     {
       "path": "littlewhale/memory/write-context.json",
       "id": "write_context",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/knowledge/knowledge-search.json",
+      "id": "knowledge_search",
       "decision": "kept"
     },
     {
@@ -1063,8 +1060,9 @@
       "id": "search_conversation",
       "decision": "merged",
       "into": [
-        "vendor/deepseek-harness/knowledge/session-search.json"
-      ]
+        "littlewhale/knowledge/knowledge-search.json"
+      ],
+      "note": "Unsloth Studio searches compacted turns with a tool of their own; knowledge_search searches them as its conversation scope, over the same index as the files"
     },
     {
       "path": "vendor/unsloth-studio/knowledge/search-knowledge-base.json",

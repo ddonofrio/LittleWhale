@@ -12,6 +12,9 @@ import { isIP } from "node:net";
 import { domainToASCII } from "node:url";
 import { METADATA_HOSTS } from "../provider-connections/rule.mjs";
 
+/** Web tools that name no address but reach the web: their queries are scoped, not checked (`scopeSearchQuery`). */
+export const SEARCH_TOOLS = ["web_search"];
+
 /** The choices of `shellNetwork`. */
 export const SHELL_NETWORKS = ["allow", "public-only", "allowlist", "deny"];
 

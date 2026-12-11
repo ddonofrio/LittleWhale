@@ -48,7 +48,7 @@ export const FEATURE_GROUPS = [
   {
     id: "integrations",
     title: "Integrations",
-    features: ["mcp", "client-tools", "scheduling", "background-jobs", "computer-use-policy", "browser-agent-policy", "deep-research-mode"],
+    features: ["mcp", "client-tools", "scheduling", "background-jobs", "web-search", "computer-use-policy", "browser-agent-policy", "deep-research-mode"],
   },
   { id: "sessions", title: "Sessions", features: ["session-store", "session-titles", "cost-accounting"] },
 ];

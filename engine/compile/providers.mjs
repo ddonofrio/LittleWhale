@@ -2,6 +2,7 @@
 // provider's address and wire format, without keys), and the `llm-pi-ai` routes the runtime is given, which point
 // at the gateway. Pure functions: the installed model catalog is passed in. Ported from web/runtime/dsh-patch.mjs
 // (routes, uncatalogued models) and web/public/provider-catalog.js (each kind's address).
+import { serviceProviderIds } from "../definition/services.mjs";
 
 /** The address and wire format of each provider kind DeepSeek Harness's pi-ai catalog serves, by kind. */
 export const PROVIDER_KINDS = {
@@ -68,7 +69,7 @@ export function usedProviders(definition) {
 }
 
 /**
- * The routes the gateway forwards to, one per provider the agents use, without keys: the host adds each key from
+ * The routes the gateway forwards to, one per provider the agents or the services use, without keys: the host adds each key from
  * the node's secrets. A provider with no address is left out and named in `problems`.
  * @param {import("../definition/types.mjs").Definition} definition
  * @returns {{ routes: { id: string, api: string, baseURL: string }[], problems: string[] }}
@@ -76,7 +77,9 @@ export function usedProviders(definition) {
 export function gatewayRoutes(definition) {
   const routes = [];
   const problems = [];
-  for (const provider of usedProviders(definition)) {
+  // The providers of the definition's services too (definition/services.mjs), which no agent may use for chat.
+  const named = new Set([...usedProviders(definition).map((provider) => provider.id), ...serviceProviderIds(definition)]);
+  for (const provider of definition.providers.filter((item) => named.has(item.id))) {
     const baseURL = providerAddress(provider);
     if (!baseURL) {
       problems.push(`The provider "${provider.id}" has no base URL, and its kind "${provider.kind}" has none of its own. Give it a baseURL.`);
@@ -176,4 +179,23 @@ export function runtimeRoutes(definition, { baseURLs, catalog }) {
     routes[name] = route;
   }
   return { routes, names, notes };
+}
+
+/**
+ * Where the runtime reaches each service of the definition (runtime/services.mjs): the gateway's URL of its
+ * provider, the provider's wire format, the model, and the service's other settings. A service whose provider has
+ * no gateway URL is left out.
+ * @param {import("../definition/types.mjs").Definition} definition
+ * @param {Record<string, string>} baseURLs  the gateway's URL for each provider id
+ * @returns {Record<string, { providerId: string, modelId: string, baseURL: string, api: string, settings: Record<string, unknown> }>}
+ */
+export function serviceRoutes(definition, baseURLs) {
+  const out = {};
+  for (const [id, service] of Object.entries(definition.services ?? {})) {
+    const { providerId, modelId, ...settings } = service;
+    const provider = definition.providers.find((item) => item.id === providerId);
+    if (!provider || !baseURLs[providerId]) continue;
+    out[id] = { providerId, modelId, baseURL: baseURLs[providerId], api: provider.api, settings };
+  }
+  return out;
 }

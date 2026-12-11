@@ -43,8 +43,8 @@ export const TOOL_LEVERS = {
   terminal: "run a shorter command",
   render_html: "render a smaller page",
   web_search: "ask a narrower question",
-  search_knowledge_base: "ask a narrower question",
-  search_conversation: "ask a narrower question",
+  // Unsloth Studio's search_knowledge_base and search_conversation, both knowledge_search here.
+  knowledge_search: "ask a narrower question",
 };
 const TOOL_ALIASES = { write: "edit_file", edit: "edit_file", apply_patch: "edit_file", run_code: "python", bash: "terminal" };
 

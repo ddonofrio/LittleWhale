@@ -5,6 +5,7 @@
 
 import { checkAgentMcpServers, checkMcpServers } from "./mcp-servers.mjs";
 import { allowedText, validValue } from "./options.mjs";
+import { checkServices } from "./services.mjs";
 import { DEFAULT_PRESET, PRESETS, presetValues } from "./presets.mjs";
 
 /** @typedef {import("./types.mjs").Definition} Definition */
@@ -13,7 +14,7 @@ import { DEFAULT_PRESET, PRESETS, presetValues } from "./presets.mjs";
 /** @typedef {import("./types.mjs").Problem} Problem */
 
 /** The fields of a definition, in the order the completed definition holds them. */
-const FIELDS = ["version", "name", "preset", "providers", "agents", "swarms", "options", "agentOptions", "mcpServers"];
+const FIELDS = ["version", "name", "preset", "providers", "agents", "swarms", "options", "agentOptions", "mcpServers", "services"];
 const PROVIDER_FIELDS = ["id", "kind", "api", "baseURL"];
 const AGENT_FIELDS = ["id", "name", "description", "toolDescription", "models", "prompt", "tools", "mcpServers"];
 const MODEL_FIELDS = ["providerId", "modelId", "effort", "efforts", "sampling", "name", "contextWindow", "maxOutput", "input", "price"];
@@ -124,7 +125,10 @@ export function checkDefinition(value, { features = [], families = [] } = {}) {
   const options = checkOptions(value.options, features, preset, report);
   const agentOptions = checkAgentOptions(value.agentOptions, features, agentIds, report);
 
-  const definition = { version: 1, name, preset, providers, agents, swarms, options, agentOptions, ...(value.mcpServers !== undefined ? { mcpServers } : {}) };
+  // Models that are not chat models, for the tools that need them (definition/services.mjs).
+  const services = checkServices(value.services, providerIds, report);
+
+  const definition = { version: 1, name, preset, providers, agents, swarms, options, agentOptions, ...(value.mcpServers !== undefined ? { mcpServers } : {}), ...(value.services !== undefined ? { services } : {}) };
   const structural = problems.some((problem) => /^(agents|swarms)\b/.test(problem.path));
   if (swarms.length && !structural && !leadOf(definition)) {
     report("swarms", "No agent can lead this harness: the lead is the first agent, in swarm order, that starts on launch and has a model. Give a model to an agent that starts on launch, or let an agent with a model start on launch.");

@@ -128,14 +128,17 @@ export function unslothNudge({ names, compact }) {
 
 // --- Grounding and compaction nudges -------------------------------------------------------------------------
 
+// Unsloth Studio's three nudges name its search_knowledge_base and search_conversation tools; here they name
+// knowledge_search, whose "conversation" scope searches what compaction removed.
+
 /** `_RAG_GROUNDING_NUDGE`. */
-export const GROUNDING_NUDGE = "The user has attached documents to this conversation. Relevant passages are retrieved and provided to you automatically; base your answer on them and cite them. You can also call search_knowledge_base to look for more. Do not answer from memory when the attached documents are relevant.";
+export const GROUNDING_NUDGE = "The user has attached documents to this conversation. Relevant passages are retrieved and provided to you automatically; base your answer on them and cite them. You can also call knowledge_search to look for more. Do not answer from memory when the attached documents are relevant.";
 
 /** `_COMPACTED_SESSION_NUDGE`. */
-export const COMPACTED_NUDGE = "This conversation is long, so older turns have been removed from your context. The relevant ones are retrieved and shown to you automatically when that happens. If the user refers to something you cannot see, call search_conversation before answering. Never tell the user you have no record of an earlier turn, and never assume the conversation began where your visible context begins.";
+export const COMPACTED_NUDGE = "This conversation is long, so older turns have been removed from your context. The relevant ones are retrieved and shown to you automatically when that happens. If the user refers to something you cannot see, call knowledge_search with scope \"conversation\" before answering. Never tell the user you have no record of an earlier turn, and never assume the conversation began where your visible context begins.";
 
 /** `_CHECKPOINT_SESSION_NUDGE`. */
-export const CHECKPOINT_NUDGE = "If a carried_forward block appears in this system prompt, the conversation was reset to free space: everything before that block is gone from your context and only the block was kept. It is a lossy record of the user's earlier instructions, not the conversation itself. Earlier turns are retrieved for you automatically on the turn the reset happens; on every later turn you must call search_conversation yourself to see them.";
+export const CHECKPOINT_NUDGE = "If a carried_forward block appears in this system prompt, the conversation was reset to free space: everything before that block is gone from your context and only the block was kept. It is a lossy record of the user's earlier instructions, not the conversation itself. Earlier turns are retrieved for you automatically on the turn the reset happens; on every later turn you must call knowledge_search with scope \"conversation\" yourself to see them.";
 
 /** The most names the roster lists. `_RAG_ROSTER_MAX_NAMES`. */
 export const ROSTER_MAX_NAMES = 40;
@@ -196,18 +199,20 @@ export function rosterSentence(rawNames) {
  * @returns {string}
  */
 export function groundingNudge(names, documents) {
-  return names.has("search_knowledge_base") ? GROUNDING_NUDGE + rosterSentence(documents) : "";
+  return names.has("knowledge_search") ? GROUNDING_NUDGE + rosterSentence(documents) : "";
 }
 
 /**
- * The compaction nudge, when the conversation-search tool is offered and the session was compacted; with the
- * checkpoint sentence when the last compaction was a checkpoint reset. Ported from `_apply_compaction_nudge`.
+ * The compaction nudge, when knowledge_search is offered and can search the agent's conversation (the conversation
+ * archive is searchable for it) and the session was compacted; with the checkpoint sentence when the last compaction
+ * was a checkpoint reset. Ported from `_apply_compaction_nudge`.
  * @param {Set<string>} names
  * @param {{ compacted: boolean, checkpoint: boolean }} session
+ * @param {boolean} [searchable]  whether knowledge_search's conversation scope finds the agent's dropped turns
  * @returns {string}
  */
-export function compactionNudge(names, { compacted, checkpoint }) {
-  if (!names.has("search_conversation") || !compacted) return "";
+export function compactionNudge(names, { compacted, checkpoint }, searchable = true) {
+  if (!names.has("knowledge_search") || !searchable || !compacted) return "";
   return checkpoint ? `${COMPACTED_NUDGE} ${CHECKPOINT_NUDGE}` : COMPACTED_NUDGE;
 }
 

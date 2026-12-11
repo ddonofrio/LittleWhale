@@ -26,7 +26,7 @@ export const RECALL_RESERVE = 2048;
  */
 export function dropNoticeText(turns, searchable) {
   const what = turns === 1 ? "1 earlier turn was" : `${turns} earlier turns were`;
-  return `[${what} dropped to free context.${searchable ? " Search them with search_conversation." : ""}]`;
+  return `[${what} dropped to free context.${searchable ? ' Search them with knowledge_search, scope "conversation".' : ""}]`;
 }
 
 /**

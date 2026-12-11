@@ -2,7 +2,7 @@
 
 ## What it does
 
-Where an agent's tools may reach on the network. A shell's programs reach any address, only public ones, only listed hosts, or none, through an egress proxy the [os-sandbox](../os-sandbox/README.md) feature's launcher points them at and, under OS isolation, holds them to. The web tools (those that declare `urls`, such as `web_fetch`) follow a website policy of allowed and blocked domains, which the agent's system prompt states. Cloud metadata services are refused to both. The gateway's own refusal of metadata hosts for providers (provider-connections) is separate.
+Where an agent's tools may reach on the network. A shell's programs reach any address, only public ones, only listed hosts, or none, through an egress proxy the [os-sandbox](../os-sandbox/README.md) feature's launcher points them at and, under OS isolation, holds them to. The web tools (those that declare `urls`, such as `web_fetch`, and `web_search`) follow a website policy of allowed and blocked domains, which the agent's system prompt states once. Cloud metadata services are refused to both. The gateway's own refusal of metadata hosts for providers (provider-connections) is separate.
 
 ## How to use it
 
@@ -15,14 +15,14 @@ Where an agent's tools may reach on the network. A shell's programs reach any ad
 
 Texts ([`rule.mjs`](rule.mjs)): web tool refusals in Unsloth Studio's words, prefixed `Error: ` by DeepSeek Harness (`Blocked: website access policy disallows a.example.com.`, `Blocked: URL credentials or encoded hostnames are not allowed.`, `Blocked: 169.254.169.254 is a cloud-metadata host.`, …); the proxy's `403` body (`LittleWhale sandbox: refused: localhost resolves to 127.0.0.1, …`); and the system prompt's lines (`Website access limits are enforced by the application.`, `Only search or fetch these domains and their subdomains: …`).
 
-Behaviors: `public-only`, `deny`, `allowlist`, `blocked-domain`, `allowed-domains`, `credentials-url`, `metadata-refused`.
+Behaviors: `public-only`, `deny`, `allowlist`, `blocked-domain`, `allowed-domains`, `credentials-url`, `metadata-refused`, `search-scoped`.
 
 ## How it works
 
 - [`plugin.mjs`](plugin.mjs) provides `littlewhaleEgress.launch(preset)`, which the launcher calls for each launch: nothing for `allow`; otherwise the agent's proxy ([`proxy.mjs`](proxy.mjs), started on the loopback interface at its first launch, closed with the plugin), its port, and the variables that send programs through it (`HTTP(S)_PROXY`, `ALL_PROXY`, `NO_PROXY` for loopback, an empty `.curlrc` and a `wgetrc` without `.netrc` in the environment's `.littlewhale/tmp/egress/<agent>`). Under OS isolation, the Seatbelt profile lets the command reach only the proxy's port (`deny`: nothing).
 - The proxy serves `CONNECT` and plain `http://`, resolves each host itself, checks every address, and dials only those, one after the other.
 - On `tools/pre-execute` of a web tool it checks each declared address; a system prompt section states the policy to an agent with a web tool; on `agent/created` it hides the web tools of an agent whose network is denied.
-- `scopeSearchQuery` (the `site:` scoping of a search) is ready for a search tool; the engine offers none yet.
+- `web_search` declares no address; it is a web tool by name (`SEARCH_TOOLS`), so it gets the policy's system prompt lines and is hidden under `deny`. Its backend (the [web-search](../web-search/README.md) feature's) applies `scopeSearchQuery`, the `site:` scoping of a query, and drops the results `urlRefusal` refuses; the web family hands it the agent's policy at compile time.
 
 ## What it took from which project
 

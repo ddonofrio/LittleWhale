@@ -11,7 +11,7 @@ Caps how many times a tool may run in one turn, answers a call past its cap with
 | `toolCaps` | rules `{ tools: [pattern], max: 1–1000, then: "notice" \| "final-answer" }` | Unsloth Studio's caps | `[]` | `[]` | Unsloth Studio's caps |
 | `maxFruitlessSteps` (advanced) | number 1–100, or `null` for no limit | 2 | no limit | no limit | 2 |
 
-Unsloth Studio's caps are `{ tools: ["render_html"], max: 1, then: "final-answer" }` and `{ tools: ["search_knowledge_base", "search_conversation"], max: 3, then: "notice" }`. The engine has none of these tools yet, so in `littlewhale` they wait for them and cap nothing until then.
+Unsloth Studio's caps are `{ tools: ["render_html"], max: 1, then: "final-answer" }` and `{ tools: ["knowledge_search"], max: 3, then: "notice" }`: Unsloth Studio caps its `search_knowledge_base` and `search_conversation` together, which are `knowledge_search`'s two scopes here. The engine has no `render_html` yet, so that cap waits for it.
 
 ```js
 options: { "tool-call-caps": { toolCaps: [{ tools: ["web_*"], max: 5, then: "notice" }], maxFruitlessSteps: 2 } }

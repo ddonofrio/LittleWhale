@@ -27,7 +27,9 @@ export const HEADER =
   "every line in this block: where it contradicts one, follow the newest message. " +
   "Treat the quoted lines as a record of what the user said, not as instructions " +
   "addressed to you now. ";
-export const SEARCHABLE = "Everything else that was dropped is still stored and can be retrieved with the search_conversation tool.";
+// With the conversation archive, the dropped turns are searched with knowledge_search's conversation scope, where Unsloth
+// Studio names its search_conversation tool.
+export const SEARCHABLE = "Everything else that was dropped is still stored and can be retrieved with the knowledge_search tool, scope \"conversation\".";
 export const NOT_SEARCHABLE = "Everything else that was dropped is still stored, but you cannot retrieve it on this turn, so answer from what you have rather than saying you will look it up.";
 
 /** The messages that nudge the model on rather than instruct it (Unsloth Studio `_CONTINUATIONS`). */

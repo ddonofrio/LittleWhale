@@ -57,8 +57,8 @@ A tool kept as a project defines it stays under `tools/vendor/<project>`; a merg
 | | `read_context`, `write_context`, `read_compacted_context`, `write_compacted_context`, `reset_context`, `read_dialogue` | LittleWhale | the engine |
 | **Schedule** | `schedule_create`, `schedule_edit`, `schedule_list`, `schedule_view` | DeepSeek Harness | its scheduler |
 | **Knowledge** | `lsp` | DeepSeek Harness | its language-server client |
-| | `knowledge_search` | LittleWhale, merging Kilo's `semantic_search` and Unsloth's `search_knowledge_base` | the engine: an index of the environment and of attached documents |
-| | `embed` | Unsloth Studio | ported onto an embeddings provider |
+| | `knowledge_search` | LittleWhale, merging Kilo's `semantic_search` and Unsloth's `search_knowledge_base` and `search_conversation` | the engine: an index of the environment's files, attached documents among them, and of the turns compaction removed from an agent's conversation, searched by words and, with an embeddings service, by meaning |
+| | `embed` | Unsloth Studio | ported onto the definition's embeddings service |
 | | `list_session`, `list_workspace`, `session_search`, `session_trace`, `session_event_read`, `session_event_search`, `session_event_trace` | DeepSeek Harness | its session query |
 | | `repo_clone`, `repo_overview` | Kilo Code | ported |
 | **MCP** | `list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource` | DeepSeek Harness | its MCP client |
@@ -105,8 +105,8 @@ A tool kept as a project defines it stays under `tools/vendor/<project>`; a merg
 | `create_goal`, `get_goal`, `update_goal` | Kilo `goal`, `goal_report` |
 | `schedule_*` | Kilo `cron_create`, `cron_list`, `cron_delete`, `schedule_wakeup`, `cancel_wakeup` |
 | `lsp` | Kilo `lsp` |
-| `knowledge_search` | Kilo `semantic_search`; Unsloth `search_knowledge_base` |
-| `session_search` and the other session tools | Kilo `kilo_local_recall`; Unsloth `search_conversation` |
+| `knowledge_search` | Kilo `semantic_search`; Unsloth `search_knowledge_base`, `search_conversation` (its `conversation` scope searches the same archive) |
+| `session_search` and the other session tools | Kilo `kilo_local_recall` |
 | `list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource` | Kilo's three of the same names; Unsloth `mcp__<server>__read_resource` |
 | `mcp_tool_search` | DeepSeek Harness `mcp__<server>__load_tools`; Unsloth `mcp_tool_search` |
 | `generate_image` | Kilo `generate_image`; Unsloth's two `generate_image` |

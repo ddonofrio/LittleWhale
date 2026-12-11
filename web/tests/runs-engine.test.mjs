@@ -265,7 +265,7 @@ test("an approval is held by the run, listed, answered, and marked once answered
 });
 
 test("what the engine says about a node shows in the run, once per text", async (t) => {
-  const s = await setUp(t, { agents: [{ ...AGENT, tools: [...AGENT.tools, "vendor/unsloth-studio/code/python.json"] }] });
+  const s = await setUp(t, { agents: [{ ...AGENT, tools: [...AGENT.tools, "test/made-up/no-family-tool.json"] }] });
   await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
   const node = await s.nodeOpened();
   node.emit("notice", { level: "warn", text: "The provider ignored top_k.", feature: null });
@@ -275,7 +275,7 @@ test("what the engine says about a node shows in the run, once per text", async 
   assert.deepEqual(
     said(run).map((message) => [message.from, message.notice, message.text]),
     [
-      ["h", "info", "Coder: the engine does not run python yet, so it is left out."],
+      ["h", "info", "Coder: the engine does not run no_family_tool yet, so it is left out."],
       ["h", "warn", "The provider ignored top_k."],
     ],
   );

@@ -14,6 +14,13 @@ test("an empty spec builds one lead agent on its own scripted model, starting on
   assert.deepEqual(definition.providers, [PROVIDER]);
 });
 
+test("a spec's services run on the harness's provider, each with the model named by its id unless it names one", () => {
+  const definition = buildDefinition({ services: { embeddings: {}, image: { modelId: "painter", size: "1024x1024" } } }, PROVIDER);
+  assert.deepEqual(definition.services, { embeddings: { providerId: "scripted", modelId: "embeddings" }, image: { providerId: "scripted", modelId: "painter", size: "1024x1024" } });
+  assert.equal("services" in buildDefinition({}, PROVIDER), false);
+  assert.equal(checkDefinition(definition).problems.filter((problem) => problem.path.startsWith("services")).length, 0);
+});
+
 test("later agents get ids by position, and only the first starts on launch", () => {
   const definition = buildDefinition({ agents: [{ tools: ["read"] }, {}, { id: "critic" }] }, PROVIDER);
   assert.deepEqual(definition.agents.map((agent) => agent.id), ["lead", "agent-2", "critic"]);

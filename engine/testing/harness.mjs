@@ -9,6 +9,7 @@ import { dirname, join, relative } from "node:path";
 import { createEngine } from "../index.mjs";
 import { features as registeredFeatures } from "../features/index.mjs";
 import { families as registeredFamilies } from "../tools/index.mjs";
+import { LIVE_MODELS } from "./live.mjs";
 import { checkNamedOptions, mountedFamilies, mountedFeatures } from "./mounts.mjs";
 import { startScriptedModel } from "./scripted-model/index.mjs";
 
@@ -22,7 +23,7 @@ export const SCRIPTED_LIMITS = { contextWindow: 32000, maxOutput: 4096 };
  * A definition from a harness spec. Agents default to one, `lead`; each later agent without an id is `agent-<n>`.
  * Each agent runs the model named by its id on `provider`, unless it gives `models`; `input` sets that model's inputs. The swarm holds every agent,
  * the first starting on launch, with the spec's `swarm` fields over it.
- * @param {{ agents?: object[], swarm?: object, options?: object, agentOptions?: object, preset?: string, name?: string }} spec
+ * @param {{ agents?: object[], swarm?: object, options?: object, agentOptions?: object, preset?: string, name?: string, services?: Record<string, object> }} spec
  * @param {{ id: string, kind: string, api: string, baseURL: string }} provider
  * @param {(agent: { id: string }) => object} [modelFor]  the model entry of an agent; the scripted one by default
  * @returns {object}
@@ -45,7 +46,19 @@ export function buildDefinition(spec, provider, modelFor = (agent) => ({ provide
     ...(spec.options ? { options: spec.options } : {}),
     ...(spec.agentOptions ? { agentOptions: spec.agentOptions } : {}),
     ...(spec.mcpServers ? { mcpServers: spec.mcpServers } : {}),
+    ...(spec.services ? { services: servicesOf(spec.services, provider) } : {}),
   };
+}
+
+/**
+ * A definition's services from a harness spec's: each on the harness's provider unless it names another, with the
+ * model `<service id>` unless it names one, so a test declares a service in a word: `services: { embeddings: {} }`.
+ * @param {Record<string, object>} services
+ * @param {{ id: string }} provider
+ * @returns {Record<string, object>}
+ */
+export function servicesOf(services, provider) {
+  return Object.fromEntries(Object.entries(services).map(([id, service]) => [id, { providerId: provider.id, modelId: id, ...service }]));
 }
 
 /**
@@ -247,14 +260,16 @@ async function openHarness(t, spec, { definition, secrets, mounts, model }) {
  * `"all"`), so that a module's tests do not change when another module's default does.
  * @param {import("node:test").TestContext} t
  * @param {object} [spec]  `agents`, `swarm`, `options`, `agentOptions`, `preset`, `script` (one, or by agent id),
- *   `routes`, `client`, `mcpServers`, `secrets` (besides the provider's key), `files`, `features`, `families`, `answer(request, h)`, `onExhausted`, `clock` (the engine's, which
+ *   `routes`, `client`, `mcpServers`, `services` (by id, each on the scripted provider with the model `<id>` unless it says
+ *   otherwise), `endpoints` (the scripted model's answers of its other endpoints, such as embeddings), `secrets` (besides
+ *   the provider's key), `files`, `features`, `families`, `answer(request, h)`, `onExhausted`, `clock` (the engine's, which
  *   times its schedules), and `providerURL(baseURL)`, which returns the address the provider is reached at instead of
  *   the scripted model's own, such as a proxy's
  */
 export async function harness(t, spec = {}) {
   const definition = buildDefinition(spec, { id: SCRIPTED.provider, kind: "custom", api: "openai", baseURL: "" });
   const mounts = mountsOf(spec, definition);
-  const model = await startScriptedModel({ models: scriptedModels(spec, definition.agents.map((agent) => agent.id)), routes: spec.routes ?? [], apiKey: SCRIPTED.key, onExhausted: spec.onExhausted });
+  const model = await startScriptedModel({ models: scriptedModels(spec, definition.agents.map((agent) => agent.id)), routes: spec.routes ?? [], apiKey: SCRIPTED.key, onExhausted: spec.onExhausted, ...(spec.endpoints ? { endpoints: spec.endpoints } : {}) });
   definition.providers[0].baseURL = spec.providerURL ? spec.providerURL(model.baseURL) : model.baseURL;
   return openHarness(t, spec, { definition, secrets: { ...spec.secrets, [SCRIPTED.provider]: SCRIPTED.key }, mounts, model });
 }
@@ -267,6 +282,8 @@ export async function harness(t, spec = {}) {
  */
 export async function liveHarness(t, spec, { key, model }) {
   const provider = { id: "openrouter", kind: "openrouter", api: "openai", baseURL: "" };
-  const definition = buildDefinition(spec, provider, () => ({ providerId: provider.id, modelId: model }));
+  // A live embeddings service runs the live embeddings model unless the spec names another.
+  const services = spec.services?.embeddings ? { ...spec.services, embeddings: { modelId: LIVE_MODELS.embeddings, ...spec.services.embeddings } } : spec.services;
+  const definition = buildDefinition({ ...spec, ...(services ? { services } : {}) }, provider, () => ({ providerId: provider.id, modelId: model }));
   return openHarness(t, spec, { definition, secrets: { ...spec.secrets, openrouter: key }, mounts: mountsOf(spec, definition) });
 }

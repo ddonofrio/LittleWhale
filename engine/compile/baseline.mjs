@@ -10,6 +10,7 @@ export const RUNTIME_PLUGINS = {
   "littlewhale-headers": new URL("../runtime/headers.mjs", import.meta.url).href,
   "littlewhale-live": new URL("../runtime/live.mjs", import.meta.url).href,
   "littlewhale-lead": new URL("../runtime/lead.mjs", import.meta.url).href,
+  "littlewhale-services": new URL("../runtime/services.mjs", import.meta.url).href,
 };
 
 /** The tool executor of every agent preset (runtime/tool-surface.mjs). */
@@ -130,11 +131,12 @@ export function presetRow(agent, { surface, executor = {}, rows }) {
 
 /**
  * The engine's runtime rows, inserted before the presets: the bridge, the health report, the request labels, the
- * live stream, and the preset registry whose default is the lead's preset.
- * @param {{ paths: object, lead: string, presets: Record<string, { agentId: string, name: string }>, expected: { rows: string[], presets: string[] } }} input
+ * live stream, the preset registry whose default is the lead's preset, and the services (runtime/services.mjs).
+ * @param {{ paths: object, lead: string, presets: Record<string, { agentId: string, name: string }>, expected: { rows: string[], presets: string[] },
+ *   services?: Record<string, object> }} input  `services`: where each service of the definition is reached (compile/providers.mjs `serviceRoutes`)
  * @returns {{ before: object[], after: object[] }}  rows before the presets, and the lead row after them
  */
-export function runtimeRows({ paths, lead, presets, expected }) {
+export function runtimeRows({ paths, lead, presets, expected, services = {} }) {
   return {
     before: [
       { id: "littlewhale-bridge", name: RUNTIME_PLUGINS["littlewhale-bridge"], config: { paths } },
@@ -142,6 +144,7 @@ export function runtimeRows({ paths, lead, presets, expected }) {
       { id: "littlewhale-headers", name: RUNTIME_PLUGINS["littlewhale-headers"] },
       { id: "littlewhale-live", name: RUNTIME_PLUGINS["littlewhale-live"], config: { presets } },
       { id: "agent-preset-registry", name: "@deepseek-ai/dsh-agent-preset-registry", config: { default: lead } },
+      { id: "littlewhale-services", name: RUNTIME_PLUGINS["littlewhale-services"], config: { services } },
     ],
     after: [{ id: "littlewhale-lead", name: RUNTIME_PLUGINS["littlewhale-lead"], config: { preset: lead } }],
   };

@@ -1,0 +1,38 @@
+{
+  "id": "knowledge_search",
+  "name": "Knowledge Search",
+  "summary": "Searches the files of the agent's folder, and the turns compaction removed from its conversation, by words and by meaning, and returns the best passages.",
+  "category": "knowledge",
+  "source": "engine/tools/knowledge/plugin.mjs",
+  "availability": "Given to an agent whose definition lists it. Searches by meaning too when the harness names an embeddings service. With the conversation-archive feature set to searchable, an agent without it is given it for its conversation alone, from the first compaction on.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/knowledge-search.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "query",
+      "type": "string",
+      "required": true,
+      "description": "What to look for, in plain words."
+    },
+    {
+      "name": "scope",
+      "type": "string",
+      "required": false,
+      "description": "Where to search: \"files\" (the default) for the files of your folder, or \"conversation\" for earlier turns of this conversation removed from your context.",
+      "enum": ["files", "conversation"]
+    },
+    {
+      "name": "path",
+      "type": "string",
+      "required": false,
+      "description": "With scope \"files\": limit the search to a folder, relative to your folder. Leave empty to search every file."
+    },
+    {
+      "name": "top_k",
+      "type": "integer",
+      "required": false,
+      "description": "Max passages to return: up to 50 for files (default 10), up to 8 for the conversation (default 4)."
+    }
+  ]
+}

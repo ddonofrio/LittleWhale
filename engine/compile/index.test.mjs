@@ -174,6 +174,24 @@ test("a tool needing another platform is not offered", () => {
   assert.equal(missingNeed({}, { client: {}, platform: "linux" }), null);
 });
 
+test("a tool needing a service is offered only when the definition names a model for it", () => {
+  const node = { client: {}, platform: "linux" };
+  assert.equal(missingNeed({ needs: { service: "embeddings" } }, node), "the embeddings service, and the harness's definition names no model for it (services.embeddings)");
+  assert.equal(missingNeed({ needs: { service: "embeddings" } }, { ...node, services: { embeddings: { providerId: "s", modelId: "e" } } }), null);
+  const needy = { ...family, id: "needy", tools: [{ id: "hammer", needs: { service: "embeddings" }, classes: [] }] };
+  const out = compiled({ families: [needy] });
+  assert.ok(out.notes.includes("The tool hammer is not offered to Lead: it needs the embeddings service, and the harness's definition names no model for it (services.embeddings)."), out.notes.join("\n"));
+  const served = compiled({ families: [needy], definition: checked({ services: { embeddings: { providerId: "s", modelId: "embedder", dimensions: 8 } } }) });
+  assert.ok(!served.notes.some((note) => note.includes("needs the embeddings service")));
+});
+
+test("the services row tells the runtime where each service is: the gateway's URL of its provider, the model, and its settings", () => {
+  const out = compiled({ definition: checked({ services: { embeddings: { providerId: "s", modelId: "embedder", dimensions: 8 } } }) });
+  const row = inserted(out).find((item) => item.id === "littlewhale-services");
+  assert.deepEqual(row.config, { services: { embeddings: { providerId: "s", modelId: "embedder", baseURL: "http://127.0.0.1:1/token/s", api: "openai", settings: { dimensions: 8 } } } });
+  assert.deepEqual(inserted(compiled()).find((item) => item.id === "littlewhale-services").config, { services: {} });
+});
+
 test("a tool needing a program is offered only when the program, or one of several, is on the PATH", () => {
   const node = { client: {}, platform: "linux", binaries: (name) => name === "gopls" };
   assert.equal(missingNeed({ needs: { binary: "git" } }, node), "the program git, and this machine has none on its PATH");
@@ -229,8 +247,16 @@ test("a feature's patch rows change platform rows after the baseline, and featur
   const kit = { ...family, compile: (input) => ((familySeen = input.routes), family.compile(input)) };
   compiled({ families: [kit] });
   assert.deepEqual(familySeen, { s: "lw-s" });
-  const twin = { ...limits, id: "twin" };
+  const twin = { ...limits, id: "twin", compile: () => ({ patch: [{ id: "subagent", config: { maxActiveSubagents: 3 } }] }) };
   assert.throws(() => compiled({ features: [limits, twin] }), /both set the row "subagent" in the platform rows/);
+});
+
+test("a row two contributions give identically, such as a service they share, is mounted once", () => {
+  const shared = { id: "shared-index", name: "file:///index.mjs", config: { folder: "/env" } };
+  const one = { ...feature, id: "one", compile: () => ({ root: [shared] }) };
+  const two = { ...feature, id: "two", compile: () => ({ root: [{ ...shared, config: { folder: "/env" } }] }) };
+  const out = compiled({ features: [one, two] });
+  assert.equal(out.rows.at(-1).insert.filter((row) => row.id === "shared-index").length, 1);
 });
 
 test("the request-fields transform comes first, before the features' transforms", () => {

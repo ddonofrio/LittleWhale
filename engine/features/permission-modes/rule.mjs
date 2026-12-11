@@ -12,9 +12,11 @@ export const MODES = ["read-only", "ask", "auto", "rules", "off", "full"];
 
 /**
  * The tools that never ask in the `ask` and `auto` modes: the agent's own notes, plans, and context. Unsloth Studio's
- * `never_needs_approval` (`update_memory`, `search_conversation`) mapped onto the tool library.
+ * `never_needs_approval` (`update_memory`, `search_conversation`) mapped onto the tool library: `search_conversation`
+ * is knowledge_search's conversation scope. A mode's rule covers a whole tool, so a knowledge_search of the files,
+ * which reads only the agent's folder, does not ask either.
  */
-export const NEVER_GATED = ["memory_read", "memory_write", "todo_write", "get_context_info"];
+export const NEVER_GATED = ["memory_read", "memory_write", "todo_write", "get_context_info", "knowledge_search"];
 
 /** The rule that matches every call. */
 const ALL = (action) => ({ permission: "*", pattern: "*", action, source: "mode" });

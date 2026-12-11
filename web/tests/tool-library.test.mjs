@@ -142,7 +142,7 @@ test("the Tools view says whether the engine runs a tool and what it needs", () 
   assert.deepEqual(engineStatus("bash", families, here).needs, [{ text: "macOS, Linux, or another POSIX system", met: true }]);
   assert.deepEqual(engineStatus("lsp", families, here).needs, [{ text: "one of gopls, clangd on the PATH", met: true }]);
   assert.deepEqual(engineStatus("ask_user_question", families, here).needs, [{ text: "a client that answers questions", met: null }]);
-  assert.deepEqual(engineStatus("python", families, here), { runnable: false, family: null, needs: [], ready: false });
+  assert.deepEqual(engineStatus("no_family_tool", families, here), { runnable: false, family: null, needs: [], ready: false });
 });
 
 async function tempHome(t) {

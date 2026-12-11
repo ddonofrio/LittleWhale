@@ -87,7 +87,7 @@ test("a value that is not an object is one problem and no definition", () => {
   for (const value of [null, undefined, "x", 3, []]) {
     assert.deepEqual(check(value), {
       ok: false,
-      problems: [{ path: "", message: "A definition must be an object: { version: 1, name, preset, providers, agents, swarms, options, agentOptions, mcpServers }." }],
+      problems: [{ path: "", message: "A definition must be an object: { version: 1, name, preset, providers, agents, swarms, options, agentOptions, mcpServers, services }." }],
       definition: null,
     });
   }
@@ -133,7 +133,7 @@ test("version must be 1", () => {
 
 test("an unknown field of the definition is a problem", () => {
   assert.deepEqual(check(changed((definition) => { definition.agent = []; })).problems, [
-    { path: "agent", message: 'Unknown field "agent". Remove it, or check its spelling: a definition holds version, name, preset, providers, agents, swarms, options, agentOptions, mcpServers.' },
+    { path: "agent", message: 'Unknown field "agent". Remove it, or check its spelling: a definition holds version, name, preset, providers, agents, swarms, options, agentOptions, mcpServers, services.' },
   ]);
 });
 

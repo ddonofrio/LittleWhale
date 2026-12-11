@@ -26,7 +26,7 @@ test("a drop takes whole turns, oldest first, until the prompt is under the targ
 
 test("the notice counts the turns and names the search tool only when it can find them", () => {
   assert.equal(dropNoticeText(1, false), "[1 earlier turn was dropped to free context.]");
-  assert.equal(dropNoticeText(3, true), "[3 earlier turns were dropped to free context. Search them with search_conversation.]");
+  assert.equal(dropNoticeText(3, true), '[3 earlier turns were dropped to free context. Search them with knowledge_search, scope "conversation".]');
 });
 
 test("two user messages a drop left touching are found, and the placeholder goes between them in the request", () => {

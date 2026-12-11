@@ -9,7 +9,7 @@ Decides what the system prompt says about using the agent's tools, beside each t
 - **Unsloth Studio's nudge:** one paragraph on when to use tools, with tips for the code, web, canvas, research, and memory tools offered; its web tip is shorter for a small model.
 - **None:** only the descriptions.
 
-Two more nudges, when their tools are offered: grounding answers in attached documents (`search_knowledge_base`), naming the documents, and searching a compacted conversation (`search_conversation`) after a compaction.
+Two more nudges, when their tools are offered: grounding answers in attached documents (`knowledge_search`), naming the documents, and searching a compacted conversation (`knowledge_search`, scope `conversation`, with the [conversation archive](../conversation-archive/README.md) searchable for the agent) after a compaction. Unsloth Studio's texts name its `search_knowledge_base` and `search_conversation`; here they name `knowledge_search`.
 
 ## How to use it
 
