@@ -1,0 +1,9 @@
+# Finish the compaction features: resumable sessions, summaries without thinking, and the memory family's compaction
+
+Followed up the [compaction features](2026-12-10-compaction.md).
+
+- A session whose context was compacted could not be continued by a restarted node: DeepSeek Harness refused its log. A drop now leaves no `compaction/start … compaction/end` bracket (DeepSeek Harness reads a bracket that ends without an error as holding a summary), a silent marker outside an open step is an empty user message instead of a developer message, a summary's bracket names the open turn or none, and an evicted summary ends its bracket with the failure before the drop ([transaction.mjs](../../engine/features/compaction-strategy/transaction.mjs)).
+- The memory family's `read_context` compacts the reader through compaction-triggers' new `compactFor` and refuses a context that still does not fit ([memory](../../engine/tools/memory/README.md)).
+- [summary-compaction](../../engine/features/summary-compaction/README.md) writes every summary with thinking off where the route allows it (the route's `off` effort, or `enable_thinking: false` on a local server, set after the reasoning feature's default), keeps Unsloth Studio's first-chunk, idle, and total time-outs, and keeps blocked summary models across restarts in a session projection. `littlewhale`'s summary cap is 4096 tokens.
+- [checkpoint-reset](../../engine/features/checkpoint-reset/README.md) restores the previous question and its final answer after a tool loop, and keeps its block across restarts in a session projection. Unsloth Studio's reset epoch has no counterpart, since a reset here rewrites the surface; the README says why.
+- [token-budget](../../engine/features/token-budget/README.md) provides `reply(agent, request)`, the reply reserve and the room a prompt leaves, for the `output-token-cap` feature.

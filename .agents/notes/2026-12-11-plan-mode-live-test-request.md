@@ -1,0 +1,3 @@
+# A live plan-mode test asks for what it checks
+
+The full live run of the engine's end-to-end tests failed one test, six tries out of six: "a live small model in plan mode presents its plan with exit_plan_mode" ([`engine/tools/planning/e2e/live.e2e.mjs`](../../engine/tools/planning/e2e/live.e2e.mjs)). The engine was right. Plan mode's guidance has the model question the user about every open decision before it presents a plan, and the test's request, a contact page for a site in an empty folder, left decisions open: the model read the folder, found nothing, and asked. The request now states the facts and says there is nothing to ask, so presenting the plan is what the guidance leads to. It passed three runs in a row on the first try.

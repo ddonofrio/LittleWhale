@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import family, { harnessModels, optionRefusal } from "./family.mjs";
+import { inBackground, subagentParameters } from "./plugin.mjs";
+import { descriptionOf, LIBRARY, libraryTool, parametersOf, replaceAppendix, withEfforts, withModels } from "./texts.mjs";
+import { problemsOfFamily } from "../../definition/options.mjs";
+
+const SUBAGENTS = { maxDepth: 1, childContext: "fresh", subagentResult: "foreground", childModelChoice: "agent", resumeChild: true };
+const agent = (id, tools = [], models = [{ providerId: "p", modelId: `${id}-m` }]) => ({ id, name: id.toUpperCase(), tools, models });
+const swarm = (extra = {}) => ({
+  id: "s",
+  name: "S",
+  agents: [{ agentId: "lead", startOnLaunch: true }, { agentId: "coder", startOnLaunch: false }],
+  subagents: { enabled: true, agentIds: ["coder"], parallel: 1, serial: 4, stopOthers: false },
+  messaging: true,
+  switchModel: true,
+  switchEffort: true,
+  ...extra,
+});
+
+test("the family declares valid tools, each with a live class", () => {
+  assert.deepEqual(problemsOfFamily(family), []);
+  for (const tool of family.tools) assert.ok(tool.classes.some((item) => item.on === "live"), tool.id);
+});
+
+test("every registered tool has a library file and a prompt whose parameters match", () => {
+  for (const [id, entry] of Object.entries(LIBRARY)) {
+    const json = JSON.parse(readFileSync(new URL(`../../../${entry.file}`, import.meta.url), "utf8"));
+    assert.equal(json.id, id);
+    assert.equal(json.prompt, entry.prompt);
+    const prompt = readFileSync(new URL(`../../../prompts/${entry.prompt}`, import.meta.url), "utf8");
+    for (const parameter of json.parameters) assert.ok(prompt.includes(`- ${parameter.name}: ${parameter.description}`), `${id} ${parameter.name}`);
+    const { description } = libraryTool(id);
+    assert.ok(description.length > 40 && !description.includes("## Parameters") && !description.startsWith("---"), id);
+  }
+});
+
+test("a prompt file's description leaves out its front matter and parameters", () => {
+  assert.equal(descriptionOf("---\nname: x\n---\n\nDo it.\n\nMore.\n\n## Parameters\n\n- a: b\n"), "Do it.\n\nMore.");
+});
+
+test("appendices replace the paragraph the harness fills, as web/runtime/swarm-state.mjs did", () => {
+  assert.equal(replaceAppendix("A.\n\nThe harness appends x.\n\nB.", "List"), "A.\n\nList\n\nB.");
+  assert.equal(replaceAppendix("A.", "List"), "A.\n\nList");
+  assert.equal(withModels("A.", [{ id: "m", name: "M", provider: "r" }, { id: "n", name: "N", provider: "r" }], "n"), "A.\n\nYour models:\nm: M (r)\nn: N (r) [current]");
+  assert.equal(withEfforts("A.", ["low", "high"], "high"), "A.\n\nLevels of your current model:\nlow\nhigh [current]");
+  assert.equal(withEfforts("A.", [], null), "A.\n\nLevels of your current model:\nYour current model reports no levels.");
+});
+
+test("parameters keep the names asked for, their library types as schemas, and additionalProperties", () => {
+  const spec = parametersOf(
+    [
+      { name: "a", type: "string", required: true, description: "A" },
+      { name: "b", type: "array<string>", description: "B" },
+      { name: "c", type: "object", additionalProperties: true, description: "C" },
+      { name: "d", type: '"x" | "y"', description: "D" },
+    ],
+    (name) => name !== "a",
+  );
+  assert.deepEqual(spec, {
+    b: { type: "array", items: { type: "string" }, description: "B" },
+    c: { type: "object", additionalProperties: true, description: "C" },
+    d: { type: "string", enum: ["x", "y"], description: "D" },
+  });
+});
+
+test("the subagent tool keeps task_id, model, background, and output_schema only under the options that use them", () => {
+  const keep = subagentParameters({ resumeChild: false, childModelChoice: "agent", subagentResult: "foreground", structured: false });
+  assert.deepEqual(["prompt", "task_id", "model", "background", "output_schema"].filter(keep), ["prompt"]);
+  const all = subagentParameters({ resumeChild: true, childModelChoice: "caller-may-pick", subagentResult: "model-chooses", structured: true });
+  assert.deepEqual(["task_id", "model", "background", "output_schema"].filter(all), ["task_id", "model", "background", "output_schema"]);
+  assert.equal(inBackground("background", false), true);
+  assert.equal(inBackground("foreground", true), false);
+  assert.equal(inBackground("model-chooses", true), true);
+  assert.equal(inBackground("model-chooses", undefined), false);
+});
+
+test("the harness's options withhold the fork tool, the model list, and the launch tools at depth 0", () => {
+  assert.equal(optionRefusal("subagent_fork", SUBAGENTS), "the harness's subagent context is fresh");
+  assert.equal(optionRefusal("subagent_fork", { ...SUBAGENTS, childContext: "model-chooses" }), null);
+  assert.equal(optionRefusal("list_subagent_models", SUBAGENTS), "the harness does not let a caller pick a subagent's model");
+  assert.equal(optionRefusal("subagent", { ...SUBAGENTS, maxDepth: 0 }), "the harness's delegation depth is 0");
+  assert.equal(optionRefusal("list_agents", SUBAGENTS), null);
+});
+
+test("the harness's models are every agent's, once each", () => {
+  const definition = { agents: [agent("a", [], [{ providerId: "p", modelId: "x" }]), agent("b", [], [{ providerId: "p", modelId: "x" }, { providerId: "p", modelId: "y" }])] };
+  assert.deepEqual(harnessModels(definition, { p: "lw-p" }).map((model) => model.id), ["x", "y"]);
+});
+
+test("compile offers what the swarm and options allow, notes the rest, and lists the launchable agents", () => {
+  const lead = agent("lead", ["subagent", "subagent_fork", "send_message", "list_agents", "set_model", "structured_output"]);
+  const coder = agent("coder", ["structured_output"]);
+  const definition = { agents: [lead, coder], swarms: [swarm()], agentOptions: {} };
+  const options = { subagents: SUBAGENTS, "agent-definition": { agentMode: "all" } };
+  const out = family.compile({ definition, agent: lead, tools: lead.tools, options, routes: { p: "lw-p" } });
+  assert.deepEqual(Object.keys(out.surface), ["subagent", "send_message", "list_agents", "structured_output"]);
+  assert.deepEqual(out.notes, [
+    "The tool subagent_fork is not offered to LEAD: the harness's subagent context is fresh.",
+    "The tool set_model is not offered to LEAD: its swarm does not let agents switch their own model, or it has only one model.",
+  ]);
+  const config = out.preset[0].config;
+  assert.deepEqual(config.tools, ["subagent", "send_message", "list_agents"]);
+  assert.deepEqual(config.launchable, [{ agentId: "coder", code: "coder" }]);
+  assert.equal(config.launchableText, "Available agent types and the tools they have access to:\n- coder: CODER");
+  assert.equal(config.structured, true);
+  const quiet = family.compile({ definition, agent: coder, tools: coder.tools, options, routes: {} });
+  assert.deepEqual(quiet.preset, []);
+  assert.deepEqual(Object.keys(quiet.surface), ["structured_output"]);
+});

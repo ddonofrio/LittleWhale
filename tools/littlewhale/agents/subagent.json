@@ -1,0 +1,62 @@
+{
+  "id": "subagent",
+  "name": "Subagent",
+  "summary": "Launches another agent of the caller's swarm as a subagent with a task, and returns its answer or, in the background, its name.",
+  "category": "agents",
+  "source": "engine/tools/agents/plugin.mjs",
+  "availability": "Given to an agent of a swarm that lets agents launch subagents, while the agent is above the harness's delegation depth. task_id appears when finished subagents may be continued; model when the caller may pick a subagent's model; background when the caller chooses how the answer comes back; output_schema when an agent it may launch has structured_output.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/subagent.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "description",
+      "type": "string",
+      "required": true,
+      "description": "A short (3-5 word) description of the task, for display."
+    },
+    {
+      "name": "prompt",
+      "type": "string",
+      "required": true,
+      "description": "The complete, self-contained task for the subagent, with everything it needs to know."
+    },
+    {
+      "name": "agent",
+      "type": "string",
+      "required": true,
+      "description": "The agent to launch, one of those listed in this tool's description."
+    },
+    {
+      "name": "name",
+      "type": "string",
+      "required": false,
+      "description": "Optional name for the subagent, unique among the agents of this run: lower-case letters, digits, and hyphens, starting with a letter, at most 32 characters; lead is reserved. Omitted names are the agent and a number, such as coder-1."
+    },
+    {
+      "name": "task_id",
+      "type": "string",
+      "required": false,
+      "description": "The name of a subagent you launched before, to continue its conversation with this prompt instead of launching a new one."
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "required": false,
+      "description": "A model id from list_subagent_models to run the subagent on instead of its agent's own model."
+    },
+    {
+      "name": "background",
+      "type": "boolean",
+      "required": false,
+      "description": "true to return at once and receive the answer later as a message; false or omitted to wait for the answer."
+    },
+    {
+      "name": "output_schema",
+      "type": "object",
+      "required": false,
+      "description": "A JSON Schema the subagent's answer must follow; it then answers through structured_output.",
+      "additionalProperties": true
+    }
+  ]
+}

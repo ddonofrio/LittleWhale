@@ -1,0 +1,25 @@
+{
+  "id": "wait_agent",
+  "name": "Wait Agent",
+  "summary": "Waits until an agent finishes its current work, or a message arrives, or the timeout passes.",
+  "category": "agents",
+  "source": "engine/tools/agents/plugin.mjs",
+  "availability": "Given to an agent of a swarm that lets agents launch subagents or message each other.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/wait-agent.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "agents",
+      "type": "array<string>",
+      "required": false,
+      "description": "Names of the agents to wait for, as list_agents shows them; omit to wait for any subagent you launched."
+    },
+    {
+      "name": "timeout_ms",
+      "type": "integer",
+      "required": false,
+      "description": "How long to wait, in milliseconds, from 10000 through 3600000. Defaults to 30000."
+    }
+  ]
+}

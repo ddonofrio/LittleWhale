@@ -6,7 +6,7 @@
   "source": "packages/subagent/subagent/src/structured.ts:75",
   "availability": "Offered only to a child agent started with an output schema (for example by workflow scripts or ralph rounds). Its parameters are the caller-supplied JSON Schema, so they vary per call.",
   "experimental": false,
-  "prompt": null,
+  "prompt": "vendor/deepseek-harness/tools/structured-output.md",
   "guidance": [
     "vendor/deepseek-harness/system-prompt/structured-output.md"
   ],

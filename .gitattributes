@@ -2,3 +2,6 @@
 * text=auto eol=lf
 *.cmd text eol=crlf
 *.pdf binary
+# Verbatim copies of other projects' source: whitespace is theirs, not checked here.
+vendor/kilo/** -whitespace
+vendor/unsloth/** -whitespace

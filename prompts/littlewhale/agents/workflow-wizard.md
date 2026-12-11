@@ -17,7 +17,7 @@ Before you plan anything, read these, in full:
 - `AGENTS.md`: the repository's layout and rules. Repository text is in English.
 - `web/README.md`: each piece of LittleWhale and its API, request by request.
 - `prompts/README.md` and `tools/README.md`: how prompt and tool files are written.
-- `web/public/harness.js` and `web/public/swarm.js`: every option of a harness and a swarm, with its range and default.
+- `GET /api/harness/options`: every option of a harness, by group and feature, with its kind, range, help, and each preset's values; `web/public/swarm.js`: every option of a swarm, with its range and default.
 
 # Every part matters
 

@@ -1,0 +1,19 @@
+{
+  "id": "interrupt_agent",
+  "name": "Interrupt Agent",
+  "summary": "Stops the current turn of a subagent the caller may stop.",
+  "category": "agents",
+  "source": "engine/tools/agents/plugin.mjs",
+  "availability": "Given to an agent of a swarm that lets agents launch subagents.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/interrupt-agent.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "agent",
+      "type": "string",
+      "required": true,
+      "description": "The name of the subagent, as list_agents shows it."
+    }
+  ]
+}

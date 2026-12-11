@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { problemsOfFeature } from "../../definition/options.mjs";
+import jobsFamily from "../../tools/jobs/family.mjs";
+import feature, { UNLIMITED_JOBS } from "./feature.mjs";
+
+const agents = [{ id: "lead", name: "Lead", tools: ["terminal_open", "bash"] }, { id: "helper", name: "Helper", tools: ["bash"] }];
+
+test("the background-jobs feature is a sound declaration", () => {
+  assert.deepEqual(problemsOfFeature(feature), []);
+});
+
+test("compile sets the job registry's limit, no limit as its largest value", () => {
+  const out = feature.compile({ definition: { agents }, options: { maxJobsPerAgent: 4 }, optionsFor: () => ({ terminals: true }) });
+  assert.deepEqual(out.patch, [{ id: "jobs", config: { maxConcurrentJobsPerOwner: 4 } }]);
+  assert.deepEqual(out.root, []);
+  assert.equal(feature.compile({ definition: { agents }, options: { maxJobsPerAgent: null }, optionsFor: () => ({ terminals: true }) }).patch[0].config.maxConcurrentJobsPerOwner, UNLIMITED_JOBS);
+});
+
+test("an agent given terminal tools without terminals gets a note, and the plugin that withholds them is mounted", () => {
+  const out = feature.compile({ definition: { agents }, options: {}, optionsFor: () => ({ terminals: false }) });
+  assert.deepEqual(out.notes, ["The tool terminal_open is not offered to Lead: the harness does not give it persistent terminals (terminals is off)."]);
+  assert.equal(out.root[0].id, "littlewhale-background-jobs");
+});
+
+test("the jobs family wakes or stays quiet by jobCompletionWakes, and keeps DeepSeek Harness's default without it", () => {
+  const row = (options) => jobsFamily.compile({ tools: ["job_list"], options }).preset[0];
+  assert.deepEqual(row({ "background-jobs": { jobCompletionWakes: false } }).config, { completionDelivery: "quiet" });
+  assert.deepEqual(row({ "background-jobs": { jobCompletionWakes: true } }).config, { completionDelivery: "wakeup" });
+  assert.equal(row({}).config, undefined);
+});

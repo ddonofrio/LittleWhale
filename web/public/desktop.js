@@ -11,6 +11,7 @@ import { openMenu } from "/menu.js";
 import { renderMyLittleWhale } from "/my-little-whale.js";
 import { isActive } from "/run.js";
 import { elapsed, openRun, openRunView, playSvg, runStatus, watchRuns } from "/runs.js";
+import { openSchedules, schedulesSvg } from "/schedules.js";
 import { openWindow } from "/window.js";
 import { WIZARD_WORKFLOW, openWizard, wizardSvg } from "/wizard.js";
 import { openWorkflowById } from "/workflows.js";
@@ -31,6 +32,13 @@ const ICONS = [
     svg: wizardSvg(),
     position: { x: 148, y: 28 },
     open: () => openWizard(),
+  },
+  {
+    id: "schedules",
+    label: "Schedules",
+    svg: schedulesSvg(),
+    position: { x: 148, y: 176 },
+    open: () => openSchedules(),
   },
 ];
 const DRAG_THRESHOLD = 4; // pixels the pointer must travel before a press becomes a drag
@@ -87,7 +95,10 @@ function openRunWindow(run, state) {
   document.dispatchEvent(new CustomEvent("show-location", { detail: "workflows" }));
   openWorkflowById(run.outcome.workflowId).catch(() => false);
 }
-/** What each run needed of the user when last seen: "turn" when it waits for them, "ended" once it finished. */
+/**
+ * What each run needed of the user when last seen: "turn" when it waits for them, "asked:<ids>" while approvals or
+ * questions wait for an answer, "ended" once it finished.
+ */
 const seen = new Map();
 
 // A run in progress shows an icon until it stops: its name, what it is doing, and for how long. The oldest takes
@@ -120,13 +131,15 @@ watchRuns((runs) => {
     el.querySelector(".icon-status").textContent = `${runStatus(run)} · ${elapsed(run)}`;
     el.title = `${run.name}\n${run.workflow.name}: ${runStatus(run)}\nStarted ${new Date(run.startedAt).toLocaleString()}`;
   }
-  // A run that comes to wait for the user, or finishes, opens its window: the user is needed, or has results.
+  // A run that comes to wait for the user, asks them something, or finishes, opens its window: the user is
+  // needed, or has results.
   for (const run of runs) {
-    const state = run.status === "running" && run.turn ? "turn" : run.status === "finished" ? "ended" : "other";
+    const asked = (run.interactions ?? []).filter((item) => !item.outcome).map((item) => item.id);
+    const state = isActive(run) && asked.length ? `asked:${asked.join(",")}` : run.status === "running" && run.turn ? "turn" : run.status === "finished" ? "ended" : "other";
     const before = seen.get(run.id);
     seen.set(run.id, state);
     if (before === undefined || before === state) continue;
-    if (state === "turn" || state === "ended") openRunWindow(run, state);
+    if (state === "turn" || state === "ended" || state.startsWith("asked:")) openRunWindow(run, state);
   }
 });
 

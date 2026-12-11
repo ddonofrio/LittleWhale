@@ -1,7 +1,9 @@
 // What a harness node's trace says about its agents, with no DOM: the tree of its agents (the harness's own agent
 // and the subagents each one launched) and the statistics of their model calls: tokens, split by what they were
 // spent on, and times. Shared by the server (runs-api.mjs) and the browser (runs.js). The events are DeepSeek
-// Harness's session events `{sessionId, type, seq, time, data}`, as the runtime keeps them (runtime/runner.mjs).
+// Harness's session events `{sessionId, type, seq, time, data}`, as a run's trace keeps them (trace-log.mjs), with
+// a `littlewhale/agent` line naming the LittleWhale agent behind each session and how it compacts. Traces logged
+// before the engine name them by preset instead, in one `littlewhale/presets` line.
 
 /**
  * The agents of a harness node: its own agent first, then each subagent, with the agent that launched it.
@@ -9,12 +11,12 @@
  * @param {string | null} rootId  the harness's own session; the first session seen when null
  * @returns {{id: string, parent: string | null, name: string, label: string, model: string | null, active: boolean,
  *   root: boolean, agentName: string | null}[]}  `agentName` is the LittleWhale agent the session runs, when the
- *   trace's `littlewhale/presets` line says
-
+ *   trace's `littlewhale/agent` (or older `littlewhale/presets`) line says
  */
 export function agentTree(events, rootId = null) {
   const agents = new Map();
   let presets = null;
+  const named = new Map(); // session -> its littlewhale/agent line's data
   const add = (id, fields = {}) => {
     if (!agents.has(id)) agents.set(id, { id, parent: null, name: "", label: "", model: null, active: false, root: false, turns: 0, open: false, preset: null });
     return Object.assign(agents.get(id), fields);
@@ -23,6 +25,10 @@ export function agentTree(events, rootId = null) {
     const agent = add(event.sessionId);
     const data = event.data ?? {};
     if (event.type === "littlewhale/presets") presets = data;
+    else if (event.type === "littlewhale/agent") {
+      named.set(event.sessionId, data);
+      if (data.parent && !agent.parent) agent.parent = data.parent;
+    }
     else if (event.type === "agent-preset/selected" && data.agentPreset) agent.preset = data.agentPreset;
     else if (event.type === "subagent/catalog" && data.childId) add(data.childId, { parent: event.sessionId, name: data.name ?? "", label: data.label ?? data.name ?? "" });
     else if (event.type === "subagent/descriptor") {
@@ -40,8 +46,9 @@ export function agentTree(events, rootId = null) {
     agent.root = agent === root;
     agent.active = agent.open;
     // The LittleWhale agent behind the session, by the preset it runs: the lead's for the harness's own session.
-    const preset = presets?.presets?.[agent.preset ?? (agent.root ? presets.lead : agent.name)] ?? null;
+    const preset = named.get(agent.id) ?? presets?.presets?.[agent.preset ?? (agent.root ? presets.lead : agent.name)] ?? null;
     agent.agentName = preset?.name ?? null;
+    agent.agentId = preset?.agentId ?? null;
     delete agent.preset;
     if (agent.root) agent.name = agent.name || preset?.name || "lead";
     // A subagent whose launch was not seen hangs from the harness's own agent.
@@ -200,8 +207,8 @@ function addCall(stats, event, data, started, firstTokens, callTimes) {
 // The provider counts each request's prompt as a whole; what the prompt holds is priced here as DeepSeek Harness's
 // token meter prices it (packages/llm/token-meter/src/estimate.ts): four characters a token, with a little framing
 // for each block and message. The parts are then scaled so that, at the agent's last model call, they add up to the
-// prompt the provider counted. The runner prices each message before it shortens the trace (`event.tokens`), and
-// keeps each request's tools as their names and prices.
+// prompt the provider counted. The trace prices each message before it shortens it (`event.tokens`), and keeps each
+// request's tools as their names and prices.
 
 const CHARS_PER_TOKEN = 4;
 const BLOCK_OVERHEAD = 4;
@@ -288,7 +295,7 @@ const firstLine = (content) => {
  *   parts: Record<string, number>, items: {tools: object[], memory: object[], context: object[]}, compactions: number,
  *   compaction: object | null, preset: string | null, estimated: boolean}}
  *   `measured` is the prompt the provider counted at the last model call; `used` the parts' sum, scaled to it;
- *   `compaction` is how the agent compacts, from the presets the runner noted, with `at`, the tokens it compacts at.
+ *   `compaction` is how the agent compacts, from the trace's line about the agent, with `at`, the tokens it compacts at.
  */
 export function sessionContext(events, sessionId) {
   const nodes = []; // the surface, in order: {seq, part prices, item}
@@ -301,12 +308,17 @@ export function sessionContext(events, sessionId) {
   let compactions = 0;
   let preset = null;
   let presets = null;
+  let own = null; // this session's littlewhale/agent line's data
   let root = false;
   const totalOf = () => tools.reduce((sum, tool) => sum + tool.tokens, tools.length ? BLOCK_OVERHEAD : 0) + nodes.reduce((sum, node) => sum + node.total, 0);
   for (const event of events) {
     if (event.type === "littlewhale/presets") {
       presets = event.data ?? null;
       if (event.sessionId === sessionId) root = true;
+      continue;
+    }
+    if (event.type === "littlewhale/agent") {
+      if (event.sessionId === sessionId) own = event.data ?? null;
       continue;
     }
     if (event.sessionId !== sessionId) continue;
@@ -378,8 +390,8 @@ export function sessionContext(events, sessionId) {
   for (const node of nodes) if (node.item) items[node.item.kind].push({ ...node.item, tokens: Math.round(node.total * scale) });
   // How the agent compacts: its preset's, or the lead's for the harness's own session.
   const named = preset ?? (root ? presets?.lead ?? null : null);
-  const setting = named ? presets?.presets?.[named]?.compaction ?? null : null;
-  const compaction = setting ? { ...setting, at: setting.auto && window ? Math.round((window * setting.thresholdPercent) / 100) : null } : null;
+  const setting = own?.compaction ?? (named ? presets?.presets?.[named]?.compaction ?? null : null);
+  const compaction = setting ? { ...setting, at: setting.auto && window && Number.isFinite(setting.thresholdPercent) ? Math.round((window * setting.thresholdPercent) / 100) : null } : null;
   return { sessions: 1, model, window, measured, used, parts, items, compactions, compaction, preset: named, estimated: true };
 }
 

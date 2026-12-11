@@ -1,0 +1,31 @@
+{
+  "id": "repo_clone",
+  "name": "Repository Clone",
+  "summary": "Clones or refreshes a remote repository into a cache inside the working folder (.littlewhale/repos) so its code can be read as a reference.",
+  "category": "knowledge",
+  "source": "engine/tools/repos/plugin.mjs; adapts Kilo Code's repo_clone (packages/opencode/src/tool/repo_clone.ts:30, MIT)",
+  "availability": "Offered by the engine's repos family, which keeps the cache in the working folder where Kilo Code keeps it in its data directory.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/repo-clone.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "repository",
+      "type": "string",
+      "required": true,
+      "description": "Repository to clone, as a git URL, host/path reference, or GitHub owner/repo shorthand"
+    },
+    {
+      "name": "refresh",
+      "type": "boolean",
+      "required": false,
+      "description": "When true, fetches the latest remote state into the managed cache"
+    },
+    {
+      "name": "branch",
+      "type": "string",
+      "required": false,
+      "description": "Branch or ref to clone and inspect"
+    }
+  ]
+}

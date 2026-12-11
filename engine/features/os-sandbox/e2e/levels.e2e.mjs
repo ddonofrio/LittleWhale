@@ -1,0 +1,327 @@
+// The os-sandbox feature through the public API, on macOS: each level, what a confined command may read and write,
+// .git, escalation, the environment scan, and the launch record. A host without a backend is simulated with
+// LITTLEWHALE_SANDBOX_BACKEND=none, which the runtime inherits from this process.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { link, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { call, covers, harness, say, test, toolResults } from "../../../testing/index.mjs";
+
+const FEATURES = ["os-sandbox"];
+const skip = process.platform !== "darwin" && "the OS sandbox is tested on macOS";
+
+/** One bash call's spec. */
+const bash = (command, extra = {}) => call("bash", { description: "Run it", command, ...extra });
+
+/** A harness whose lead runs commands one by one, then answers. */
+function run(t, commands, spec = {}) {
+  return harness(t, { features: FEATURES, agents: [{ tools: ["bash"] }], script: [...commands.map((command) => bash(command)), say("Done.")], ...spec });
+}
+
+/** Each bash result's text, in order. */
+function resultsOf(h) {
+  return h.requests().slice(1).map((request) => toolResults(request).at(-1));
+}
+
+/** The launch records in the lead's log. */
+const records = (h) => h.sessionEvents().filter((event) => event.type === "plugin:littlewhale/os-sandbox").map((event) => event.data);
+
+/** Run with the backend hidden from the runtime. */
+async function withoutBackend(t, open) {
+  process.env.LITTLEWHALE_SANDBOX_BACKEND = "none";
+  try {
+    return await open();
+  } finally {
+    delete process.env.LITTLEWHALE_SANDBOX_BACKEND;
+  }
+}
+
+/** A folder outside the environment and the system folders, holding `secret.txt`. */
+async function outsideFolder(t) {
+  const folder = await realpath(await mkdtemp(join(tmpdir(), "lw-sandbox-away-")));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(join(folder, "secret.txt"), "far away");
+  return folder;
+}
+
+test("under os-required with a backend, writes land only inside the environment and TMPDIR is inside it", { skip }, async (t) => {
+  covers(t, "os-sandbox.sandbox:os-required", "os-sandbox#writes-inside-only", "preset:littlewhale");
+  const away = await outsideFolder(t);
+  const h = await run(t, [`touch ${away}/x; touch /tmp/lw-sandbox-probe-$$; touch inside.txt && echo made; echo "tmp=$TMPDIR"; touch "$TMPDIR/t" && echo tmp-ok`], { preset: "littlewhale" });
+  await h.send("Try writing.");
+  const [result] = resultsOf(h);
+  const folder = await realpath(h.folder);
+  assert.match(result.text, /x: Operation not permitted/);
+  assert.match(result.text, /lw-sandbox-probe-\d+: Operation not permitted/);
+  assert.match(result.text, /made/);
+  assert.match(result.text, new RegExp(`tmp=${folder}/\\.littlewhale/tmp`));
+  assert.match(result.text, /tmp-ok/);
+  assert.equal(existsSync(join(away, "x")), false);
+});
+
+test("under os-required without a backend, the call returns SANDBOX_UNAVAILABLE and nothing runs", { skip }, async (t) => {
+  covers(t, "os-sandbox#required-unavailable");
+  const h = await withoutBackend(t, () => run(t, ["touch ran.txt"], { options: { "os-sandbox": { sandbox: "os-required" } } }));
+  await h.send("Run it.");
+  const result = h.lastToolResult();
+  assert.equal(result.error, true);
+  assert.match(result.text, /no sandbox backend is usable on this host/);
+  assert.equal(existsSync(join(h.folder, "ran.txt")), false);
+});
+
+test("under os-preferred without a backend, the command runs with the fallback note and the record says software", { skip }, async (t) => {
+  covers(t, "os-sandbox.sandbox:os-preferred", "os-sandbox#preferred-fallback", "os-sandbox#launch-record");
+  const h = await withoutBackend(t, () => run(t, ["touch ran.txt && echo ran"], { options: { "os-sandbox": { sandbox: "os-preferred" } } }));
+  await h.send("Run it.");
+  const [result] = resultsOf(h);
+  assert.match(result.text, /ran/);
+  assert.match(result.text, /OS isolation is unavailable on this host\. Commands still run, with software safeguards only and no OS isolation\.$/);
+  const [record] = records(h);
+  assert.deepEqual({ ...record, call: undefined }, { kind: "launch", call: undefined, tool: "bash", requested: "os-preferred", effective: "software", backend: "software-safeguards", limitations: ["no_filesystem_isolation", "no_process_isolation", "network_by_environment_only"] });
+});
+
+test("under os-preferred with a backend, the command is confined and the record names Seatbelt", { skip }, async (t) => {
+  covers(t, "os-sandbox.sandbox:os-preferred", "os-sandbox#launch-record");
+  const h = await run(t, ["touch /tmp/lw-sandbox-probe-$$ || echo refused"], { options: { "os-sandbox": { sandbox: "os-preferred" } } });
+  await h.send("Run it.");
+  assert.match(resultsOf(h)[0].text, /refused/);
+  const [record] = records(h);
+  assert.equal(record.effective, "os");
+  assert.equal(record.backend, "macos-seatbelt");
+});
+
+test("under software, commands are not confined by the OS", { skip }, async (t) => {
+  covers(t, "os-sandbox.sandbox:software");
+  const away = await outsideFolder(t);
+  const h = await run(t, [`cat ${away}/secret.txt`], { options: { "os-sandbox": { sandbox: "software" } } });
+  await h.send("Read it.");
+  assert.match(resultsOf(h)[0].text, /far away/);
+});
+
+test("under off, commands run as plain processes and may write outside", { skip }, async (t) => {
+  covers(t, "os-sandbox.sandbox:off", "preset:kilo");
+  const away = await outsideFolder(t);
+  const h = await run(t, [`touch ${away}/written && echo wrote`], { preset: "kilo", options: { "os-sandbox": { gitReadOnly: false } } });
+  await h.send("Write it.");
+  assert.match(resultsOf(h)[0].text, /wrote/);
+  assert.equal(existsSync(join(away, "written")), true);
+});
+
+test("under environment-and-system, a file outside the environment cannot be read and the system folders can", { skip }, async (t) => {
+  covers(t, "os-sandbox.sandbox:os-required", "os-sandbox.sandboxReadScope:environment-and-system", "os-sandbox#read-scope");
+  const away = await outsideFolder(t);
+  const h = await run(t, [`cat ${away}/secret.txt; ls /usr/bin | grep -c . ; cat local.txt`], { files: { "local.txt": "here" }, options: { "os-sandbox": { sandboxReadScope: "environment-and-system" } } });
+  await h.send("Read them.");
+  const { text } = resultsOf(h)[0];
+  assert.match(text, /secret\.txt: Operation not permitted/);
+  assert.doesNotMatch(text, /far away/);
+  assert.match(text, /^\d+$/m);
+  assert.match(text, /here/);
+});
+
+test("under the all read scope, a file outside the environment can be read", { skip }, async (t) => {
+  covers(t, "os-sandbox.sandboxReadScope:all", "preset:deepseek");
+  const away = await outsideFolder(t);
+  const h = await run(t, [`cat ${away}/secret.txt`], { preset: "deepseek" });
+  await h.send("Read it.");
+  assert.match(resultsOf(h)[0].text, /far away/);
+});
+
+/** Make the environment a git repository with one commit, from this process, outside any sandbox. */
+function makeRepository(folder) {
+  const git = (...args) => execFileSync("git", ["-c", "user.email=a@b", "-c", "user.name=a", ...args], { cwd: folder, stdio: "ignore" });
+  git("init", "-q", ".");
+  git("commit", "-q", "--allow-empty", "-m", "one");
+}
+
+const GIT_COMMIT = "git -c user.email=a@b -c user.name=a commit -q --allow-empty -m two && echo committed";
+
+/** The number of commits in the environment's repository. */
+const commits = (folder) => Number(execFileSync("git", ["rev-list", "--count", "HEAD"], { cwd: folder }).toString().trim());
+
+test("with gitReadOnly and escalation off, a git commit fails with a permission error", { skip }, async (t) => {
+  covers(t, "os-sandbox.gitReadOnly:on", "os-sandbox.escalation:off", "os-sandbox#git-read-only");
+  const h = await run(t, [GIT_COMMIT], { options: { "os-sandbox": { gitReadOnly: true, escalation: "off" } } });
+  makeRepository(h.folder);
+  await h.send("Commit.");
+  const { text } = resultsOf(h)[0];
+  assert.match(text, /Operation not permitted/);
+  assert.doesNotMatch(text, /committed/);
+  assert.equal(commits(h.folder), 1);
+});
+
+test("with gitReadOnly and escalation ask, a git commit asks first and runs when approved", { skip }, async (t) => {
+  covers(t, "os-sandbox.gitReadOnly:on", "os-sandbox.escalation:ask", "os-sandbox#git-read-only");
+  const h = await run(t, [GIT_COMMIT, "git status --short && echo looked"], {
+    options: { "os-sandbox": { gitReadOnly: true, escalation: "ask" } },
+    client: { approvals: true },
+    answer: (request) => (request.kind === "approval" ? { choice: "once" } : undefined),
+  });
+  makeRepository(h.folder);
+  await h.send("Commit.");
+  const [interaction] = h.eventsOf("interaction");
+  assert.equal(interaction.tool, "bash");
+  assert.match(interaction.reason, /bash wants to change the git repository \(\.git is read-only in the sandbox\): git -c/);
+  assert.match(resultsOf(h)[0].text, /committed/);
+  assert.equal(commits(h.folder), 2);
+  // A command that does not change the repository runs without asking.
+  assert.equal(h.eventsOf("interaction").length, 1);
+  assert.match(resultsOf(h)[1].text, /looked/);
+});
+
+test("without gitReadOnly, a git commit runs", { skip }, async (t) => {
+  covers(t, "os-sandbox.gitReadOnly:off");
+  const h = await run(t, [GIT_COMMIT], { options: { "os-sandbox": { gitReadOnly: false } } });
+  makeRepository(h.folder);
+  await h.send("Commit.");
+  assert.match(resultsOf(h)[0].text, /committed/);
+  assert.equal(commits(h.folder), 2);
+});
+
+/** The parameters bash offers in a request. */
+const bashParameters = (request) => Object.keys(request.body.tools.find((tool) => tool.function.name === "bash").function.parameters.properties);
+
+test("with escalation off, bash offers no sandbox_permissions and a call that uses them is refused", { skip }, async (t) => {
+  covers(t, "os-sandbox.escalation:off", "os-sandbox#escalation-off");
+  const away = await outsideFolder(t);
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["bash"] }],
+    options: { "os-sandbox": { escalation: "off" } },
+    script: [bash(`touch ${away}/x`, { sandbox_permissions: "danger-full-access", justification: "It belongs there." }), say("Refused.")],
+  });
+  await h.send("Write outside.");
+  assert.ok(!bashParameters(h.requests()[0]).includes("sandbox_permissions"));
+  assert.ok(!bashParameters(h.requests()[0]).includes("justification"));
+  assert.equal(h.lastToolResult().text, "Error: sandbox_permissions and justification are not available: this agent's commands always run under the same sandbox. Run the command without them, inside the environment folder.");
+  assert.equal(existsSync(join(away, "x")), false);
+});
+
+test("with escalation ask, bash offers sandbox_permissions and an approved escalation runs outside the sandbox", { skip }, async (t) => {
+  covers(t, "os-sandbox.escalation:ask");
+  const away = await outsideFolder(t);
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["bash"] }],
+    options: { "os-sandbox": { escalation: "ask" } },
+    client: { approvals: true },
+    answer: (request) => (request.kind === "approval" ? { choice: "once" } : undefined),
+    script: [bash(`touch ${away}/x && echo wrote`, { sandbox_permissions: "danger-full-access", justification: "It belongs there." }), say("Done.")],
+  });
+  await h.send("Write outside.");
+  assert.ok(bashParameters(h.requests()[0]).includes("sandbox_permissions"));
+  assert.equal(h.eventsOf("interaction").length, 1);
+  assert.equal(existsSync(join(away, "x")), true);
+});
+
+test("an agent's own escalation value replaces the harness's", { skip }, async (t) => {
+  covers(t, "os-sandbox.escalation:per-agent");
+  const h = await harness(t, { features: FEATURES, agents: [{ tools: ["bash"] }], options: { "os-sandbox": { escalation: "ask" } }, agentOptions: { lead: { "os-sandbox": { escalation: "off" } } }, script: [say("Hello.")] });
+  await h.send("Hello.");
+  assert.ok(!bashParameters(h.requests()[0]).includes("sandbox_permissions"));
+});
+
+test("an agent's own sandbox level replaces the harness's", { skip }, async (t) => {
+  covers(t, "os-sandbox.sandbox:per-agent");
+  const away = await outsideFolder(t);
+  const h = await run(t, [`touch ${away}/x && echo wrote`], { options: { "os-sandbox": { sandbox: "os-required" } }, agentOptions: { lead: { "os-sandbox": { sandbox: "off" } } } });
+  await h.send("Write.");
+  assert.match(resultsOf(h)[0].text, /wrote/);
+});
+
+test("an agent's own read scope replaces the harness's", { skip }, async (t) => {
+  covers(t, "os-sandbox.sandboxReadScope:per-agent");
+  const away = await outsideFolder(t);
+  const h = await run(t, [`cat ${away}/secret.txt`], { options: { "os-sandbox": { sandboxReadScope: "environment-and-system" } }, agentOptions: { lead: { "os-sandbox": { sandboxReadScope: "all" } } } });
+  await h.send("Read.");
+  assert.match(resultsOf(h)[0].text, /far away/);
+});
+
+test("an agent's own gitReadOnly replaces the harness's", { skip }, async (t) => {
+  covers(t, "os-sandbox.gitReadOnly:per-agent");
+  const h = await run(t, [GIT_COMMIT], { options: { "os-sandbox": { gitReadOnly: true, escalation: "off" } }, agentOptions: { lead: { "os-sandbox": { gitReadOnly: false } } } });
+  makeRepository(h.folder);
+  await h.send("Commit.");
+  assert.match(resultsOf(h)[0].text, /committed/);
+});
+
+test("an environment holding a Unix socket refuses shell calls with a sentence naming it", { skip }, async (t) => {
+  covers(t, "os-sandbox#host-channel");
+  const h = await run(t, ["echo ran"]);
+  const path = join(await realpath(h.folder), "s.sock");
+  const server = createServer();
+  await new Promise((done) => server.listen(path, done));
+  t.after(() => new Promise((done) => server.close(done)));
+  await h.send("Run.");
+  assert.equal(h.lastToolResult().text, `Error: this command was not run: the environment folder contains a device or IPC node: ${path}. A socket, pipe, device, or mount in the folder would let a command reach past the sandbox. Remove it, then run the command again.`);
+});
+
+/** Lay the environment out as pnpm lays out node_modules: files hard-linked from a store outside it. */
+async function pnpmLayout(t, folder) {
+  const store = await realpath(await mkdtemp(join(tmpdir(), "lw-pnpm-store-")));
+  t.after(() => rm(store, { recursive: true, force: true }));
+  const files = ["index.js", "package.json", "lib/util.js"];
+  for (const file of files) {
+    const stored = join(store, file);
+    await mkdir(join(stored, ".."), { recursive: true });
+    await writeFile(stored, `// ${file}\n`);
+    const linked = join(folder, "node_modules/.pnpm/left-pad@1.3.0/node_modules/left-pad", file);
+    await mkdir(join(linked, ".."), { recursive: true });
+    await link(stored, linked);
+  }
+  return files.length;
+}
+
+/** The os-sandbox feature's notices. */
+const notices = (h) => h.eventsOf("notice").filter((event) => event.feature === "os-sandbox").map((event) => event.text);
+
+test("an environment laid out as pnpm lays out node_modules runs shell commands under littlewhale, and the user is told once", { skip }, async (t) => {
+  covers(t, "os-sandbox.outsideHardLinks:notice", "os-sandbox#outside-hard-links", "preset:littlewhale");
+  const h = await run(t, ["ls node_modules/.pnpm && echo first", "echo second"], { preset: "littlewhale" });
+  const count = await pnpmLayout(t, await realpath(h.folder));
+  await h.send("Look.");
+  assert.deepEqual(resultsOf(h).map((result) => result.text), ["left-pad@1.3.0\nfirst\n", "second\n"]);
+  const told = notices(h);
+  assert.equal(told.length, 1);
+  assert.match(told[0], new RegExp(`^The environment holds ${count} files hard-linked from outside it \\(such as .*node_modules/\\.pnpm/left-pad@1\\.3\\.0/node_modules/left-pad/.*\\)`));
+});
+
+test("with outsideHardLinks refuse, shell calls are refused while files are linked from outside", { skip }, async (t) => {
+  covers(t, "os-sandbox.outsideHardLinks:refuse", "preset:unsloth");
+  const h = await run(t, ["echo ran"], { preset: "unsloth" });
+  await pnpmLayout(t, await realpath(h.folder));
+  await h.send("Run.");
+  assert.match(h.lastToolResult().text, /^Error: this command was not run: the environment folder contains 3 files hard-linked from outside it, such as /);
+});
+
+test("with outsideHardLinks ignore, shell calls run and nothing is told", { skip }, async (t) => {
+  covers(t, "os-sandbox.outsideHardLinks:ignore");
+  const h = await run(t, ["echo ran"], { options: { "os-sandbox": { outsideHardLinks: "ignore" } } });
+  await pnpmLayout(t, await realpath(h.folder));
+  await h.send("Run.");
+  assert.equal(resultsOf(h)[0].text, "ran\n");
+  assert.deepEqual(notices(h), []);
+});
+
+test("an agent's own outsideHardLinks replaces the harness's", { skip }, async (t) => {
+  covers(t, "os-sandbox.outsideHardLinks:per-agent");
+  const h = await run(t, ["echo ran"], { options: { "os-sandbox": { outsideHardLinks: "refuse" } }, agentOptions: { lead: { "os-sandbox": { outsideHardLinks: "ignore" } } } });
+  await pnpmLayout(t, await realpath(h.folder));
+  await h.send("Run.");
+  assert.equal(resultsOf(h)[0].text, "ran\n");
+});
+
+test("an environment too large to scan runs shell commands, is noted once, and the record says it was not fully scanned", { skip, timeout: 120_000 }, async (t) => {
+  covers(t, "os-sandbox#scan-incomplete");
+  const h = await run(t, ["echo first", "echo second"]);
+  execFileSync("/bin/sh", ["-c", "mkdir many && cd many && seq 1 50001 | xargs touch"], { cwd: h.folder });
+  await h.send("Run.");
+  assert.deepEqual(resultsOf(h).map((result) => result.text), ["first\n", "second\n"]);
+  const told = notices(h);
+  assert.equal(told.length, 1);
+  assert.match(told[0], /^The environment was not fully scanned/);
+  for (const record of records(h)) assert.ok(record.limitations.includes("workdir_scan_incomplete"));
+});

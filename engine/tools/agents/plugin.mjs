@@ -1,0 +1,180 @@
+// The agents family's Cordis plugin, mounted in an agent's preset: it registers the family's tools the agent has,
+// under their library ids, with the descriptions and parameters of the library (texts.mjs). Launching goes through
+// the subagents feature's service, messaging through the agent-messaging feature's, and set_model records its
+// choice through the agent-definition feature's, so that continuing the session keeps it. `structured_output` is
+// not registered here: DeepSeek Harness registers it in a subagent launched with an output schema.
+import { importDsh } from "../../runtime/dsh.mjs";
+import { backgroundText, closestNames, taskText, unknownModelText } from "../../features/subagents/rules.mjs";
+import { agentListText, describeInstance } from "../../features/agent-messaging/rules.mjs";
+import { effortSetText, libraryTool, MODEL_UNKNOWN_TEXT, modelSetText, notALevelText, notYourModelText, parametersOf, replaceAppendix, withEfforts, withModels } from "./texts.mjs";
+
+/** Cordis plugin name. */
+export const name = "littlewhale-agent-tools";
+
+/** The tool registry, the model service, and the three features' services. */
+export const inject = ["tools", "llm", "littlewhaleAgents", "littlewhaleSubagents", "littlewhaleMessaging"];
+
+/** The launch tools, which an agent at the harness's delegation depth does not see. */
+const LAUNCH_TOOLS = new Set(["subagent", "subagent_fork"]);
+
+/**
+ * The parameters the subagent tool keeps under the harness's options.
+ * @param {{ resumeChild: boolean, childModelChoice: string, subagentResult: string, structured: boolean }} config
+ * @returns {(name: string) => boolean}
+ */
+export function subagentParameters(config) {
+  return (parameter) => {
+    if (parameter === "task_id") return config.resumeChild;
+    if (parameter === "model") return config.childModelChoice === "caller-may-pick";
+    if (parameter === "background") return config.subagentResult === "model-chooses";
+    if (parameter === "output_schema") return config.structured;
+    return true;
+  };
+}
+
+/**
+ * Whether a launch runs in the background.
+ * @param {string} subagentResult
+ * @param {boolean | undefined} asked  the background argument
+ * @returns {boolean}
+ */
+export function inBackground(subagentResult, asked) {
+  if (subagentResult === "background") return true;
+  if (subagentResult === "model-chooses") return asked === true;
+  return false;
+}
+
+/**
+ * @param {import("@deepseek-ai/cordis").Context} ctx
+ * @param {object} config  see family.mjs
+ */
+export async function apply(ctx, config) {
+  const [{ defineTool }, { HarnessError }] = await Promise.all([importDsh("core/tools/lib/index.js"), importDsh("llm/llm/lib/index.js")]);
+  const toolError = (code, message) => new HarnessError(message, code);
+  const agents = ctx.littlewhaleAgents;
+  const subagents = ctx.littlewhaleSubagents;
+  const messaging = ctx.littlewhaleMessaging;
+
+  const effortsOf = async (model, signal) => {
+    if (!model) return [];
+    try {
+      return ((await ctx.llm.resolveModelInfo(model.provider, model.model, signal)).reasoning?.efforts ?? []).map((level) => level.id);
+    } catch {
+      return [];
+    }
+  };
+
+  const pickModel = (wanted) => {
+    if (wanted === undefined) return null;
+    const choice = config.harnessModels.find((model) => model.id === wanted || `${model.providerId}/${model.model}` === wanted);
+    if (!choice) throw toolError("UNKNOWN_MODEL", unknownModelText(wanted, closestNames(wanted, config.harnessModels.map((model) => model.id))));
+    return choice;
+  };
+
+  const launchResult = (outcome) => (outcome.state === "running" ? backgroundText(outcome.taskId) : taskText(outcome));
+
+  const run = {
+    async subagent(args, exec) {
+      const background = inBackground(config.subagentResult, args.background);
+      if (args.task_id !== undefined) {
+        if (!config.resumeChild) throw toolError("RESUME_DISABLED", "This harness does not let a finished subagent be continued; launch a new one.");
+        return launchResult(await subagents.resume({ caller: exec.agent, taskId: args.task_id, prompt: args.prompt, background, signal: exec.signal }));
+      }
+      const target = config.launchable.find((entry) => entry.code === args.agent || entry.agentId === args.agent);
+      if (!target) throw toolError("AGENT_NOT_LAUNCHABLE", "This swarm does not let that agent be launched as a subagent.");
+      const fork = config.childContext === "fork";
+      const outcome = await subagents.launch({
+        caller: exec.agent,
+        agentId: target.agentId,
+        prompt: args.prompt,
+        label: args.description,
+        name: args.name,
+        background,
+        fork,
+        picked: config.childModelChoice === "caller-may-pick" ? pickModel(args.model) : null,
+        outputSchema: args.output_schema,
+        signal: exec.signal,
+      });
+      return launchResult(outcome);
+    },
+    async subagent_fork(args, exec) {
+      const outcome = await subagents.launch({
+        caller: exec.agent,
+        prompt: args.prompt,
+        label: args.description,
+        name: args.name,
+        background: inBackground(config.subagentResult, args.background),
+        fork: true,
+        signal: exec.signal,
+      });
+      return launchResult(outcome);
+    },
+    async list_subagent_models() {
+      return config.harnessModels.map((model) => `${model.id}: ${model.name} (${model.provider})`).join("\n") || "No models.";
+    },
+    async send_message(args, exec) {
+      return messaging.send({ caller: exec.agent, to: args.agent, message: args.message, signal: exec.signal });
+    },
+    async list_agents(_args, exec) {
+      return agentListText(messaging.list({ caller: exec.agent }));
+    },
+    async wait_agent(args, exec) {
+      const { timedOut, entries } = await messaging.wait({ caller: exec.agent, names: args.agents, timeoutMs: args.timeout_ms, signal: exec.signal });
+      if (timedOut) return `The wait timed out. Still working:\n${entries.map(describeInstance).join("\n")}`;
+      if (!entries.length) return "You have launched no subagents, so there is nothing to wait for; a message for you is pending, if any.";
+      return entries.map(describeInstance).join("\n");
+    },
+    async interrupt_agent(args, exec) {
+      return messaging.interrupt({ caller: exec.agent, name: args.agent });
+    },
+    async set_model(args, exec) {
+      const choice = config.models.find((item) => item.id === args.model);
+      if (!choice) throw toolError("UNKNOWN_MODEL", notYourModelText(args.model, config.models.map((item) => item.id)));
+      const selection = { provider: choice.provider, model: choice.model, ...(choice.effort ? { reasoningEffort: choice.effort } : {}) };
+      exec.agent.model.select(selection);
+      agents.recordModelChoice(exec.agent, selection);
+      return modelSetText(choice.name, choice.provider);
+    },
+    async set_reasoning_effort(args, exec) {
+      const route = exec.agent.model.current();
+      if (!route) throw toolError("MODEL_UNKNOWN", MODEL_UNKNOWN_TEXT);
+      const levels = await effortsOf(route, exec.signal);
+      if (!levels.includes(args.effort)) throw toolError("UNKNOWN_LEVEL", notALevelText(args.effort, levels));
+      const selection = { provider: route.provider, model: route.model, reasoningEffort: args.effort };
+      exec.agent.model.select(selection);
+      agents.recordModelChoice(exec.agent, selection);
+      return effortSetText(args.effort);
+    },
+  };
+
+  for (const id of config.tools) {
+    const execute = run[id];
+    if (!execute) continue;
+    const library = libraryTool(id);
+    let description = library.description;
+    let parameters = parametersOf(library.parameters);
+    if (id === "subagent") {
+      description = replaceAppendix(description, config.launchableText);
+      // The description lists the agents; a name outside it is refused with the swarm's reason rather than a schema error.
+      parameters = parametersOf(library.parameters, subagentParameters(config));
+    }
+    if (id === "set_model") description = withModels(description, config.models, config.models[0]?.id);
+    if (id === "set_reasoning_effort") description = withEfforts(description, await effortsOf(config.models[0]), config.models[0]?.effort);
+    if (id === "subagent_fork") parameters = parametersOf(library.parameters, (parameter) => parameter !== "background" || config.subagentResult === "model-chooses");
+    ctx.tools.register(
+      defineTool({
+        name: id,
+        description,
+        parameters,
+        output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: value }] },
+        // Launches run at once, as DeepSeek Harness's subagent tool runs them; the swarm's limits admit or refuse each.
+        isConcurrencySafe: () => id !== "set_model" && id !== "set_reasoning_effort",
+        async execute(args, exec) {
+          if (!exec.agent) throw toolError("NO_AGENT", `${id} needs a calling agent.`);
+          return await execute(args ?? {}, exec);
+        },
+      }),
+      LAUNCH_TOOLS.has(id) ? { when: ({ agent }) => subagents.depthOf(agent) < config.maxDepth } : {},
+    );
+  }
+}

@@ -1,0 +1,8 @@
+# Add computer use: the computer tool and its policy
+
+Added the [computer family](../../engine/tools/computer/README.md) and the [computer-use-policy](../../engine/features/computer-use-policy/README.md) feature.
+
+- `computer`, ported from Unsloth Studio's computer-use package: one tool whose call chains up to eight actions (screenshot, zoom, clicks, move, drag, scroll, type, key, wait, open_app) in Studio's arguments or the dialects other models learned, Anthropic's included, and answers with what was done, the screen as a JPEG image result, and the window in front inside an `<untrusted_screen_text>` fence.
+- Studio's safety checks run before each action: the corner fail-safe, security prompts, the engine's own client, blocked apps and chords, apps the session was not allowed, a target that moved since the screenshot, text in 40-character pieces. A session's first call, a new app, a sensitive app, and a risky chord ask through the engine's approval flow; a go-ahead lapses when idle; one session holds the desktop at a time, across nodes, by a lock file.
+- The desktop is reached through a driver interface: the Cua Driver DeepSeek Harness installs (`@trycua/cua-driver`), and `sharp` for pictures, both listed in [architecture.md](../../engine/docs/architecture.md#dependencies). Tests use a stand-in driver that draws the screens a test describes and records every input, so no test touches the machine's desktop; the real driver's classes are manual, in [manual-tests.md](../../engine/docs/manual-tests.md#computer-use).
+- The policy's options: `computerUse` (per agent, off in every preset), `computerCoordinates`, `computerAllowedApps`, `computerBlockedApps`, `computerGrantIdleMinutes`.

@@ -1,0 +1,7 @@
+# Media tools, charts, and HTML pages
+
+The engine gained the media family ([engine/tools/media](../../engine/tools/media/README.md)): `generate_image` and `generate_video`, LittleWhale's own tools merging Kilo Code's and Unsloth Studio's, and `generate_audio` (speak and clone), `transcribe`, and `analyze_audio`, ported from Unsloth Studio. They reach image, video, speech, and transcription models through the definition's `services`, save what they make under `.littlewhale/media` in the environment, and ask the client to show it; `analyze_audio` measures audio itself, with Unsloth Studio's loudness, true-peak, clipping, and span rules, checked against its Python. Video has no common API: two adapters speak OpenRouter's video jobs and OpenAI's Videos API as servers copy it. The two merged tools' library files and prompts are under `tools/littlewhale/media` and `prompts/littlewhale/tools`, and no longer pending in `tools/consolidation.json`.
+
+The render family ([engine/tools/render](../../engine/tools/render/README.md)) gained `chart` (Kilo Code's) and `render_html` (Unsloth Studio's), offered only to a client that says it draws charts or pages (`client.shows`); their `show` events, and how a page must be drawn sandboxed, are in [api.md](../../engine/docs/api.md#show-events).
+
+To serve them, `littlewhaleServices.request` sends a multipart `form` (transcriptions), the scripted model answers OpenRouter's video jobs, and `testing/live.mjs` names the cheapest OpenRouter models of each service for the live tests, which made one real call to each.

@@ -1,0 +1,25 @@
+{
+  "id": "generate_image",
+  "name": "Generate Image",
+  "summary": "Makes a picture from a text prompt, or edits an image of the agent's folder, with the harness's image model, and saves it in the folder.",
+  "category": "media",
+  "source": "engine/tools/media/plugin.mjs",
+  "availability": "Given to an agent whose definition lists it, when the harness names an image model (services.image). The image is saved under .littlewhale/media in the agent's folder, shown to the client, and shown to the model when it sees images.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/generate-image.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "prompt",
+      "type": "string",
+      "required": true,
+      "description": "The full image prompt: subject, setting, style, lighting and composition. To edit an image, say what to change."
+    },
+    {
+      "name": "image",
+      "type": "string",
+      "required": false,
+      "description": "An image of your folder to edit (PNG, JPEG, WebP, or GIF). Leave empty to make a new picture."
+    }
+  ]
+}

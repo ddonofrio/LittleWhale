@@ -2,6 +2,8 @@
 // layout (icon positions) on disk behind /api/desktop, the inference providers behind /api/providers, and the
 // models those providers serve behind /api/models, the agents behind /api/agents, the swarms behind /api/swarms,
 // the harnesses behind /api/harnesses, the workflows behind /api/workflows, their runs behind /api/runs (runs-api.mjs), and the prompt and tool libraries behind /api/prompts and /api/tools.
+// The server starts one engine (engine/index.mjs) on the LittleWhale home folder, which runs the harnesses of every
+// run, and closes it when it stops.
 // POST /api/reset deletes all of it but the providers, which {"providers": true} deletes too.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -14,27 +16,31 @@ import { effortCapabilities } from "./reasoning-effort.mjs";
 import { SCALE as EFFORT_LEVELS } from "./public/reasoning-effort.js";
 import { allPrompts, listPrompts, readPrompt } from "./prompt-library.mjs";
 import { allTools, listTools, readTool } from "./tool-library.mjs";
+import { engineFamilies } from "./engine-tools.mjs";
+import { migrateToolPaths } from "./tool-consolidation.mjs";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 import { CUSTOM, CUSTOM_APIS, catalogEntry } from "./public/provider-catalog.js";
-import { normalizeHarness } from "./public/harness.js";
-import { TOOLS as SWARM_TOOL_FILES, normalizeSwarm } from "./public/swarm.js";
+import { convertOldHarness, definitionServer } from "./harness-definition.mjs";
+import { isOldHarness, normalizeHarness } from "./public/harness.js";
+import { completeAgentOptions, completeOptions, optionRegistry } from "./public/harness-options.js";
+import { normalizeSwarm } from "./public/swarm.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { runsApi } from "./runs-api.mjs";
 import { WIZARD, readBuiltins } from "./builtins.mjs";
 import { wizardApi } from "./wizard-api.mjs";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
-const port = Number(process.env.PORT ?? 5173);
-const host = process.env.HOST ?? "127.0.0.1";
-const home = process.env.LITTLEWHALE_HOME ?? join(homedir(), ".littlewhale");
-const stateFile = join(home, "desktop.json");
-const providersFile = join(home, "providers.json");
-const modelSettingsFile = join(home, "model-settings.json");
-const agentsFile = join(home, "agents.json");
-const swarmsFile = join(home, "swarms.json");
-const harnessesFile = join(home, "harnesses.json");
-const workflowsFile = join(home, "workflows.json");
-const wizardFile = join(home, "wizard.json");
+// The LittleWhale home folder and its state files, set by `startWebServer`.
+let home;
+let stateFile;
+let providersFile;
+let modelSettingsFile;
+let agentsFile;
+let swarmsFile;
+let harnessesFile;
+let workflowsFile;
+let wizardFile;
+let mcpSecretsFile;
 const types = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -51,33 +57,133 @@ const WORKFLOW_ROUTE = /^\/api\/workflows\/([a-f0-9-]{36})$/;
 const UUID = /^[a-f0-9-]{36}$/;
 const MAX_BODY = 16 * 1024;
 const MAX_AGENT_BODY = 256 * 1024; // an agent may carry prompt text of its own
-const MAX_HARNESS_BODY = 128 * 1024; // a harness may hold a compaction for each agent
+const MAX_HARNESS_BODY = 512 * 1024; // a harness holds every option's value, and agents' own values
 const MAX_WORKFLOW_BODY = 128 * 1024; // a workflow holds its nodes and arrows
 
 let writing = Promise.resolve(); // serializes updates of the state files
 /** Run `task` after every update already queued, and before any queued later. */
 const serialize = (task) => (writing = writing.catch(() => {}).then(task));
-const handleRuns = runsApi({ home, readJson, json, writeState, serialize, readWorkflows: () => listWorkflows(), runtimeContext: () => runtimeContext() });
-const handleWizard = wizardApi({
-  json,
-  readJson,
-  runs: handleRuns,
-  readProviders: () => readProviders(),
-  readWorkflows: () => listWorkflows(),
-  readWizardModel: async () => (await readWizardState()).model ?? null,
-  setWizardModel: (model) => serialize(() => writeState(wizardFile, { model })),
-});
-// Closing the server closes the DeepSeek Harness runtimes of the runs; running runs resume on the next start.
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.once(signal, () => {
-    handleRuns.closeAll().finally(() => process.exit(0));
-    setTimeout(() => process.exit(0), 8000).unref();
+/**
+ * The server's engine, started once on the LittleWhale home folder, where DeepSeek Harness's sessions of earlier
+ * runs already are. It is loaded rather than imported, so the server starts whatever state the engine is in; it
+ * rejects, with the reason, when it cannot start, such as when DeepSeek Harness is not built.
+ */
+let engine;
+/** The engine, or null when it could not start. */
+const startedEngine = () => engine.catch(() => null);
+/**
+ * The engine's option registry as the harness form draws it (web/public/harness-options.js): the groups of
+ * features with their options, the presets with their values, and the services a harness may name with the tools
+ * each enables. Null when the engine could not start.
+ */
+let harnessRegistry;
+let handleRuns;
+let handleWizard;
+
+/**
+ * Start the server: the engine on the LittleWhale home folder, then HTTP on `host` and `port`. `clock` times the
+ * engine's schedules (engine/docs/api.md, "Schedules"), so a test can move time; the system's by default.
+ * Resolves with `{ url, close }`; `close` stops the runs' nodes, the engine, and the HTTP server.
+ * @param {{ home?: string, port?: number, host?: string, clock?: object }} [options]
+ */
+export async function startWebServer(options = {}) {
+  home = options.home ?? process.env.LITTLEWHALE_HOME ?? join(homedir(), ".littlewhale");
+  const port = Number(options.port ?? process.env.PORT ?? 5173);
+  const host = options.host ?? process.env.HOST ?? "127.0.0.1";
+  stateFile = join(home, "desktop.json");
+  providersFile = join(home, "providers.json");
+  modelSettingsFile = join(home, "model-settings.json");
+  agentsFile = join(home, "agents.json");
+  swarmsFile = join(home, "swarms.json");
+  harnessesFile = join(home, "harnesses.json");
+  workflowsFile = join(home, "workflows.json");
+  wizardFile = join(home, "wizard.json");
+  mcpSecretsFile = join(home, "mcp-secrets.json");
+  engine = import("../engine/index.mjs").then(({ createEngine }) =>
+    createEngine({ home, log: (level, message) => level !== "debug" && console.error(`LittleWhale engine (${level}): ${message}`), ...(options.clock ? { clock: options.clock } : {}) }),
+  );
+  engine.catch((error) => console.error(`LittleWhale: the engine could not start. ${error?.message ?? error}`));
+  harnessRegistry = engine.then((started) => ({ ...optionRegistry(started.options(), started.presets()), services: serviceList(started) }), () => null);
+  handleRuns = runsApi({ home, readJson, json, writeState, serialize, readWorkflows: () => listWorkflows(), runtimeContext: () => runtimeContext(), engine: () => engine });
+  handleWizard = wizardApi({
+    json,
+    readJson,
+    runs: handleRuns,
+    readProviders: () => readProviders(),
+    readWorkflows: () => listWorkflows(),
+    readWizardModel: async () => (await readWizardState()).model ?? null,
+    setWizardModel: (model) => serialize(() => writeState(wizardFile, { model })),
   });
+  const server = createServer(serve);
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, resolve);
+  });
+  const url = `http://${host.includes(":") ? `[${host}]` : host}:${server.address().port}`;
+  // Agents reach the API at this address: the Workflow Wizard, through its shell.
+  process.env.LITTLEWHALE_URL = url;
+  let closing = null;
+  const close = () =>
+    (closing ??= (async () => {
+      await new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      });
+      await handleRuns.closeAll().catch(() => {});
+      await engine.then((started) => started.close(), () => {});
+    })());
+  return { url, close };
 }
 
-/** What the runtime needs to run a harness: the saved definitions, provider keys, prompt texts, and tool ids. */
+/**
+ * The services a harness may name, each with the tools that need it (engine.services(), engine.tools()).
+ * @returns {{ id: string, title: string, summary: string, tools: string[] }[]}
+ */
+function serviceList(started) {
+  const tools = started.tools().flatMap((family) => family.tools);
+  return (started.services?.() ?? []).map((service) => ({ ...service, tools: tools.filter((tool) => tool.needs?.service === service.id).map((tool) => tool.id) }));
+}
+
+// Run as a program, the server starts on LITTLEWHALE_HOME, HOST, and PORT; closing it closes the runs' nodes and the
+// engine, and running runs go on at the next start.
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const started = await startWebServer();
+  console.log(`LittleWhale Web: ${started.url}`);
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.once(signal, () => {
+      started.close().finally(() => process.exit(0));
+      setTimeout(() => process.exit(0), 8000).unref();
+    });
+  }
+}
+
+/** How long a provider's model listing is reused for the definitions of runs, in milliseconds. */
+const LISTING_TTL = 60_000;
+const listingCache = new Map(); // provider id -> {at, models}
+
+/** The model listings of some providers, by provider id, each asked at most once a minute. */
+async function providerListings(ids) {
+  const providers = (await readProviders()).filter((provider) => ids.includes(provider.id));
+  const entries = await Promise.all(
+    providers.map(async (provider) => {
+      const known = listingCache.get(provider.id);
+      if (known && Date.now() - known.at < LISTING_TTL) return [provider.id, known.models];
+      const answer = await checkProvider(provider).catch(() => ({ models: null }));
+      const models = answer.models ?? [];
+      if (answer.models) listingCache.set(provider.id, { at: Date.now(), models });
+      return [provider.id, models];
+    }),
+  );
+  return Object.fromEntries(entries);
+}
+
+/**
+ * What a harness's definition is built from: the saved harnesses, swarms, agents, and providers (with keys), the
+ * prompt texts and tool ids, the saved sampling settings, the environment (for keys no provider saved), and the
+ * providers' model listings.
+ */
 async function runtimeContext() {
-  const [harnesses, swarms, agents, providers] = await Promise.all([listHarnesses(), listSwarms(), listAgents(), readProviders()]);
+  const [harnesses, swarms, agents, providers, modelSettings] = await Promise.all([listHarnesses(), listSwarms(), listAgents(), readProviders(), readModelSettings()]);
   const prompts = new Map();
   const toolIds = new Map();
   for (const agent of agents) {
@@ -88,16 +194,10 @@ async function runtimeContext() {
       if (!toolIds.has(path)) toolIds.set(path, (await readTool(path))?.id ?? path);
     }
   }
-  // LittleWhale's own swarm tools, which its Cordis plugin registers with these descriptions and parameters.
-  const toolSpecs = new Map();
-  for (const path of Object.values(SWARM_TOOL_FILES).filter((file) => file.startsWith("littlewhale/"))) {
-    const tool = await readTool(path);
-    if (tool) toolSpecs.set(tool.id, { description: tool.prompt?.text ?? tool.summary, parameters: tool.parameters });
-  }
-  return { harnesses, swarms, agents, providers, prompts, toolIds, toolSpecs };
+  return { harnesses, swarms, agents, providers, prompts, toolIds, modelSettings, env: process.env, listings: providerListings, mcpSecrets: await readMcpSecrets() };
 }
 
-createServer(async (req, res) => {
+async function serve(req, res) {
   let path = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
   if (path.startsWith("/api/")) {
     try {
@@ -125,11 +225,7 @@ createServer(async (req, res) => {
   } catch {
     res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Not found");
   }
-}).listen(port, host, () => {
-  // Agents reach the API at this address: the Workflow Wizard, through its shell.
-  process.env.LITTLEWHALE_URL = `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
-  console.log(`LittleWhale Web: http://${host}:${port}`);
-});
+}
 
 /**
  * GET /api/desktop returns the layout; PUT /api/desktop/icons/<id> stores one icon's {x, y};
@@ -141,7 +237,9 @@ async function api(req, res, path) {
     return;
   }
   if (path === "/api/tools" && req.method === "GET") {
-    await libraryApi(req, res, listTools, readTool, allTools);
+    // The Tools view says what this installation's engine runs; the engine is asked once, on the first request.
+    const families = await engineFamilies(() => engine);
+    await libraryApi(req, res, (folder) => listTools(folder, families), (file) => readTool(file, families), allTools);
     return;
   }
   if (path === "/api/models" && req.method === "GET") {
@@ -158,6 +256,12 @@ async function api(req, res, path) {
   }
   if (path.startsWith("/api/swarms")) {
     await swarmsApi(req, res, path);
+    return;
+  }
+  if (path === "/api/harness/options" && req.method === "GET") {
+    const registry = await harnessRegistry;
+    if (registry) json(res, 200, registry);
+    else json(res, 503, { error: await engineUnavailable() });
     return;
   }
   if (path.startsWith("/api/harnesses")) {
@@ -546,6 +650,9 @@ async function libraryApi(req, res, list, read, all) {
  * one or more prompts, from the prompt library or its own text, joined in order into its system prompt, any number
  * of tools from the tool library. Each model has its reasoning effort: a level, or null for the model's own default.
  * `description` is for people; `toolDescription` is what other agents read of it in the tool that launches agents.
+ * Tools are named by library path. A path of a tool the library no longer keeps (tools/consolidation.json) becomes
+ * the paths of the tools that do its job now, or is dropped; a listed agent whose stored paths changed so has
+ * `toolChanges` saying which and why, kept with it until it is saved again (web/tool-consolidation.mjs).
  *   GET    /api/agents           {agents: [...]}
  *   POST   /api/agents           add one from {name, description, toolDescription, models, prompts, tools}
  *   PUT    /api/agents/<id>      replace one's fields
@@ -624,9 +731,12 @@ function inOrder(items, ids) {
 /**
  * Validate an agent's fields; null when they are not well formed. Models and tools that repeat are kept once.
  * `models[].name`, `vendor`, and `providerName` are labels kept for when the provider is offline; `models[].effort`
- * is the model's reasoning effort, a level or null for its own default.
+ * is the model's reasoning effort, a level or null for its own default. Tools the library no longer keeps move to
+ * the tools that do their job now; with `stored`, for an agent as saved, the changes stay in `toolChanges`.
+ * @param {unknown} value
+ * @param {{ stored?: boolean }} [options]
  */
-function toAgentFields(value) {
+function toAgentFields(value, { stored = false } = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const { name = "", description = "", toolDescription = "", models = [], tools = [] } = value;
   // Agents saved with a single systemPrompt read as one with that prompt.
@@ -673,14 +783,25 @@ function toAgentFields(value) {
     }
   }
   if (!tools.every((tool) => text(tool, 400) && tool)) return null;
+  const migrated = migrateToolPaths([...new Set(tools)]);
   return {
     name: name.trim() || "New Agent",
     description: description.trim(),
     toolDescription: toolDescription.trim(),
     models: cleanModels,
     prompts: cleanPrompts,
-    tools: [...new Set(tools)],
+    tools: migrated.tools,
+    ...(stored && withToolChanges(value.toolChanges, migrated.changes)),
   };
+}
+
+/** `{toolChanges}` from the changes an agent was saved with and those just made; nothing when there are none. */
+function withToolChanges(saved, made) {
+  const kept = (Array.isArray(saved) ? saved : [])
+    .filter((change) => change && typeof change.path === "string" && (change.decision === "merged" || change.decision === "left-out"))
+    .slice(0, 300);
+  const changes = [...kept, ...made.filter((change) => !kept.some((known) => known.path === change.path))];
+  return changes.length ? { toolChanges: changes } : {};
 }
 
 /**
@@ -690,7 +811,7 @@ function toAgentFields(value) {
 async function listAgents() {
   const builtins = [];
   for (const value of await readBuiltins("agents")) {
-    const fields = toAgentFields(value);
+    const fields = toAgentFields(value, { stored: true });
     if (!fields) continue;
     if (value.id === WIZARD.agentId) {
       const model = toAgentFields({ models: [(await readWizardState()).model].filter(Boolean) })?.models ?? [];
@@ -731,10 +852,11 @@ async function listSwarms() {
 /** The predefined harnesses, marked `builtin`, then the user's own. */
 async function listHarnesses() {
   const known = await knownForHarnesses();
-  const builtins = (await readBuiltins("harnesses")).flatMap((value) => {
-    const fields = normalizeHarness(value, known);
-    return fields ? [{ id: value.id, ...fields, builtin: true }] : [];
-  });
+  const builtins = [];
+  for (const value of await readBuiltins("harnesses")) {
+    const fields = await readHarness(value, known);
+    if (fields) builtins.push({ id: value.id, ...fields, builtin: true });
+  }
   return [...builtins, ...(await readHarnesses())];
 }
 
@@ -747,7 +869,7 @@ async function readAgents() {
   }
   const agents = [];
   for (const value of Array.isArray(stored?.agents) ? stored.agents : []) {
-    const fields = toAgentFields(value);
+    const fields = toAgentFields(value, { stored: true });
     if (fields && typeof value.id === "string" && UUID.test(value.id)) agents.push({ id: value.id, ...fields });
   }
   return agents;
@@ -859,18 +981,20 @@ async function updateSwarms(change) {
 }
 
 /**
- * Harnesses, kept in harnesses.json in the order the user arranged them. A harness runs one or more swarms with
- * options of its own and a compaction of each agent's context (web/public/harness.js checks and completes its
- * fields). Swarms and agents that no longer exist are left out.
+ * Harnesses, kept in harnesses.json in the order the user arranged them. A harness runs one or more swarms with a
+ * value for every engine option (web/public/harness.js checks its shape; the engine checks its values when it is
+ * saved, and an option it leaves out takes LittleWhale's value). Swarms and agents that no longer exist are left
+ * out. A harness stored in the old shape is converted when it is read (harness-definition.mjs, convertOldHarness).
+ *   GET    /api/harness/options     the option registry the form draws (web/public/harness-options.js)
  *   GET    /api/harnesses           {harnesses: [...]}
- *   POST   /api/harnesses           add one from {name, preset, swarmIds, run, compaction}
+ *   POST   /api/harnesses           add one from {name, swarmIds, options, agentOptions}
  *   PUT    /api/harnesses/<id>      replace one's fields
  *   DELETE /api/harnesses/<id>      remove one
  *   PUT    /api/harnesses/order     reorder from {ids: [...]}
  */
 async function harnessesApi(req, res, path) {
   if (path === "/api/harnesses" && req.method === "GET") {
-    json(res, 200, { harnesses: await listHarnesses() });
+    json(res, 200, { harnesses: withSecretNames(await listHarnesses(), await readMcpSecrets()) });
     return;
   }
   if (path === "/api/harnesses/order" && req.method === "PUT") {
@@ -890,11 +1014,25 @@ async function harnessesApi(req, res, path) {
   }
   const adds = path === "/api/harnesses" && req.method === "POST";
   if (adds || (route && req.method === "PUT")) {
-    const fields = normalizeHarness(await readJson(req, MAX_HARNESS_BODY), await knownForHarnesses());
-    if (!fields) {
+    const body = await readJson(req, MAX_HARNESS_BODY);
+    const fields = isOldHarness(body) ? null : normalizeHarness(body, await knownForHarnesses());
+    const given = fields ? givenSecrets(body.mcpServers) : null;
+    if (!fields || !given) {
       json(res, 400, { error: HARNESS_SHAPE });
       return;
     }
+    const [started, registry] = await Promise.all([startedEngine(), harnessRegistry]);
+    if (!started || !registry) {
+      json(res, 503, { error: await engineUnavailable() });
+      return;
+    }
+    const problems = [...optionProblems(started, fields), ...(await toolProblems(started, fields))];
+    if (problems.length) {
+      json(res, 400, { error: `Some options cannot take the values given. ${problems.map((problem) => problem.message).join(" ")}`, problems });
+      return;
+    }
+    fields.options = completeOptions(registry, fields.options);
+    fields.agentOptions = completeAgentOptions(registry, fields.agentOptions);
     let saved = null;
     await updateHarnesses((harnesses) => {
       if (adds) {
@@ -907,20 +1045,152 @@ async function harnessesApi(req, res, path) {
         return saved;
       });
     });
-    if (saved) json(res, adds ? 201 : 200, saved);
-    else json(res, 404, { error: "No such harness." });
+    if (saved) {
+      const secrets = await updateMcpSecrets(saved.id, (own) => mergeSecrets(own, saved.mcpServers, given));
+      [saved] = withSecretNames([saved], { [saved.id]: secrets });
+      json(res, adds ? 201 : 200, saved);
+    } else json(res, 404, { error: "No such harness." });
     return;
   }
   if (route && req.method === "DELETE") {
     await updateHarnesses((harnesses) => harnesses.filter((harness) => harness.id !== route[1]));
+    await updateMcpSecrets(route[1], () => null);
     json(res, 200, { deleted: route[1] });
     return;
   }
   json(res, 404, { error: "Not found" });
 }
 
+/** Names of a server's environment variables and headers. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const HEADER_NAME = /^[A-Za-z0-9-]{1,128}$/;
+const MAX_SECRET = 8192;
+
+/**
+ * The secrets a harness's request gives its MCP servers, by server name: `{ env, headers }`, each a value by name, an
+ * empty value keeping the saved one; a server given neither keeps all its saved secrets (`null`). Null for the whole
+ * when one is malformed.
+ */
+function givenSecrets(servers = []) {
+  const given = {};
+  for (const server of Array.isArray(servers) ? servers : []) {
+    if (server?.env === undefined && server?.headers === undefined) {
+      given[server?.name] = null;
+      continue;
+    }
+    const part = (value, pattern) => {
+      if (value === undefined) return {};
+      if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+      const entries = Object.entries(value);
+      return entries.every(([key, item]) => pattern.test(key) && typeof item === "string" && item.length <= MAX_SECRET) ? Object.fromEntries(entries) : null;
+    };
+    const env = part(server.env, ENV_NAME);
+    const headers = part(server.headers, HEADER_NAME);
+    if (!env || !headers) return null;
+    given[server.name] = { env, headers };
+  }
+  return given;
+}
+
+/** A harness's saved MCP secrets after a save: each kept server's given values, an empty one keeping the saved. */
+function mergeSecrets(own = {}, servers, given) {
+  const merged = {};
+  for (const server of servers) {
+    const saved = own?.[server.name] ?? { env: {}, headers: {} };
+    const asked = given[server.name];
+    if (asked === null || asked === undefined) {
+      merged[server.name] = saved;
+      continue;
+    }
+    const take = (values, before) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value || before?.[key] || ""]).filter(([, value]) => value));
+    merged[server.name] = { env: take(asked.env, saved.env), headers: take(asked.headers, saved.headers) };
+  }
+  return merged;
+}
+
+/** Each harness with, on each MCP server, the names of its saved secrets: never their values. */
+function withSecretNames(harnesses, secrets) {
+  return harnesses.map((harness) => ({
+    ...harness,
+    mcpServers: (harness.mcpServers ?? []).map((server) => {
+      const own = secrets[harness.id]?.[server.name];
+      return { ...server, secrets: { env: Object.keys(own?.env ?? {}), headers: Object.keys(own?.headers ?? {}) } };
+    }),
+  }));
+}
+
+/** The MCP servers' secrets of every harness, `{ <harness id>: { <server>: { env, headers } } }`, from mcp-secrets.json. */
+async function readMcpSecrets() {
+  try {
+    const stored = JSON.parse(await readFile(mcpSecretsFile, "utf8"));
+    return stored?.harnesses && typeof stored.harnesses === "object" ? stored.harnesses : {};
+  } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+    return {};
+  }
+}
+
+/** Change one harness's MCP secrets (null removes them); readable only by the user, like providers.json. */
+async function updateMcpSecrets(harnessId, change) {
+  let result;
+  await serialize(async () => {
+    const all = await readMcpSecrets();
+    result = change(all[harnessId] ?? {});
+    if (result) all[harnessId] = result;
+    else delete all[harnessId];
+    await writeState(mcpSecretsFile, { harnesses: all });
+  });
+  return result ?? {};
+}
+
+/**
+ * What the engine finds wrong with a harness's models for other jobs and its MCP servers, as `{ path, message }`.
+ */
+async function toolProblems(started, fields) {
+  const services = fields.services ?? {};
+  const servers = (fields.mcpServers ?? []).filter((server) => server.enabled);
+  if (!Object.keys(services).length && !servers.length) return [];
+  const providers = await readProviders();
+  const problems = [];
+  for (const [id, service] of Object.entries(services)) {
+    if (!providers.some((provider) => provider.id === service.providerId)) problems.push({ path: `services.${id}.providerId`, message: `The ${id} model's provider no longer exists; choose another.` });
+  }
+  const named = providers.filter((provider) => Object.values(services).some((service) => service.providerId === provider.id)).map((provider) => ({ id: provider.id, kind: provider.kind, api: "openai", baseURL: "" }));
+  const { problems: found } = started.check({ version: 1, name: "Check", providers: named, agents: [], swarms: [], services, ...(servers.length ? { mcpServers: servers.map(definitionServer) } : {}) });
+  return [...problems, ...found.filter((problem) => /^(services|mcpServers)\b/.test(problem.path))];
+}
+
 const HARNESS_SHAPE =
-  'Expected a harness like {"name": "LittleWhale", "preset": "deepseek", "swarmIds": [...], "run": {...}, "compaction": {"scope": "all", "all": {...}, "agents": {}}}; see web/public/harness.js for the options and their ranges.';
+  'Expected a harness like {"name": "LittleWhale", "swarmIds": [...], "options": {"<feature id>": {"<option id>": value}}, "agentOptions": {"<agent id>": {"<feature id>": {"<option id>": value}}}}; GET /api/harness/options lists every option with what it takes.';
+
+/** Why the engine is not there, for a person. */
+async function engineUnavailable() {
+  const reason = await engine.then(() => null, (error) => error?.message ?? String(error));
+  return `The engine could not start, so a harness's options cannot be read or checked.${reason ? ` ${reason}` : ""}`;
+}
+
+/**
+ * What the engine finds wrong with a harness's values: an unknown option, a value outside what it takes, or an
+ * agent's own value of an option that is the same for every agent. Each problem is `{ path, message }`.
+ */
+function optionProblems(started, fields) {
+  const agents = Object.keys(fields.agentOptions).map((id) => ({ id, name: "Agent" }));
+  const { problems } = started.check({ version: 1, name: "Check", agents, swarms: [], options: fields.options, agentOptions: fields.agentOptions });
+  return problems.filter((problem) => /^(options|agentOptions)\b/.test(problem.path));
+}
+
+/**
+ * A stored harness as the API gives it: converted when it is in the old shape, checked, and with a value for every
+ * option the engine has. Null when it is not well formed. Without the engine its values are kept as stored.
+ */
+async function readHarness(value, known) {
+  const [started, registry] = await Promise.all([startedEngine(), harnessRegistry]);
+  // A converted value the engine does not take stays at the old preset's.
+  const accepts = started ? (featureId, optionId, given) => !optionProblems(started, { options: { [featureId]: { [optionId]: given } }, agentOptions: {} }).length : undefined;
+  const fields = normalizeHarness(isOldHarness(value) ? convertOldHarness(value, registry, accepts) : value, known);
+  if (!fields || !registry) return fields;
+  return { ...fields, options: completeOptions(registry, fields.options), agentOptions: completeAgentOptions(registry, fields.agentOptions) };
+}
 
 async function knownForHarnesses() {
   return { swarmIds: new Set((await listSwarms()).map((swarm) => swarm.id)), agentIds: await agentIds() };
@@ -936,7 +1206,7 @@ async function readHarnesses() {
   const known = await knownForHarnesses();
   const harnesses = [];
   for (const value of Array.isArray(stored?.harnesses) ? stored.harnesses : []) {
-    const fields = normalizeHarness(value, known);
+    const fields = await readHarness(value, known);
     if (fields && typeof value.id === "string" && UUID.test(value.id)) harnesses.push({ id: value.id, ...fields });
   }
   return harnesses;

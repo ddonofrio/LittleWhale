@@ -3,17 +3,31 @@
 // What a run puts out goes in its log group's folder, <home>/logs/<log group>/<run id>/: run.json (the run as it is
 // now, its chat included), events.jsonl (what happened to it, one line each), and <node>.trace.jsonl (the session
 // events of each harness node's agents). Logs will grow; for now they hold what the run's views need.
-// The harnesses of a run work on DeepSeek Harness through runtime/runner.mjs: whenever a run is running and waits on
-// harnesses that are not working yet, they are sent what they have to work on.
+// The harnesses of a run work on the engine through run-nodes.mjs: whenever a run is running and waits on harnesses
+// that are not working yet, they are sent what they have to work on. A run holds the approvals and questions its
+// harnesses ask, open until answered, and the notes and notices the engine gives about them, as messages.
 //   GET    /api/runs                       {runs: [...]}, newest first, each with `activity`: what its working
 //                                          harnesses are doing
 //   POST   /api/runs                       launch one from {workflowId, name, logGroup, environment}; logGroup is
 //                                          {id} of a saved one or {name} of a new one; environment is {id} or
 //                                          {name, folder}, with the folder <home>/environments/<name> by default
 //   POST   /api/runs/<id>/pause|resume|restart|stop
-//   POST   /api/runs/<id>/messages        the user whose turn it is writes {text}; while harnesses work, it is queued
+//   POST   /api/runs/<id>/messages        the user whose turn it is writes {text, images?, files?}; while harnesses
+//                                          work, it is queued. images: [{data (base64), mimeType, name}]; files:
+//                                          [{name, text}]
+//   GET    /api/runs/<id>/attachment?id=<a> one attachment of a message, as is
+//   POST   /api/runs/<id>/nodes/<n>/command {name, params}: a command a feature offers on the harness node
+//                                          (permission-mode, plan-mode, goal, compact, working-directory,
+//                                          file-changes, file-diff, file-revert, cost, commands), opening the node
+//   POST   /api/runs/<id>/nodes/<n>/import  {transcript}: continue the harness node from another tool's transcript
+//   GET    /api/schedules                  {schedules}: the engine's scheduled tasks, each with its run and harness
+//   DELETE /api/schedules/<id>             cancel one
 //   POST   /api/runs/<id>/interrupt       stop what the harnesses are doing; the turn goes to the user
 //   POST   /api/runs/<id>/queue/<q>/steer send a queued message to the working harnesses now
+//   GET    /api/runs/<id>/interactions    {interactions}: the approvals and questions that wait for an answer
+//   POST   /api/runs/<id>/interactions/<x> answer one: {choice: "once"|"always"|"reject", feedback?} for an
+//                                          approval, {answers: [{id, selected, custom?}]} or {cancelled: true}
+//                                          for questions
 //   DELETE /api/runs/<id>/queue/<q>       drop a queued message
 //   PATCH  /api/runs/<id>                 change its {name, logGroup, environment}, as in a launch, even while it runs
 //   GET    /api/runs/<id>/trace?node=<n>  {events}: what the harness node's agents did, event by event
@@ -39,23 +53,60 @@
 //                                          where its name put it follows the new name
 //   GET    /api/folders?path=<p>           {path, parent, folders}: the folders in one, for choosing an environment
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, extname, isAbsolute, join, normalize, relative } from "node:path";
-import { LIMITS, folderName, freeName, harnessAnswer, inputFor, harnessNote, interruptRun, isActive, nodeMessage, normalizeRun, queueMessage, restartRun, sendFromUser, startState, steerMessage, unqueue } from "./public/run.js";
+import { dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import {
+  LIMITS,
+  closeInteraction,
+  folderName,
+  freeName,
+  IMAGE_TYPES,
+  harnessAnswer,
+  harnessNote,
+  harnessNotice,
+  harnessShow,
+  inputMessageFor,
+  interactionResponse,
+  interruptRun,
+  isActive,
+  nodeMessage,
+  normalizeRun,
+  openInteraction,
+  openInteractions,
+  queueMessage,
+  restartRun,
+  scheduledMessage,
+  sendFromUser,
+  startState,
+  steerMessage,
+  unaskedAnswer,
+  unqueue,
+} from "./public/run.js";
 import { normalizeWorkflow } from "./public/workflow.js";
-import { createRunner, readTrace } from "./runtime/runner.mjs";
+import { createRunNodes, engineNodeId } from "./run-nodes.mjs";
+import { readTrace } from "./trace-log.mjs";
 import { agentTree, contextTotals, emptyStats, sumContexts, traceStats } from "./public/trace-stats.js";
-import { insideRoot } from "./runtime/cordis/harness-rules.mjs";
 
-const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|interrupt|messages|trace|files|file|insight|live))?$/;
+const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|interrupt|messages|trace|files|file|insight|live|interactions|attachment|page))?$/;
+const NODE_COMMAND_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})\/nodes\/([\w-]{1,64})\/(command|import)$/;
+const SCHEDULE_ROUTE = /^\/api\/schedules\/([\w.:-]{1,120})$/;
+/** The commands a user may run on a harness node from its properties (engine/docs/api.md, `node.command`). */
+export const NODE_COMMANDS = ["permission-mode", "plan-mode", "goal", "compact", "working-directory", "file-changes", "file-diff", "file-revert", "cost", "commands"];
+/** A message's body may carry attachments: images and files' texts. */
+const MAX_MESSAGE_BODY = 64 * 1024 * 1024;
+const MAX_TRANSCRIPT_BODY = 32 * 1024 * 1024;
+/** The largest chart configuration and HTML page a run keeps of a `show` event, in characters. */
+const MAX_CHART_SPEC = 256 * 1024;
+const MAX_PAGE = 2 * 1024 * 1024;
+const INTERACTION_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})\/interactions\/(x\d{1,6})$/;
 const NODE_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})\/nodes\/([\w-]{1,64})\/(message|stop)$/;
 const QUEUE_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})\/queue\/(q\d{1,6})(\/steer)?$/;
 const NAMED_ROUTE = /^\/api\/(log-groups|environments)\/([a-f0-9-]{36})$/;
 /** Files listed of an environment, at most, and folders not walked. */
 const MAX_FILES = 2000;
 const SKIPPED = new Set([".git", "node_modules", ".venv", "__pycache__"]);
-const TYPES = { ".txt": "text/plain", ".md": "text/plain", ".json": "application/json", ".html": "text/plain", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml", ".pdf": "application/pdf" };
+const TYPES = { ".txt": "text/plain", ".md": "text/plain", ".json": "application/json", ".html": "text/plain", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml", ".pdf": "application/pdf", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime" };
 /** Tools whose arguments name a file they write. */
 const WRITING_TOOLS = new Set(["write", "edit", "apply_patch", "str_replace_editor", "write_file", "edit_file"]);
 const UUID = /^[a-f0-9-]{36}$/;
@@ -64,11 +115,57 @@ const RUN_SHAPE =
   'Expected {"workflowId": "...", "name": "Review 2026-12-09 12:00", "logGroup": {"id": "..."} or {"name": "..."}, "environment": {"id": "..."} or {"name": "...", "folder": "/absolute/path"}}.';
 
 /**
- * The runs API. It gets what the server shares: its home folder, how it reads a request body and answers, writes a
- * state file, serializes updates (`serialize`), reads the saved workflows, and gathers what the runtime needs
- * (`runtimeContext`: harnesses, swarms, agents, providers with their keys, prompts, and tool ids).
+ * What the journal says of a research run's progress (engine/features/deep-research-mode, `research` events), or
+ * null for a phase it passes over. A finished run's report shows whole.
+ * @param {{ phase?: string, question?: string, plan?: object[], status?: string, text?: string }} data
+ * @returns {string | null}
  */
-export function runsApi({ home, readJson, json, writeState, serialize, readWorkflows, runtimeContext }) {
+export function researchText(data) {
+  if (data?.phase === "started") return `Researching: ${String(data.question ?? "").trim() || "a question"}`;
+  if (data?.phase === "approved") return `The research plan is approved${Array.isArray(data.plan) ? `: ${data.plan.length} step${data.plan.length === 1 ? "" : "s"}` : ""}.`;
+  if (data?.phase !== "finished") return null;
+  if (data.status === "completed") return `**Research report**\n\n${String(data.text ?? "").trim()}`;
+  if (data.status === "cancelled") return "The research was cancelled.";
+  return String(data.text ?? "").trim() || `The research ${data.status ?? "stopped"}.`;
+}
+
+/**
+ * Cost totals added up (engine/docs/api.md, "Cost"): `{ requests, tokens, cost, unpriced, estimated }`. A cost of
+ * null (counted in tokens only) stays null unless another total has one.
+ */
+export function addCosts(totals) {
+  const sum = { requests: 0, tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 }, cost: null, unpriced: [], estimated: 0 };
+  for (const total of totals) {
+    sum.requests += total.requests ?? 0;
+    for (const kind of Object.keys(sum.tokens)) sum.tokens[kind] += total.tokens?.[kind] ?? 0;
+    if (typeof total.cost === "number") sum.cost = (sum.cost ?? 0) + total.cost;
+    sum.unpriced = [...new Set([...sum.unpriced, ...(total.unpriced ?? [])])];
+    sum.estimated += total.estimated ?? 0;
+  }
+  return sum;
+}
+
+/** An unpriced `route/model` as a person reads it: the route the engine made of a saved provider is that provider's name. */
+export function unpricedName(item, providers) {
+  const [route, ...model] = String(item).split("/");
+  const provider = providers.find((entry) => `lw-${entry.id}` === route || entry.kind === route);
+  return provider && model.length ? `${model.join("/")} at ${provider.name}` : String(item);
+}
+
+/** Whether `path`, relative to `folder`, stays inside it. */
+function inside(folder, path) {
+  if (isAbsolute(path)) return false;
+  const full = resolve(folder, path);
+  return full.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
+}
+
+/**
+ * The runs API. It gets what the server shares: its home folder, how it reads a request body and answers, writes a
+ * state file, serializes updates (`serialize`), reads the saved workflows, its engine (`engine`, a function that
+ * resolves with it), and gathers what a harness's definition needs (`runtimeContext`: harnesses, swarms, agents,
+ * providers with their keys, prompts, tool ids, saved model settings, the environment, and the providers' listings).
+ */
+export function runsApi({ home, readJson, json, writeState, serialize, readWorkflows, runtimeContext, engine }) {
   const files = { runs: join(home, "runs.json"), logGroups: join(home, "log-groups.json"), environments: join(home, "environments.json") };
   const environmentsRoot = join(home, "environments");
   const logsRoot = join(home, "logs");
@@ -133,7 +230,41 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       nodes[node.id] = trace.insight;
       all.push(...trace.events);
     }
-    return { stats: all.length ? traceStats(all) : emptyStats(), context: sumContexts(Object.values(nodes).map((node) => node.context)), nodes };
+    const result = { stats: all.length ? traceStats(all) : emptyStats(), context: sumContexts(Object.values(nodes).map((node) => node.context)), nodes };
+    return withCosts(run, result);
+  }
+
+  /**
+   * The insight with what the run, each harness node, and each agent cost (the cost-accounting feature's totals,
+   * engine.sessions()), and each agent's conversation title (session-titles). A node costs what its lead's session
+   * and every session below it cost; the run, its nodes added up. Without those features, nothing is added.
+   */
+  async function withCosts(run, result) {
+    const started = await engine().catch(() => null);
+    const place = (await readEnvironments()).find((item) => item.id === run.environmentId);
+    if (!started?.sessions || !place) return result;
+    const folder = await realpath(place.folder).catch(() => place.folder);
+    const sessions = new Map((await started.sessions({ folder }).catch(() => [])).map((session) => [session.id, session]));
+    const totals = [];
+    const nodes = {};
+    for (const [nodeId, node] of Object.entries(result.nodes)) {
+      const agents = node.agents.map((agent) => {
+        const session = sessions.get(agent.id);
+        return { ...agent, title: session?.title ?? null, cost: session?.cost ? session.cost.own ?? session.cost : null };
+      });
+      const lead = sessions.get(run.sessions?.[nodeId] ?? agents.find((agent) => agent.root)?.id);
+      const cost = lead?.cost ? (lead.cost.all ?? lead.cost) : null;
+      if (cost) totals.push(cost);
+      nodes[nodeId] = { ...node, agents, cost, title: lead?.title ?? null };
+    }
+    // A model without a price is named by its provider's name, not the route the engine gave it.
+    const providers = (await runtimeContext().catch(() => ({ providers: [] }))).providers ?? [];
+    const named = (cost) => (cost ? { ...cost, unpriced: (cost.unpriced ?? []).map((item) => unpricedName(item, providers)) } : cost);
+    for (const node of Object.values(nodes)) {
+      node.cost = named(node.cost);
+      for (const agent of node.agents) agent.cost = named(agent.cost);
+    }
+    return { ...result, nodes, cost: totals.length ? named(addCosts(totals)) : null };
   }
 
   /** Steer or stop one agent of a working harness node; its own when no session is given. */
@@ -142,11 +273,11 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     if (!run) return { status: 404, error: "No such run." };
     const node = run.workflow.nodes.find((item) => item.id === nodeId && item.kind === "harness");
     if (!node) return { status: 404, error: "No such harness in this run." };
-    const own = runner.sessionOf(id, nodeId);
+    const own = nodes.sessionOf(id, nodeId);
     const sessionId = typeof body?.sessionId === "string" && body.sessionId ? body.sessionId : own;
     const text = typeof body?.text === "string" ? body.text.trim() : "";
     if (action === "message" && (!text || text.length > LIMITS.text)) return { status: 400, error: `Write a message of 1 to ${LIMITS.text} characters.` };
-    if (!sessionId || !(await runner.command(id, nodeId, { sessionId, action, text }))) return { status: 409, error: `${node.label} is not working now.` };
+    if (!sessionId || !(await nodes.command(id, nodeId, { sessionId, action, text }))) return { status: 409, error: `${node.label} is not working now.` };
     if (action === "message" && sessionId === own) {
       const result = await changeRun(id, `message to ${nodeId}`, (current) => nodeMessage(current, nodeId, text));
       if (result.run) return { status: 200, run: result.run };
@@ -158,8 +289,8 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     (await readList(files.environments, "environments")).filter((item) => isNamed(item) && typeof item.folder === "string" && isAbsolute(item.folder));
   const readRuns = async () => (await readList(files.runs, "runs")).map((run) => normalizeRun(run, normalizeWorkflow)).filter(Boolean);
 
-  const runner = createRunner({
-    home,
+  const nodes = createRunNodes({
+    engine,
     logFolder,
     context: async () => ({ ...(await runtimeContext()), environments: await readEnvironments() }),
     onAnswer: async (runId, nodeId, answer) => {
@@ -171,22 +302,224 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       });
       if (result.run) await settle(result.run);
     },
+    // The session a node opened on is saved at once, so a restarted server continues it.
+    onSession: (runId, nodeId, sessionId) =>
+      changeRun(runId, `session of ${nodeId}`, (run) => ({ run: run.sessions?.[nodeId] === sessionId ? run : { ...run, sessions: { ...run.sessions, [nodeId]: sessionId } } })),
+    onInteraction: (runId, nodeId, request) => changeRun(runId, `${request.kind} from ${nodeId}`, (run) => openInteraction(run, nodeId, request)),
+    onInteractionClosed: (runId, nodeId, engineId, outcome) =>
+      changeRun(runId, `${outcome} interaction of ${nodeId}`, (run) => {
+        const asked = (run.interactions ?? []).findLast((item) => item.node === nodeId && item.engineId === engineId);
+        return asked ? closeInteraction(run, asked.id, outcome) : { run };
+      }),
+    onNotice: (runId, nodeId, { level, text }) => changeRun(runId, `notice about ${nodeId}`, (run) => harnessNotice(run, nodeId, text, { level })),
+    onShow: async (runId, nodeId, event) => {
+      const run = (await readRuns()).find((item) => item.id === runId);
+      if (!run) return;
+      const show = await keptShow(run, event);
+      if (show) await changeRun(runId, `${show.kind} shown by ${nodeId}`, (latest) => harnessShow(latest, nodeId, show));
+    },
+    onUnaskedStart: (runId, nodeId, { schedule, text }) => changeRun(runId, `scheduled task for ${nodeId}`, (run) => scheduledMessage(run, nodeId, { schedule, text })),
+    onUnaskedAnswer: async (runId, nodeId, answer) => {
+      const result = await changeRun(runId, `answer from ${nodeId}, unasked${answer.error ? " (error)" : ""}`, (run) => unaskedAnswer(run, nodeId, answer.text, new Date().toISOString(), { error: answer.error, scheduled: answer.schedule }));
+      if (result.run) await settle(result.run);
+    },
+    onResearch: (runId, nodeId, data) => {
+      const said = researchText(data);
+      return said ? changeRun(runId, `research of ${nodeId}`, (run) => harnessNotice(run, nodeId, said, { level: data.phase === "finished" && data.status === "failed" ? "warn" : "info" })) : Promise.resolve();
+    },
+    readAttachment: async (run, attachment) => {
+      const data = await readFile(join(await logFolder(run), "attachments", attachment.id)).catch(() => null);
+      if (!data) return null;
+      return attachment.kind === "image" ? { data: data.toString("base64") } : { text: data.toString("utf8") };
+    },
+    scheduleOf: (scheduleId) => {
+      const known = schedulesSeen.get(scheduleId);
+      return known ? { id: known.id, title: known.title } : null;
+    },
   });
 
-  /** Set every harness the run waits on to work, unless it already does; close the runtimes of a run that ended. */
+  /**
+   * What a run keeps of a `show` event: files by their path in the environment (one outside it is named, not served);
+   * a chart's configuration, when it is not too large; an HTML page in the run's logs, `shows/<id>.html`.
+   */
+  async function keptShow(run, event) {
+    if (event.what === "file") {
+      const place = (await readEnvironments()).find((item) => item.id === run.environmentId);
+      const folder = place ? await realpath(place.folder).catch(() => place.folder) : null;
+      const files = (event.files ?? []).filter((file) => typeof file?.path === "string").map((file) => {
+        const rel = folder && isAbsolute(file.path) ? relative(folder, file.path) : normalize(file.path);
+        const outside = !folder || rel.startsWith("..") || isAbsolute(rel);
+        return { ...file, path: outside ? file.path : rel, ...(outside ? { outside: true } : {}) };
+      });
+      return { kind: "file", files };
+    }
+    if (event.what === "chart") {
+      const spec = event.spec && JSON.stringify(event.spec).length <= MAX_CHART_SPEC ? event.spec : null;
+      return { kind: "chart", title: event.title ?? "", description: event.description ?? null, spec };
+    }
+    if (event.what === "html" && typeof event.html === "string") {
+      const html = event.html.slice(0, MAX_PAGE);
+      const htmlId = randomUUID();
+      const folder = join(await logFolder(run), "shows");
+      await mkdir(folder, { recursive: true });
+      await writeFile(join(folder, `${htmlId}.html`), html, { mode: 0o600 });
+      return { kind: "html", title: event.title ?? null, htmlId, network: event.network === true, bytes: Buffer.byteLength(html) };
+    }
+    return null;
+  }
+
+  /** Send a page a harness showed, as text: the client draws it in a sandboxed frame, never as a page of its own. */
+  async function sendPage(res, run, id) {
+    const shown = run.messages.find((message) => message.show?.kind === "html" && message.show.htmlId === id);
+    const data = shown ? await readFile(join(await logFolder(run), "shows", `${id}.html`)).catch(() => null) : null;
+    if (!data) {
+      json(res, 404, { error: "No such page." });
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "content-security-policy": "sandbox", "x-content-type-options": "nosniff" });
+    res.end(data);
+  }
+
+  /** The schedules the engine listed last, by id, for the titles the journal names. */
+  const schedulesSeen = new Map();
+
+  /**
+   * Keep a message's attachments in the run's logs, apart from the run: images (base64, of the types a model reads)
+   * and files' texts. Returns the attachments the message keeps, or an error for a person.
+   */
+  async function storeAttachments(run, { images = [], files: given = [] } = {}) {
+    if (!Array.isArray(images) || !Array.isArray(given)) return { error: "images and files must be lists." };
+    if (images.length + given.length > LIMITS.attachments) return { error: `A message carries at most ${LIMITS.attachments} attachments.` };
+    const kept = [];
+    const writes = [];
+    const folder = join(await logFolder(run), "attachments");
+    const named = (name) => typeof name === "string" && name.trim() && name.length <= LIMITS.attachmentName;
+    for (const image of images) {
+      if (!named(image?.name) || typeof image.data !== "string") return { error: "Each image needs a name and its data, base64." };
+      if (!IMAGE_TYPES.includes(image.mimeType)) return { error: `${image.name} is neither an image a model reads (PNG, JPEG, GIF, WebP) nor a text file, so it cannot be attached.` };
+      const data = Buffer.from(image.data, "base64");
+      if (!data.length || data.length > LIMITS.imageBytes) return { error: `${image.name} is empty or larger than ${LIMITS.imageBytes / 1024 / 1024} MB.` };
+      const id = randomUUID();
+      kept.push({ id, name: image.name.trim(), kind: "image", mimeType: image.mimeType, size: data.length });
+      writes.push([id, data]);
+    }
+    for (const file of given) {
+      if (!named(file?.name) || typeof file.text !== "string") return { error: "Each file needs a name and its text." };
+      if (file.text.length > LIMITS.fileChars || file.text.includes("\u0000")) return { error: `${file.name} is not a text file of at most ${LIMITS.fileChars / 1024 / 1024} MB, so it cannot be attached.` };
+      const id = randomUUID();
+      kept.push({ id, name: file.name.trim(), kind: "text", size: Buffer.byteLength(file.text) });
+      writes.push([id, file.text]);
+    }
+    if (writes.length) {
+      await mkdir(folder, { recursive: true });
+      await Promise.all(writes.map(([id, data]) => writeFile(join(folder, id), data, { mode: 0o600 })));
+    }
+    return { attachments: kept };
+  }
+
+  /** Set every harness the run waits on to work, unless it already does; close the nodes of a run that ended. */
   async function settle(run) {
     if (run.status === "stopped" || run.status === "finished") {
-      await runner.close(run.id);
+      await nodes.close(run.id);
       return;
     }
     if (run.status !== "running") return;
-    for (const nodeId of run.waitingOn) if (!runner.busy(run.id, nodeId)) runner.send(run, nodeId, inputFor(run, nodeId));
+    for (const nodeId of run.waitingOn) if (!nodes.busy(run.id, nodeId)) nodes.send(run, nodeId, inputMessageFor(run, nodeId));
   }
 
-  // Runs that were running when the server stopped go on where they were.
+  /** The interactions a run held when the server stopped can no longer be answered: they close as cancelled. */
+  const cancelStale = (run) =>
+    openInteractions(run).reduce(async (previous, asked) => {
+      const current = await previous;
+      const result = await changeRun(run.id, "interaction cancelled by a restart", (latest) => closeInteraction(latest, asked.id, "cancelled"));
+      return result.run ?? current;
+    }, Promise.resolve(run));
+
+  // Runs that were running when the server stopped go on where they were, and take the tasks that came due meanwhile.
   readRuns()
-    .then((runs) => runs.forEach((run) => settle(run)))
+    .then((runs) => Promise.all(runs.map(async (run) => {
+      if (run.status === "paused") nodes.holdSchedules(run.id, true);
+      return settle(await cancelStale(run));
+    })))
+    .then(() => deliverDue())
     .catch((error) => console.error("LittleWhale: could not resume the runs.", error));
+
+  // ---- Schedules: the engine's tasks, delivered to the runs whose harness nodes hold their sessions ----
+
+  /** The run and harness node a task belongs to: by the node that created it, else by the session it names. */
+  function locate(runs, task) {
+    for (const run of runs) {
+      for (const node of run.workflow.nodes.filter((item) => item.kind === "harness")) {
+        if ((task.node && engineNodeId(run.id, node.id) === task.node) || (task.session && run.sessions?.[node.id] === task.session)) return { run, node };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * A task came due and no open node holds its session (the engine's `schedule-due`). A run in progress opens the
+   * node, which takes it; a task aimed at a new session is delivered into the node's own conversation. A paused run
+   * takes it on resume; a run that ended or was forgotten leaves it waiting, as the Schedules window says.
+   */
+  async function onScheduleDue(event) {
+    const runs = await readRuns();
+    const found = locate(runs, { node: event.node, session: event.session ?? event.schedule?.session });
+    if (event.schedule) schedulesSeen.set(event.schedule.id, event.schedule);
+    if (found?.run.status === "paused" && !event.session) {
+      held.set(found.run.id, [...(held.get(found.run.id) ?? []), { node: found.node.id, event }]);
+      return;
+    }
+    if (!found || found.run.status !== "running") return;
+    if (event.session) await nodes.ensureOpen(found.run, found.node.id);
+    else await nodes.deliver(found.run, found.node.id, { text: event.text, schedule: { id: event.schedule?.id ?? "", title: event.schedule?.title ?? "" } });
+  }
+
+  /** Tasks aimed at a new session that came due while their run was paused, by run. */
+  const held = new Map();
+
+  /** Open the nodes of runs in progress that hold a task's session with occurrences due, and deliver held tasks. */
+  async function deliverDue() {
+    const started = await engine().catch(() => null);
+    if (!started?.schedules) return;
+    const runs = await readRuns();
+    for (const [runId, waiting] of held) {
+      const run = runs.find((item) => item.id === runId);
+      if (run?.status !== "running") continue;
+      held.delete(runId);
+      for (const { node, event } of waiting) await nodes.deliver(run, node, { text: event.text, schedule: { id: event.schedule?.id ?? "", title: event.schedule?.title ?? "" } });
+    }
+    for (const task of started.schedules()) {
+      schedulesSeen.set(task.id, task);
+      if (!task.due?.length || task.status !== "active" || !task.session) continue;
+      const found = locate(runs, task);
+      if (found?.run.status === "running") await nodes.ensureOpen(found.run, found.node.id).catch((error) => console.error("LittleWhale: could not open a node for a scheduled task.", error));
+    }
+  }
+
+  engine()
+    .then((started) => {
+      started.on?.("schedule-due", (event) => onScheduleDue(event).catch((error) => console.error("LittleWhale: could not deliver a scheduled task.", error)));
+    })
+    .catch(() => {});
+
+  /** The engine's tasks as the Schedules window lists them, each with its run and harness. */
+  async function listSchedules() {
+    const started = await engine().catch(() => null);
+    if (!started?.schedules) return { status: 503, body: { error: "The engine could not start, so its schedules cannot be read." } };
+    const runs = await readRuns();
+    const schedules = started.schedules().map((task) => {
+      schedulesSeen.set(task.id, task);
+      const found = locate(runs, task);
+      const ended = !found || !isActive(found.run);
+      return {
+        ...task,
+        run: found ? { id: found.run.id, name: found.run.name, status: found.run.status } : null,
+        harness: found ? { node: found.node.id, label: found.node.label } : null,
+        waitingForRun: Boolean(task.due?.length) && ended,
+      };
+    });
+    return { status: 200, body: { schedules } };
+  }
 
   /** A folder the user typed: "~/" is their home folder; anything else must be an absolute path. */
   function toFolder(value) {
@@ -232,6 +565,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
         messages: [],
         sessions: {},
         queue: [],
+        interactions: [],
         outcome: null,
       };
       await writeState(files.logGroups, { logGroups });
@@ -270,12 +604,17 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
 
   const actions = {
     pause: (run) => (run.status === "running" ? { run: { ...run, status: "paused" } } : { error: "Only a running run can pause." }),
-    resume: (run) => (run.status === "paused" ? { run: { ...run, status: "running" } } : { error: "Only a paused run can resume." }),
+    resume: (run) => {
+      if (run.status !== "paused") return { error: "Only a paused run can resume." };
+      // Tasks that came due while it was paused are taken once it runs again.
+      setImmediate(() => deliverDue().catch(() => {}));
+      return { run: { ...run, status: "running" } };
+    },
     stop: (run) => (isActive(run) ? { run: { ...run, status: "stopped", turn: null, waitingOn: [], replyTo: null } } : { error: "The run has already stopped." }),
     restart: async (run) => {
-      // The agents start over: their runtimes close, and the restarted run opens new sessions.
-      await runner.close(run.id);
-      await runner.clearTraces(run);
+      // The agents start over: their nodes close, and the restarted run opens new sessions.
+      await nodes.close(run.id);
+      await nodes.clearTraces(run);
       // A restart takes the workflow as it is now, and makes sure the environment's folder is still there.
       const workflow = (await readWorkflows()).find((item) => item.id === run.workflowId);
       if (!workflow?.startId) return { error: "The workflow is gone or has no start." };
@@ -306,7 +645,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     return { group, place };
   }
 
-  /** Change a run's name, log group, or environment; a run that moves to another folder restarts its runtimes there. */
+  /** Change a run's name, log group, or environment; a run that moves to another folder opens its nodes again there. */
   async function editRun(id, body) {
     const { name, logGroup, environment } = body ?? {};
     if (name !== undefined && (typeof name !== "string" || !name.trim() || name.length > LIMITS.name)) return { status: 400, error: RUN_SHAPE };
@@ -346,7 +685,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       }
     }
     if (result.run) await writeRunLog(result.run, "settings changed");
-    if (moved) await runner.close(id);
+    if (moved) await nodes.close(id);
     if (result.run) await settle(result.run);
     return result;
   }
@@ -403,11 +742,11 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       await writeState(file, { [key]: items.map((entry) => (entry.id === id ? changed : entry)) });
       result = { status: 200, item: changed };
     });
-    // Runs working in a folder that moved start their runtimes again in the new one.
+    // Runs working in a folder that moved open their nodes again in the new one.
     if (movedFolder) {
       for (const run of await readRuns()) {
         if (run.environmentId !== id) continue;
-        await runner.close(run.id);
+        await nodes.close(run.id);
         await settle(run);
       }
     }
@@ -475,38 +814,102 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     return { folder: place.folder, files: found };
   }
 
+  /** Send one attachment of a run's messages. */
+  async function sendAttachment(res, run, id) {
+    const attachment = run.messages.concat(run.queue ?? []).flatMap((item) => item.attachments ?? []).find((item) => item.id === id);
+    if (!attachment) {
+      json(res, 404, { error: "No such attachment." });
+      return;
+    }
+    try {
+      const data = await readFile(join(await logFolder(run), "attachments", attachment.id));
+      res.writeHead(200, { "content-type": attachment.kind === "image" ? attachment.mimeType : "text/plain; charset=utf-8", "cache-control": "no-store" });
+      res.end(data);
+    } catch {
+      json(res, 404, { error: "No such attachment." });
+    }
+  }
+
+  /**
+   * Run a command a feature offers on a harness node of a run, opening the node when it is not open. A revert moves
+   * the node's lead to a new session, which the run saves (onSession).
+   */
+  async function runNodeCommand(id, nodeId, body) {
+    const run = (await readRuns()).find((item) => item.id === id);
+    if (!run) return { status: 404, body: { error: "No such run." } };
+    if (!run.workflow.nodes.some((item) => item.id === nodeId && item.kind === "harness")) return { status: 404, body: { error: "No such harness in this run." } };
+    if (!isActive(run)) return { status: 409, body: { error: "The run has ended." } };
+    const name = body?.name;
+    if (!NODE_COMMANDS.includes(name)) return { status: 400, body: { error: `Name one of the commands: ${NODE_COMMANDS.join(", ")}.` } };
+    const params = body?.params && typeof body.params === "object" && !Array.isArray(body.params) ? { ...body.params } : {};
+    try {
+      // A command about a session names the node's own unless it names another.
+      if (["permission-mode", "plan-mode", "goal", "compact", "working-directory", "file-changes", "file-diff"].includes(name) || (name === "file-revert" && !params.undo)) {
+        const entry = await nodes.ensureOpen(run, nodeId);
+        if (typeof params.session !== "string" || !params.session) params.session = entry.node.session;
+      }
+      return { status: 200, body: { result: (await nodes.nodeCommand(run, nodeId, name, params)) ?? null } };
+    } catch (error) {
+      const status = error?.code === "BUSY" || error?.code === "REFUSED" || error?.code === "UNKNOWN_SESSION" ? 409 : error?.code === "INVALID_REQUEST" ? 400 : error?.code === "UNKNOWN_METHOD" || error?.code === "UNKNOWN_COMMAND" ? 404 : 409;
+      return { status, body: { error: error?.message ?? String(error), code: error?.code ?? null } };
+    }
+  }
+
+  /** Continue a harness node from another tool's transcript (a Claude Code or Codex JSONL). */
+  async function importTranscript(id, nodeId, body) {
+    const run = (await readRuns()).find((item) => item.id === id);
+    if (!run) return { status: 404, body: { error: "No such run." } };
+    if (typeof body?.transcript !== "string" || !body.transcript.trim()) return { status: 400, body: { error: 'Expected {"transcript": "<the JSONL of a Claude Code or Codex session>"}.' } };
+    try {
+      const imported = await nodes.importTranscript(run, nodeId, body.transcript);
+      await changeRun(id, `transcript imported into ${nodeId}`, (latest) => harnessNotice(latest, nodeId, `This harness continues a conversation imported from ${imported.format === "codex" ? "Codex" : "Claude Code"}: ${imported.messages} messages${imported.dropped?.length ? `; left out: ${imported.dropped.map((item) => item.reason ?? item).join(", ")}` : ""}.`));
+      return { status: 200, body: imported };
+    } catch (error) {
+      return { status: error?.code === "INVALID_REQUEST" ? 400 : 409, body: { error: error?.message ?? String(error) } };
+    }
+  }
+
   /** Send one file of a run's environment. */
   async function sendFile(res, run, path) {
     const place = (await readEnvironments()).find((item) => item.id === run.environmentId);
-    if (!place || typeof path !== "string" || !path || !insideRoot(place.folder, path)) {
+    if (!place || typeof path !== "string" || !path || !inside(place.folder, path)) {
       json(res, 404, { error: "No such file." });
       return;
     }
     try {
       const data = await readFile(join(place.folder, path));
       const type = TYPES[extname(path).toLowerCase()] ?? (data.subarray(0, 8000).includes(0) ? "application/octet-stream" : "text/plain");
-      res.writeHead(200, { "content-type": type.startsWith("text/") || type === "application/json" ? `${type}; charset=utf-8` : type, "cache-control": "no-store" });
+      // An SVG may hold scripts: opened alone, it runs in a sandbox, never in the Web's own origin.
+      res.writeHead(200, { "content-type": type.startsWith("text/") || type === "application/json" ? `${type}; charset=utf-8` : type, "cache-control": "no-store", ...(type === "image/svg+xml" ? { "content-security-policy": "sandbox" } : {}) });
       res.end(data);
     } catch {
       json(res, 404, { error: "No such file." });
     }
   }
 
-  const answerRun = (res, result) => json(res, result.status, result.run ? { ...result.run, activity: runner.activityOf(result.run.id) } : { error: result.error });
+  const answerRun = (res, result) => json(res, result.status, result.run ? { ...result.run, activity: nodes.activityOf(result.run.id) } : { error: result.error });
 
   /**
    * The user writes: on their turn the message goes out, with `context` for the harnesses only; while harnesses
    * work, it waits in the queue.
    */
-  async function message(id, text, context = "") {
-    const result = await changeRun(id, "message from the user", (run) => (run.turn ? sendFromUser(run, text, undefined, { context }) : queueMessage(run, text)));
+  async function message(id, text, context = "", given = null) {
+    let attachments = [];
+    if (given && (given.images?.length || given.files?.length)) {
+      const run = (await readRuns()).find((item) => item.id === id);
+      if (!run) return { status: 404, error: "No such run." };
+      const stored = await storeAttachments(run, given);
+      if (stored.error) return { status: 400, error: stored.error };
+      attachments = stored.attachments;
+    }
+    const result = await changeRun(id, "message from the user", (run) => (run.turn ? sendFromUser(run, text, undefined, { context, attachments }) : queueMessage(run, text, undefined, { attachments })));
     if (result.run) await settle(result.run);
     return result;
   }
 
-  /** Stop the working harnesses: their runtimes close, and the turn goes to the user. */
+  /** Stop the working harnesses: their nodes stay open with their conversations, and the turn goes to the user. */
   async function interrupt(id) {
-    const sessions = await runner.interrupt(id);
+    const sessions = await nodes.interrupt(id);
     const result = await changeRun(id, "interrupted", (run) => {
       const stopped = interruptRun(run);
       if (stopped.error) return stopped;
@@ -519,17 +922,17 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
 
   /** Send a queued message to the working harnesses now. */
   async function steer(id, queueId) {
-    let nodes = [];
+    let steered = [];
     let text = "";
     const result = await changeRun(id, "steered", (run) => {
-      const steered = steerMessage(run, queueId);
-      if (steered.error) return steered;
-      nodes = steered.nodes;
-      text = steered.run.messages.at(-1).text;
-      return { run: steered.run };
+      const changed = steerMessage(run, queueId);
+      if (changed.error) return changed;
+      steered = changed.nodes;
+      text = changed.run.messages.at(-1).text;
+      return { run: changed.run };
     });
     if (result.run) {
-      const reached = await Promise.all(nodes.map((nodeId) => runner.steer(id, nodeId, text)));
+      const reached = await Promise.all(steered.map((nodeId) => nodes.steer(id, nodeId, text)));
       // A harness that was not at work yet reads it with what it is sent.
       if (!reached.every(Boolean)) await settle(result.run);
     }
@@ -538,6 +941,26 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
 
   /** A working harness tells its users how it is going, and goes on working. */
   const note = (id, nodeId, text) => changeRun(id, `note from ${nodeId}`, (run) => harnessNote(run, nodeId, text));
+
+  /** Answer one of a run's interactions; the node it came from takes the answer at once. */
+  async function answerInteraction(id, interactionId, body) {
+    const run = (await readRuns()).find((item) => item.id === id);
+    if (!run) return { status: 404, error: "No such run." };
+    const asked = (run.interactions ?? []).find((item) => item.id === interactionId);
+    if (!asked) return { status: 404, error: "No such question." };
+    if (asked.outcome) return { status: 409, error: "This has already been answered or has closed." };
+    const { response, error } = interactionResponse(asked, body);
+    if (error) return { status: 400, error };
+    let taken;
+    try {
+      taken = nodes.answer(id, asked.node, asked.engineId, response);
+    } catch (failure) {
+      return { status: 409, error: failure?.message ?? String(failure) };
+    }
+    if (!taken) return { status: 409, error: "The harness no longer waits for this answer." };
+    const outcome = response.cancelled ? "cancelled" : asked.kind === "approval" ? (response.choice === "reject" ? "rejected" : "allowed") : "answered";
+    return changeRun(id, `${asked.kind} answered`, (latest) => closeInteraction(latest, interactionId, outcome, response));
+  }
 
   /** Set a run's outcome: once its harnesses have answered, it finishes. */
   const setOutcome = (id, outcome) => changeRun(id, "outcome set", (run) => (isActive(run) ? { run: { ...run, outcome } } : { error: "The run has ended." }));
@@ -562,9 +985,21 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       json(res, result.status, result.body);
       return true;
     }
+    if (path === "/api/schedules" && req.method === "GET") {
+      const result = await listSchedules();
+      json(res, result.status, result.body);
+      return true;
+    }
+    const schedule = SCHEDULE_ROUTE.exec(path);
+    if (schedule && req.method === "DELETE") {
+      const started = await engine().catch(() => null);
+      if (!started) json(res, 503, { error: "The engine could not start." });
+      else json(res, 200, await started.cancelSchedule(schedule[1]));
+      return true;
+    }
     if (!path.startsWith("/api/runs")) return false;
     if (path === "/api/runs" && req.method === "GET") {
-      json(res, 200, { runs: (await readRuns()).map((run) => ({ ...run, activity: runner.activityOf(run.id) })) });
+      json(res, 200, { runs: (await readRuns()).map((run) => ({ ...run, activity: nodes.activityOf(run.id) })) });
       return true;
     }
     if (path === "/api/runs" && req.method === "POST") {
@@ -574,7 +1009,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
     const route = RUN_ROUTE.exec(path);
     if (route && req.method === "DELETE" && !route[2]) {
-      await runner.close(route[1]);
+      await nodes.close(route[1]);
       await serialize(async () => {
         const runs = await readRuns();
         await writeState(files.runs, { runs: runs.filter((run) => run.id !== route[1]) });
@@ -584,10 +1019,10 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
     if (route && req.method === "PATCH" && !route[2]) {
       const result = await editRun(route[1], await readJson(req, MAX_RUN_BODY));
-      json(res, result.status, result.run ? { ...result.run, activity: runner.activityOf(result.run.id) } : { error: result.error });
+      json(res, result.status, result.run ? { ...result.run, activity: nodes.activityOf(result.run.id) } : { error: result.error });
       return true;
     }
-    if (route && req.method === "GET" && ["trace", "files", "file", "insight", "live"].includes(route[2])) {
+    if (route && req.method === "GET" && ["trace", "files", "file", "insight", "live", "interactions", "attachment", "page"].includes(route[2])) {
       const run = (await readRuns()).find((item) => item.id === route[1]);
       if (!run) {
         json(res, 404, { error: "No such run." });
@@ -596,18 +1031,23 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       const query = new URL(req.url, "http://x").searchParams;
       if (route[2] === "trace") json(res, 200, { events: /^[\w-]+$/.test(query.get("node") ?? "") ? (await cachedTrace(await logFolder(run), query.get("node"))).events : [] });
       else if (route[2] === "insight") json(res, 200, await insight(run));
+      else if (route[2] === "interactions") json(res, 200, { interactions: openInteractions(run) });
       else if (route[2] === "live") {
-        const nodes = {};
-        for (const node of run.workflow.nodes.filter((item) => item.kind === "harness")) nodes[node.id] = await runner.live(run.id, node.id);
-        json(res, 200, { nodes });
+        const live = {};
+        for (const node of run.workflow.nodes.filter((item) => item.kind === "harness")) live[node.id] = nodes.live(run.id, node.id);
+        json(res, 200, { nodes: live });
       }
       else if (route[2] === "files") json(res, 200, await runFiles(run));
+      else if (route[2] === "attachment") await sendAttachment(res, run, query.get("id"));
+      else if (route[2] === "page") await sendPage(res, run, query.get("id") ?? "");
       else await sendFile(res, run, query.get("path"));
       return true;
     }
     if (route && req.method === "POST" && ["pause", "resume", "restart", "stop", "messages"].includes(route[2])) {
-      const body = route[2] === "messages" ? await readJson(req, MAX_RUN_BODY) : null;
-      const result = route[2] === "messages" ? await message(route[1], body?.text) : await changeRun(route[1], route[2], actions[route[2]]);
+      const body = route[2] === "messages" ? await readJson(req, MAX_MESSAGE_BODY) : null;
+      const result = route[2] === "messages" ? await message(route[1], body?.text, "", { images: body?.images ?? [], files: body?.files ?? [] }) : await changeRun(route[1], route[2], actions[route[2]]);
+      // A paused run takes no scheduled task; resumed, it takes what came due meanwhile.
+      if (result.run && (route[2] === "pause" || route[2] === "resume")) nodes.holdSchedules(route[1], route[2] === "pause");
       if (result.run && route[2] !== "messages") await settle(result.run);
       answerRun(res, result);
       return true;
@@ -616,10 +1056,22 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       answerRun(res, await interrupt(route[1]));
       return true;
     }
+    const featureCommand = NODE_COMMAND_ROUTE.exec(path);
+    if (featureCommand && req.method === "POST") {
+      const body = await readJson(req, featureCommand[3] === "import" ? MAX_TRANSCRIPT_BODY : MAX_RUN_BODY);
+      const result = featureCommand[3] === "import" ? await importTranscript(featureCommand[1], featureCommand[2], body) : await runNodeCommand(featureCommand[1], featureCommand[2], body);
+      json(res, result.status, result.body);
+      return true;
+    }
     const command = NODE_ROUTE.exec(path);
     if (command && req.method === "POST") {
       const result = await nodeCommand(command[1], command[2], command[3], await readJson(req, MAX_RUN_BODY));
-      json(res, result.status, result.run ? { ...result.run, activity: runner.activityOf(result.run.id) } : { error: result.error });
+      json(res, result.status, result.run ? { ...result.run, activity: nodes.activityOf(result.run.id) } : { error: result.error });
+      return true;
+    }
+    const interaction = INTERACTION_ROUTE.exec(path);
+    if (interaction && req.method === "POST") {
+      answerRun(res, await answerInteraction(interaction[1], interaction[2], await readJson(req, MAX_RUN_BODY)));
       return true;
     }
     const queued = QUEUE_ROUTE.exec(path);
@@ -630,13 +1082,13 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     json(res, 404, { error: "Not found" });
     return true;
   };
-  handle.closeAll = () => runner.closeAll();
+  handle.closeAll = () => nodes.closeAll();
   // Before a reset to factory defaults deletes the home folder: stop every run and forget what was read from it.
   handle.reset = async () => {
-    await runner.closeAll();
+    await nodes.closeAll();
     traces.clear();
   };
   // What the Workflow Creator Wizard drives: it launches its workflow's run and talks through it.
-  Object.assign(handle, { launch, message, note, setOutcome, readRuns, readEnvironments, activityOf: (id) => runner.activityOf(id), readLogGroups });
+  Object.assign(handle, { launch, message, note, setOutcome, readRuns, readEnvironments, activityOf: (id) => nodes.activityOf(id), readLogGroups });
   return handle;
 }

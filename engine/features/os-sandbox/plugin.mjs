@@ -1,0 +1,228 @@
+// The os-sandbox feature's Cordis plugin, at the root of a node: the engine's launcher. It provides DeepSeek
+// Harness's `sandbox` service in place of `dsh-sandbox-local`, so every command the shell executor runs is wrapped
+// here: in the environment the process-environment feature builds, with its resource limits, under the backend's
+// profile for the agent's level, read scope, `.git`, and the network the network-egress feature gives it. It also
+// provides `littlewhaleSandbox` (`isolated(exec)`, `planOf(exec)`), which the permission rules and the shell command
+// policy read. Before a shell call (`tools/pre-execute`) it refuses wider access the agent may not ask for, checks
+// the environment (scan.mjs, walked at most once a minute: host channels refuse the call; files hard-linked from
+// outside are ignored, noted once to the user, or refuse it, as `outsideHardLinks` says; a tree too large to walk
+// is noted once and recorded), and asks before a git command changes a read-only `.git`; after it
+// (`tools/post-execute`) it adds the fallback note and records the launch in the agent's log. State is per session.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { presetOf } from "../provider-connections/agent-models.mjs";
+import { importDsh } from "../../runtime/dsh.mjs";
+import { launchArgv } from "./launch.mjs";
+import { bwrapArgs, SANDBOX_EXEC, seatbeltProfile } from "./profile.mjs";
+import { backendOf, ESCALATION_OFF, FALLBACK_NOTE, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, mutatesGit, PRIVATE_TMP, roughCommands, SCAN_INCOMPLETE } from "./rule.mjs";
+import { createScanner, SCAN_MAX_ENTRIES, SCAN_SECONDS } from "./scan.mjs";
+
+/** Cordis plugin name. */
+export const name = "littlewhale-os-sandbox";
+
+/** The tool pipeline's hooks, and the presets, to know whose call it is. */
+export const inject = ["tools", "agentPresets"];
+
+/** The record type of this feature's entries in a session log. */
+export const RECORD = "plugin:littlewhale/os-sandbox";
+
+/**
+ * Names a backend the runtime must take as missing, for tests of a host without one: `none`. Read from the runtime's
+ * environment, which the host passes on from its own.
+ */
+export const BACKEND_OVERRIDE_ENV = "LITTLEWHALE_SANDBOX_BACKEND";
+
+/** The stderr text each backend writes when a file effect is denied (DeepSeek Harness's denial dialects). */
+const DENIALS = { "macos-seatbelt": ["operation not permitted"], bubblewrap: ["read-only file system", "permission denied"] };
+
+/** The stderr text each backend's runner writes when it fails to start (DeepSeek Harness's runner-failure rules). */
+const RUNNER_FAILURES = { "macos-seatbelt": [{ fatalSignatures: ["sandbox-exec: "] }], bubblewrap: [{ fatalSignatures: ["bwrap: "] }] };
+
+/** Whether a program is on the PATH. */
+function onPath(program) {
+  try {
+    execFileSync("/bin/sh", ["-c", `command -v ${program}`], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The backend this host offers, or null.
+ * @param {string} platform
+ * @returns {"macos-seatbelt" | "bubblewrap" | null}
+ */
+export function hostBackend(platform = process.platform) {
+  if (process.env[BACKEND_OVERRIDE_ENV] === "none") return null;
+  return backendOf({ platform, has: (program) => (program === "sandbox-exec" ? existsSync(SANDBOX_EXEC) : onPath(program)) });
+}
+
+/** A result with a line added to its last text block. */
+function withLine(decision, result, line) {
+  const content = [...(decision?.content ?? result?.content ?? [])];
+  const at = content.findLastIndex((block) => block?.type === "text");
+  if (at < 0) content.push({ type: "text", text: line });
+  else content[at] = { ...content[at], text: `${content[at].text.replace(/\n*$/, "")}\n${line}` };
+  return { ...(decision ?? {}), kind: decision?.kind === "block" ? "block" : "accept", content };
+}
+
+/**
+ * @param {import("@deepseek-ai/cordis").Context} ctx
+ * @param {{ environment: string, agents: Record<string, { sandbox: string, sandboxReadScope: string, gitReadOnly: boolean, escalation: string }>,
+ *   fallback: string, tools: Record<string, { commands: string[] }> }} config
+ */
+export async function apply(ctx, config) {
+  const [{ appendPluginRecord }, { SandboxUnavailableError }] = await Promise.all([importDsh("core/session/lib/index.js"), importDsh("sandbox/sandbox/lib/index.js")]);
+  const platform = process.platform;
+  const environment = realpathSync(config.environment);
+  const tmp = join(environment, PRIVATE_TMP);
+  mkdirSync(tmp, { recursive: true, mode: 0o700 });
+  const backend = hostBackend(platform);
+  const shellTools = new Set(Object.entries(config.tools ?? {}).filter(([, declaration]) => declaration.commands?.length).map(([id]) => id));
+
+  /** Each live session's preset, agent, and the call of it being launched; and git grants an approval gave. */
+  const sessions = new Map();
+  const gitGrants = new Set();
+  const scanner = createScanner({ root: environment });
+  /** Notices already told to the user, by kind: each once per node. */
+  const told = new Set();
+  const tell = (kind, text) => {
+    if (told.has(kind)) return;
+    told.add(kind);
+    ctx.get("littlewhale")?.emit("notice", { level: "warn", feature: "os-sandbox", text });
+  };
+  let lastScan = null;
+  const entryOf = (preset) => config.agents[preset] ?? config.agents[config.fallback];
+  const remember = (agent, exec) => {
+    if (!agent?.session) return undefined;
+    const id = String(agent.session.id);
+    const known = sessions.get(id) ?? {};
+    const preset = presetOf(ctx, agent) ?? known.preset;
+    sessions.set(id, { ...known, preset, agent, ...(exec ? { exec } : {}) });
+    return preset;
+  };
+  ctx.on("agent/request", (payload, next) => {
+    remember(payload.agent);
+    return next();
+  });
+  ctx.on("session/disposed", (session) => sessions.delete(String(session?.id)));
+  // An agent whose escalation is off is not offered the escalation parameters (gateway.mjs), on every attempt.
+  ctx.on("llm/stream", (options, next) => {
+    if (options?.sessionId === undefined) return next();
+    const preset = sessions.get(String(options.sessionId))?.preset;
+    if (entryOf(preset)?.escalation === "off") ctx.get("littlewhale")?.request(String(options.sessionId), { sandboxEscalation: "off" });
+    return next();
+  });
+
+  const planOf = (preset) => launchPlan({ level: entryOf(preset).sandbox, backend });
+
+
+  ctx.provide("littlewhaleSandbox", {
+    /** Whether a call runs under OS isolation. */
+    isolated(exec) {
+      const preset = exec?.agent ? remember(exec.agent) : config.fallback;
+      return planOf(preset).isolated;
+    },
+    /** The launch plan of an agent's calls. */
+    planOf(exec) {
+      return planOf(exec?.agent ? remember(exec.agent) : config.fallback);
+    },
+    environment,
+    tmp,
+  });
+
+  ctx.provide("sandbox", {
+    /**
+     * Wrap a command's argv for its launch (DeepSeek Harness's `SandboxProvider.confine`).
+     * @param {readonly string[]} argv
+     * @param {{ mode: string, sessionId?: string }} policy
+     */
+    async confine(argv, policy) {
+      const known = policy?.sessionId === undefined ? undefined : sessions.get(String(policy.sessionId));
+      const preset = known?.preset ?? config.fallback;
+      const entry = entryOf(preset);
+      const plan = planOf(preset);
+      if (plan.effective === "unavailable") {
+        throw new SandboxUnavailableError(policy?.mode === "read-only" ? "read-only" : "workspace-write", `no OS sandbox backend on this ${platform} host, and this agent's sandbox level is os-required`);
+      }
+      if (platform === "win32") return { argv: [...argv], enforcement: "partial", denialSignatures: [], runnerFailureRules: [] };
+      const processes = ctx.get("littlewhaleProcessEnvironment");
+      const egress = ctx.get("littlewhaleEgress");
+      const network = egress ? await egress.launch(preset) : { mode: "allow", env: {} };
+      const facts = known?.exec ? (ctx.get("shellEnv")?.collect?.(known.exec) ?? {}) : {};
+      const shaped = processes?.launch(preset, { facts, network: network.env }) ?? { env: { clear: false, set: { TMPDIR: tmp, ...network.env }, unset: [] }, prelude: null };
+      let runner = null;
+      if (plan.isolated) {
+        const grant = known?.exec && gitGrants.has(String(known.exec.callId));
+        const confinement = {
+          environment,
+          readScope: entry.sandboxReadScope,
+          gitReadOnly: entry.gitReadOnly && !grant,
+          network: network.mode === "deny" ? { mode: "deny" } : network.port ? { mode: "proxy", port: network.port } : { mode: "allow" },
+        };
+        runner = backend === "macos-seatbelt"
+          ? { program: SANDBOX_EXEC, args: ["-p", seatbeltProfile(confinement)] }
+          : { program: "bwrap", args: [...bwrapArgs(confinement, existsSync), "--"] };
+      }
+      return {
+        argv: launchArgv({ argv, env: shaped.env, prelude: shaped.prelude, runner }),
+        enforcement: plan.isolated ? "full" : "partial",
+        denialSignatures: plan.isolated ? DENIALS[backend] : [],
+        runnerFailureRules: plan.isolated ? RUNNER_FAILURES[backend] : [],
+      };
+    },
+  });
+
+  ctx.on(
+    "tools/pre-execute",
+    async (exec, next) => {
+      if (!shellTools.has(exec.name) || !exec.agent) return next();
+      const preset = remember(exec.agent, exec);
+      const entry = entryOf(preset);
+      const plan = planOf(preset);
+      const args = exec.arguments ?? {};
+      if (entry.escalation === "off" && (args.sandbox_permissions !== undefined || (typeof args.justification === "string" && args.justification.trim()))) {
+        return { kind: "deny", reason: ESCALATION_OFF };
+      }
+      if (plan.effective !== "off" && plan.effective !== "unavailable") {
+        const found = scanner.get().result;
+        lastScan = found;
+        if (found.channel) return { kind: "deny", reason: hostChannelText(found.channel) };
+        if (!found.complete) tell("incomplete", incompleteScanNotice(SCAN_MAX_ENTRIES, SCAN_SECONDS));
+        if (found.outsideLinks.count && entry.outsideHardLinks === "refuse") return { kind: "deny", reason: hardLinkText(found.outsideLinks) };
+        if (found.outsideLinks.count && entry.outsideHardLinks === "notice") tell("hard-links", hardLinkNotice(found.outsideLinks));
+      }
+      if (plan.isolated && entry.gitReadOnly && entry.escalation === "ask") {
+        const command = String(args.command ?? "");
+        const parser = ctx.get("littlewhaleShellCommands");
+        const commands = parser ? parser.parse(command).map((part) => part.words) : roughCommands(command);
+        if (commands.some(mutatesGit)) {
+          const inner = await next();
+          if (inner.kind !== "allow") return inner;
+          gitGrants.add(String(exec.callId));
+          const reason = gitAskText(command);
+          return { kind: "ask", reason, displayReason: { en: reason } };
+        }
+      }
+      return next();
+    },
+    { prepend: true },
+  );
+
+  ctx.on("tools/post-execute", async (exec, result, next) => {
+    const decision = await next();
+    if (!shellTools.has(exec.name) || !exec.agent) return decision;
+    gitGrants.delete(String(exec.callId));
+    const preset = remember(exec.agent);
+    const plan = planOf(preset);
+    try {
+      const limitations = lastScan && !lastScan.complete && plan.effective !== "off" ? [...plan.record.limitations, SCAN_INCOMPLETE] : plan.record.limitations;
+      appendPluginRecord(exec.agent.session, RECORD, { kind: "launch", call: String(exec.callId), tool: exec.name, ...plan.record, limitations });
+    } catch (error) {
+      process.stderr.write(`littlewhale-os-sandbox: could not record a launch: ${error?.message ?? error}\n`);
+    }
+    return plan.fellBack ? withLine(decision, result, FALLBACK_NOTE) : decision;
+  });
+}

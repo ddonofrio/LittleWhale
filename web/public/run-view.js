@@ -13,8 +13,12 @@ import { request } from "/api.js";
 import { harnessSvg } from "/harnesses.js";
 import { openMenu } from "/menu.js";
 import { renderMarkdown } from "/markdown.js";
-import { composerHtml, composerMode, messageItem, queueItems, typingItem, wireComposer } from "/run-chat.js";
-import { openFileWindow, traceElement } from "/run-trace.js";
+import { pageFrame } from "/show-page.js";
+import { chartSvg, chartTable } from "/chart-svg.js";
+import { costText, liveControls as liveOf } from "/harness-options.js";
+import { composerHtml, composerMode, interactionItem, messageItem, queueItems, typingItem, wireComposer } from "/run-chat.js";
+import { changesElement, controlsElement, nodeCommand } from "/run-controls.js";
+import { fileUrl, openFileWindow, traceElement } from "/run-trace.js";
 import { openRun, runStatus, watchRuns } from "/runs.js";
 import { harnessChat } from "/trace.js";
 import { CONTEXT_PARTS, sessionContext, sumContexts, traceStats } from "/trace-stats.js";
@@ -222,7 +226,7 @@ export function contextElement(context) {
     : "≈ The parts are priced at four characters a token."));
   return el;
 }
-const STRATEGY = { summary: "summarizing the older turns", rolling: "dropping the oldest turns", checkpoint: "keeping only the latest turn" };
+const STRATEGY = { summary: "summarizing the older turns", rolling: "dropping the oldest turns", checkpoint: "keeping only the latest turn", middleOut: "dropping turns from the middle", "by-provider": "as its provider suits" };
 
 /** What one agent's model is writing now: its thinking, its text, and the tool calls it is writing. */
 function liveItem(label, stream) {
@@ -312,6 +316,13 @@ export function openRunView(runId, initial = null) {
   let insight = { stats: null, nodes: {} };
   let live = {};
   let places = { logGroups: [], environments: [] };
+  // The saved harnesses, for the controls each harness node offers, and the option registry, for their words.
+  let harnesses = [];
+  let registry = null;
+  request("GET", "/api/harnesses").then((answer) => ((harnesses = answer.harnesses), (drawnPanel = ""), run && drawPanel()), () => {});
+  request("GET", "/api/harness/options").then((answer) => (registry = answer), () => {});
+  const harnessOf = (node) => harnesses.find((item) => item.id === node?.harnessId) ?? null;
+  const attachmentUrl = (item) => `/api/runs/${runId}/attachment?id=${encodeURIComponent(item.id)}`;
 
   // ---- The side panels: resized by dragging, folded to a bar; only the journal is open at first ----
 
@@ -737,9 +748,15 @@ export function openRunView(runId, initial = null) {
       const lead = agentOf(node, session)?.root ?? session === run.sessions?.[node];
       for (const entry of harnessChat(traces[node] ?? [], session)) entries.push({ ...entry, label, lead, node });
     }
+    // The approvals and questions of the selected agents show where they happened.
+    const asked = new Set(sessions.map((each) => each.session));
+    for (const item of run.interactions ?? []) {
+      if (asked.has(item.session)) entries.push({ role: "ask", asked: item, time: Date.parse(item.at), label: agentLabel(item.node, item.session) });
+    }
     entries.sort((a, b) => a.time - b.time);
     const several = sessions.length > 1;
     const items = entries.map((entry) => {
+      if (entry.role === "ask") return interactionItem({ asked: entry.asked, runId, label: entry.label, avatar: harnessSvg(), act });
       if (entry.role === "tool") return element("li", `run-message run-chat-tool${entry.error ? " failed" : ""}`, `${entry.error ? "✕" : "⚙"} ${several ? `${entry.label} used` : "Used"} ${entry.text} · ${clock(entry.time)}`);
       const fromUser = entry.role === "user";
       // A message another agent sent shows who sent it.
@@ -775,18 +792,31 @@ export function openRunView(runId, initial = null) {
     }
     title.textContent = "Journal · the whole run";
     const kinds = new Map(run.workflow.nodes.map((node) => [node.id, node.kind]));
-    const messages = run.messages.map((message) => {
+    const entries = run.messages.map((message) => {
       const fromUser = kinds.get(message.from) === "user";
-      return messageItem({
-        side: fromUser ? "user" : "harness",
+      const notice = message.notice ? ` · ${message.notice === "info" ? "note" : "notice"}` : "";
+      // A scheduled task's message names its schedule; an answer nobody in the run asked for says so.
+      const scheduled = message.scheduled ? `Schedule “${message.scheduled.title || message.scheduled.id}”` : null;
+      const meta = message.scheduled && !message.unasked
+        ? `${scheduled} → ${labelOf(run, message.from)} · ${clock(message.at)}`
+        : `${labelOf(run, message.from)} → ${names(run, message.to)}${message.steer ? " · steered" : ""}${message.note ? " · update, still working" : ""}${message.unasked ? (scheduled ? ` · answering ${scheduled}` : " · on its own") : ""}${notice} · ${clock(message.at)}`;
+      const el = messageItem({
+        side: fromUser || (message.scheduled && !message.unasked) ? "user" : "harness",
         avatar: fromUser ? userSvg() : harnessSvg(),
-        meta: `${labelOf(run, message.from)} → ${names(run, message.to)}${message.steer ? " · steered" : ""}${message.note ? " · update, still working" : ""} · ${clock(message.at)}`,
+        meta,
         text: message.text,
-        error: message.error,
+        error: message.error || message.notice === "error",
         stopped: message.stopped,
         steer: message.steer,
+        attachments: message.attachments ?? [],
+        attachmentUrl,
       });
+      if (message.show) el.querySelector(".run-message-body").append(shownItem(message.show));
+      return { at: message.at, el };
     });
+    // Each approval or question shows where it happened, among the messages.
+    for (const asked of run.interactions ?? []) entries.push({ at: asked.at, el: interactionItem({ asked, runId, label: labelOf(run, asked.node), avatar: harnessSvg(), act }) });
+    const messages = entries.sort((a, b) => a.at.localeCompare(b.at)).map((entry) => entry.el);
     messages.reverse();
     const now = liveItems();
     // A harness at work that is not writing right now shows what it is doing.
@@ -797,11 +827,126 @@ export function openRunView(runId, initial = null) {
     thread.replaceChildren(...now, ...queueItems(run, act), ...messages);
   }
 
+  /** What a harness asked to show, where it happened in the journal: files, a chart, or a page. */
+  function shownItem(show) {
+    if (show.kind === "chart") return chartItem(show);
+    if (show.kind === "html") return pageItem(show);
+    return shownFiles(show.files ?? []);
+  }
+
+  /** Files: an image shown, audio and video with a player, anything else a card that opens it. */
+  function shownFiles(shown) {
+    const box = element("div", "run-attachments run-shown");
+    for (const file of shown) {
+      const name = file.path.split("/").pop();
+      if (file.outside) {
+        box.append(element("span", "run-attachment", `📄 ${file.path} (outside the environment)`));
+        continue;
+      }
+      const type = file.mediaType ?? "";
+      const url = fileUrl(runId, file.path);
+      if (/^audio\//.test(type) || /\.(mp3|wav|ogg|m4a)$/i.test(file.path) || /^video\//.test(type) || /\.(mp4|webm|mov)$/i.test(file.path)) {
+        const video = /^video\//.test(type) || /\.(mp4|webm|mov)$/i.test(file.path);
+        const player = document.createElement(video ? "video" : "audio");
+        player.controls = true;
+        player.preload = "metadata";
+        player.src = url;
+        player.className = "run-shown-player";
+        player.title = file.description ?? name;
+        box.append(player);
+        continue;
+      }
+      const open = element("button", "run-attachment");
+      open.type = "button";
+      open.title = file.description ? `${file.path}: ${file.description}` : file.path;
+      if (/^image\//.test(type) || /\.(png|jpe?g|gif|webp|svg)$/i.test(file.path)) {
+        const image = document.createElement("img");
+        image.src = url;
+        image.alt = file.description ?? file.path;
+        image.loading = "lazy";
+        open.append(image);
+      } else open.textContent = `📄 ${file.path}`;
+      open.addEventListener("click", () => openFileWindow(runId, file.path));
+      box.append(open);
+    }
+    return box;
+  }
+
+  /** A chart, drawn from its configuration by the Web itself, with its data as a table under it. */
+  function chartItem(show) {
+    const box = element("figure", "run-chart");
+    if (show.description) box.append(element("figcaption", "", show.description));
+    const drawn = show.spec ? chartSvg(show.spec) : null;
+    if (drawn) {
+      const holder = element("div", "run-chart-svg");
+      holder.innerHTML = drawn;
+      box.append(holder);
+    } else box.append(element("p", "run-properties-empty", show.spec ? `A ${show.spec.type} chart: its data is below.` : "This chart was too large to keep."));
+    if (show.spec) {
+      const { head, rows } = chartTable(show.spec);
+      const fold = element("details", "run-chart-data");
+      fold.open = !drawn;
+      fold.append(element("summary", "", "Data"));
+      const table = element("table");
+      const tr = element("tr");
+      for (const cell of head) tr.append(element("th", "", cell));
+      table.append(tr);
+      for (const row of rows.slice(0, 200)) {
+        const line = element("tr");
+        for (const cell of row) line.append(element("td", "", cell));
+        table.append(line);
+      }
+      fold.append(table);
+      box.append(fold);
+    }
+    return box;
+  }
+
+  /** The pages already read, by id, so the journal drawn again does not ask for them again. */
+  const pages = new Map();
+  /**
+   * A page a harness showed, in a sandboxed frame (show-page.js): scripts run in an opaque origin, and a page that
+   * does not reach the network gets none. One that does is drawn only when the user asks.
+   */
+  function pageItem(show) {
+    const box = element("div", "run-page");
+    const draw = async () => {
+      if (!pages.has(show.htmlId)) {
+        const response = await fetch(`/api/runs/${runId}/page?id=${encodeURIComponent(show.htmlId)}`);
+        pages.set(show.htmlId, response.ok ? await response.text() : null);
+      }
+      const html = pages.get(show.htmlId);
+      if (html === null) {
+        box.replaceChildren(element("p", "run-properties-empty", "This page is no longer kept."));
+        return;
+      }
+      const frame = document.createElement("iframe");
+      const attributes = pageFrame(html, show.network);
+      frame.setAttribute("sandbox", attributes.sandbox);
+      frame.setAttribute("referrerpolicy", attributes.referrerpolicy);
+      if (attributes.csp) frame.setAttribute("csp", attributes.csp);
+      frame.title = show.title ?? "A page a harness made";
+      frame.className = "run-page-frame";
+      frame.srcdoc = attributes.srcdoc;
+      box.replaceChildren(frame);
+    };
+    if (show.network && !pages.has(`shown:${show.htmlId}`)) {
+      const ask = element("button", "harness-small-button", "Show the page");
+      ask.type = "button";
+      ask.addEventListener("click", () => {
+        pages.set(`shown:${show.htmlId}`, true);
+        draw();
+      });
+      box.append(element("p", "run-stat-note", "This page's code reaches the network or navigates away. It runs sandboxed, apart from LittleWhale."), ask);
+    } else draw();
+    return box;
+  }
+
   function redrawThread() {
     const sessions = selectedSessions();
     const traced = Object.fromEntries(Object.entries(traces).map(([id, events]) => [id, events.length]));
     const active = sessions.map(({ node, session }) => agentOf(node, session)?.active ?? null);
-    const key = JSON.stringify([run.status, run.waitingOn, run.messages.length, run.queue ?? [], run.activity ?? {}, selection, traced, live, active]);
+    const key = JSON.stringify([run.status, run.waitingOn, run.messages.length, run.queue ?? [], run.interactions ?? [], run.activity ?? {}, selection, traced, live, active]);
     if (key === drawnThread) return;
     drawnThread = key;
     const atTop = log.scrollTop < 40;
@@ -814,11 +959,29 @@ export function openRunView(runId, initial = null) {
   // interrupts them. With a working harness or subagent selected, it sends that agent a message of its own, and its
   // stop button stops that agent.
   const chatBox = wireComposer(composer, {
-    send: (text) => {
+    send: (text, attachments = []) => {
       if (selection.length > 1) return false;
       const picked = selectedAgent();
-      if (picked && working(picked.node.id)) return act("POST", `/api/runs/${runId}/nodes/${picked.node.id}/message`, { text, sessionId: picked.sessionId });
-      return run && act("POST", `/api/runs/${runId}/messages`, { text });
+      if (picked && working(picked.node.id)) {
+        if (attachments.length) {
+          note.textContent = "Files go with a message to the run: select nothing to attach them.";
+          note.hidden = false;
+          return false;
+        }
+        return act("POST", `/api/runs/${runId}/nodes/${picked.node.id}/message`, { text, sessionId: picked.sessionId });
+      }
+      const images = attachments.filter((item) => item.kind === "image").map(({ name, mimeType, data }) => ({ name, mimeType, data }));
+      const files = attachments.filter((item) => item.kind === "text").map(({ name, text: content }) => ({ name, text: content }));
+      return run && act("POST", `/api/runs/${runId}/messages`, { text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) });
+    },
+    // The commands a user may type after "/": those of the harnesses the message would reach.
+    commands: async () => {
+      if (!run) return [];
+      const picked = selectedAgent();
+      const targets = picked ? [picked.node.id] : run.workflow.edges.filter((edge) => edge.from === (run.turn ?? run.replyTo ?? run.workflow.nodes.find((node) => node.kind === "user")?.id)).map((edge) => edge.to).filter((id) => nodeOf(id)?.kind === "harness");
+      const lists = await Promise.all(targets.map((id) => nodeCommand(runId, id, "commands").then((answer) => (answer.ok ? answer.result?.commands ?? [] : []))));
+      const seen = new Set();
+      return lists.flat().filter((command) => !seen.has(command.name) && seen.add(command.name));
     },
     stop: () => {
       if (selection.length > 1) return false;
@@ -842,7 +1005,7 @@ export function openRunView(runId, initial = null) {
       mode = composerMode(run);
       placeholder = mode === "send" ? `Message as ${labelOf(run, run.turn)}…` : mode === "queue" ? "Queue a message, or stop them…" : "";
     }
-    chatBox.set(mode, placeholder);
+    chatBox.set(mode, placeholder, { attachments: !picked });
     // With an agent selected, Enter sends to it at once; the send button stays beside the stop button.
     composer.querySelector(".run-send").hidden = false;
     note.textContent =
@@ -905,16 +1068,26 @@ export function openRunView(runId, initial = null) {
   }
 
   /** The statistics and the context of the selection, under one heading. */
-  function statistics(title, stats, context) {
+  function statistics(title, stats, context, cost = null) {
     panel.append(heading(`Statistics · ${title}`), statsElement(stats));
+    const spent = costText(cost);
+    if (spent) {
+      const facts = element("dl", "run-facts run-stat-facts");
+      fact(facts, "Cost", spent);
+      panel.append(facts);
+    }
     const shown = contextElement(context);
     if (shown) panel.append(heading(`Context · ${title}`), shown);
   }
 
+  const isActiveRun = () => run.status === "running" || run.status === "paused";
+
   function drawPanel(force = false) {
     if (!run || !panels.properties.open) return;
     const traced = Object.fromEntries(Object.entries(traces).map(([id, events]) => [id, events.length]));
-    const key = JSON.stringify([selection, run.status, run.turn, run.waitingOn, run.activity ?? {}, run.messages.length, run.name, run.environmentId, run.logGroupId, files, traced, insight]);
+    const key = JSON.stringify([selection, run.status, run.turn, run.waitingOn, run.activity ?? {}, run.messages.length, run.name, run.environmentId, run.logGroupId, files, traced, insight, harnesses.length]);
+    // A control being used is not drawn over.
+    if (!force && panel.contains(document.activeElement) && document.activeElement.closest(".run-controls, .run-changes")) return;
     if (key === drawnPanel && !force) return;
     drawnPanel = key;
     const scroll = panel.scrollTop;
@@ -923,7 +1096,7 @@ export function openRunView(runId, initial = null) {
     const facts = element("dl", "run-facts");
     const [only] = selection;
     if (!selection.length) {
-      statistics("the whole run", insight.stats, insight.context);
+      statistics("the whole run", insight.stats, insight.context, insight.cost);
       panel.append(heading("Run"));
       const group = places.logGroups.find((item) => item.id === run.logGroupId);
       const place = places.environments.find((item) => item.id === run.environmentId);
@@ -955,9 +1128,10 @@ export function openRunView(runId, initial = null) {
         panel.append(element("p", "run-properties-empty", "Loading…"));
         return;
       }
-      statistics(agentName(agent), agent.stats, selectionContext([{ node: node.id, session: agent.id }]));
+      statistics(agentName(agent), agent.stats, selectionContext([{ node: node.id, session: agent.id }]), agent.cost);
       panel.append(heading(agent.root ? "Agent" : "Subagent"));
       fact(facts, "Name", agentName(agent));
+      if (agent.title) fact(facts, "Conversation", agent.title);
       if (!agent.root) fact(facts, "Task", agent.label);
       fact(facts, "Harness", node.label);
       const parent = agentOf(node.id, agent.parent);
@@ -965,15 +1139,17 @@ export function openRunView(runId, initial = null) {
       if (agent.model) fact(facts, "Model", agent.model);
       fact(facts, "State", live[node.id]?.[agent.id] ? "Writing" : agent.active ? "Working" : "Done");
       fact(facts, "Session", agent.id);
+      panel.append(facts);
+      if (isActiveRun()) panel.append(heading("While it runs"), controlsElement({ runId, node, harness: harnessOf(node), agentId: agent.agentId ?? null, session: agent.id, active: true, registry, files: files.files, openFile: (path) => openFileWindow(runId, path) }));
       const traceHead = heading("Trace");
       const open = element("button", "form-button run-trace-open", "Open in a window");
       open.type = "button";
       open.addEventListener("click", () => openTraceWindow(runId, node, run.sessions?.[node.id] ?? null, agent));
       traceHead.append(open);
-      panel.append(facts, traceHead, traceElement(traces[node.id] ?? [], run.sessions?.[node.id] ?? null, { only: agent.id }));
+      panel.append(traceHead, traceElement(traces[node.id] ?? [], run.sessions?.[node.id] ?? null, { only: agent.id }));
     } else if (only.kind === "node") {
       const node = nodeOf(only.id);
-      if (node.kind === "harness") statistics(node.label, insight.nodes[node.id]?.stats, selectionContext(selectedSessions()));
+      if (node.kind === "harness") statistics(node.label, insight.nodes[node.id]?.stats, selectionContext(selectedSessions()), insight.nodes[node.id]?.cost);
       panel.append(heading(node.kind === "user" ? "User" : "Harness"));
       fact(facts, "Name", node.label);
       fact(facts, "Start", node.id === run.workflow.startId ? "Yes" : "No");
@@ -990,9 +1166,15 @@ export function openRunView(runId, initial = null) {
         const subagents = (insight.nodes[node.id]?.agents ?? []).filter((agent) => !agent.root);
         if (subagents.length) fact(facts, "Subagents", `${subagents.length}${subagents.some((agent) => agent.active) ? ` (${subagents.filter((agent) => agent.active).length} working)` : ""}`);
         if (run.sessions?.[node.id]) fact(facts, "Session", run.sessions[node.id]);
+        if (insight.nodes[node.id]?.title) fact(facts, "Conversation", insight.nodes[node.id].title);
       }
       panel.append(facts);
       if (node.kind === "harness") {
+        const harness = harnessOf(node);
+        const lead = (insight.nodes[node.id]?.agents ?? []).find((agent) => agent.root);
+        if (isActiveRun()) panel.append(heading("While it runs"), controlsElement({ runId, node, harness, agentId: lead?.agentId ?? null, active: true, registry, files: files.files, openFile: (path) => openFileWindow(runId, path) }));
+        const shown = harness ? liveOf(harness, lead?.agentId ?? null) : null;
+        if (shown?.fileHistory) panel.append(heading("Changes by turn"), changesElement({ runId, node, canRevert: shown.revert, active: isActiveRun() }));
         panel.append(heading("Files written"), fileList(node.id));
         const traceHead = heading("Trace");
         const open = element("button", "form-button run-trace-open", "Open in a window");

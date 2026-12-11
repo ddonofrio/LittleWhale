@@ -1,0 +1,19 @@
+{
+  "id": "browser_navigate",
+  "name": "Browser Navigate",
+  "summary": "Opens a web page or a workspace file in the agent's browser and returns its text and interactive elements with refs.",
+  "category": "web",
+  "source": "engine/tools/browser/plugin.mjs; adapts Unsloth Studio's browser_navigate (studio/backend/core/inference/browser_agent.py:31, AGPL-3.0)",
+  "availability": "Offered by the engine's browser family, in a Chrome or Chromium of this machine that the engine drives, where Unsloth Studio uses the browser panel beside its chat.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/browser-navigate.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "url",
+      "type": "string",
+      "required": true,
+      "description": "A full http(s) address; a workspace file by its path, such as \"page.html\" (a file:// URL of it works too); or \"back\", \"forward\" or \"reload\"."
+    }
+  ]
+}

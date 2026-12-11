@@ -1,7 +1,7 @@
 // A harness node's trace, laid out like DeepSeek Harness's: each session (the harness's own agent first, then its
 // subagents), each turn, each step, and what happened in it: what the agent was told, what it thought and said,
 // and every tool call with its arguments and result. Also the window that shows one file of a run's environment.
-// The events are DeepSeek Harness's session events, kept by the runtime (web/runtime/runner.mjs).
+// The events are DeepSeek Harness's session events, kept in the run's trace (web/trace-log.mjs).
 import { traceTree } from "./trace.js";
 import { openWindow } from "/window.js";
 

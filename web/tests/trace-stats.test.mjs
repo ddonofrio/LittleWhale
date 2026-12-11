@@ -112,3 +112,16 @@ test("a message is priced as DeepSeek Harness's token meter prices it", () => {
   assert.equal(messageTokens({ type: "tool/call", data: {} }), null);
   assert.deepEqual(headerTools({ tools: [{ name: "a", description: "b", parameters: {} }] }), [{ name: "a", tokens: 12 }]);
 });
+
+test("the engine's agent lines name each session's LittleWhale agent and how it compacts", () => {
+  const lines = [
+    event("root", "littlewhale/agent", { agentId: "a1", name: "Lead", parent: null, compaction: { auto: true, strategy: "summary", thresholdPercent: 50 } }, 900),
+    event("kid", "littlewhale/agent", { agentId: "a2", name: "Helper", parent: "root", compaction: { auto: false, strategy: "rolling", thresholdPercent: 80 } }, 1615),
+    event("root", "request/context", { contextWindow: 1000, model: "m" }, 950),
+    ...events,
+  ];
+  const [root, kid] = agentTree(lines, "root");
+  assert.deepEqual([root.agentName, root.name, kid.agentName, kid.parent], ["Lead", "Lead", "Helper", "root"]);
+  assert.deepEqual(sessionContext(lines, "root").compaction, { auto: true, strategy: "summary", thresholdPercent: 50, at: 500 });
+  assert.equal(sessionContext(lines, "kid").compaction.at, null);
+});

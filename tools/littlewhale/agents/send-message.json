@@ -1,0 +1,25 @@
+{
+  "id": "send_message",
+  "name": "Send Message",
+  "summary": "Sends a message to another agent of the run by name.",
+  "category": "agents",
+  "source": "engine/tools/agents/plugin.mjs",
+  "availability": "Given to an agent of a swarm that lets agents message each other.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/send-message.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "agent",
+      "type": "string",
+      "required": true,
+      "description": "The name of the agent, as list_agents shows it."
+    },
+    {
+      "name": "message",
+      "type": "string",
+      "required": true,
+      "description": "The message to deliver."
+    }
+  ]
+}

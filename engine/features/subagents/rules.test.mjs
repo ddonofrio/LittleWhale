@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import feature, { RUNTIME_ACTIVE_LIMIT, subagentModelNote } from "./feature.mjs";
+import {
+  admitLaunch,
+  backgroundText,
+  childModel,
+  closestNames,
+  depthText,
+  distance,
+  emptyResultText,
+  launchableOf,
+  launchableText,
+  noModelText,
+  parseModelRef,
+  REFUSAL,
+  resumeHint,
+  stateOf,
+  taskText,
+  unknownModelText,
+  unknownTaskText,
+} from "./rules.mjs";
+import { problemsOfFeature } from "../../definition/options.mjs";
+
+const swarm = (subagents = {}) => ({ subagents: { enabled: true, agentIds: ["coder"], parallel: 2, serial: 3, stopOthers: false, ...subagents } });
+const run = (extra = {}) => ({ agentId: "coder", mode: "all", depth: 0, maxDepth: 1, launched: 0, running: 0, parallel: 2, ...extra });
+
+test("the feature declares valid options with every preset", () => {
+  assert.deepEqual(problemsOfFeature(feature), []);
+});
+
+test("a launch is admitted, or refused in order: disabled, not launchable, depth, in all, at the same time", () => {
+  assert.deepEqual(admitLaunch(swarm(), run()), { ok: true });
+  assert.deepEqual(admitLaunch(swarm({ enabled: false }), run({ depth: 9 })), { ok: false, code: "SUBAGENTS_DISABLED", message: REFUSAL.SUBAGENTS_DISABLED() });
+  assert.equal(admitLaunch(swarm(), run({ agentId: "other" })).code, "AGENT_NOT_LAUNCHABLE");
+  assert.equal(admitLaunch(swarm(), run({ mode: "primary" })).code, "AGENT_NOT_LAUNCHABLE");
+  assert.deepEqual(admitLaunch(swarm(), run({ depth: 1, launched: 9 })), { ok: false, code: "DEPTH_EXCEEDED", message: depthText(1, 1) });
+  assert.deepEqual(admitLaunch(swarm(), run({ launched: 3, running: 9 })), { ok: false, code: "SERIAL_LIMIT", message: REFUSAL.SERIAL_LIMIT(3) });
+  assert.deepEqual(admitLaunch(swarm(), run({ running: 2 })), { ok: false, code: "PARALLEL_LIMIT", message: REFUSAL.PARALLEL_LIMIT(2) });
+});
+
+test("the refusals word their limits as web/swarm-harness.mjs did", () => {
+  assert.equal(REFUSAL.SERIAL_LIMIT(1), "This swarm has launched its 1 subagent; it launches no more. Finish the work with the agents that exist.");
+  assert.equal(REFUSAL.PARALLEL_LIMIT(2), "This swarm runs 2 subagents at a time. Wait for one to finish, or stop one you launched.");
+  assert.match(depthText(1, 1), /current 1, maximum 1, remaining levels 0/);
+});
+
+test("the launchable agents are the swarm's, in its order, without primary agents, and none while disabled", () => {
+  const agents = { a: { code: "a", description: "A does a.", mode: "all" }, b: { code: "b", description: "", mode: "subagent" }, c: { code: "c", description: "C", mode: "primary" } };
+  assert.deepEqual(launchableOf(swarm({ agentIds: ["b", "a", "c", "gone"] }), agents).map((item) => item.agentId), ["b", "a"]);
+  assert.deepEqual(launchableOf(swarm({ enabled: false, agentIds: ["a"] }), agents), []);
+  assert.equal(
+    launchableText(launchableOf(swarm({ agentIds: ["a", "b"] }), agents)),
+    "Available agent types and the tools they have access to:\n- a: A does a.\n- b: This subagent should only be called manually by the user.",
+  );
+});
+
+test("a subagent's model is the one picked, else its agent's first, else the harness's subagent model, else none", () => {
+  const own = [{ provider: "r", model: "own", effort: "high" }];
+  const fallback = { provider: "r", model: "fallback", effort: null };
+  assert.deepEqual(childModel({ picked: { provider: "r", model: "picked" }, agentModels: own, subagentModel: fallback }), { provider: "r", model: "picked" });
+  assert.deepEqual(childModel({ agentModels: own, subagentModel: fallback }), { provider: "r", model: "own", reasoningEffort: "high" });
+  assert.deepEqual(childModel({ agentModels: [], subagentModel: fallback }), { provider: "r", model: "fallback" });
+  assert.equal(childModel({ agentModels: [] }), null);
+});
+
+test("the closest model names come first by containment, then by edit distance", () => {
+  assert.equal(distance("kitten", "sitting"), 3);
+  assert.deepEqual(closestNames("qwen", ["llama", "qwen3-9b", "qwen3-35b", "mistral"]), ["qwen3-9b", "qwen3-35b", "llama"]);
+  assert.match(unknownModelText("x", ["a"]), /x is not a model you can choose\. The closest are: a\. Call list_subagent_models/);
+  assert.equal(unknownModelText("x", []), "x is not a model you can choose. Call list_subagent_models for the list.");
+});
+
+test("a finished launch is wrapped as Kilo Code's task tool wraps it, with a resume hint on error", () => {
+  assert.equal(taskText({ taskId: "c-1", state: "completed", text: "Done." }), '<task id="c-1" state="completed">\n<task_result>\nDone.\n</task_result>\n</task>');
+  const failed = taskText({ taskId: "c-1", state: "error", text: "Broke." });
+  assert.ok(failed.startsWith('<task id="c-1" state="error">\n<task_error>\nBroke.\n'));
+  assert.ok(failed.includes(resumeHint("c-1")));
+  assert.match(resumeHint("c-1"), /task_id="c-1"/);
+  assert.match(backgroundText("c-1"), /^<task id="c-1" state="running">\nThe task is working in the background/);
+});
+
+test("stop reasons map to task states, and an empty answer is said", () => {
+  assert.equal(stateOf("completed"), "completed");
+  for (const reason of ["aborted", "error", "max-tokens", "refusal"]) assert.equal(stateOf(reason), "error");
+  assert.equal(emptyResultText("completed"), "The subagent finished without writing an answer.");
+  assert.equal(emptyResultText("aborted"), "The subagent stopped (aborted) without writing an answer.");
+  assert.match(noModelText("Coder"), /^Coder has no model/);
+  assert.match(unknownTaskText("x"), /No subagent you launched is named x/);
+});
+
+test("the subagent model option is provider id slash model id, or nothing", () => {
+  assert.deepEqual(parseModelRef("p/org/model"), { providerId: "p", modelId: "org/model" });
+  assert.equal(parseModelRef(""), null);
+  assert.equal(parseModelRef("nomodel"), null);
+  assert.equal(parseModelRef("p/"), null);
+});
+
+test("compile lifts the subagent runtime's own limits and resolves the subagent model to its route", () => {
+  const options = { maxDepth: 2, parallelScope: "swarm", childContext: "fresh", subagentResult: "foreground", childModelChoice: "agent", subagentModel: "p/m", childDeniedTools: ["ask_user_question"], resumeChild: true };
+  const out = feature.compile({ definition: {}, options, routes: { p: "lw-p" } });
+  assert.deepEqual(out.patch, [{ id: "subagent", config: { maxActiveSubagents: RUNTIME_ACTIVE_LIMIT, maxDepth: 2 } }]);
+  assert.deepEqual(out.root[0].config.subagentModel, { provider: "lw-p", model: "m", effort: null });
+  assert.deepEqual(out.notes, []);
+  const missing = feature.compile({ definition: {}, options: { ...options, subagentModel: "q/m" }, routes: { p: "lw-p" } });
+  assert.equal(missing.root[0].config.subagentModel, null);
+  assert.deepEqual(missing.notes, [subagentModelNote("q/m")]);
+});

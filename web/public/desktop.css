@@ -786,6 +786,25 @@ body {
   margin: 0;
 }
 
+/* What became of an agent's tools that the library no longer keeps. */
+.agent-tool-changes {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  color: rgb(221 221 221 / 0.8);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.agent-tool-changes p,
+.agent-tool-changes ul {
+  margin: 0;
+}
+
+.agent-tool-changes ul {
+  padding-left: 16px;
+}
+
 /* A model's reasoning effort, under its chip. */
 .agent-effort {
   justify-self: start;
@@ -1649,25 +1668,213 @@ body {
   accent-color: var(--lw-lilac);
 }
 
-/* The harness form: the swarm form, with what a swarm hands down under its chip, rows of options, and sliders. */
+/* The harness form: the swarm form, wide, with what a swarm hands down under each chip, then the engine's options
+   in two panes under a bar: the groups and features on the left, the options as rows on the right. */
 .harness-form {
-  width: min(700px, 100%);
+  width: min(1120px, 100%);
+}
+
+.harness-form .harness-name,
+.harness-form [data-field="swarms"] {
+  max-width: 700px;
+}
+
+.harness-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.harness-bar .harness-search {
+  flex: 1 1 220px;
+  min-width: 160px;
+}
+
+.harness-bar .form-button {
+  min-width: 0;
+}
+
+.harness-status {
+  color: var(--lw-lilac);
+  font-size: 12px;
+}
+
+.harness-panes {
+  display: grid;
+  grid-template-columns: minmax(170px, 230px) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+  margin-top: 6px;
+}
+
+/* The groups, each opening to its features; the one shown is lilac. It stays in view while the options scroll. */
+.harness-nav {
+  position: sticky;
+  top: 0;
+  max-height: 72vh;
+  overflow: auto;
+  padding-right: 4px;
+  border-right: 1px solid rgb(189 170 241 / 0.15);
+}
+
+.harness-nav ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.harness-nav ul ul {
+  margin: 2px 0 6px 10px;
+  border-left: 1px solid rgb(189 170 241 / 0.2);
+}
+
+.harness-nav button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  background: none;
+  color: rgb(221 221 221 / 0.8);
+  font: 12px/1.3 var(--lw-font);
+  text-align: left;
+  cursor: default;
+}
+
+.harness-nav .harness-nav-group {
+  color: var(--lw-light);
+  font-size: 13px;
+}
+
+.harness-nav .harness-nav-group::before {
+  content: "▸";
+  flex: none;
+  color: rgb(189 170 241 / 0.6);
+  font-size: 10px;
+}
+
+.harness-nav .harness-nav-group[aria-expanded="true"]::before {
+  content: "▾";
+}
+
+.harness-nav .harness-nav-group span:first-of-type {
+  flex: 1;
+}
+
+.harness-nav button:hover,
+.harness-nav button:focus-visible {
+  outline: none;
+  background: rgb(189 170 241 / 0.15);
+}
+
+.harness-nav button[aria-current="true"] {
+  color: var(--lw-lilac);
+  background: rgb(189 170 241 / 0.12);
+}
+
+/* How many options of a group or feature differ from the nearest preset. */
+.harness-count {
+  flex: none;
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 9px;
+  background: var(--lw-lilac);
+  color: var(--lw-purple);
+  font-size: 10px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.harness-detail {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+}
+
+.harness-feature {
+  display: grid;
+  gap: 8px;
+}
+
+.harness-feature h3 {
+  margin: 0;
+  color: var(--lw-lilac);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.harness-summary {
+  margin: 0;
+  color: rgb(221 221 221 / 0.6);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.provider-form label.harness-each {
+  justify-self: start;
+  font-size: 12px;
+}
+
+/* For each agent: Every agent, then a tab per agent. */
+.harness-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  border-bottom: 1px solid rgb(189 170 241 / 0.3);
+}
+
+.harness-tab {
+  padding: 5px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: rgb(221 221 221 / 0.7);
+  font: 12px/1.3 var(--lw-font);
+  cursor: default;
+}
+
+.harness-tab:hover,
+.harness-tab:focus-visible {
+  outline: none;
+  color: var(--lw-light);
+  background: rgb(189 170 241 / 0.12);
+}
+
+.harness-tab[aria-selected="true"] {
+  border-bottom-color: var(--lw-lilac);
+  color: var(--lw-lilac);
 }
 
 .harness-options {
   display: grid;
-  gap: 10px;
+  gap: 4px;
 }
 
+/* An option: its label, its control, its mark; its help in small text under them. */
 .harness-option {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(200px, 260px);
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 300px) 150px;
   align-items: center;
-  gap: 6px 14px;
+  gap: 2px 14px;
+  padding: 6px 8px;
+  border-left: 2px solid transparent;
 }
 
-.harness-option.harness-toggle {
-  grid-template-columns: 1fr;
+.harness-option:hover {
+  background: rgb(189 170 241 / 0.05);
+}
+
+.harness-option.harness-kind-list,
+.harness-option.harness-kind-rules {
+  grid-template-columns: minmax(0, 1fr) 150px;
+}
+
+.harness-option.harness-kind-list .harness-input,
+.harness-option.harness-kind-rules .harness-input {
+  grid-column: 1 / -1;
+  grid-row: 3;
 }
 
 .provider-form .harness-label {
@@ -1677,6 +1884,26 @@ body {
   line-height: 1.35;
 }
 
+.harness-help,
+.harness-needs {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: rgb(221 221 221 / 0.5);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.harness-needs {
+  color: rgb(189 170 241 / 0.7);
+}
+
+/* An option whose `when` does not hold: dimmed, its control out of reach. */
+.harness-option.is-off .harness-label,
+.harness-option.is-off .harness-input,
+.harness-option.is-off .harness-help {
+  opacity: 0.4;
+}
+
 .harness-input {
   display: flex;
   align-items: center;
@@ -1684,16 +1911,23 @@ body {
   min-width: 0;
 }
 
-.harness-input select {
+.harness-input > select,
+.harness-input > input {
   width: 100%;
   min-width: 0;
 }
 
-.harness-input input[type="number"] {
+.harness-number {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.harness-number input[type="number"] {
   width: 110px;
 }
 
-.harness-input input[type="number"]:disabled {
+.harness-number input[type="number"]:disabled {
   color: rgb(221 221 221 / 0.35);
 }
 
@@ -1702,8 +1936,136 @@ body {
   white-space: nowrap;
 }
 
+.harness-side {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+/* The mark of a value that differs from the nearest preset's; a click puts that value back. */
+.harness-mark {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid rgb(189 170 241 / 0.5);
+  border-radius: 50%;
+  background: none;
+  color: var(--lw-lilac);
+  font: 13px/1 var(--lw-font);
+  cursor: default;
+}
+
+.harness-mark::before {
+  content: "↺";
+}
+
+.harness-mark:hover,
+.harness-mark:focus-visible {
+  outline: none;
+  background: var(--lw-lilac);
+  color: var(--lw-purple);
+}
+
+.harness-option:has(.harness-mark:not([hidden])) {
+  border-left-color: var(--lw-lilac);
+}
+
+.harness-same {
+  color: rgb(221 221 221 / 0.45);
+  font-size: 11px;
+  text-align: right;
+}
+
+.harness-reset,
+.harness-small-button {
+  padding: 3px 8px;
+  border: 1px solid rgb(189 170 241 / 0.4);
+  background: rgb(30 30 34 / 0.45);
+  color: rgb(221 221 221 / 0.85);
+  font: 11px/1.3 var(--lw-font);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.harness-reset:hover,
+.harness-reset:focus-visible,
+.harness-small-button:hover,
+.harness-small-button:focus-visible {
+  outline: none;
+  border-color: var(--lw-lilac);
+  background: rgb(189 170 241 / 0.18);
+}
+
+.harness-small-button:disabled {
+  opacity: 0.35;
+}
+
+.harness-option [hidden] {
+  display: none;
+}
+
+/* A switch: a track whose knob slides right and turns lilac when on. */
+.harness-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px;
+  border: 0;
+  background: none;
+  color: rgb(221 221 221 / 0.7);
+  font: 12px/1 var(--lw-font);
+  cursor: default;
+}
+
+.harness-switch-track {
+  position: relative;
+  width: 30px;
+  height: 16px;
+  border: 1px solid rgb(189 170 241 / 0.5);
+  border-radius: 9px;
+  background: rgb(30 30 34 / 0.6);
+  transition: background 0.15s;
+}
+
+.harness-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: rgb(221 221 221 / 0.7);
+  transition: transform 0.15s;
+}
+
+.harness-switch[aria-checked="true"] .harness-switch-track {
+  background: var(--lw-lilac);
+}
+
+.harness-switch[aria-checked="true"] .harness-switch-knob {
+  background: var(--lw-purple);
+  transform: translateX(14px);
+}
+
+.harness-switch[aria-checked="true"] {
+  color: var(--lw-lilac);
+}
+
+.harness-switch:focus-visible {
+  outline: 2px solid var(--lw-lilac);
+  outline-offset: 2px;
+}
+
+.harness-slider {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
 /* A slider like DeepSeek Harness's: a thin track filled up to the thumb, and the value beside it. */
-.provider-form .harness-input input[type="range"] {
+.provider-form .harness-slider input[type="range"] {
   --fill: 50%;
   flex: 1;
   min-width: 0;
@@ -1718,7 +2080,7 @@ body {
   appearance: none;
 }
 
-.harness-input input[type="range"]::-webkit-slider-thumb {
+.harness-slider input[type="range"]::-webkit-slider-thumb {
   width: 14px;
   height: 14px;
   border: 2px solid var(--lw-lilac);
@@ -1727,7 +2089,7 @@ body {
   appearance: none;
 }
 
-.harness-input input[type="range"]::-moz-range-thumb {
+.harness-slider input[type="range"]::-moz-range-thumb {
   width: 10px;
   height: 10px;
   border: 2px solid var(--lw-lilac);
@@ -1735,12 +2097,12 @@ body {
   background: var(--lw-purple);
 }
 
-.harness-input input[type="range"]:focus-visible {
+.harness-slider input[type="range"]:focus-visible {
   outline: 2px solid var(--lw-lilac);
   outline-offset: 4px;
 }
 
-.harness-input output {
+.harness-slider output {
   flex: none;
   width: 40px;
   color: var(--lw-lilac);
@@ -1748,23 +2110,90 @@ body {
   text-align: right;
 }
 
-.harness-agent {
-  padding: 8px 10px;
-  border: 1px solid rgb(189 170 241 / 0.2);
+/* An editor of lines, and a table of rules: rows that are added, removed, and moved. */
+.harness-list,
+.harness-rules {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  width: 100%;
 }
 
-.harness-agent + .harness-agent {
-  margin-top: 8px;
+.harness-list ul {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.harness-agent summary {
-  color: var(--lw-lilac);
-  font-size: 13px;
-  cursor: default;
+.harness-list li {
+  display: flex;
+  gap: 6px;
 }
 
-.harness-agent[open] summary {
-  margin-bottom: 10px;
+.harness-list li input {
+  flex: 1;
+  min-width: 0;
+}
+
+.harness-rules table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.harness-rules th {
+  padding: 2px 6px 4px 0;
+  color: rgb(221 221 221 / 0.55);
+  font-weight: 400;
+  text-align: left;
+}
+
+.harness-rules td {
+  padding: 2px 6px 2px 0;
+}
+
+.harness-rules td input:not([type="checkbox"]),
+.harness-rules td select {
+  width: 100%;
+  min-width: 70px;
+}
+
+.harness-rules td input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  clip-path: none;
+  accent-color: var(--lw-lilac);
+}
+
+.harness-rule-actions {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.harness-rule-actions button + button {
+  margin-left: 4px;
+}
+
+.harness-error {
+  margin: 0;
+  color: #ff9a9a;
+  font-size: 12px;
+}
+
+.harness-error[hidden] {
+  display: none;
+}
+
+.menu-detail {
+  display: block;
+  max-width: 340px;
+  margin-top: 2px;
+  color: rgb(221 221 221 / 0.55);
+  font-size: 11px;
+  white-space: normal;
 }
 
 /* What a swarm hands down to the harness: read-only, dimmed, under the swarm's chip. */
@@ -3372,6 +3801,56 @@ body {
   display: none;
 }
 
+.run-chip.chosen {
+  background: rgb(189 170 241 / 0.28);
+}
+
+/* An approval or questions a harness asks: dashed while it waits, dimmed once answered. */
+.run-message.run-ask .run-message-text {
+  border: 1px dashed rgb(189 170 241 / 0.55);
+}
+
+.run-message.run-ask.answered .run-message-text {
+  opacity: 0.7;
+}
+
+/* An approval nobody answered in time, or that was withdrawn, reads struck through. */
+.run-message.run-ask.expired .run-message-text,
+.run-message.run-ask.cancelled .run-message-text {
+  font-style: italic;
+  text-decoration: line-through;
+  text-decoration-color: rgb(221 221 221 / 0.4);
+}
+
+.run-ask-question + .run-ask-question {
+  margin-top: 8px;
+}
+
+.run-ask-options {
+  flex-wrap: wrap;
+  margin: 6px 0;
+}
+
+.run-ask-own {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 3px 8px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  border-radius: 6px;
+  background: rgb(30 30 34 / 0.6);
+  color: var(--lw-light);
+  font: 12px/1.5 var(--lw-font);
+}
+
+.run-ask-lasts {
+  width: auto;
+}
+
+.run-ask-own:focus-visible {
+  outline: none;
+  border-color: var(--lw-lilac);
+}
+
 .run-typing {
   display: inline-flex;
   gap: 4px;
@@ -3713,4 +4192,364 @@ body {
 .provider-form-buttons[hidden],
 .form-button[hidden] {
   display: none;
+}
+
+/* A harness's models for other jobs and its MCP servers. */
+.harness-services,
+.harness-mcp,
+.harness-mcp-list {
+  display: grid;
+  gap: 10px;
+}
+
+.harness-service-head {
+  display: grid;
+  grid-template-columns: 120px minmax(120px, 200px) minmax(140px, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.harness-service .harness-help {
+  margin: 2px 0 0 128px;
+}
+
+.harness-mcp-server {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid rgb(189 170 241 / 0.25);
+  border-radius: 8px;
+}
+
+.harness-mcp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+
+.harness-tool-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.harness-tool-field > span:first-child {
+  color: rgb(221 221 221 / 0.65);
+}
+
+.harness-tool-field[hidden] {
+  display: none;
+}
+
+.harness-mcp-agents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.harness-mcp-secrets ul {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.harness-mcp-secrets li {
+  display: flex;
+  gap: 6px;
+}
+
+.harness-mcp-secrets li input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The composer's attachments and the commands offered after "/". */
+.run-composer {
+  position: relative;
+  flex-wrap: wrap;
+}
+
+.run-attached,
+.run-attach-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.run-attached {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.run-attached[hidden],
+.run-attach-note[hidden],
+.run-commands[hidden],
+.run-attach[hidden] {
+  display: none;
+}
+
+.run-attached-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.run-attached-item button {
+  border: 0;
+  background: none;
+  color: var(--lw-light);
+  cursor: default;
+}
+
+.run-attach-note {
+  color: #ff9a9a;
+  font-size: 12px;
+}
+
+.run-attach {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--lw-lilac);
+  cursor: default;
+}
+
+.run-attach:hover,
+.run-attach:focus-visible {
+  outline: none;
+  background: rgb(189 170 241 / 0.15);
+}
+
+.run-attach svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.run-commands {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 100%;
+  z-index: 5;
+  max-height: 220px;
+  overflow: auto;
+  margin: 4px 0 0;
+  padding: 4px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  border-radius: 10px;
+  background: rgb(30 30 34 / 0.97);
+  list-style: none;
+}
+
+.run-command {
+  display: grid;
+  gap: 2px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.run-command[aria-selected="true"] {
+  background: rgb(189 170 241 / 0.2);
+}
+
+.run-command-usage {
+  color: var(--lw-lilac);
+  font-family: ui-monospace, monospace;
+}
+
+.run-command-detail {
+  color: rgb(221 221 221 / 0.65);
+}
+
+/* A message's attachments and the files a harness shows. */
+.run-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.run-attachment {
+  padding: 4px 8px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  border-radius: 8px;
+  background: none;
+  color: var(--lw-light);
+  font-size: 12px;
+  text-decoration: none;
+  cursor: default;
+}
+
+.run-attachment img {
+  display: block;
+  max-width: 220px;
+  max-height: 160px;
+  border-radius: 4px;
+}
+
+/* What a user does to a live harness, and what its turns changed. */
+.run-controls,
+.run-changes {
+  display: grid;
+  gap: 6px;
+}
+
+.run-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.run-control-label {
+  min-width: 120px;
+  color: rgb(221 221 221 / 0.65);
+  font-size: 12px;
+}
+
+.run-control input:not([type="file"]),
+.run-control select {
+  flex: 1;
+  min-width: 120px;
+}
+
+.run-control-status {
+  margin: 0;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.run-control-status.failed {
+  color: #ff9a9a;
+}
+
+.run-turn-changes summary {
+  font-size: 12px;
+}
+
+.run-diff {
+  margin: 0;
+  padding: 12px;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.run-diff-added {
+  color: #8fe3a6;
+}
+
+.run-diff-removed {
+  color: #ff9a9a;
+}
+
+.run-diff-hunk {
+  color: var(--lw-lilac);
+}
+
+/* The Schedules window. */
+.schedules-list {
+  display: grid;
+  gap: 10px;
+}
+
+.schedule {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid rgb(189 170 241 / 0.25);
+  border-radius: 8px;
+}
+
+.schedule dd {
+  white-space: pre-wrap;
+}
+
+.schedule .form-button {
+  justify-self: start;
+}
+
+.schedule-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.schedule-status {
+  color: var(--lw-lilac);
+  font-size: 12px;
+}
+
+.schedule-status.waiting {
+  color: #ffc27a;
+}
+
+.harness-service-head strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.harness-mcp > .harness-small-button,
+.harness-mcp-secrets > .harness-small-button {
+  justify-self: start;
+}
+
+/* What a harness shows: a chart drawn by the Web, a page in a sandboxed frame, a player. */
+.run-chart {
+  margin: 6px 0 0;
+}
+
+.run-chart figcaption {
+  margin-bottom: 4px;
+  color: rgb(221 221 221 / 0.75);
+  font-size: 12px;
+}
+
+.run-chart-svg svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.run-chart-data table {
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.run-chart-data th,
+.run-chart-data td {
+  padding: 2px 8px 2px 0;
+  text-align: left;
+}
+
+.run-page-frame {
+  display: block;
+  width: 100%;
+  height: 320px;
+  margin-top: 6px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.run-shown-player {
+  max-width: 100%;
 }

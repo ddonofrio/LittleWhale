@@ -24,14 +24,14 @@ export const ACCESS_LABELS = { none: "None", read: "Read", write: "Write", readw
 
 export const LIMITS = { name: 80, agents: 32, parallel: { min: 1, max: 16, default: 1 }, serial: { min: 1, max: 100, default: 4 } };
 
-// The tool library files behind each capability. Launching, waiting, stopping, messaging, and listing are DeepSeek
-// Harness's own subagent tools; the rest are LittleWhale's.
+// The tool library file behind each capability: one tool per job (tools/consolidation.json). Planning is DeepSeek
+// Harness's todo list; the rest are LittleWhale's.
 export const TOOLS = {
-  listAgents: "vendor/deepseek-harness/agents/list-agents.json",
-  subagent: "vendor/deepseek-harness/agents/subagent.json",
-  waitAgent: "vendor/deepseek-harness/agents/wait-agent.json",
-  interruptAgent: "vendor/deepseek-harness/agents/interrupt-agent.json",
-  sendMessage: "vendor/deepseek-harness/agents/send-message.json",
+  listAgents: "littlewhale/agents/list-agents.json",
+  subagent: "littlewhale/agents/subagent.json",
+  waitAgent: "littlewhale/agents/wait-agent.json",
+  interruptAgent: "littlewhale/agents/interrupt-agent.json",
+  sendMessage: "littlewhale/agents/send-message.json",
   setModel: "littlewhale/agents/set-model.json",
   setEffort: "littlewhale/agents/set-reasoning-effort.json",
   readContext: "littlewhale/memory/read-context.json",
@@ -45,16 +45,6 @@ export const TOOLS = {
   memoryDelete: "littlewhale/memory/memory-delete.json",
   readPlans: "littlewhale/planning/read-plans.json",
   setPlan: "vendor/deepseek-harness/planning/todo-write.json",
-};
-
-// Tools of other harnesses that do the same job, so an agent that has one needs no other.
-const EQUIVALENT = {
-  [TOOLS.subagent]: ["vendor/kilo/agents/task.json"],
-  [TOOLS.setPlan]: [
-    "vendor/kilo/planning/todowrite.json",
-    "vendor/kilo/planning/goal.json",
-    "vendor/deepseek-harness/planning/create-goal.json",
-  ],
 };
 
 const UUID = /^[a-f0-9-]{36}$/;
@@ -143,8 +133,7 @@ export function canSetEffort(levelCounts) {
 }
 
 /**
- * The tools an agent needs for what the swarm lets it do, in order. Each is `{add, anyOf}`: the agent needs one
- * of `anyOf`, and `add` is the one to give it when it has none.
+ * The tools an agent needs for what the swarm lets it do, in order, as library paths: one tool per capability.
  * @param {{ effortAgents?: Set<string> }} [options]  the agents whose models offer more than one effort level,
  *   when that is known; otherwise every agent is taken to.
  */
@@ -174,7 +163,7 @@ export function requiredTools(swarm, agent, { effortAgents } = {}) {
     can("plans", "read") && TOOLS.readPlans,
     can("plans", "write") && TOOLS.setPlan,
   ];
-  return [...new Set(wanted.filter(Boolean))].map((add) => ({ add, anyOf: [add, ...(EQUIVALENT[add] ?? [])] }));
+  return [...new Set(wanted.filter(Boolean))];
 }
 
 /**
@@ -184,9 +173,7 @@ export function requiredTools(swarm, agent, { effortAgents } = {}) {
 export function missingTools(swarm, agents, options) {
   const lacking = [];
   for (const agent of agents) {
-    const tools = requiredTools(swarm, agent, options)
-      .filter((need) => !need.anyOf.some((path) => agent.tools.includes(path)))
-      .map((need) => need.add);
+    const tools = requiredTools(swarm, agent, options).filter((path) => !agent.tools.includes(path));
     if (tools.length) lacking.push({ agentId: agent.id, name: agent.name, tools });
   }
   return lacking;

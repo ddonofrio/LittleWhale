@@ -1,0 +1,127 @@
+// The repeated-calls feature: what the harness does when an agent makes the same tool call again. It chooses what
+// counts as a repeat, at which counts to act, and whether to remind the model, ask the user, or skip the call with a
+// notice. The rules are rules.mjs; plugin.mjs applies them in the runtime.
+import { placementOf } from "../nudges/notices.mjs";
+import { thresholdsOf } from "./rules.mjs";
+
+/** The plugin's file URL, as the patch names it. */
+export const PLUGIN = new URL("./plugin.mjs", import.meta.url).href;
+
+/** Unsloth Studio's tools that act anew on every call (browser and computer actions, media generators) and its MCP tool search. */
+const UNSLOTH_REPEATABLE = ["browser_*", "computer", "generate_image", "generate_video", "generate_audio", "mcp_tool_search"];
+
+/** Whether repeats are detected at all: the other options matter only then. */
+const DETECTING = { option: "repeatDetection", is: ["consecutive", "earlier-success"] };
+
+export default {
+  id: "repeated-calls",
+  title: "Repeated tool calls",
+  summary: "What happens when an agent makes the same tool call again: a reminder, a question to the user, or the call skipped with a notice.",
+  options: [
+    {
+      id: "repeatDetection",
+      kind: "select",
+      label: "What counts as a repeat",
+      help: "Two calls are the same when the tool and its arguments are the same (the order of keys aside).",
+      choices: [
+        { id: "off", label: "Off", help: "Repeated calls are not watched." },
+        { id: "consecutive", label: "In a row", help: "The same call as the agent's previous one. A user message starts the count over." },
+        {
+          id: "earlier-success",
+          label: "After an earlier success",
+          help: "The same call as one that already succeeded in this turn, in a row or not. After a call that changes the environment (an edit, a command), earlier results of file and shell tools are stale, so the same call runs again.",
+        },
+      ],
+      presets: { littlewhale: "earlier-success", deepseek: "consecutive", kilo: "consecutive", unsloth: "earlier-success" },
+      from: { deepseek: "repeat-tool-reminder (consecutive chain)", kilo: "doom loop: the last three tool calls identical", unsloth: "deduplicate_tool_calls (any earlier success)" },
+    },
+    {
+      id: "repeatAction",
+      kind: "select",
+      when: DETECTING,
+      label: "What happens to a repeat",
+      help: "Applied when the count of a repeated call reaches the thresholds.",
+      choices: [
+        { id: "remind", label: "Remind", help: "The call runs, and the model is reminded it repeats itself: gently at the first threshold, in detail at the later ones." },
+        { id: "ask", label: "Ask the user", help: "From the first threshold on, the user is asked whether the call may run. Refused, or with nobody to answer, the call does not run and the turn ends." },
+        { id: "skip", label: "Skip", help: "From the first threshold on, the call does not run; the model is told its earlier result still holds." },
+      ],
+      presets: { littlewhale: "skip", deepseek: "remind", kilo: "ask", unsloth: "skip" },
+      from: { deepseek: "repeat-tool-reminder", kilo: "doom_loop permission (ask)", unsloth: "duplicate no-op result" },
+    },
+    {
+      id: "repeatThresholds",
+      kind: "rules",
+      maxItems: 16,
+      when: DETECTING,
+      advanced: true,
+      label: "Thresholds",
+      help: "The counts of the same call at which the action applies: the first is where asking and skipping start; reminders come at each one. With none, nothing happens.",
+      fields: [{ id: "count", kind: "number", min: 2, max: 1000, label: "Count", help: "How many times the same call has been made, this one included." }],
+      presets: { littlewhale: [{ count: 2 }], deepseek: [{ count: 3 }, { count: 5 }, { count: 8 }], kilo: [{ count: 3 }], unsloth: [{ count: 2 }] },
+      from: { deepseek: "thresholds [3, 5, 8]", kilo: "DOOM_LOOP_THRESHOLD = 3", unsloth: "the first repeat of a success" },
+    },
+    {
+      id: "repeatForceFinalAfter",
+      kind: "number",
+      min: 1,
+      max: 100,
+      unlimited: true,
+      when: { option: "repeatAction", is: ["skip"] },
+      advanced: true,
+      label: "Skips before the final answer",
+      help: "After this many skipped repeats of one call, the model is told to give its final answer without calling more tools. No limit never asks for it.",
+      presets: { littlewhale: 2, deepseek: null, kilo: null, unsloth: 2 },
+      from: { unsloth: "duplicate_noop_limit = 2" },
+    },
+    {
+      id: "repeatIgnore",
+      kind: "list",
+      maxItems: 64,
+      maxLength: 128,
+      when: DETECTING,
+      label: "Tools allowed to repeat",
+      help: "Tool names, with * as a wildcard, that are meant to repeat (polling, browser actions, media generators): their calls neither count nor break a run of another call.",
+      presets: { littlewhale: ["todo_write", "wait_agent", "job_output", "terminal_read", "terminal_send", ...UNSLOTH_REPEATABLE], deepseek: [], kilo: [], unsloth: UNSLOTH_REPEATABLE },
+      from: { deepseek: "exclude", unsloth: "repeatable tools and mcp_tool_search" },
+    },
+  ],
+  behaviors: [
+    { id: "remind-escalates", text: "Under consecutive remind with thresholds 3, 5, 8, the 3rd identical call runs and is followed by the gentle reminder, the 5th and 8th by the detailed reminder naming the tool, the count, and the arguments, and the 4th by none.", on: "scripted" },
+    { id: "user-message-resets", text: "A user message between two identical calls starts the count over.", on: "scripted" },
+    { id: "key-order-ignored", text: "Arguments that differ only in the order of their keys count as identical.", on: "scripted" },
+    { id: "ask-refused-blocks", text: "Under ask, a repeat the user refuses does not run, and the turn ends blocked.", on: "scripted" },
+    { id: "ask-allowed-runs", text: "Under ask, a repeat the user allows runs.", on: "scripted" },
+    { id: "ask-no-approver-blocks", text: "Under ask, with no client able to answer, the repeat does not run and the turn ends blocked.", on: "scripted" },
+    { id: "skip-earlier-success", text: "Under earlier-success skip with threshold 2, read a, glob, read a: the second read does not run, and its result is the duplicate notice.", on: "scripted" },
+    { id: "failed-not-repeat", text: "A failed earlier call does not make a later identical call a repeat.", on: "scripted" },
+    { id: "rerun-after-new-work", text: "A command, an edit, then the same command: the command runs again, since the edit made its earlier result stale.", on: "scripted" },
+    { id: "identical-edit-skipped", text: "A read, an edit, the read again, then the same edit again: the read runs, the second identical edit is skipped.", on: "scripted" },
+    { id: "force-final", text: "After repeatForceFinalAfter skipped repeats of one call, the next request is the final pass.", on: "scripted" },
+    { id: "ignored-tools", text: "A tool in repeatIgnore called ten times in a row is never reminded or skipped, and does not break another call's run.", on: "scripted" },
+    { id: "in-batch-collapsed", text: "Two identical calls in one response under earlier-success: the second does not run and gets the duplicate notice.", on: "scripted" },
+  ],
+  /**
+   * The root row of the plugin, with the options and where reminders go.
+   * @param {{ definition: object, options: { repeatDetection: string, repeatAction: string, repeatThresholds: { count: number }[], repeatForceFinalAfter: number | null, repeatIgnore: string[] } }} input
+   */
+  compile({ definition, options }) {
+    if (options.repeatDetection === "off") return {};
+    return {
+      root: [
+        {
+          id: "littlewhale-repeated-calls",
+          name: PLUGIN,
+          config: {
+            detection: options.repeatDetection,
+            action: options.repeatAction,
+            thresholds: thresholdsOf(options.repeatThresholds),
+            forceFinalAfter: options.repeatForceFinalAfter,
+            ignore: [...options.repeatIgnore],
+            placement: placementOf(definition),
+          },
+        },
+      ],
+    };
+  },
+};

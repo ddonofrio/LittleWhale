@@ -1,0 +1,37 @@
+{
+  "id": "generate_audio",
+  "name": "Generate Audio",
+  "summary": "Speaks text aloud with the harness's speech model, optionally in the voice of a reference clip, and saves the audio in the agent's folder.",
+  "category": "media",
+  "source": "engine/tools/media/plugin.mjs; adapts Unsloth Studio's generate_audio (studio/backend/studio_mcp/tools/audio.py:253, AGPL-3.0): its speak and clone workflows",
+  "availability": "Offered by the engine's media family when the harness names a speech model (services.speech). Unsloth Studio's other workflows (edit, convert, music, separate) and its galleries, ids, and loaded models are not part of it.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/generate-audio.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "text",
+      "type": "string",
+      "required": true,
+      "description": "The words to speak."
+    },
+    {
+      "name": "instructions",
+      "type": "string",
+      "required": false,
+      "description": "How to say it: tone, pace, emotion, accent."
+    },
+    {
+      "name": "reference",
+      "type": "string",
+      "required": false,
+      "description": "An audio file of your folder whose voice to speak in. Leave empty for the model's own voice."
+    },
+    {
+      "name": "reference_text",
+      "type": "string",
+      "required": false,
+      "description": "What is said in the reference clip."
+    }
+  ]
+}

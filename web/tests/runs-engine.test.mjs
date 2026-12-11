@@ -1,0 +1,516 @@
+// The runs API drives the harness nodes of a run through the engine, here a stand-in that records what it is asked
+// and answers when the test says: opening, answering, steering, interrupting, stopping, interactions, and notices.
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { checkDefinition } from "../../engine/definition/check.mjs";
+import { presetValues } from "../../engine/definition/presets.mjs";
+import { features } from "../../engine/features/index.mjs";
+import { families } from "../../engine/tools/index.mjs";
+import { normalizeHarness } from "../public/harness.js";
+import { normalizeSwarm } from "../public/swarm.js";
+import { normalizeWorkflow } from "../public/workflow.js";
+import { CLIENT, cannotStart, engineNodeId } from "../run-nodes.mjs";
+import { runsApi } from "../runs-api.mjs";
+
+const PROVIDER = { id: "11111111-1111-4111-8111-111111111111", kind: "custom", name: "Local", baseURL: "http://127.0.0.1:9/v1", apiKey: "", api: "openai" };
+const AGENT = { id: "22222222-2222-4222-8222-222222222222", name: "Coder", description: "", toolDescription: "", models: [{ providerId: PROVIDER.id, modelId: "lead", vendor: "Other", effort: null }], prompts: [{ text: "You code." }], tools: ["vendor/deepseek-harness/files/write.json"] };
+const SWARM = { id: "33333333-3333-4333-8333-333333333333", ...normalizeSwarm({ name: "Solo", agents: [{ agentId: AGENT.id }] }, new Set([AGENT.id])) };
+const HARNESS = { id: "44444444-4444-4444-8444-444444444444", ...normalizeHarness({ name: "Doer", swarmIds: [SWARM.id] }) };
+const WORKFLOW = {
+  id: "55555555-5555-4555-8555-555555555555",
+  ...normalizeWorkflow({
+    name: "Chat",
+    startId: "u",
+    nodes: [
+      { id: "u", kind: "user", label: "User", x: 0, y: 0 },
+      { id: "h", kind: "harness", harnessId: HARNESS.id, label: "Doer", x: 200, y: 0 },
+    ],
+    edges: [
+      { from: "u", to: "h" },
+      { from: "h", to: "u" },
+    ],
+  }),
+};
+
+/** A node as the engine hands it out, whose turns the test ends with `finish`. */
+function standInNode(request) {
+  const listeners = new Map();
+  const node = {
+    id: request.id,
+    session: request.session ?? `session-${request.id}`,
+    request,
+    sent: [],
+    steered: [],
+    stopped: [],
+    answered: [],
+    interrupted: 0,
+    closed: false,
+    pending: [],
+    on(type, listener) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
+      return () => listeners.get(type).delete(listener);
+    },
+    emit(type, data) {
+      for (const listener of listeners.get(type) ?? []) listener({ type, at: Date.now(), ...data });
+    },
+    messages: [],
+    commands: [],
+    send(message) {
+      node.sent.push(message.text);
+      node.messages.push(message);
+      return new Promise((resolve) => node.pending.push(resolve));
+    },
+    held: [],
+    holdSchedules(held) {
+      node.held.push(held);
+      return { held };
+    },
+    async command(name, params) {
+      node.commands.push([name, params]);
+      if (name === "commands") return { commands: [{ name: "compact", kind: "control", usage: "/compact", description: "Compact the conversation now." }] };
+      if (name === "file-revert" && params.turn === 9) throw Object.assign(new Error("An agent is working."), { code: "BUSY" });
+      return { ok: true, name };
+    },
+    finish(fields) {
+      node.pending.shift()?.({ text: "", error: false, stopped: false, interrupted: false, reason: "completed", session: node.session, usage: { input: 0, output: 0, cached: 0 }, ...fields });
+    },
+    async steer(target, text) {
+      node.steered.push([target, text]);
+      return true;
+    },
+    async stop(target) {
+      node.stopped.push(target);
+      return true;
+    },
+    async interrupt() {
+      node.interrupted += 1;
+      for (const resolve of node.pending.splice(0)) resolve({ text: "", error: false, stopped: false, interrupted: true, reason: "interrupted", session: node.session });
+    },
+    answer(id, response) {
+      node.answered.push([id, response]);
+      node.emit("interaction-closed", { id, outcome: response.choice === "reject" ? "rejected" : "allowed" });
+      return true;
+    },
+    async close() {
+      node.closed = true;
+      node.emit("closed", { reason: "closed" });
+    },
+  };
+  return node;
+}
+
+/** An engine stand-in: the real definition check, and nodes the test drives. */
+function standInEngine({ missingSessions = new Set() } = {}) {
+  const nodes = [];
+  const listeners = new Map();
+  const schedules = [];
+  const sessions = [];
+  return {
+    nodes,
+    schedules: () => schedules.map((task) => ({ ...task })),
+    tasks: schedules,
+    sessionList: sessions,
+    cancelSchedule: (id) => {
+      const at = schedules.findIndex((task) => task.id === id);
+      if (at >= 0) schedules.splice(at, 1);
+      return { cancelled: at >= 0 };
+    },
+    async sessions() {
+      return sessions;
+    },
+    on(type, listener) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
+      return () => listeners.get(type).delete(listener);
+    },
+    emit(type, data) {
+      for (const listener of listeners.get(type) ?? []) listener(data);
+    },
+    tools: () => families.map((family) => ({ id: family.id, title: family.title, tools: family.tools.map((tool) => ({ id: tool.id, needs: tool.needs ?? {} })) })),
+    options: () => features.map((feature) => ({ id: feature.id, options: feature.options })),
+    check: (definition) => checkDefinition(definition, { features, families }),
+    async open(request) {
+      if (request.session && missingSessions.has(request.session)) throw Object.assign(new Error("no such session"), { code: "SESSION_UNAVAILABLE" });
+      const node = standInNode(request);
+      nodes.push(node);
+      return node;
+    },
+  };
+}
+
+/** The runs API over a temporary home, the stand-in engine, and saved items the test gives. */
+async function setUp(t, { engine = standInEngine(), agents = [AGENT] } = {}) {
+  const home = await mkdtemp(join(tmpdir(), "littlewhale-runs-"));
+  let writing = Promise.resolve();
+  const api = runsApi({
+    home,
+    readJson: async (req) => req.body ?? null,
+    json: (res, status, value) => Object.assign(res, { status, value }),
+    writeState: async (file, value) => {
+      const { mkdir, writeFile } = await import("node:fs/promises");
+      await mkdir(join(file, ".."), { recursive: true });
+      await writeFile(file, JSON.stringify(value));
+    },
+    serialize: (task) => (writing = writing.catch(() => {}).then(task)),
+    readWorkflows: async () => [WORKFLOW],
+    runtimeContext: async () => ({ harnesses: [HARNESS], swarms: [SWARM], agents, providers: [PROVIDER], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => ({}) }),
+    engine: async () => engine,
+  });
+  t.after(async () => {
+    await api.closeAll();
+    await writing;
+    await rm(home, { recursive: true, force: true, maxRetries: 5 });
+  });
+  const call = async (method, url, body) => {
+    const res = {};
+    await api({ method, body, url }, res, url.split("?")[0]);
+    return res;
+  };
+  const run = async () => (await api.readRuns())[0];
+  /** Wait until the saved run satisfies `check`; the runs API answers the engine's events as they come. */
+  const until = async (check) => {
+    for (const end = Date.now() + 10_000; Date.now() < end; ) {
+      const current = await run();
+      if (current && check(current)) return current;
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    throw new Error("The run never got there.");
+  };
+  /** The node last opened, once it has been sent its message. */
+  const nodeOpened = async () => {
+    for (const end = Date.now() + 10_000; Date.now() < end && !engine.nodes.at(-1)?.sent.length; ) await new Promise((resolve) => setTimeout(resolve, 2));
+    return engine.nodes.at(-1);
+  };
+  const launched = await call("POST", "/api/runs", { workflowId: WORKFLOW.id, name: "Chat", logGroup: { name: "Chat" }, environment: { name: "Chat" } });
+  return { api, call, run, until, nodeOpened, engine, home, runId: launched.value.id };
+}
+
+test("a message opens the harness's node on the engine, and its answer comes back to the user", async (t) => {
+  const s = await setUp(t);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Write a.txt." });
+  const node = await s.nodeOpened();
+  assert.equal(node.request.id, engineNodeId(s.runId, "h"));
+  assert.deepEqual(node.request.client, CLIENT);
+  assert.equal(node.request.environment.folder, join(s.home, "environments", "Chat"));
+  assert.deepEqual(node.request.definition.agents[0].tools, ["write"]);
+  assert.deepEqual(node.sent, ["Write a.txt."]);
+  await s.until((run) => run.sessions.h === node.session);
+  node.finish({ text: "Written." });
+  const answered = await s.until((run) => run.turn === "u");
+  assert.deepEqual(answered.messages.map((message) => [message.from, message.text]), [["u", "Write a.txt."], ["h", "Written."]]);
+});
+
+test("a node opens on the session the run saved, and starts a new one when that cannot continue", async (t) => {
+  const engine = standInEngine({ missingSessions: new Set(["session-gone"]) });
+  const s = await setUp(t, { engine });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "One." });
+  const first = await s.nodeOpened();
+  first.finish({ text: "Done." });
+  await s.until((run) => run.turn === "u");
+  await s.api.closeAll();
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Two." });
+  await s.until(() => engine.nodes.length === 2);
+  assert.equal(engine.nodes[1].request.session, first.session);
+});
+
+test("the engine's session events go to the node's trace, with a line naming the agent behind each session", async (t) => {
+  const s = await setUp(t);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  node.emit("agent", { session: node.session, parent: null, name: "Coder", agentId: AGENT.id, change: "started" });
+  node.emit("session", { session: node.session, event: { type: "turn/start", seq: 1, time: 1, data: { turn: 1 } } });
+  node.emit("session", { session: node.session, event: { type: "agent/inbox/spliced", seq: 2, time: 2, data: {} } });
+  node.finish({ text: "Ok." });
+  const run = await s.until((current) => current.turn === "u");
+  const trace = (await s.call("GET", `/api/runs/${run.id}/trace?node=h`)).value.events;
+  assert.deepEqual(trace.map((line) => line.type), ["littlewhale/agent", "turn/start"]);
+  const littlewhale = presetValues(features, "littlewhale");
+  const compaction = { auto: littlewhale["compaction-triggers"].autoCompact, strategy: littlewhale["compaction-strategy"].compactionStrategy, thresholdPercent: littlewhale["compaction-triggers"].thresholdPercent };
+  assert.deepEqual(trace[0].data, { agentId: AGENT.id, name: "Coder", parent: null, compaction });
+  const insight = (await s.call("GET", `/api/runs/${run.id}/insight`)).value;
+  assert.equal(insight.nodes.h.agents[0].agentName, "Coder");
+});
+
+test("a steered message reaches the working harness's own agent", async (t) => {
+  const s = await setUp(t);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Also b.txt." });
+  const queued = (await s.run()).queue[0];
+  await s.call("POST", `/api/runs/${s.runId}/queue/${queued.id}/steer`);
+  assert.deepEqual(node.steered, [["lead", "Also b.txt."]]);
+  const run = await s.run();
+  assert.deepEqual([run.queue, run.messages.at(-1).steer], [[], true]);
+});
+
+test("an interrupt stops the harness and keeps its node; the turn comes back to the user", async (t) => {
+  const s = await setUp(t);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  await s.until((run) => run.sessions.h);
+  const answer = await s.call("POST", `/api/runs/${s.runId}/interrupt`);
+  assert.equal(answer.value.turn, "u");
+  assert.equal(answer.value.messages.at(-1).text, "Stopped by the user.");
+  assert.deepEqual([node.interrupted, node.closed], [1, false]);
+  // The next message goes to the same node.
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Again." });
+  assert.equal(s.engine.nodes.length, 1);
+  assert.deepEqual(node.sent, ["Go.", "Again."]);
+});
+
+test("stopping the harness's own agent ends its work, and its answer says it was stopped", async (t) => {
+  const s = await setUp(t);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  await s.until((run) => run.sessions.h);
+  assert.equal((await s.call("POST", `/api/runs/${s.runId}/nodes/h/stop`, {})).status, 200);
+  assert.deepEqual(node.stopped, [node.session]);
+  node.finish({ text: "Half", stopped: true, reason: "stopped" });
+  const run = await s.until((current) => current.turn === "u");
+  assert.deepEqual([run.messages.at(-1).text, run.messages.at(-1).stopped], ["Half\n\n(Stopped by the user.)", true]);
+});
+
+test("an approval is held by the run, listed, answered, and marked once answered", async (t) => {
+  const s = await setUp(t);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  node.emit("interaction", { id: "i1", kind: "approval", session: node.session, parent: null, agent: AGENT.id, tool: "write", reason: "write wants to reach /etc/x", permission: "external_directory", patterns: ["/etc/x"], always: [], lasts: null, choices: ["once", "always", "reject"], feedback: false, expiresAt: null });
+  await s.until((run) => run.interactions.length === 1);
+  const listed = (await s.call("GET", `/api/runs/${s.runId}/interactions`)).value.interactions;
+  assert.deepEqual(listed.map((item) => [item.id, item.kind, item.agentName, item.tool, item.patterns]), [["x1", "approval", "Coder", "write", ["/etc/x"]]]);
+  assert.equal((await s.call("GET", "/api/runs")).value.runs[0].activity.h, "Waiting for your answer");
+  assert.equal((await s.call("POST", `/api/runs/${s.runId}/interactions/x1`, { choice: "sometimes" })).status, 400);
+  const answered = await s.call("POST", `/api/runs/${s.runId}/interactions/x1`, { choice: "once" });
+  assert.equal(answered.status, 200);
+  assert.deepEqual(node.answered, [["i1", { choice: "once" }]]);
+  const run = await s.until((current) => current.interactions[0].outcome);
+  assert.deepEqual([run.interactions[0].outcome, run.interactions[0].answer], ["allowed", { choice: "once" }]);
+  assert.deepEqual((await s.call("GET", `/api/runs/${s.runId}/interactions`)).value.interactions, []);
+  assert.equal((await s.call("POST", `/api/runs/${s.runId}/interactions/x1`, { choice: "once" })).status, 409);
+  // One nobody answers expires, and the run says so.
+  node.emit("interaction", { id: "i2", kind: "approval", session: node.session, tool: "bash", choices: ["once", "reject"], expiresAt: "2026-12-11T10:00:00.000Z" });
+  await s.until((current) => current.interactions.length === 2);
+  node.emit("interaction-closed", { id: "i2", outcome: "expired" });
+  const expired = await s.until((current) => current.interactions[1].outcome);
+  assert.equal(expired.interactions[1].outcome, "expired");
+  assert.equal((await s.call("POST", `/api/runs/${s.runId}/interactions/x2`, { choice: "once" })).status, 409);
+});
+
+test("what the engine says about a node shows in the run, once per text", async (t) => {
+  const s = await setUp(t, { agents: [{ ...AGENT, tools: [...AGENT.tools, "test/made-up/no-family-tool.json"] }] });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  node.emit("notice", { level: "warn", text: "The provider ignored top_k.", feature: null });
+  node.emit("notice", { level: "warn", text: "The provider ignored top_k.", feature: null });
+  const said = (run) => run.messages.filter((message) => message.notice);
+  const run = await s.until((current) => said(current).length === 2);
+  assert.deepEqual(
+    said(run).map((message) => [message.from, message.notice, message.text]),
+    [
+      ["h", "info", "Coder: the engine does not run no_family_tool yet, so it is left out."],
+      ["h", "warn", "The provider ignored top_k."],
+    ],
+  );
+});
+
+test("a harness whose definition has problems says them all in the chat", async (t) => {
+  const s = await setUp(t, { agents: [{ ...AGENT, models: [] }] });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const run = await s.until((current) => current.turn === "u");
+  const answer = run.messages.at(-1);
+  assert.equal(answer.error, true);
+  assert.match(answer.text, /^This harness cannot start: its definition has \d+ problems?\./);
+  assert.equal(s.engine.nodes.length, 0);
+  assert.equal(cannotStart([{ path: "agents[0].models", message: "Give it a model." }]), "This harness cannot start: its definition has 1 problem.\n- `agents[0].models`: Give it a model.");
+});
+
+test("stopping a run closes its nodes", async (t) => {
+  const s = await setUp(t);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  await s.until((run) => run.sessions.h);
+  await s.call("POST", `/api/runs/${s.runId}/stop`);
+  assert.equal(node.closed, true);
+  const events = (await readFile(join(s.home, "logs", "Chat", s.runId, "events.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line).event);
+  assert.ok(events.includes("stop"));
+});
+
+test("a message's images and text files reach the node, and the run keeps what they were", async (t) => {
+  const s = await setUp(t);
+  const png = Buffer.from("not really a png").toString("base64");
+  const sent = await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Look.", images: [{ name: "a.png", mimeType: "image/png", data: png }], files: [{ name: "notes.txt", text: "The code is 42." }] });
+  assert.equal(sent.status, 200, JSON.stringify(sent.value));
+  const node = await s.nodeOpened();
+  assert.deepEqual(node.messages[0].images, [{ data: png, mimeType: "image/png", name: "a.png" }]);
+  assert.deepEqual(node.messages[0].files, [{ name: "notes.txt", text: "The code is 42." }]);
+  assert.deepEqual((await s.run()).messages[0].attachments.map((item) => [item.name, item.kind]), [["a.png", "image"], ["notes.txt", "text"]]);
+  const refused = await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "And this.", images: [{ name: "doc.pdf", mimeType: "application/pdf", data: png }] });
+  assert.equal(refused.status, 400);
+  assert.match(refused.value.error, /doc\.pdf is neither an image .* nor a text file/);
+});
+
+test("the files a tool shows go to the journal and open from the environment, and a lead that moves to another session is saved there", async (t) => {
+  const s = await setUp(t);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Plot it." });
+  const node = await s.nodeOpened();
+  // What the python tool shows of a plot it saved: the engine's one shape of a shown file, its path absolute.
+  const folder = await realpath(join(s.home, "environments", "Chat"));
+  await writeFile(join(folder, "plot.png"), "png-bytes!");
+  node.emit("show", { session: node.session, what: "file", files: [{ path: join(folder, "plot.png"), mediaType: "image/png", description: null, size: 10 }] });
+  node.emit("lead-session", { session: "branch-1", previous: node.session });
+  const run = await s.until((current) => current.messages.some((message) => message.show) && current.sessions.h === "branch-1");
+  const [shown] = run.messages.find((message) => message.show).show.files;
+  assert.deepEqual(shown, { path: "plot.png", mediaType: "image/png", size: 10 });
+  const url = `/api/runs/${s.runId}/file?path=${encodeURIComponent(shown.path)}`;
+  const res = { writeHead(status, headers) { Object.assign(this, { status, headers }); }, end(data) { this.body = data; } };
+  await s.api({ method: "GET", url }, res, url.split("?")[0]);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers["content-type"], "image/png");
+  assert.equal(String(res.body), "png-bytes!");
+});
+
+test("a chart, a page, and files given by absolute paths are kept with the run's journal", async (t) => {
+  const s = await setUp(t);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Show me." });
+  const node = await s.nodeOpened();
+  const folder = await realpath(join(s.home, "environments", "Chat"));
+  const spec = { type: "bar", data: { labels: ["a"], datasets: [{ data: [1] }] } };
+  node.emit("show", { session: node.session, what: "chart", call: "c1", library: "chart.js@4", title: "Sales", description: null, spec });
+  node.emit("show", { session: node.session, what: "html", call: "c2", title: "Game", html: "<!doctype html><p>hi</p>", sandbox: "allow-scripts", network: false });
+  node.emit("show", { session: node.session, what: "file", files: [{ path: join(folder, "out", "song.mp3"), mediaType: "audio/mpeg" }, { path: "/etc/hosts", mediaType: "text/plain" }] });
+  const run = await s.until((current) => current.messages.filter((message) => message.show).length === 3);
+  const shows = Object.fromEntries(run.messages.filter((message) => message.show).map((message) => [message.show.kind, message.show]));
+  assert.deepEqual(shows.chart, { kind: "chart", title: "Sales", description: null, spec });
+  assert.deepEqual([shows.html.title, shows.html.network], ["Game", false]);
+  assert.equal(await readFile(join(s.home, "logs", "Chat", s.runId, "shows", `${shows.html.htmlId}.html`), "utf8"), "<!doctype html><p>hi</p>");
+  assert.deepEqual(shows.file.files, [{ path: join("out", "song.mp3"), mediaType: "audio/mpeg" }, { path: "/etc/hosts", mediaType: "text/plain", outside: true }]);
+});
+
+test("a plan handed to a new session: the node goes on in a new conversation that starts with it", async (t) => {
+  const s = await setUp(t);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Plan a page." });
+  const first = await s.nodeOpened();
+  await s.until((run) => run.sessions.h === first.session);
+  first.emit("feature", { feature: "plan-mode", name: "plan-handover", data: { feature: "plan-mode", session: first.session, text: "Implement the plan in .littlewhale/plans/p.md." } });
+  first.finish({ text: "" });
+  await s.until(() => s.engine.nodes.length === 2 && s.engine.nodes[1].sent.length);
+  const second = s.engine.nodes[1];
+  assert.equal(first.closed, true);
+  assert.equal(second.request.session, undefined, "a new conversation");
+  assert.deepEqual(second.sent, ["Implement the plan in .littlewhale/plans/p.md."]);
+  second.finish({ text: "Built it." });
+  const run = await s.until((current) => current.turn === "u");
+  assert.equal(run.sessions.h, second.session);
+  assert.ok(run.messages.some((message) => message.notice && /goes on in a new conversation/.test(message.text)));
+  assert.equal(run.messages.at(-1).text, "Built it.");
+});
+
+/** The events of a turn of the lead nobody in the run asked for. */
+function unaskedTurn(node, { source = null, text }) {
+  node.emit("session", { session: node.session, event: { type: "turn/start", seq: 1, time: 1, data: {} } });
+  node.emit("session", { session: node.session, event: { type: "user/message", seq: 2, time: 2, data: { id: "u1", content: [{ type: "text", text: "Check the build." }], ...(source ? { source } : {}) } } });
+  node.emit("session", { session: node.session, event: { type: "assistant/message", seq: 3, time: 3, data: { message: { content: [{ type: "text", text }] } } } });
+  node.emit("session", { session: node.session, event: { type: "turn/end", seq: 4, time: 4, data: { reason: { kind: "completed" } } } });
+}
+
+test("a scheduled task delivered to the open node shows which schedule sent it, and its answer follows the arrows", async (t) => {
+  const engine = standInEngine();
+  engine.tasks.push({ id: "sched-1", title: "Check the build", prompt: "Check the build.", status: "active", due: [], history: [] });
+  const s = await setUp(t, { engine });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  node.finish({ text: "Scheduled." });
+  await s.until((run) => run.turn === "u");
+  unaskedTurn(node, { source: { kind: "littlewhale-scheduling", summary: "Scheduled task sched-1" }, text: "The build passes." });
+  const run = await s.until((current) => current.messages.at(-1).text === "The build passes.");
+  const [asked, answer] = run.messages.slice(-2);
+  assert.deepEqual([asked.scheduled, asked.text], [{ id: "sched-1", title: "Check the build" }, "Check the build."]);
+  assert.deepEqual([answer.from, answer.to, answer.unasked, answer.scheduled], ["h", ["u"], true, { id: "sched-1", title: "Check the build" }]);
+  assert.equal(run.turn, "u");
+});
+
+test("a task due while no node holds its session opens it; one for a new session goes into the node's own; an ended run's waits", async (t) => {
+  const s = await setUp(t);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  node.finish({ text: "Ok." });
+  await s.until((run) => run.turn === "u");
+  await s.api.closeAll();
+  s.engine.emit("schedule-due", { schedule: { id: "sched-2", title: "Ping" }, node: engineNodeId(s.runId, "h"), session: node.session, scheduledAt: "2026-12-11T09:05:00.000Z", text: "Ping." });
+  await s.until(() => s.engine.nodes.length === 2);
+  assert.equal(s.engine.nodes[1].request.session, node.session, "the node opens on the task's session, which takes it");
+  s.engine.emit("schedule-due", { schedule: { id: "sched-3", title: "Fresh" }, node: engineNodeId(s.runId, "h"), session: null, scheduledAt: "2026-12-11T09:06:00.000Z", text: "Start fresh." });
+  for (const end = Date.now() + 10_000; Date.now() < end && !s.engine.nodes[1].sent.length; ) await new Promise((resolve) => setTimeout(resolve, 2));
+  assert.deepEqual(s.engine.nodes[1].sent, ["Start fresh."]);
+  unaskedTurn(s.engine.nodes[1], { text: "Fresh done." });
+  const run = await s.until((current) => current.messages.at(-1).text === "Fresh done.");
+  assert.equal(run.messages.at(-2).scheduled.title, "Fresh");
+  // Once the run has stopped, a task still due waits for it, and says so.
+  await s.call("POST", `/api/runs/${s.runId}/stop`);
+  s.engine.tasks.push({ id: "sched-4", title: "Later", prompt: "Later.", status: "active", session: node.session, due: ["2026-12-11T10:00:00.000Z"], history: [] });
+  const listed = (await s.call("GET", "/api/schedules")).value.schedules;
+  assert.deepEqual([listed[0].run.id, listed[0].harness.node, listed[0].waitingForRun], [s.runId, "h", true]);
+  assert.deepEqual((await s.call("DELETE", "/api/schedules/sched-4")).value, { cancelled: true });
+});
+
+test("a command a feature offers runs on the harness node, naming its session", async (t) => {
+  const s = await setUp(t);
+  const answered = await s.call("POST", `/api/runs/${s.runId}/nodes/h/command`, { name: "permission-mode", params: { mode: "read-only" } });
+  assert.equal(answered.status, 200, JSON.stringify(answered.value));
+  const node = s.engine.nodes[0];
+  assert.deepEqual(node.commands[0], ["permission-mode", { mode: "read-only", session: node.session }]);
+  assert.equal((await s.call("POST", `/api/runs/${s.runId}/nodes/h/command`, { name: "shutdown" })).status, 400);
+  const busy = await s.call("POST", `/api/runs/${s.runId}/nodes/h/command`, { name: "file-revert", params: { turn: 9 } });
+  assert.deepEqual([busy.status, busy.value.code], [409, "BUSY"]);
+  assert.equal((await s.call("POST", `/api/runs/${s.runId}/nodes/h/command`, { name: "commands" })).value.result.commands[0].name, "compact");
+});
+
+test("a research run's start and report show in the journal", async (t) => {
+  const s = await setUp(t);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Research whales." });
+  const node = await s.nodeOpened();
+  node.emit("feature", { feature: "deep-research-mode", name: "research", data: { feature: "deep-research-mode", phase: "started", question: "How do whales sing?" } });
+  node.emit("feature", { feature: "deep-research-mode", name: "research", data: { feature: "deep-research-mode", phase: "finished", status: "completed", text: "They sing at dawn." } });
+  const run = await s.until((current) => current.messages.filter((message) => message.notice).length === 2);
+  assert.deepEqual(run.messages.filter((message) => message.notice).map((message) => message.text), ["Researching: How do whales sing?", "**Research report**\n\nThey sing at dawn."]);
+});
+
+test("the statistics say what the run, each harness node, and each agent cost, and the agent's conversation title", async (t) => {
+  const s = await setUp(t);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  node.emit("agent", { session: node.session, parent: null, name: "Coder", agentId: AGENT.id, change: "started" });
+  node.emit("session", { session: node.session, event: { type: "turn/start", seq: 1, time: 1, data: { turn: 1 } } });
+  node.finish({ text: "Ok." });
+  await s.until((run) => run.turn === "u");
+  const totals = (cost) => ({ requests: 2, tokens: { input: 10, cacheRead: 0, cacheWrite: 0, output: 5, reasoning: 0 }, cost, unpriced: cost === null ? ["local/lead"] : [], estimated: 0 });
+  s.engine.sessionList.push({ id: node.session, title: "Writing files", cost: { ...totals(0.25), own: totals(0.25), all: totals(0.5) } });
+  const insight = (await s.call("GET", `/api/runs/${s.runId}/insight`)).value;
+  assert.equal(insight.nodes.h.cost.cost, 0.5);
+  assert.equal(insight.nodes.h.agents[0].cost.cost, 0.25);
+  assert.equal(insight.nodes.h.agents[0].title, "Writing files");
+  assert.equal(insight.cost.cost, 0.5);
+});
+
+test("a paused run holds its nodes' scheduled tasks; resumed, a task's turn runs and its answer reaches the run", async (t) => {
+  const s = await setUp(t);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  node.finish({ text: "Ok." });
+  await s.until((run) => run.turn === "u");
+  await s.call("POST", `/api/runs/${s.runId}/pause`);
+  assert.deepEqual(node.held, [true]);
+  // A node opened while the run is paused is held too.
+  await s.api.closeAll();
+  await s.call("POST", `/api/runs/${s.runId}/nodes/h/command`, { name: "cost" });
+  assert.deepEqual(s.engine.nodes[1].held, [true]);
+  await s.call("POST", `/api/runs/${s.runId}/resume`);
+  assert.deepEqual(s.engine.nodes[1].held, [true, false]);
+  unaskedTurn(s.engine.nodes[1], { source: { kind: "littlewhale-scheduling", summary: "Scheduled task sched-9" }, text: "Done after resume." });
+  const run = await s.until((current) => current.messages.at(-1).text === "Done after resume.");
+  assert.equal(run.messages.at(-1).unasked, true);
+});
