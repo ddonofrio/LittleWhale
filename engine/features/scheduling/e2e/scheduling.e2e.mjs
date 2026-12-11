@@ -152,6 +152,22 @@ test("a task due while no node holds its session is announced, and delivered whe
   assert.match(lastUserText(h.requests()[2]), /^\[scheduled wakeup\] Check the build\./);
 });
 
+test("a task due while the client holds the node's deliveries waits, and runs once they are released", async (t) => {
+  covers(t, "scheduling#client-hold");
+  const { h, clock, due, runs } = await scheduling(t, { script: [call("schedule_create", task(once(60))), say("Scheduled."), say("Checked.")] });
+  await h.send("Check the build in a minute.");
+  assert.deepEqual(h.node.holdSchedules(true), { held: true });
+  clock.advance(60_000);
+  await new Promise((done) => setTimeout(done, 500));
+  assert.equal(h.requests().length, 2, "nothing ran while held");
+  assert.deepEqual(due, [], "a held node keeps the task: no client is told to open its session");
+  assert.equal(h.engine.schedules()[0].due.length, 1);
+  assert.deepEqual(h.node.holdSchedules(false), { held: false });
+  await h.requested(3);
+  assert.match(lastUserText(h.requests()[2]), /^\[scheduled wakeup\] Check the build\./);
+  assert.equal((await until(runs)).status, "completed");
+});
+
 test("after a restart, an overdue one-time task is due at once and a later one fires at its time", async (t) => {
   covers(t, "scheduling#restart-overdue", "scheduling#restart-future", "scheduling.maxWakeupsPerSession:unlimited");
   const spec = { features: ["scheduling"], agents: [{ tools: ["schedule_create"] }] };

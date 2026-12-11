@@ -364,6 +364,24 @@ test("transcription answers with a fixed text by default, and keeps a form body 
   });
 });
 
+test("the video jobs API accepts a job, completes it when polled, and serves an MP4, or the test's answers", async () => {
+  await withModel({ models: {} }, async (model) => {
+    const job = await (await fetch(`${model.baseURL}/videos`, { method: "POST", body: JSON.stringify({ model: "video", prompt: "a cat" }) })).json();
+    assert.equal(job.status, "pending");
+    const done = await (await fetch(`${model.baseURL}/videos/${job.id}`)).json();
+    assert.equal(done.status, "completed");
+    const content = await fetch(done.unsigned_urls[0]);
+    assert.equal(content.headers.get("content-type"), "video/mp4");
+    assert.equal(Buffer.from(await content.arrayBuffer()).toString("ascii", 4, 8), "ftyp");
+    assert.deepEqual(model.requests.map((request) => `${request.method} ${request.path}`), ["POST /v1/videos", `GET /v1/videos/${job.id}`, `GET /v1/videos/${job.id}/content`]);
+  });
+  await withModel({ models: {}, endpoints: { videos: (request) => (request.method === "POST" ? fail(400, { message: "No video." }) : { status: "failed" }) } }, async (model) => {
+    const refused = await fetch(`${model.baseURL}/videos`, { method: "POST", body: "{}" });
+    assert.equal(refused.status, 400);
+    assert.deepEqual(await (await fetch(`${model.baseURL}/videos/x`)).json(), { status: "failed" });
+  });
+});
+
 test("a test's endpoint functions replace the defaults", async () => {
   const endpoints = {
     embeddings: (request) => ({ object: "list", data: [{ object: "embedding", index: 0, embedding: [request.body.input.length] }] }),

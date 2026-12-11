@@ -8,6 +8,7 @@ import { compile } from "./compile/index.mjs";
 import { gatewayRoutes } from "./compile/providers.mjs";
 import { checkDefinition } from "./definition/check.mjs";
 import { PRESETS, presetValues } from "./definition/presets.mjs";
+import { SERVICES } from "./definition/services.mjs";
 import { EngineError } from "./errors.mjs";
 import { features as registeredFeatures, groupOf } from "./features/index.mjs";
 import { startGateway } from "./gateway/index.mjs";
@@ -185,6 +186,8 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
         deliver: (params) => bridgeEntry.request("command", { name: "scheduling-fire", params }),
         stop: (session) => bridgeEntry.request("stop", { session }),
       });
+      // The client holds a node's scheduled deliveries while it takes none, such as while its run is paused.
+      node.holdSchedules = (held = true) => scheduler.hold(id, held);
       nodes.set(id, node);
       for (const text of compiled.notes) setImmediate(() => hub.emit("notice", { level: "info", text, feature: null }));
       log("info", `node ${id} opened`, { session: node.session });
@@ -206,6 +209,7 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
     options: () => features.map((feature) => ({ id: feature.id, group: groupOf(feature.id), title: feature.title, summary: feature.summary, options: feature.options, behaviors: feature.behaviors ?? [] })),
     presets: () => PRESETS.map((preset) => ({ ...preset, values: presetValues(features, preset.id) })),
     tools: () => families.map((family) => ({ id: family.id, title: family.title, tools: family.tools.map((tool) => ({ id: tool.id, needs: tool.needs ?? {} })) })),
+    services: () => SERVICES.map((service) => ({ ...service })),
     schedules: () => scheduler.list(),
     cancelSchedule: (id) => ({ cancelled: scheduler.cancel(id) }),
     on: (type, listener) => engineEvents.on(type, listener),

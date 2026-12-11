@@ -2,7 +2,7 @@
 
 ## What it does
 
-The scripted model is a local HTTP server that speaks OpenAI's Chat Completions protocol, and whose every answer the test decides: a text, reasoning, a tool call, a malformed tool call, a tool call written as text, an HTTP error, a stall, a dropped connection. End-to-end tests point a real runtime at it as they would at a real provider: DeepSeek Harness reaches it through its `llm-pi-ai` adapter, on a route with `api: "openai-completions"` and the server's `baseURL`. It also answers OpenAI's embeddings, image, speech, and transcription endpoints, and it records every request it receives so a test can check what the runtime sent.
+The scripted model is a local HTTP server that speaks OpenAI's Chat Completions protocol, and whose every answer the test decides: a text, reasoning, a tool call, a malformed tool call, a tool call written as text, an HTTP error, a stall, a dropped connection. End-to-end tests point a real runtime at it as they would at a real provider: DeepSeek Harness reaches it through its `llm-pi-ai` adapter, on a route with `api: "openai-completions"` and the server's `baseURL`. It also answers OpenAI's embeddings, image, speech, and transcription endpoints and OpenRouter's video jobs, and it records every request it receives so a test can check what the runtime sent.
 
 ## How to use it
 
@@ -30,7 +30,7 @@ await model.close();
 | `routes` | `[]` | `{match(request), respond}` pairs, checked first and in order. A matching route answers with its step and consumes no queue. |
 | `onExhausted` | `"error"` | What a request gets when its model's queue is empty. `"error"`: HTTP 500 with a message naming the model, and the request counts as unscripted. `"repeat-last"`: the queue's last step again. |
 | `apiKey` | none | When set, every request without `Authorization: Bearer <apiKey>` gets OpenAI's 401 `invalid_api_key`, and consumes nothing. |
-| `endpoints` | defaults | `{embeddings, images, speech, transcriptions}`: functions `(request) => response` that replace the default answer of each extra endpoint. A response is an object (sent as JSON), a Buffer or string (sent as it is; speech as `audio/wav`), or a `fail(…)` step. |
+| `endpoints` | defaults | `{embeddings, images, speech, transcriptions, videos}`: functions `(request) => response` that replace the default answer of each extra endpoint (`videos` answers every request of the video jobs API; its `method` and `path` say which). A response is an object (sent as JSON), a Buffer or string (sent as it is; speech as `audio/wav`, a video's content as `video/mp4`), or a `fail(…)` step. |
 
 It returns:
 
@@ -72,6 +72,9 @@ A step is what the model answers to one request. The answering steps share these
 | `POST /v1/images/generations` | `n` (default 1) transparent PNGs of one pixel, as `b64_json`. |
 | `POST /v1/audio/speech` | A tenth of a second of silence as a WAV file, `audio/wav`. |
 | `POST /v1/audio/transcriptions` | `{"text": "This is a scripted transcript."}` |
+| `POST /v1/videos` | A job, `{id: "video_<request number>", status: "pending", polling_url}` |
+| `GET /v1/videos/<id>` | The job completed: `{id, status: "completed", polling_url, unsigned_urls: ["…/videos/<id>/content?index=0"], usage: {cost: 0}}` |
+| `GET /v1/videos/<id>/content` | Sixteen bytes of an MP4 (an `ftyp` box), `video/mp4` |
 | Anything else | 404 with an error envelope, `code: "unknown_url"`. |
 
 ### Readers

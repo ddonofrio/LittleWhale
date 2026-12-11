@@ -101,3 +101,21 @@ export function speechAudio() {
 export function transcriptionAnswer() {
   return { text: TRANSCRIPT };
 }
+
+/** The bytes of every scripted video: an MP4 `ftyp` box and nothing more, enough for a file to name its format. */
+export const VIDEO_BYTES = Buffer.from([0, 0, 0, 16, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0]);
+
+/**
+ * The default answers of the video jobs API that OpenRouter serves (`POST /v1/videos`, `GET /v1/videos/{id}`,
+ * `GET /v1/videos/{id}/content`): a job accepted pending, completed when polled, and its content a small MP4.
+ * @param {{ method: string, path: string }} request
+ * @param {string} baseURL  the server's `…/v1`, for the job's URLs
+ * @param {number} number  the request's number, which names a new job
+ * @returns {object | Buffer}
+ */
+export function videosAnswer(request, baseURL, number) {
+  const [, , , id, content] = request.path.split("/");
+  if (request.method === "POST" && !id) return { id: `video_${number}`, status: "pending", polling_url: `${baseURL}/videos/video_${number}` };
+  if (content === "content") return VIDEO_BYTES;
+  return { id, status: "completed", polling_url: `${baseURL}/videos/${id}`, unsigned_urls: [`${baseURL}/videos/${id}/content?index=0`], usage: { cost: 0 } };
+}

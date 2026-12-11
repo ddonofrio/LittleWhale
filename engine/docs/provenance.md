@@ -65,7 +65,7 @@ A tool kept as a project defines it stays under `tools/vendor/<project>`; a merg
 | | `mcp_tool_search` | LittleWhale, merging Unsloth's `mcp_tool_search` and DeepSeek Harness's `mcp__<server>__load_tools` | the engine: finds and loads the tools of connected servers on demand |
 | **Media** | `generate_image` | LittleWhale, merging Kilo's and Unsloth's two | the engine, on an image provider |
 | | `generate_video` | LittleWhale, merging Unsloth's two | the engine, on a video provider |
-| | `generate_audio`, `transcribe` | Unsloth Studio | ported onto speech providers |
+| | `generate_audio`, `transcribe` | Unsloth Studio | ported onto speech providers; `generate_audio` keeps the speak and clone workflows, the only ones with a common provider API |
 | | `analyze_audio` | Unsloth Studio | ported |
 | | `chart` | Kilo Code | ported; the client draws it |
 | | `render_html` | Unsloth Studio | ported; the client draws it |

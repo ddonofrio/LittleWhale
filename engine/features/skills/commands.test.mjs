@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { controlCommand, controlResultText, expandTemplate, parseCommandLine, parseTemplateFile, putShellOutputs, shellCommandsOf, tokenize } from "./commands.mjs";
+import { commandFiles, commandList, controlCommand, controlResultText, expandTemplate, parseCommandLine, parseTemplateFile, putShellOutputs, shellCommandsOf, tokenize } from "./commands.mjs";
 
 test("a command is / at the start, a lowercase name, then the end or whitespace", () => {
   assert.deepEqual(parseCommandLine("/review a b"), { name: "review", input: "a b" });
@@ -42,4 +42,27 @@ test("control commands map to the node commands they run", () => {
   assert.equal(controlCommand("review", "", "s"), null);
   assert.equal(controlResultText("plan", { text: "Plan mode on." }), "Plan mode on.");
   assert.equal(controlResultText("permission", { mode: "ask" }), "Permission mode: ask.");
+});
+
+test("a client's list of commands: the controls the node answers, then command files, then skills, each name once", async () => {
+  const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = await mkdtemp(join(tmpdir(), "lw-commands-"));
+  try {
+    const [first, second] = [join(root, "a"), join(root, "b")];
+    await mkdir(first);
+    await mkdir(second);
+    await writeFile(join(first, "review.md"), "---\ndescription: Review the change\n---\nReview $ARGUMENTS");
+    await writeFile(join(second, "review.md"), "Shadowed");
+    await writeFile(join(second, "Bad Name.md"), "Not a command name");
+    await writeFile(join(second, "notes.txt"), "Not a command file");
+    const files = commandFiles([first, second, join(root, "missing")]);
+    assert.deepEqual(files, [{ name: "review", description: "Review the change" }]);
+    const listed = commandList({ controls: ["plan", "compact"], files: [...files, { name: "compact", description: "" }], skills: [{ name: "pdf-tools", description: "PDFs" }, { name: "review" }, { name: "Upper" }] });
+    assert.deepEqual(listed.map((item) => [item.name, item.kind]), [["compact", "control"], ["plan", "control"], ["review", "file"], ["pdf-tools", "skill"]]);
+    assert.equal(listed[1].usage, "/plan [text] | /plan off");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

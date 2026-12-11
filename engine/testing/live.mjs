@@ -7,10 +7,21 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 /**
- * The live models, each under one dollar per million tokens on OpenRouter: two chat models, and an embeddings model
- * for the tests whose definition declares the `embeddings` service (`liveHarness`, `services: { embeddings: {} }`).
+ * The live models, each under one dollar per million tokens on OpenRouter: two chat models, an embeddings model
+ * for the tests whose definition declares the `embeddings` service (`liveHarness`, `services: { embeddings: {} }`),
+ * and the models of the media family's live tests, which name them in their services.
  */
-export const LIVE_MODELS = { primary: "qwen/qwen4-35b-a3b", second: "qwen/qwen3.5-9b", embeddings: "baai/bge-base-en-v1.5" };
+export const LIVE_MODELS = {
+  primary: "qwen/qwen4-35b-a3b",
+  second: "qwen/qwen3.5-9b",
+  embeddings: "baai/bge-base-en-v1.5",
+  // The media family's services, each among OpenRouter's cheapest of its kind: an image at $0.007, a video at $0.02 a
+  // second at 480p, speech at $0.99 a million characters, and transcription at $0.0000033 a second of audio.
+  image: "recraft/recraft-v4.1-flash",
+  video: "x-ai/grok-imagine-video-1.5-lite",
+  speech: "hexgrad/kokoro-82m",
+  transcription: "openai/whisper-large-v3-turbo",
+};
 
 /** Tries a live test gets: live models vary from run to run (docs/testing.md). */
 export const LIVE_TRIES = 3;

@@ -23,6 +23,12 @@ export const TESTED_ON = ["scripted", "live", "manual"];
  */
 export const ID = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
+/**
+ * The id of a tool: an `ID`, or several joined by dots, as the library names a toolset reached through another tool
+ * (`unsloth_level_tools.LevelSaveTools`). Its class ids, `tool.<tool>:<class>`, still read unambiguously.
+ */
+export const TOOL_ID = /^[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)*$/;
+
 /** The id of a select's choice: it may start with a digit, since a choice may be a number such as "2". */
 const CHOICE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
@@ -295,7 +301,7 @@ export function problemsOfFamily(family) {
     family.tools.forEach((tool, index) => {
       const path = `tools[${index}]`;
       if (!isObject(tool)) return report(path, "A tool must be an object: { id, needs, classes }.");
-      if (typeof tool.id !== "string" || !ID.test(tool.id)) return report(`${path}.id`, `Tool id ${shown(tool.id)} ${SHAPE_ID_TEXT}.`);
+      if (typeof tool.id !== "string" || !TOOL_ID.test(tool.id)) return report(`${path}.id`, `Tool id ${shown(tool.id)} ${SHAPE_ID_TEXT}, in parts joined by dots.`);
       if (seen.has(tool.id)) return report(`${path}.id`, `Tool ${shown(tool.id)} is listed twice in family ${shown(family.id)}. List each tool once.`);
       seen.add(tool.id);
       if (tool.needs !== undefined && !isObject(tool.needs)) report(`${path}.needs`, `What tool ${shown(tool.id)} needs must be an object: { binary, provider, client, platform }.`);

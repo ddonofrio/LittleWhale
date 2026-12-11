@@ -54,7 +54,7 @@ Its wording is the agent's `promptStyle` (system-prompt-assembly): LittleWhale's
 | `/name` naming a skill | The skill's `<skill_content>` block joins the turn, after the message |
 | any other `/name` | Stays a prompt, as written |
 
-A control command whose feature is not mounted is not one. The user is told a control command's outcome as a `notice` (`feature: "skills"`).
+A control command whose feature is not mounted is not one. The user is told a control command's outcome as a `notice` (`feature: "skills"`). The node command `commands` (answered by [`root.mjs`](root.mjs), from `commandList` and `commandFiles` in [`commands.mjs`](commands.mjs)) lists for a client the control commands the node answers, the command files, and the skills, with the harness's values for every agent.
 
 Behaviors: `first-wins-shadowed`, `catalog-overflow`, `catalog-undescribed`, `resource-not-found`, `page-continuation`, `mention-loads`, `mention-unknown`, `mention-in-code`, `mention-once`, `mention-over-budget`, `mention-approval`, `allowed-tools-informational`, `create-listed`, `create-no-overwrite`, `edit-refreshes`, `scripts-copied`, `compact-command`, `control-commands`, `template-arguments`, `template-positional`, `template-append`, `template-subtask`, `unknown-command-prompt`, `skill-command`, and `live-skill` (live).
 

@@ -1,7 +1,7 @@
 // The answers the scripted model gives by default on its endpoints other than chat completions.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_DIMENSIONS, TRANSCRIPT, embeddingOf, embeddingsAnswer, imagesAnswer, speechAudio, transcriptionAnswer } from "./endpoints.mjs";
+import { DEFAULT_DIMENSIONS, TRANSCRIPT, VIDEO_BYTES, embeddingOf, embeddingsAnswer, imagesAnswer, speechAudio, transcriptionAnswer, videosAnswer } from "./endpoints.mjs";
 
 test("an embedding is a unit vector that depends only on the text", () => {
   const vector = embeddingOf("hello", 8);
@@ -41,4 +41,16 @@ test("speech is a short silent WAV file", () => {
 
 test("a transcription is a fixed text", () => {
   assert.deepEqual(transcriptionAnswer(), { text: TRANSCRIPT });
+});
+
+test("a video job is accepted pending, is completed when polled, and its content is a small MP4", () => {
+  const base = "http://127.0.0.1:9/v1";
+  const created = videosAnswer({ method: "POST", path: "/v1/videos", body: { model: "video", prompt: "a cat" } }, base, 3);
+  assert.deepEqual(created, { id: "video_3", status: "pending", polling_url: `${base}/videos/video_3` });
+  const polled = videosAnswer({ method: "GET", path: "/v1/videos/video_3", body: null }, base, 4);
+  assert.deepEqual(polled, { id: "video_3", status: "completed", polling_url: `${base}/videos/video_3`, unsigned_urls: [`${base}/videos/video_3/content?index=0`], usage: { cost: 0 } });
+  const content = videosAnswer({ method: "GET", path: "/v1/videos/video_3/content", body: null }, base, 5);
+  assert.ok(Buffer.isBuffer(content));
+  assert.deepEqual(content, VIDEO_BYTES);
+  assert.equal(content.subarray(4, 8).toString("ascii"), "ftyp");
 });

@@ -31,6 +31,7 @@ Returns an engine. It throws when DeepSeek Harness is not built, with the comman
 | `engine.options()` | The option registry: every feature with its options, for building a form |
 | `engine.presets()` | The presets, each with its id, label, a one-line summary, and values |
 | `engine.tools()` | The tool families and their tools, each with what it needs |
+| `engine.services()` | The services a definition may name (`embeddings`, `image`, `video`, `speech`, `transcription`), each `{ id, title, summary }`; which tools need each is in their `needs` |
 | `engine.schedules()`, `engine.cancelSchedule(id)`, `engine.on(type, listener)` | The engine's [schedules](#schedules) and its own events |
 | `engine.sessions(options)`, `engine.session(id)`, `engine.removeSession(id)`, `engine.sweepSessions(options)`, `engine.importSession(request)` | The [sessions](#sessions) kept in the engine's home |
 | `engine.close()` | Close every node and the gateway |
@@ -44,7 +45,7 @@ Returns an engine. It throws when DeepSeek Harness is not built, with the comman
 | `secrets` | `{ "<provider id>": "<api key>" }`, and an MCP server's secrets under `mcp:<name>` ([below](#mcp-servers)). Kept on the host side. A provider the definition's `services` name (an embeddings model, say) takes its key here like any other |
 | `id` | The node's id, a short name unique in this engine. Default: a new one |
 | `session` | The id of a session this definition's lead agent ran before, to continue it |
-| `client` | What the client can do: `{ questions: true, approvals: true, shows: ["html", "chart", "file"], tools: [...] }`; `tools` are the tools it runs itself ([below](#client-tools)). Default: none of them |
+| `client` | What the client can do: `{ questions: true, approvals: true, shows: ["html", "chart", "file"], tools: [...] }`; `shows` the kinds of [show events](#show-events) it draws, `tools` the tools it runs itself ([below](#client-tools)). Default: none of them |
 | `context` | Text given to the lead agent with its first message and never shown as the user's |
 
 Resolves with a node once the runtime reports healthy. Rejects with an `EngineError` whose `code` says why:
@@ -68,6 +69,7 @@ Resolves with a node once the runtime reports healthy. Rejects with an `EngineEr
 | `node.interrupt()` | Stop every agent and drop every queued message. Pending `send`s resolve with `interrupted: true`. Conversations are kept |
 | `node.answer(id, response)` | Answer an interaction |
 | `node.command(name, params)` | A command a feature offers, such as `"compact"`, or `"permission-mode"` with `{ session, mode }` to change a live session's permission mode (`read-only`, `ask`, `auto`, `rules`, `off`, `full`); `"plan-mode"` and `"goal"` are the plan-mode and goal-mode features' |
+| `node.holdSchedules(held)` | With `true`, the node takes no [scheduled task](#schedules) for now, as a paused client wants: what comes due for its session waits, and no `schedule-due` event is emitted for it; with `false`, what came due meanwhile is delivered. Returns `{ held }` |
 | `node.agents()` | The agents alive now: `[{ session, parent, name, agentId, status, model }]` |
 | `node.events()` | An async iterator over every event from now on |
 | `node.on(type, listener)` | Listen to one event type; returns a function that stops listening |
@@ -96,10 +98,22 @@ Every event is `{ type, at, … }`.
 | `agent` | `session`, `parent`, `name`, `agentId`, `change` | An agent started or finished |
 | `interaction` | `id`, `kind`, `session`, … | The runtime needs an answer. `kind` is `approval` (fields [below](#approvals)), `question` (`questions`), or `tool` (a call to a [client tool](#client-tools)) |
 | `interaction-closed` | `id`, `outcome` | An interaction was answered, expired, or was cancelled. An approval's `outcome` is `allowed`, `rejected`, `expired`, or `cancelled` |
-| `show` | `session`, `what`, … | A tool wants the client to show something: `html`, `chart`, `file` |
+| `show` | `session`, `what`, … | A tool wants the client to show something: `html`, `chart`, `file` ([below](#show-events)) |
 | `notice` | `level`, `text`, `feature` | Something the user should know that is not an answer; a sentence the gateway's transforms noted about a request comes once per text, with `feature: null` |
 | `lead-session` | `session`, `previous` | The lead moved to another session, such as the branch a [revert](#file-history) made; `node.session` is now `session` |
 | `closed` | `reason` | The node ended |
+
+### Show events
+
+A tool that shows something to the person emits `show`; the engine draws nothing itself. A tool the client must draw (`chart`, `render_html`) is offered only when the client's `shows` names its kind.
+
+| `what` | Fields | From |
+|---|---|---|
+| `file` | `files`: `[{ path, description?, mediaType? }]`, each `path` absolute; `turn` from `present` | `present` (the deliverables), and the media tools for what they saved (`mediaType` such as `image/png`, `video/mp4`, `audio/mpeg`) |
+| `chart` | `call` (the tool call's id), `library: "chart.js@4"`, `title`, `description` (or `null`), `spec`: a Chart.js v4 configuration as an object | `chart` |
+| `html` | `call`, `title` (or `null`), `html`: a whole HTML document, `sandbox: "allow-scripts"`, `network`: whether its code reaches the network or navigates away | `render_html` |
+
+**Draw a page sandboxed.** The `html` of a `render_html` event is code a model wrote. Draw it only in an `<iframe sandbox="allow-scripts">` from `srcdoc`, never with `allow-same-origin`, never into the client's own page: in its own opaque origin, the page has no access to the page around it, its storage, its cookies, or its session. When `network` is true, a client may also ask the person first, or block the frame's requests with a content security policy. A chart's `spec` is data: give it to Chart.js as a configuration; it holds no functions.
 
 ### Interactions
 
@@ -192,7 +206,7 @@ The tasks agents schedule with the schedule tools (the `scheduling` feature) bel
 | `engine.cancelSchedule(id)` | `{ cancelled }`: the task is removed and never fires again; a run already delivered goes on |
 | `engine.on(type, listener)` | Listen to one of the engine's events; returns a function that stops listening |
 
-When a task comes due and an open node holds its session, the engine delivers it to that node as a turn of its own. Otherwise it emits one event per occurrence, and the client decides whether to open the session; opening it (`engine.open({ session })`) delivers what is due.
+When a task comes due and an open node holds its session, the engine delivers it to that node as a turn of its own. A node whose client holds its deliveries (`node.holdSchedules(true)`) keeps what comes due until the client releases it. Otherwise it emits one event per occurrence, and the client decides whether to open the session; opening it (`engine.open({ session })`) delivers what is due.
 
 | Engine event | Fields | When |
 |---|---|---|
@@ -248,6 +262,8 @@ A user's command is an ordinary message: `node.send({ text: "/compact" })`. With
 | `/permission <mode>` | Runs `"permission-mode"` with that mode |
 | `/name args`, a command file `name.md` in a command folder | The file's text, its arguments put in, is the message the model reads |
 | `/name`, a skill | The skill's instructions join the turn after the message |
+
+`node.command("commands")` lists what a user may type, for a client's menu: `{ commands: [{ name, kind, usage, description }] }`, `kind` being `control` (the control commands this node answers), `file` (the command files of the harness's folders, when `templateCommands` is on), or `skill` (when `skillsAsCommands` is on), in the order a `/name` is read, each name once.
 
 A control command (the first four) whose feature is not mounted is no command. The answer to a control command's send has no text; its outcome comes as a `notice` with `feature: "skills"`, such as `Plan mode on.` or `/permission failed: …`. Any other `/name` reaches the model as written. Which folders hold command files, and whether command files and skills answer commands, are the feature's options ([features/skills](../features/skills/README.md)).
 

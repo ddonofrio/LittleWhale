@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkDefinition } from "./check.mjs";
-import { checkServices, SERVICE_IDS, serviceProviderIds } from "./services.mjs";
+import { checkServices, SERVICE_IDS, SERVICES, serviceProviderIds } from "./services.mjs";
 
 const base = (services) => ({
   version: 1,
@@ -30,6 +30,11 @@ test("a definition without services has none in its completed form", () => {
 
 test("the services the engine knows are embeddings, image, video, speech, and transcription", () => {
   assert.deepEqual(SERVICE_IDS, ["embeddings", "image", "video", "speech", "transcription"]);
+});
+
+test("each service a client lists has a title and a line on what it is for", () => {
+  assert.deepEqual(SERVICES.map((service) => service.id), SERVICE_IDS);
+  for (const service of SERVICES) assert.ok(service.title && service.summary.endsWith("."), service.id);
 });
 
 test("an unknown service, a missing provider, and a missing model are problems with a path", () => {

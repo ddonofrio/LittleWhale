@@ -103,6 +103,8 @@ export function createScheduler({ file, clock = systemClock, parseRule, emit, lo
       return;
     }
     const node = nodeOf(record.session);
+    // A node the client holds (a paused run) keeps what comes due until it is released.
+    if (node?.held) return;
     if (!node) {
       const fresh = record.due.filter((at) => !record.announced.includes(at));
       for (const at of fresh) emit("schedule-due", { schedule: scheduleView(record), node: record.node, session: record.session, scheduledAt: at, text: firingText(record, Date.parse(at), record.policy.notice) });
@@ -369,6 +371,22 @@ export function createScheduler({ file, clock = systemClock, parseRule, emit, lo
         for (const record of records.values()) if (record.session === handle.session()) flush(record);
       });
       return () => nodes.delete(nodeId);
+    },
+    /**
+     * Hold or release a node's deliveries (`node.holdSchedules`): a held node takes none, and what comes due for its
+     * session waits, as for a session no node holds but without the `schedule-due` event; released, it is delivered.
+     * @param {string} nodeId
+     * @param {boolean} held
+     * @returns {{ held: boolean }}
+     */
+    hold(nodeId, held) {
+      const handle = nodes.get(nodeId);
+      if (!handle) return { held: false };
+      handle.held = Boolean(held);
+      if (!handle.held) setImmediate(() => {
+        for (const record of records.values()) if (record.session === handle.session()) flush(record);
+      });
+      return { held: handle.held };
     },
     /** Every schedule, as `scheduleView` shows it. */
     list: () => [...records.values()].map(scheduleView),

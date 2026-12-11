@@ -228,6 +228,7 @@ export default {
           roots,
           rule: DUPLICATE_RULES.includes(run.skillDuplicateRule) ? run.skillDuplicateRule : "first-wins",
           sources: (run.remoteSkillSources ?? []).map((url) => ({ url, cache: cacheFolderOf(home, url) })),
+          commands: { templates: run.templateCommands === true, dirs: (run.commandDirs ?? []).map((dir) => resolveRoot(dir, places)), skills: run.skillsAsCommands === true },
         },
       }],
       preset(agent) {

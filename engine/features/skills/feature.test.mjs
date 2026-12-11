@@ -20,7 +20,7 @@ test("compile resolves the roots, adds each remote source's cache folder, and co
   const options = { ...Object.fromEntries(skills.options.map((option) => [option.id, option.presets.littlewhale])), remoteSkillSources: ["https://x.test/skills"], skillCreate: true };
   const out = skills.compile({ definition, options, optionsFor: () => options, paths });
   const roots = ["/engine/skills", `${homedir()}/.agents/skills`, "/env/.agents/skills", cacheFolderOf("/engine", "https://x.test/skills")];
-  assert.deepEqual(out.root, [{ id: "littlewhale-skills-root", name: ROOT_PLUGIN, config: { roots, rule: "first-wins", sources: [{ url: "https://x.test/skills", cache: cacheFolderOf("/engine", "https://x.test/skills") }] } }]);
+  assert.deepEqual(out.root, [{ id: "littlewhale-skills-root", name: ROOT_PLUGIN, config: { roots, rule: "first-wins", sources: [{ url: "https://x.test/skills", cache: cacheFolderOf("/engine", "https://x.test/skills") }], commands: { templates: true, dirs: ["/engine/commands"], skills: true } } }]);
   const [row] = out.preset(definition.agents[0]);
   assert.equal(row.name, PLUGIN);
   assert.deepEqual(row.config, {

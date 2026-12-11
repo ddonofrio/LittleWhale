@@ -1,0 +1,25 @@
+{
+  "id": "generate_video",
+  "name": "Generate Video",
+  "summary": "Makes a short video clip from a text prompt with the harness's video model, and saves it in the agent's folder.",
+  "category": "media",
+  "source": "engine/tools/media/plugin.mjs",
+  "availability": "Given to an agent whose definition lists it, when the harness names a video model (services.video). The clip is saved under .littlewhale/media in the agent's folder and shown to the client.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/generate-video.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "prompt",
+      "type": "string",
+      "required": true,
+      "description": "The full description of the clip: subject, motion, setting, style and camera."
+    },
+    {
+      "name": "seconds",
+      "type": "integer",
+      "required": false,
+      "description": "Clip length in seconds. Leave empty for the model's default."
+    }
+  ]
+}

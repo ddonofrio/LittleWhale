@@ -19,9 +19,9 @@ Tasks an agent schedules for its session with the [schedule](../../tools/schedul
 
 The limits are applied when a task is created and travel with it; the run's limit and notice are those of the agent that created it.
 
-The engine's side ([api.md](../../docs/api.md#schedules)): `engine.schedules()` lists every task, `engine.cancelSchedule(id)` removes one, and `engine.on("schedule-due", …)` tells the client of an occurrence that no open node can take, so that it may open the session; `engine.on("schedule-run", …)` reports each run's end. `createEngine({ clock })` gives the engine the clock that times the tasks; tests give it [`clock.mjs`](clock.mjs)'s `manualClock`.
+The engine's side ([api.md](../../docs/api.md#schedules)): `engine.schedules()` lists every task, `engine.cancelSchedule(id)` removes one, and `engine.on("schedule-due", …)` tells the client of an occurrence that no open node can take, so that it may open the session; `engine.on("schedule-run", …)` reports each run's end. A client that takes no deliveries for now (a paused run) holds them with `node.holdSchedules(true)`: what comes due for the node's session waits, unannounced, and `node.holdSchedules(false)` delivers it. `createEngine({ clock })` gives the engine the clock that times the tasks; tests give it [`clock.mjs`](clock.mjs)'s `manualClock`.
 
-Behaviors: `min-raised`, `too-many`, `fires-message`, `busy-waits`, `closed-node-event`, `restart-future`, `restart-overdue`, `missed-policy`, `run-timeout`, `run-tools`, `no-questions`, `delete-idempotent`, `client-cancel` (see [`feature.mjs`](feature.mjs)).
+Behaviors: `min-raised`, `too-many`, `fires-message`, `busy-waits`, `closed-node-event`, `client-hold`, `restart-future`, `restart-overdue`, `missed-policy`, `run-timeout`, `run-tools`, `no-questions`, `delete-idempotent`, `client-cancel` (see [`feature.mjs`](feature.mjs)).
 
 ## How it works
 

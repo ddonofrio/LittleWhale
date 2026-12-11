@@ -4,8 +4,20 @@
 // Reaching a service is the runtime's job (runtime/services.mjs); a tool says which service it needs in its
 // family's declaration (`needs: { service }`), and compile leaves it out with a note when the definition has none.
 
+/**
+ * The services the engine knows, in order, each with a title and a line on what it is for, for a client's form
+ * (`engine.services()`). Which tools need one is in each tool's `needs` (`engine.tools()`).
+ */
+export const SERVICES = [
+  { id: "embeddings", title: "Embeddings", summary: "Turns text into vectors, so files, documents, and earlier conversation are searched by meaning as well as by words." },
+  { id: "image", title: "Images", summary: "Makes and edits pictures." },
+  { id: "video", title: "Video", summary: "Makes short videos." },
+  { id: "speech", title: "Speech", summary: "Reads text aloud as audio." },
+  { id: "transcription", title: "Transcription", summary: "Writes down what is said in audio." },
+];
+
 /** The services the engine knows, by id. */
-export const SERVICE_IDS = ["embeddings", "image", "video", "speech", "transcription"];
+export const SERVICE_IDS = SERVICES.map((service) => service.id);
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const shown = (value) => (value === undefined ? "missing" : JSON.stringify(value));

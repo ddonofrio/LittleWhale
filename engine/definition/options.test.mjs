@@ -206,6 +206,14 @@ test("a well-formed tool family has no problems", () => {
   assert.deepEqual(problemsOfFamily(family()), []);
 });
 
+test("a tool id may join parts with dots, and a malformed part is a problem", () => {
+  const classes = [{ id: "valid", on: "scripted" }];
+  assert.deepEqual(problemsOfFamily(family({ tools: [{ id: "unsloth_level_tools.LevelSaveTools", classes }] })), []);
+  const problems = problemsOfFamily(family({ tools: [{ id: "a..b", classes }, { id: "a.1b", classes }, { id: ".a", classes }] }));
+  assert.deepEqual(problems.map((problem) => problem.path), ["tools[0].id", "tools[1].id", "tools[2].id"]);
+  assert.equal(problems[0].message, 'Tool id "a..b" must start with a letter and hold only letters, digits, hyphens, or underscores, in parts joined by dots.');
+});
+
 test("a tool without classes is a problem", () => {
   const problems = problemsOfFamily(family({ tools: [{ id: "read", classes: [] }] }));
   assert.deepEqual(problems, [{ path: "tools[0].classes", message: 'Tool "read" declares no classes. List the classes it is tested in, such as { id: "valid", on: "scripted" }.' }]);

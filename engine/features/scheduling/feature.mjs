@@ -143,6 +143,7 @@ export default {
     { id: "run-tools", text: "Under read-only-web-mcp a scheduled run's request offers only web and MCP tools, and another tool's call is refused.", on: "scripted" },
     { id: "no-questions", text: "A scheduled run's ask_user_question is refused with a sentence saying no user is present.", on: "scripted" },
     { id: "delete-idempotent", text: "Deleting a task twice: the second answer is schedule_not_found.", on: "scripted" },
+    { id: "client-hold", text: "A task due while the client holds its node's deliveries does not run, and runs once the client releases them.", on: "scripted" },
     { id: "client-cancel", text: "engine.schedules() lists the engine's tasks, and engine.cancelSchedule removes one so it never fires.", on: "scripted" },
   ],
   /**

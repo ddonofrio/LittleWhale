@@ -62,3 +62,25 @@ test("a request for a service the node lacks, or that cannot be reached, fails w
   t.after(() => (globalThis.fetch = original));
   await assert.rejects(services.request("embeddings", { path: "/embeddings", body: {} }), /The embeddings service could not be reached: connect ECONNREFUSED\./);
 });
+
+test("a form request is sent as multipart with the service's model unless the form names one", async (t) => {
+  const sent = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    sent.push({ url, init });
+    return new Response(JSON.stringify({ text: "hi" }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  t.after(() => (globalThis.fetch = original));
+  const services = provided({ services: { transcription: { ...route, modelId: "whisper" } } });
+  const form = new FormData();
+  form.set("file", new Blob([Buffer.from("RIFF")], { type: "audio/wav" }), "a.wav");
+  const answer = await services.request("transcription", { path: "/audio/transcriptions", form });
+  assert.equal(answer.json.text, "hi");
+  assert.equal(sent[0].init.body, form);
+  assert.equal(form.get("model"), "whisper");
+  assert.equal("content-type" in sent[0].init.headers, false, "fetch sets the multipart boundary itself");
+  const named = new FormData();
+  named.set("model", "other");
+  await services.request("transcription", { path: "/audio/transcriptions", form: named });
+  assert.equal(named.get("model"), "other");
+});

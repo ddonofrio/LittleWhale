@@ -7,6 +7,8 @@
 // The command-line syntax is DeepSeek Harness's (packages/interaction/commands, MIT). The argument tokenizer, the
 // `$1`…`$N` and `$ARGUMENTS` rules, `` !`cmd` ``, and the template's front matter are Kilo Code's
 // (packages/opencode/src/session/prompt.ts `command`, config/markdown.ts; commit 7c44bcc, MIT).
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { splitSkillMarkdown } from "./discovery.mjs";
 
 /** A command line: `/` at the start, a lowercase name, then the end or whitespace. DeepSeek Harness's syntax. */
@@ -174,4 +176,64 @@ export function subtaskResultText(name, agent, text) {
  */
 export function subtaskFailedText(name, reason) {
   return `The command /${name} could not run as a subtask (${reason}); it runs in this turn instead.`;
+}
+
+/** What each control command does, in a few words, for a client that lists the commands a user may type. */
+export const CONTROL_HELP = {
+  compact: { usage: "/compact", description: "Compact the conversation now." },
+  plan: { usage: "/plan [text] | /plan off", description: "Turn plan mode on, with an optional first message, or off." },
+  goal: { usage: "/goal [pause | resume | clear | objective]", description: "Show, pause, resume, clear, or set the goal." },
+  permission: { usage: "/permission <mode>", description: "Change the permission mode: read-only, ask, auto, rules, off, or full." },
+};
+
+/**
+ * The command files of some folders, the first of each name winning, as `/name` finds them: `{ name, description }`.
+ * A folder that cannot be read is passed over.
+ * @param {string[]} dirs
+ * @returns {{ name: string, description: string }[]}
+ */
+export function commandFiles(dirs) {
+  const found = new Map();
+  for (const dir of dirs) {
+    if (!existsSync(dir)) continue;
+    let names;
+    try {
+      names = readdirSync(dir).filter((file) => file.endsWith(".md")).sort();
+    } catch {
+      continue;
+    }
+    for (const file of names) {
+      const name = file.slice(0, -3);
+      if (found.has(name) || !COMMAND_LINE.test(`/${name}`)) continue;
+      let description = "";
+      try {
+        description = parseTemplateFile(readFileSync(join(dir, file), "utf8")).description;
+      } catch {
+        // A file that cannot be read is listed without its description.
+      }
+      found.set(name, { name, description });
+    }
+  }
+  return [...found.values()];
+}
+
+/**
+ * The commands a user may type in a node, in the order a `/name` is read: the control commands the node answers,
+ * then the command files, then the skills; a name taken by an earlier kind is not listed again, and a skill whose
+ * name a command line cannot hold is left out.
+ * @param {{ controls: string[], files: { name: string, description: string }[], skills: { name: string, description?: string }[] }} input
+ * @returns {{ name: string, kind: "control" | "file" | "skill", usage: string, description: string }[]}
+ */
+export function commandList({ controls, files, skills }) {
+  const listed = [];
+  const taken = new Set();
+  const add = (name, kind, usage, description) => {
+    if (taken.has(name) || !COMMAND_LINE.test(`/${name}`)) return;
+    taken.add(name);
+    listed.push({ name, kind, usage, description: description ?? "" });
+  };
+  for (const name of CONTROL_COMMANDS) if (controls.includes(name)) add(name, "control", CONTROL_HELP[name].usage, CONTROL_HELP[name].description);
+  for (const file of files) add(file.name, "file", `/${file.name} [arguments]`, file.description);
+  for (const skill of skills) add(skill.name, "skill", `/${skill.name}`, skill.description);
+  return listed;
 }

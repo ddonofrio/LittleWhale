@@ -4,7 +4,7 @@
 // about what to answer; the script does.
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
-import { embeddingsAnswer, imagesAnswer, speechAudio, transcriptionAnswer } from "./endpoints.mjs";
+import { embeddingsAnswer, imagesAnswer, speechAudio, transcriptionAnswer, videosAnswer } from "./endpoints.mjs";
 import { createScript } from "./script.mjs";
 import { completionOf, envelope, errorOf, promptTokens, stallChunks, streamChunks } from "./wire.mjs";
 
@@ -18,6 +18,9 @@ const ENDPOINTS = {
   "/v1/audio/speech": { option: "speech", answer: () => speechAudio(), binaryType: "audio/wav" },
   "/v1/audio/transcriptions": { option: "transcriptions", answer: () => transcriptionAnswer() },
 };
+
+/** The paths of the video jobs API: `/v1/videos`, `/v1/videos/{id}`, `/v1/videos/{id}/content`. */
+const VIDEO_PATH = /^\/v1\/videos(\/[^/]+(\/content)?)?$/;
 
 const SSE_HEADERS = { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive" };
 
@@ -48,7 +51,8 @@ async function readBody(request) {
  * @param {"error" | "repeat-last"} [options.onExhausted]  what an empty queue does; "error" by default
  * @param {string} [options.apiKey]  when set, requests without `Authorization: Bearer <apiKey>` get 401
  * @param {{embeddings?: (request: RecordedRequest) => EndpointResponse, images?: (request: RecordedRequest) => EndpointResponse,
- *   speech?: (request: RecordedRequest) => EndpointResponse, transcriptions?: (request: RecordedRequest) => EndpointResponse}} [options.endpoints]
+ *   speech?: (request: RecordedRequest) => EndpointResponse, transcriptions?: (request: RecordedRequest) => EndpointResponse,
+ *   videos?: (request: RecordedRequest) => EndpointResponse}} [options.endpoints]
  * @returns {Promise<{baseURL: string, requests: RecordedRequest[], requestsFor: (id: string) => RecordedRequest[],
  *   pending: (id: string) => number, assertDone: () => void, close: () => Promise<void>}>}
  */
@@ -147,7 +151,7 @@ export async function startScriptedModel({ models, routes = [], onExhausted = "e
 
   /** Answer one of the other endpoints, with the test's function or the default. */
   async function endpoint(response, record, path) {
-    const { option, answer: fallback, binaryType } = ENDPOINTS[path];
+    const { option, answer: fallback, binaryType } = ENDPOINTS[path] ?? videoEndpoint(path);
     const result = endpoints[option] ? await endpoints[option](record) : fallback(record);
     if (result?.kind === "fail") {
       const error = errorOf(result, { number: requests.indexOf(record) + 1, model: record.model ?? "", created: 0, promptTokens: 0, contextWindow: null });
@@ -158,6 +162,15 @@ export async function startScriptedModel({ models, routes = [], onExhausted = "e
       return response.end(result);
     }
     return sendJson(response, 200, result);
+  }
+
+  /** The video jobs API's entry: its default answer needs the server's address and the request's number. */
+  function videoEndpoint(path) {
+    return {
+      option: "videos",
+      answer: (record) => videosAnswer(record, `http://127.0.0.1:${server.address().port}/v1`, requests.indexOf(record) + 1),
+      binaryType: path.endsWith("/content") ? "video/mp4" : undefined,
+    };
   }
 
   const server = createServer(async (request, response) => {
@@ -195,6 +208,7 @@ export async function startScriptedModel({ models, routes = [], onExhausted = "e
         });
       }
       if (request.method === "POST" && ENDPOINTS[path]) return await endpoint(response, record, path);
+      if (VIDEO_PATH.test(path) && (request.method === "GET" || path === "/v1/videos")) return await endpoint(response, record, path);
       return sendJson(response, 404, envelope(`The scripted model does not serve ${route}.`, "invalid_request_error", "unknown_url"));
     } catch (error) {
       if (response.headersSent) return response.destroy();

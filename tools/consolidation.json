@@ -1,24 +1,6 @@
 {
   "about": "The tool library's consolidation to one tool per job, as engine/docs/provenance.md records it. `tools` has one entry per tool file the library held before: kept; merged, with `into`, the library paths of the tools that do its job now; or left out, with `reason`. `pending` lists LittleWhale's merged tools whose files their families have not written yet. See tools/README.md.",
-  "pending": [
-    {
-      "path": "littlewhale/media/generate-image.json",
-      "id": "generate_image",
-      "merges": [
-        "vendor/kilo/media/generate-image.json",
-        "vendor/unsloth-studio/media/generate-image.json",
-        "vendor/unsloth-studio/media/generate-image-mcp-server.json"
-      ]
-    },
-    {
-      "path": "littlewhale/media/generate-video.json",
-      "id": "generate_video",
-      "merges": [
-        "vendor/unsloth-studio/media/generate-video.json",
-        "vendor/unsloth-studio/media/generate-video-mcp-server.json"
-      ]
-    }
-  ],
+  "pending": [],
   "tools": [
     {
       "path": "littlewhale/agents/interrupt-agent.json",
@@ -113,6 +95,16 @@
     {
       "path": "littlewhale/knowledge/knowledge-search.json",
       "id": "knowledge_search",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/media/generate-image.json",
+      "id": "generate_image",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/media/generate-video.json",
+      "id": "generate_video",
       "decision": "kept"
     },
     {

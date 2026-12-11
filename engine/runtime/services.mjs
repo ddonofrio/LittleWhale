@@ -49,17 +49,22 @@ export function apply(ctx, config) {
   /**
    * Send a request to a service's provider and return its answer.
    * @param {string} id  the service, such as `embeddings`
-   * @param {{ path: string, body?: Record<string, unknown>, method?: string, signal?: AbortSignal, session?: string }} request
+   * @param {{ path: string, body?: Record<string, unknown>, form?: FormData, method?: string, signal?: AbortSignal, session?: string }} request
+   *   `form`, in place of `body`, is sent as multipart/form-data (a transcription's audio file), with the service's
+   *   model when it names none
    * @returns {Promise<{ ok: boolean, status: number, contentType: string, json: any, text: string, bytes: Buffer }>}
    */
-  async function request(id, { path, body, method = "POST", signal, session } = {}) {
+  async function request(id, { path, body, form, method = "POST", signal, session } = {}) {
     const route = routes[id];
     if (!route) throw new Error(`This harness has no ${id} service. Name a model for it in the definition's services.${id}.`);
-    const headers = { "content-type": "application/json", "x-littlewhale-purpose": id };
+    // A form's content type, with its boundary, is fetch's to set.
+    const headers = form ? { "x-littlewhale-purpose": id } : { "content-type": "application/json", "x-littlewhale-purpose": id };
     if (session) headers["x-littlewhale-session"] = String(session);
+    if (form && !form.has("model")) form.set("model", route.modelId);
+    const sent = method === "GET" ? {} : { body: form ?? JSON.stringify(serviceBody(route, body)) };
     let response;
     try {
-      response = await fetch(serviceURL(route, path), { method, headers, ...(method === "GET" ? {} : { body: JSON.stringify(serviceBody(route, body)) }), signal });
+      response = await fetch(serviceURL(route, path), { method, headers, ...sent, signal });
     } catch (error) {
       if (signal?.aborted) throw error;
       throw new Error(`The ${id} service could not be reached: ${error?.cause?.message ?? error?.message ?? error}.`, { cause: error });
