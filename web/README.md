@@ -74,9 +74,9 @@ The [catalog](public/provider-catalog.js) follows the pi-ai provider list in [`v
 
 ## Models
 
-The Models view lists the models of every online provider. A selector at the top groups them **By vendor**, who made the model (OpenAI, Meta, Qwen…), or **By provider**, who serves it. By vendor, a model several providers serve appears once; by provider, it appears under each of them. Every group starts folded and its heading unfolds it; the search box filters by group, vendor, model name, or model id, and unfolds the groups with matches.
+The Models view lists online providers' models in expandable folders. Choose **By vendor** to see a model once under its maker, or **By provider** to see it under each service that offers it. Folders start closed. Searching by folder name, vendor, model name, or model ID opens the matching folders. Clearing the search restores the previous folders. The status bar counts distinct models across providers.
 
-Each row shows the model's name, context window, and output limit, then whatever the providers tell about it: input modalities, price per million tokens, and release date. By vendor, the row lists every provider that serves the model with the id it goes by there; by provider, it shows the vendor and that provider's id and price. Hovering a row shows the model's description. Listings differ in what they say: OpenRouter describes models fully, while a local server may give only ids, and unknown values show as "—".
+The list aligns names, provider or vendor details, context windows, and output limits in columns. Narrow windows stack those details below the name. The model's input modalities, price per million tokens, and release date appear when available. Hovering over a model shows its description. An unknown token limit appears as “—”.
 
 The vendor comes from the model id's organization prefix (`meta-llama/…`), else from its name (`claude…`, `gpt…`, `qwen…`), else from the listing's `owned_by`; models matching none are under **Other**.
 

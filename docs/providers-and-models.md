@@ -52,18 +52,19 @@ The view checks again every minute. Amazon Bedrock, Google Vertex AI, GitHub Cop
 
 ## Models
 
-Open **My Little Whale** → **Models**. It lists the models of every **online** provider.
+Open **My Little Whale** → **Models** to browse the models your online providers serve. Folders start closed and show how many models they contain. Click anywhere on a folder row to open or close it. With the keyboard, focus the row and press Enter or Space.
 
-- **By vendor** groups models by who made them (OpenAI, Meta, Qwen…); a model several providers serve appears once, listing each provider and the id it goes by there.
-- **By provider** groups them by who serves them; a model appears under each provider, with that provider's id and price.
-- Every group starts folded; click its heading to unfold it.
-- The **search box** filters by group, vendor, model name, or id, and unfolds the groups with matches.
+- **By vendor** gives each model maker a folder. A model served by several providers appears once. **Details** lists each provider and the model ID it uses.
+- **By provider** gives each online provider with models a folder. Each model row shows its vendor, its ID at that provider, and the price the provider reports.
+- **Search models** filters by folder name, vendor, model name, or ID. Matching folders open automatically. Clearing the search restores the folders you had open.
 
-Each row shows the model's name, context window, and output limit, then whatever the provider tells about it: input types (text, image…), price per million tokens, and release date. Hover a row for the model's description. Providers differ in what they tell: OpenRouter describes models fully, a local server may give only ids, and unknown values show as "—". Models whose vendor cannot be told are under **Other**.
+Read across a model row for its **Context** window and **Output** limit in tokens. In a narrow window, the same limits appear below the name with their labels. A dash means the provider left the limit unspecified. Input types, price per million tokens, and release date appear below the name when available. Hover over the row to read the model's description. The **Other** folder holds models whose vendor is unknown.
+
+The status bar shows the model count and how many configured providers are online. During a search, it also shows how many distinct models match.
 
 ### Model settings (sampling)
 
-Click a model (or press Enter on it) to open its sampling settings:
+Click a model or press Enter or Space on its row to open its sampling settings.
 
 | Setting | What it does |
 |---|---|

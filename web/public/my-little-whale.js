@@ -1,6 +1,6 @@
 import { renderAgents } from "/agents.js";
 import { renderHarnesses } from "/harnesses.js";
-import { renderModels } from "/models.js";
+import { MODEL_GLYPH, renderModels } from "/models.js";
 import { renderPrompts } from "/prompts.js";
 import { renderTools } from "/tools.js";
 import { renderProviders } from "/providers.js";
@@ -94,7 +94,7 @@ const LOCATIONS = [
 const ICONS = {
   home: '<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11M8.5 6h3M8.5 8.5h2"/>',
   cloud: '<path d="M4.5 12.5h7.25a2.75 2.75 0 0 0 .3-5.48A4 4 0 0 0 4.3 6.2 3.15 3.15 0 0 0 4.5 12.5Z"/>',
-  cube: '<path d="M8 1.75 13.75 5v6L8 14.25 2.25 11V5Z"/><path d="M2.25 5 8 8.25 13.75 5M8 8.25v6"/>',
+  cube: MODEL_GLYPH,
   prompt: '<path d="M2.5 3.25h11v7.5H7l-3 2.5v-2.5H2.5Z"/><path d="M5 6.25h6M5 8.25h4"/>',
   wrench:
     '<path d="M9.6 2.1a3.25 3.25 0 0 0-3.2 4.35L2.2 10.65a1.3 1.3 0 0 0 1.85 1.85l4.2-4.2A3.25 3.25 0 0 0 12.6 5l-1.95 1.2-1.6-.45-.45-1.6Z"/>',
