@@ -1,5 +1,5 @@
 // Server for the LittleWhale Web interface: serves web/public at /, keeps the desktop
-// layout (icon positions) on disk behind /api/desktop, the inference providers behind /api/providers, and the
+// layout (icon positions and favorite locations) on disk behind /api/desktop, the inference providers behind /api/providers, and the
 // models those providers serve behind /api/models, the agents behind /api/agents, the swarms behind /api/swarms,
 // the harnesses behind /api/harnesses, the workflows behind /api/workflows, their runs behind /api/runs (runs-api.mjs), and the prompt and tool libraries behind /api/prompts and /api/tools.
 // The server starts one engine (engine/index.mjs) on the LittleWhale home folder, which runs the harnesses of every
@@ -20,6 +20,7 @@ import { engineFamilies } from "./engine-tools.mjs";
 import { migrateToolPaths } from "./tool-consolidation.mjs";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 import { CUSTOM, CUSTOM_APIS, catalogEntry } from "./public/provider-catalog.js";
+import { isFavoriteLocation, placeFavorite, readFavorites } from "./public/favorites.js";
 import { convertOldHarness, definitionServer } from "./harness-definition.mjs";
 import { isOldHarness, normalizeHarness } from "./public/harness.js";
 import { completeAgentOptions, completeOptions, optionRegistry } from "./public/harness-options.js";
@@ -49,6 +50,7 @@ const types = {
   ".png": "image/png",
 };
 const ICON_ROUTE = /^\/api\/desktop\/icons\/([a-z0-9-]{1,64})$/;
+const FAVORITE_ROUTE = /^\/api\/desktop\/favorites\/([a-z0-9-]{1,64})$/;
 const PROVIDER_ROUTE = /^\/api\/providers\/([a-f0-9-]{36})$/;
 const AGENT_ROUTE = /^\/api\/agents\/([a-f0-9-]{36})$/;
 const SWARM_ROUTE = /^\/api\/swarms\/([a-f0-9-]{36})$/;
@@ -288,6 +290,25 @@ async function api(req, res, path) {
     json(res, 200, await readDesktop());
     return;
   }
+  const favorite = FAVORITE_ROUTE.exec(path);
+  if (favorite && (req.method === "PUT" || req.method === "DELETE")) {
+    const id = favorite[1];
+    const body = req.method === "PUT" ? await readJson(req) : {};
+    if (!isFavoriteLocation(id) || !body || typeof body !== "object" || Array.isArray(body) || (body.before != null && !isFavoriteLocation(body.before))) {
+      json(res, 400, { error: "Expected a workspace location and an optional favorite to place it before." });
+      return;
+    }
+    const favorites = await serialize(async () => {
+      const desktop = await readDesktop();
+      desktop.favorites = req.method === "DELETE"
+        ? desktop.favorites.filter((entry) => entry !== id)
+        : placeFavorite(desktop.favorites, id, body.before);
+      await writeDesktop(desktop);
+      return desktop.favorites;
+    });
+    json(res, 200, { favorites });
+    return;
+  }
   if (path === "/api/desktop/icons" && req.method === "DELETE") {
     writing = writing.catch(() => {}).then(async () => {
       const desktop = await readDesktop();
@@ -354,7 +375,7 @@ async function readDesktop() {
     const position = toPosition(value);
     if (position && /^[a-z0-9-]{1,64}$/.test(id)) icons[id] = position;
   }
-  return { icons };
+  return { icons, favorites: readFavorites(stored?.favorites) };
 }
 
 async function writeDesktop(desktop) {

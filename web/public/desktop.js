@@ -1,4 +1,4 @@
-// The desktop: icons that are selected with a click, moved by dragging, and opened with a double click.
+// The desktop: shortcuts that open with a click and move by dragging.
 // Icon positions are stored by the server (see server.mjs), so they follow the user across browsers. Each run in
 // progress adds an icon of its own in the next free place of the icon grid, filling down from the top left and
 // then right, that shows its state and opens its run window, the Workflow Wizard's runs included. A run that comes to need
@@ -11,7 +11,6 @@ import { openMenu } from "/menu.js";
 import { renderMyLittleWhale } from "/my-little-whale.js";
 import { isActive } from "/run.js";
 import { elapsed, openRun, openRunView, playSvg, runStatus, watchRuns } from "/runs.js";
-import { openSchedules, schedulesSvg } from "/schedules.js";
 import { openWindow } from "/window.js";
 import { WIZARD_WORKFLOW, openWizard, wizardSvg } from "/wizard.js";
 import { openWorkflowById } from "/workflows.js";
@@ -21,29 +20,18 @@ const ICONS = [
     id: "my-little-whale",
     label: "My Little Whale",
     image: "/assets/little-whale-logo.png",
-    position: { x: 28, y: 28 },
-    // The main window opens at the top left, just right of the icons' starting places.
-    window: { x: 268, y: 28 },
+    detail: "Browse your workspace",
     render: renderMyLittleWhale,
   },
   {
     id: "workflow-wizard",
     label: "Workflow Wizard",
     svg: wizardSvg(),
-    position: { x: 148, y: 28 },
+    detail: "Create a workflow",
     open: () => openWizard(),
-  },
-  {
-    id: "schedules",
-    label: "Schedules",
-    svg: schedulesSvg(),
-    position: { x: 148, y: 176 },
-    open: () => openSchedules(),
   },
 ];
 const DRAG_THRESHOLD = 4; // pixels the pointer must travel before a press becomes a drag
-/** The icon grid: its first place, and how far apart places are across and down. */
-const GRID = { x: 28, y: 28, across: 120, down: 148 };
 
 const desktop = document.getElementById("desktop");
 const saved = await loadPositions();
@@ -53,13 +41,13 @@ const icons = new Map(); // icon id -> icon, the fixed ones and those of runs in
 
 for (const icon of ICONS) addIcon(icon);
 
-/** Show an icon where it was left, else at its own place, else in the first free place of the grid. */
+/** Show a shortcut at its saved position or the first available place. */
 function addIcon(icon) {
   icons.set(icon.id, icon);
   const el = render(icon);
   elements.set(icon.id, el);
   desktop.append(el);
-  positions.set(icon.id, saved[icon.id] ?? icon.position ?? freePlace(icon.id));
+  positions.set(icon.id, saved[icon.id] ?? freePlace(icon.id));
   show(icon.id);
   return el;
 }
@@ -68,20 +56,25 @@ function addIcon(icon) {
  * The first free place of the icon grid, down each column from the top left, then the next column right. A place
  * is free when an icon put there would cover no icon already shown, wherever the user left it.
  */
-function freePlace(except = null) {
-  const rows = Math.max(1, Math.floor((desktop.clientHeight - GRID.y) / GRID.down));
+function freePlace(except) {
+  const el = elements.get(except);
+  const inset = desktop.clientWidth < 600 ? 16 : 32;
+  const gap = 12;
+  const across = el.offsetWidth + gap;
+  const down = el.offsetHeight + gap;
+  const rows = Math.max(1, Math.floor((desktop.clientHeight - inset + gap) / down));
   const taken = [...elements.keys()]
     .filter((id) => id !== except && positions.has(id))
     .map((id) => {
       const el = elements.get(id);
       return { ...clamp(el, positions.get(id)), width: el.offsetWidth, height: el.offsetHeight };
     });
-  const size = { width: GRID.across - 12, height: GRID.down - 8 };
+  const size = { width: el.offsetWidth, height: el.offsetHeight };
   const free = (x, y) => taken.every((box) => x + size.width <= box.x || box.x + box.width <= x || y + size.height <= box.y || box.y + box.height <= y);
   for (let column = 0; ; column++) {
-    const x = GRID.x + column * GRID.across;
+    const x = inset + column * across;
     for (let row = 0; row < rows; row++) {
-      const y = GRID.y + row * GRID.down;
+      const y = inset + row * down;
       if (free(x, y) || x > desktop.clientWidth) return { x, y };
     }
   }
@@ -145,16 +138,22 @@ watchRuns((runs) => {
 
 // Other windows ask for a location of My Little Whale, such as the Workflows view when the wizard ends: the window
 // opens, or comes to the front, on it.
-document.addEventListener("show-location", (event) => {
+function showLocation(id) {
   const icon = icons.get("my-little-whale");
-  const win = open(icon, elements.get(icon.id));
-  win?.querySelector(".window-body")?.showLocation?.(event.detail);
-});
+  open(icon, elements.get(icon.id), id);
+}
+document.addEventListener("show-location", (event) => showLocation(event.detail));
 
 // A resized viewport pulls icons back into view without forgetting where they were left.
-addEventListener("resize", () => {
-  for (const id of elements.keys()) show(id);
-});
+function layoutIcons() {
+  positions.clear();
+  for (const id of elements.keys()) if (saved[id]) positions.set(id, saved[id]);
+  for (const id of elements.keys()) {
+    if (!positions.has(id)) positions.set(id, freePlace(id));
+    show(id);
+  }
+}
+addEventListener("resize", layoutIcons);
 
 desktop.addEventListener("pointerdown", (event) => {
   if (event.target === desktop) select(null);
@@ -175,12 +174,8 @@ desktop.addEventListener("contextmenu", (event) => {
 /** Put every icon back in its starting place, the runs' in the grid's free places, and forget the saved layout. */
 function arrangeIcons() {
   desktop.classList.add("arranging");
-  for (const id of [...positions.keys()]) if (!icons.get(id)?.position) positions.delete(id);
-  for (const icon of icons.values()) {
-    positions.set(icon.id, icon.position ?? freePlace(icon.id));
-    show(icon.id);
-  }
   for (const id of Object.keys(saved)) delete saved[id];
+  layoutIcons();
   setTimeout(() => desktop.classList.remove("arranging"), 300);
   resetPositions();
 }
@@ -202,14 +197,17 @@ function render(icon) {
   const label = document.createElement("span");
   label.textContent = icon.label;
   el.append(label);
-  if (icon.status) {
+  if (icon.detail || icon.status) {
     const status = document.createElement("small");
-    status.className = "icon-status";
+    status.className = icon.status ? "icon-status" : "icon-detail";
+    status.textContent = icon.detail ?? "";
     el.append(status);
   }
 
   el.addEventListener("pointerdown", (event) => startPress(event, icon, el));
-  el.addEventListener("dblclick", () => open(icon, el));
+  el.addEventListener("click", (event) => {
+    if (event.detail <= 1) open(icon, el);
+  });
   el.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -218,12 +216,6 @@ function render(icon) {
     openMenu({ host: desktop, at: { x: event.clientX, y: event.clientY }, items: iconItems(icon, el) });
   });
   el.addEventListener("focus", () => select(el));
-  el.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      open(icon, el);
-    }
-  });
   return el;
 }
 
@@ -272,6 +264,7 @@ function startPress(event, icon, el) {
   select(el);
   const origin = { x: event.clientX - el.offsetLeft, y: event.clientY - el.offsetTop };
   const start = { x: event.clientX, y: event.clientY };
+  const previous = positions.get(icon.id);
   let dragging = false;
   el.setPointerCapture(event.pointerId);
 
@@ -282,19 +275,27 @@ function startPress(event, icon, el) {
     positions.set(icon.id, clamp(el, { x: e.clientX - origin.x, y: e.clientY - origin.y }));
     show(icon.id);
   };
-  const end = () => {
+  const end = (up) => {
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", end);
     el.removeEventListener("pointercancel", end);
     el.classList.remove("dragging");
-    if (dragging) savePosition(icon.id, positions.get(icon.id));
+    if (up.type === "pointercancel") {
+      positions.set(icon.id, previous);
+      show(icon.id);
+    } else if (dragging) {
+      // Ignore the click produced by releasing a drag.
+      el.addEventListener("click", (click) => click.stopImmediatePropagation(), { capture: true, once: true });
+      saved[icon.id] = positions.get(icon.id);
+      savePosition(icon.id, saved[icon.id]);
+    }
   };
   el.addEventListener("pointermove", move);
   el.addEventListener("pointerup", end);
   el.addEventListener("pointercancel", end);
 }
 
-function open(icon, el) {
+function open(icon, el, location) {
   if (icon.open) {
     icon.open();
     return;
@@ -304,10 +305,11 @@ function open(icon, el) {
     title: icon.label,
     icon: icon.image,
     host: desktop,
-    at: icon.window,
     from: { x: el.offsetLeft + el.offsetWidth / 2, y: el.offsetTop + el.offsetHeight / 2 },
   });
-  icon.render?.(win.querySelector(".window-body"));
+  const body = win.querySelector(".window-body");
+  if (location && body.showLocation) body.showLocation(location);
+  else icon.render?.(body, location);
   return win;
 }
 

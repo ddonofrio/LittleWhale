@@ -459,7 +459,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
   /**
    * A task came due and no open node holds its session (the engine's `schedule-due`). A run in progress opens the
    * node, which takes it; a task aimed at a new session is delivered into the node's own conversation. A paused run
-   * takes it on resume; a run that ended or was forgotten leaves it waiting, as the Schedules window says.
+   * takes it on resume; a run that ended or was forgotten leaves it waiting, as the Schedules view shows.
    */
   async function onScheduleDue(event) {
     const runs = await readRuns();
@@ -502,7 +502,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     })
     .catch(() => {});
 
-  /** The engine's tasks as the Schedules window lists them, each with its run and harness. */
+  /** The engine's tasks as the Schedules view lists them, each with its run and harness. */
   async function listSchedules() {
     const started = await engine().catch(() => null);
     if (!started?.schedules) return { status: 503, body: { error: "The engine could not start, so its schedules cannot be read." } };

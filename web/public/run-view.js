@@ -267,7 +267,13 @@ export function openRunView(runId, initial = null) {
   win.style.height = `${Math.max(360, Math.min(820, desktop().clientHeight - win.offsetTop - 24))}px`;
   body.classList.add("run-view");
   body.innerHTML = `
-    <div class="run-view-bar"><span class="run-view-status"></span><span class="workflow-hint"></span></div>
+    <div class="run-view-bar"><span class="run-view-status"></span><span class="workflow-hint"></span>
+      <div class="run-views" role="group" aria-label="Run view">
+        <button type="button" data-view="chat">Journal</button>
+        <button type="button" data-view="canvas">Canvas</button>
+        <button type="button" data-view="properties">Properties</button>
+      </div>
+    </div>
     <section class="run-chat run-panel" data-panel="chat" aria-label="Journal">
       <div class="run-panel-head"><p class="run-chat-title"></p><button type="button" class="run-panel-fold" aria-label="Fold the journal" title="Fold">‹</button></div>
       ${composerHtml()}
@@ -327,25 +333,41 @@ export function openRunView(runId, initial = null) {
   // ---- The side panels: resized by dragging, folded to a bar; only the journal is open at first ----
 
   const panels = readPanels();
+  let compactView = "chat";
+  const switches = body.querySelectorAll(".run-views button");
+  const isCompact = () => body.clientWidth <= 680;
+  const panelOpen = (name) => isCompact() ? compactView === name : panels[name].open;
+
   function layoutPanels() {
-    const max = Math.max(PANELS.min, body.clientWidth - 260);
-    const width = (name) => Math.min(max, Math.max(PANELS.min, panels[name].width));
-    const column = (name) => (panels[name].open ? `${width(name)}px 5px` : `${PANELS.bar}px 0px`);
-    const [chatColumn, chatResizer] = column("chat").split(" ");
-    const [propertiesColumn, propertiesResizer] = column("properties").split(" ");
-    body.style.gridTemplateColumns = `${chatColumn} ${chatResizer} minmax(160px, 1fr) ${propertiesResizer} ${propertiesColumn}`;
+    const compact = isCompact();
+    body.classList.toggle("compact", compact);
+    const column = (name) => panels[name].open
+      ? `minmax(${PANELS.min}px, ${Math.max(PANELS.min, panels[name].width)}px)`
+      : `${PANELS.bar}px`;
+    const resizer = (name) => panels[name].open ? "5px" : "0";
+    body.style.gridTemplateColumns = compact ? "minmax(0, 1fr)"
+      : `${column("chat")} ${resizer("chat")} minmax(160px, 1fr) ${resizer("properties")} ${column("properties")}`;
+    canvas.hidden = compact && compactView !== "canvas";
     for (const name of ["chat", "properties"]) {
-      body.querySelector(`.run-panel[data-panel="${name}"]`).hidden = !panels[name].open;
-      body.querySelector(`.run-panel-bar[data-panel="${name}"]`).hidden = panels[name].open;
-      body.querySelector(`.run-resizer[data-panel="${name}"]`).hidden = !panels[name].open;
+      body.querySelector(`.run-panel[data-panel="${name}"]`).hidden = !panelOpen(name);
+      body.querySelector(`.run-panel-bar[data-panel="${name}"]`).hidden = compact || panels[name].open;
+      body.querySelector(`.run-resizer[data-panel="${name}"]`).hidden = compact || !panels[name].open;
     }
+    for (const button of switches) button.setAttribute("aria-pressed", String(button.dataset.view === compactView));
+    drawPanel();
+  }
+  function savePanels() {
     localStorage.setItem(PANELS.key, JSON.stringify(panels));
   }
   function setPanel(name, open) {
-    panels[name].open = open;
+    if (isCompact()) compactView = open ? name : "canvas";
+    else {
+      panels[name].open = open;
+      savePanels();
+    }
     layoutPanels();
-    if (open && name === "properties") drawPanel(true);
   }
+  for (const button of switches) button.onclick = () => setPanel(button.dataset.view, true);
   for (const fold of body.querySelectorAll(".run-panel-fold")) fold.addEventListener("click", () => setPanel(fold.closest(".run-panel").dataset.panel, false));
   for (const bar of body.querySelectorAll(".run-panel-bar")) bar.addEventListener("click", () => setPanel(bar.dataset.panel, true));
   for (const resizer of body.querySelectorAll(".run-resizer")) {
@@ -361,6 +383,7 @@ export function openRunView(runId, initial = null) {
         layoutPanels();
       };
       const up = () => {
+        savePanels();
         resizer.removeEventListener("pointermove", move);
         resizer.removeEventListener("pointerup", up);
         resizer.removeEventListener("pointercancel", up);
@@ -672,8 +695,8 @@ export function openRunView(runId, initial = null) {
     if (run.status === "running" && run.waitingOn.length && run.workflow.nodes.some((node) => node.kind === "user")) items.push({ label: "Stop the harnesses' work", action: () => act("POST", `/api/runs/${runId}/interrupt`) });
     if (run.status === "running" && run.turn) items.push({ label: `Write as ${labelOf(run, run.turn)}`, action: () => focusComposer() });
     if (run.status === "running" || run.status === "paused") items.push({ label: "Stop the run", action: () => act("POST", `/api/runs/${runId}/stop`) });
-    items.push({ label: panels.chat.open ? "Fold the journal" : "Open the journal", action: () => setPanel("chat", !panels.chat.open) });
-    items.push({ label: panels.properties.open ? "Fold the properties" : "Open the properties", action: () => setPanel("properties", !panels.properties.open) });
+    items.push({ label: panelOpen("chat") ? "Fold the journal" : "Open the journal", action: () => setPanel("chat", !panelOpen("chat")) });
+    items.push({ label: panelOpen("properties") ? "Fold the properties" : "Open the properties", action: () => setPanel("properties", !panelOpen("properties")) });
     items.push({ label: "Run settings…", action: () => openRun(run.workflowId) });
     return items;
   }
@@ -1083,7 +1106,7 @@ export function openRunView(runId, initial = null) {
   const isActiveRun = () => run.status === "running" || run.status === "paused";
 
   function drawPanel(force = false) {
-    if (!run || !panels.properties.open) return;
+    if (!run || !panelOpen("properties")) return;
     const traced = Object.fromEntries(Object.entries(traces).map(([id, events]) => [id, events.length]));
     const key = JSON.stringify([selection, run.status, run.turn, run.waitingOn, run.activity ?? {}, run.messages.length, run.name, run.environmentId, run.logGroupId, files, traced, insight, harnesses.length]);
     // A control being used is not drawn over.
@@ -1284,15 +1307,15 @@ export function openRunView(runId, initial = null) {
       .catch(() => {});
   reloadPlaces();
   document.addEventListener("run-places-changed", reloadPlaces);
-  const relayout = () => layoutPanels();
-  addEventListener("resize", relayout);
+  const observer = new ResizeObserver(layoutPanels);
+  observer.observe(body);
   if (initial) show([initial]);
   const stopWatching = watchRuns(show);
   setWindowCloseHandler(win, () => {
     stopWatching();
     clearInterval(liveTimer);
     clearInterval(detailTimer);
-    removeEventListener("resize", relayout);
+    observer.disconnect();
     document.removeEventListener("run-places-changed", reloadPlaces);
   });
   textarea.focus();

@@ -9,6 +9,21 @@ LittleWhale builds and runs agentic workflows whose nodes are whole agent harnes
 - **English only** for code, comments, documentation, records, and UI copy.
 - **Licenses stay with their code.** LittleWhale's own code is AGPL-3.0 ([LICENSE](LICENSE)). Each vendored tree keeps its own license file and notices; never relicense or strip them.
 
+## Commit attribution
+
+For a change implemented and committed by an agent, use the Git author listed for that agent. When an agent contributes to a commit attributed to someone else, include its commit trailer.
+
+| Agent | Git author | Commit trailer |
+| --- | --- | --- |
+| Codex | `Codex <codex@openai.com>` | `Co-authored-by: Codex <codex@openai.com>` |
+| Claude | `Claude <noreply@anthropic.com>` | `Co-authored-by: Claude <noreply@anthropic.com>` |
+| Kilo Code | `Kilo Code <240665456+kiloconnect[bot]@users.noreply.github.com>` | `Co-authored-by: Kilo Code <240665456+kiloconnect[bot]@users.noreply.github.com>` |
+| GitHub Copilot | `Copilot <198982749+Copilot@users.noreply.github.com>` | `Co-authored-by: Copilot <198982749+Copilot@users.noreply.github.com>` |
+| Cursor | `Cursor Agent <cursoragent@cursor.com>` | `Co-authored-by: Cursor <cursoragent@cursor.com>` |
+
+
+Place the trailers after a blank line at the end of the commit message. Preserve the trailers when preparing a squash commit.
+
 ## Repository layout
 
 ```

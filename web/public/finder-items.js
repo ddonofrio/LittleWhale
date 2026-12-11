@@ -1,5 +1,4 @@
-// Icons in the views of My Little Whale and its windows: a large glyph above a label, selected by a click and
-// opened by a double click or Enter, like icons on the desktop.
+// Collection tiles open with a click, a tap, or native button keyboard activation.
 
 /** A list item holding one icon button; `svg` is its glyph's markup. */
 export function iconItem({ label, svg, className = "" }) {
@@ -13,16 +12,12 @@ export function iconItem({ label, svg, className = "" }) {
   return li;
 }
 
-/** A click selects the icon (and no other in its list); a double click or Enter runs `action`. */
+/** Opening a tile also marks the item to return to when its window closes. */
 export function onOpen(button, action) {
-  button.addEventListener("click", () => {
+  button.addEventListener("click", (event) => {
+    if (event.detail > 1) return;
     for (const other of button.closest("ul").querySelectorAll(".finder-item.selected")) other.classList.remove("selected");
     button.classList.add("selected");
-  });
-  button.addEventListener("dblclick", action);
-  button.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter") return;
-    event.preventDefault();
     action();
   });
 }
@@ -39,6 +34,7 @@ export function makeReorderable(button, li, selector, onDrop) {
   button.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     const start = { x: event.clientX, y: event.clientY };
+    const nextItem = li.nextElementSibling;
     const rect = button.getBoundingClientRect();
     const grab = { x: event.clientX - rect.left, y: event.clientY - rect.top };
     let dragging = false;
@@ -62,13 +58,17 @@ export function makeReorderable(button, li, selector, onDrop) {
       const now = button.getBoundingClientRect();
       button.style.transform = `translate(${e.clientX - grab.x - now.left}px, ${e.clientY - grab.y - now.top}px)`;
     };
-    const end = () => {
+    const end = (up) => {
       button.removeEventListener("pointermove", move);
       button.removeEventListener("pointerup", end);
       button.removeEventListener("pointercancel", end);
       if (!dragging) return;
       button.classList.remove("dragging");
       button.style.transform = "";
+      if (up.type === "pointercancel") {
+        list().insertBefore(li, nextItem);
+        return;
+      }
       button.addEventListener("click", (e) => e.stopImmediatePropagation(), { capture: true, once: true });
       onDrop([...list().querySelectorAll(selector)].map((item) => item.dataset.id));
     };
