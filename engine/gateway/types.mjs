@@ -68,6 +68,7 @@
  * @property {number | null} turn
  * @property {number | null} step
  * @property {string | null} purpose
+ * @property {Record<string, unknown>} fields  the fields features set for this request (`x-littlewhale-request`), such as the cost-accounting feature's id that matches a request with its summary
  * @property {number} status  the status the runtime got; 0 when it left before any
  * @property {number} ms  how long the exchange took
  * @property {boolean} stream  whether the answer was an event stream

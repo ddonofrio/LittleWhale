@@ -11,7 +11,7 @@ test("a completed turn answers with the last text and the usage summed over its 
     session: "s",
     events: run(message("Calling.", { inputTokens: 10, outputTokens: 2, cacheReadTokens: 4 }), message("Done.", { inputTokens: 20, outputTokens: 3 }), end({ kind: "completed" })),
   });
-  assert.deepEqual(answer, { text: "Done.", error: false, stopped: false, interrupted: false, reason: "completed", session: "s", usage: { input: 30, output: 5, cached: 4 } });
+  assert.deepEqual(answer, { text: "Done.", error: false, stopped: false, interrupted: false, reason: "completed", session: "s", usage: { input: 30, output: 5, cached: 4 }, cost: null });
 });
 
 test("a turn aborted by the user is stopped, or interrupted when the node was interrupted", () => {
@@ -67,4 +67,20 @@ test("error sentences tell the user what to do for refused keys and rate limits"
 test("the provider's message is read from a JSON body", () => {
   assert.equal(providerMessage('500: {"error":{"message":"Overloaded."}}'), "Overloaded.");
   assert.equal(providerMessage("plain  words\nhere"), "plain words here");
+});
+
+test("the answer's cost is what the cost-accounting feature recorded in the run", () => {
+  const request = { kind: "request", turn: 1, step: 1, purpose: null, provider: "p", model: "m", tokens: { input: 10, cacheRead: 0, cacheWrite: 0, output: 2, reasoning: 0 }, counted: "provider", cost: 0.5, costFrom: "provider" };
+  const answer = answerOf({
+    session: "s",
+    events: [
+      { type: "turn/start", data: { turn: 1 } },
+      { type: "plugin:littlewhale/cost-accounting", data: request },
+      { type: "assistant/message", data: { message: { content: [{ type: "text", text: "Done." }] } } },
+      { type: "turn/end", data: { reason: { kind: "completed" } } },
+    ],
+  });
+  assert.equal(answer.cost.cost, 0.5);
+  assert.equal(answer.cost.requests, 1);
+  assert.deepEqual(answer.cost.tokens, request.tokens);
 });

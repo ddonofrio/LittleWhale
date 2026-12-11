@@ -71,7 +71,7 @@ A tool kept as a project defines it stays under `tools/vendor/<project>`; a merg
 | | `render_html` | Unsloth Studio | ported; the client draws it |
 | | `office_render`, `office_convert`, `office_recalculate` | DeepSeek Harness | its office kit |
 | | `present` | DeepSeek Harness | its plugin |
-| **Skills** | `skill` | DeepSeek Harness | its skills |
+| **Skills** | `skill` | LittleWhale, merging DeepSeek Harness's `skill` and Unsloth's `read_skill` | the engine: DeepSeek Harness's skill block, with Unsloth's pages and resource reads |
 | | `create_skill` | Unsloth Studio | ported |
 | **Context** | `compact`, `get_context_info` | Kilo Code | ported |
 | **Worktrees** | `enter_worktree`, `exit_worktree` | DeepSeek Harness | its worktrees |
@@ -111,7 +111,7 @@ A tool kept as a project defines it stays under `tools/vendor/<project>`; a merg
 | `mcp_tool_search` | DeepSeek Harness `mcp__<server>__load_tools`; Unsloth `mcp_tool_search` |
 | `generate_image` | Kilo `generate_image`; Unsloth's two `generate_image` |
 | `generate_video` | Unsloth's two `generate_video` |
-| `skill` | Kilo `skill`; Unsloth `read_skill` |
+| `skill` | DeepSeek Harness `skill`; Kilo `skill`; Unsloth `read_skill` |
 
 ### Tools left out
 

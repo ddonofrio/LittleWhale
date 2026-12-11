@@ -58,7 +58,19 @@ export function foldModelChoice(state, record) {
  * @property {string | null} launchedBy  the name of the instance that launched it; null for a root agent
  * @property {string} tree  the session of its subagent tree's root
  * @property {string | null} label  the short description it was launched with
+ * @property {boolean} [restored]  registered again from its tree root's log when that session was continued
  */
+
+/**
+ * The instances launched in a tree, as its root's log records them, folded from this feature's records.
+ * @param {Instance[]} state
+ * @param {{ type: string, data?: any }} record  a plugin record, or null for another event
+ * @returns {Instance[]}
+ */
+export function foldLaunched(state, record) {
+  if (record?.type !== RECORD || record.data?.kind !== "launched" || typeof record.data.instance?.session !== "string") return state;
+  return [...state.filter((item) => item.session !== record.data.instance.session), record.data.instance];
+}
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
@@ -75,8 +87,23 @@ export async function apply(ctx, config) {
     apply: (state, event) => foldModelChoice(state, pluginRecordOf(event) ?? null),
   });
 
+  // The subagents launched in each tree, recorded in its root's log, so a continued root knows them by name again.
+  const launches = await ctx.sessionProjections.register({
+    key: "littlewhaleLaunched",
+    stateVersion: 1,
+    stateSchema: { parse: (value) => (Array.isArray(value) ? value.filter((item) => typeof item?.session === "string" && typeof item?.name === "string") : []) },
+    init: () => [],
+    apply: (state, event) => foldLaunched(state, pluginRecordOf(event) ?? null),
+  });
+
   /** @type {Map<string, Instance>} the node's instances by session, running or finished */
   const instances = new Map();
+  /**
+   * Subagents a continued root's log records as launched before, by session, until they run again in this node: not
+   * live, so not listed, but their names stay taken and a task_id finds them.
+   * @type {Map<string, Instance>}
+   */
+  const restored = new Map();
   /** Names reserved for launches still starting. */
   const reserved = new Set();
   /** Sessions this plugin created as root agents. */
@@ -86,7 +113,7 @@ export async function apply(ctx, config) {
 
   const presetOf = (agent) => ctx.agentPresets.composedPreset(agent.ctx) ?? ctx.agentPresets.presetForSession(agent.session) ?? agent.session.header?.agentPreset ?? null;
   const agentIdOfPreset = (preset) => Object.entries(config.agents).find(([, record]) => record.preset === preset)?.[0] ?? null;
-  const takenNames = () => [...[...instances.values()].map((instance) => instance.name), ...reserved];
+  const takenNames = () => [...[...instances.values(), ...restored.values()].map((instance) => instance.name), ...reserved];
 
   const service = {
     /** What the runtime knows of each agent, by agent id. */
@@ -139,8 +166,29 @@ export async function apply(ctx, config) {
     register(instance) {
       reserved.delete(instance.name);
       instances.set(instance.session, instance);
+      // A launch (one with the description it was launched with) is recorded in its tree root's log.
+      const root = instance.parent && typeof instance.label === "string" ? ctx.agents.get(instance.tree)?.session : null;
+      if (root) {
+        try {
+          appendPluginRecord(root, RECORD, { kind: "launched", instance: { ...instance } });
+        } catch {
+          // The root's log takes no record now; the launch is known for this node only.
+        }
+      }
       return instance;
     },
+    /**
+     * The instances registered again from a continued root's log, of one swarm.
+     * @param {string} swarmId
+     * @returns {Instance[]}
+     */
+    restoredOf: (swarmId) => [...restored.values(), ...instances.values()].filter((instance) => instance.restored && instance.swarmId === swarmId),
+    /**
+     * A subagent a continued root's log records, by name, live or not: what a task_id names.
+     * @param {string} instanceName_
+     * @returns {Instance | undefined}
+     */
+    launchedByName: (instanceName_) => service.byName(instanceName_) ?? [...restored.values()].find((instance) => instance.name === instanceName_),
     /**
      * Forget an instance whose launch failed.
      * @param {string} session
@@ -163,6 +211,13 @@ export async function apply(ctx, config) {
   const adopt = (agent) => {
     const session = String(agent.id);
     if (instances.has(session)) return instances.get(session);
+    // A subagent the continued root launched before runs again under its name.
+    if (restored.has(session)) {
+      const known = restored.get(session);
+      restored.delete(session);
+      instances.set(session, known);
+      return known;
+    }
     const header = agent.session.header ?? {};
     const agentId = service.agentIdOf(agent) ?? (header.parentSession ? null : config.lead.agentId);
     const code = config.agents[agentId]?.code ?? "agent";
@@ -196,6 +251,16 @@ export async function apply(ctx, config) {
   ctx.on("agent/created", async ({ agent, source }) => {
     if (ownRoots.has(String(agent.id))) return;
     const instance = adopt(agent);
+    // A continued root registers again the subagents its tree launched, with their names, so a task_id still finds one.
+    if (source === "resume" && !agent.session.header?.parentSession) {
+      let launched = [];
+      try {
+        launched = launches.stateOf(agent.session);
+      } catch {
+        launched = [];
+      }
+      for (const item of launched) if (!instances.has(item.session) && !takenNames().includes(item.name)) restored.set(item.session, { ...item, restored: true });
+    }
     // The SDK resumes a session on the route it was initialized with, the lead's; the choice set_model recorded wins.
     // A session of another agent than the lead runs that agent's first model.
     if (source === "resume") {
@@ -254,5 +319,6 @@ export async function apply(ctx, config) {
   ctx.effect(() => () => {
     for (const handle of handles) void handle.dispose().catch(() => {});
     instances.clear();
+    restored.clear();
   }, "littlewhale-agents.roots");
 }

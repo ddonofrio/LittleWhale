@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boundDefinitions, offered, registeredName, sameDefinitions, withParallelLimit } from "./surface.mjs";
+import { boundDefinitions, DEFERS, LOADED, offered, registeredName, sameDefinitions, withDynamic, withParallelLimit } from "./surface.mjs";
 
 const registered = [{ name: "read" }, { name: "write" }, { name: "edit" }, { name: "dsh_question" }];
 
@@ -50,4 +50,31 @@ test("an agent's limit on calls at once replaces the loop's, and none keeps it",
   assert.deepEqual(withParallelLimit({ calls: [], maxParallelToolCalls: 10 }, 2), { calls: [], maxParallelToolCalls: 2 });
   const input = { calls: [], maxParallelToolCalls: 10 };
   assert.equal(withParallelLimit(input, undefined), input);
+});
+
+test("tools registered under a dynamic prefix join the surface under their own names, sorted, after the listed tools", () => {
+  const visible = [{ name: "read" }, { name: "mcp__b__two" }, { name: "mcp__a__one" }, { name: "other" }];
+  const surface = withDynamic({ read: { from: "read" } }, [{ prefix: "mcp__a__", label: "[a] " }, { prefix: "mcp__b__" }], visible);
+  assert.deepEqual(surface, { read: { from: "read" }, mcp__a__one: { from: "mcp__a__one", label: "[a] " }, mcp__b__two: { from: "mcp__b__two" } });
+  assert.equal(registeredName(surface, "mcp__b__two"), "mcp__b__two");
+  assert.equal(registeredName(surface, "other"), undefined);
+  assert.deepEqual(offered(surface, visible).map((entry) => entry.id), ["read", "mcp__a__one", "mcp__b__two"]);
+});
+
+test("without dynamic prefixes the surface is unchanged", () => {
+  const surface = { read: { from: "read" } };
+  assert.equal(withDynamic(surface, [], [{ name: "mcp__a__one" }]), surface);
+  assert.equal(withDynamic(surface, undefined, [{ name: "mcp__a__one" }]), surface);
+});
+
+test("a visible surface tool that defers a prefix hides its tools until a loaded copy is registered", () => {
+  const search = { name: "mcp_tool_search", [DEFERS]: ["mcp__a__"] };
+  const dynamic = [{ prefix: "mcp__a__" }, { prefix: "mcp__b__" }];
+  const surface = { mcp_tool_search: { from: "mcp_tool_search" } };
+  const hidden = withDynamic(surface, dynamic, [search, { name: "mcp__a__one" }, { name: "mcp__b__two" }]);
+  assert.deepEqual(Object.keys(hidden), ["mcp_tool_search", "mcp__b__two"]);
+  const loaded = withDynamic(surface, dynamic, [search, { name: "mcp__a__one", [LOADED]: true }, { name: "mcp__a__three" }]);
+  assert.deepEqual(Object.keys(loaded), ["mcp_tool_search", "mcp__a__one"]);
+  // A deferring tool the agent was not given defers nothing.
+  assert.deepEqual(Object.keys(withDynamic({}, dynamic, [search, { name: "mcp__a__one" }])), ["mcp__a__one"]);
 });

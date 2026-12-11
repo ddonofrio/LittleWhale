@@ -32,6 +32,7 @@ Returns an engine. It throws when DeepSeek Harness is not built, with the comman
 | `engine.presets()` | The presets, each with its id, label, a one-line summary, and values |
 | `engine.tools()` | The tool families and their tools, each with what it needs |
 | `engine.schedules()`, `engine.cancelSchedule(id)`, `engine.on(type, listener)` | The engine's [schedules](#schedules) and its own events |
+| `engine.sessions(options)`, `engine.session(id)`, `engine.removeSession(id)`, `engine.sweepSessions(options)`, `engine.importSession(request)` | The [sessions](#sessions) kept in the engine's home |
 | `engine.close()` | Close every node and the gateway |
 
 ## `engine.open(request)`
@@ -40,10 +41,10 @@ Returns an engine. It throws when DeepSeek Harness is not built, with the comman
 |---|---|
 | `definition` | The harness to run ([concepts.md](concepts.md)). Required |
 | `environment.folder` | The only folder the node's agents may read and write. Created when missing. Required |
-| `secrets` | `{ "<provider id>": "<api key>" }`. Kept on the host side |
+| `secrets` | `{ "<provider id>": "<api key>" }`, and an MCP server's secrets under `mcp:<name>` ([below](#mcp-servers)). Kept on the host side |
 | `id` | The node's id, a short name unique in this engine. Default: a new one |
 | `session` | The id of a session this definition's lead agent ran before, to continue it |
-| `client` | What the client can do: `{ questions: true, approvals: true, shows: ["html", "chart", "file"] }`. Default: none of them |
+| `client` | What the client can do: `{ questions: true, approvals: true, shows: ["html", "chart", "file"], tools: [...] }`; `tools` are the tools it runs itself ([below](#client-tools)). Default: none of them |
 | `context` | Text given to the lead agent with its first message and never shown as the user's |
 
 Resolves with a node once the runtime reports healthy. Rejects with an `EngineError` whose `code` says why:
@@ -76,8 +77,10 @@ Resolves with a node once the runtime reports healthy. Rejects with an `EngineEr
 ### Answer
 
 ```js
-{ text, error: false, stopped: false, interrupted: false, reason: "completed", session: "<id>", usage: { input, output, cached } }
+{ text, error: false, stopped: false, interrupted: false, reason: "completed", session: "<id>", usage: { input, output, cached }, cost: null }
 ```
+
+`usage` sums what the runtime counted of the turn's requests. `cost` is what the [cost-accounting](#cost) feature recorded of the turn, or `null` without it.
 
 `reason` is how the turn ended: `completed`, `stopped`, `interrupted`, `max-tokens`, `blocked`, `superseded` (a newer message replaced the turn), `tool-limit-no-answer` (the step limit ended the turn while the model still asked for tools), `removed` (the message was taken out of the queue and never ran), or `error`. With `error: true`, `text` says what went wrong in words a user can act on.
 
@@ -91,10 +94,11 @@ Every event is `{ type, at, … }`.
 | `session` | `session`, `event` | The runtime appended an entry to a session log. `event` is DeepSeek Harness's `{ type, seq, time, data }`, unchanged. Subagents' entries come too |
 | `stream` | `session`, `turn`, `step`, `kind`, `text`, `tool` | A model is writing: `kind` is `start`, `reasoning`, `text`, `tool`, or `end` |
 | `agent` | `session`, `parent`, `name`, `agentId`, `change` | An agent started or finished |
-| `interaction` | `id`, `kind`, `session`, … | The runtime needs an answer. `kind` is `approval` (fields [below](#approvals)) or `question` (`questions`) |
+| `interaction` | `id`, `kind`, `session`, … | The runtime needs an answer. `kind` is `approval` (fields [below](#approvals)), `question` (`questions`), or `tool` (a call to a [client tool](#client-tools)) |
 | `interaction-closed` | `id`, `outcome` | An interaction was answered, expired, or was cancelled. An approval's `outcome` is `allowed`, `rejected`, `expired`, or `cancelled` |
 | `show` | `session`, `what`, … | A tool wants the client to show something: `html`, `chart`, `file` |
 | `notice` | `level`, `text`, `feature` | Something the user should know that is not an answer; a sentence the gateway's transforms noted about a request comes once per text, with `feature: null` |
+| `lead-session` | `session`, `previous` | The lead moved to another session, such as the branch a [revert](#file-history) made; `node.session` is now `session` |
 | `closed` | `reason` | The node ended |
 
 ### Interactions
@@ -125,6 +129,59 @@ An approval asks whether one tool call may run. Its fields:
 
 The answer is `{ choice, feedback?, lasts? }`: `choice` one of `choices`; `feedback` with `reject` when offered; `lasts` with `always`, to keep it for another of the four times. An answer the approval does not offer, or a second answer, is refused with `INVALID_REQUEST`. The approval-flow feature chooses the answers offered, how long they last, and when the approval expires; without it, an approval offers `once` and `reject`, with no feedback, and never expires. A client that does not answer approvals gets none: the call is refused, and the model is told nobody can approve it, unless the feature lets it run.
 
+## Working directory
+
+With the `project-workspace` feature mounted, `node.command("working-directory", { session, path })` reads or moves one session's working directory, where its tools resolve relative paths. Without `path` it resolves with `{ session, directory }`, the current one. With `path` (absolute, or relative to the current directory) it moves the session there and resolves with the new real path; the model is told of the change. A folder outside the environment, one reached through a link that leads out, or one that does not exist is refused with an error whose `code` is `REFUSED`, and the session stays where it was; a session no live agent holds is `UNKNOWN_SESSION`.
+
+## File history
+
+With the `file-history-revert` feature mounted (its `fileHistory` option not `off`), the engine records what the agents' tools change in the environment, turn by turn, outside the folder. Each command names the lead's session (`node.session`); a turn is its number, from 1.
+
+| Command | Params | Resolves with |
+|---|---|---|
+| `file-changes` | `{ session }` | `{ session, mode, turns, external, reverts }`: `turns` is `[{ turn, files: [{ path, status, added, removed, agents }] }]`, `status` one of `added`, `modified`, `deleted`, `untracked` (over the size limit: no counts, no diff); `external` the changes found when no agent was writing, `[{ at, files: [{ path, status }] }]`; `reverts` `[{ id, at, files }]` |
+| `file-diff` | `{ session, turn, path? }` | `{ session, turn, files }`: the turn's files as above, each with `diff`, a unified diff (cut at 256 KiB; `null` for binary or untracked content) |
+| `file-revert` | `{ session, turn, dryRun?, force? }`, or `{ undo, dryRun?, force? }` | `{ id, dryRun, session, previous, restored, recreated, deleted, conflicts, untracked, errors }`: the files put back as they were before `turn` (or before the revert `undo` names). A file someone changed after the agents' last change of it is a conflict, left alone unless `force`. Unless `dryRun` or `undo`, the conversation branches: `session` is a new session holding the turns before `turn`, the lead moves there (a `lead-session` event), and `previous` is unchanged. `id` names the revert for a later `undo` |
+
+`file-revert` is refused with `BUSY` while any agent works or a tool call runs, and with `REFUSED` when the harness's `revert` option is off.
+
+## MCP servers
+
+A definition declares its MCP servers in `mcpServers`, and each agent names the servers whose tools it is given in its own `mcpServers` ([definition](../definition/README.md#the-rules)); the `mcp` feature starts them. A server's secrets are not part of the definition: give them to `engine.open` beside the providers' keys, under `mcp:<name>`.
+
+```js
+const node = await engine.open({
+  definition,               // mcpServers: [{ name: "github", transport: "http", url: "https://…/mcp" }, { name: "files", transport: "stdio", command: "npx", args: ["…"] }]
+  environment: { folder: "/work/site" },
+  secrets: { openrouter: "sk-…", "mcp:github": { headers: { Authorization: "Bearer …" } }, "mcp:files": { env: { FILES_TOKEN: "…" } } },
+});
+```
+
+`headers` go with every request to a remote server; `env` is set in a local server's environment. The runtime asks the host for them when it starts the server, over the bridge: they never reach a file, the runtime's own environment, or the definition. A server that cannot be reached is named in a `notice` at the node's first model request, and its agents run without its tools.
+
+## Client tools
+
+A client may run tools itself. It declares them when it opens the node, and the `client-tools` feature offers them to the model beside the engine's:
+
+```js
+const node = await engine.open({
+  definition, environment,
+  client: { tools: [{ name: "get_location", description: "Get the user's location.", parameters: { type: "object", properties: {} }, agents: ["lead"] }] },
+});
+node.on("interaction", (request) => {
+  if (request.kind === "tool") node.answer(request.id, { text: "Paris" });   // { text, error: true } when it failed
+});
+```
+
+| Field of a tool | Meaning |
+|---|---|
+| `name` | 1 to 64 letters, digits, `-`, `_`. A name the engine's tools use (any tool of its families, `run_code`, `mcp__…`) is not offered, and a note says so |
+| `description` | What the model reads |
+| `parameters` | A JSON schema of type `object`; none by default |
+| `agents` | The ids of the agents offered the tool; the lead by default |
+
+A call becomes an `interaction` of kind `tool`, with `session`, `tool`, `call` (the call's id), `arguments`, and `expiresAt`. The answer is `{ text, error? }`; a second answer is refused with `INVALID_REQUEST`. How the call waits is the feature's `clientToolMode`: under `round-trip` the agent waits for the answer, which becomes the tool's result, until `clientToolTimeoutSeconds` (the interaction then closes as `expired` and the model reads that the client did not answer); under `end-turn` the turn ends at once (`expiresAt` is `null`), and the answer, given whenever the client is ready, reaches the agent with its next message as `The client ran <tool> (call <id>) and returned:` and the text. Under `off`, no client tool is offered.
+
 ## Schedules
 
 The tasks agents schedule with the schedule tools (the `scheduling` feature) belong to the engine: they are kept in its home and outlive nodes and the engine itself.
@@ -141,6 +198,58 @@ When a task comes due and an open node holds its session, the engine delivers it
 |---|---|---|
 | `schedule-due` | `schedule`, `node`, `session`, `scheduledAt`, `text` | An occurrence is due and no open node holds its session (`session` is the one to open), or the task targets a new session (`session: null`: the client opens one and sends `text`) |
 | `schedule-run` | `schedule` (its id), `session`, `scheduledAt`, `deliveredAt`, `status` | A delivered run ended, was stopped at its time limit (`timeout`), or could not be delivered (`failed`) |
+
+## Sessions
+
+Every agent's conversation is a session: an append-only log DeepSeek Harness keeps in the engine's home, `<home>/dsh/sessions/`, one per lead and one per subagent. A node continues its lead's with `engine.open({ session })`; a session a node holds open (in this engine or another process) cannot be continued elsewhere (`SESSION_UNAVAILABLE`). The engine reads the logs itself, with no node open:
+
+| Member | Resolves with |
+|---|---|
+| `engine.sessions({ folder? })` | The sessions, newest first, all of them or those of one environment folder: `{ id, folder, parent, subagent, createdAt, updatedAt, title, turns, cost, open }`. `title` is the latest the session-titles feature gave it, or `null`; `cost` the cost-accounting feature's totals of its log ([below](#cost)), or `null`; `open` whether a node of this engine holds it or the tree it belongs to; `updatedAt` when its log last changed |
+| `engine.session(id)` | One session as `sessions` gives it, with `children` (its subagents' session ids) and `events`, its whole log as the `session` event carries entries. `SESSION_UNAVAILABLE` when there is none |
+| `engine.removeSession(id)` | `{ removed }`: the session and every session below it are deleted. A session a node of this engine holds, or one of its tree, is refused with `SESSION_UNAVAILABLE` |
+| `engine.sweepSessions({ olderThanDays, folder? })` | `{ removed, kept }`: the sessions idle longer than `olderThanDays`, with their trees, are deleted; a tree is as fresh as its freshest session, and `kept` names idle sessions a node of this engine holds |
+| `engine.importSession({ definition, environment, transcript, secrets? })` | `{ session, format, messages, dropped }`: a Claude Code or Codex JSONL `transcript` written as a new session of the definition's lead in the environment's folder, which `engine.open({ session })` continues. `format` is `claude` or `codex`, `messages` how many messages it holds, `dropped` what could not be kept and why (reasoning, images). Refused with `INVALID_REQUEST` unless the definition mounts the session-store feature with `transcriptImport` on, and when the transcript cannot be read |
+
+With the session-store feature's `retentionDays`, opening a node first sweeps its environment folder's sessions idle past that many days, except the one it continues.
+
+## Cost
+
+With the `cost-accounting` feature mounted, every model request of every agent is recorded in its session's log as a `plugin:littlewhale/cost-accounting` entry of `kind: "request"`, before the answer it counts: `{ turn, step, purpose, provider, model, tokens, counted, cost, costFrom }`. `tokens` is `{ input, cacheRead, cacheWrite, output, reasoning }`: input without cached tokens, output without reasoning. `counted` says where the tokens come from:
+
+| `counted` | When |
+|---|---|
+| `provider` | The provider reported its usage (OpenAI's, Anthropic's, or Gemini's format, as the gateway read it) |
+| `runtime` | The provider's report could not be read, and DeepSeek Harness's adapter counted the request (a format the gateway does not parse) |
+| `estimate` | Nobody counted it: the token-budget feature's estimate of the prompt and the answer, when that feature is mounted |
+| `none` | Nobody counted it and nothing estimated it: every count is 0 |
+
+`cost` is in US dollars: the provider's own figure when it reports one (`costFrom: "provider"`, such as OpenRouter's), else the tokens at the model's price (`definition`: the model's `price` in the definition; `catalog`: the runtime's bundled model catalog), else 0 with `costFrom: "unpriced"`. Under `costAccounting: "tokens"`, `cost` and `costFrom` are `null`. A request that names a `purpose`, such as a title or a summary, is recorded too.
+
+When a subagent's turn ends, what it and its own subagents used since it last ended is recorded in its parent's log (`kind: "child"`, `{ child, added, inParent }`); `inParent` is the feature's `childCostToParent`.
+
+Totals are `{ requests, tokens, cost, unpriced, estimated }`: `unpriced` names each unpriced `provider/model`, `estimated` counts requests counted by `estimate` or `none`.
+
+| Where | What |
+|---|---|
+| `answer.cost` | The turn's totals: the lead's requests, and what its subagents carried into it under `childCostToParent`; with `own` (the lead's requests) and `children` (by subagent session) |
+| `node.command("cost")` | `{ node, sessions }`: `node` the totals of everything the node's live agents and their subagents used; `sessions` each live agent's `{ session, parent, own, children, total, all }` (`total` with what was carried into it, `all` with every subagent's) |
+| `engine.sessions()`, `engine.session(id)` | Each session's `cost`: its totals, with `own` and `all` |
+
+## Slash commands
+
+A user's command is an ordinary message: `node.send({ text: "/compact" })`. With the `skills` feature mounted, a message whose text starts with `/name` (a lowercase name, then the end or a space) is read before the model sees it:
+
+| Message | Effect |
+|---|---|
+| `/compact` | Runs `node.command("compact")` once the turn ends; no model request, nothing enters the history |
+| `/plan [text]`, `/plan off` | Runs `"plan-mode"`, active with the text as the next message, or inactive |
+| `/goal`, `/goal pause` \| `resume` \| `clear`, `/goal <objective>` | Runs `"goal"`: shows, changes, or creates the goal |
+| `/permission <mode>` | Runs `"permission-mode"` with that mode |
+| `/name args`, a command file `name.md` in a command folder | The file's text, its arguments put in, is the message the model reads |
+| `/name`, a skill | The skill's instructions join the turn after the message |
+
+A control command (the first four) whose feature is not mounted is no command. The answer to a control command's send has no text; its outcome comes as a `notice` with `feature: "skills"`, such as `Plan mode on.` or `/permission failed: …`. Any other `/name` reaches the model as written. Which folders hold command files, and whether command files and skills answer commands, are the feature's options ([features/skills](../features/skills/README.md)).
 
 ## Errors
 

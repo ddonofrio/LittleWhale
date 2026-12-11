@@ -3,7 +3,7 @@
 // that fails, and answers completes. The assertions are on what the harness did, with matchers that hold whatever
 // notes the features add to a result.
 import assert from "node:assert/strict";
-import { call, covers, harness, say, test, toolResults } from "../testing/index.mjs";
+import { call, covers, harness, say, systemText, test, toolResults } from "../testing/index.mjs";
 
 /** A turn that reads a file, writes one, runs a command that fails, and answers. */
 const SCRIPT = [
@@ -12,6 +12,9 @@ const SCRIPT = [
   call("bash", { description: "List a missing file", command: "ls no-such-file-lw" }),
   say("The notes are copied; the missing file is not there."),
 ];
+
+/** Whether a request titles the session (session-titles), which a preset may make beside the turn's. */
+const isTitle = (request) => /Create a concise title|You are a title generator/.test(systemText(request));
 
 /** Open the whole harness under a preset and run the turn. */
 async function turnUnder(t, preset) {
@@ -25,6 +28,7 @@ async function turnUnder(t, preset) {
     // Whatever a preset asks the user, the user allows it once.
     answer: (request) => (request.kind === "approval" ? { choice: "once" } : undefined),
     script: SCRIPT,
+    routes: [{ match: isTitle, respond: say("Copying notes") }],
   });
   const answer = await h.send("Copy notes.txt to copy.txt, then list no-such-file-lw.");
   return { h, answer };
@@ -38,7 +42,7 @@ async function assertTurn(h, answer, preset) {
   assert.equal(answer.reason, "completed");
   assert.equal(answer.text, "The notes are copied; the missing file is not there.");
   assert.equal((await h.files())["copy.txt"], "whales sing\n");
-  const requests = h.requests();
+  const requests = h.requests().filter((request) => !isTitle(request));
   assert.equal(requests.length, 4);
   assert.match(toolResults(requests[1]).at(-1).text, /whales sing/);
   assert.match(toolResults(requests[3]).at(-1).text, /no-such-file-lw/);

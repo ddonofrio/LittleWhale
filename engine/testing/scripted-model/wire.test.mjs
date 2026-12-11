@@ -18,6 +18,11 @@ test("usage is estimated from the answer unless the step gives it", () => {
   assert.deepEqual(usageOf(say("12345678", { reasoning: "abcd" }), context), { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13 });
   assert.deepEqual(usageOf(call("ab", { x: 1 }), context), { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13 });
   assert.deepEqual(usageOf(say("x", { usage: { completion_tokens: 50 } }), context), { prompt_tokens: 10, completion_tokens: 50, total_tokens: 60 });
+  assert.deepEqual(usageOf(say("x", { usage: { prompt_tokens: 8, cost: 0.5, prompt_tokens_details: { cached_tokens: 3 } } }), context), {
+    prompt_tokens: 8, completion_tokens: 1, total_tokens: 9, cost: 0.5, prompt_tokens_details: { cached_tokens: 3 },
+  });
+  assert.equal(usageOf(say("x", { usage: false }), context), null);
+  assert.equal("usage" in streamChunks(say("x", { usage: false }), context).at(-1), false);
 });
 
 test("a text answer streams one delta with the role, then the finish reason with usage", () => {

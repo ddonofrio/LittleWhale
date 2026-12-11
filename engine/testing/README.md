@@ -59,7 +59,9 @@ test("a read outside the environment is refused by the environment rule", async 
 | `script` | The first agent's script, or `{ "<agent id>": script }` |
 | `routes`, `onExhausted` | Passed to the scripted model |
 | `providerURL(baseURL)` | The address the provider is reached at, given the scripted model's own: a proxy in front of it, to make the provider unreachable and bring it back |
-| `client` | What the node's client answers: `{ approvals, questions }` |
+| `client` | What the node's client answers: `{ approvals, questions }`, and the tools it runs (`tools`) |
+| `mcpServers` | The definition's MCP servers; agents name theirs in `mcpServers` |
+| `secrets` | Secrets besides the scripted provider's key, such as an MCP server's (`{ "mcp:<name>": { env, headers } }`) |
 | `files` | `{ "<path>": "<text>" }` placed in the environment before the node opens |
 | `features` | The features the engine mounts: ids of the registry or feature objects (a test's fixture), in the registry's order then the objects in the order named; `"all"` for the whole registry; none when left out |
 | `families` | Tool families mounted besides those that list a tool of some agent: ids or family objects; `"all"` for the whole registry |

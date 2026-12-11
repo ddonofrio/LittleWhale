@@ -25,14 +25,6 @@
         "vendor/unsloth-studio/media/generate-video.json",
         "vendor/unsloth-studio/media/generate-video-mcp-server.json"
       ]
-    },
-    {
-      "path": "littlewhale/mcp/mcp-tool-search.json",
-      "id": "mcp_tool_search",
-      "merges": [
-        "vendor/deepseek-harness/mcp/mcp-server-load-tools.json",
-        "vendor/unsloth-studio/mcp/mcp-tool-search.json"
-      ]
     }
   ],
   "tools": [
@@ -124,6 +116,16 @@
     {
       "path": "littlewhale/memory/write-context.json",
       "id": "write_context",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/mcp/mcp-tool-search.json",
+      "id": "mcp_tool_search",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/other/skill.json",
+      "id": "skill",
       "decision": "kept"
     },
     {
@@ -406,7 +408,11 @@
     {
       "path": "vendor/deepseek-harness/other/skill.json",
       "id": "skill",
-      "decision": "kept"
+      "decision": "merged",
+      "into": [
+        "littlewhale/other/skill.json"
+      ],
+      "note": "DeepSeek Harness's tool loads a whole skill and cannot read the skill's other files, which stay outside the environment; Unsloth Studio's read_skill pages and reads them"
     },
     {
       "path": "vendor/deepseek-harness/planning/ask-user-question.json",
@@ -830,7 +836,7 @@
       "id": "skill",
       "decision": "merged",
       "into": [
-        "vendor/deepseek-harness/other/skill.json"
+        "littlewhale/other/skill.json"
       ]
     },
     {
@@ -1245,7 +1251,7 @@
       "id": "read_skill",
       "decision": "merged",
       "into": [
-        "vendor/deepseek-harness/other/skill.json"
+        "littlewhale/other/skill.json"
       ]
     },
     {

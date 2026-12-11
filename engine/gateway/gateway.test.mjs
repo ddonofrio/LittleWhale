@@ -80,7 +80,7 @@ test("a request reaches the provider with its method, path, query, and body, and
   assert.equal(upstream.requests[0].url, "/v1/chat/completions?a=1&b=two");
   assert.equal(upstream.requests[0].body.toString(), body);
   assert.deepEqual(await summary, {
-    node: "n1", route: "p", path: "/chat/completions", model: "m", session: null, turn: null, step: null, purpose: null,
+    node: "n1", route: "p", path: "/chat/completions", model: "m", session: null, turn: null, step: null, purpose: null, fields: {},
     status: 200, ms: (await summary).ms, stream: false, aborted: false, timeout: null, closed: false,
     usage: { total_tokens: 5 }, malformedLabels: [], transformErrors: [], notes: [],
   });
@@ -373,7 +373,7 @@ test("the runtime's labels reach the transform context and the summary, and malf
     session: "s1", turn: 2, step: null, purpose: "title", fields: { a: 1 }, signal: true, note: "function",
   });
   const result = await summary;
-  assert.deepEqual([result.session, result.turn, result.step, result.purpose, result.malformedLabels], ["s1", 2, null, "title", ["x-littlewhale-step"]]);
+  assert.deepEqual([result.session, result.turn, result.step, result.purpose, result.fields, result.malformedLabels], ["s1", 2, null, "title", { a: 1 }, ["x-littlewhale-step"]]);
 });
 
 test("a transform reads the node's provider keys from its context, which a copy of the context leaves out", async (t) => {

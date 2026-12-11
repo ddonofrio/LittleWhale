@@ -1,0 +1,25 @@
+{
+  "id": "mcp_tool_search",
+  "name": "MCP Tool Search",
+  "summary": "Finds the tools of the connected MCP servers that fit an action, by words or exact names, and loads them into the agent's tool list.",
+  "category": "mcp",
+  "source": "engine/tools/mcp/search.mjs",
+  "availability": "Offered to an agent given MCP servers whose tools are loaded on demand, or would take more than a share of its model's window; or when the agent lists it.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/mcp-tool-search.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "query",
+      "type": "string",
+      "required": true,
+      "description": "Keywords for the action, or exact tool names."
+    },
+    {
+      "name": "limit",
+      "type": "integer",
+      "required": false,
+      "description": "How many tools to load, from 1 to 10. Defaults to 5."
+    }
+  ]
+}

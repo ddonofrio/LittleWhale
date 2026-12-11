@@ -14,7 +14,8 @@
  * @typedef {object} AnswerOptions
  * @property {string} [reasoning]  sent as `reasoning_content` deltas before the text
  * @property {"stop" | "length" | "content_filter" | "tool_calls" | string} [finish]  the finish reason
- * @property {{prompt_tokens?: number, completion_tokens?: number}} [usage]  overrides the estimated usage
+ * @property {{prompt_tokens?: number, completion_tokens?: number} | false} [usage]  overrides the estimated usage; other fields, such as
+ *   `prompt_tokens_details` or a provider's `cost`, are sent as given; `false` sends no usage
  * @property {number} [chunkSize]  characters per delta; the whole text in one delta when not set
  * @property {number} [delayMs]  milliseconds between two chunks
  * @property {(request: object) => Promise<unknown>} [until]  called with the recorded request when the step is chosen;

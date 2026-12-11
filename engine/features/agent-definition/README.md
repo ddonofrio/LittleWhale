@@ -27,6 +27,7 @@ Texts: an instance name asked for that is malformed gets `A name is lower-case l
 - the instance registry: the first root session is `lead`, a launch reserves `<code>-<n>` or the name asked for, a session another tool started is adopted under its own name;
 - on the lead's first step (turn 1, step 1), it creates each agent of `rootsToStart` as a root agent of its own (`ctx.agents.create` with the agent's preset mounted and its first model), and gives it the user's message;
 - `recordModelChoice` appends a `plugin:littlewhale/agent-definition` record to the session; a session projection folds the last one, and when a session is continued (`agent/created` with source `resume`) the agent is put back on it. A continued session of an agent other than the lead runs that agent's first model, not the lead's route the SDK resumes with.
+- each launch (an instance registered with the description it was launched with) is recorded in its tree root's log as `{ kind: "launched", instance }`; the session projection `littlewhaleLaunched` folds them, and when a root session is continued its launched instances are kept under their names, marked `restored`: not live, so not listed, but their names stay taken, a `task_id` given before finds the same subagent (`launchedByName`), it joins the live instances when it runs again, and the subagents feature counts them in the swarm's launches (`restoredOf(swarmId)`).
 
 ## What it took from which project
 

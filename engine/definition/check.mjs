@@ -3,6 +3,7 @@
 // agents kept once. It also names the lead agent. It never throws on bad input. It does not check the declarations
 // of features and families (options.mjs) and does not compile anything (compile/).
 
+import { checkAgentMcpServers, checkMcpServers } from "./mcp-servers.mjs";
 import { allowedText, validValue } from "./options.mjs";
 import { DEFAULT_PRESET, PRESETS, presetValues } from "./presets.mjs";
 
@@ -12,10 +13,13 @@ import { DEFAULT_PRESET, PRESETS, presetValues } from "./presets.mjs";
 /** @typedef {import("./types.mjs").Problem} Problem */
 
 /** The fields of a definition, in the order the completed definition holds them. */
-const FIELDS = ["version", "name", "preset", "providers", "agents", "swarms", "options", "agentOptions"];
+const FIELDS = ["version", "name", "preset", "providers", "agents", "swarms", "options", "agentOptions", "mcpServers"];
 const PROVIDER_FIELDS = ["id", "kind", "api", "baseURL"];
-const AGENT_FIELDS = ["id", "name", "description", "toolDescription", "models", "prompt", "tools"];
-const MODEL_FIELDS = ["providerId", "modelId", "effort", "efforts", "sampling", "name", "contextWindow", "maxOutput", "input"];
+const AGENT_FIELDS = ["id", "name", "description", "toolDescription", "models", "prompt", "tools", "mcpServers"];
+const MODEL_FIELDS = ["providerId", "modelId", "effort", "efforts", "sampling", "name", "contextWindow", "maxOutput", "input", "price"];
+
+/** The fields of a model's price, each US dollars per million tokens (the cost-accounting feature reads them). */
+export const PRICE_FIELDS = ["input", "output", "cacheRead", "cacheWrite"];
 
 /** The reasoning levels a model may offer, lowest first; `none` and `off` both mean not thinking. */
 export const EFFORT_LEVELS = ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -112,13 +116,15 @@ export function checkDefinition(value, { features = [], families = [] } = {}) {
   const providers = checkProviders(value.providers, report);
   const providerIds = providers.map((provider) => provider.id);
   const toolIds = new Set(families.flatMap((family) => family.tools.map((tool) => tool.id)));
-  const agents = checkAgents(value.agents, { providerIds, toolIds }, report);
+  // MCP servers are completed only when the definition gives them (definition/mcp-servers.mjs).
+  const mcpServers = checkMcpServers(value.mcpServers, report);
+  const agents = checkAgents(value.agents, { providerIds, toolIds, serverNames: mcpServers.map((server) => server.name) }, report);
   const agentIds = agents.map((agent) => agent.id);
   const swarms = checkSwarms(value.swarms, agentIds, report);
   const options = checkOptions(value.options, features, preset, report);
   const agentOptions = checkAgentOptions(value.agentOptions, features, agentIds, report);
 
-  const definition = { version: 1, name, preset, providers, agents, swarms, options, agentOptions };
+  const definition = { version: 1, name, preset, providers, agents, swarms, options, agentOptions, ...(value.mcpServers !== undefined ? { mcpServers } : {}) };
   const structural = problems.some((problem) => /^(agents|swarms)\b/.test(problem.path));
   if (swarms.length && !structural && !leadOf(definition)) {
     report("swarms", "No agent can lead this harness: the lead is the first agent, in swarm order, that starts on launch and has a model. Give a model to an agent that starts on launch, or let an agent with a model start on launch.");
@@ -214,7 +220,7 @@ function isHttpURL(text) {
   }
 }
 
-function checkAgents(value, { providerIds, toolIds }, report) {
+function checkAgents(value, { providerIds, toolIds, serverNames = [] }, report) {
   const list = checkList(value, "agents", "agents must be an array of { id, name, description, toolDescription, models, prompt, tools }.", report);
   const seen = new Set();
   const agents = [];
@@ -239,8 +245,9 @@ function checkAgents(value, { providerIds, toolIds }, report) {
       if (tools.includes(tool)) return report(where, `Agent ${name} lists the tool ${shown(tool)} twice. List each tool once.`);
       tools.push(tool);
     });
+    const servers = checkAgentMcpServers(agent.mcpServers, path, name, serverNames, report);
     unknownFields(agent, AGENT_FIELDS, path, report, (key) => `Unknown agent field ${shown(key)}. Use ${AGENT_FIELDS.join(", ")}.`);
-    if (known) agents.push({ id: agent.id, name: typeof agent.name === "string" ? agent.name : "", ...texts, models, prompt, tools });
+    if (known) agents.push({ id: agent.id, name: typeof agent.name === "string" ? agent.name : "", ...texts, models, prompt, tools, ...(servers ? { mcpServers: servers } : {}) });
   });
   return agents;
 }
@@ -316,6 +323,18 @@ function checkModel(model, path, noun, providerIds, report) {
       else input.push(item);
     });
     completed.input = input;
+  }
+  if (model.price !== undefined) {
+    if (!isObject(model.price)) {
+      report(at(path, "price"), `The price of ${lower(noun)} must be an object of US dollars per million tokens, such as { input: 0.2, output: 0.8 }.`);
+    } else {
+      for (const [key, value] of Object.entries(model.price)) {
+        const where = at(at(path, "price"), key);
+        if (!PRICE_FIELDS.includes(key)) report(where, `Unknown price field ${shown(key)}. Use ${PRICE_FIELDS.join(", ")}.`);
+        else if (typeof value !== "number" || !Number.isFinite(value) || value < 0) report(where, `${key} must be a number of 0 or more, US dollars per million tokens; it is ${shown(value)}.`);
+      }
+      completed.price = { ...model.price };
+    }
   }
   unknownFields(model, MODEL_FIELDS, path, report, (key) => `Unknown model field ${shown(key)}. Use ${MODEL_FIELDS.join(", ")}.`);
   return completed;

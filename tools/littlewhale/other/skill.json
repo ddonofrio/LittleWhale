@@ -1,0 +1,34 @@
+{
+  "id": "skill",
+  "name": "Skill",
+  "summary": "Loads the instructions of a skill from the session's skill catalog, a page at a time, or another file of the skill's folder.",
+  "category": "other",
+  "source": "engine/tools/skills/plugin.mjs",
+  "availability": "Given to an agent that lists it while the harness's skills are on; the system prompt then lists the skills.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/skill.md",
+  "guidance": [
+    "vendor/deepseek-harness/reminders/skill-catalog.md",
+    "vendor/unsloth-studio/chat/system/agent-skills-catalog.md"
+  ],
+  "parameters": [
+    {
+      "name": "name",
+      "type": "string",
+      "required": true,
+      "description": "The exact skill name from the available skills list."
+    },
+    {
+      "name": "resource",
+      "type": "string",
+      "required": false,
+      "description": "Relative path of a file inside the skill's folder, never a chat attachment. Defaults to SKILL.md."
+    },
+    {
+      "name": "offset",
+      "type": "integer",
+      "required": false,
+      "description": "Character offset for the next page. Defaults to 0."
+    }
+  ]
+}

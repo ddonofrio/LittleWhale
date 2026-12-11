@@ -7,7 +7,7 @@
 // surface's definitions, keeping the nested calls' approvals, pre-execute policy, guards, and dispatch logs.
 // runtime/tool-surface.mjs installs this executor in ptc mode; this module does not decide when.
 import { importDsh } from "../../runtime/dsh.mjs";
-import { boundDefinitions, registeredName, sameDefinitions, withParallelLimit } from "../../runtime/surface.mjs";
+import { boundDefinitions, registeredName, sameDefinitions, withDynamic, withParallelLimit } from "../../runtime/surface.mjs";
 
 /** The one tool a program-presented agent calls directly (DeepSeek Harness's `RUN_CODE_NAME`). */
 export const RUN_CODE = "run_code";
@@ -80,12 +80,13 @@ export function programTools(build) {
 /**
  * The executor of one preset whose agents' tools are programs.
  * @param {import("@deepseek-ai/cordis").Context} ctx  the preset's context
- * @param {{ surface: Record<string, { from: string }>, maxParallel: number, limited: boolean, limits?: { maxSubCallsPerMinute?: number } }} options
+ * @param {{ surface: Record<string, { from: string }>, dynamic?: import("../../runtime/surface.mjs").Dynamic, maxParallel: number, limited: boolean, limits?: { maxSubCallsPerMinute?: number } }} options
  *   `limited`: a feature set `maxParallel`, which then replaces the loop's limit for the program calls of one step;
- *   `limits`: a feature's nested-call rate, over `PTC_LIMITS`
+ *   `limits`: a feature's nested-call rate, over `PTC_LIMITS`; `dynamic`: tools registered while the node runs that
+ *   programs reach too (runtime/surface.mjs `withDynamic`)
  * @returns {Promise<object>}  a DeepSeek Harness ToolExecutor
  */
-export async function createPtcExecutor(ctx, { surface, maxParallel, limited, limits }) {
+export async function createPtcExecutor(ctx, { surface, dynamic = [], maxParallel, limited, limits }) {
   const rate = limits?.maxSubCallsPerMinute;
   const programLimits = Number.isInteger(rate) && rate >= 1 ? { ...PTC_LIMITS, maxSubCallsPerMinute: rate } : PTC_LIMITS;
   const [{ projectToolSchema, ToolNotFoundError }, { ToolExecutionPipeline, executeToolBatch }, { renderToolsSdk }, { createRunCodeTool }] = await Promise.all([
@@ -104,14 +105,16 @@ export async function createPtcExecutor(ctx, { surface, maxParallel, limited, li
     const found = runtime();
     return createRunCodeTool(ctx, { name: RUN_CODE, description: runCodeDescription(found.programFormat), runtime: found, tools: definitions, limits: programLimits });
   });
+  /** The surface with the dynamic tools an agent sees now. */
+  const surfaceOf = (visible) => withDynamic(surface, dynamic, visible);
   /** The program tool over what an agent sees now. */
-  const runCodeFor = (visible) => programTool(boundDefinitions(surface, visible));
+  const runCodeFor = (visible) => programTool(boundDefinitions(surfaceOf(visible), visible));
 
   const pipeline = new ToolExecutionPipeline(ctx, {
     get(called, scope, toolSet) {
       if (called === RUN_CODE) return runCodeFor(tools.definitions(scope, toolSet));
       // A surface tool resolves, so the refusal below can say where to call it from; anything else is unknown.
-      const from = registeredName(surface, called);
+      const from = registeredName(surface, called) ?? (dynamic.length ? registeredName(surfaceOf(tools.definitions(scope, toolSet)), called) : undefined);
       return from === undefined ? undefined : tools.executable(from, scope, toolSet);
     },
     reject(called, nested) {
@@ -128,7 +131,7 @@ export async function createPtcExecutor(ctx, { surface, maxParallel, limited, li
         interpolate: false,
         text: (visible) =>
           renderToolsSdk(
-            boundDefinitions(surface, visible).map((definition) => ({ ...projectToolSchema(definition, false), output: definition.output.schema })),
+            boundDefinitions(surfaceOf(visible), visible).map((definition) => ({ ...projectToolSchema(definition, false), output: definition.output.schema })),
             runtime().programFormat,
           ),
       },

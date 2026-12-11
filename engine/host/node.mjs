@@ -2,9 +2,10 @@
 // connects the bridge, waits for the health report, and then turns the client's calls into SDK prompts and bridge
 // requests, and the runtime's notifications into events. Each send reaches the runtime at once, in order, and is
 // answered by the lead's turn that takes it up (host/sends.mjs). Approvals and questions become `interaction`
-// events that wait for `node.answer`; what the client did not declare it can answer is refused at once. An approval
-// comes either from the approval-flow feature over the bridge, with its choices and expiry (host/approvals.mjs), or
-// from DeepSeek Harness's own channel, which can only allow once or reject.
+// events that wait for `node.answer`, as do calls to the tools the client runs (the client-tools feature's); what
+// the client did not declare it can answer is refused at once. An approval comes either from the approval-flow
+// feature over the bridge, with its choices and expiry (host/approvals.mjs), or from DeepSeek Harness's own channel,
+// which can only allow once or reject.
 import { randomUUID } from "node:crypto";
 import { EngineError } from "../errors.mjs";
 import { answerOf } from "./answer.mjs";
@@ -32,7 +33,7 @@ export function newSessionId() {
 
 /** An answer for a send that never ran. */
 function emptyAnswer(session, fields) {
-  return { text: "", error: false, stopped: false, interrupted: false, reason: "completed", session, usage: { input: 0, output: 0, cached: 0 }, ...fields };
+  return { text: "", error: false, stopped: false, interrupted: false, reason: "completed", session, usage: { input: 0, output: 0, cached: 0 }, cost: null, ...fields };
 }
 
 /**
@@ -59,8 +60,8 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
   let status = "idle";
   let closed = null;
   let session = resumed ?? newSessionId();
-  /** The sends not yet answered, and where the lead's log says each message went. */
-  const ledger = createSendLedger();
+  /** The sends not yet answered, and where the lead's log says each message went; a new one when the lead changes session. */
+  let ledger = createSendLedger();
   /** Prompts reach the runtime one at a time, in the order sent. */
   let delivery = Promise.resolve();
   let epoch = 0;
@@ -123,12 +124,15 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
   setBridgeHandlers({
     onNotification: (method, params) => {
       if (method === "approval-close") return closeApproval(params);
+      if (method === "client-tool-close") return closeClientTool(params);
       // Notifications the engine itself answers, such as a scheduled run's end (host/schedules.mjs).
       if (Object.hasOwn(hostNotifications, method)) return hostNotifications[method](params);
       return onNotification(method, params);
     },
     onRequest: (method, params) => {
       if (method === "approval") return askApproval(params);
+      if (method === "client-tool") return askClientTool(params);
+      if (method === "lead-session") return switchLead(params);
       // Requests the engine itself answers, such as the schedule tools' (host/schedules.mjs).
       if (Object.hasOwn(hostRequests, method)) return hostRequests[method](params);
       throw Object.assign(new Error(`The host does not answer "${method}".`), { code: "UNKNOWN_METHOD" });
@@ -235,6 +239,76 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
     if (!interaction) return;
     const outcome = ["allowed", "rejected", "cancelled"].includes(params.outcome) ? params.outcome : "cancelled";
     closeInteraction(interactionId, interaction.settle({ closed: outcome }));
+  }
+
+  /**
+   * A feature moves the lead to another session of this runtime, such as the branch a revert made (the
+   * file-history-revert feature): the runtime resumes it, and later sends go there. Refused while the lead works,
+   * and when `previous` is not the lead's session.
+   * @param {{ session: string, previous: string }} params
+   * @returns {Promise<{ switched: boolean, session: string }>}
+   */
+  async function switchLead(params) {
+    if (closed || typeof params?.session !== "string" || params.previous !== session) return { switched: false, session };
+    if (ledger.pending().length) throw Object.assign(new Error("The lead is working; its session cannot change now."), { code: "BUSY" });
+    await client.resumeSession(params.session);
+    const previous = session;
+    session = params.session;
+    // Turn numbers continue in the new session, so the old session's ended turns must not answer its sends.
+    ledger = createSendLedger();
+    hub.emit("lead-session", { session, previous });
+    return { switched: true, session };
+  }
+
+  /** The interaction of each client tool call the client-tools feature handed over, by its key. */
+  const clientToolKeys = new Map();
+
+  /**
+   * A call to a tool the client declared, which the client-tools feature hands over (api.md, "Client tools"): with no
+   * client tools, it is unavailable at once; otherwise it waits for the client's answer, or expires after the seconds
+   * it gives.
+   * @param {{ key: string, session: string | null, tool: string, call: string, arguments: unknown, expiresAfter: number | null }} params
+   * @returns {Promise<{ outcome: "answered" | "expired" | "unavailable" | "cancelled", text?: string, error?: boolean }>}
+   */
+  function askClientTool(params) {
+    if (!capabilities.tools?.length || closed) return Promise.resolve({ outcome: "unavailable" });
+    const seconds = Number.isFinite(params.expiresAfter) && params.expiresAfter > 0 ? params.expiresAfter : null;
+    const fields = { session: params.session ?? null, tool: params.tool, call: params.call ?? null, arguments: params.arguments ?? {}, expiresAt: expiresAt(Date.now(), seconds) };
+    return new Promise((resolve) => {
+      let timer = null;
+      const interactionId = openInteraction("tool", fields, (response) => {
+        clearTimeout(timer);
+        clientToolKeys.delete(params.key);
+        if (response === null || response.closed) {
+          resolve({ outcome: "cancelled" });
+          return "cancelled";
+        }
+        if (response.expired) {
+          resolve({ outcome: "expired" });
+          return "expired";
+        }
+        resolve({ outcome: "answered", text: response.text, error: response.error === true });
+        return "answered";
+      });
+      if (!interactions.has(interactionId)) return;
+      if (params.key !== undefined) clientToolKeys.set(params.key, interactionId);
+      if (seconds !== null) {
+        timer = setTimeout(() => {
+          const interaction = interactions.get(interactionId);
+          if (interaction) closeInteraction(interactionId, interaction.settle({ expired: true }));
+        }, seconds * 1000);
+      }
+    });
+  }
+
+  /**
+   * The client-tools feature withdrew a call it handed over: the call was stopped.
+   * @param {{ key: string }} params
+   */
+  function closeClientTool(params) {
+    const interactionId = clientToolKeys.get(params?.key);
+    const interaction = interactionId && interactions.get(interactionId);
+    if (interaction) closeInteraction(interactionId, interaction.settle({ closed: true }));
   }
 
   client.start();
@@ -445,6 +519,9 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
       if (interaction.kind === "approval") {
         const problem = approvalAnswerProblem(interaction.offer, response);
         if (problem) throw new EngineError("INVALID_REQUEST", problem);
+      }
+      if (interaction.kind === "tool" && typeof response?.text !== "string") {
+        throw new EngineError("INVALID_REQUEST", "A tool call is answered with { text }, the tool's result, and error: true when it failed.");
       }
       if (interaction.kind === "question" && !response?.cancelled && !Array.isArray(response?.answers)) {
         throw new EngineError("INVALID_REQUEST", "A question is answered with { answers: [{ id, selected }] }, or { cancelled: true }.");

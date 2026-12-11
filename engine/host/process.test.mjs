@@ -14,3 +14,10 @@ test("a provider key in the patch or the environment stops the engine, without p
   assert.throws(() => assertNoSecret('{"key":"sk-very-secret"}', { openrouter: "sk-very-secret" }, "the patch"), (error) => /provider "openrouter" would reach the patch/.test(error.message) && !error.message.includes("sk-very-secret"));
   assert.doesNotThrow(() => assertNoSecret("nothing here", { openrouter: "sk-very-secret" }, "the patch"));
 });
+
+test("an MCP server's secret in the patch or the environment stops the engine, without printing it", () => {
+  const secrets = { "mcp:gh": { headers: { Authorization: "Bearer gh-very-secret" }, env: { TOKEN: "env-very-secret" } } };
+  assert.throws(() => assertNoSecret("Bearer gh-very-secret", secrets, "the patch"), (error) => /secret headers.Authorization of "mcp:gh" would reach the patch/.test(error.message) && !error.message.includes("gh-very-secret"));
+  assert.throws(() => assertNoSecret("x=env-very-secret", secrets, "the runtime's environment"), /env\.TOKEN/);
+  assert.doesNotThrow(() => assertNoSecret("nothing here", secrets, "the patch"));
+});

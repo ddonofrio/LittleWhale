@@ -36,6 +36,8 @@ export async function apply(ctx, config) {
   const waiters = new Map();
 
   const toolError = (code, message) => new HarnessError(message, code);
+  /** Launches a swarm made: counted in this node, from those of a continued root's log when it has made none here. */
+  const launchesOf = (swarmId) => launched.get(swarmId) ?? registry.restoredOf?.(swarmId).length ?? 0;
   const keyOf = (instance) => (config.parallelScope === "tree" ? `tree:${instance.tree}` : `swarm:${instance.swarmId}`);
   const depthOf = (agent) => agent.session.header?.delegationDepth ?? 0;
 
@@ -162,7 +164,7 @@ export async function apply(ctx, config) {
       mode: fork ? "all" : record.mode,
       depth: depthOf(caller),
       maxDepth: config.maxDepth,
-      launched: launched.get(swarm.id) ?? 0,
+      launched: launchesOf(swarm.id),
       running: running.get(key)?.size ?? 0,
       parallel: swarm.subagents.parallel,
     });
@@ -183,7 +185,7 @@ export async function apply(ctx, config) {
       tree: callerInstance.tree,
       label,
     });
-    launched.set(swarm.id, (launched.get(swarm.id) ?? 0) + 1);
+    launched.set(swarm.id, launchesOf(swarm.id) + 1);
     start(instance);
     let activation;
     try {
@@ -203,7 +205,7 @@ export async function apply(ctx, config) {
       });
     } catch (error) {
       registry.forget(childId);
-      launched.set(swarm.id, (launched.get(swarm.id) ?? 1) - 1);
+      launched.set(swarm.id, launchesOf(swarm.id) - 1);
       finish(childId, null);
       throw error;
     }
@@ -238,7 +240,7 @@ export async function apply(ctx, config) {
    * @returns {Promise<{ taskId: string, state: "running" | "completed" | "error", text: string }>}
    */
   async function resume({ caller, taskId, prompt, background, signal }) {
-    const instance = registry.byName(taskId);
+    const instance = registry.launchedByName?.(taskId) ?? registry.byName(taskId);
     if (!config.resumeChild) throw toolError("RESUME_DISABLED", "This harness does not let a finished subagent be continued; launch a new one.");
     if (!instance || instance.parent !== String(caller.id)) throw toolError("UNKNOWN_TASK", unknownTaskText(taskId));
     if (runningKey.has(instance.session)) throw toolError("TASK_RUNNING", `${taskId} is still working. Wait for its answer, or send it a message with send_message.`);
@@ -286,7 +288,7 @@ export async function apply(ctx, config) {
       const instance = registry.instanceOf(caller);
       const swarm = registry.swarm(instance?.swarmId ?? null);
       if (!instance || !swarm) return null;
-      return { launched: launched.get(swarm.id) ?? 0, serial: swarm.subagents.serial, running: running.get(keyOf(instance))?.size ?? 0, parallel: swarm.subagents.parallel };
+      return { launched: launchesOf(swarm.id), serial: swarm.subagents.serial, running: running.get(keyOf(instance))?.size ?? 0, parallel: swarm.subagents.parallel };
     },
     /** Whether a subagent is running now. */
     isRunning: (session) => runningKey.has(String(session)),

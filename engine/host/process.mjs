@@ -1,6 +1,6 @@
 // What the runtime child is started with: its environment (the parent's, scrubbed of secrets by DeepSeek Harness's
 // own `scrubbedParentEnv`, plus what compile adds), the patch file in the node's folder, and the SDK client that
-// spawns it. It checks that no provider key reached either. Starting and speaking to the child is the SDK client's.
+// spawns it. It checks that no secret (a provider's key, an MCP server's environment value or header) reached either. Starting and speaking to the child is the SDK client's.
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -50,6 +50,16 @@ export function assertNoSecret(text, secrets, where) {
   for (const [provider, key] of Object.entries(secrets ?? {})) {
     if (typeof key === "string" && key.length >= 4 && text.includes(key)) {
       throw new Error(`The key of provider "${provider}" would reach ${where}; the engine keeps keys on the host. This is a bug in the engine.`);
+    }
+    // An MCP server's secrets (`mcp:<name>`: { env, headers }) reach the runtime only over the bridge.
+    if (key !== null && typeof key === "object") {
+      for (const [field, values] of Object.entries(key)) {
+        for (const [name, value] of Object.entries(values ?? {})) {
+          if (typeof value === "string" && value.length >= 4 && text.includes(value)) {
+            throw new Error(`The secret ${field}.${name} of "${provider}" would reach ${where}; the engine gives it to the runtime over the bridge only. This is a bug in the engine.`);
+          }
+        }
+      }
     }
   }
 }

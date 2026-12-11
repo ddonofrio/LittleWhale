@@ -1,11 +1,54 @@
 // The tool surface of one agent preset, as pure functions: the model sees exactly the tools its agent was given,
 // each under its library id, and a call by a library id runs the tool its family registered under another name.
-// runtime/tool-surface.mjs wires these into DeepSeek Harness's tool executor.
+// Tools that are not in the library and appear while the node runs (an MCP server's) join the surface by the prefix
+// of their registered name (`withDynamic`); one that a visible tool defers (`DEFERS`) joins only once a copy marked
+// `LOADED` is registered for the agent. runtime/tool-surface.mjs wires these into DeepSeek Harness's tool executor.
 
 /**
  * A surface: library id → the name the tool is registered under.
  * @typedef {Record<string, { from: string }>} Surface
  */
+
+/**
+ * Tools registered while the node runs that join the surface: each registered tool whose name starts with `prefix`
+ * is offered under its own name, its description led by `label` when one is given.
+ * @typedef {{ prefix: string, label?: string }[]} Dynamic
+ */
+
+/**
+ * Set on a tool definition that stands for others: the name prefixes whose tools it defers. While it is visible, a
+ * dynamic tool under one of them is offered only as a copy marked `LOADED`.
+ */
+export const DEFERS = Symbol.for("littlewhale.surface.defers");
+
+/** Set on the copy of a deferred tool registered for one agent once it loaded the tool. */
+export const LOADED = Symbol.for("littlewhale.surface.loaded");
+
+/**
+ * The surface with the dynamic tools an agent sees now added, by registered name, after the listed tools. A name the
+ * surface already lists keeps its entry. A tool under a prefix some visible surface tool defers is added only when it
+ * is a loaded copy.
+ * @template {{ name: string }} T
+ * @param {Surface} surface
+ * @param {Dynamic | undefined} dynamic
+ * @param {readonly T[]} registered  the tools visible in the agent's scope
+ * @returns {Record<string, { from: string, label?: string }>}
+ */
+export function withDynamic(surface, dynamic, registered) {
+  if (!dynamic?.length) return surface;
+  const byName = new Map(registered.map((tool) => [tool.name, tool]));
+  const deferred = [];
+  for (const { from } of Object.values(surface)) deferred.push(...(byName.get(from)?.[DEFERS] ?? []));
+  const added = {};
+  for (const tool of [...registered].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    if (Object.hasOwn(surface, tool.name)) continue;
+    const entry = dynamic.find(({ prefix }) => tool.name.startsWith(prefix));
+    if (!entry) continue;
+    if (deferred.some((prefix) => tool.name.startsWith(prefix)) && !tool[LOADED]) continue;
+    added[tool.name] = { from: tool.name, ...(entry.label ? { label: entry.label } : {}) };
+  }
+  return { ...surface, ...added };
+}
 
 /**
  * The registered tools the model is offered, each renamed to its library id, in the surface's order. A tool the

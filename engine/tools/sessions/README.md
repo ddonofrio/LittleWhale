@@ -24,7 +24,7 @@ agents: [{ id: "historian", tools: ["list_session", "session_search", "session_e
 
 ## How it works
 
-The platform's session index never opens, so it cannot search. `compile` mounts, in the agent's preset, a group (`lw-sessions`, isolating `sessionQuery`) with an index of its own, `@deepseek-ai/dsh-session-query-sqlite` (in memory, opened at the first search), and the tool plugins `tool-session-list` and the experimental `tool-session-query`. `tool-session-list` is named by its file URL (`dshPluginURL` in [`runtime/dsh.mjs`](../../runtime/dsh.mjs)): its bare package name does not resolve from a preset's rows.
+The platform's session index never opens, so it cannot search. `compile` mounts, in the agent's preset, a group (`lw-sessions`, isolating `sessionQuery`) with an index of its own, `@deepseek-ai/dsh-session-query-sqlite` (in memory, opened at the first search; with the [session-store](../../features/session-store/README.md) feature mounted and its `sessionSearch` off, `openAt: never`, so `session_search` and `session_event_search` answer that search is off while the other tools work), and the tool plugins `tool-session-list` and the experimental `tool-session-query`. `tool-session-list` is named by its file URL (`dshPluginURL` in [`runtime/dsh.mjs`](../../runtime/dsh.mjs)): its bare package name does not resolve from a preset's rows.
 
 ## What it took from which project
 

@@ -42,6 +42,16 @@
  * @property {number} [contextWindow]  tokens, from a provider's listing, for models the runtime's catalog does not describe
  * @property {number} [maxOutput]  tokens the model may write in one answer, from a provider's listing
  * @property {("text" | "image")[]} input  what the model reads; `["text"]` when the definition leaves it out
+ * @property {Price} [price]  what the model costs, which the cost-accounting feature prefers to the runtime's catalog
+ */
+
+/**
+ * What a model costs, in US dollars per million tokens. A field left out costs nothing.
+ * @typedef {object} Price
+ * @property {number} [input]  uncached prompt tokens
+ * @property {number} [output]  answer tokens, reasoning included
+ * @property {number} [cacheRead]  prompt tokens read from the provider's cache
+ * @property {number} [cacheWrite]  prompt tokens written to the provider's cache
  */
 
 /**
@@ -54,6 +64,21 @@
  * @property {AgentModel[]} models
  * @property {string} prompt  the system prompt
  * @property {string[]} tools  tool ids, each listed by some tool family
+ * @property {string[]} [mcpServers]  the names of the definition's MCP servers whose tools the agent is given
+ */
+
+/**
+ * An MCP server the definition's agents may be given (definition/mcp-servers.mjs). It holds no secret: environment
+ * values and headers are given to `engine.open` in `secrets`, under `mcp:<name>`.
+ * @typedef {object} McpServer
+ * @property {string} name  1 to 32 letters, digits, `-`, `_`; its tools are named `mcp__<name>__<tool>`
+ * @property {string} title  shown before each of its tools' descriptions; the name when left out
+ * @property {"stdio" | "http"} transport  a local command the engine starts, or an address over Streamable HTTP
+ * @property {string} [command]  stdio: the program
+ * @property {string[]} [args]  stdio: its arguments
+ * @property {string} [cwd]  stdio: its working folder, relative to the environment; the environment when empty
+ * @property {string} [url]  http: the server's address
+ * @property {boolean} enabled  false keeps the server's entry without starting it
  */
 
 /**
@@ -107,6 +132,7 @@
  * @property {Swarm[]} swarms
  * @property {Record<string, Record<string, unknown>>} options  feature id → option id → value
  * @property {Record<string, Record<string, Record<string, unknown>>>} agentOptions  agent id → feature id → option id → value, for options declared `perAgent`
+ * @property {McpServer[]} [mcpServers]  the MCP servers its agents may be given; present only when the definition gives them
  */
 
 /**

@@ -20,6 +20,13 @@ test("the session tools run on an isolated session index of their own that searc
   ]);
 });
 
+test("with the session-store feature's sessionSearch off, the index does not search", () => {
+  const openAt = (options) => sessions.compile({ tools: ["session_search"], options }).preset[0].config[0].config.openAt;
+  assert.equal(openAt({ "session-store": { sessionSearch: false } }), "never");
+  assert.equal(openAt({ "session-store": { sessionSearch: true } }), "first-search");
+  assert.equal(openAt({}), "first-search");
+});
+
 test("only the plugins of the tools asked for are mounted", () => {
   assert.deepEqual(sessionRows(["list_session"])[0].config.map((row) => row.id), ["lw-session-index", "lw-tool-session-list"]);
   assert.deepEqual(sessionRows(["session_search"])[0].config.map((row) => row.id), ["lw-session-index", "lw-tool-session-query"]);

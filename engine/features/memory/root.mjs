@@ -1,0 +1,100 @@
+// The memory feature's Cordis plugin at the root of a node. Before a `memory_write` of an agent whose memory is on
+// runs, it applies Unsloth Studio's rules to the swarm's memory (rules.mjs `saveDecision`): the value the key
+// already holds is not saved again, and the model reads the unchanged reply; a save past the size limit is refused
+// with the Memory is full sentence. In `digest` mode, when an agent goes idle after a turn, it asks a model for
+// Kilo Code's digest of the turn's last messages and keeps it, redacted, under `digest.<agent name>` in the same
+// memory, through the swarm-shared-state feature's store. The client hears of each digest as a `feature` event.
+import { importDsh } from "../../runtime/dsh.mjs";
+import { presetOf } from "../provider-connections/agent-models.mjs";
+import { DIGEST_KEY_PREFIX, digestRequestText, FULL_TEXT, parseDigestAnswer, saveDecision, unchangedText } from "./rules.mjs";
+
+/** Cordis plugin name. */
+export const name = "littlewhale-memory";
+
+/** The bridge, the tool registry, the model service, and the preset registry (to tell agents apart). */
+export const inject = ["littlewhale", "tools", "llm", "agentPresets"];
+
+/**
+ * The sentence a client is told when a digest could not be written.
+ * @param {string} agentName
+ * @param {string} reason
+ * @returns {string}
+ */
+export function digestFailedText(agentName, reason) {
+  return `The memory digest of ${agentName}'s turn was not kept: ${reason}`;
+}
+
+/**
+ * @param {import("@deepseek-ai/cordis").Context} ctx
+ * @param {{ agents: Record<string, { mode: string, scopeBytes: number | null }>, captureRoute: { provider: string, model: string } | null }} config
+ */
+export async function apply(ctx, config) {
+  const [{ createUserMessage, BlockAssembler }] = await Promise.all([importDsh("llm/llm/lib/index.js")]);
+  const ownOf = (agent) => config.agents[presetOf(ctx, agent)] ?? null;
+  const notice = (text) => ctx.littlewhale.emit("notice", { level: "warn", text, feature: "memory" });
+
+  ctx.on("tools/pre-execute", async (exec, next) => {
+    if (exec.name !== "memory_write" || !exec.agent) return next();
+    const own = ownOf(exec.agent);
+    const state = ctx.get("littlewhaleSwarmState");
+    const { key, value } = exec.arguments ?? {};
+    if (!own || own.mode === "off" || !state || typeof key !== "string" || value === undefined) return next();
+    const swarmId = state.swarmFor(exec.agent, "episodic", "write");
+    if (!swarmId) return next();
+    const memory = await state.readMemory(swarmId);
+    const decision = saveDecision(memory.entries, key, String(value), own.scopeBytes);
+    if (decision === "unchanged") return { kind: "deny", reason: unchangedText(swarmId, key) };
+    if (decision === "full") return { kind: "deny", reason: FULL_TEXT };
+    return next();
+  });
+
+  /** Agents whose digest is being written, and the conversation length each was last digested at. */
+  const busy = new Set();
+  const digested = new Map();
+
+  /** One digest of an agent's latest turn. */
+  async function digest(agent) {
+    const state = ctx.get("littlewhaleSwarmState");
+    const id = String(agent.id);
+    const agentName = state?.nameOf(agent) ?? id;
+    if (!state) return notice(digestFailedText(agentName, "the swarm-shared-state feature, which keeps the memory, is not mounted."));
+    const swarmId = state.swarmFor(agent, "episodic", "write");
+    if (!swarmId) return notice(digestFailedText(agentName, "its swarm does not let it write the memory."));
+    const messages = agent.session.deriveMessages();
+    if (digested.get(id) === messages.length || !messages.some((message) => message.role === "assistant")) return;
+    digested.set(id, messages.length);
+    const key = `${DIGEST_KEY_PREFIX}${agentName}`;
+    const memory = await state.readMemory(swarmId);
+    const route = config.captureRoute ?? ctx.get("littlewhaleAuxiliary")?.route(agent) ?? agent.model.current();
+    if (!route) return notice(digestFailedText(agentName, "no model is set for it."));
+    const assembler = new BlockAssembler();
+    const request = {
+      provider: route.provider,
+      model: route.model,
+      messages: [createUserMessage({ content: [{ type: "text", text: digestRequestText(messages, memory.entries[key] ?? "") }], source: { kind: "littlewhale-memory" } })],
+      sessionId: agent.session.id,
+      purpose: "memory",
+    };
+    for await (const chunk of ctx.llm.stream(request)) assembler.push(chunk);
+    if (assembler.finish.kind === "error" || assembler.finish.kind === "aborted") return notice(digestFailedText(agentName, String(assembler.finish.failure?.message ?? "the model returned an error.")));
+    const value = parseDigestAnswer(assembler.blocks().filter((block) => block.type === "text").map((block) => block.text).join("\n"));
+    if (!value) return;
+    const decision = saveDecision(memory.entries, key, value, ownOf(agent)?.scopeBytes ?? null);
+    if (decision === "unchanged") return;
+    if (decision === "full") return notice(digestFailedText(agentName, FULL_TEXT));
+    const result = await state.changeMemory(swarmId, key, value, agent);
+    if (!result.ok) return notice(digestFailedText(agentName, result.message));
+    ctx.littlewhale.emit("memory-digest", { feature: "memory", session: id, key });
+  }
+
+  ctx.on("agent/status", ({ agent, status }) => {
+    if (status !== "idle" || ownOf(agent)?.mode !== "digest") return;
+    const id = String(agent.id);
+    if (busy.has(id)) return;
+    busy.add(id);
+    digest(agent)
+      .catch((error) => notice(digestFailedText(id, String(error?.message ?? error))))
+      .finally(() => busy.delete(id));
+  });
+  ctx.on("agent/disposed", ({ agent }) => digested.delete(String(agent.id)));
+}

@@ -125,8 +125,8 @@ test("each old run option goes to the engine option that does its job now", () =
   assert.deepEqual(runOptions({ repeatAction: "off", maxSteps: null, maxToolCallsPerMessage: null, toolOutputMaxLines: null }).values, { "step-limit": { maxSteps: null }, "repeated-calls": { repeatDetection: "off" } });
 });
 
-test("each old compaction option goes to its engine option; pruning before a summary has none", () => {
-  const mapped = compactionOptions({ auto: true, strategy: "rolling", thresholdPercent: 70, retainPercent: 20, headroomPercent: 25, tailTurns: 2, reservedTokens: 20000, summaryMaxTokens: 100, compactionRetries: 12, overflowRetries: 2, pruneToolResults: true });
+test("each old compaction option goes to its engine option, pruning to tool-result pruning under pressure", () => {
+  const mapped = compactionOptions({ auto: true, strategy: "rolling", thresholdPercent: 70, retainPercent: 20, headroomPercent: 25, tailTurns: 2, reservedTokens: 20000, summaryMaxTokens: 100, compactionRetries: 12, overflowRetries: 2, pruneToolResults: true, pruneThresholdChars: 6000, pruneHeadChars: 2000, pruneTailChars: 800 });
   assert.deepEqual(mapped.values, {
     "compaction-triggers": { autoCompact: true, thresholdPercent: 70, overflowRetries: 2 },
     "compaction-strategy": { compactionStrategy: "rolling" },
@@ -135,9 +135,10 @@ test("each old compaction option goes to its engine option; pruning before a sum
     "token-budget": { reserveMaxTokens: 20000 },
     "summary-compaction": { summaryMaxTokens: 256 },
     "compaction-limits-and-refusals": { compactionAttempts: 10 },
+    "tool-result-pruning": { pruneToolResults: "headTail", pruneWhen: "underPressure", pruneThresholdChars: 6000, pruneHeadChars: 2000, pruneTailChars: 800 },
   });
-  assert.equal(mapped.dropped.length, 1);
-  assert.equal(compactionOptions({ pruneToolResults: false }).dropped.length, 0);
+  assert.deepEqual(mapped.dropped, []);
+  assert.deepEqual(compactionOptions({ pruneToolResults: false }).values, { "tool-result-pruning": { pruneToolResults: "off", pruneWhen: "underPressure" } });
 });
 
 test("an old harness becomes its old preset's values, with each old option at the engine option that does its job", () => {
@@ -148,6 +149,8 @@ test("an old harness becomes its old preset's values, with each old option at th
   expected["repeated-calls"].repeatAction = "skip";
   expected["text-tool-calls"].textToolCalls = true;
   expected["compaction-triggers"].thresholdPercent = 60;
+  expected["tool-result-pruning"].pruneToolResults = "headTail";
+  expected["tool-result-pruning"].pruneWhen = "underPressure";
   assert.deepEqual(converted, { name: "Kilo-like", swarmIds: [SWARM.id], options: expected, agentOptions: {} });
   assert.deepEqual(checkDefinition({ version: 1, options: converted.options }, { features, families }).problems.filter((problem) => problem.path.startsWith("options")), []);
 });

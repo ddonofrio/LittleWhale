@@ -123,7 +123,7 @@ export function openExchange({ request, response, node, route, target, agents, l
   Object.defineProperty(context, "keys", { value: Object.freeze([...(node.routes?.values() ?? [])].map((each) => each.apiKey).filter(Boolean)), enumerable: false });
   /** @type {Summary} */
   const summary = {
-    node: node.name, route: route.id, path, model: null, session: labels.session, turn: labels.turn, step: labels.step, purpose: labels.purpose,
+    node: node.name, route: route.id, path, model: null, session: labels.session, turn: labels.turn, step: labels.step, purpose: labels.purpose, fields: labels.fields,
     status: 0, ms: 0, stream: false, aborted: false, timeout: null, closed: false, usage: null, malformedLabels: labels.malformed, transformErrors: [], notes: [],
   };
   const onError = (id, phase, error) => {

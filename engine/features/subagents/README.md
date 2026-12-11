@@ -46,4 +46,4 @@ The model reads (rules.mjs):
 - A denied tool called anyway fails as an unknown tool, not DeepSeek Harness's `DELEGATED_CALLER`.
 - The limit at the same time counts a subagent from launch to the end of its run; a background subagent that is idle and waiting for messages does not count.
 - `scriptedWorkflows` belongs to the workflow family.
-- The launch limits live in the node: continuing a session on a new node starts the counts again.
+- The launches in all are counted again, on a node that continues a session, from the launches its root's log records (the agent-definition feature's `launched` records); the subagents running at once start from none.

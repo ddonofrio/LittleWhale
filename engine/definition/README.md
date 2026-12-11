@@ -6,11 +6,12 @@ A definition is a plain JSON value that says everything about a harness: its pro
 
 | File | Holds |
 |---|---|
-| [`types.mjs`](types.mjs) | The JSDoc shapes: `Definition`, `Provider`, `Agent`, `AgentModel`, `Swarm`, `Feature`, `Option`, `Behavior`, `ToolFamily`, `Tool`, `Problem` |
+| [`types.mjs`](types.mjs) | The JSDoc shapes: `Definition`, `Provider`, `Agent`, `AgentModel`, `Swarm`, `Feature`, `Option`, `Behavior`, `ToolFamily`, `Tool`, `Problem`, `McpServer` |
 | [`options.mjs`](options.mjs) | The option kinds, `validValue`, `allowedText`, `problemsOfFeature`, `problemsOfFamily` |
 | [`presets.mjs`](presets.mjs) | `PRESETS` (each with its id, label, and a one-line summary), `DEFAULT_PRESET`, `presetValues`, `matchPreset` |
 | [`arguments.mjs`](arguments.mjs) | What a tool's arguments name, from its declaration (`paths`, `urls`, `commands`, `readOnly`): `pathsOfCall`, `urlsOfCall`, `commandsOfCall`, `toolDeclarations`, `globRoot`, `patchPaths`, and `problemsOfArguments`, which `problemsOfFamily` reports |
 | [`check.mjs`](check.mjs) | `checkDefinition`, `leadOf`, and the limits and memory types a swarm keeps |
+| [`mcp-servers.mjs`](mcp-servers.mjs) | `checkMcpServers` and `checkAgentMcpServers`: the MCP servers of a definition and the servers each agent is given |
 
 ## How to use it
 
@@ -113,9 +114,11 @@ The tools and options above are only accepted once a family lists `read`, `grep`
 | `models[].name` | A string, when given: what a provider's listing calls the model | |
 | `models[].contextWindow`, `maxOutput` | Integers of 1 or more, when given: tokens, from a provider's listing | |
 | `models[].input` | An array of `"text"` and `"image"`, each once | `["text"]` |
+| `models[].price` | An object of US dollars per million tokens: `input`, `output`, `cacheRead`, `cacheWrite`, each a number of 0 or more, each optional. Another key is a problem. The cost-accounting feature prefers it to the runtime's catalog | |
 | `models[].sampling` | An object: `temperature` 0–2, `topP` 0–1, `topK` an integer ≥ 0, `minP` 0–1, `presencePenalty` and `frequencyPenalty` −2–2, `repetitionPenalty` > 0, `maxTokens` an integer ≥ 1. Another key is a problem | |
 | other model fields | A problem | |
 | `agents[].tools` | An array of tool ids, each listed by some tool family, each once | `[]` |
+| `agents[].mcpServers` | An array of names of the definition's `mcpServers`, each once: the servers whose tools the agent is given | Left out of the completed agent when not given |
 | other agent fields | A problem | |
 | `swarms` | An array of 1 to 16 swarms. Each id unique and shaped like a provider id | |
 | `swarms[].name` | A string of at most 80 characters | Trimmed; `New Swarm` when empty or left out |
@@ -130,6 +133,7 @@ The tools and options above are only accepted once a family lists `read`, `grep`
 | other swarm, swarm agent, or subagents fields | A problem | |
 | `options` | `{ <feature id>: { <option id>: value } }`. An unknown feature or option is a problem; a value outside the option's kind and range is a problem naming what is allowed | Every option left out takes the preset's value |
 | `agentOptions` | `{ <agent id>: { <feature id>: { <option id>: value } } }`. The agent must exist, and the option must be declared `perAgent: true` | Kept as given |
+| `mcpServers` | An array of MCP servers: `name` (1 to 32 letters, digits, `-`, `_`; unique: its tools are `mcp__<name>__<tool>`), `title` (at most 80 characters), `transport` `stdio` (with `command`, optional `args` and `cwd`) or `http` (with an http(s) `url`), optional `enabled`. A field of the other transport, `env` or `headers` (secrets: [api.md](../docs/api.md#mcp-servers)), or another field is a problem | Left out of the completed definition when not given; `title` the name, `args` `[]`, `cwd` `""` (the environment), `enabled` `true` |
 | the lead | Some agent, in swarm order, starts on launch and has a model ([`leadOf`](check.mjs)) | |
 
 ### Option kinds

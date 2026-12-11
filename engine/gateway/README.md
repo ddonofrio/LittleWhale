@@ -157,6 +157,7 @@ Fields set for one request merge in the order set: a key set again replaces the 
 ```js
 {
   node, route, path, model, session, turn, step, purpose,
+  fields,           // the fields features set for this request (`x-littlewhale-request`); {} when none
   status,           // what the runtime got; 0 when it left before any
   ms, stream,       // how long the exchange took; whether the answer was an event stream
   aborted,          // the runtime dropped the connection before the answer ended

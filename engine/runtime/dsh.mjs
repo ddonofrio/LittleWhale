@@ -93,3 +93,87 @@ export function catalogChatModels(provider, vendor = currentVendor()) {
   catalogs.set(key, models);
   return models;
 }
+
+/**
+ * The file an `exports` map of a package's `package.json` gives a subpath, under the conditions an ES module import
+ * matches (`import`, `node`, `default`), or null when it gives none.
+ * @param {unknown} exports  the `exports` field
+ * @param {string} subpath  `.` or `./<path>`
+ * @returns {string | null}  relative to the package's folder
+ */
+export function exportTarget(exports, subpath) {
+  const pick = (entry) => {
+    if (typeof entry === "string") return entry;
+    if (Array.isArray(entry)) return entry.map(pick).find(Boolean) ?? null;
+    if (entry === null || typeof entry !== "object") return null;
+    for (const [condition, value] of Object.entries(entry)) {
+      if (condition === "import" || condition === "node" || condition === "default") {
+        const found = pick(value);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+  if (typeof exports === "string" || Array.isArray(exports)) return subpath === "." ? pick(exports) : null;
+  if (exports === null || typeof exports !== "object") return null;
+  const keyed = Object.keys(exports).some((key) => key.startsWith("."));
+  if (!keyed) return subpath === "." ? pick(exports) : null;
+  return Object.hasOwn(exports, subpath) ? pick(exports[subpath]) : null;
+}
+
+/**
+ * Import a package one of DeepSeek Harness's packages depends on, as that package resolves it: from its own
+ * `node_modules`, by its ES module entry. A test fixture that speaks a protocol DeepSeek Harness implements (an MCP
+ * server, for one) imports the same library this way.
+ * @param {string} folder  the depending package's folder under `packages/`, such as `mcp/mcp-client`
+ * @param {string} specifier  a package name with an optional subpath, such as `@modelcontextprotocol/server/stdio`
+ * @param {string} [vendor]
+ * @returns {Promise<any>}  the module's namespace
+ */
+export function importDshDependency(folder, specifier, vendor = currentVendor()) {
+  const parts = specifier.split("/");
+  const length = specifier.startsWith("@") ? 2 : 1;
+  const name = parts.slice(0, length).join("/");
+  const subpath = parts.length > length ? `./${parts.slice(length).join("/")}` : ".";
+  const root = realpathSync(join(vendor, "packages", folder, "node_modules", name));
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const target = manifest.exports === undefined ? (subpath === "." ? (manifest.module ?? manifest.main ?? "index.js") : subpath) : exportTarget(manifest.exports, subpath);
+  if (!target) throw new Error(`${name} does not export ${subpath} to an ES module import.`);
+  return import(pathToFileURL(join(root, target)).href);
+}
+
+const costs = new Map();
+
+/**
+ * The prices the installed pi-ai catalog gives one provider kind's models, by model id: US dollars per million
+ * tokens, as pi-ai's catalog writes them (`input`, `output`, `cacheRead`, `cacheWrite`). The catalog is the snapshot
+ * DeepSeek Harness was built with; nothing is fetched.
+ * @param {string} provider  the pi-ai provider id, such as `openrouter`
+ * @param {string} [vendor]
+ * @returns {Map<string, { input?: number, output?: number, cacheRead?: number, cacheWrite?: number }> | null}  null when
+ *   the catalog has no such provider
+ */
+export function catalogModelPrices(provider, vendor = currentVendor()) {
+  const key = `${vendor}\n${provider}`;
+  if (costs.has(key)) return costs.get(key);
+  let prices = null;
+  try {
+    const piAi = realpathSync(join(vendor, "packages/llm/llm-pi-ai/node_modules/@earendil-works/pi-ai"));
+    const file = join(piAi, "dist/providers/data", `${provider}.json`);
+    if (/^[\w.-]+$/.test(provider) && existsSync(file)) {
+      prices = new Map();
+      for (const byKey of Object.values(JSON.parse(readFileSync(file, "utf8")))) {
+        for (const model of Object.values(byKey)) {
+          if (model?.type !== "chat" || !model.id || !model.cost || prices.has(model.id)) continue;
+          const price = {};
+          for (const field of ["input", "output", "cacheRead", "cacheWrite"]) if (Number.isFinite(model.cost[field])) price[field] = model.cost[field];
+          prices.set(model.id, price);
+        }
+      }
+    }
+  } catch {
+    prices = null;
+  }
+  costs.set(key, prices);
+  return prices;
+}

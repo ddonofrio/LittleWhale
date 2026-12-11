@@ -169,6 +169,7 @@ The engine adds no package of its own. It uses Node's built-in modules and, thro
 | Package | Used by | For |
 |---|---|---|
 | DeepSeek Harness's own packages | `runtime/`, `host/` | The loop, sessions, tools, the SDK client |
+| `@modelcontextprotocol/server`, `@modelcontextprotocol/node`, `zod`, dependencies of DeepSeek Harness's MCP client (through `runtime/dsh.mjs` `importDshDependency`) | `features/mcp/e2e/fixture-server.mjs` | The MCP server the end-to-end tests run |
 
 ## What the engine does not do
 

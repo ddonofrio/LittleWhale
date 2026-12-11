@@ -9,10 +9,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { call, lastUserText, say, startScriptedModel } from "../../../engine/testing/scripted-model/index.mjs";
+import { call, lastUserText, say, startScriptedModel, systemText } from "../../../engine/testing/scripted-model/index.mjs";
 
 const SERVER = fileURLToPath(new URL("../../server.mjs", import.meta.url));
 const WRITE = "vendor/deepseek-harness/files/write.json";
+
+/**
+ * Whether a request titles the session (session-titles), which a preset may make beside the turn's. Such requests
+ * are answered by a route, so the script holds only the conversation's answers whatever a preset asks besides.
+ */
+const isTitle = (request) => /Create a concise title|You are a title generator/.test(systemText(request));
 
 /** Start the server on `home` and `port`; resolves once it listens, with a function that stops it. */
 async function startServer(home, port) {
@@ -78,7 +84,10 @@ test("a run's harness works on the engine: files, answer, steering, approval, tr
         ],
       },
     },
+    routes: [{ match: isTitle, respond: say("Writing files") }],
   });
+  /** The model's requests of the conversation, without those a preset makes besides it. */
+  const turns = () => model.requestsFor("lead").filter((request) => !isTitle(request));
   t.after(() => model.close());
 
   const port = 20_000 + Math.floor(Math.random() * 20_000);
@@ -116,7 +125,7 @@ test("a run's harness works on the engine: files, answer, steering, approval, tr
   await api("POST", `/api/runs/${run.id}/messages`, { text: "Write a.txt." });
   // A harness that cannot start answers with why, in red: the test says so at once instead of waiting.
   await until(async () => {
-    if (model.requestsFor("lead").length === 1) return true;
+    if (turns().length === 1) return true;
     const last = (await readRun()).messages.at(-1);
     if (last.error) throw new Error(`The harness could not start: ${last.text}`);
     return false;
@@ -146,7 +155,7 @@ test("a run's harness works on the engine: files, answer, steering, approval, tr
   const environment = (await api("GET", "/api/environments")).environments.find((item) => item.id === run.environmentId);
   assert.equal(await readFile(join(environment.folder, "a.txt"), "utf8"), "hello");
   assert.equal(await readFile(join(away, "b.txt"), "utf8"), "allowed");
-  const [, second] = model.requestsFor("lead");
+  const [, second] = turns();
   assert.ok(JSON.stringify(second.body.messages).includes("Mention the color blue."), "the steered message reached the second step");
 
   // The node's trace holds the turn, and names the agent behind its session.
@@ -165,7 +174,7 @@ test("a run's harness works on the engine: files, answer, steering, approval, tr
     return current.turn === "u" && current.messages.at(-1).text === "Still here." ? current : null;
   }, "the answer after the restart");
   assert.equal(again.sessions.h, answered.sessions.h);
-  const fourth = model.requestsFor("lead")[3];
+  const fourth = turns()[3];
   // A preset may add its own context around a message (Kilo's environment details): the message is there.
   assert.ok(lastUserText(fourth).includes("Are you there?"), "the message after the restart reached the model");
   assert.ok(JSON.stringify(fourth.body.messages).includes("Write a.txt."), "the conversation before the restart is still there");

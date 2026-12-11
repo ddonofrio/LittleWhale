@@ -28,16 +28,24 @@ export function promptTokens(body) {
 
 /**
  * The usage an answer reports: the step's own numbers, or the request's prompt tokens and the answer's estimated
- * completion tokens.
+ * completion tokens. Other fields the step's usage gives, such as `prompt_tokens_details` or a provider's `cost`, are
+ * sent as given; a step whose usage is `false` reports none.
  * @param {AnswerStep} step
  * @param {RenderContext} context
- * @returns {{prompt_tokens: number, completion_tokens: number, total_tokens: number}}
+ * @returns {{prompt_tokens: number, completion_tokens: number, total_tokens: number} | null}
  */
 export function usageOf(step, context) {
+  if (step.usage === false) return null;
   const written = step.reasoning + step.text + step.toolCalls.map((item) => item.name + item.arguments).join("");
   const prompt = step.usage?.prompt_tokens ?? context.promptTokens;
   const completion = step.usage?.completion_tokens ?? estimateTokens(written);
-  return { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion };
+  return { ...step.usage, prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion };
+}
+
+/** The usage fields of an answer: `{ usage }`, or nothing when the step reports none. */
+function usageField(step, context) {
+  const usage = usageOf(step, context);
+  return usage ? { usage } : {};
 }
 
 /** The id of the answer to request `number`. */
@@ -76,7 +84,7 @@ export function streamChunks(step, context) {
     for (const piece of rest) deltas.push({ tool_calls: [{ index, function: { arguments: piece } }] });
   });
   deltas[0] = { role: "assistant", ...deltas[0] };
-  return [...deltas.map((delta) => chunkOf(context, delta)), { ...chunkOf(context, {}, step.finish), usage: usageOf(step, context) }];
+  return [...deltas.map((delta) => chunkOf(context, delta)), { ...chunkOf(context, {}, step.finish), ...usageField(step, context) }];
 }
 
 /**
@@ -105,7 +113,7 @@ export function completionOf(step, context) {
   return {
     id: completionId(context), object: "chat.completion", created: context.created, model: context.model,
     choices: [{ index: 0, message, finish_reason: step.finish }],
-    usage: usageOf(step, context),
+    ...usageField(step, context),
   };
 }
 

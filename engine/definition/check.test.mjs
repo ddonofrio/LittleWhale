@@ -87,7 +87,7 @@ test("a value that is not an object is one problem and no definition", () => {
   for (const value of [null, undefined, "x", 3, []]) {
     assert.deepEqual(check(value), {
       ok: false,
-      problems: [{ path: "", message: "A definition must be an object: { version: 1, name, preset, providers, agents, swarms, options, agentOptions }." }],
+      problems: [{ path: "", message: "A definition must be an object: { version: 1, name, preset, providers, agents, swarms, options, agentOptions, mcpServers }." }],
       definition: null,
     });
   }
@@ -133,7 +133,7 @@ test("version must be 1", () => {
 
 test("an unknown field of the definition is a problem", () => {
   assert.deepEqual(check(changed((definition) => { definition.agent = []; })).problems, [
-    { path: "agent", message: 'Unknown field "agent". Remove it, or check its spelling: a definition holds version, name, preset, providers, agents, swarms, options, agentOptions.' },
+    { path: "agent", message: 'Unknown field "agent". Remove it, or check its spelling: a definition holds version, name, preset, providers, agents, swarms, options, agentOptions, mcpServers.' },
   ]);
 });
 
@@ -247,9 +247,25 @@ test("a model may say the reasoning levels it offers, each a known level, once",
   assert.deepEqual(paths(changed((definition) => { definition.agents[0].models[0].efforts = []; })), ["agents[0].models[0].efforts"]);
 });
 
+test("a model may carry its price in US dollars per million tokens", () => {
+  const price = { input: 0.2, output: 0.8, cacheRead: 0.02, cacheWrite: 0.25 };
+  const result = check(changed((definition) => { definition.agents[0].models[0].price = price; }));
+  assert.deepEqual(result.problems, []);
+  assert.deepEqual(result.definition.agents[0].models[0].price, price);
+});
+
+test("a model's price must be numbers of 0 or more under known fields", () => {
+  assert.deepEqual(check(changed((definition) => { definition.agents[0].models[0].price = { input: -1, output: "2", tip: 1 }; })).problems, [
+    { path: "agents[0].models[0].price.input", message: "input must be a number of 0 or more, US dollars per million tokens; it is -1." },
+    { path: "agents[0].models[0].price.output", message: 'output must be a number of 0 or more, US dollars per million tokens; it is "2".' },
+    { path: "agents[0].models[0].price.tip", message: 'Unknown price field "tip". Use input, output, cacheRead, cacheWrite.' },
+  ]);
+  assert.deepEqual(paths(changed((definition) => { definition.agents[0].models[0].price = 3; })), ["agents[0].models[0].price"]);
+});
+
 test("an unknown field of a model is a problem", () => {
   assert.deepEqual(check(changed((definition) => { definition.agents[0].models[0].context = 4096; })).problems, [
-    { path: "agents[0].models[0].context", message: 'Unknown model field "context". Use providerId, modelId, effort, efforts, sampling, name, contextWindow, maxOutput, input.' },
+    { path: "agents[0].models[0].context", message: 'Unknown model field "context". Use providerId, modelId, effort, efforts, sampling, name, contextWindow, maxOutput, input, price.' },
   ]);
 });
 

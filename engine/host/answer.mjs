@@ -1,6 +1,7 @@
 // The answer to one `node.send`, read from the lead's session events of that run: its text, how the turn ended,
 // and the tokens the provider reported. A failed turn's text is a sentence a user can act on. Pure functions of
-// the events; host/node.mjs collects them.
+// the events; host/node.mjs collects them. The cost of the run is what the cost-accounting feature recorded in it.
+import { runCost } from "../features/cost-accounting/rules.mjs";
 
 /** How a turn ended, as api.md names it, for each kind of DeepSeek Harness's `turn/end` reason. */
 const REASONS = {
@@ -78,7 +79,8 @@ function textOf(message) {
  * @param {string} input.session  the lead's session id
  * @param {boolean} [input.interrupted]  the run ended because the node was interrupted
  * @returns {{ text: string, error: boolean, stopped: boolean, interrupted: boolean, reason: string, session: string,
- *   usage: { input: number, output: number, cached: number } }}
+ *   usage: { input: number, output: number, cached: number }, cost: object | null }}  `cost`: the cost-accounting
+ *   feature's totals of the run (`runCost`), null without its records
  */
 export function answerOf({ events, session, interrupted = false }) {
   const usage = { input: 0, output: 0, cached: 0 };
@@ -115,5 +117,5 @@ export function answerOf({ events, session, interrupted = false }) {
   // A feature that ended the turn as an error with words of its own (structured output that never came) gives them.
   if (error) text = recorded?.reason === "error" && typeof recorded.text === "string" ? recorded.text : end ? errorSentence(end.error) : NO_TURN_TEXT;
   else if (reason === "max-tokens" && !text) text = MAX_TOKENS_TEXT;
-  return { text, error, stopped: reason === "stopped", interrupted: reason === "interrupted", reason, session, usage };
+  return { text, error, stopped: reason === "stopped", interrupted: reason === "interrupted", reason, session, usage, cost: runCost(events) };
 }

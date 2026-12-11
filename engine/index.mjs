@@ -13,6 +13,9 @@ import { features as registeredFeatures, groupOf } from "./features/index.mjs";
 import { startGateway } from "./gateway/index.mjs";
 import { startBridgeServer } from "./host/bridge-server.mjs";
 import { createEventHub } from "./host/events.mjs";
+import { createExchangeLedger } from "./host/exchanges.mjs";
+import { createSessionStore } from "./host/sessions.mjs";
+import { sessionApi } from "./host/session-api.mjs";
 import { wireNode } from "./host/node.mjs";
 import { prepareChild } from "./host/process.mjs";
 import { onPath } from "./host/programs.mjs";
@@ -21,6 +24,21 @@ import { BUILD_COMMAND, catalogChatModels, DEFAULT_VENDOR, importDsh, isBuilt } 
 import { families as registeredFamilies } from "./tools/index.mjs";
 
 export { EngineError } from "./errors.mjs";
+
+/**
+ * The secrets of one of the definition's MCP servers, as the runtime asks for them when it starts the server: the
+ * environment values and headers given to `engine.open` under `mcp:<name>` (api.md, "MCP servers"), strings only.
+ * @param {Record<string, unknown>} secrets
+ * @param {{ mcpServers?: { name: string }[] }} definition
+ * @param {unknown} server  the server's name
+ * @returns {{ env: Record<string, string>, headers: Record<string, string> }}
+ */
+function mcpSecrets(secrets, definition, server) {
+  const strings = (value) => Object.fromEntries(Object.entries(value ?? {}).filter(([, item]) => typeof item === "string"));
+  if (!(definition.mcpServers ?? []).some((entry) => entry.name === server)) return { env: {}, headers: {} };
+  const entry = secrets[`mcp:${server}`];
+  return { env: strings(entry?.env), headers: strings(entry?.headers) };
+}
 
 /** The form a node id takes: a short name. */
 const NODE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -54,6 +72,16 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
   const catalog = (kind) => catalogChatModels(kind, vendorRoot);
 
   const check = (definition) => checkDefinition(definition, { features, families });
+  // The sessions kept in the engine's home: listing, reading, removing, sweeping, importing (host/session-api.mjs).
+  const sessionStore = createSessionStore({ root: join(root, "dsh", "sessions") });
+  const sessions = sessionApi({
+    store: sessionStore,
+    openSessions: () => new Set([...nodes.values()].filter(Boolean).map((node) => node.session)),
+    check,
+    mounted: (featureId) => features.some((feature) => feature.id === featureId),
+    open: (request) => open(request),
+    log,
+  });
 
   /**
    * Start a node (api.md, "engine.open").
@@ -76,7 +104,8 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
     if (!NODE_ID.test(id)) throw new EngineError("INVALID_REQUEST", `The node id ${JSON.stringify(id)} must be a short name of letters, digits, "-" and "_".`);
     if (nodes.has(id)) throw new EngineError("INVALID_REQUEST", `A node "${id}" is already open in this engine.`);
     if (request.session !== undefined && (typeof request.session !== "string" || !request.session)) throw new EngineError("INVALID_REQUEST", "session must be the id of a session, a string.");
-    const client = { questions: Boolean(request.client?.questions), approvals: Boolean(request.client?.approvals), shows: [...(request.client?.shows ?? [])] };
+    // Tools the client runs itself are offered as the client-tools feature says (api.md, "Client tools").
+    const client = { questions: Boolean(request.client?.questions), approvals: Boolean(request.client?.approvals), shows: [...(request.client?.shows ?? [])], tools: Array.isArray(request.client?.tools) ? structuredClone(request.client.tools) : [] };
     const secrets = { ...request.secrets };
 
     await mkdir(resolve(folder), { recursive: true });
@@ -84,20 +113,26 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
     const environment = await realpath(resolve(folder));
     const paths = { environment, node: join(root, "nodes", id), swarmMemory: join(root, "swarm-memory") };
     await mkdir(paths.node, { recursive: true });
+    // The session-store feature's retention: the folder's sessions idle past it go before the node opens.
+    await sessions.retain({ definition, folder: environment, keep: request.session }).catch((error) => log("warn", `The session sweep of ${environment} failed: ${error?.message ?? error}`, error));
     nodes.set(id, null);
 
     let access;
     let bridgeEntry;
     let detachSchedules = () => {};
+    // The gateway's reports of this node's requests, which the runtime asks for by the id it gave each (cost-accounting).
+    const exchanges = createExchangeLedger({});
     const release = async () => {
       nodes.delete(id);
       detachSchedules();
+      exchanges.close();
       bridgeEntry?.close();
       await access?.close();
     };
     try {
       access = gateway.register({ node: id, routes: routes.routes.map((route) => ({ ...route, apiKey: secrets[route.id], headers: {} })) });
       access.on("request", (summary) => log("debug", `node ${id}: model request ${summary.status} ${summary.route} ${summary.path}`, summary));
+      access.on("request", (summary) => exchanges.record(summary));
       const handlers = {};
       bridgeEntry = bridge.register(id, {
         onNotification: (method, params) => handlers.onNotification?.(method, params),
@@ -142,7 +177,7 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
         context: typeof request.context === "string" && request.context.trim() ? request.context : undefined,
         models,
         release,
-        hostRequests: { schedule: (params) => scheduler.request(id, params) },
+        hostRequests: { schedule: (params) => scheduler.request(id, params), usage: (params) => exchanges.take(params), "mcp-secrets": (params) => mcpSecrets(secrets, definition, params?.server) },
         hostNotifications: { "schedule-done": (params) => scheduler.done(params) },
       });
       detachSchedules = scheduler.attach(id, {
@@ -163,6 +198,11 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
   return {
     open,
     check,
+    sessions: (options) => sessions.list(options),
+    session: (id) => sessions.read(id),
+    removeSession: (id) => sessions.remove(id),
+    sweepSessions: (options) => sessions.sweep(options),
+    importSession: (request) => sessions.importTranscript(request),
     options: () => features.map((feature) => ({ id: feature.id, group: groupOf(feature.id), title: feature.title, summary: feature.summary, options: feature.options, behaviors: feature.behaviors ?? [] })),
     presets: () => PRESETS.map((preset) => ({ ...preset, values: presetValues(features, preset.id) })),
     tools: () => families.map((family) => ({ id: family.id, title: family.title, tools: family.tools.map((tool) => ({ id: tool.id, needs: tool.needs ?? {} })) })),

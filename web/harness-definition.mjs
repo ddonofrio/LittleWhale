@@ -99,8 +99,9 @@ export function runOptions(run) {
 }
 
 /**
- * The engine options one old compaction sets, by feature and option; the tool-result pruning before a summary
- * has no engine option and is named in `dropped` when it is on.
+ * The engine options one old compaction sets, by feature and option. Its pruning of tool results goes to the
+ * tool-result-pruning feature: on keeps each long result's head and tail once the context is under pressure, as
+ * the old runtime did before compacting, and its three sizes keep their names; off prunes nothing.
  * @param {Record<string, unknown>} compaction  a compaction of a harness in the old shape
  * @returns {{ values: Record<string, Record<string, unknown>>, dropped: string[] }}
  */
@@ -118,7 +119,13 @@ export function compactionOptions(compaction) {
   if (compaction.reservedTokens !== undefined) set("token-budget", "reserveMaxTokens", compaction.reservedTokens);
   if (Number.isInteger(compaction.summaryMaxTokens)) set("summary-compaction", "summaryMaxTokens", Math.max(SUMMARY_MIN_TOKENS, compaction.summaryMaxTokens));
   if (Number.isInteger(compaction.compactionRetries)) set("compaction-limits-and-refusals", "compactionAttempts", Math.min(MAX_COMPACTION_ATTEMPTS, compaction.compactionRetries + 1));
-  if (compaction.pruneToolResults === true) dropped.push("cutting long tool results to their beginning and end before summarizing (pruneToolResults)");
+  if (typeof compaction.pruneToolResults === "boolean") {
+    set("tool-result-pruning", "pruneToolResults", compaction.pruneToolResults ? "headTail" : "off");
+    set("tool-result-pruning", "pruneWhen", "underPressure");
+  }
+  for (const size of ["pruneThresholdChars", "pruneHeadChars", "pruneTailChars"]) {
+    if (Number.isInteger(compaction[size])) set("tool-result-pruning", size, compaction[size]);
+  }
   return { values, dropped };
 }
 

@@ -44,6 +44,7 @@ export function buildDefinition(spec, provider, modelFor = (agent) => ({ provide
     swarms: spec.swarms ?? [swarm],
     ...(spec.options ? { options: spec.options } : {}),
     ...(spec.agentOptions ? { agentOptions: spec.agentOptions } : {}),
+    ...(spec.mcpServers ? { mcpServers: spec.mcpServers } : {}),
   };
 }
 
@@ -246,7 +247,7 @@ async function openHarness(t, spec, { definition, secrets, mounts, model }) {
  * `"all"`), so that a module's tests do not change when another module's default does.
  * @param {import("node:test").TestContext} t
  * @param {object} [spec]  `agents`, `swarm`, `options`, `agentOptions`, `preset`, `script` (one, or by agent id),
- *   `routes`, `client`, `files`, `features`, `families`, `answer(request, h)`, `onExhausted`, `clock` (the engine's, which
+ *   `routes`, `client`, `mcpServers`, `secrets` (besides the provider's key), `files`, `features`, `families`, `answer(request, h)`, `onExhausted`, `clock` (the engine's, which
  *   times its schedules), and `providerURL(baseURL)`, which returns the address the provider is reached at instead of
  *   the scripted model's own, such as a proxy's
  */
@@ -255,7 +256,7 @@ export async function harness(t, spec = {}) {
   const mounts = mountsOf(spec, definition);
   const model = await startScriptedModel({ models: scriptedModels(spec, definition.agents.map((agent) => agent.id)), routes: spec.routes ?? [], apiKey: SCRIPTED.key, onExhausted: spec.onExhausted });
   definition.providers[0].baseURL = spec.providerURL ? spec.providerURL(model.baseURL) : model.baseURL;
-  return openHarness(t, spec, { definition, secrets: { [SCRIPTED.provider]: SCRIPTED.key }, mounts, model });
+  return openHarness(t, spec, { definition, secrets: { ...spec.secrets, [SCRIPTED.provider]: SCRIPTED.key }, mounts, model });
 }
 
 /**
@@ -267,5 +268,5 @@ export async function harness(t, spec = {}) {
 export async function liveHarness(t, spec, { key, model }) {
   const provider = { id: "openrouter", kind: "openrouter", api: "openai", baseURL: "" };
   const definition = buildDefinition(spec, provider, () => ({ providerId: provider.id, modelId: model }));
-  return openHarness(t, spec, { definition, secrets: { openrouter: key }, mounts: mountsOf(spec, definition) });
+  return openHarness(t, spec, { definition, secrets: { ...spec.secrets, openrouter: key }, mounts: mountsOf(spec, definition) });
 }

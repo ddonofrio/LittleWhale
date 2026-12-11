@@ -21,6 +21,7 @@ test("a text turn answers with its text, and the node goes idle, working, then i
     reason: "completed",
     session: h.node.session,
     usage: answer.usage,
+    cost: null,
   });
   assert.equal(h.node.session, answer.session);
   assert.deepEqual(h.eventsOf("status").map((event) => event.status), ["working", "idle"]);

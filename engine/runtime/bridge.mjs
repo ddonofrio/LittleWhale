@@ -164,6 +164,15 @@ export async function apply(ctx, config = {}) {
       };
     },
     /**
+     * The handler that answers a command, for a plugin that runs another feature's command as the host would (a
+     * user's `/compact` typed as a message); undefined when no plugin of this node answers it.
+     * @param {string} name
+     * @returns {((params: object) => unknown) | undefined}
+     */
+    commandOf(name) {
+      return commands.get(name);
+    },
+    /**
      * Set fields of an agent's next model request, which the gateway's transforms read.
      * @param {{ id: string } | string} agent  an agent, or its session id
      * @param {Record<string, unknown>} values
