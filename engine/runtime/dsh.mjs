@@ -12,8 +12,8 @@ export const DEFAULT_VENDOR = fileURLToPath(new URL("../../vendor/deepseek/", im
 /** The environment variable the host sets so the runtime side finds the same DeepSeek Harness it was started from. */
 export const VENDOR_ENV = "LITTLEWHALE_DSH";
 
-/** The command that builds DeepSeek Harness, for error messages. */
-export const BUILD_COMMAND = "cd vendor/deepseek && pnpm install && pnpm run build:artifacts";
+/** The command that builds DeepSeek Harness, for error messages: the root package.json `setup` script. */
+export const BUILD_COMMAND = "npm run setup";
 
 /**
  * The files of a DeepSeek Harness folder the host needs.

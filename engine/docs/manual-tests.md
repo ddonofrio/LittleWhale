@@ -14,7 +14,7 @@ Some equivalence classes need what an unattended test run cannot have: Windows, 
 
 Every part needs:
 
-- this repository, with Node as the root `package.json` names it, and DeepSeek Harness built once: `cd vendor/deepseek && pnpm install && pnpm run build:artifacts`;
+- this repository, with Node as the root `package.json` names it, and DeepSeek Harness built once: `npm run setup`;
 - an [OpenRouter](https://openrouter.ai) key in the environment variable `OPENROUTER_API_KEY`: each test asks a live model, and costs a few cents at most;
 - an empty folder for each part to work in, such as `~/littlewhale-manual/<part>`, which the agents may change freely.
 

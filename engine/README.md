@@ -26,7 +26,7 @@ In all, 83 features with 275 options, and 112 tools in 30 tool families: Files, 
 
 ## How to use it
 
-DeepSeek Harness must be built once: `cd vendor/deepseek && pnpm install && pnpm run build:artifacts`. Then, from the repository root, with an [OpenRouter](https://openrouter.ai) key in `OPENROUTER_API_KEY`, this program runs as `node example.mjs`:
+DeepSeek Harness must be built once, with `npm run setup` at the repository root. Then, from the repository root, with an [OpenRouter](https://openrouter.ai) key in `OPENROUTER_API_KEY`, this program runs as `node example.mjs`:
 
 ```js
 import { createEngine } from "./engine/index.mjs";

@@ -9,6 +9,7 @@
     "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {
+    "setup": "cd vendor/deepseek && pnpm install && pnpm run build:artifacts",
     "start:web": "node web/server.mjs",
     "test": "node --test \"web/tests/*.test.mjs\" \"engine/**/*.test.mjs\"",
     "test:e2e": "node --test --test-concurrency=4 \"engine/**/*.e2e.mjs\" \"web/tests/e2e/*.e2e.mjs\"",

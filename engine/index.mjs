@@ -58,7 +58,10 @@ const NODE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => {}, features = registeredFeatures, families = registeredFamilies, clock = systemClock } = {}) {
   if (typeof home !== "string" || !home) throw new EngineError("INVALID_REQUEST", "createEngine needs `home`: the folder the engine keeps its state in.");
   const vendorRoot = resolve(vendor);
-  if (!isBuilt(vendorRoot)) throw new EngineError("RUNTIME_UNAVAILABLE", `DeepSeek Harness is not built in ${vendorRoot}. Build it with: ${BUILD_COMMAND}`);
+  if (!isBuilt(vendorRoot)) {
+    const build = vendorRoot === resolve(DEFAULT_VENDOR) ? `${BUILD_COMMAND} (in the LittleWhale repository)` : "pnpm install && pnpm run build:artifacts (in that folder)";
+    throw new EngineError("RUNTIME_UNAVAILABLE", `DeepSeek Harness is not built in ${vendorRoot}. Build it with: ${build}`);
+  }
   const root = resolve(home);
   await mkdir(join(root, "nodes"), { recursive: true });
   await mkdir(join(root, "swarm-memory"), { recursive: true });

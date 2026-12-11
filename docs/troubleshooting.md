@@ -10,9 +10,7 @@
 The engine could not start, usually because DeepSeek Harness has not been built. Build it once, then restart the server:
 
 ```sh
-cd vendor/deepseek
-pnpm install
-pnpm run build:artifacts
+npm run setup
 ```
 
 The Tools view keeps showing the reason until the server restarts.

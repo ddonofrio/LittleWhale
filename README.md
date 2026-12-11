@@ -72,10 +72,8 @@ Node.js `^24.22.3` or `>=26.13.1` and pnpm are required. Build the runtime once,
 
 ```sh
 git clone https://github.com/ddonofrio/LittleWhale.git
-cd LittleWhale/vendor/deepseek
-pnpm install
-pnpm run build:artifacts
-cd ../..
+cd LittleWhale
+npm run setup
 npm run start:web
 ```
 

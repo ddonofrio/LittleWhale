@@ -256,9 +256,7 @@ The engine checks the definition before a node opens; a harness that cannot star
 The runtime needs DeepSeek Harness built once, with Node 24 or later (the server runs on the same Node):
 
 ```sh
-cd vendor/deepseek
-pnpm install
-pnpm run build:artifacts
+npm run setup
 ```
 
 The server keeps runs in `runs.json`, log groups in `log-groups.json`, and environments in `environments.json`:

@@ -10,7 +10,7 @@ The engine is tested at two levels. **Unit tests** check each rule as a plain fu
 | `LITTLEWHALE_E2E=all npm run test:e2e` | Both |
 | `npm run test:e2e:coverage` | Fails when an equivalence class has no end-to-end test |
 
-End-to-end tests need DeepSeek Harness built once (`cd vendor/deepseek && pnpm install && pnpm run build:artifacts`).
+End-to-end tests need DeepSeek Harness built once (`npm run setup`).
 
 ## Two models
 
