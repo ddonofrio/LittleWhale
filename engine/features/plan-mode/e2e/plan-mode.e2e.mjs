@@ -276,3 +276,22 @@ test("two agents of one harness differ in plan mode: only the one with it is off
   await h.send("Hi.");
   assert.deepEqual(toolNames(h.requests()[0]), ["exit_plan_mode"]);
 });
+
+test("an agent whose sessions would start in plan mode is refused when the node opens: it is not implemented yet", async (t) => {
+  covers(t, "plan-mode.planModeAtStart:on", "plan-mode.planModeAtStart:per-agent");
+  await assert.rejects(
+    harness(t, {
+      features: ["plan-mode"],
+      agents: [{ tools: ["exit_plan_mode"] }, { id: "helper", tools: ["exit_plan_mode"] }],
+      options: { "plan-mode": { planMode: true } },
+      agentOptions: { helper: { "plan-mode": { planModeAtStart: true } } },
+      client: { questions: true },
+      script: [say("Hi.")],
+    }),
+    { message: /planModeAtStart is not implemented yet/ },
+  );
+  covers(t, "plan-mode.planModeAtStart:off");
+  const h = await harness(t, { features: ["plan-mode"], agents: [{ tools: ["exit_plan_mode"] }], options: { "plan-mode": { planMode: true, planModeAtStart: false } }, client: { questions: true }, script: [say("Hi.")] });
+  await h.send("Hi.");
+  assert.deepEqual(toolNames(h.requests()[0]), ["exit_plan_mode"]);
+});

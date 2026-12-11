@@ -1,0 +1,40 @@
+{
+  "id": "1e0a1200-0000-4000-8000-000000000003",
+  "name": "DeepSeek Pair of Coders",
+  "agents": [
+    {
+      "agentId": "1e0a1100-0000-4000-8000-000000000003",
+      "startOnLaunch": true,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "write"
+      }
+    },
+    {
+      "agentId": "1e0a1100-0000-4000-8000-000000000004",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "write"
+      }
+    }
+  ],
+  "switchModel": false,
+  "switchEffort": false,
+  "subagents": {
+    "enabled": true,
+    "agentIds": [
+      "1e0a1100-0000-4000-8000-000000000004"
+    ],
+    "parallel": 1,
+    "serial": 1,
+    "stopOthers": false
+  },
+  "messaging": true
+}

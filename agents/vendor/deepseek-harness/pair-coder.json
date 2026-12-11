@@ -1,0 +1,53 @@
+{
+  "id": "1e0a1100-0000-4000-8000-000000000004",
+  "name": "Pair Coder",
+  "description": "The implementation partner of DeepSeek Harness's Pair of Coders preset. It does exactly the assignment the Pair Lead gives it, and reports what it changed and checked. It cannot launch agents of its own.",
+  "toolDescription": "Your implementation partner. Give it one assignment: the outcome, the questions to answer or the changes to make, what it may touch, what to preserve, and the checks that say it is done. Send later assignments with send_message.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "vendor/deepseek-harness/system-prompt/pair-of-coders-persona.md",
+      "section": "Coder (delegated partner)"
+    },
+    {
+      "path": "vendor/deepseek-harness/system-prompt/pair-of-coders-persona.md",
+      "section": "Coder rules"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/write.json",
+    "vendor/deepseek-harness/files/edit.json",
+    "vendor/deepseek-harness/media/read-image.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/shell/job-output.json",
+    "vendor/deepseek-harness/shell/job-list.json",
+    "vendor/deepseek-harness/shell/job-kill.json",
+    "vendor/deepseek-harness/schedule/schedule-create.json",
+    "vendor/deepseek-harness/schedule/schedule-list.json",
+    "vendor/deepseek-harness/schedule/schedule-view.json",
+    "vendor/deepseek-harness/schedule/schedule-edit.json",
+    "littlewhale/other/skill.json",
+    "vendor/deepseek-harness/planning/get-goal.json",
+    "vendor/deepseek-harness/planning/create-goal.json",
+    "vendor/deepseek-harness/planning/update-goal.json",
+    "vendor/deepseek-harness/planning/exit-plan-mode.json",
+    "littlewhale/agents/send-message.json",
+    "littlewhale/agents/list-agents.json",
+    "littlewhale/agents/wait-agent.json",
+    "vendor/deepseek-harness/planning/ask-user-question.json",
+    "vendor/deepseek-harness/planning/todo-write.json",
+    "vendor/deepseek-harness/web/web-search.json",
+    "vendor/deepseek-harness/web/web-fetch.json",
+    "vendor/deepseek-harness/other/present.json",
+    "vendor/deepseek-harness/media/office-render.json",
+    "vendor/deepseek-harness/other/office-convert.json",
+    "vendor/deepseek-harness/other/office-recalculate.json",
+    "vendor/deepseek-harness/agents/team-task-create.json",
+    "vendor/deepseek-harness/agents/team-task-list.json",
+    "vendor/deepseek-harness/agents/team-task-get.json",
+    "vendor/deepseek-harness/agents/team-task-update.json"
+  ]
+}

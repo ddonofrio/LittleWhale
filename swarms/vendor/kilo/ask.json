@@ -1,0 +1,23 @@
+{
+  "id": "1e0a2200-0000-4000-8000-000000000003",
+  "name": "Kilo Ask",
+  "agents": [
+    {
+      "agentId": "1e0a2100-0000-4000-8000-000000000003",
+      "startOnLaunch": true,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "readwrite",
+        "plans": "none"
+      }
+    }
+  ],
+  "switchModel": false,
+  "switchEffort": false,
+  "subagents": {
+    "enabled": false
+  },
+  "messaging": false
+}

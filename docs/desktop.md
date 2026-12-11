@@ -86,7 +86,7 @@ The Workspace overview gathers what you use most:
 Providers, Agents, Swarms, Harnesses, and Workflows share the same layout and gestures:
 
 - An **Add** tile comes first (**Add Provider**, **Add Agent**, and so on).
-- Predefined items, for agents, swarms, harnesses, and workflows, are in a **LittleWhale** folder right after it. Open the folder to see them; an icon inside goes back.
+- Predefined items, for agents, swarms, harnesses, and workflows, are in folders right after it: **LittleWhale** for LittleWhale's own, **Vendor** for other projects', with one folder per project inside. Open a folder to see what it holds; the path bar above the icons goes back.
 - Your own items follow, in the order you left them. **Drag** an item to move it among the others.
 - **Open** an item with a click, tap, Enter, or Space.
 - **Right-click** an item for **Duplicate** and **Delete** (providers: **Delete**).

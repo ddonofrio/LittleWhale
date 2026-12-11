@@ -1,0 +1,23 @@
+{
+  "id": "1e0a1200-0000-4000-8000-000000000002",
+  "name": "DeepSeek Minimal",
+  "agents": [
+    {
+      "agentId": "1e0a1100-0000-4000-8000-000000000002",
+      "startOnLaunch": true,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "none"
+      }
+    }
+  ],
+  "switchModel": false,
+  "switchEffort": false,
+  "subagents": {
+    "enabled": false
+  },
+  "messaging": false
+}

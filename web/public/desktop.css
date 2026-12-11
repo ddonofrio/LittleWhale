@@ -2472,6 +2472,11 @@ details[open] > .sidebar-heading::after { transform: rotate(45deg); }
   stroke: #3ddc84;
 }
 
+/* An arrow that carries the plan the user approves, instead of answers. */
+.workflow-edge.plan {
+  stroke-dasharray: 8 4;
+}
+
 .workflow-edge-hit {
   fill: none;
   stroke: transparent;

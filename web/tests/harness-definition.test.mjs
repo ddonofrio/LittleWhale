@@ -65,6 +65,18 @@ test("an agent's prompts are joined into its prompt, and its tools become tool i
   assert.equal(coder.toolDescription, "Give it a change to make.");
 });
 
+test("a library prompt named with a section gives the agent only that section", () => {
+  const pair = "## Lead\n\nYou lead.\n\n## Lead rules\n\n1. Plan.\n\n## Coder\n\nYou code.";
+  const lead = { ...HELPER, prompts: [{ path: "vendor/pair.md", section: "Lead" }, { path: "vendor/pair.md", section: "Lead rules" }] };
+  const { definition } = build({}, { agents: [CODER, lead], prompts: new Map([...PROMPTS, ["vendor/pair.md", pair]]) });
+  assert.equal(definition.agents[1].prompt, "You lead.\n\n1. Plan.");
+});
+
+test("an agent without a prompt reaches the engine with an empty one, which the harness fills", () => {
+  const { definition } = build({});
+  assert.equal(definition.agents[1].prompt, "");
+});
+
 test("a tool the engine does not run is left out and named", () => {
   const { notes } = build({});
   assert.ok(notes.includes("Coder: the engine does not run no_family_tool yet, so it is left out."));

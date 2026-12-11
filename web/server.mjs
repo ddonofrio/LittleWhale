@@ -28,6 +28,7 @@ import { normalizeSwarm } from "./public/swarm.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { runsApi } from "./runs-api.mjs";
 import { WIZARD, readBuiltins } from "./builtins.mjs";
+import { promptKey } from "./public/agent.js";
 import { wizardApi } from "./wizard-api.mjs";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
@@ -785,16 +786,18 @@ function toAgentFields(value, { stored = false } = {}) {
       effort,
     });
   }
-  // Library prompts are kept once; texts of the agent's own are kept as written, blank ones dropped.
+  // Library prompts, whole or one section, are kept once; texts of the agent's own are kept as written, blank ones dropped.
   const seenPrompts = new Set();
   const cleanPrompts = [];
   let ownText = 0;
   for (const prompt of prompts) {
     if (!prompt || typeof prompt !== "object") return null;
     if (text(prompt.path, 400) && prompt.path) {
-      if (seenPrompts.has(prompt.path)) continue;
-      seenPrompts.add(prompt.path);
-      cleanPrompts.push({ path: prompt.path });
+      if (prompt.section !== undefined && (!text(prompt.section, 200) || !prompt.section.trim())) return null;
+      const library = prompt.section === undefined ? { path: prompt.path } : { path: prompt.path, section: prompt.section.trim() };
+      if (seenPrompts.has(promptKey(library))) continue;
+      seenPrompts.add(promptKey(library));
+      cleanPrompts.push(library);
     } else if (text(prompt.text, 200_000)) {
       ownText += prompt.text.length;
       if (ownText > 200_000) return null;
@@ -838,7 +841,7 @@ async function listAgents() {
       const model = toAgentFields({ models: [(await readWizardState()).model].filter(Boolean) })?.models ?? [];
       fields.models = model;
     }
-    builtins.push({ id: value.id, ...fields, builtin: true });
+    builtins.push({ id: value.id, ...fields, builtin: true, folder: value.folder });
   }
   return [...builtins, ...(await readAgents())];
 }
@@ -865,7 +868,7 @@ async function listSwarms() {
   const known = await agentIds();
   const builtins = (await readBuiltins("swarms")).flatMap((value) => {
     const fields = normalizeSwarm(value, known);
-    return fields ? [{ id: value.id, ...fields, builtin: true }] : [];
+    return fields ? [{ id: value.id, ...fields, builtin: true, folder: value.folder }] : [];
   });
   return [...builtins, ...(await readSwarms())];
 }
@@ -876,7 +879,7 @@ async function listHarnesses() {
   const builtins = [];
   for (const value of await readBuiltins("harnesses")) {
     const fields = await readHarness(value, known);
-    if (fields) builtins.push({ id: value.id, ...fields, builtin: true });
+    if (fields) builtins.push({ id: value.id, ...fields, builtin: true, folder: value.folder });
   }
   return [...builtins, ...(await readHarnesses())];
 }
@@ -1317,7 +1320,7 @@ async function listWorkflows() {
   const known = await knownForWorkflows();
   const builtins = (await readBuiltins("workflows")).flatMap((value) => {
     const fields = normalizeWorkflow(value, known);
-    return fields ? [{ id: value.id, ...fields, builtin: true }] : [];
+    return fields ? [{ id: value.id, ...fields, builtin: true, folder: value.folder }] : [];
   });
   return [...builtins, ...(await readWorkflows())];
 }

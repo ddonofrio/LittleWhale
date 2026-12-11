@@ -1,0 +1,52 @@
+{
+  "id": "1e0a2200-0000-4000-8000-000000000004",
+  "name": "Kilo Debug",
+  "agents": [
+    {
+      "agentId": "1e0a2100-0000-4000-8000-000000000004",
+      "startOnLaunch": true,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "readwrite",
+        "plans": "write"
+      }
+    },
+    {
+      "agentId": "1e0a2100-0000-4000-8000-000000000006",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "readwrite",
+        "plans": "none"
+      }
+    },
+    {
+      "agentId": "1e0a2100-0000-4000-8000-000000000007",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "readwrite",
+        "plans": "none"
+      }
+    }
+  ],
+  "switchModel": false,
+  "switchEffort": false,
+  "subagents": {
+    "enabled": true,
+    "agentIds": [
+      "1e0a2100-0000-4000-8000-000000000006",
+      "1e0a2100-0000-4000-8000-000000000007"
+    ],
+    "parallel": 16,
+    "serial": 100,
+    "stopOthers": false
+  },
+  "messaging": false
+}

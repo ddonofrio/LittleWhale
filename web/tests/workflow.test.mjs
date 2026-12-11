@@ -86,3 +86,28 @@ test("swarm nodes of the first draft are left out", () => {
   assert.deepEqual(workflow.nodes.map((node) => node.id), ["n2"]);
   assert.deepEqual(workflow.edges, []);
 });
+
+test("an arrow carries a harness's answers, or with `on: \"plan\"` the plan it hands over when the user approves it", () => {
+  const workflow = normalizeWorkflow({
+    name: "Plan then code",
+    nodes: [
+      { id: "u", kind: "user" },
+      { id: "p", kind: "harness", harnessId: HARNESS, label: "Plan" },
+      { id: "c", kind: "harness", harnessId: HARNESS, label: "Code" },
+    ],
+    edges: [
+      { from: "u", to: "p" },
+      { from: "p", to: "u" },
+      { from: "p", to: "c", on: "plan" },
+      { from: "p", to: "c", on: "answer" },
+      { from: "p", to: "c", on: "plan" },
+    ],
+  });
+  assert.deepEqual(workflow.edges, [
+    { from: "u", to: "p" },
+    { from: "p", to: "u" },
+    { from: "p", to: "c", on: "plan" },
+    { from: "p", to: "c" },
+  ]);
+  assert.equal(normalizeWorkflow({ nodes: [{ id: "u", kind: "user" }, { id: "p", kind: "harness", harnessId: HARNESS }], edges: [{ from: "p", to: "u", on: "maybe" }] }), null);
+});

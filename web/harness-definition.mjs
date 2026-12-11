@@ -5,6 +5,7 @@
 // A harness still stored in the shape saved before (`preset`, `run`, `compaction`) is converted when it is read
 // (`convertOldHarness`): each old option goes to the engine option that now does its job, and its old preset gives
 // every other value. This module touches no file and starts nothing.
+import { promptText } from "./public/agent.js";
 import { CUSTOM, catalogEntry } from "./public/provider-catalog.js";
 import { SCALE, hasLevels } from "./public/reasoning-effort.js";
 import { effortCapabilities } from "./reasoning-effort.mjs";
@@ -263,7 +264,7 @@ export function harnessDefinition({ harness, swarms, agents, providers, prompts,
     }
     if (left.length) notes.push(`${agent.name}: the engine does not run ${left.join(", ")} yet, so ${left.length > 1 ? "they are" : "it is"} left out.`);
     const prompt = agent.prompts
-      .map((item) => (item.text ?? prompts.get(item.path) ?? "").trim())
+      .map((item) => promptText(item, prompts.get(item.path)).trim())
       .filter(Boolean)
       .join("\n\n");
     const servers = mcpServers.filter((server) => server.agentIds === null || server.agentIds.includes(agent.id)).map((server) => server.name);

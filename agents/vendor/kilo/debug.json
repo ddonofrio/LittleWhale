@@ -1,0 +1,40 @@
+{
+  "id": "1e0a2100-0000-4000-8000-000000000004",
+  "name": "Debug",
+  "description": "Kilo Code's Debug agent: diagnoses and fixes software issues with a systematic method. It has Code's tools and permissions.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [
+    {
+      "path": "vendor/kilo/agents/debug.md",
+      "section": "Prompt"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/write.json",
+    "vendor/deepseek-harness/files/edit.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/web/web-fetch.json",
+    "littlewhale/other/skill.json",
+    "littlewhale/memory/memory-read.json",
+    "littlewhale/memory/memory-write.json",
+    "vendor/deepseek-harness/knowledge/session-search.json",
+    "vendor/deepseek-harness/shell/job-output.json",
+    "vendor/deepseek-harness/shell/job-list.json",
+    "vendor/deepseek-harness/shell/job-kill.json",
+    "vendor/deepseek-harness/schedule/schedule-create.json",
+    "vendor/deepseek-harness/schedule/schedule-list.json",
+    "vendor/deepseek-harness/schedule/schedule-edit.json",
+    "vendor/deepseek-harness/planning/get-goal.json",
+    "vendor/deepseek-harness/planning/create-goal.json",
+    "vendor/deepseek-harness/planning/update-goal.json",
+    "vendor/deepseek-harness/planning/todo-write.json",
+    "vendor/deepseek-harness/planning/ask-user-question.json",
+    "littlewhale/agents/subagent.json",
+    "littlewhale/agents/list-agents.json",
+    "littlewhale/agents/wait-agent.json"
+  ]
+}

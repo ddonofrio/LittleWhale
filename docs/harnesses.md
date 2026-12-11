@@ -2,7 +2,7 @@
 
 A harness decides how its swarms run: the loop each agent turns in, its limits, how its context is managed, what it may do without asking, how it is kept safe, and what it connects to. The same agents behave very differently under different harnesses, which is why LittleWhale makes every behavior an option.
 
-Open **My Little Whale** → **Harnesses**. The view works like every [collection view](desktop.md#collection-views): **Add Harness**, the **LittleWhale** folder of predefined harnesses, **Duplicate** and **Delete** on right click, drag to reorder, **Sort Alphabetically** on the empty view. A **green dot** marks a harness that runs at least one swarm; only those can be placed in a [workflow](workflows.md).
+Open **My Little Whale** → **Harnesses**. The view works like every [collection view](desktop.md#collection-views): **Add Harness**, the **LittleWhale** and **Vendor** folders of predefined harnesses (each of another project's holds that project's preset, with the few changes its variant makes), **Duplicate** and **Delete** on right click, drag to reorder, **Sort Alphabetically** on the empty view. A **green dot** marks a harness that runs at least one swarm; only those can be placed in a [workflow](workflows.md).
 
 ## The harness form
 

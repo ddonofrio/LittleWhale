@@ -31,8 +31,7 @@ export function renderSwarms(list, view) {
   function draw() {
     const add = iconItem({ label: "Add Swarm", svg: plusSvg(), className: "finder-add" });
     onOpen(add.firstChild, () => openSwarm(normalizeSwarm({})));
-    const builtins = swarms.filter((swarm) => swarm.builtin);
-    const shown = folder.open ? builtins : swarms.filter((swarm) => !swarm.builtin);
+    const shown = folder.items(swarms);
     const items = shown.map((swarm) => {
       const li = iconItem({ label: swarm.name, svg: swarmSvg() });
       const button = li.firstChild;
@@ -59,7 +58,7 @@ export function renderSwarms(list, view) {
       if (!swarm.builtin) makeReorderable(button, li, "[data-swarm]", (ids) => saveOrder(ids));
       return li;
     });
-    list.replaceChildren(...folder.head(add, builtins.length), ...items);
+    list.replaceChildren(...folder.head(add, swarms), ...items);
   }
 
   async function remove(swarm) {
@@ -210,7 +209,8 @@ function showForm(win, swarm, agents) {
     id: agent.id,
     label: agent.name,
     detail: [count(agent.models.length, "model"), count(agent.tools.length, "tool")].join(" · "),
-    keywords: `${agent.description} ${agent.toolDescription ?? ""}`,
+    group: agent.folder?.join(" › "),
+    keywords: `${agent.description} ${agent.toolDescription ?? ""} ${agent.folder?.join(" ") ?? ""}`,
     title: agent.toolDescription || agent.description || undefined,
   });
 

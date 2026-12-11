@@ -9,6 +9,7 @@ A session in plan mode explores and writes a plan, then presents it with `exit_p
 | Option | Kind | Effect | littlewhale | deepseek | kilo | unsloth |
 |---|---|---|---|---|---|---|
 | `planMode` | toggle, per agent | The client may put the agent's session in plan mode, and the agent is offered `exit_plan_mode` | off | on | on | off |
+| `planModeAtStart` | toggle, per agent | **Not implemented yet.** Every session of the agent would start in plan mode, as Kilo Code's Plan agent does. On, the harness is refused when it runs, with `NOT_IMPLEMENTED` | off | off | off | off |
 | `planModeEnforcement` | `advice` \| `restrict` | `advice`: every tool stays callable, the guidance asks for no changes. `restrict`: only tools declared read-only, `exit_plan_mode`, `ask_user_question`, `todo_write`, and writes inside `.littlewhale/plans` run | restrict | advice | restrict | advice |
 | `planReminder` | `system-section` \| `every-turn` | DeepSeek Harness's guidance as a system prompt section, or Kilo Code's plan prompt and plan-file reminder at the start of each turn | every-turn | system-section | every-turn | system-section |
 | `planExitChoices` | list of `here`, `new-session`, `refine` | The review's answers, in order. Empty: the plan is approved as presented | here, refine | here, refine | new-session, here, refine | here, refine |
@@ -54,6 +55,7 @@ It provides `littlewhalePlanMode` (`active`, `save`, `leave`, `followup`, `choic
 
 ## Limits
 
+- `planModeAtStart` is declared but not implemented: compiling a definition where an agent has it on (with `planMode` on) throws `NOT_IMPLEMENTED`. Until it is, the client puts a session in plan mode with the `plan-mode` command. Kilo Code's Plan agent, in `agents/vendor/kilo`, needs it to start planning on its own.
 - `new-session` does not create the session: the client receives the hand-over and opens it. Kilo Code's hand-over summary written by a small model is not generated; the hand-over names the plan file and the todos.
 - `restrict` refuses a shell command in plan mode; Kilo Code lets read-only commands through.
 - The review's labels are Kilo Code's in every preset; DeepSeek Harness's own say "Approve" and "Keep planning".

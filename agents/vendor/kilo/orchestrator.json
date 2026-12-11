@@ -1,0 +1,27 @@
+{
+  "id": "1e0a2100-0000-4000-8000-000000000005",
+  "name": "Orchestrator",
+  "description": "Kilo Code's Orchestrator agent, deprecated in Kilo Code: it coordinates complex tasks in waves, delegating research to Explore and implementation to General. It neither edits files nor runs commands itself.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [
+    {
+      "path": "vendor/kilo/agents/orchestrator.md",
+      "section": "Prompt"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/web/web-fetch.json",
+    "littlewhale/other/skill.json",
+    "littlewhale/memory/memory-read.json",
+    "littlewhale/memory/memory-write.json",
+    "vendor/deepseek-harness/planning/ask-user-question.json",
+    "vendor/deepseek-harness/planning/todo-write.json",
+    "littlewhale/agents/subagent.json",
+    "littlewhale/agents/list-agents.json",
+    "littlewhale/agents/wait-agent.json"
+  ]
+}

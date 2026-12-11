@@ -5,9 +5,9 @@ An agent is a role a model plays: a name, descriptions, the models it runs on, t
 Open **My Little Whale** → **Agents**. The view works like every [collection view](desktop.md#collection-views):
 
 - **Add Agent** creates one.
-- The **LittleWhale** folder holds the predefined agents, such as the **Workflow Wizard**. They open read-only; **Duplicate** makes an editable copy.
+- The **LittleWhale** folder holds LittleWhale's predefined agents, such as the **Workflow Wizard**. The **Vendor** folder holds, one folder per project, the agents of **DeepSeek Harness**, **Kilo**, and **Unsloth Studio** as those projects define them by default: examples of how to model a coding agent in LittleWhale (see [Agents from other projects](#agents-from-other-projects)). Predefined agents open read-only; **Duplicate** makes an editable copy.
 - Right-click an agent for **Duplicate** and **Delete**; drag to reorder; right-click the empty view for **Sort Alphabetically**.
-- A **green dot** marks an agent with at least one model and one prompt. An agent lacking either is dimmed, and hovering it says what is missing and how many models, prompts, and tools it has. An incomplete agent is still saved.
+- A **green dot** marks an agent with at least one model. An agent without one is dimmed, and hovering it says so and how many models, prompts, and tools it has. An incomplete agent is still saved. A prompt is not needed: an agent without one runs with its harness's own (the harness's **Prompt for an agent without one** option).
 
 ## The agent form
 
@@ -45,6 +45,10 @@ The system prompt is built in order from:
 
 **Show the system prompt** previews the result. Write the agent's job, inputs, outputs, and rules in your own text; keep it short for small models.
 
+A library prompt may also be one **section** of a prompt file: the text under one of its headings. Its chip reads `<prompt> › <section>`. The agents from other projects use sections to take, from a copied prompt that also holds its description and variants, only the part their project sends. Duplicating such an agent keeps its sections.
+
+With no prompt at all, the agent runs with its harness's own: under the DeepSeek Harness preset, "You are a coding agent powered by the <model> model."; under Kilo Code's, Kilo Code's long prompt for the model's family.
+
 ### Tools
 
 Pick any number of tools from the [tool library](libraries.md#tools), grouped by project and category. None is required: without tools, the model answers in plain text, which ends its turn.
@@ -52,6 +56,18 @@ Pick any number of tools from the [tool library](libraries.md#tools), grouped by
 Some tools come from the agent's swarm rather than from this list: launching subagents, messaging, shared memory, and switching models are given by the [swarm's settings](swarms.md). When a swarm needs a tool the agent lacks, the swarm form offers to add it.
 
 If the tool library changes and a tool you saved is no longer kept, LittleWhale replaces it with the tools that do its job now, or drops it when no tool does. The form says once, under the tools, which were replaced or dropped and why; closing the form saves the agent with its new tools.
+
+## Agents from other projects
+
+**Vendor** holds the agents of three projects, each as its project runs it by default. Each is placed in a swarm, a harness, and a workflow of the same folder, so it can be duplicated and run as it is. Where a project bundles in one setting what LittleWhale splits into an agent (prompt and tools), a swarm (who launches whom), and a harness (behavior), the catalog splits it the same way.
+
+| Project | Agents |
+|---|---|
+| **DeepSeek Harness** | **Coding Agent** (its Standard and PTC presets: they differ in the harness), **Minimal**, **Pair Lead** and **Pair Coder** (its Pair of Coders preset: one preset with two roles, so two agents) |
+| **Kilo** | **Code**, **Plan**, **Ask**, **Debug**, **Orchestrator**, which a session starts with, and **General** and **Explore**, which they launch. Their permissions, such as Explore's read-only shell, are rules of their harness |
+| **Unsloth Studio** | **Studio Chat**: a new chat, with the tools it starts with |
+
+The prompts each project sends for its background tasks (titles, compaction, summaries) are in the [prompt library](libraries.md#prompts), under each project's **Tasks** folder. Each project's `VENDORED.md`, in [`agents/vendor`](../agents/README.md), says where every value comes from and what LittleWhale cannot reproduce yet.
 
 ## Searchable selectors
 

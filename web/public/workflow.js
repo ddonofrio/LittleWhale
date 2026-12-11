@@ -1,11 +1,15 @@
 // A workflow's definition, shared by the server and the browser. A workflow is a canvas of nodes joined by
 // arrows: each node is a configured harness (harness.js) or the user, and a harness may appear several times.
 // The arrows say where each node's output goes. One node, a harness or the user, is the start: where the workflow
-// begins. Every node has a label of its own, unique in the workflow: a node added with a label already taken gets
+// begins. An arrow carries the node's answers; an arrow `on: "plan"` carries instead the plan its harness hands over
+// when the user approves it for a new session (the engine's plan-mode feature), as Kilo Code's Plan agent hands its
+// plan to Code. Every node has a label of its own, unique in the workflow: a node added with a label already taken gets
 // " (1)", " (2)", and so on. See web/README.md, "Workflows".
 
 export const LIMITS = { name: 80, label: 80, nodes: 64, edges: 256, coordinate: 20000 };
 export const NODE_KINDS = ["harness", "user"];
+/** What an arrow carries: the node's answers, or the plan its harness hands over once approved. */
+export const EDGE_KINDS = ["answer", "plan"];
 export const USER_LABEL = "User";
 
 const UUID = /^[a-f0-9-]{36}$/;
@@ -36,7 +40,8 @@ export function newWorkflow() {
 /**
  * Check a workflow and complete its fields, or return null when it is malformed. With `known.harnessIds`, nodes
  * of harnesses that no longer exist are left out, with their arrows. Labels repeated by hand get a number, so
- * every label stays unique; arrows to a missing node, from a node to itself, or repeated are left out. A workflow
+ * every label stays unique; arrows to a missing node, from a node to itself, or repeated are left out. An arrow
+ * carries answers unless it says `on: "plan"`; two nodes may have one arrow of each kind. A workflow
  * with nodes always has a start: when `startId` names no node, the first node is the start.
  */
 export function normalizeWorkflow(value, known = {}) {
@@ -73,12 +78,13 @@ export function normalizeWorkflow(value, known = {}) {
   const seen = new Set();
   for (const edge of edges) {
     if (!edge || typeof edge !== "object" || Array.isArray(edge)) return null;
-    const { from, to } = edge;
+    const { from, to, on = "answer" } = edge;
     if (typeof from !== "string" || typeof to !== "string" || !ids.has(from) || !ids.has(to)) return null;
-    const key = `${from}>${to}`;
+    if (!EDGE_KINDS.includes(on)) return null;
+    const key = `${from}>${to}>${on}`;
     if (from === to || seen.has(key) || !present.has(from) || !present.has(to)) continue;
     seen.add(key);
-    links.push({ from, to });
+    links.push({ from, to, ...(on === "plan" ? { on } : {}) });
   }
 
   const start = present.has(startId) ? startId : (kept[0]?.id ?? null);

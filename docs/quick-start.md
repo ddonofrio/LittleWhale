@@ -69,5 +69,5 @@ Press Escape or the stop button to interrupt the agents; the turn comes back to 
 ## Next steps
 
 - Read [Concepts](concepts.md) to understand how agents, swarms, harnesses, and workflows relate.
-- Open a predefined item (the **LittleWhale** folder in Agents, Swarms, Harnesses, or Workflows) and **Duplicate** it to start from a working example.
+- Open a predefined item (the **LittleWhale** and **Vendor** folders in Agents, Swarms, Harnesses, or Workflows) and **Duplicate** it to start from a working example. **Vendor** holds the coding agents of DeepSeek Harness, Kilo, and Unsloth Studio as LittleWhale models them.
 - Browse the [Tools](libraries.md#tools) library to see what agents can do.

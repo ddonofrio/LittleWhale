@@ -1,11 +1,13 @@
 // The definitions that come with LittleWhale: the agents, swarms, harnesses, and workflows under the repository's
-// agents/littlewhale, swarms/littlewhale, harnesses/littlewhale, and workflows/littlewhale folders, one JSON file
-// each, with fixed ids.
-// The server lists them before the user's own, marked `builtin`, and refuses to change or delete them. See the
-// README.md of each folder.
+// agents/, swarms/, harnesses/, and workflows/ folders, one JSON file each, with fixed ids. Each folder holds
+// LittleWhale's own under littlewhale/ and other projects' under vendor/<project>/, kept as those projects define
+// them by default.
+// The server lists them before the user's own, marked `builtin` and with the folder they show in, and refuses to
+// change or delete them. See the README.md of each folder.
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { folderLabel } from "./library.mjs";
 
 /** LittleWhale's source folder: the repository this server runs from. */
 export const SOURCE_ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -23,25 +25,39 @@ export const WIZARD = {
 };
 
 /**
- * The predefined items of a kind ("agents", "swarms", "harnesses", "workflows"), as stored, in file-name order. Files that are
- * not JSON objects with an id are left out.
+ * The predefined items of a kind ("agents", "swarms", "harnesses", "workflows"), as stored, each with `folder`: the
+ * labels of the folders it shows in. LittleWhale's own come first (`["LittleWhale"]`), then each project's under
+ * vendor/ in folder order (`["Vendor", "Kilo"]`); within a folder, in file-name order. Files that are not JSON
+ * objects with an id are left out.
  */
 export async function readBuiltins(kind, root = SOURCE_ROOT) {
-  const folder = join(root, kind, "littlewhale");
-  let names = [];
-  try {
-    names = (await readdir(folder)).filter((name) => name.endsWith(".json")).sort();
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+  const items = await readFolder(join(root, kind, "littlewhale"), ["LittleWhale"]);
+  for (const project of await names(join(root, kind, "vendor"), (dirent) => dirent.isDirectory())) {
+    items.push(...(await readFolder(join(root, kind, "vendor", project), ["Vendor", folderLabel(project)])));
   }
+  return items;
+}
+
+/** The items of one folder, in file-name order, each with the given folder labels. */
+async function readFolder(folder, labels) {
   const items = [];
-  for (const name of names) {
+  for (const name of await names(folder, (dirent) => dirent.isFile() && dirent.name.endsWith(".json"))) {
     try {
       const value = JSON.parse(await readFile(join(folder, name), "utf8"));
-      if (value && typeof value === "object" && !Array.isArray(value) && UUID.test(value.id)) items.push(value);
+      if (value && typeof value === "object" && !Array.isArray(value) && UUID.test(value.id)) items.push({ ...value, folder: labels });
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
     }
   }
   return items;
+}
+
+/** The names of a folder's entries that pass `keep`, sorted; none when the folder does not exist. */
+async function names(folder, keep) {
+  try {
+    return (await readdir(folder, { withFileTypes: true })).filter(keep).map((dirent) => dirent.name).sort();
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return [];
+  }
 }

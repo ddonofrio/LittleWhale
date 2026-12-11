@@ -17,11 +17,13 @@ import {
   interruptRun,
   nodeMessage,
   normalizeRun,
+  planTargetsOf,
   queueMessage,
   restartRun,
   sendFromUser,
   startState,
   steerMessage,
+  targetsOf,
   unqueue,
 } from "../public/run.js";
 import { normalizeWorkflow } from "../public/workflow.js";
@@ -273,4 +275,32 @@ test("a message may carry attachments; one with only attachments stands for them
   assert.equal(harnessShow(run, "a", { kind: "chart", title: "Sales", description: null, spec: { type: "bar", data: {} } }).run.messages.at(-1).text, "Chart: Sales");
   assert.deepEqual(harnessShow(run, "a", { kind: "html", title: null, htmlId: "p1", network: true, bytes: 9 }).run.messages.at(-1).show, { kind: "html", title: null, htmlId: "p1", network: true, bytes: 9 });
   assert.ok(harnessShow(run, "a", { kind: "video" }).error);
+});
+
+test("a plan the user approves for a new session follows the harness's plan arrows; its answers, the others", () => {
+  const flow = normalizeWorkflow({
+    name: "Plan then code",
+    startId: "u",
+    nodes: [
+      { id: "u", kind: "user", label: "User" },
+      { id: "p", kind: "harness", harnessId: H, label: "Plan" },
+      { id: "c", kind: "harness", harnessId: H, label: "Code" },
+    ],
+    edges: [
+      { from: "u", to: "p" },
+      { from: "p", to: "u" },
+      { from: "p", to: "c", on: "plan" },
+      { from: "c", to: "u" },
+    ],
+  });
+  const started = { ...run, workflow: flow, ...startState(flow) };
+  assert.deepEqual(planTargetsOf(flow, "p"), ["c"]);
+  assert.deepEqual(targetsOf(flow, "p"), ["u"], "an answer does not follow a plan arrow");
+  const asked = sendFromUser(started, "Plan a contact page", "t1").run;
+  const handed = harnessAnswer(asked, "p", "Plan file: .littlewhale/plans/x.md", "t2", { handover: true }).run;
+  assert.deepEqual([handed.waitingOn, handed.turn, handed.replyTo], [["c"], null, "u"]);
+  assert.deepEqual(handed.messages[1], { id: "m2", from: "p", to: ["c"], text: "Plan file: .littlewhale/plans/x.md", at: "t2", handover: true });
+  assert.equal(inputFor(handed, "c"), "Plan file: .littlewhale/plans/x.md");
+  const coded = harnessAnswer(handed, "c", "Done", "t3").run;
+  assert.deepEqual([coded.waitingOn, coded.turn], [[], "u"]);
 });

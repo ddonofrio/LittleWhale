@@ -1,0 +1,15 @@
+{
+  "id": "1e0a3100-0000-4000-8000-000000000001",
+  "name": "Studio Chat",
+  "description": "Unsloth Studio's chat, as a new chat starts on a fresh install: no prompt of its own (its harness adds the date and Studio's nudge to use its tools), with web search and the code tools on. Deep research, memory, documents, the browser, and computer use start off.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [],
+  "tools": [
+    "vendor/deepseek-harness/web/web-search.json",
+    "vendor/unsloth-studio/code/python.json",
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/files/edit.json",
+    "vendor/deepseek-harness/media/read-image.json"
+  ]
+}

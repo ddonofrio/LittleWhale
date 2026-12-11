@@ -1,0 +1,29 @@
+{
+  "id": "1e0a1200-0000-4000-8000-000000000001",
+  "name": "DeepSeek Harness",
+  "agents": [
+    {
+      "agentId": "1e0a1100-0000-4000-8000-000000000001",
+      "startOnLaunch": true,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "write"
+      }
+    }
+  ],
+  "switchModel": false,
+  "switchEffort": false,
+  "subagents": {
+    "enabled": true,
+    "agentIds": [
+      "1e0a1100-0000-4000-8000-000000000001"
+    ],
+    "parallel": 8,
+    "serial": 100,
+    "stopOthers": false
+  },
+  "messaging": true
+}

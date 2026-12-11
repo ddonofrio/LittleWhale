@@ -55,8 +55,7 @@ export function renderHarnesses(list, view) {
   function draw() {
     const add = iconItem({ label: "Add Harness", svg: plusSvg(), className: "finder-add" });
     onOpen(add.firstChild, () => openHarness(null));
-    const builtins = harnesses.filter((harness) => harness.builtin);
-    const shown = folder.open ? builtins : harnesses.filter((harness) => !harness.builtin);
+    const shown = folder.items(harnesses);
     const items = shown.map((harness) => {
       const li = iconItem({ label: harness.name, svg: harnessSvg() });
       const button = li.firstChild;
@@ -83,7 +82,7 @@ export function renderHarnesses(list, view) {
       if (!harness.builtin) makeReorderable(button, li, "[data-harness]", (ids) => saveOrder(ids));
       return li;
     });
-    list.replaceChildren(...folder.head(add, builtins.length), ...items);
+    list.replaceChildren(...folder.head(add, harnesses), ...items);
   }
 
   async function remove(harness) {
@@ -292,7 +291,8 @@ function showForm(win, harness, swarms, agents, registry, { providers = [], mode
     id: swarm.id,
     label: swarm.name,
     detail: count(swarm.agents.length, "agent"),
-    keywords: swarm.agents.map((member) => agentName(member.agentId)).join(" "),
+    group: swarm.folder?.join(" › "),
+    keywords: [...swarm.agents.map((member) => agentName(member.agentId)), ...(swarm.folder ?? [])].join(" "),
   });
 
   let chosen = null;

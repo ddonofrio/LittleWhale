@@ -1,0 +1,24 @@
+{
+  "id": "1e0a2100-0000-4000-8000-000000000003",
+  "name": "Ask",
+  "description": "Kilo Code's Ask agent: answers and explanations without changing the codebase. It reads and runs read-only commands only.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [
+    {
+      "path": "vendor/kilo/agents/ask.md",
+      "section": "Prompt"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/web/web-fetch.json",
+    "littlewhale/other/skill.json",
+    "littlewhale/memory/memory-read.json",
+    "littlewhale/memory/memory-write.json",
+    "vendor/deepseek-harness/planning/ask-user-question.json"
+  ]
+}

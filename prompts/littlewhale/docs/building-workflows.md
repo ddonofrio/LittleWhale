@@ -31,7 +31,7 @@ A prompt is a Markdown file with front matter under `prompts/` (`prompts/README.
 
 - **What it decides**: everything the agent knows about its task, its inputs, where to write, and when it is done. An agent never sees the workflow, the harness, or the other agents unless its prompt or its tools tell it.
 - **Why it matters**: a vague prompt is the main cause of an agent that wanders, asks questions nobody will answer, or never stops. Say what done looks like and what to answer at the end. Say what not to do (no extra files, no servers left running) when the task invites it.
-- **Reuse**: the vendored prompts (Kilo Code, DeepSeek Harness, Unsloth Studio) are the system prompts those harnesses send; they give an agent a coding persona. A task prompt of your own then comes after them.
+- **Reuse**: the vendored prompts (Kilo Code, DeepSeek Harness, Unsloth Studio) are the system prompts those harnesses send; they give an agent a coding persona. A task prompt of your own then comes after them. A vendored file often holds a description and variants beside the prompt: name only the part to send with `{"path", "section": "Prompt"}`, the text under that heading. An agent with no prompt runs with its harness's own (`fallbackPrompt`).
 
 ## Tools
 
@@ -83,6 +83,7 @@ A workflow (`POST /api/workflows`) is a canvas of harness nodes and user nodes j
 
 - **Arrows**: where a node's output goes. A user's message goes to every node their arrows reach; when the harnesses among them have answered, the turn comes back to that user. A harness's answer that no user asked for follows the harness's arrows: the harnesses it reaches work on it, and the first user it reaches has the next turn.
 - **The start**: where the run begins. A workflow that starts at a harness runs on its own as soon as it is launched: the harness is told to begin, and its prompt holds the task. A workflow that starts at a user waits for that user to write first.
+- **Plan arrows**: an arrow `{"from", "to", "on": "plan"}` from a harness carries, instead of its answers, the plan one of its agents presents in plan mode once the user approves it with "Start new session". Use one to hand a planner's approved plan to the harness that implements it (see the Kilo Plan then Code workflow under `workflows/vendor/kilo`). Two nodes may have one arrow of each kind.
 - **Ends**: a user node with no arrow out is an end. An answer that reaches it finishes the run, and shows in the chat as its result; the run's window opens to show it.
 - **Two shapes**:
   - *Closed*: the work is known in advance (an evaluation, a batch of tasks). Start at the harness, with an arrow from the harness to an end user. The user launches it and gets the results; nobody has to type "start".

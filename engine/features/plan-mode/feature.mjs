@@ -2,8 +2,9 @@
 // (the planning family's tool) for the user to review. The client turns plan mode on and off with
 // `node.command("plan-mode", …)`. `planModeEnforcement` chooses DeepSeek Harness's guidance alone (`advice`) or
 // Kilo Code's limit to reading and writing plan files (`restrict`); `planReminder` chooses where the guidance
-// goes; `planExitChoices` what the review offers. The rules are rules.mjs; plugin.mjs keeps the state and applies
-// them at the root of a node.
+// goes; `planExitChoices` what the review offers; `planModeAtStart`, which is not implemented yet, would start an
+// agent's sessions in plan mode. The rules are rules.mjs; plugin.mjs keeps the state and applies them at the root of
+// a node.
 import { toolDeclarations } from "../../definition/arguments.mjs";
 import { optionTable } from "../token-budget/agents.mjs";
 import { choicesOf, PLAN_FOLDER } from "./rules.mjs";
@@ -22,6 +23,9 @@ export function planModeOf(definition, agent, options) {
   return Boolean({ planMode: false, ...options?.["plan-mode"], ...definition.agentOptions?.[agent.id]?.["plan-mode"] }.planMode);
 }
 
+/** What a definition that starts an agent's sessions in plan mode is refused with, until that is implemented. */
+export const NOT_IMPLEMENTED = "planModeAtStart is not implemented yet: an agent's sessions cannot start in plan mode. Turn it off, and put a session in plan mode with the plan-mode command.";
+
 export default {
   id: "plan-mode",
   title: "Plan mode",
@@ -35,6 +39,16 @@ export default {
       help: "Whether the client may put the agent's session in plan mode, and the agent is offered exit_plan_mode to present its plan. The review is a question to the user, so it needs a client that answers questions.",
       presets: { littlewhale: false, deepseek: true, kilo: true, unsloth: false },
       from: { deepseek: "dsh-plan-mode (/plan, exit_plan_mode)", kilo: "the plan agent and plan_exit", unsloth: "none" },
+    },
+    {
+      id: "planModeAtStart",
+      kind: "toggle",
+      perAgent: true,
+      label: "Start in plan mode",
+      help: "Not implemented yet: a harness with it on is refused when it runs. Every session of the agent would start in plan mode, as Kilo Code's Plan agent does, without the client turning it on.",
+      when: { option: "planMode", is: [true] },
+      presets: { littlewhale: false, deepseek: false, kilo: false, unsloth: false },
+      from: { deepseek: "none: plan mode is entered with /plan", kilo: "the plan agent, which always plans", unsloth: "none" },
     },
     {
       id: "planModeEnforcement",
@@ -97,6 +111,7 @@ export default {
    * @param {{ definition: import("../../definition/types.mjs").Definition, options: Record<string, unknown>, optionsFor: (agent: object) => Record<string, unknown>, paths: { environment: string }, families?: object[] }} input
    */
   compile({ definition, options, optionsFor, paths, families = [] }) {
+    if (definition.agents.some((agent) => optionsFor(agent).planMode && optionsFor(agent).planModeAtStart)) throw new Error(NOT_IMPLEMENTED);
     if (!definition.agents.some((agent) => optionsFor(agent).planMode)) return {};
     const table = optionTable({ definition, options, optionsFor });
     return {

@@ -2,7 +2,7 @@
 
 A swarm is one or more agents and what they may do together: which start when the swarm starts, whether they may launch each other as subagents, message each other, switch their own models, and what each may read and write of the swarm's shared memory. One agent is enough: the swarm still decides what that agent may do.
 
-Open **My Little Whale** → **Swarms**. The view works like every [collection view](desktop.md#collection-views): **Add Swarm**, the **LittleWhale** folder of predefined swarms, **Duplicate** and **Delete** on right click, drag to reorder, **Sort Alphabetically** on the empty view.
+Open **My Little Whale** → **Swarms**. The view works like every [collection view](desktop.md#collection-views): **Add Swarm**, the **LittleWhale** and **Vendor** folders of predefined swarms, **Duplicate** and **Delete** on right click, drag to reorder, **Sort Alphabetically** on the empty view.
 
 ## The swarm form
 

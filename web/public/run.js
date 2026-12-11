@@ -94,9 +94,14 @@ export function startState(workflow) {
   return start.kind === "user" ? { turn: start.id, waitingOn: [], replyTo: null } : { turn: null, waitingOn: [start.id], replyTo: null };
 }
 
-/** The nodes a node's arrows reach, in the order the arrows were drawn. */
+/** The nodes a node's answers reach: the arrows that carry answers, in the order they were drawn. */
 export function targetsOf(workflow, nodeId) {
-  return workflow.edges.filter((edge) => edge.from === nodeId).map((edge) => edge.to);
+  return workflow.edges.filter((edge) => edge.from === nodeId && edge.on !== "plan").map((edge) => edge.to);
+}
+
+/** The nodes a harness's approved plan reaches: its arrows `on: "plan"`, in the order they were drawn. */
+export function planTargetsOf(workflow, nodeId) {
+  return workflow.edges.filter((edge) => edge.from === nodeId && edge.on === "plan").map((edge) => edge.to);
 }
 
 /** Whether a node is a user with no arrow out: an end of the workflow, where results are delivered. */
@@ -306,25 +311,26 @@ export function sendFromUser(run, text, at = new Date().toISOString(), { context
  * user it reaches has the next turn once no harness is working. With no harness working and no user to answer, the
  * run has finished; so has a run whose answer reached an end (a user with no arrow out), and a run whose outcome
  * was set (the Workflow Wizard's, when it has built the workflow). `error` marks an answer that says why the
- * harness could not work. Queued messages go out when a user's turn comes. Returns the new run, or an error
+ * harness could not work. With `handover`, the text is the plan the user approved for a new session, and it follows
+ * the harness's plan arrows instead, whoever asked. Queued messages go out when a user's turn comes. Returns the new run, or an error
  * message. Only the runtime calls this.
  */
-export function harnessAnswer(run, nodeId, text, at = new Date().toISOString(), { error = false, stopped = false } = {}) {
+export function harnessAnswer(run, nodeId, text, at = new Date().toISOString(), { error = false, stopped = false, handover = false } = {}) {
   if (!run.waitingOn.includes(nodeId)) return { error: "The run is not waiting on this node." };
   const message = typeof text === "string" ? text.trim().slice(0, LIMITS.text) : "";
   const kinds = new Map(run.workflow.nodes.map((node) => [node.id, node.kind]));
   let waitingOn = run.waitingOn.filter((id) => id !== nodeId);
   let replyTo = run.replyTo;
   let to;
-  if (run.replyTo && kinds.get(run.replyTo) === "user" && run.messages.some((m) => m.from === run.replyTo && m.to.includes(nodeId))) {
+  if (!handover && run.replyTo && kinds.get(run.replyTo) === "user" && run.messages.some((m) => m.from === run.replyTo && m.to.includes(nodeId))) {
     to = [run.replyTo];
   } else {
-    to = targetsOf(run.workflow, nodeId);
+    to = handover ? planTargetsOf(run.workflow, nodeId) : targetsOf(run.workflow, nodeId);
     const harnesses = to.filter((id) => kinds.get(id) === "harness" && !waitingOn.includes(id));
     waitingOn = [...waitingOn, ...harnesses];
     replyTo = replyTo ?? to.find((id) => kinds.get(id) === "user") ?? null;
   }
-  const answer = { id: `m${run.messages.length + 1}`, from: nodeId, to, text: message, at, ...(error ? { error: true } : {}), ...(stopped ? { stopped: true } : {}) };
+  const answer = { id: `m${run.messages.length + 1}`, from: nodeId, to, text: message, at, ...(error ? { error: true } : {}), ...(stopped ? { stopped: true } : {}), ...(handover ? { handover: true } : {}) };
   const done = !waitingOn.length;
   const ended = done && (!replyTo || isEnd(run.workflow, replyTo) || Boolean(run.outcome));
   const turn = done && !ended ? replyTo : done ? null : run.turn;

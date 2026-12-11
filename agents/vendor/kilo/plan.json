@@ -1,0 +1,23 @@
+{
+  "id": "1e0a2100-0000-4000-8000-000000000002",
+  "name": "Plan",
+  "description": "Kilo Code's planning agent: it reads, runs read-only commands, asks Explore to look around, and presents a plan for review; it changes nothing. It has no prompt of its own: its harness gives it Kilo Code's prompt for the model's family, and the plan reminders every turn.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [],
+  "tools": [
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/web/web-fetch.json",
+    "littlewhale/other/skill.json",
+    "littlewhale/memory/memory-read.json",
+    "littlewhale/memory/memory-write.json",
+    "vendor/deepseek-harness/planning/ask-user-question.json",
+    "vendor/deepseek-harness/planning/exit-plan-mode.json",
+    "littlewhale/agents/subagent.json",
+    "littlewhale/agents/list-agents.json",
+    "littlewhale/agents/wait-agent.json"
+  ]
+}

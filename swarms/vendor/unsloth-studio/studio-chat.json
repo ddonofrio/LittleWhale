@@ -1,0 +1,23 @@
+{
+  "id": "1e0a3200-0000-4000-8000-000000000001",
+  "name": "Unsloth Studio",
+  "agents": [
+    {
+      "agentId": "1e0a3100-0000-4000-8000-000000000001",
+      "startOnLaunch": true,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "none"
+      }
+    }
+  ],
+  "switchModel": false,
+  "switchEffort": false,
+  "subagents": {
+    "enabled": false
+  },
+  "messaging": false
+}

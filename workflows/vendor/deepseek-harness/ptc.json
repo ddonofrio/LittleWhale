@@ -1,0 +1,32 @@
+{
+  "id": "1e0a1400-0000-4000-8000-000000000002",
+  "name": "DeepSeek PTC",
+  "startId": "user",
+  "nodes": [
+    {
+      "id": "user",
+      "kind": "user",
+      "label": "User",
+      "x": 40,
+      "y": 80
+    },
+    {
+      "id": "harness",
+      "kind": "harness",
+      "harnessId": "1e0a1300-0000-4000-8000-000000000002",
+      "label": "DeepSeek PTC",
+      "x": 320,
+      "y": 80
+    }
+  ],
+  "edges": [
+    {
+      "from": "user",
+      "to": "harness"
+    },
+    {
+      "from": "harness",
+      "to": "user"
+    }
+  ]
+}

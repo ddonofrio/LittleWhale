@@ -29,7 +29,7 @@ Look at what can run in parallel. Tasks that do not depend on each other can run
 
 Before you create anything, check that LittleWhale works here: run `npm test` at the repository root, and check that DeepSeek Harness is built (`vendor/deepseek/apps/cli/lib/bin.js` exists; `web/README.md`, "The runtime", says how to build it). If something is missing that you cannot fix inside this folder, tell the user and ask how to go on. Do not install software on the machine without asking.
 
-Call the API with `curl -s -H 'content-type: application/json'`; write a long body to a file first and send it with `--data @file`. Check every answer: an error answer says what shape it expected. Give everything clear names, in English unless the user asked otherwise. Do not change the predefined items under the `littlewhale/` folders of `agents/`, `swarms/`, `harnesses/`, and `workflows/`, nor the vendored trees under `vendor/`.
+Call the API with `curl -s -H 'content-type: application/json'`; write a long body to a file first and send it with `--data @file`. Check every answer: an error answer says what shape it expected. Give everything clear names, in English unless the user asked otherwise. Do not change the predefined items under the `littlewhale/` and `vendor/` folders of `agents/`, `swarms/`, `harnesses/`, and `workflows/`, nor the vendored trees under `vendor/`. The `vendor/` folders model the coding agents of DeepSeek Harness, Kilo Code, and Unsloth Studio; read them as examples, and reuse them by id when one fits.
 
 # Talking with the user
 

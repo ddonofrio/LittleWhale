@@ -1,0 +1,49 @@
+{
+  "id": "1e0a2400-0000-4000-8000-000000000006",
+  "name": "Kilo Plan then Code",
+  "startId": "user",
+  "nodes": [
+    {
+      "id": "user",
+      "kind": "user",
+      "label": "User",
+      "x": 40,
+      "y": 120
+    },
+    {
+      "id": "plan",
+      "kind": "harness",
+      "harnessId": "1e0a2300-0000-4000-8000-000000000002",
+      "label": "Kilo Plan",
+      "x": 320,
+      "y": 40
+    },
+    {
+      "id": "code",
+      "kind": "harness",
+      "harnessId": "1e0a2300-0000-4000-8000-000000000001",
+      "label": "Kilo Code",
+      "x": 320,
+      "y": 220
+    }
+  ],
+  "edges": [
+    {
+      "from": "user",
+      "to": "plan"
+    },
+    {
+      "from": "plan",
+      "to": "user"
+    },
+    {
+      "from": "plan",
+      "to": "code",
+      "on": "plan"
+    },
+    {
+      "from": "code",
+      "to": "user"
+    }
+  ]
+}

@@ -295,7 +295,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     context: async () => ({ ...(await runtimeContext()), environments: await readEnvironments() }),
     onAnswer: async (runId, nodeId, answer) => {
       const result = await changeRun(runId, `answer from ${nodeId}${answer.error ? " (error)" : ""}`, (run) => {
-        const answered = harnessAnswer(run, nodeId, answer.text, new Date().toISOString(), { error: answer.error, stopped: answer.stopped });
+        const answered = harnessAnswer(run, nodeId, answer.text, new Date().toISOString(), { error: answer.error, stopped: answer.stopped, handover: answer.handover === true });
         if (answered.error) return answered;
         const sessions = answer.sessionId ? { ...run.sessions, [nodeId]: answer.sessionId } : run.sessions;
         return { run: { ...answered.run, sessions } };

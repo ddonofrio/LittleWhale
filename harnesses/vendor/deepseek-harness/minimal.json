@@ -1,0 +1,488 @@
+{
+  "id": "1e0a1300-0000-4000-8000-000000000003",
+  "name": "DeepSeek Minimal",
+  "swarmIds": [
+    "1e0a1200-0000-4000-8000-000000000002"
+  ],
+  "options": {
+    "turn-lifecycle": {
+      "incomingMessages": "next-turn",
+      "resumeNotice": false,
+      "promptDismissesQuestion": false,
+      "cancelKeepsQueue": false,
+      "cancelStopsJobs": false
+    },
+    "step-limit": {
+      "maxSteps": null,
+      "stepCounting": "requests",
+      "stepLimitAction": "prompt"
+    },
+    "tool-call-caps": {
+      "toolCaps": [],
+      "maxFruitlessSteps": null
+    },
+    "tool-call-parallelism": {
+      "maxParallelToolCalls": 10,
+      "oneCallPerStep": false
+    },
+    "tool-call-timeout": {
+      "toolTimeout": null
+    },
+    "tool-presentation": {
+      "toolPresentation": "native"
+    },
+    "text-tool-calls": {
+      "textToolCalls": false,
+      "maxTextCallsPerStep": 8
+    },
+    "tool-call-repair": {
+      "repairToolNames": "off",
+      "repairArguments": "fail-turn"
+    },
+    "malformed-call-breaker": {
+      "malformedCallLimit": null
+    },
+    "repeated-calls": {
+      "repeatDetection": "consecutive",
+      "repeatAction": "remind",
+      "repeatThresholds": [
+        {
+          "count": 3
+        },
+        {
+          "count": 5
+        },
+        {
+          "count": 8
+        }
+      ],
+      "repeatForceFinalAfter": null,
+      "repeatIgnore": []
+    },
+    "tool-result-notes": {
+      "identicalResultLimit": null,
+      "noRoomNote": false
+    },
+    "nudges": {
+      "actNudge": false,
+      "toolErrorNudge": false,
+      "noticePlacement": "user-message"
+    },
+    "sampling": {
+      "samplingDefaults": "none",
+      "temperature": null,
+      "topP": null,
+      "topK": null,
+      "minP": null,
+      "presencePenalty": null,
+      "frequencyPenalty": null,
+      "repetitionPenalty": null
+    },
+    "reasoning": {
+      "thinkingDefault": "provider",
+      "preserveThinking": "template",
+      "windowThinkingBudget": false,
+      "inlineThinkTags": false,
+      "thoughtOpenedByTemplate": false
+    },
+    "output-token-cap": {
+      "maxOutputTokens": null
+    },
+    "output-cut-recovery": {
+      "lengthContinuations": 0,
+      "answerContinuation": "off"
+    },
+    "abnormal-finish": {
+      "emptyResponseRetries": 5,
+      "reasoningOnlyAnswer": "accept"
+    },
+    "structured-output": {
+      "schema": "",
+      "structuredOutputMode": "tool",
+      "structuredOutputRetries": 0
+    },
+    "model-request-retry": {
+      "modelRetries": 5,
+      "retryInitialDelayMs": 500,
+      "retryMaxDelayMs": 10000,
+      "retryAfterMaxMs": 10000,
+      "retryBadRequest": true,
+      "retryAfterOutput": true,
+      "retryJitter": 10
+    },
+    "stream-timeouts": {
+      "firstTokenTimeout": null,
+      "stallTimeout": 300,
+      "stallRetries": null
+    },
+    "offline-wait": {
+      "offlineWait": 0
+    },
+    "provider-connections": {},
+    "auxiliary-model": {
+      "auxiliaryModel": ""
+    },
+    "token-budget": {
+      "tokenEstimator": "plain",
+      "reserveMaxTokens": null,
+      "reserveMaxPercent": 100,
+      "assumedContextWindow": null
+    },
+    "compaction-triggers": {
+      "autoCompact": true,
+      "thresholdPercent": 75,
+      "overflowRetries": 1,
+      "maxRequestBytes": null,
+      "recoverCutThought": false
+    },
+    "compaction-strategy": {
+      "compactionStrategy": "summary"
+    },
+    "summary-compaction": {
+      "summaryStyle": "deepseek",
+      "summaryModel": "",
+      "summaryMaxTokens": 8192,
+      "summaryScaleToBudget": false,
+      "summaryChunking": "none",
+      "summaryFailure": "error"
+    },
+    "rolling-drop": {
+      "headroomPercent": 0,
+      "dropNotice": false
+    },
+    "checkpoint-reset": {},
+    "verbatim-tail": {
+      "retainPercent": 16,
+      "retainMinTokens": 0,
+      "retainMaxTokens": null,
+      "tailTurns": null,
+      "tailCut": "anyMessage"
+    },
+    "instruction-pins": {
+      "pinnedInstructions": 0
+    },
+    "tool-result-limits": {
+      "toolResultMaxSize": 12500,
+      "toolResultSizeUnit": "tokens",
+      "toolResultMaxLines": null,
+      "toolResultMaxWindowPercent": 100,
+      "fitResultToRoom": false,
+      "truncationKeeps": "headAndTail",
+      "continuationHint": "readTool"
+    },
+    "tool-result-pruning": {
+      "pruneToolResults": "off",
+      "pruneWhen": "underPressure",
+      "pruneThresholdChars": 8192,
+      "pruneHeadChars": 4096,
+      "pruneTailChars": 1024,
+      "pruneProtectTokens": 40000,
+      "pruneMinFreedTokens": 20000
+    },
+    "tool-argument-elision": {
+      "elideToolArguments": false
+    },
+    "compaction-limits-and-refusals": {
+      "compactionAttempts": 2,
+      "whenContextCannotFit": "sendAnyway",
+      "refuseToolCallsWithoutRoom": false
+    },
+    "continue-after-compaction": {
+      "continueAfterCompaction": false
+    },
+    "conversation-archive": {
+      "conversationArchive": "off",
+      "autoRecall": false,
+      "transcriptFile": false
+    },
+    "media-in-context": {
+      "toolImagesPlacement": "userTurnIfUnsupported",
+      "maxImagesInContext": null,
+      "stripImagesAfterCompaction": false,
+      "imagesForTextOnlyModels": "refuse"
+    },
+    "attachments-in-context": {
+      "attachmentDelivery": "pathNote",
+      "pastedTextAsFileOverChars": null,
+      "cutOversizedAttachments": false
+    },
+    "knowledge-injection": {
+      "knowledgeAutoInject": "off",
+      "wholeDocumentMaxTokens": 0,
+      "knowledgeInjection": "toolWhenOffered"
+    },
+    "system-prompt-assembly": {
+      "promptStyle": "deepseek",
+      "harnessIdentity": "none",
+      "fallbackPrompt": "deepseek-persona",
+      "sectionOrder": "deepseek",
+      "promptVariables": false
+    },
+    "environment-context": {
+      "environmentBlock": "off",
+      "perMessageDetails": false,
+      "references": []
+    },
+    "date-time": {
+      "datePlacement": "off",
+      "clockRefreshMinutes": 10,
+      "timeZone": ""
+    },
+    "project-instructions": {
+      "instructionFiles": [],
+      "instructionChain": "all-files",
+      "instructionsMaxBytes": 65536,
+      "nestedInstructions": "next-request",
+      "globalInstructions": ""
+    },
+    "tool-guidance": {
+      "toolGuidance": "none",
+      "compactBelowParamsB": 9,
+      "groundingNudge": false,
+      "compactionNudge": false
+    },
+    "skills": {
+      "skillsEnabled": false,
+      "skillRoots": [
+        ".dsh/skills",
+        ".agents/skills",
+        "~/.dsh/skills",
+        "~/.agents/skills"
+      ],
+      "skillDuplicateRule": "first-wins",
+      "skillCatalogBytes": null,
+      "skillCatalogPlacement": "system-prompt",
+      "skillLoadPageChars": null,
+      "skillMentions": false,
+      "skillMentionBudgetBytes": 32000,
+      "skillCreate": false,
+      "remoteSkillSources": [],
+      "templateCommands": false,
+      "commandDirs": [],
+      "commandShell": false,
+      "skillsAsCommands": true
+    },
+    "memory": {
+      "memoryMode": "off",
+      "memoryInjectBytes": 0,
+      "memoryScopeBytes": null,
+      "memoryCaptureModel": ""
+    },
+    "conversation-reminders": {
+      "agentSwitchReminder": false
+    },
+    "untrusted-content": {
+      "neutralizeControlMarkup": false
+    },
+    "permission-modes": {
+      "permissionMode": "rules",
+      "sessionModeOverride": true
+    },
+    "permission-rules": {
+      "permissionRules": [
+        {
+          "permission": "*",
+          "pattern": "*",
+          "action": "allow"
+        }
+      ],
+      "sensitivePaths": [],
+      "protectedPaths": [],
+      "ignoreFiles": []
+    },
+    "environment": {
+      "outside": "allow-reads"
+    },
+    "risk-classifier": {},
+    "approval-flow": {
+      "approvalChoices": [
+        "once",
+        "reject"
+      ],
+      "alwaysScope": "once",
+      "approvalParkSeconds": null,
+      "noAnswererBehavior": "reject",
+      "rejectEndsTurn": false,
+      "rejectCancelsPending": false,
+      "subagentApprovals": "forward"
+    },
+    "os-sandbox": {
+      "sandbox": "os-required",
+      "sandboxReadScope": "all",
+      "gitReadOnly": false,
+      "outsideHardLinks": "ignore",
+      "escalation": "ask"
+    },
+    "shell-command-policy": {
+      "commandBlocklist": "off",
+      "blockedCommands": [],
+      "codeSafetyScreen": false
+    },
+    "process-environment": {
+      "childEnvironment": "scrubbed-parent",
+      "extraEnv": [],
+      "memoryLimitGb": null,
+      "fileSizeLimitMb": null,
+      "maxProcesses": null,
+      "cpuSeconds": null,
+      "openFiles": null
+    },
+    "network-egress": {
+      "shellNetwork": "allow",
+      "allowedHosts": [],
+      "websiteAllowedDomains": [],
+      "websiteBlockedDomains": []
+    },
+    "secret-redaction": {
+      "redactSecrets": false,
+      "redactPatterns": []
+    },
+    "read-before-edit": {
+      "requireReadBeforeEdit": false
+    },
+    "file-history-revert": {
+      "fileHistory": "turn-summary",
+      "historyMaxFileBytes": 2097152,
+      "revert": false
+    },
+    "edit-feedback": {
+      "formatAfterEdit": "off",
+      "formatters": [],
+      "diagnosticsAfterEdit": false,
+      "languageServers": [],
+      "maxDiagnosticsPerFile": 20,
+      "maxOtherFiles": 5
+    },
+    "lifecycle-hooks": {
+      "hooks": [],
+      "hookFormat": "claude-code",
+      "hookFiles": []
+    },
+    "project-workspace": {
+      "worktrees": false
+    },
+    "agent-definition": {
+      "agentMode": "all",
+      "startAgents": "first"
+    },
+    "subagents": {
+      "maxDepth": 1,
+      "parallelScope": "tree",
+      "childContext": "model-chooses",
+      "subagentResult": "background",
+      "childModelChoice": "agent",
+      "subagentModel": "",
+      "childDeniedTools": [
+        "ask_user_question"
+      ],
+      "resumeChild": true
+    },
+    "agent-messaging": {
+      "notifyParentOfUserSteer": false
+    },
+    "swarm-shared-state": {
+      "memoryNotices": false
+    },
+    "user-questions": {
+      "askUser": false,
+      "askUserTimeoutSeconds": null,
+      "dismissEndsTurn": false
+    },
+    "todo-list": {
+      "todoParallelInProgress": true
+    },
+    "plan-mode": {
+      "planMode": false,
+      "planModeAtStart": false,
+      "planModeEnforcement": "advice",
+      "planReminder": "system-section",
+      "planExitChoices": [
+        "here",
+        "refine"
+      ]
+    },
+    "goal-mode": {
+      "goals": false,
+      "goalMaxRounds": 256,
+      "goalStallRounds": null,
+      "goalRoundDelaySeconds": 0,
+      "goalWaits": false
+    },
+    "mcp": {
+      "mcpToolLoading": "eager",
+      "mcpSearchSharePercent": 10,
+      "mcpApproval": "never",
+      "mcpCallTimeoutSeconds": 60,
+      "mcpStdio": true,
+      "mcpImageResults": true
+    },
+    "client-tools": {
+      "clientToolMode": "off",
+      "clientToolTimeoutSeconds": 600
+    },
+    "scheduling": {
+      "agentWakeups": true,
+      "maxWakeupsPerSession": null,
+      "wakeupHorizonDays": null,
+      "minWakeupSeconds": 1,
+      "missedOccurrences": "latest",
+      "unattendedRunTimeoutSeconds": null,
+      "unattendedTools": "all",
+      "unattendedNotice": false
+    },
+    "background-jobs": {
+      "jobCompletionWakes": true,
+      "maxJobsPerAgent": 10,
+      "terminals": false
+    },
+    "web-search": {
+      "searchBackend": "duckduckgo",
+      "searchServerURL": "",
+      "searchPageURL": "",
+      "encyclopediaURL": ""
+    },
+    "computer-use-policy": {
+      "computerUse": false,
+      "computerCoordinates": "auto",
+      "computerAllowedApps": [],
+      "computerBlockedApps": [],
+      "computerGrantIdleMinutes": 30
+    },
+    "browser-agent-policy": {
+      "browserAgent": "headless",
+      "browserPermissions": [
+        {
+          "site": "*",
+          "open": "allow",
+          "signIn": "allow",
+          "submit": "allow",
+          "click": "allow",
+          "unlabelled": "allow",
+          "script": "allow"
+        }
+      ],
+      "browserHistory": "allow",
+      "browserLocalOrigins": []
+    },
+    "deep-research-mode": {
+      "deepResearch": false,
+      "researchMaxSteps": 12,
+      "researchMaxSources": 40,
+      "researchPlanApproval": true,
+      "researchReportMaxTokens": 16384
+    },
+    "session-store": {
+      "retentionDays": null,
+      "sessionSearch": false,
+      "transcriptImport": false
+    },
+    "session-titles": {
+      "sessionTitles": "first-prompt"
+    },
+    "cost-accounting": {
+      "costAccounting": "tokens",
+      "childCostToParent": false
+    }
+  },
+  "agentOptions": {}
+}

@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { appendFile, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { compactionOf, harnessDefinition, leadAgentId } from "./harness-definition.mjs";
+import { planTargetsOf } from "./public/run.js";
 import { UNTRACED, activityOfEvent, agentLine, traceFile, traceLine } from "./trace-log.mjs";
 
 /**
@@ -328,7 +329,19 @@ export function createRunNodes({
         entry.work = work;
         const extra = await attachmentsOf(run, attachments);
         let result = await entry.node.send({ text: text || (extra.files.length || extra.images.length ? "See the attached files." : text), ...(extra.images.length ? { images: extra.images } : {}), ...(extra.files.length ? { files: extra.files } : {}) });
-        // The plan's review handed the plan to a new session: the node goes on in a new conversation from it.
+        // The plan's review handed the plan to a new session. A node with plan arrows hands it along them, as its
+        // answer (run.js, `harnessAnswer` with `handover`); otherwise the node goes on in a new conversation from it.
+        const handsOver = planTargetsOf(run.workflow, nodeId).length > 0;
+        if (entry.handover && handsOver && !work.interrupted) {
+          const handover = entry.handover;
+          entry.handover = null;
+          await entry.writing;
+          if (activity.get(id) === work) activity.delete(id);
+          if (entry.work === work) entry.work = null;
+          await onAnswer(run.id, nodeId, { text: handover, error: false, handover: true, sessionId: result.session }).catch((error) => console.error("LittleWhale: could not save a plan's hand-over.", error));
+          flushDeferred(run.id, nodeId);
+          return;
+        }
         while (entry.handover && !work.interrupted) {
           const handover = entry.handover;
           entry.handover = null;

@@ -1,0 +1,16 @@
+{
+  "id": "1e0a1100-0000-4000-8000-000000000002",
+  "name": "Minimal",
+  "description": "DeepSeek Harness's Minimal preset: a one-line prompt, a shell, and reading images. Its harness adds nothing to the prompt: no identity, no tool guidance, no runtime context.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [
+    {
+      "path": "vendor/deepseek-harness/presets/persona-minimal.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/media/read-image.json"
+  ]
+}

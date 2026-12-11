@@ -1,0 +1,23 @@
+{
+  "id": "1e0a2100-0000-4000-8000-000000000007",
+  "name": "Explore",
+  "description": "Kilo Code's read-only exploration subagent: it finds files and code and answers questions about the codebase. Its shell runs only an allowlist of read-only commands.",
+  "toolDescription": "Fast agent specialized for exploring codebases. Use this when you need to quickly find files by patterns (eg. \"src/components/**/*.tsx\"), search code for keywords (eg. \"API endpoints\"), or answer questions about the codebase (eg. \"how do API endpoints work?\"). When calling this agent, specify the desired thoroughness level: \"quick\" for basic searches, \"medium\" for moderate exploration, or \"very thorough\" for comprehensive analysis across multiple locations and naming conventions. Bash is limited to an allowlist of read-only commands.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "vendor/kilo/agents/explore.md",
+      "section": "Prompt"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/web/web-fetch.json",
+    "littlewhale/other/skill.json",
+    "littlewhale/memory/memory-read.json",
+    "littlewhale/memory/memory-write.json"
+  ]
+}

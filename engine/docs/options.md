@@ -2,7 +2,7 @@
 
 # Options
 
-The harness has 83 features with 275 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
+The harness has 83 features with 276 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
 
 | Preset | What it is |
 |---|---|
@@ -856,6 +856,7 @@ A session that explores and writes a plan, and presents it for the user to revie
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
 | Plan mode | `planMode` | toggle: on or off | yes | off | on | on | off |
+| Start in plan mode | `planModeAtStart` | toggle: on or off | yes | off | off | off | off |
 | In plan mode | `planModeEnforcement` | select: `advice` (Advise), `restrict` (Restrict) |  | `restrict` | `advice` | `restrict` | `advice` |
 | Plan guidance | `planReminder` | select: `system-section` (System prompt), `every-turn` (Every turn) |  | `every-turn` | `system-section` | `every-turn` | `system-section` |
 | Review answers | `planExitChoices` | list of text, at most 3 items |  | `here`, `refine` | `here`, `refine` | `new-session`, `here`, `refine` | `here`, `refine` |

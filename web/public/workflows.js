@@ -3,7 +3,9 @@
 // (the ones with a green dot) and the user; a click or a drag puts one on the canvas, as many times as wanted, and
 // a label already taken gets " (1)", " (2)"... Dragging from a node's handle to another node draws an arrow: where
 // that node's output goes. One node is the start; the first node placed is, until another is set as the start.
-// A double click renames a node; Delete removes the selected node or arrow. Confirm or the close button saves.
+// A double click renames a node; Delete removes the selected node or arrow. An arrow from a harness carries its
+// answers; its right-click menu can make it carry instead the plan the harness hands over once the user approves it
+// (drawn dashed), as Kilo Code's Plan hands its plan to Code. Confirm or the close button saves.
 import { request } from "/api.js";
 import { builtinFolder, lockBuiltin } from "/builtin-items.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
@@ -33,8 +35,7 @@ export function renderWorkflows(list, view) {
   function draw() {
     const add = iconItem({ label: "Add Workflow", svg: plusSvg(), className: "finder-add" });
     onOpen(add.firstChild, () => openWorkflow(newWorkflow()));
-    const builtins = workflows.filter((workflow) => workflow.builtin);
-    const shown = folder.open ? builtins : workflows.filter((workflow) => !workflow.builtin);
+    const shown = folder.items(workflows);
     const items = shown.map((workflow) => {
       const li = iconItem({ label: workflow.name, svg: workflowSvg() });
       const button = li.firstChild;
@@ -65,7 +66,7 @@ export function renderWorkflows(list, view) {
       if (!workflow.builtin) makeReorderable(button, li, "[data-workflow]", (ids) => saveOrder(ids));
       return li;
     });
-    list.replaceChildren(...folder.head(add, builtins.length), ...items);
+    list.replaceChildren(...folder.head(add, workflows), ...items);
   }
 
   async function remove(workflow) {
@@ -74,7 +75,7 @@ export function renderWorkflows(list, view) {
   }
 
   async function duplicate(workflow) {
-    const { id, builtin, ...fields } = workflow;
+    const { id, builtin, folder, ...fields } = workflow;
     await request("POST", "/api/workflows", { ...fields, name: `${workflow.name} copy`.slice(0, LIMITS.name) });
     refresh();
   }
@@ -184,14 +185,14 @@ function showCanvas(win, workflow, harnesses) {
   const harnessById = new Map(harnesses.map((harness) => [harness.id, harness]));
   const nodeElements = new Map();
   let nextId = nodes.reduce((max, node) => Math.max(max, Number(/^n(\d+)$/.exec(node.id)?.[1] ?? 0)), 0);
-  const edgeKey = (edge) => `${edge.from}>${edge.to}`;
+  const edgeKey = (edge) => `${edge.from}>${edge.to}${edge.on === "plan" ? ">plan" : ""}`;
 
   // The palette: every ready harness (one that runs a swarm), then the user.
   const ready = harnesses.filter((harness) => harness.swarmIds.length > 0);
   const harnessList = body.querySelector('[data-part="harnesses"]');
   if (!ready.length) harnessList.innerHTML = `<li class="workflow-palette-empty">No ready harness yet. Add one in Harnesses.</li>`;
   for (const harness of ready) {
-    harnessList.append(paletteItem({ kind: "harness", harnessId: harness.id, label: harness.name, svg: harnessSvg(), detail: count(harness.swarmIds.length, "swarm") }));
+    harnessList.append(paletteItem({ kind: "harness", harnessId: harness.id, label: harness.name, svg: harnessSvg(), detail: [harness.folder?.join(" › "), count(harness.swarmIds.length, "swarm")].filter(Boolean).join(" · ") }));
   }
   body.querySelector('[data-part="others"]').append(paletteItem({ kind: "user", label: USER_LABEL, svg: userSvg(), detail: "A person in the loop" }));
 
@@ -431,6 +432,16 @@ function showCanvas(win, workflow, harnesses) {
     drawEdges();
   }
 
+  /** Make an arrow carry the approved plan instead of answers, or the other way, unless such an arrow is there. */
+  function toggleKind(key) {
+    const edge = edges.find((item) => edgeKey(item) === key);
+    const turned = { from: edge.from, to: edge.to, ...(edge.on === "plan" ? {} : { on: "plan" }) };
+    if (edges.some((item) => edgeKey(item) === edgeKey(turned))) return;
+    edges = edges.map((item) => (item === edge ? turned : item));
+    drawEdges();
+    select({ type: "edge", id: edgeKey(turned) });
+  }
+
   function removeEdge(key) {
     edges = edges.filter((edge) => edgeKey(edge) !== key);
     if (selected?.id === key) selected = null;
@@ -472,7 +483,7 @@ function showCanvas(win, workflow, harnesses) {
         let start = border(a, center(b));
         let end = border(b, center(a));
         // Two arrows between the same nodes, one each way, run side by side.
-        if (keys.has(`${edge.to}>${edge.from}`)) {
+        if (keys.has(`${edge.to}>${edge.from}`) || (edge.on !== "plan" && keys.has(`${edge.from}>${edge.to}>plan`))) {
           const length = Math.hypot(end.x - start.x, end.y - start.y) || 1;
           const shift = { x: (-(end.y - start.y) / length) * 7, y: ((end.x - start.x) / length) * 7 };
           start = { x: start.x + shift.x, y: start.y + shift.y };
@@ -485,9 +496,14 @@ function showCanvas(win, workflow, harnesses) {
         hit.setAttribute("d", d);
         hit.dataset.edge = key;
         const line = document.createElementNS(SVG_NS, "path");
-        line.setAttribute("class", "workflow-edge");
+        line.setAttribute("class", edge.on === "plan" ? "workflow-edge plan" : "workflow-edge");
         line.setAttribute("d", d);
         line.dataset.edge = key;
+        if (edge.on === "plan") {
+          const title = document.createElementNS(SVG_NS, "title");
+          title.textContent = "Carries the plan the user approves for a new session";
+          hit.append(title);
+        }
         hit.addEventListener("pointerdown", (event) => {
           if (event.button !== 0) return;
           event.stopPropagation();
@@ -498,7 +514,12 @@ function showCanvas(win, workflow, harnesses) {
           event.preventDefault();
           event.stopPropagation();
           select({ type: "edge", id: key });
-          openMenu({ host: desktop(), at: { x: event.clientX, y: event.clientY }, items: [{ label: "Delete Arrow", action: () => removeEdge(key) }] });
+          const fromHarness = a.kind === "harness";
+          const items = [
+            ...(fromHarness ? [{ label: edge.on === "plan" ? "Carry Answers" : "Carry the Approved Plan", action: () => toggleKind(key) }] : []),
+            { label: "Delete Arrow", action: () => removeEdge(key) },
+          ];
+          openMenu({ host: desktop(), at: { x: event.clientX, y: event.clientY }, items });
         });
         return [line, hit];
       }),

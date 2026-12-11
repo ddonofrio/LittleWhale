@@ -4,11 +4,13 @@
 // and a saved agent open the agent's form, in its own window, where searchable selectors pick the models, the
 // prompts, and the tools. Confirm or the close button saves, whatever the form holds; Delete removes the agent. A
 // right click on an agent offers Duplicate and Delete, dragging reorders, and a right click on the empty view sorts
-// the agents alphabetically. A dot on each icon is green when the agent has a model and a prompt, and gray while it
-// lacks one. An agent saved with tools the library no longer keeps comes with them already moved to the tools that
+// the agents alphabetically. A dot on each icon is green when the agent has a model, and gray while it lacks one: an
+// agent without a prompt runs with its harness's own. A library prompt may be one section of a prompt file
+// (agent.js), as the agents that come from other projects take the part of a vendored prompt their project sends. An agent saved with tools the library no longer keeps comes with them already moved to the tools that
 // do their job now (tools/consolidation.json); its form says once which were replaced or dropped and why, and
 // closing the form saves the agent so.
 import { request } from "/api.js";
+import { missingParts, promptKey, promptText } from "/agent.js";
 import { builtinFolder, lockBuiltin } from "/builtin-items.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
@@ -37,8 +39,7 @@ export function renderAgents(list, view) {
   function draw() {
     const add = iconItem({ label: "Add Agent", svg: plusSvg(), className: "finder-add" });
     onOpen(add.firstChild, () => openAgent({ ...EMPTY_AGENT }));
-    const builtins = agents.filter((agent) => agent.builtin);
-    const shown = folder.open ? builtins : agents.filter((agent) => !agent.builtin);
+    const shown = folder.items(agents);
     const items = shown.map((agent) => {
       const li = iconItem({ label: agent.name, svg: agentSvg() });
       const button = li.firstChild;
@@ -66,7 +67,7 @@ export function renderAgents(list, view) {
       if (!agent.builtin) makeReorderable(button, li, "[data-agent]", (ids) => saveOrder(ids));
       return li;
     });
-    list.replaceChildren(...folder.head(add, builtins.length), ...items);
+    list.replaceChildren(...folder.head(add, agents), ...items);
   }
 
   async function remove(agent) {
@@ -118,11 +119,6 @@ export function renderAgents(list, view) {
     view.oncontextmenu = null;
     folder.stop();
   };
-}
-
-/** What an agent lacks to run: a model, a prompt. */
-function missingParts(agent) {
-  return [!agent.models.length && "model", !agent.prompts.length && "prompt"].filter(Boolean);
 }
 
 function summary(agent) {
@@ -251,7 +247,7 @@ function showForm(win, agent) {
     placeholder: "Search prompts by name, kind, or folder",
     multiple: true,
     ordered: true,
-    selected: libraryPrompts.map(({ path }) => promptOption({ path, label: path.split("/").at(-1).replace(/\.md$/, ""), folder: [] })),
+    selected: libraryPrompts.map((prompt) => promptOption({ path: prompt.path, label: prompt.path.split("/").at(-1).replace(/\.md$/, ""), folder: [] }, prompt.section)),
     load: loadPrompts,
     onChange: () => refreshPreview(),
   });
@@ -305,7 +301,7 @@ function showForm(win, agent) {
             .catch(() => `[${prompt.path} is no longer in the library.]`);
           promptTexts.set(prompt.path, loaded);
         }
-        return promptTexts.get(prompt.path);
+        return promptText(prompt, await promptTexts.get(prompt.path));
       }),
     );
     if (run === previewRun) pre.textContent = texts.join("\n\n");
@@ -322,7 +318,7 @@ function showForm(win, agent) {
       toolDescription: form.elements.toolDescription.value,
       models: models.value.map(({ id, value: { effortCaps, ...model } }) => ({ ...model, effort: efforts.get(id) ?? null })),
       prompts: [
-        ...promptPicker.value.map((option) => ({ path: option.id })),
+        ...promptPicker.value.map((option) => option.value),
         ...[...ownTexts.querySelectorAll("textarea")].map((box) => ({ text: box.value })).filter((prompt) => prompt.text.trim()),
       ],
       tools: tools.value.map((option) => option.id),
@@ -408,11 +404,14 @@ async function loadPrompts() {
     .map(({ entry }) => promptOption(entry));
 }
 
-function promptOption(entry) {
+/** A library prompt as the selector offers it; with `section`, only that section of it. */
+function promptOption(entry, section) {
   const group = PROMPT_GROUPS[promptGroup(entry.kind)]?.label ?? "Other prompts";
+  const value = section === undefined ? { path: entry.path } : { path: entry.path, section };
   return {
-    id: entry.path,
-    label: entry.label,
+    id: promptKey(value),
+    value,
+    label: section === undefined ? entry.label : `${entry.label} › ${section}`,
     detail: [entry.kind, entry.folder.slice(1).join(" › ")].filter(Boolean).join(" · ") || entry.path,
     group: entry.kind === undefined ? undefined : group,
     keywords: entry.path,

@@ -119,7 +119,8 @@ export function createLibrary({ root, type, extension, parse, entry }) {
   };
 }
 
-function folderLabel(name) {
+/** A folder's display name: "deepseek-harness" → "DeepSeek Harness". */
+export function folderLabel(name) {
   return LABELS[name] ?? words(name);
 }
 

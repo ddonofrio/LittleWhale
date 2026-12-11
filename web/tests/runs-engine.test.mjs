@@ -143,7 +143,7 @@ function standInEngine({ missingSessions = new Set() } = {}) {
 }
 
 /** The runs API over a temporary home, the stand-in engine, and saved items the test gives. */
-async function setUp(t, { engine = standInEngine(), agents = [AGENT] } = {}) {
+async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow = WORKFLOW } = {}) {
   const home = await mkdtemp(join(tmpdir(), "littlewhale-runs-"));
   let writing = Promise.resolve();
   const api = runsApi({
@@ -156,7 +156,7 @@ async function setUp(t, { engine = standInEngine(), agents = [AGENT] } = {}) {
       await writeFile(file, JSON.stringify(value));
     },
     serialize: (task) => (writing = writing.catch(() => {}).then(task)),
-    readWorkflows: async () => [WORKFLOW],
+    readWorkflows: async () => [workflow],
     runtimeContext: async () => ({ harnesses: [HARNESS], swarms: [SWARM], agents, providers: [PROVIDER], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => ({}) }),
     engine: async () => engine,
   });
@@ -406,6 +406,33 @@ test("a plan handed to a new session: the node goes on in a new conversation tha
   const run = await s.until((current) => current.turn === "u");
   assert.equal(run.sessions.h, second.session);
   assert.ok(run.messages.some((message) => message.notice && /goes on in a new conversation/.test(message.text)));
+  assert.equal(run.messages.at(-1).text, "Built it.");
+});
+
+test("a plan handed to a new session follows the node's plan arrows, and the node keeps its conversation", async (t) => {
+  const workflow = {
+    ...WORKFLOW,
+    ...normalizeWorkflow({
+      name: "Chat",
+      startId: "u",
+      nodes: [...WORKFLOW.nodes, { id: "c", kind: "harness", harnessId: HARNESS.id, label: "Builder", x: 400, y: 0 }],
+      edges: [...WORKFLOW.edges, { from: "h", to: "c", on: "plan" }, { from: "c", to: "u" }],
+    }),
+  };
+  const s = await setUp(t, { workflow });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Plan a page." });
+  const planner = await s.nodeOpened();
+  await s.until((run) => run.sessions.h === planner.session);
+  planner.emit("feature", { feature: "plan-mode", name: "plan-handover", data: { feature: "plan-mode", session: planner.session, text: "Implement the plan in .littlewhale/plans/p.md." } });
+  planner.finish({ text: "" });
+  await s.until(() => s.engine.nodes.length === 2 && s.engine.nodes[1].sent.length);
+  const builder = s.engine.nodes[1];
+  assert.equal(planner.closed, false, "the planner keeps its conversation");
+  assert.deepEqual(builder.sent, ["Implement the plan in .littlewhale/plans/p.md."]);
+  const handed = (await s.until((run) => run.waitingOn.includes("c"))).messages.find((message) => message.handover);
+  assert.deepEqual([handed.from, handed.to], ["h", ["c"]]);
+  builder.finish({ text: "Built it." });
+  const run = await s.until((current) => current.turn === "u");
   assert.equal(run.messages.at(-1).text, "Built it.");
 });
 

@@ -436,7 +436,9 @@ export function openRunView(runId, initial = null) {
     const keys = new Set(workflow.edges.map((edge) => `${edge.from}>${edge.to}`));
     edgeLayer.replaceChildren(
       ...workflow.edges.map((edge) => {
-        const group = arrowGroup(byId.get(edge.from), byId.get(edge.to), keys.has(`${edge.to}>${edge.from}`));
+        const group = arrowGroup(byId.get(edge.from), byId.get(edge.to), keys.has(`${edge.to}>${edge.from}`) || (edge.on === "plan" && keys.has(`${edge.from}>${edge.to}`)));
+        // An arrow that carries the approved plan is drawn dashed, as on the workflow's canvas.
+        if (edge.on === "plan") group.querySelector(".workflow-edge").classList.add("plan");
         group.addEventListener("click", (event) => {
           event.stopPropagation();
           select({ kind: "edge", from: edge.from, to: edge.to });

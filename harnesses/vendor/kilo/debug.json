@@ -1,0 +1,1158 @@
+{
+  "id": "1e0a2300-0000-4000-8000-000000000004",
+  "name": "Kilo Debug",
+  "swarmIds": [
+    "1e0a2200-0000-4000-8000-000000000004"
+  ],
+  "options": {
+    "turn-lifecycle": {
+      "incomingMessages": "supersede",
+      "resumeNotice": true,
+      "promptDismissesQuestion": true,
+      "cancelKeepsQueue": false,
+      "cancelStopsJobs": true
+    },
+    "step-limit": {
+      "maxSteps": null,
+      "stepCounting": "requests",
+      "stepLimitAction": "prompt"
+    },
+    "tool-call-caps": {
+      "toolCaps": [],
+      "maxFruitlessSteps": null
+    },
+    "tool-call-parallelism": {
+      "maxParallelToolCalls": 64,
+      "oneCallPerStep": false
+    },
+    "tool-call-timeout": {
+      "toolTimeout": null
+    },
+    "tool-presentation": {
+      "toolPresentation": "native"
+    },
+    "text-tool-calls": {
+      "textToolCalls": false,
+      "maxTextCallsPerStep": 8
+    },
+    "tool-call-repair": {
+      "repairToolNames": "case",
+      "repairArguments": "report"
+    },
+    "malformed-call-breaker": {
+      "malformedCallLimit": 3
+    },
+    "repeated-calls": {
+      "repeatDetection": "consecutive",
+      "repeatAction": "ask",
+      "repeatThresholds": [
+        {
+          "count": 3
+        }
+      ],
+      "repeatForceFinalAfter": null,
+      "repeatIgnore": []
+    },
+    "tool-result-notes": {
+      "identicalResultLimit": null,
+      "noRoomNote": false
+    },
+    "nudges": {
+      "actNudge": false,
+      "toolErrorNudge": false,
+      "noticePlacement": "user-message"
+    },
+    "sampling": {
+      "samplingDefaults": "kilo-families",
+      "temperature": null,
+      "topP": null,
+      "topK": null,
+      "minP": null,
+      "presencePenalty": null,
+      "frequencyPenalty": null,
+      "repetitionPenalty": null
+    },
+    "reasoning": {
+      "thinkingDefault": "provider",
+      "preserveThinking": "template",
+      "windowThinkingBudget": false,
+      "inlineThinkTags": false,
+      "thoughtOpenedByTemplate": false
+    },
+    "output-token-cap": {
+      "maxOutputTokens": 32000
+    },
+    "output-cut-recovery": {
+      "lengthContinuations": 0,
+      "answerContinuation": "off"
+    },
+    "abnormal-finish": {
+      "emptyResponseRetries": 2,
+      "reasoningOnlyAnswer": "retry"
+    },
+    "structured-output": {
+      "schema": "",
+      "structuredOutputMode": "tool-required",
+      "structuredOutputRetries": 0
+    },
+    "model-request-retry": {
+      "modelRetries": 5,
+      "retryInitialDelayMs": 2000,
+      "retryMaxDelayMs": 30000,
+      "retryAfterMaxMs": null,
+      "retryBadRequest": false,
+      "retryAfterOutput": false,
+      "retryJitter": 25
+    },
+    "stream-timeouts": {
+      "firstTokenTimeout": 300,
+      "stallTimeout": null,
+      "stallRetries": 5
+    },
+    "offline-wait": {
+      "offlineWait": null
+    },
+    "provider-connections": {},
+    "auxiliary-model": {
+      "auxiliaryModel": "auto"
+    },
+    "token-budget": {
+      "tokenEstimator": "padded",
+      "reserveMaxTokens": 20000,
+      "reserveMaxPercent": 100,
+      "assumedContextWindow": null
+    },
+    "compaction-triggers": {
+      "autoCompact": true,
+      "thresholdPercent": 100,
+      "overflowRetries": 3,
+      "maxRequestBytes": 1250000,
+      "recoverCutThought": false
+    },
+    "compaction-strategy": {
+      "compactionStrategy": "summary"
+    },
+    "summary-compaction": {
+      "summaryStyle": "kilo",
+      "summaryModel": "",
+      "summaryMaxTokens": null,
+      "summaryScaleToBudget": false,
+      "summaryChunking": "mapReduce",
+      "summaryFailure": "retryThenError"
+    },
+    "rolling-drop": {
+      "headroomPercent": 0,
+      "dropNotice": false
+    },
+    "checkpoint-reset": {},
+    "verbatim-tail": {
+      "retainPercent": 25,
+      "retainMinTokens": 2000,
+      "retainMaxTokens": 15000,
+      "tailTurns": 2,
+      "tailCut": "splitTurn"
+    },
+    "instruction-pins": {
+      "pinnedInstructions": 0
+    },
+    "tool-result-limits": {
+      "toolResultMaxSize": 51200,
+      "toolResultSizeUnit": "bytes",
+      "toolResultMaxLines": 2000,
+      "toolResultMaxWindowPercent": 100,
+      "fitResultToRoom": false,
+      "truncationKeeps": "toolDefault",
+      "continuationHint": "delegate"
+    },
+    "tool-result-pruning": {
+      "pruneToolResults": "clearOld",
+      "pruneWhen": "afterCompaction",
+      "pruneThresholdChars": 8192,
+      "pruneHeadChars": 4096,
+      "pruneTailChars": 1024,
+      "pruneProtectTokens": 40000,
+      "pruneMinFreedTokens": 20000
+    },
+    "tool-argument-elision": {
+      "elideToolArguments": false
+    },
+    "compaction-limits-and-refusals": {
+      "compactionAttempts": 3,
+      "whenContextCannotFit": "stopWithError",
+      "refuseToolCallsWithoutRoom": false
+    },
+    "continue-after-compaction": {
+      "continueAfterCompaction": true
+    },
+    "conversation-archive": {
+      "conversationArchive": "off",
+      "autoRecall": false,
+      "transcriptFile": false
+    },
+    "media-in-context": {
+      "toolImagesPlacement": "userTurnIfUnsupported",
+      "maxImagesInContext": null,
+      "stripImagesAfterCompaction": true,
+      "imagesForTextOnlyModels": "refuse"
+    },
+    "attachments-in-context": {
+      "attachmentDelivery": "inline",
+      "pastedTextAsFileOverChars": null,
+      "cutOversizedAttachments": false
+    },
+    "knowledge-injection": {
+      "knowledgeAutoInject": "off",
+      "wholeDocumentMaxTokens": 0,
+      "knowledgeInjection": "toolWhenOffered"
+    },
+    "system-prompt-assembly": {
+      "promptStyle": "kilo",
+      "harnessIdentity": "kilo-soul",
+      "fallbackPrompt": "per-model",
+      "sectionOrder": "kilo",
+      "promptVariables": false
+    },
+    "environment-context": {
+      "environmentBlock": "system-env",
+      "perMessageDetails": true,
+      "references": []
+    },
+    "date-time": {
+      "datePlacement": "env-block",
+      "clockRefreshMinutes": 10,
+      "timeZone": ""
+    },
+    "project-instructions": {
+      "instructionFiles": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "CONTEXT.md"
+      ],
+      "instructionChain": "first-match",
+      "instructionsMaxBytes": null,
+      "nestedInstructions": "attach-to-read",
+      "globalInstructions": ""
+    },
+    "tool-guidance": {
+      "toolGuidance": "none",
+      "compactBelowParamsB": 9,
+      "groundingNudge": false,
+      "compactionNudge": false
+    },
+    "skills": {
+      "skillsEnabled": true,
+      "skillRoots": [
+        "~/.claude/skills",
+        "~/.agents/skills",
+        ".claude/skills",
+        ".agents/skills"
+      ],
+      "skillDuplicateRule": "last-wins",
+      "skillCatalogBytes": null,
+      "skillCatalogPlacement": "system-prompt",
+      "skillLoadPageChars": null,
+      "skillMentions": false,
+      "skillMentionBudgetBytes": 32000,
+      "skillCreate": false,
+      "remoteSkillSources": [],
+      "templateCommands": true,
+      "commandDirs": [
+        ".kilo/command",
+        ".kilocode/command",
+        "~/.config/kilo/command"
+      ],
+      "commandShell": true,
+      "skillsAsCommands": true
+    },
+    "memory": {
+      "memoryMode": "off",
+      "memoryInjectBytes": 8192,
+      "memoryScopeBytes": null,
+      "memoryCaptureModel": ""
+    },
+    "conversation-reminders": {
+      "agentSwitchReminder": true
+    },
+    "untrusted-content": {
+      "neutralizeControlMarkup": false
+    },
+    "permission-modes": {
+      "permissionMode": "rules",
+      "sessionModeOverride": true
+    },
+    "permission-rules": {
+      "permissionRules": [
+        {
+          "permission": "*",
+          "pattern": "*",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "*",
+          "action": "ask"
+        },
+        {
+          "permission": "bash",
+          "pattern": "cat *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "head *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "tail *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "less *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "ls *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "tree *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "pwd *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "echo *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "wc *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "which *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "type *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "file *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "diff *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "du *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "df *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "date *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "uname *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "whoami *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "printenv *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "man *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "grep *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "rg *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "ag *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "sort *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "uniq *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "cut *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "tr *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "jq *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "touch *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "mkdir *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "cp *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "mv *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "tsc *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "tsgo *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "tar *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "unzip *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "gzip *",
+          "action": "allow"
+        },
+        {
+          "permission": "bash",
+          "pattern": "gunzip *",
+          "action": "allow"
+        }
+      ],
+      "sensitivePaths": [
+        "*.env",
+        "*.env.*",
+        "!*.env.example"
+      ],
+      "protectedPaths": [
+        ".kilo/*",
+        ".kilocode/*",
+        "kilo.json",
+        "kilo.jsonc",
+        "opencode.json",
+        "opencode.jsonc",
+        "AGENTS.md"
+      ],
+      "ignoreFiles": [
+        ".kilocodeignore"
+      ]
+    },
+    "environment": {
+      "outside": "ask"
+    },
+    "risk-classifier": {},
+    "approval-flow": {
+      "approvalChoices": [
+        "once",
+        "always",
+        "reject",
+        "reject-with-feedback"
+      ],
+      "alwaysScope": "engine",
+      "approvalParkSeconds": null,
+      "noAnswererBehavior": "reject",
+      "rejectEndsTurn": true,
+      "rejectCancelsPending": true,
+      "subagentApprovals": "forward"
+    },
+    "os-sandbox": {
+      "sandbox": "off",
+      "sandboxReadScope": "all",
+      "gitReadOnly": true,
+      "outsideHardLinks": "ignore",
+      "escalation": "ask"
+    },
+    "shell-command-policy": {
+      "commandBlocklist": "off",
+      "blockedCommands": [],
+      "codeSafetyScreen": false
+    },
+    "process-environment": {
+      "childEnvironment": "scrubbed-parent",
+      "extraEnv": [],
+      "memoryLimitGb": null,
+      "fileSizeLimitMb": null,
+      "maxProcesses": null,
+      "cpuSeconds": null,
+      "openFiles": null
+    },
+    "network-egress": {
+      "shellNetwork": "allow",
+      "allowedHosts": [],
+      "websiteAllowedDomains": [],
+      "websiteBlockedDomains": []
+    },
+    "secret-redaction": {
+      "redactSecrets": false,
+      "redactPatterns": []
+    },
+    "read-before-edit": {
+      "requireReadBeforeEdit": false
+    },
+    "file-history-revert": {
+      "fileHistory": "step-snapshots",
+      "historyMaxFileBytes": 2097152,
+      "revert": true
+    },
+    "edit-feedback": {
+      "formatAfterEdit": "off",
+      "formatters": [],
+      "diagnosticsAfterEdit": false,
+      "languageServers": [],
+      "maxDiagnosticsPerFile": 20,
+      "maxOtherFiles": 5
+    },
+    "lifecycle-hooks": {
+      "hooks": [],
+      "hookFormat": "claude-code",
+      "hookFiles": []
+    },
+    "project-workspace": {
+      "worktrees": false
+    },
+    "agent-definition": {
+      "agentMode": "all",
+      "startAgents": "first"
+    },
+    "subagents": {
+      "maxDepth": 1,
+      "parallelScope": "tree",
+      "childContext": "fresh",
+      "subagentResult": "model-chooses",
+      "childModelChoice": "caller-may-pick",
+      "subagentModel": "",
+      "childDeniedTools": [
+        "todo_write",
+        "ask_user_question"
+      ],
+      "resumeChild": true
+    },
+    "agent-messaging": {
+      "notifyParentOfUserSteer": true
+    },
+    "swarm-shared-state": {
+      "memoryNotices": false
+    },
+    "user-questions": {
+      "askUser": true,
+      "askUserTimeoutSeconds": null,
+      "dismissEndsTurn": true
+    },
+    "todo-list": {
+      "todoParallelInProgress": true
+    },
+    "plan-mode": {
+      "planMode": false,
+      "planModeAtStart": false,
+      "planModeEnforcement": "restrict",
+      "planReminder": "every-turn",
+      "planExitChoices": [
+        "new-session",
+        "here",
+        "refine"
+      ]
+    },
+    "goal-mode": {
+      "goals": true,
+      "goalMaxRounds": null,
+      "goalStallRounds": 1,
+      "goalRoundDelaySeconds": 5,
+      "goalWaits": true
+    },
+    "mcp": {
+      "mcpToolLoading": "eager",
+      "mcpSearchSharePercent": 10,
+      "mcpApproval": "always",
+      "mcpCallTimeoutSeconds": null,
+      "mcpStdio": true,
+      "mcpImageResults": true
+    },
+    "client-tools": {
+      "clientToolMode": "off",
+      "clientToolTimeoutSeconds": 600
+    },
+    "scheduling": {
+      "agentWakeups": true,
+      "maxWakeupsPerSession": 10,
+      "wakeupHorizonDays": 7,
+      "minWakeupSeconds": 10,
+      "missedOccurrences": "skip",
+      "unattendedRunTimeoutSeconds": null,
+      "unattendedTools": "all",
+      "unattendedNotice": true
+    },
+    "background-jobs": {
+      "jobCompletionWakes": true,
+      "maxJobsPerAgent": null,
+      "terminals": false
+    },
+    "web-search": {
+      "searchBackend": "duckduckgo",
+      "searchServerURL": "",
+      "searchPageURL": "",
+      "encyclopediaURL": ""
+    },
+    "computer-use-policy": {
+      "computerUse": false,
+      "computerCoordinates": "auto",
+      "computerAllowedApps": [],
+      "computerBlockedApps": [],
+      "computerGrantIdleMinutes": 30
+    },
+    "browser-agent-policy": {
+      "browserAgent": "off",
+      "browserPermissions": [
+        {
+          "site": "*",
+          "open": "allow",
+          "signIn": "allow",
+          "submit": "allow",
+          "click": "allow",
+          "unlabelled": "allow",
+          "script": "allow"
+        }
+      ],
+      "browserHistory": "allow",
+      "browserLocalOrigins": []
+    },
+    "deep-research-mode": {
+      "deepResearch": false,
+      "researchMaxSteps": 12,
+      "researchMaxSources": 40,
+      "researchPlanApproval": true,
+      "researchReportMaxTokens": 16384
+    },
+    "session-store": {
+      "retentionDays": null,
+      "sessionSearch": false,
+      "transcriptImport": true
+    },
+    "session-titles": {
+      "sessionTitles": "deferred"
+    },
+    "cost-accounting": {
+      "costAccounting": "tokens-and-price",
+      "childCostToParent": true
+    }
+  },
+  "agentOptions": {
+    "1e0a2100-0000-4000-8000-000000000004": {
+      "agent-definition": {
+        "agentMode": "primary"
+      }
+    },
+    "1e0a2100-0000-4000-8000-000000000006": {
+      "agent-definition": {
+        "agentMode": "subagent"
+      }
+    },
+    "1e0a2100-0000-4000-8000-000000000007": {
+      "agent-definition": {
+        "agentMode": "subagent"
+      },
+      "permission-rules": {
+        "permissionRules": [
+          {
+            "permission": "*",
+            "pattern": "*",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "cat *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "head *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "tail *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "less *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "ls *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "tree *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "pwd *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "echo *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "wc *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "which *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "type *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "file *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "diff *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "du *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "df *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "date *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "uname *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "whoami *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "printenv *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "man *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "grep *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "rg *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "ag *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "sort *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "uniq *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "cut *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "tr *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "jq *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git *",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git log *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git show *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git diff *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git status *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git blame *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git rev-parse *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git rev-list *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git ls-files *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git ls-tree *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git ls-remote *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git shortlog *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git describe *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git cat-file *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git name-rev *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git stash list *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git tag -l *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git branch --list *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git branch -a *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git branch -r *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "git remote -v *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh *",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh pr view *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh pr list *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh pr status *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh pr diff *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh pr checks *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh issue view *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh issue list *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh issue status *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh repo view *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh run list *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh run view *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh release list *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh release view *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "gh search *",
+            "action": "allow"
+          },
+          {
+            "permission": "bash",
+            "pattern": "*\n*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "*<(*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "*|*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "*;*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "*&*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "*$(*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "*`*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "*>*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "sort -o *",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "sort * -o *",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "sort *--output*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "sort *--compress-program*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "sort *--files0-from*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "rg *--pre *",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "rg *--pre=*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "rg *--hostname-bin*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "ag *--pager*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "man *-P*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "man *--pager*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "man *-H*",
+            "action": "deny"
+          },
+          {
+            "permission": "bash",
+            "pattern": "find *",
+            "action": "deny"
+          }
+        ]
+      }
+    }
+  }
+}

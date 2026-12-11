@@ -33,7 +33,7 @@ after(async () => {
 /** A request to the server; lists leave out the predefined items, which `callRaw` keeps. */
 async function call(method, path, body) {
   const answer = await callRaw(method, path, body);
-  for (const key of ["agents", "swarms", "harnesses"]) {
+  for (const key of ["agents", "swarms", "harnesses", "workflows"]) {
     if (Array.isArray(answer.body?.[key]) && path.startsWith(`/api/${key}`)) answer.body[key] = answer.body[key].filter((item) => !item.builtin);
   }
   return answer;
@@ -74,6 +74,28 @@ test("an agent keeps its description for tools", async () => {
   assert.equal(created.body.toolDescription, "Writes and fixes code.");
   const listed = await call("GET", "/api/agents");
   assert.equal(listed.body.agents[0].toolDescription, "Writes and fixes code.");
+});
+
+test("an agent keeps library prompts by path and section, each once", async () => {
+  const path = "vendor/deepseek-harness/system-prompt/pair-of-coders-persona.md";
+  const prompts = [{ path, section: "Lead (root agent)" }, { path, section: "Lead rules" }, { path, section: "Lead rules" }, { path }, { path: "bad", section: 7 }];
+  assert.equal((await call("POST", "/api/agents", { name: "Bad section", prompts })).status, 400);
+  const created = await call("POST", "/api/agents", { name: "Lead", prompts: prompts.slice(0, 4) });
+  assert.equal(created.status, 201);
+  assert.deepEqual(created.body.prompts, [{ path, section: "Lead (root agent)" }, { path, section: "Lead rules" }, { path }]);
+  await call("DELETE", `/api/agents/${created.body.id}`);
+});
+
+test("predefined items show in LittleWhale's folder, then in each project's under Vendor", async () => {
+  for (const kind of ["agents", "swarms", "harnesses", "workflows"]) {
+    const items = (await callRaw("GET", `/api/${kind}`)).body[kind].filter((item) => item.builtin);
+    assert.deepEqual(items[0].folder, ["LittleWhale"], `${kind}: LittleWhale's own come first`);
+    const projects = [...new Set(items.filter((item) => item.folder[0] === "Vendor").map((item) => item.folder[1]))];
+    assert.deepEqual(projects, ["DeepSeek Harness", "Kilo", "Unsloth Studio"], `${kind}: one folder per project`);
+  }
+  const own = (await call("POST", "/api/agents", { name: "Mine" })).body;
+  assert.equal(own.folder, undefined, "the user's own items have no folder");
+  await call("DELETE", `/api/agents/${own.id}`);
 });
 
 test("an agent saved before the description for tools has an empty one", async () => {
@@ -274,8 +296,8 @@ test("workflows are added, listed, changed, reordered, and removed, and forget d
   const [coder] = (await call("GET", "/api/agents")).body.agents;
   const swarm = (await call("POST", "/api/swarms", { name: "Flowing", agents: [{ agentId: coder.id }] })).body;
   const harness = (await call("POST", "/api/harnesses", { name: "Runner", swarmIds: [swarm.id] })).body;
-  const predefined = (await call("GET", "/api/workflows")).body.workflows;
-  assert.deepEqual(predefined.map((workflow) => [workflow.name, workflow.builtin]), [["Workflow Wizard", true]]);
+  const predefined = (await callRaw("GET", "/api/workflows")).body.workflows.filter((workflow) => workflow.builtin);
+  assert.deepEqual(predefined.filter((workflow) => workflow.folder[0] === "LittleWhale").map((workflow) => [workflow.name, workflow.builtin]), [["Workflow Wizard", true]]);
   assert.equal((await call("PUT", `/api/workflows/${predefined[0].id}`, { name: "Mine" })).status, 403);
   assert.equal((await call("DELETE", `/api/workflows/${predefined[0].id}`)).status, 403);
   const nodes = [
@@ -292,7 +314,7 @@ test("workflows are added, listed, changed, reordered, and removed, and forget d
   const changed = await call("PUT", `/api/workflows/${created.body.id}`, { ...created.body, name: "Reviewed" });
   assert.equal(changed.body.name, "Reviewed");
   const ordered = await call("PUT", "/api/workflows/order", { ids: [second.id, created.body.id] });
-  assert.deepEqual(ordered.body.workflows.map((workflow) => workflow.name), ["Workflow Wizard", "Empty", "Reviewed"]);
+  assert.deepEqual(ordered.body.workflows.map((workflow) => workflow.name), ["Empty", "Reviewed"]);
   assert.equal((await call("POST", "/api/workflows", { nodes: [{ id: "n1", kind: "robot" }] })).status, 400);
   assert.equal((await call("PUT", "/api/workflows/99999999-9999-4999-8999-999999999999", { name: "Gone" })).status, 404);
   await call("DELETE", `/api/workflows/${second.id}`);
