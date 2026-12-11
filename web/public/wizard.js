@@ -59,6 +59,7 @@ function markStep(wizard, current) {
     ...STEPS.map((step, i) => {
       const li = document.createElement("li");
       li.textContent = `${i + 1}. ${step.label}`;
+      if (i === index) li.setAttribute("aria-current", "step");
       li.className = i === index ? "current" : i < index ? "done" : "";
       return li;
     }),
@@ -71,11 +72,12 @@ async function showModel(wizard) {
   wizard.page.innerHTML = `
     <form class="provider-form wizard-form">
       <div class="wizard-fields">
-        <p class="wizard-intro">The wizard is an agent: it needs a model to think with. It builds a workflow from what you tell it, with every prompt, tool, agent, swarm, and harness the workflow needs. It needs a context window of at least 100K tokens and tool calls.</p>
+        <h3 class="finder-title">Choose a model</h3>
+        <p class="wizard-intro">Pick the model that will build your workflow. It needs tool calling and a context window of at least ${wizard.minContext.toLocaleString("en")} tokens.</p>
         <label><span>Model</span><select name="model" disabled><option>Loading the models…</option></select></label>
         <ul class="wizard-checks" aria-live="polite"></ul>
         <div class="wizard-missing" hidden>
-          <p>No model is available. Set up an inference provider that serves at least one valid LLM, then come back.</p>
+          <p>No models are available. Connect an inference provider to continue.</p>
           <button type="button" class="form-button" data-action="providers">Open Inference Providers</button>
         </div>
       </div>
@@ -103,6 +105,9 @@ async function showModel(wizard) {
   if (!options.length) {
     select.replaceChildren(new Option("No model available"));
     form.querySelector(".wizard-missing").hidden = false;
+    recheck.textContent = "Refresh models";
+    recheck.hidden = false;
+    recheck.onclick = () => showModel(wizard);
     return;
   }
   select.replaceChildren(new Option("Choose a model…", ""));
@@ -173,6 +178,7 @@ function showWorkflow(wizard) {
   wizard.page.innerHTML = `
     <form class="provider-form wizard-form">
       <div class="wizard-fields">
+        <h3 class="finder-title">Describe your workflow</h3>
         <p class="wizard-intro"></p>
         <label><span>Main goal of the workflow</span><input name="goal" autocomplete="off" maxlength="${LIMITS.goal}" placeholder="Measure how different agents perform on the same task" required></label>
         <label><span>Description</span><textarea name="description" rows="7" maxlength="${LIMITS.description}" placeholder="Anything that helps: the tasks, the agents and models you want, what each step hands to the next, what the result should be…"></textarea></label>

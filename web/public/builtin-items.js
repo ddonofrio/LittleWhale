@@ -47,7 +47,7 @@ export function lockBuiltin(win, form, { item, noun, url, changed }) {
   const note = document.createElement("div");
   note.className = "builtin-note";
   note.innerHTML = `<p></p><button type="button" class="form-button primary">Duplicate</button>`;
-  note.querySelector("p").textContent = `This ${noun} comes with LittleWhale and cannot be changed. Duplicate it to make one of your own.`;
+  note.querySelector("p").textContent = `This built-in ${noun} is read-only. Duplicate it to edit your own copy.`;
   note.querySelector("button").addEventListener("click", async () => {
     const { id, builtin, ...fields } = item;
     try {

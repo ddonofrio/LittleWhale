@@ -7,16 +7,21 @@ import { renderProviders } from "/providers.js";
 import { renderSwarms } from "/swarms.js";
 import { renderWorkflows } from "/workflows.js";
 import { renderRuns } from "/runs.js";
+import { renderSchedules } from "/schedules.js";
+import { renderWorkspace } from "/workspace.js";
+import { setupWorkspaceSidebar } from "/workspace-sidebar.js";
+import { setWindowCloseHandler } from "/window.js";
 
 // The My Little Whale window: a sidebar of locations, like the macOS Finder's, beside the selected location's view.
 // A location's `label` names it in the sidebar, and its `title`, when it has one, heads its view instead.
 const LOCATIONS = [
+  { id: "workspace", label: "Workspace", icon: "home", view: renderWorkspace },
   {
     id: "providers",
     label: "Providers",
     title: "Inference Providers",
     icon: "cloud",
-    description: "These are the inference providers you can use with your agents.",
+    description: "Connect the services that supply models to your agents.",
     view: renderProviders,
   },
   {
@@ -30,56 +35,64 @@ const LOCATIONS = [
     id: "prompts",
     label: "Prompts",
     icon: "prompt",
-    description: "The prompts your agents can use. Vendor holds the prompts of DeepSeek Harness, Kilo, and Unsloth Studio, for reference.",
+    description: "Browse LittleWhale prompts and reference prompts from vendored projects.",
     view: renderPrompts,
   },
   {
     id: "tools",
     label: "Tools",
     icon: "wrench",
-    description: "The tools you can give your agents. Vendor holds the tools of DeepSeek Harness, Kilo, and Unsloth Studio, for reference.",
+    description: "Browse the tools available to agents and reference tools from vendored projects.",
     view: renderTools,
   },
   {
     id: "agents",
     label: "Agents",
     icon: "agent",
-    description: "Your agents: each is one or more models, one or more prompts, and the tools it may use.",
+    description: "Give each agent its models, prompts, and tools.",
     view: renderAgents,
   },
   {
     id: "swarms",
     label: "Swarms",
     icon: "swarm",
-    description: "Your swarms: each is one or more agents and what they may do together.",
+    description: "Group agents and define how they work together.",
     view: renderSwarms,
   },
   {
     id: "harnesses",
     label: "Harnesses",
     icon: "harness",
-    description: "Your harnesses: each runs one or more swarms, enforces what they allow, and sets every option of Little Whale Harness, starting from a preset.",
+    description: "Start from an engine preset and configure how swarms run, which actions they allow, and how they manage context.",
     view: renderHarnesses,
   },
   {
     id: "workflows",
     label: "Workflows",
     icon: "flow",
-    description: "Your workflows: each is a canvas of ready swarms and the user, joined by arrows.",
+    description: "Connect harnesses and user turns on a canvas.",
     view: renderWorkflows,
   },
   {
     id: "runs",
     label: "Runs",
     icon: "play",
-    description: "Your workflows, ready to run. Opening one shows its run: where it logs, where its agents work, and Launch, Pause, Restart, View, and Stop.",
+    description: "Choose a workflow to launch a run or follow one in progress.",
     view: renderRuns,
   },
-  { id: "logs", label: "Logs", icon: "log" },
+  {
+    id: "schedules",
+    label: "Schedules",
+    icon: "clock",
+    description: "Review the tasks your agents have scheduled.",
+    view: renderSchedules,
+  },
+  { id: "logs", label: "Logs", icon: "log", description: "Open a run to read its journal and inspect its execution trace." },
 ];
 
 // 16×16 line icons, drawn with currentColor.
 const ICONS = {
+  home: '<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11M8.5 6h3M8.5 8.5h2"/>',
   cloud: '<path d="M4.5 12.5h7.25a2.75 2.75 0 0 0 .3-5.48A4 4 0 0 0 4.3 6.2 3.15 3.15 0 0 0 4.5 12.5Z"/>',
   cube: '<path d="M8 1.75 13.75 5v6L8 14.25 2.25 11V5Z"/><path d="M2.25 5 8 8.25 13.75 5M8 8.25v6"/>',
   prompt: '<path d="M2.5 3.25h11v7.5H7l-3 2.5v-2.5H2.5Z"/><path d="M5 6.25h6M5 8.25h4"/>',
@@ -94,86 +107,47 @@ const ICONS = {
   swarm:
     '<circle cx="8" cy="3.25" r="1.5"/><circle cx="3.25" cy="8" r="1.5"/><circle cx="12.75" cy="8" r="1.5"/><circle cx="5.25" cy="12.75" r="1.5"/><circle cx="10.75" cy="12.75" r="1.5"/><path d="M6.75 4.25 4.4 6.9M9.25 4.25l2.35 2.65M4 9.35l.65 2.05M12 9.35l-.65 2.05M6.75 12.75h2.5"/>',
   play: '<circle cx="8" cy="8" r="6.25"/><path d="M6.5 5.25v5.5L10.75 8Z"/>',
+  clock: '<circle cx="8" cy="8" r="6.25"/><path d="M8 4.25V8l2.5 1.5"/>',
   flow: '<rect x="1.75" y="2" width="4.5" height="3.5" rx=".5"/><rect x="9.75" y="10.5" width="4.5" height="3.5" rx=".5"/><path d="M4 5.5v3.25a1.5 1.5 0 0 0 1.5 1.5h2.25M7.75 8.25l2 2-2 2"/>',
 };
 
-/** Fill a window body with the sidebar and the view; a body already filled is left as it is. */
-export function renderMyLittleWhale(body) {
+export function renderMyLittleWhale(body, initialLocation = "workspace") {
   if (body.childElementCount) return;
   body.classList.add("finder");
   body.innerHTML = `
-    <nav class="sidebar" aria-label="Sidebar">
-      <section class="sidebar-section">
-        <button class="sidebar-heading" type="button" aria-expanded="true">
-          <span>Locations</span>
-          <span class="sidebar-chevron" aria-hidden="true"></span>
-        </button>
-        <ul class="sidebar-list"></ul>
-      </section>
+    <button class="location-switcher" type="button" aria-expanded="false" aria-controls="workspace-navigation">Location <strong></strong></button>
+    <nav id="workspace-navigation" class="sidebar" aria-label="Workspace navigation">
+      <div class="sidebar-sections"></div>
+      <p class="favorite-error" role="status" hidden></p>
     </nav>
-    <div class="finder-view">
-      <h3 class="finder-title"></h3>
-      <p class="finder-empty"></p>
-      <ul class="finder-items"></ul>
-    </div>`;
+    <section class="finder-view" aria-label="Current location"></section>`;
 
-  const heading = body.querySelector(".sidebar-heading");
-  const list = body.querySelector(".sidebar-list");
-  const title = body.querySelector(".finder-title");
-  const empty = body.querySelector(".finder-empty");
-  const items = body.querySelector(".finder-items");
   const view = body.querySelector(".finder-view");
-  let stopView = null;
+  let stopView;
 
-  for (const location of LOCATIONS) {
-    const li = document.createElement("li");
-    const item = document.createElement("button");
-    item.type = "button";
-    item.className = "sidebar-item";
-    item.dataset.location = location.id;
-    item.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[location.icon]}</svg><span></span>`;
-    item.querySelector("span").textContent = location.label;
-    item.addEventListener("click", () => select(location));
-    li.append(item);
-    list.append(li);
-  }
-
-  heading.addEventListener("click", () => {
-    const open = heading.getAttribute("aria-expanded") !== "true";
-    heading.setAttribute("aria-expanded", String(open));
-    list.hidden = !open;
-  });
-
-  list.addEventListener("keydown", (event) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    const items = [...list.querySelectorAll(".sidebar-item")];
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    const next = items[(items.indexOf(document.activeElement) + step + items.length) % items.length];
-    next.focus();
-    next.click();
-  });
-
-  function select(location) {
-    for (const item of list.querySelectorAll(".sidebar-item")) {
-      const selected = item.dataset.location === location.id;
-      item.classList.toggle("selected", selected);
-      if (selected) item.setAttribute("aria-current", "page");
-      else item.removeAttribute("aria-current");
-    }
-    title.textContent = location.title ?? location.label;
-    empty.textContent = location.description ?? "Nothing here yet.";
+  function select(location, itemId) {
+    const id = location.id;
+    if (view.dataset.location === id) return;
     stopView?.();
-    stopView = null;
-    items.replaceChildren();
-    view.oncontextmenu = null;
-    if (location.view) stopView = location.view(items, view);
+    view.dataset.location = id;
+    view.scrollTop = 0;
+    view.innerHTML = '<h3 class="finder-title"></h3><p class="finder-empty"></p><ul class="finder-items"></ul>';
+    view.querySelector("h3").textContent = location.title ?? location.label;
+    const description = view.querySelector("p");
+    description.textContent = location.description ?? "";
+    description.hidden = !location.description;
+    stopView = location.view?.(view.querySelector("ul"), view, itemId);
+    if (id === "logs") {
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "form-button";
+      link.textContent = "Open Runs";
+      link.onclick = () => body.showLocation("runs");
+      view.append(link);
+    }
   }
 
-  // Another window can show a location: `body.showLocation("workflows")`.
-  body.showLocation = (id) => {
-    const location = LOCATIONS.find((item) => item.id === id);
-    if (location) select(location);
-  };
-  select(LOCATIONS[0]);
+  body.showLocation = setupWorkspaceSidebar(body, LOCATIONS, ICONS, select);
+  setWindowCloseHandler(body.closest(".window"), () => stopView?.());
+  body.showLocation(initialLocation);
 }

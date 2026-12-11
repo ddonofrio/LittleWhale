@@ -1,6 +1,6 @@
 # LittleWhale Web
 
-The Web interface of LittleWhale: a desktop in the browser. Icons sit on a wallpaper, and opening one shows a window.
+LittleWhale opens on a desktop with an animated ASCII whale. Open **My Little Whale** to browse the workspace, follow runs, and review scheduled tasks. The **Workflow Wizard** also has its own desktop shortcut.
 
 Run it from the repository root:
 
@@ -15,10 +15,10 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that. `npm 
 | Piece | File | What it does |
 |---|---|---|
 | Wallpaper | [`public/wallpaper.js`](public/wallpaper.js) | Draws the mascot from [`public/assets/LittleWhale.svg`](public/assets/LittleWhale.svg) as animated ASCII on the dark background |
-| Icons | [`public/desktop.js`](public/desktop.js) | A click selects an icon, dragging moves it, and a double click (or Enter) opens it. A right click on an icon offers **Open**; on My Little Whale also **Reset to Factory Defaults**, which asks first and then has the server stop every run and delete everything in the LittleWhale home folder but `providers.json`, or that too when **Delete providers also** is ticked (unticked by default); on a run's icon also the buttons its run window has on: **View**, **Pause** (or **Resume**), **Restart**, and **Stop**. A right click on the empty desktop opens the desktop menu. A new icon takes the first free place of the grid, filling each column top to bottom and then the next one to the right; a place is free when no icon, moved or not, covers it |
+| Icons | [`public/desktop.js`](public/desktop.js) | A click, tap, Enter, or Space opens a shortcut. Dragging moves it and saves its position. A right click on an icon offers **Open**; on My Little Whale also **Reset to Factory Defaults**, which asks first and then has the server stop every run and delete everything in the LittleWhale home folder but `providers.json`, or that too when **Delete providers also** is ticked (unticked by default); on a run's icon also the buttons its run window has on: **View**, **Pause** (or **Resume**), **Restart**, and **Stop**. A right click on the empty desktop opens the desktop menu. A new icon takes the first free place of the grid, filling each column top to bottom and then the next one to the right; a place is free when no icon, moved or not, covers it |
 | Menus | [`public/menu.js`](public/menu.js) | A context menu opens at the pointer and closes on Escape or a click elsewhere. The desktop menu has **Arrange Icons**, which puts every icon back on the grid, the runs' in the order they started |
-| Windows | [`public/window.js`](public/window.js) | A window of tinted glass opens from its icon, drags by its bar, resizes by its right and bottom edges or its bottom-right corner, and closes with its button or Escape |
-| My Little Whale | [`public/my-little-whale.js`](public/my-little-whale.js) | The content of the My Little Whale window: a Finder-style sidebar whose **Locations** section lists Providers, Models, Prompts, Tools, Agents, Swarms, Harnesses, Workflows, Runs, and Logs, beside a view of the selected location. The Providers location is titled Inference Providers in its view |
+| Windows | [`public/window.js`](public/window.js) | Windows drag by their title bar, resize at their right and bottom edges, and close with their button or Escape. They fill the screen on phones |
+| My Little Whale | [`public/my-little-whale.js`](public/my-little-whale.js) | The [workspace overview](public/workspace.js) keeps the wizard, saved workflows, recent runs, and schedules together. Workspace stays at the top of the sidebar. In narrow windows the location button opens that sidebar |
 | Inference Providers | [`public/providers.js`](public/providers.js) | The Inference Providers view: **Add Provider**, then each saved provider as an icon with a status dot. See [Inference providers](#inference-providers) |
 | Models | [`public/models.js`](public/models.js) | The Models view: the models of the online providers, grouped by vendor or by provider. See [Models](#models) |
 | Model settings | [`public/model-settings.js`](public/model-settings.js) | A model's sampling settings window. See [Model settings](#model-settings) |
@@ -33,7 +33,7 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that. `npm 
 | Run definition | [`public/run.js`](public/run.js) | What a run holds and whose turn it is, shared by the server and the browser |
 | Run chat | [`public/run-chat.js`](public/run-chat.js), [`public/markdown.js`](public/markdown.js) | The chat a run and the wizard share: messages rendered as Markdown with their attachments, the approvals and questions harnesses ask with a button for each choice, the composer with its attachments, its commands after `/`, and its stop button, and the queued messages with Steer and Delete |
 | Run controls | [`public/run-controls.js`](public/run-controls.js) | What a user does to a live harness from its properties, and what each of its turns changed. See [Runs](#runs) |
-| Schedules | [`public/schedules.js`](public/schedules.js) | The Schedules window. See [Schedules](#schedules) |
+| Schedules | [`public/schedules.js`](public/schedules.js) | Lists tasks scheduled by agents and feeds the summary in Workspace. See [Schedules](#schedules) |
 | Workflow Creator Wizard | [`public/wizard.js`](public/wizard.js), [`wizard-api.mjs`](wizard-api.mjs) | The wizard's desktop icon and window, and the agent that builds a workflow. See [Workflow Creator Wizard](#workflow-creator-wizard) |
 | Predefined items | [`builtins.mjs`](builtins.mjs), [`public/builtin-items.js`](public/builtin-items.js) | The agents, swarms, harnesses, and workflows that come with LittleWhale, from [`../agents`](../agents/README.md), [`../swarms`](../swarms/README.md), [`../harnesses`](../harnesses/README.md), and [`../workflows`](../workflows/README.md); the LittleWhale folder that shows them in their views |
 | Runtime | [`harness-definition.mjs`](harness-definition.mjs), [`run-nodes.mjs`](run-nodes.mjs), [`trace-log.mjs`](trace-log.mjs) | Runs harness nodes on the engine: a saved harness becomes an engine definition, each harness node of a run an engine node, and its events the node's trace. See [The runtime](#the-runtime) |
@@ -42,21 +42,25 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that. `npm 
 | Library views | [`public/library-view.js`](public/library-view.js) | What the Prompts and Tools views share: folders, the path bar, and prompt text with a Copy button |
 | Libraries | [`library.mjs`](library.mjs), [`prompt-library.mjs`](prompt-library.mjs), [`tool-library.mjs`](tool-library.mjs) | Server side: list the folders and items of [`../prompts`](../prompts/README.md) and [`../tools`](../tools/README.md), and read one item; a tool comes with its prompts |
 | Tool consolidation | [`tool-consolidation.mjs`](tool-consolidation.mjs), [`engine-tools.mjs`](engine-tools.mjs) | Server side: move saved agents' tool paths to the tools kept one per job ([`../tools/consolidation.json`](../tools/consolidation.json)); ask the engine which tools it runs and what they need |
-| View icons | [`public/finder-items.js`](public/finder-items.js) | Icons in the views: a click selects, a double click or Enter opens, and dragging reorders saved items |
+| View icons | [`public/finder-items.js`](public/finder-items.js) | Collection tiles open with a click, tap, Enter, or Space. Dragging reorders saved items |
 | Unsloth sampling | [`unsloth-sampling.mjs`](unsloth-sampling.mjs) | Server side: Unsloth Studio's recommended sampling settings for a model, from [`unsloth-sampling.generated.json`](unsloth-sampling.generated.json) |
 | Model listing | [`model-listing.mjs`](model-listing.mjs) | Server side: checks whether a provider is connected, reads its model listing, and describes each model in one shape |
 | Provider catalog | [`public/provider-catalog.js`](public/provider-catalog.js) | The providers DeepSeek Harness supports, shared by the server and the browser |
 | Styles | [`public/desktop.css`](public/desktop.css) | The palette and the look of icons and windows |
 
-The first icon is **My Little Whale**, the entry point to the agent manager; to its right, **Workflow Wizard** opens the [Workflow Creator Wizard](#workflow-creator-wizard), and under it **Schedules** opens the [Schedules](#schedules) window. Its window shows a sidebar of locations; the Inference Providers view offers **Add Provider**, the Models view lists the models those providers serve, the Prompts and Tools views browse the prompt and tool libraries, the Agents view defines agents from them, the Swarms view groups agents into swarms, the Harnesses view sets how swarms run, and the other views are empty for now. The window opens at the top left, beside the icons.
+Right-click the desktop and choose **Arrange Icons** to restore the default layout. Windows close with **Escape** and return keyboard focus to the control that opened them when it is still available.
+
+**Favorites** starts expanded directly below Workspace. Its default shortcuts are Providers, Models, Prompts, Tools, Agents, Swarms, Harnesses, Workflows, Runs, and Logs, in that order. **Build**, **Library**, **Connections**, and **Activity** start collapsed below it. Activity includes Runs, Schedules, and Logs.
+
+Drag a favorite by its name or grip to reorder it. To add a location, open its category and click the star or drag it into Favorites. Clicking the star again removes the shortcut. Right-click a location or open a favorite's grip menu for the same actions. The menu also offers **Move Up** and **Move Down**. On a narrow window, the location button opens the same sidebar.
 
 ## Inference providers
 
-Icons in these views open with a double click or Enter; a single click only selects them. Opening **Add Provider** shows a window, a little down and right of the one it came from, with a search box over **Custom Provider** and then every provider DeepSeek Harness supports, in alphabetical order. Opening one shows its form (name, base URL, API key, and the protocol for a custom provider). **Confirm** or the close button saves the provider, whatever the form holds; **Delete** removes it, or drops a provider not yet added.
+Choose **Add Provider** to open a searchable directory with **Custom Provider** first and the supported providers in alphabetical order. Opening one shows its form (name, base URL, API key, and the protocol for a custom provider). **Save provider** and the close button save the form. **Cancel** discards a new provider, and **Delete** removes an existing one.
 
 Saved providers follow Add Provider in the view, in the order the user left them:
 
-- Opening a provider shows its form again, with the same Confirm and Delete buttons.
+- Opening a provider shows its form again, with **Save provider** and **Delete** actions.
 - A right click offers **Delete**.
 - Dragging a provider moves it among the others; Add Provider stays first.
 - A right click on the empty view offers **Sort Alphabetically** and **Sort by Online**, which moves the online providers first and keeps the current order within the online and the offline ones.
@@ -93,7 +97,7 @@ python3 web/scripts/gen-unsloth-sampling.py --check
 
 ## Prompts
 
-The Prompts view shows the repository's [`prompts`](../prompts/README.md) folder as folders and prompts. **Vendor** holds the prompts DeepSeek Harness, Kilo, and Unsloth Studio send to their models, one folder per project. A path bar above the icons shows the current folder, and a click on one of its names goes back there; a double click (or Enter) opens a folder in place, and Backspace or Alt+Up goes up. The view remembers its folder while My Little Whale switches locations.
+The Prompts view shows the repository's [`prompts`](../prompts/README.md) folder as folders and prompts. **Vendor** holds the prompts DeepSeek Harness, Kilo, and Unsloth Studio send to their models, one folder per project. A path bar above the icons shows the current folder, and a click on one of its names goes back there; a click, tap, or Enter opens a folder in place, and Backspace or Alt+Up goes up. The view remembers its folder while My Little Whale switches locations.
 
 Opening a prompt shows it, read-only, in its own window: its name, its folder, its kind, when it is used, where it was copied from, and its text, with a **Copy** button.
 
@@ -183,7 +187,7 @@ The predefined workflows, such as the Workflow Wizard's, show first in a LittleW
 
 ## Workflow Creator Wizard
 
-The **Workflow Wizard** icon, right of My Little Whale, opens the wizard. It builds a workflow from what the user wants, with everything it needs, in two steps and a run:
+The **Workflow Wizard** desktop shortcut and the workspace overview both open the wizard. It builds a workflow from what the user wants, with everything it needs, in two steps and a run:
 
 1. **Model**: the wizard is an agent, so it needs a model. The online providers' models are listed; with none, a notice asks to set up a provider that serves at least one valid LLM, with a button to Inference Providers. A chosen model is checked at once, and the wizard goes on only when it has a **context window of at least 100,000 tokens** and **calls tools**. Both come from the provider's listing (OpenRouter's `supported_parameters`, a `capabilities` list such as LM Studio's or Ollama's `/api/show`); when the listing does not say whether the model calls tools, the server asks it, with the smallest request that offers it a tool: accepted means yes, refused for the tool means no. A model whose answer cannot be confirmed is refused, with the provider's answer, and **Check Again** asks again.
 2. **Workflow**: the **main goal** in one line, a **description** of anything that helps, and **LittleWhale's source folder**, filled in with the folder this server runs from. The wizard needs it: it must hold `AGENTS.md` and `web/server.mjs`.
@@ -211,7 +215,7 @@ The Runs view lists the workflows, each with a green play button; a dot pulses g
 - **Environment**: the folder the run's agents work in, the only place they may read and write. By default a new one, named like the run, in `~/.littlewhale/environments/<name>`. Its folder can be any folder of the machine, typed or chosen with **Browse…**, and a saved environment can be chosen instead. Typing a new name creates the environment; changing a saved one's name renames it, and renames its folder too while the folder is still where its name put it. The folder is created when it is missing.
 - **Launch** starts a run; **Save** applies changed settings to the run in progress (a run moved to another folder starts its harnesses again there, with their conversations); **Pause** and **Resume** hold and release it; **Restart** clears its messages and starts it again from the workflow as it is now; **View** opens its canvas; **Stop** ends it. A workflow has one run in progress at a time; its settings stay editable while it runs.
 
-A run in progress has an icon on the desktop, under My Little Whale, with its state and how long it has run; a double click opens the run window. **View** opens the run's canvas ([`public/run-view.js`](public/run-view.js)) in three columns. The side panels resize by dragging their inner edge and fold to a thin bar with their arrow; a bar opens its panel again. At first only the journal is open; the layout is kept in the browser.
+A run in progress has an icon on the desktop, under My Little Whale, with its state and how long it has run; a click opens the run window. **View** opens the run's canvas ([`public/run-view.js`](public/run-view.js)) in three columns. The side panels resize by dragging their inner edge and fold to a thin bar with their arrow; a bar opens its panel again. At first only the journal is open. The browser remembers the desktop panel layout. In a narrow window, use Journal, Canvas, and Properties to switch views.
 
 - **Left, the journal**, laid out like Unsloth Studio's, the newest first. At the top is what is happening now: what each model is writing, as it writes it (its thinking, its text, and the tool calls it is writing), or what a harness at work is doing. Then the queue and the messages: the user's in bubbles on the right, the harnesses' answers on the left, rendered as Markdown. The composer sits above them, with a round send button. Enter sends; Shift+Enter starts a new line. The paperclip, or dropping files on the composer, attaches images (PNG, JPEG, GIF, WebP) and text files to the message, at most ten; a file that is neither is refused with a sentence. Attachments go with a message to the run, not with one steered to an agent, and show under the message: an image as itself, a file by its name, each opening as it was attached. Typing `/` offers the commands that work in the harnesses the message would reach (the engine's control commands its features answer, the harness's command files, and its skills, from `node.command("commands")`), picked with the arrows and Enter or Tab, or a click. While harnesses work, the send button becomes a stop button, and Escape does the same: it interrupts their work and the turn comes back to the user, the conversations kept and the harnesses ready for the next message. A message written while harnesses work waits in a queue: **Steer** sends it to the working harnesses at once, which read it at their next step, within the same turn, and **Delete** drops it; when the turn comes back, the first one queued goes out. With nothing selected the journal is the run's, every message; with harnesses or agents selected it is theirs, a harness standing for all its agents: what each was told and answered, by whom when another agent sent it, with each tool it used named, in the order it happened, each event once, and what they write now at the top. With one harness or one agent selected, the composer talks to that agent alone: a message reaches it at its next step, and the stop button stops it. With several selected there is no composer, so a message never goes to the wrong agent.
 - **Middle, the workflow** as it was launched: the node whose turn it is glows green, and a harness at work pulses. From each harness that has run, an arrow leads to its **agents**, a tree of boxes with the agent icon: the harness's own agent, then under each agent the subagents it launched, with an arrow each way. A box appears when its subagent is launched, pulses while it works, and stays, dimmed, once it is done, so the tree shows what happened. Each tree goes under its harness, else above, right of, or left of it, wherever it covers no node and no other tree ([`public/agent-tree.js`](public/agent-tree.js)). A click selects a node, an agent, or an arrow; Cmd or Ctrl and a click adds a node or an agent to the selection, or takes it out; a click on the empty canvas selects nothing, the run. A **right click** offers what can be done now: on a harness at work, send it a message or stop what it is doing; on a subagent at work, the same for that subagent; on a user whose turn it is, write as that user; on the canvas, pause, resume, or stop the run, interrupt the harnesses, and fold or open the panels. Each also opens the statistics or the trace.
@@ -287,9 +291,9 @@ The server keeps runs in `runs.json`, log groups in `log-groups.json`, and envir
 
 ## Schedules
 
-The agents of a harness that lets them (the scheduling feature's `agentWakeups`) schedule tasks for their own conversation with the schedule tools. The engine keeps the tasks in its home and delivers them when due, even after the run's window closed or the server restarted. The **Schedules** icon opens the Schedules window, which lists each task: its title, what it will ask, when it is next due and whether it repeats, its run and harness (a click opens the run's canvas), its status, and its last runs; **Cancel** removes it, after asking.
+An agent can schedule tasks for its conversation when its harness enables `agentWakeups`. The engine stores tasks and delivers them when due, even after the run window closes or the server restarts. In **My Little Whale**, open **Schedules** from Workspace or from **Activity**. Selecting a scheduled task in Workspace opens its details. Each task shows its title, prompt, next due time, recurrence, status, and recent history. Its run and harness link opens the run canvas. **Cancel** asks for confirmation before removing the task.
 
-When a task comes due, an open harness node that holds its conversation takes it as a turn of its own. A paused run takes none: pausing holds its nodes' deliveries (`node.holdSchedules`), and resuming delivers what came due meanwhile, so its turns run and their answers reach the run. When none does (the engine's `schedule-due`): if its run is in progress, the server opens the node, which takes it; if the run is paused, it is taken on resume, as is a task aimed at a new conversation; if the run has ended or was forgotten, the task waits, and the window says it waits for a run that has ended. A task aimed at a new conversation is delivered into the harness node's own, since a harness node has one conversation. Either way the journal says which schedule sent it, and the answer follows the workflow's arrows as an answer no user asked for ([Runs](#runs)). At start, the server opens the nodes of runs in progress whose tasks came due while it was down.
+When a task comes due, an open harness node that holds its conversation takes it as a turn of its own. A paused run takes none: pausing holds its nodes' deliveries (`node.holdSchedules`), and resuming delivers what came due meanwhile, so its turns run and their answers reach the run. When none does (the engine's `schedule-due`): if its run is in progress, the server opens the node, which takes it; if the run is paused, it is taken on resume, as is a task aimed at a new conversation; if the run has ended or was forgotten, the task waits, and Schedules shows that it is waiting for a run that has ended. A task aimed at a new conversation is delivered into the harness node's own, since a harness node has one conversation. Either way the journal says which schedule sent it, and the answer follows the workflow's arrows as an answer no user asked for ([Runs](#runs)). At start, the server opens the nodes of runs in progress whose tasks came due while it was down.
 
 | Request | Effect |
 |---|---|
@@ -300,11 +304,13 @@ The server takes the engine's clock from its own options (`startWebServer({ cloc
 
 ## Saved layout
 
-Icon positions are kept by the server, not by the browser, so the desktop looks the same from any browser and after a restart. [`server.mjs`](server.mjs) stores them in `~/.littlewhale/desktop.json`; set `LITTLEWHALE_HOME` to use another folder. Run as a program, `server.mjs` starts on `LITTLEWHALE_HOME`, `HOST`, and `PORT`; imported, `startWebServer({ home, host, port, clock })` starts it and resolves with `{ url, close }`.
+The server saves icon positions and ordered favorites in `~/.littlewhale/desktop.json` so they follow the workspace across browsers and restarts. Set `LITTLEWHALE_HOME` to use another folder. Run as a program, [`server.mjs`](server.mjs) uses `LITTLEWHALE_HOME`, `HOST`, and `PORT`. When imported, `startWebServer({ home, host, port, clock })` resolves with `{ url, close }`.
 
 | Request | Effect |
 |---|---|
-| `GET /api/desktop` | Returns the layout: `{"icons": {"<id>": {"x": 0, "y": 0}}}` |
+| `GET /api/desktop` | Returns the icon positions in `icons` and the ordered location IDs in `favorites` |
+| `PUT /api/desktop/favorites/<location>` | `{}` adds a location once. `{"before":"models"}` places it before Models and `{"before":null}` places it last |
+| `DELETE /api/desktop/favorites/<location>` | Removes the shortcut from Favorites |
 | `PUT /api/desktop/icons/<id>` | Stores one icon's position from a JSON body `{"x": 0, "y": 0}` |
 | `DELETE /api/desktop/icons` | Forgets every icon position, so icons return to their starting places (Arrange Icons) |
 | `GET /api/providers` | Returns the providers in order: `{"providers": [{"id", "kind", "name", "baseURL", "hasApiKey"}]}`. API keys never leave the server |
@@ -354,13 +360,14 @@ Positions are in pixels from the top-left corner. An icon that would fall outsid
 
 ## Palette
 
-The UI uses four main colors, taken from the mascot. They are defined as CSS custom properties in [`public/desktop.css`](public/desktop.css).
+The desktop keeps the mascot's original background. Workspace panels use opaque charcoal surfaces, lilac controls, and a brighter foreground for text. The shared colors are defined in [the desktop stylesheet](public/desktop.css).
 
 | Color | Hex | Variable | Use |
 |---|---|---|---|
-| Dark | `#1E1E22` | `--lw-dark` | The UI's black: wallpaper background and darkest tone |
-| Light | `#DDDDDD` | `--lw-light` | The UI's white: primary text, the mascot's eye and smile. It matches macOS dark-mode label text (`labelColor`, white at 85% opacity) |
-| Purple | `#3B21A0` | `--lw-purple` | Brand color: the mascot's body, window frames and title bars |
-| Lilac | `#BDAAF1` | `--lw-lilac` | Accent: the mascot's belly, fins, and spout; the selected icon's label and the tint of the windows' glass |
-
-Pure black and pure white are not used.
+| Desktop | `#1E1E22` | `--lw-dark` | Wallpaper background |
+| Surface | `#202127` | `--lw-surface` | Window content |
+| Panel | `#282930` | `--lw-panel` | Cards and window bars |
+| Foreground | `#EEEDF4` | `--lw-light` | Primary text |
+| Muted | `#B0AFBD` | `--lw-muted` | Supporting text |
+| Purple | `#3B21A0` | `--lw-purple` | Brand and icon artwork |
+| Lilac | `#C9B8FF` | `--lw-lilac` | Controls and selected items |

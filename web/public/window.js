@@ -1,7 +1,8 @@
-// Desktop windows: a tinted-glass panel that opens from an icon, drags by its bar, resizes by its right and
+// Desktop windows: a panel that opens from an icon, drags by its bar, resizes by its right and
 // bottom edges, and closes.
 const windows = new Map();
 const closeHandlers = new WeakMap();
+const openers = new WeakMap();
 let topLayer = 10;
 const CASCADE = 28; // how far down and right a new window opens from the frontmost one
 const MIN_WIDTH = 420;
@@ -25,6 +26,7 @@ export function openWindow({ id, title, host, icon, at, from, onClose }) {
   }
 
   const el = document.createElement("section");
+  openers.set(el, document.activeElement);
   el.className = "window";
   el.dataset.windowId = id;
   el.tabIndex = -1;
@@ -36,13 +38,11 @@ export function openWindow({ id, title, host, icon, at, from, onClose }) {
         <header class="window-bar">
           <span class="window-mark"></span>
           <h2 class="window-title"></h2>
-          <span class="window-grip"></span>
           <button class="window-close" type="button" aria-label="Close"></button>
         </header>
         <div class="window-body"></div>
       </div>
     </div>
-    <div class="window-edge" aria-hidden="true"></div>
     <div class="window-resize" data-edge="e" aria-hidden="true"></div>
     <div class="window-resize" data-edge="s" aria-hidden="true"></div>
     <div class="window-resize" data-edge="se" aria-hidden="true"></div>`;
@@ -104,7 +104,12 @@ function close(id) {
   if (!el) return;
   windows.delete(id);
   closeHandlers.get(el)?.();
+  el.inert = true;
   el.classList.add("closing");
+  const front = frontmost();
+  const opener = openers.get(el);
+  if (opener?.isConnected && (!front || front.contains(opener))) opener.focus({ preventScroll: true });
+  else front?.focus({ preventScroll: true });
   el.addEventListener("animationend", () => el.remove(), { once: true });
 }
 

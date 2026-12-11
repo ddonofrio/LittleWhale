@@ -44,6 +44,30 @@ async function callRaw(method, path, body) {
   return { status: response.status, body: await response.json() };
 }
 
+test("desktop favorites keep their order and an empty list across independent layout edits", async () => {
+  const icons = { "my-little-whale": { x: 30, y: 40 } };
+  await writeFile(join(home, "desktop.json"), JSON.stringify({ icons }));
+  const layout = () => call("GET", "/api/desktop").then((answer) => answer.body);
+  const favorite = (method, id, body) => call(method, `/api/desktop/favorites/${id}`, body);
+  const original = ["providers", "models", "prompts", "tools", "agents", "swarms", "harnesses", "workflows", "runs", "logs"];
+  assert.deepEqual(await layout(), { icons, favorites: original });
+
+  await favorite("PUT", "schedules", { before: "models" });
+  await favorite("PUT", "schedules", {});
+  assert.deepEqual((await layout()).favorites.slice(0, 3), ["providers", "schedules", "models"]);
+  await favorite("PUT", "schedules", { before: null });
+  assert.deepEqual((await layout()).favorites, [...original, "schedules"]);
+  assert.equal((await favorite("PUT", "workspace", {})).status, 400);
+  assert.equal((await favorite("PUT", "providers", { before: "unknown" })).status, 400);
+
+  await Promise.all([...original, "schedules"].map((id) => favorite("DELETE", id)));
+  assert.deepEqual(await layout(), { icons, favorites: [] });
+  await Promise.all([favorite("PUT", "models", {}), favorite("PUT", "schedules", {}), call("DELETE", "/api/desktop/icons")]);
+  const saved = JSON.parse(await readFile(join(home, "desktop.json"), "utf8"));
+  assert.deepEqual(saved.icons, {});
+  assert.deepEqual(saved.favorites.toSorted(), ["models", "schedules"]);
+});
+
 test("an agent keeps its description for tools", async () => {
   const created = await call("POST", "/api/agents", { name: "Coder", description: "For people", toolDescription: "  Writes and fixes code.  " });
   assert.equal(created.status, 201);

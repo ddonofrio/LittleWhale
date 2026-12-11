@@ -1,6 +1,6 @@
 // The Inference Providers view of My Little Whale: Add Provider first, then every saved provider as an icon.
-// Icons open with a double click (or Enter); a single click only selects. Add Provider opens the provider
-// picker, and picking one shows its form, saved by Confirm or by closing the window. A provider opens its form
+// Tiles open with a click, a tap, or Enter. Add Provider opens the provider
+// picker, and picking one shows its form, saved by Save provider or by closing the window. A provider opens its form
 // again, a right click offers Delete, dragging reorders, and a right click on the empty view sorts the providers
 // alphabetically or puts the online ones first. Each icon carries a dot: green only when the provider is connected with a working key.
 import { request } from "/api.js";
@@ -11,9 +11,7 @@ import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "
 
 const STATUS_INTERVAL = 60_000; // how often an open view asks whether the providers answer
 
-// A thick plus extruded down and right, on a 64×64 grid.
-const PLUS = "M23 6h14v17h17v14H37v17H23V37H6V23h17Z";
-// A server rack with cut corners, extruded the same way: the provider's mark on top, three units below.
+// A server rack with cut corners, with the provider's mark on top, three units below.
 const RACK = "M10 4h34l4 4v46H14l-4-4Z";
 const RACK_UNITS = [21, 31, 41]; // top edge of each unit
 const LED_GREEN = "#3DDC84";
@@ -30,6 +28,8 @@ const desktop = () => document.getElementById("desktop");
 
 /** Fill the view's item list with Add Provider and the saved providers, and keep their status current. */
 export function renderProviders(list, view) {
+  const note = view.querySelector(".finder-empty");
+  const description = note.textContent;
   let providers = [];
   let status = {};
   let timer = null;
@@ -53,6 +53,7 @@ export function renderProviders(list, view) {
   }
 
   function draw() {
+    note.textContent = providers.length ? description : "Add your first provider to make its models available to agents and the Workflow Wizard.";
     const add = iconItem({ label: "Add Provider", svg: plusSvg(), className: "finder-add" });
     onOpen(add.firstChild, () => openPicker());
     const items = providers.map((provider) => {
@@ -152,7 +153,12 @@ function openPicker() {
     showForm(win, { kind: kind.id, name: kind.name, baseURL: kind.baseURL ?? "", api: "openai" });
   };
   for (const kind of kinds) {
-    const li = iconItem({ label: kind.name, svg: tileSvg({ kind: kind.id, name: kind.name }) });
+    const li = iconItem({ label: kind.name, svg: "" });
+    const mark = document.createElement("span");
+    mark.className = "provider-initials";
+    mark.setAttribute("aria-hidden", "true");
+    mark.textContent = kind.id === CUSTOM ? "{}" : initials(kind.name);
+    li.firstChild.prepend(mark);
     li.dataset.name = kind.name.toLowerCase();
     onOpen(li.firstChild, () => pick(kind));
     grid.append(li);
@@ -175,9 +181,12 @@ function openPicker() {
     if (event.key !== "Enter") return;
     event.preventDefault();
     const first = [...grid.children].find((li) => !li.hidden);
-    if (first) first.firstChild.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    first?.firstChild.click();
   });
-  body.append(search, empty, grid);
+  const heading = document.createElement("h3");
+  heading.className = "finder-title";
+  heading.textContent = "Choose a provider";
+  body.append(heading, search, empty, grid);
   search.focus();
 }
 
@@ -206,11 +215,11 @@ function showForm(win, provider) {
     <label><span>API key</span><input name="apiKey" type="password" autocomplete="off" spellcheck="false"></label>
     <p class="provider-form-note"></p>
     <div class="provider-form-buttons">
-      <button type="button" class="form-button" data-action="delete">Delete</button>
-      <button type="submit" class="form-button primary">Confirm</button>
+      <button type="button" class="form-button" data-action="delete">${provider.id ? "Delete" : "Cancel"}</button>
+      <button type="submit" class="form-button primary">Save provider</button>
     </div>`;
   const head = form.querySelector(".provider-form-head");
-  head.innerHTML = tileSvg(provider);
+  head.innerHTML = `${tileSvg(provider)}<h3 class="finder-title">Connection settings</h3>`;
   form.elements.name.value = provider.name;
   form.elements.baseURL.value = provider.baseURL ?? "";
   form.elements.baseURL.placeholder = entry?.baseURL ?? "https://…";
@@ -243,7 +252,7 @@ function showForm(win, provider) {
     document.dispatchEvent(new Event("providers-changed"));
   };
   const saveQuietly = () => save().catch((error) => console.warn("LittleWhale: could not save the provider.", error));
-  // Confirm and the close button both save; Delete removes the provider, or drops a new one unsaved.
+  // Saving and closing both keep the form. Cancel discards a new draft and Delete removes a saved provider.
   setWindowCloseHandler(win, saveQuietly);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -293,12 +302,9 @@ function showStatus(button, state) {
   if (!badge.hidden) button.title += ` · ${models} ${models === 1 ? "model" : "models"}`;
 }
 
-/** The Add icon: a thick lilac plus, extruded down and right. */
+/** The shared mark for adding a collection item. */
 export function plusSvg() {
-  return `<svg viewBox="0 0 64 64" aria-hidden="true">${DEFS}
-    <path d="${PLUS}" transform="translate(5 5)" fill="#3B21A0" stroke="#7A63D0"/>
-    <path d="M37 6l5 5M54 23l5 5M54 37l5 5M37 54l5 5M23 54l5 5M6 37l5 5" stroke="#7A63D0"/>
-    <path d="${PLUS}" fill="url(#lw-face)" stroke="#F0ECFC"/></svg>`;
+  return '<svg viewBox="0 0 36 36" aria-hidden="true"><path d="M18 10v16M10 18h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 }
 
 /**

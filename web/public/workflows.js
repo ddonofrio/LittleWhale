@@ -217,13 +217,13 @@ function showCanvas(win, workflow, harnesses) {
   }
 
   canvas.addEventListener("dragover", (event) => {
-    if (!event.dataTransfer.types.includes("application/x-littlewhale-node")) return;
+    if (workflow.builtin || !event.dataTransfer.types.includes("application/x-littlewhale-node")) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
   });
   canvas.addEventListener("drop", (event) => {
     const data = event.dataTransfer.getData("application/x-littlewhale-node");
-    if (!data) return;
+    if (workflow.builtin || !data) return;
     event.preventDefault();
     const point = stagePoint(event);
     addNode(JSON.parse(data), { x: point.x - NODE.width / 2, y: point.y - NODE.height / 2 });
@@ -539,7 +539,7 @@ function showCanvas(win, workflow, harnesses) {
   if (workflow.builtin) {
     // A predefined workflow shows as it is: nothing on its canvas moves, and Duplicate makes one of the user's own.
     lockBuiltin(win, form, { item: workflow, noun: "workflow", url: "/api/workflows", changed: "workflows-changed" });
-    canvas.inert = true;
+    stage.inert = true;
     body.querySelector(".workflow-palette").hidden = true;
     body.classList.add("workflow-builtin");
     return;
