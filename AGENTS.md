@@ -12,9 +12,9 @@ LittleWhale builds and runs agentic workflows whose nodes are whole agent harnes
 
 ## Commit attribution
 
-For a change implemented and committed by an agent, use the Git author listed for that agent. When an agent contributes to a commit attributed to someone else, include its commit trailer.
+A commit is authored by the person who asked for the change, and every agent that worked on it adds its commit trailer. Use the person's configured Git identity; when the repository has none, use the name and email of that person's earlier commits (`git log`), never an agent's. Use the agent's Git author only for a commit no person asked for, such as one made by an unattended agent.
 
-| Agent | Git author | Commit trailer |
+| Agent | Git author (no person asked) | Commit trailer |
 | --- | --- | --- |
 | Codex | `Codex <codex@openai.com>` | `Co-authored-by: Codex <codex@openai.com>` |
 | Claude | `Claude <noreply@anthropic.com>` | `Co-authored-by: Claude <noreply@anthropic.com>` |
