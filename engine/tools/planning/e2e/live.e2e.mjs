@@ -28,7 +28,9 @@ liveTest("a live small model in plan mode presents its plan with exit_plan_mode"
   }, live);
   await h.send("Hello.");
   await h.node.command("plan-mode", { session: h.node.session, active: true });
-  const answer = await h.send("Plan how to add a contact page to a static website, then present the plan for my review.");
+  // The request leaves nothing to ask: plan mode's guidance has the model question the user about every open
+  // decision first, and a model that asks instead of presenting does what it was told.
+  const answer = await h.send("The folder is empty, and the site will be plain HTML and CSS with no build step. I have no other preferences, so ask me nothing. Plan how to add a contact page to it, then present the plan for my review with exit_plan_mode.");
   assert.equal(answer.error, false, answer.text);
   const calls = h.sessionEvents().filter((event) => event.type === "tool/call").map((event) => event.data.name);
   assert.ok(calls.includes("exit_plan_mode"), `the model called ${calls.join(", ") || "no tool"}`);
