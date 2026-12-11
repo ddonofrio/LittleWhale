@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkDefinition } from "../../engine/definition/check.mjs";
-import { agentCode } from "../../engine/features/agent-definition/rules.mjs";
+import { agentCodes, NAME } from "../../engine/features/agent-definition/rules.mjs";
 import { matchPreset } from "../../engine/definition/presets.mjs";
 import { features } from "../../engine/features/index.mjs";
 import { families } from "../../engine/tools/index.mjs";
@@ -12,7 +12,7 @@ import { readBuiltins } from "../builtins.mjs";
 import { harnessDefinition } from "../harness-definition.mjs";
 import { promptSection } from "../public/agent.js";
 import { normalizeHarness } from "../public/harness.js";
-import { TOOLS, normalizeSwarm, requiredTools } from "../public/swarm.js";
+import { TOOLS, launchableAgents, normalizeSwarm, requiredTools } from "../public/swarm.js";
 import { normalizeWorkflow } from "../public/workflow.js";
 import { readPrompt } from "../prompt-library.mjs";
 import { migrateToolPaths } from "../tool-consolidation.mjs";
@@ -124,6 +124,25 @@ test("a swarm is kept as saved, and gives its agents every swarm tool they list"
   }
 });
 
+test("every swarm's launchable agents, its own and other projects', go by distinct readable codes, in the engine and in the Web", () => {
+  const byId = new Map(agents.map((agent) => [agent.id, agent]));
+  const checked = new Set();
+  for (const swarm of swarms) {
+    const { id, folder, ...stored } = swarm;
+    const normalized = normalizeSwarm(stored);
+    if (!normalized.subagents.enabled) continue;
+    const members = normalized.agents.map((member) => byId.get(member.agentId));
+    const engine = agentCodes(members);
+    const launchable = normalized.subagents.agentIds.filter((agentId) => members.some((agent) => agent.id === agentId));
+    const codes = launchable.map((agentId) => engine.get(agentId));
+    assert.equal(new Set(codes).size, codes.length, `${swarm.name}: launchable agents have distinct codes (${codes.join(", ")})`);
+    for (const code of codes) assert.match(`${code}-1`, NAME, `${swarm.name}: ${code} makes an instance name`);
+    assert.deepEqual(launchableAgents(normalized, members).map((entry) => entry.code), codes, `${swarm.name}: the Web shows the engine's codes`);
+    checked.add(folder.join("/"));
+  }
+  assert.ok([...checked].some((folder) => folder.startsWith("Vendor/Kilo")), "the Kilo swarms are checked");
+});
+
 test("a harness runs swarms that exist and is a definition the engine accepts as saved", () => {
   const provider = { id: "11111111-1111-4111-8111-111111111111", kind: "custom", name: "Local", baseURL: "http://127.0.0.1:1/v1", apiKey: "", api: "openai" };
   // Each agent is given a model, as the user does after duplicating it.
@@ -178,13 +197,4 @@ test("every agent of LittleWhale's own runs in a swarm, every swarm in a harness
   for (const agent of own(agents)) assert.ok(swarms.some((swarm) => swarm.agents.some((member) => member.agentId === agent.id)), `${agent.name} is in a swarm`);
   for (const swarm of own(swarms)) assert.ok(harnesses.some((harness) => harness.swarmIds.includes(swarm.id)), `${swarm.name} is in a harness`);
   for (const harness of own(harnesses)) assert.ok(workflows.some((workflow) => workflow.nodes.some((node) => node.harnessId === harness.id)), `${harness.name} is in a workflow`);
-});
-
-test("the agents a swarm of LittleWhale's own may launch go by codes of their own", () => {
-  // A launched agent is named in tool calls by a code made from its id and cut to a fixed length, so ids that
-  // differ only past that length would launch the same agent.
-  for (const swarm of own(swarms).filter((item) => item.subagents.enabled)) {
-    const codes = swarm.subagents.agentIds.map(agentCode);
-    assert.equal(new Set(codes).size, codes.length, `${swarm.name}: ${codes.join(", ")}`);
-  }
 });

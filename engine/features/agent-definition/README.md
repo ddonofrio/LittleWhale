@@ -18,11 +18,13 @@ agentOptions: { reviewer: { "agent-definition": { agentMode: "subagent" } } }
 
 A swarm's own fields decide the rest (see [definition/README.md](../../definition/README.md)): which agents start with it (`startOnLaunch`), and which of the agents family's tools its agents get (rules.mjs `swarmTools`: `list_agents` always; `set_model` when `switchModel` is on and the agent has more than one model; `set_reasoning_effort` when `switchEffort` is on; the launch tools, `list_subagent_models`, and `interrupt_agent` when subagents are allowed; `wait_agent` when subagents or messaging are; `send_message` when messaging is). A tool the swarm withholds is left out with a note.
 
+Each agent goes by a code in tool calls (the `subagent` tool's `agent`, the list of launchable agents, instance names): its name in lower case with accents dropped, other characters hyphens, starting with a letter, at most 26 characters (rules.mjs `agentCode`; `Explore` becomes `explore`). Codes are unique among the definition's agents: when two agents' names give the same code, the first keeps it and the next takes the next number no other agent goes by (`explore-2`; rules.mjs `agentCodes`). The `subagent` tool also accepts an agent's id.
+
 Texts: an instance name asked for that is malformed gets `A name is lower-case letters, digits, and hyphens, starts with a letter, has at most 32 characters, and is not lead.`; one taken gets `Another agent is already named <name>. Choose another name, or message that agent.`
 
 ## How it works
 
-[`rules.mjs`](rules.mjs) holds the plain functions: `agentCode`, `instanceName`, `modelChoices`, `leadEntry`, `rootsToStart`, `swarmTools`, `swarmRefusal`. [`feature.mjs`](feature.mjs) compiles one root row, `littlewhale-agents`, with every agent's record, the swarms, the lead, and the roots to start. [`plugin.mjs`](plugin.mjs) provides the `littlewhaleAgents` service:
+[`rules.mjs`](rules.mjs) holds the plain functions: `agentCode`, `agentCodes`, `instanceName`, `modelChoices`, `leadEntry`, `rootsToStart`, `swarmTools`, `swarmRefusal`. [`feature.mjs`](feature.mjs) compiles one root row, `littlewhale-agents`, with every agent's record, the swarms, the lead, and the roots to start. [`plugin.mjs`](plugin.mjs) provides the `littlewhaleAgents` service:
 
 - the instance registry: the first root session is `lead`, a launch reserves `<code>-<n>` or the name asked for, a session another tool started is adopted under its own name;
 - on the lead's first step (turn 1, step 1), it creates each agent of `rootsToStart` as a root agent of its own (`ctx.agents.create` with the agent's preset mounted and its first model), and gives it the user's message;

@@ -167,6 +167,9 @@ test("missing tools skip agents the swarm does not hold", () => {
 test("agents get a code from their name, unique among them", () => {
   const codes = agentCodes([agent(A, "Coder (Kilo Code)"), agent(B, "coder  kilo code"), agent(C, "¡¡¡")]);
   assert.deepEqual([...codes.values()], ["coder-kilo-code", "coder-kilo-code-2", "agent"]);
+  // As the engine gives them: accents dropped, a free code kept wherever it stands, at most 26 characters.
+  const more = agentCodes([agent(A, "Médico"), agent(B, "medico"), agent(C, "Medico 2"), agent("d", "y".repeat(30)), agent("e", "y".repeat(40))]);
+  assert.deepEqual([...more.values()], ["medico", "medico-3", "medico-2", "y".repeat(26), `${"y".repeat(24)}-2`]);
 });
 
 test("the launch tool shows each launchable agent by code with its description for tools", () => {

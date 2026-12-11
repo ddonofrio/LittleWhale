@@ -4,6 +4,7 @@ import feature, { leadModeNote } from "./feature.mjs";
 import { foldModelChoice, RECORD } from "./plugin.mjs";
 import {
   agentCode,
+  agentCodes,
   agentRecords,
   INVALID_NAME_TEXT,
   instanceName,
@@ -34,12 +35,28 @@ test("the feature declares valid options with every preset", () => {
   assert.deepEqual(problemsOfFeature(feature), []);
 });
 
-test("an agent's code is its id in lower case, other characters hyphens, starting with a letter, at most 26 characters", () => {
+test("an agent's code is its name in lower case, accents dropped, other characters hyphens, starting with a letter, at most 26 characters", () => {
   assert.equal(agentCode("Coder"), "coder");
   assert.equal(agentCode("code_reviewer 2"), "code-reviewer-2");
+  assert.equal(agentCode("Explore (Kilo Code)"), "explore-kilo-code");
+  assert.equal(agentCode("Médico"), "medico");
   assert.equal(agentCode("9lives"), "a-9lives");
   assert.equal(agentCode("x".repeat(40)).length, 26);
-  assert.equal(agentCode("--"), "a");
+  assert.equal(agentCode("--"), "agent");
+});
+
+test("agents get codes unique in the definition: a repeated code takes the next free number, within 26 characters", () => {
+  const agents = [
+    { id: "1e0a2100-0000-4000-8000-000000000006", name: "Coder" },
+    { id: "1e0a2100-0000-4000-8000-000000000007", name: "coder" },
+    { id: "c", name: "Coder 2" },
+    { id: "d", name: "¡¡¡" },
+    { id: "e", name: "x".repeat(40) },
+    { id: "f", name: "x".repeat(30) },
+  ];
+  const codes = agentCodes(agents);
+  assert.deepEqual([...codes.values()], ["coder", "coder-3", "coder-2", "agent", "x".repeat(26), `${"x".repeat(24)}-2`]);
+  assert.equal(codes.get("1e0a2100-0000-4000-8000-000000000007"), "coder-3");
 });
 
 test("an instance is named the agent's code and the next free number, or the name asked for", () => {
@@ -65,6 +82,8 @@ test("agent records give the preset, code, description for other agents, mode, a
   const records = agentRecords(definition, { p: "lw-p" }, () => "all");
   assert.equal(records.Coder.preset, "lw-Coder");
   assert.equal(records.Coder.code, "coder");
+  const twins = agentRecords({ agents: [agent("a", { name: "Kilo" }), agent("b", { name: "Kilo" })] }, {}, () => "all");
+  assert.deepEqual([twins.a.code, twins.b.code], ["kilo", "kilo-2"]);
   assert.equal(records.Coder.description, "Writes code.");
   assert.equal(records.Coder.models[0].provider, "lw-p");
 });

@@ -38,15 +38,48 @@ export function nameTakenText(name) {
 }
 
 /**
- * The code an agent goes by in tool calls: its id in lower case, each run of other characters a hyphen, starting
- * with a letter, at most CODE_LENGTH characters.
- * @param {string} agentId
+ * The code an agent's name gives, before codes are made unique: the name in lower case with accents dropped, each
+ * run of other characters a hyphen, starting with a letter, at most CODE_LENGTH characters; `agent` when nothing is
+ * left.
+ * @param {string} name
  * @returns {string}
  */
-export function agentCode(agentId) {
-  let code = agentId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  if (!/^[a-z]/.test(code)) code = `a-${code}`.replace(/-+$/, "");
-  return code.slice(0, CODE_LENGTH).replace(/-+$/, "") || "agent";
+export function agentCode(name) {
+  let code = name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (!code) return "agent";
+  if (!/^[a-z]/.test(code)) code = `a-${code}`;
+  return code.slice(0, CODE_LENGTH).replace(/-+$/, "");
+}
+
+/**
+ * The code each agent goes by in tool calls, unique among the agents: its name's code (`agentCode`), and for an
+ * agent whose code an earlier agent already has, that code with the next number no agent goes by (`coder-2`),
+ * shortened to stay within CODE_LENGTH characters. An agent whose own code is free keeps it, wherever it stands.
+ * @param {{ id: string, name: string }[]} agents
+ * @returns {Map<string, string>} agent id → code
+ */
+export function agentCodes(agents) {
+  const bases = agents.map((agent) => agentCode(agent.name ?? ""));
+  const taken = new Set(bases);
+  const codes = new Map();
+  const claimed = new Set();
+  agents.forEach((agent, index) => {
+    const base = bases[index];
+    if (!claimed.has(base)) {
+      claimed.add(base);
+      codes.set(agent.id, base);
+      return;
+    }
+    for (let n = 2; ; n += 1) {
+      const suffix = `-${n}`;
+      const code = `${base.slice(0, CODE_LENGTH - suffix.length).replace(/-+$/, "")}${suffix}`;
+      if (taken.has(code)) continue;
+      taken.add(code);
+      codes.set(agent.id, code);
+      return;
+    }
+  });
+  return codes;
 }
 
 /**
@@ -97,7 +130,7 @@ export function modelChoices(agent, routes) {
 }
 
 /**
- * What the runtime knows of each agent: its preset, code, name, the description other agents read, its mode, and
+ * What the runtime knows of each agent: its preset, its code (unique among the definition's agents), name, the description other agents read, its mode, and
  * its models.
  * @param {import("../../definition/types.mjs").Definition} definition
  * @param {Record<string, string>} routes
@@ -105,12 +138,13 @@ export function modelChoices(agent, routes) {
  * @returns {Record<string, { preset: string, code: string, name: string, description: string, mode: string, models: ReturnType<typeof modelChoices> }>}
  */
 export function agentRecords(definition, routes, modeOf) {
+  const codes = agentCodes(definition.agents);
   return Object.fromEntries(
     definition.agents.map((agent) => [
       agent.id,
       {
         preset: presetId(agent.id),
-        code: agentCode(agent.id),
+        code: codes.get(agent.id),
         name: agent.name,
         description: agent.toolDescription || agent.description || agent.name,
         mode: modeOf(agent),
