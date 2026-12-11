@@ -9,6 +9,17 @@ LittleWhale is an agent harness for small models. It reuses code from other open
 - **English only** for code, comments, documentation, records, and UI copy.
 - **Licenses stay with their code.** LittleWhale's own code is AGPL-3.0 ([LICENSE](LICENSE)). Each vendored tree keeps its own license file and notices; never relicense or strip them.
 
+## Commit attribution
+
+For a change implemented and committed by an agent, use that agent as the commit author. When the maintainer is the author, credit each contributing agent with its own `Co-authored-by` trailer. Use these GitHub identities for Codex and Claude.
+
+| Agent | Git author | Co-author trailer |
+| --- | --- | --- |
+| Codex | `Codex <codex@openai.com>` | `Co-authored-by: Codex <codex@openai.com>` |
+| Claude | `Claude <noreply@anthropic.com>` | `Co-authored-by: Claude <noreply@anthropic.com>` |
+
+Place the trailers after a blank line at the end of the commit message. Preserve the trailers when preparing a squash commit.
+
 ## Repository layout
 
 ```
