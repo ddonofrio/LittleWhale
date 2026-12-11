@@ -1,39 +1,106 @@
 # LittleWhale
 
-LittleWhale is an agent harness for small models: the runtime, tools, and interface an agent needs, tuned for models that run on modest hardware.
+**Agentic workflows whose nodes are whole agent harnesses: composed on a canvas or built by an agent, and run on the model you have, from a 9B model on your own machine to a frontier model behind an API.**
 
-It is built by reusing open-source work rather than starting from nothing. The first piece is [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), whose agent runtime, Host, SDKs, and Desktop shell live under [`vendor/deepseek`](vendor/deepseek/README.md). Pieces from other projects, such as Unsloth, will join it under `vendor/` as they are adopted.
+An agent is a model plus its harness: the loop it turns in, the tools it calls, what fills its context window, and what it may touch. A 2026 position paper argues that an agent's results are governed more by its harness than by its model, and shows the same model at 45.9% and 55.4% on SWE-bench Pro under two harnesses ([Zhang et al.](https://arxiv.org/abs/2605.23950)). Yet a harness usually comes as a product, with its behavior fixed inside it and tuned for the largest models.
+
+LittleWhale treats the harness as a value. Its engine, [Little Whale Harness](engine/README.md), runs one harness whose every behavior is an option, and a workflow connects as many differently configured harnesses as a job needs. People who are new to agents describe a goal and get a workflow; engineers tune every part of it.
+
+## What it is
+
+```
+prompt  ->  agent  <-  tool
+              |
+            swarm        agents that work together: who starts, who may launch whom, what memory they share
+              |
+           harness       how a swarm runs: the loop, its limits, the context, permissions, safety
+              |
+           workflow      harnesses and people joined by arrows, with a start
+              |
+             run         one execution, in a folder that is the only place its agents may write
+```
+
+- **Workflows.** A canvas whose nodes are harnesses and people; each arrow says where an answer goes. A workflow that starts at a person is a conversation; one that starts at a harness runs on its own, as a batch or an evaluation does. Each harness node keeps its own configuration, so one workflow can put a small local model on the bulk of the work and a large one where judgment is needed.
+- **The harness as configuration.** More than 80 features with more than 270 options ([reference](engine/docs/options.md)), in eleven groups: turns, tool calls, the model, context, the prompt, permissions, safety, files, agents, integrations, and sessions. A harness is a plain JSON definition, and an option can differ for one agent. Four presets set them all at once: LittleWhale's, tuned for small models, and three that reproduce how DeepSeek Harness, Kilo Code, and Unsloth Studio behave.
+- **Tools.** More than 110 tools, one per job, in 30 families ([reference](engine/docs/tools.md)): files, a shell, Python and notebooks, web search and fetch, a browser, the desktop, search by words and by meaning over files and past conversation, images, audio, and video, MCP servers, schedules, subagents, and messages between agents. The library shows the description and parameters a model receives, and a test fails when the two differ.
+- **The Workflow Wizard.** An agent that builds a workflow from a goal: it writes the prompts and tools that are missing, defines the agents and their models, groups them into swarms, sets each harness's options, and draws the workflow. It is not a special mode. It is a run of a predefined workflow on the same engine, so what it thinks and does is in a trace, like any other run's.
+- **What a run shows.** Every model call of every agent is in the run's trace. From it come tokens per second, time to first token, output split into thinking, messages, and tool calls, what fills each agent's context window, and the cost per run, harness, and agent. A turn's file changes are listed, shown as a diff, and can be reverted. An agent that needs an approval or has a question asks in the run's journal.
+
+## Small models first
+
+A large model recovers from its own mistakes. A small one writes a tool call as text in its own dialect, breaks the JSON, repeats the same call, announces what it will do instead of doing it, and fills its context window in a few steps. A harness for small models does that work for the model. In LittleWhale each repair is a feature that can be read, tested, and switched:
+
+- **Tool calls.** Calls written as text are read in the dialects of Hermes, Qwen, GLM, Gemma, Llama, Mistral, DeepSeek, Kimi, MiniMax, and LFM models. Broken arguments are repaired or sent back with the reason, a breaker stops a run of malformed calls, and identical calls in a row are caught.
+- **The loop.** Step limits that end in an answer, caps per tool, time limits, and nudges for a model that stalls or narrates.
+- **The context.** A token budget; compaction by summary, by dropping the oldest turns, or by a checkpoint and a fresh start, chosen by where the model runs; limits and pruning for tool results; what compaction removes stays searchable.
+- **The request.** Recommended sampling per model family, thinking by model size, retries, time-outs, and a wait while a provider is offline.
+- **The prompt.** Short harness texts, the agent's own words last, and guidance that names only the tools the agent has.
+
+A large model needs less of this, and the other presets run it the way the harness it knows would. What large models use well is here too: plan mode, goals, deep research, subagents, a browser, and control of the desktop.
+
+## Three ways in
+
+- **Describe the goal.** Open the Workflow Wizard, choose a model, and say what the workflow should do. It builds the workflow and opens it on the canvas, ready to launch or to edit.
+- **Start from a preset.** Define an agent from the prompt and tool libraries, put it in a swarm, and give the swarm a harness with one of the four presets.
+- **Tune every part.** Every option, for a harness or for one agent; the HTTP API behind every view ([`web/README.md`](web/README.md)); or the engine alone, which another program embeds through [`engine/index.mjs`](engine/docs/api.md): it draws nothing and stores no definition.
+
+Models come from about forty hosted providers or from any server that speaks the OpenAI, Anthropic, or Gemini protocol, such as LM Studio or Ollama. Provider keys stay in a local gateway on the host side; no agent's process holds one.
+
+## Where it sits
+
+| | What it composes | The harness |
+|---|---|---|
+| Coding agents (Claude Code, Codex CLI, OpenCode, Kilo Code) | One agent and its subagents | The product's own |
+| Meta-harnesses (Omnigent) | Whole harness products behind one API | Each product's own, with its own permissions and sandbox |
+| Workflow builders (n8n, Dify, Langflow, Flowise) | Model calls, tools, and integrations | An agent node among the others |
+| **LittleWhale** | Harnesses and people, by hand or by an agent | One engine, every behavior an option, with one permission model and one trace format across the workflow |
+
+## How it is built
+
+- **Two sides.** The host side runs in the client's process: it checks a definition, compiles it, and holds the provider keys in a local gateway that every model request passes through. The runtime side is one child process per harness node: [DeepSeek Harness](vendor/deepseek/README.md), a runtime where everything is a plugin, with LittleWhale's features mounted as plugins by one generated patch. [Architecture](engine/docs/architecture.md).
+- **Tests by equivalence class.** Every option, tool, and behavior a module declares is split into classes, about 2,100 in all, and a check fails when a class has no end-to-end test. About 1,400 end-to-end tests drive the engine through its public API against a scripted model, an OpenAI-compatible server that replays a script, so they are deterministic; some 80 of them run on live small models instead. About 1,950 unit tests stand beside them. Thirteen classes need a person, such as a real desktop or Unreal Editor: [manual tests](engine/docs/manual-tests.md). [Testing](engine/docs/testing.md).
+- **Documents that cannot drift.** The option and tool references are generated from the code. Tests fail when they are stale, when the [API reference](engine/docs/api.md) misses a command or an event, and when a link leads nowhere.
+- **Provenance.** [Where each tool and behavior came from](engine/docs/provenance.md), with each source's license.
 
 ## Status
 
-Early development. The Web interface is being rebuilt from scratch; until it lands, `dsh web` opens a placeholder page while the Host, its API, and the agent run normally.
+LittleWhale is developed and tested on macOS. Linux and Windows are untested, the OS sandbox among them. Control of the desktop works on macOS only, and its tests against a real screen are among the manual ones. DeepSeek Harness, underneath, is a developer preview upstream.
 
-## Repository layout
+## Run it
 
-| Path | Contents |
-|---|---|
-| [`vendor/deepseek/`](vendor/deepseek/README.md) | DeepSeek Harness monorepo, kept as a self-contained pnpm workspace |
-| [`engine/`](engine/README.md) | Little Whale Harness, the engine that runs a harness: agents, swarms, the loop, tools, and context, each behavior an option a definition sets; a client embeds it through [`engine/index.mjs`](engine/docs/api.md) |
-| [`web/`](web/README.md) | LittleWhale Web interface and UI palette, whose workflow runs work on the engine; run it with `npm run start:web` from the repository root |
-| [`.agents/notes/`](.agents/notes/README.md) | Development log |
-| [`AGENTS.md`](AGENTS.md) | Instructions for coding agents working in this repository |
-
-LittleWhale's own packages and applications will live at the root, next to `vendor/`.
-
-## Run from source
+Node.js `^24.22.3` or `>=26.13.1` and pnpm are required. Build the runtime once, then start the Web interface:
 
 ```sh
 git clone https://github.com/ddonofrio/LittleWhale.git
 cd LittleWhale/vendor/deepseek
 pnpm install
-pnpm run build
-pnpm dsh web
+pnpm run build:artifacts
+cd ../..
+npm run start:web
 ```
 
-Node.js `^24.22.3` or `>=26.13.1` and pnpm are required.
+It serves a desktop in the browser at `http://127.0.0.1:5173`. Add an inference provider in **My Little Whale**, then open the **Workflow Wizard**. `npm test` runs the unit tests, and `npm run test:e2e` the end-to-end tests.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| [`engine/`](engine/README.md) | Little Whale Harness, the engine that runs a harness; start at its README |
+| [`web/`](web/README.md) | The Web interface: libraries, agents, swarms, harnesses, workflows, the Wizard, and runs |
+| [`tools/`](tools/README.md), [`prompts/`](prompts/README.md) | The tool and prompt libraries agents are built from |
+| `agents/`, `swarms/`, `harnesses/`, `workflows/` | The predefined ones, such as the Workflow Wizard's |
+| [`vendor/deepseek/`](vendor/deepseek/README.md) | DeepSeek Harness, the runtime underneath, as a self-contained pnpm workspace |
+| [`vendor/kilo/`](vendor/kilo/VENDORED.md), [`vendor/unsloth/`](vendor/unsloth/VENDORED.md) | Kilo Code's and Unsloth Studio's sources, kept for reference |
+| [`.agents/notes/`](.agents/notes/README.md) | Development log |
+| [`AGENTS.md`](AGENTS.md) | Instructions for coding agents working in this repository |
+
+## Built on
+
+- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (MIT), forked at its `0.2.3-alpha.2` release and kept under `vendor/deepseek`, with its telemetry and session upload removed. Its agent loop, sessions, sandbox, and many of its tools run unchanged.
+- [Kilo Code](vendor/kilo/VENDORED.md) (MIT) and [Unsloth Studio](vendor/unsloth/VENDORED.md) (AGPL-3.0; Unsloth's core is Apache-2.0). Their behaviors and tools are ported onto the same engine, each file naming its source.
 
 ## License
 
 LittleWhale is licensed under the [GNU Affero General Public License v3.0](LICENSE). Copyright (c) 2026 Diego Lucio D'Onofrio.
 
-Vendored code keeps its original license, found in each directory under `vendor/`: [`vendor/deepseek`](vendor/deepseek/LICENSE) is MIT, Copyright (c) 2026 DeepSeek.
+Vendored code keeps its original license, found in each directory under `vendor/`.

@@ -1,6 +1,7 @@
 {
   "name": "littlewhale",
   "version": "1.0.0",
+  "description": "Agentic workflows whose nodes are whole agent harnesses, for small and large models.",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-LittleWhale is an agent harness for small models. It reuses code from other open-source projects, kept as vendored trees under `vendor/`, and adds its own code at the repository root.
+LittleWhale builds and runs agentic workflows whose nodes are whole agent harnesses, for small models first and large ones too ([README](README.md)). It reuses code from other open-source projects, kept as vendored trees under `vendor/`, and adds its own code at the repository root.
 
 ## Standing orders
 
