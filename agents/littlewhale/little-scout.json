@@ -1,0 +1,17 @@
+{
+  "id": "1e0a0111-0000-4000-8000-000000000002",
+  "name": "Little Scout",
+  "description": "Finds code and answers one question about the project for Little Coder or Little Planner, with places as path:line, in at most fifteen lines. It reads and searches; it changes nothing and runs no commands.",
+  "toolDescription": "Little Scout. Finds code and answers one question about the project, in at most fifteen lines with path:line references; changes nothing. Give it one clear question and, when you know them, the folders or files to look in.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/little-scout.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json"
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "id": "1e0a0120-0000-4000-8000-000000000001",
+  "name": "Little Coder",
+  "agents": [
+    {
+      "agentId": "1e0a0110-0000-4000-8000-000000000001",
+      "startOnLaunch": true,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "write"
+      }
+    },
+    {
+      "agentId": "1e0a0111-0000-4000-8000-000000000002",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "none"
+      }
+    },
+    {
+      "agentId": "1e0a0112-0000-4000-8000-000000000003",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "write"
+      }
+    },
+    {
+      "agentId": "1e0a0113-0000-4000-8000-000000000004",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "none"
+      }
+    }
+  ],
+  "switchModel": false,
+  "switchEffort": false,
+  "subagents": {
+    "enabled": true,
+    "agentIds": [
+      "1e0a0111-0000-4000-8000-000000000002",
+      "1e0a0112-0000-4000-8000-000000000003",
+      "1e0a0113-0000-4000-8000-000000000004"
+    ],
+    "parallel": 3,
+    "serial": 60,
+    "stopOthers": false
+  },
+  "messaging": false
+}

@@ -5,7 +5,7 @@ An agent is a role a model plays: a name, descriptions, the models it runs on, t
 Open **My Little Whale** → **Agents**. The view works like every [collection view](desktop.md#collection-views):
 
 - **Add Agent** creates one.
-- The **LittleWhale** folder holds LittleWhale's predefined agents, such as the **Workflow Wizard**. The **Vendor** folder holds, one folder per project, the agents of **DeepSeek Harness**, **Kilo**, and **Unsloth Studio** as those projects define them by default: examples of how to model a coding agent in LittleWhale (see [Agents from other projects](#agents-from-other-projects)). Predefined agents open read-only; **Duplicate** makes an editable copy.
+- The **LittleWhale** folder holds LittleWhale's predefined agents: the **Workflow Wizard**, and **Little Coder** with its helpers (see [Little Coder](#little-coder)). The **Vendor** folder holds, one folder per project, the agents of **DeepSeek Harness**, **Kilo**, and **Unsloth Studio** as those projects define them by default: examples of how to model a coding agent in LittleWhale (see [Agents from other projects](#agents-from-other-projects)). Predefined agents open read-only; **Duplicate** makes an editable copy.
 - Right-click an agent for **Duplicate** and **Delete**; drag to reorder; right-click the empty view for **Sort Alphabetically**.
 - A **green dot** marks an agent with at least one model. An agent without one is dimmed, and hovering it says so and how many models, prompts, and tools it has. An incomplete agent is still saved. A prompt is not needed: an agent without one runs with its harness's own (the harness's **Prompt for an agent without one** option).
 
@@ -56,6 +56,28 @@ Pick any number of tools from the [tool library](libraries.md#tools), grouped by
 Some tools come from the agent's swarm rather than from this list: launching subagents, messaging, shared memory, and switching models are given by the [swarm's settings](swarms.md). When a swarm needs a tool the agent lacks, the swarm form offers to add it.
 
 If the tool library changes and a tool you saved is no longer kept, LittleWhale replaces it with the tools that do its job now, or drops it when no tool does. The form says once, under the tools, which were replaced or dropped and why; closing the form saves the agent with its new tools.
+
+## Little Coder
+
+**Little Coder** is LittleWhale's coding agent for models with small context windows. A small window fills after a few file reads, and what a compaction drops is gone, so Little Coder keeps its own window for decisions and hands everything heavy to helpers that each start with an empty window and answer in a few lines:
+
+| Agent | What it does | Tools |
+|---|---|---|
+| **Little Coder** | Talks with you, plans the task in at most seven small steps (its todo list), hands each step to a helper with a fixed brief (goal, files, change, what to keep, when it is done), and reports. It makes a change of a few lines itself | read, glob, grep, edit, bash, todo list, questions to the user, search of its own earlier conversation, subagents |
+| **Little Scout** | Answers one question about the code, with places as `path:line`, in at most fifteen lines. It changes nothing and runs no commands | read, glob, grep |
+| **Little Builder** | Makes the one change of a brief, runs the brief's check, and reports what it changed in at most ten lines | read, glob, grep, edit, write, bash, todo list |
+| **Little Checker** | Runs the project's tests, build, or linter, reads `git diff`, and reports **PASS** or **FAIL** with the key failures. It has no editing tools | read, glob, grep, bash |
+| **Little Planner** | Turns a task into a plan of small, self-contained steps for Little Coder, asking Little Scout about the code and you about choices that are yours. It changes no code | read, glob, grep, questions to the user, present a plan, subagents |
+
+Their prompts are in the [prompt library](libraries.md#prompts) under **LittleWhale** → **agents**. Each agent has a short prompt and only the tools its job needs, since every tool's description takes room in the window.
+
+They come with the swarms, harnesses, and workflows that run them, all named after them:
+
+- **Swarms**: **Little Coder** (Little Coder, which may launch Little Scout, Little Builder, and Little Checker, three at a time and sixty in all) and **Little Planner** (Little Planner, which may launch Little Scout, three at a time and twenty in all). Subagents start with a fresh context and the caller waits for their answers. The swarms share no memory: a swarm's episodic memory lasts across runs, so it would carry one project's notes into another.
+- **Harnesses**: **Little Coder** and **Little Planner** hold the **LittleWhale** preset (small window assumed, compaction by checkpoint, short tool results, read before edit, repairs of small models' mistakes) with four changes: forty tool rounds a turn, ten minutes a tool call (test suites), and the swarm memory and its notices off. **Little Planner** also has plan mode on, handing an approved plan to a new session, and advising rather than restricting, since the planner has no tool that changes files.
+- **Workflows**: **Little Coder** is a chat with the Little Coder harness. **Little Coder Plan then Code** starts with Little Planner: turn **Plan mode** on in the planner's node properties, with your task, and the plan it presents goes to Little Coder when you answer **Start new session**; Little Coder's answers come back to you.
+
+To use them, duplicate the agents, give each one a model, and duplicate the swarm, harness, and workflow so they point to your copies (see [Workflows](workflows.md#predefined-workflows)). Each helper runs on its own first model, so a helper may run on another model than Little Coder: a larger one for Little Checker, for example.
 
 ## Agents from other projects
 

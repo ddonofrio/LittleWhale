@@ -17,6 +17,11 @@ swarms/
 
 Each file holds one item in the shape the API takes (`web/README.md`, "Saved layout"), with a fixed `id` of its own. Predefined items may refer to each other and to the prompt and tool libraries by those ids and paths. The server lists them before the user's own and refuses to change or delete them.
 
+## LittleWhale's own
+
+- **Workflow Wizard**: the agent, swarm, harness, and workflow the Workflow Creator Wizard runs.
+- **Little Coder**: a coding agent for models with small context windows, with its helpers Little Scout, Little Builder, Little Checker, and Little Planner; the swarms **Little Coder** and **Little Planner**, the harnesses of the same names, and the workflows **Little Coder** and **Little Coder Plan then Code**. The user guide's [Little Coder](../docs/agents.md#little-coder) explains how they work together; `web/tests/catalog.test.mjs` checks what each harness changes from the LittleWhale preset.
+
 ## Other projects' swarms
 
 Each folder under `vendor/` models, in LittleWhale's terms, what one project ships: the agents of its presets or modes, the swarms that say who launches whom, the harnesses that hold the project's preset with the changes each variant makes, and a workflow to chat with each harness. They are examples of how to model a coding agent in LittleWhale, and run as they are once their agents have a model. [`agents/vendor/<project>/VENDORED.md`](../agents/vendor) records, for each project, which source line each value comes from and what LittleWhale cannot reproduce yet; `web/tests/catalog.test.mjs` checks that every item refers only to what exists and that each harness differs from its project's preset only as listed there.

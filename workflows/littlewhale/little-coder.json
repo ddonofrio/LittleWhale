@@ -1,0 +1,32 @@
+{
+  "id": "1e0a0140-0000-4000-8000-000000000001",
+  "name": "Little Coder",
+  "startId": "user",
+  "nodes": [
+    {
+      "id": "user",
+      "kind": "user",
+      "label": "User",
+      "x": 40,
+      "y": 80
+    },
+    {
+      "id": "coder",
+      "kind": "harness",
+      "harnessId": "1e0a0130-0000-4000-8000-000000000001",
+      "label": "Little Coder",
+      "x": 320,
+      "y": 80
+    }
+  ],
+  "edges": [
+    {
+      "from": "user",
+      "to": "coder"
+    },
+    {
+      "from": "coder",
+      "to": "user"
+    }
+  ]
+}

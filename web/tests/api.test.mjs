@@ -297,7 +297,7 @@ test("workflows are added, listed, changed, reordered, and removed, and forget d
   const swarm = (await call("POST", "/api/swarms", { name: "Flowing", agents: [{ agentId: coder.id }] })).body;
   const harness = (await call("POST", "/api/harnesses", { name: "Runner", swarmIds: [swarm.id] })).body;
   const predefined = (await callRaw("GET", "/api/workflows")).body.workflows.filter((workflow) => workflow.builtin);
-  assert.deepEqual(predefined.filter((workflow) => workflow.folder[0] === "LittleWhale").map((workflow) => [workflow.name, workflow.builtin]), [["Workflow Wizard", true]]);
+  assert.deepEqual(predefined.filter((workflow) => workflow.folder[0] === "LittleWhale").map((workflow) => [workflow.name, workflow.builtin]), [["Little Coder Plan then Code", true], ["Little Coder", true], ["Workflow Wizard", true]]);
   assert.equal((await call("PUT", `/api/workflows/${predefined[0].id}`, { name: "Mine" })).status, 403);
   assert.equal((await call("DELETE", `/api/workflows/${predefined[0].id}`)).status, 403);
   const nodes = [
@@ -419,16 +419,16 @@ test("a run's settings change while it runs; environments rename with their fold
   await call("POST", `/api/runs/${launched.id}/stop`);
 });
 
-test("the predefined Workflow Wizard comes first, cannot change, and duplicates into the user's own", async () => {
+test("the predefined Workflow Wizard is among LittleWhale's own, cannot change, and duplicates into the user's own", async () => {
   const agents = (await callRaw("GET", "/api/agents")).body.agents;
   const wizard = agents.find((agent) => agent.builtin && agent.name === "Workflow Wizard");
   assert.ok(wizard, "the Workflow Wizard agent is listed");
-  assert.equal(agents[0].id, wizard.id);
+  assert.deepEqual(wizard.folder, ["LittleWhale"]);
   assert.deepEqual(wizard.prompts, [{ path: "littlewhale/agents/workflow-wizard.md" }]);
   assert.equal((await callRaw("GET", `/api/prompts?file=${wizard.prompts[0].path}`)).status, 200);
-  const swarm = (await callRaw("GET", "/api/swarms")).body.swarms.find((item) => item.builtin);
+  const swarm = (await callRaw("GET", "/api/swarms")).body.swarms.find((item) => item.builtin && item.name === "Workflow Wizard");
   assert.deepEqual(swarm.agents.map((member) => member.agentId), [wizard.id]);
-  const harness = (await callRaw("GET", "/api/harnesses")).body.harnesses.find((item) => item.builtin);
+  const harness = (await callRaw("GET", "/api/harnesses")).body.harnesses.find((item) => item.builtin && item.name === "Workflow Wizard");
   assert.deepEqual(harness.swarmIds, [swarm.id]);
   assert.equal(harness.options["text-tool-calls"].textToolCalls, true);
   assert.equal((await callRaw("PUT", `/api/agents/${wizard.id}`, { name: "Mine" })).status, 403);
@@ -440,7 +440,8 @@ test("the predefined Workflow Wizard comes first, cannot change, and duplicates 
   assert.equal(copy.body.builtin, undefined);
   // Reordering the user's own keeps the predefined ones first.
   const ordered = await callRaw("PUT", "/api/agents/order", { ids: [copy.body.id] });
-  assert.equal(ordered.body.agents[0].id, wizard.id);
+  const builtinIds = agents.filter((agent) => agent.builtin).map((agent) => agent.id);
+  assert.deepEqual(ordered.body.agents.slice(0, builtinIds.length).map((agent) => agent.id), builtinIds);
   await callRaw("DELETE", `/api/agents/${copy.body.id}`);
 });
 

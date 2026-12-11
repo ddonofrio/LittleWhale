@@ -80,7 +80,7 @@ A User node in the middle hands the turn to a person, who reads the draft and wr
 
 ## Predefined workflows
 
-Predefined workflows open read-only, and the server refuses to change or delete them. **Duplicate** one to make your own. The **Workflow Wizard** workflow is the user and the Workflow Wizard harness, with an arrow each way; the [Workflow Wizard](workflow-wizard.md) launches it.
+Predefined workflows open read-only, and the server refuses to change or delete them. **Duplicate** one to make your own. The **Workflow Wizard** workflow is the user and the Workflow Wizard harness, with an arrow each way; the [Workflow Wizard](workflow-wizard.md) launches it. **Little Coder** is a chat with the Little Coder harness, and **Little Coder Plan then Code** has Little Planner hand an approved plan to Little Coder along a plan arrow ([Little Coder](agents.md#little-coder)).
 
 **Vendor** holds a chat with each harness of another project (the user and the harness, an arrow each way), and **Kilo Plan then Code**: the user talks to Kilo Plan, and the plan the user approves for a new session goes to Kilo Code along a plan arrow, as Kilo Code hands a plan from its Plan agent to Code.
 

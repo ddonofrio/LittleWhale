@@ -1,0 +1,40 @@
+{
+  "id": "1e0a0121-0000-4000-8000-000000000002",
+  "name": "Little Planner",
+  "agents": [
+    {
+      "agentId": "1e0a0114-0000-4000-8000-000000000005",
+      "startOnLaunch": true,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "none"
+      }
+    },
+    {
+      "agentId": "1e0a0111-0000-4000-8000-000000000002",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "none"
+      }
+    }
+  ],
+  "switchModel": false,
+  "switchEffort": false,
+  "subagents": {
+    "enabled": true,
+    "agentIds": [
+      "1e0a0111-0000-4000-8000-000000000002"
+    ],
+    "parallel": 3,
+    "serial": 20,
+    "stopOthers": false
+  },
+  "messaging": false
+}

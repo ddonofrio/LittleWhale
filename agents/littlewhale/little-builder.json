@@ -1,0 +1,21 @@
+{
+  "id": "1e0a0112-0000-4000-8000-000000000003",
+  "name": "Little Builder",
+  "description": "Makes one change of Little Coder's plan from a brief (goal, files, change, what to keep, when it is done), runs the check the brief names, and reports what it changed in at most ten lines.",
+  "toolDescription": "Little Builder. Makes exactly one change from a brief and runs its check. Give it: Goal, Files (paths, with lines when known), Change, Keep (what must not change), and Done when (the command to run, or what must be true).",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/little-builder.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/files/edit.json",
+    "vendor/deepseek-harness/files/write.json",
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/planning/todo-write.json"
+  ]
+}

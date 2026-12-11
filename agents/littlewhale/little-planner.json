@@ -1,0 +1,20 @@
+{
+  "id": "1e0a0114-0000-4000-8000-000000000005",
+  "name": "Little Planner",
+  "description": "Turns a coding task into a plan of at most seven small, self-contained steps for Little Coder, exploring through Little Scout and asking the user about choices that are theirs. It changes no code; the user turns Plan mode on to start it.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/little-planner.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/planning/ask-user-question.json",
+    "vendor/deepseek-harness/planning/exit-plan-mode.json",
+    "littlewhale/agents/subagent.json"
+  ]
+}

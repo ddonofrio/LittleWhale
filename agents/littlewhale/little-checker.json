@@ -1,0 +1,18 @@
+{
+  "id": "1e0a0113-0000-4000-8000-000000000004",
+  "name": "Little Checker",
+  "description": "Verifies a change for Little Coder: runs the project's tests, build, or linter, reads git diff, and reports PASS or FAIL with the key failures in at most fifteen lines. It has no editing tools.",
+  "toolDescription": "Little Checker. Verifies a change: runs the project's checks and reads git diff, then reports PASS or FAIL with the failures; changes nothing. Name the checks to run and what the change was meant to do, when you know them.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/little-checker.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/shell/bash.json"
+  ]
+}

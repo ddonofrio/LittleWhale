@@ -1,0 +1,23 @@
+{
+  "id": "1e0a0110-0000-4000-8000-000000000001",
+  "name": "Little Coder",
+  "description": "LittleWhale's coding agent for models with small context windows. It keeps its own context for decisions: it plans in small steps and hands the reading, the changes, and the checks to Little Scout, Little Builder, and Little Checker, each of which starts with a fresh window.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/little-coder.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/files/edit.json",
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/planning/todo-write.json",
+    "vendor/deepseek-harness/planning/ask-user-question.json",
+    "littlewhale/knowledge/knowledge-search.json",
+    "littlewhale/agents/subagent.json"
+  ]
+}

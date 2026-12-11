@@ -1,0 +1,49 @@
+{
+  "id": "1e0a0141-0000-4000-8000-000000000002",
+  "name": "Little Coder Plan then Code",
+  "startId": "user",
+  "nodes": [
+    {
+      "id": "user",
+      "kind": "user",
+      "label": "User",
+      "x": 40,
+      "y": 120
+    },
+    {
+      "id": "planner",
+      "kind": "harness",
+      "harnessId": "1e0a0131-0000-4000-8000-000000000002",
+      "label": "Little Planner",
+      "x": 320,
+      "y": 40
+    },
+    {
+      "id": "coder",
+      "kind": "harness",
+      "harnessId": "1e0a0130-0000-4000-8000-000000000001",
+      "label": "Little Coder",
+      "x": 320,
+      "y": 220
+    }
+  ],
+  "edges": [
+    {
+      "from": "user",
+      "to": "planner"
+    },
+    {
+      "from": "planner",
+      "to": "user"
+    },
+    {
+      "from": "planner",
+      "to": "coder",
+      "on": "plan"
+    },
+    {
+      "from": "coder",
+      "to": "user"
+    }
+  ]
+}

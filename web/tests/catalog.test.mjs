@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkDefinition } from "../../engine/definition/check.mjs";
+import { agentCode } from "../../engine/features/agent-definition/rules.mjs";
 import { matchPreset } from "../../engine/definition/presets.mjs";
 import { features } from "../../engine/features/index.mjs";
 import { families } from "../../engine/tools/index.mjs";
@@ -19,6 +20,7 @@ import { readTool } from "../tool-library.mjs";
 
 const [agents, swarms, harnesses, workflows] = await Promise.all(["agents", "swarms", "harnesses", "workflows"].map((kind) => readBuiltins(kind)));
 const vendor = (items) => items.filter((item) => item.folder[0] === "Vendor");
+const own = (items) => items.filter((item) => item.folder[0] === "LittleWhale");
 const PRESET_OF = { "DeepSeek Harness": "deepseek", Kilo: "kilo", "Unsloth Studio": "unsloth" };
 
 // What each vendor harness changes from its project's preset, and why (see each folder's VENDORED.md).
@@ -49,6 +51,26 @@ const CHANGES = {
   "Kilo Debug": ["plan-mode.planMode"],
   "Kilo Orchestrator": ["plan-mode.planMode"],
   "Unsloth Studio": [],
+};
+
+// What each of LittleWhale's own harnesses changes from the LittleWhale preset, and why (docs/agents.md, "Little
+// Coder"). A harness not listed here is not checked against the preset.
+const OWN_CHANGES = {
+  // Coding turns run longer than the preset's 30 tool rounds, and test suites longer than its 5 minutes. The swarm
+  // memory is off: it is kept by swarm id across runs, so it would carry one project's notes into another's.
+  "Little Coder": ["step-limit.maxSteps", "tool-call-timeout.toolTimeout", "memory.memoryMode", "swarm-shared-state.memoryNotices"],
+  // The same, and plan mode for the planner. Its review hands the plan to Little Coder along a plan arrow ("Start
+  // new session"), and plan mode advises rather than restricts, since `subagent` is not a read-only tool and the
+  // planner has no tool that changes files.
+  "Little Planner": [
+    "step-limit.maxSteps",
+    "tool-call-timeout.toolTimeout",
+    "memory.memoryMode",
+    "swarm-shared-state.memoryNotices",
+    "plan-mode.planMode",
+    "plan-mode.planModeEnforcement",
+    "plan-mode.planExitChoices",
+  ],
 };
 
 test("every predefined item has a fixed id of its own and a name of its own in its kind", () => {
@@ -143,4 +165,26 @@ test("every vendor agent runs in a swarm, every swarm in a harness, every harnes
   for (const agent of vendor(agents)) assert.ok(swarms.some((swarm) => swarm.agents.some((member) => member.agentId === agent.id)), `${agent.name} is in a swarm`);
   for (const swarm of vendor(swarms)) assert.ok(harnesses.some((harness) => harness.swarmIds.includes(swarm.id)), `${swarm.name} is in a harness`);
   for (const harness of vendor(harnesses)) assert.ok(workflows.some((workflow) => workflow.nodes.some((node) => node.harnessId === harness.id)), `${harness.name} is in a workflow`);
+});
+
+test("LittleWhale's own harnesses hold the LittleWhale preset, with only the changes listed", () => {
+  for (const harness of own(harnesses).filter((item) => OWN_CHANGES[item.name])) {
+    const { changed } = matchPreset(features, harness.options, "littlewhale");
+    assert.deepEqual(changed.map(({ featureId, optionId }) => `${featureId}.${optionId}`).sort(), [...OWN_CHANGES[harness.name]].sort(), `${harness.name}: what differs from the littlewhale preset`);
+  }
+});
+
+test("every agent of LittleWhale's own runs in a swarm, every swarm in a harness, every harness in a workflow", () => {
+  for (const agent of own(agents)) assert.ok(swarms.some((swarm) => swarm.agents.some((member) => member.agentId === agent.id)), `${agent.name} is in a swarm`);
+  for (const swarm of own(swarms)) assert.ok(harnesses.some((harness) => harness.swarmIds.includes(swarm.id)), `${swarm.name} is in a harness`);
+  for (const harness of own(harnesses)) assert.ok(workflows.some((workflow) => workflow.nodes.some((node) => node.harnessId === harness.id)), `${harness.name} is in a workflow`);
+});
+
+test("the agents a swarm of LittleWhale's own may launch go by codes of their own", () => {
+  // A launched agent is named in tool calls by a code made from its id and cut to a fixed length, so ids that
+  // differ only past that length would launch the same agent.
+  for (const swarm of own(swarms).filter((item) => item.subagents.enabled)) {
+    const codes = swarm.subagents.agentIds.map(agentCode);
+    assert.equal(new Set(codes).size, codes.length, `${swarm.name}: ${codes.join(", ")}`);
+  }
 });
