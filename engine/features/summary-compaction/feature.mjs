@@ -49,9 +49,9 @@ export default {
       label: "Summary style",
       help: "The summary's instructions, what the summarizer sees, and how the summary is framed.",
       choices: [
-        { id: STYLES[0], label: "DeepSeek Harness", help: "The summarizer sees the conversation itself, then a directive; the summary is framed as a checkpoint." },
-        { id: STYLES[1], label: "Kilo Code", help: "The summarizer sees the conversation as serialized lines and fills Kilo Code's template." },
-        { id: STYLES[2], label: "Unsloth Studio", help: "The summarizer sees a bounded transcript; the summary is labelled a record, not instructions, and acknowledged." },
+        { id: STYLES[0], label: "Directive", help: "The summarizer sees the conversation itself, then a directive; the summary is framed as a checkpoint (DeepSeek Harness)." },
+        { id: STYLES[1], label: "Template", help: "The summarizer sees the conversation as serialized lines and fills a template of sections (Kilo Code)." },
+        { id: STYLES[2], label: "Record", help: "The summarizer sees a bounded transcript; the summary is labelled a record, not instructions, and acknowledged (Unsloth Studio)." },
       ],
       presets: { littlewhale: "unsloth", deepseek: "deepseek", kilo: "kilo", unsloth: "unsloth" },
       from: { deepseek: "compaction-basic summarizer", kilo: "compaction agent", unsloth: "cloud_compaction" },

@@ -23,7 +23,7 @@ export default {
         { id: "provider", label: "The provider's default", help: "Send nothing; the server decides." },
         { id: "on", label: "Think", help: "Ask every model to think." },
         { id: "off", label: "Do not think", help: "Ask every model not to think." },
-        { id: "unsloth-families", label: "Unsloth Studio's rule", help: "Qwen3.5 and Qwen3.6 models of 9B or less do not think; larger ones do; other models keep the server's default." },
+        { id: "unsloth-families", label: "By model size", help: "Qwen3.5 and Qwen3.6 models of 9B or less do not think; larger ones do; other models keep the server's default (Unsloth Studio)." },
       ],
       presets: { littlewhale: "unsloth-families", deepseek: "provider", kilo: "provider", unsloth: "unsloth-families" },
       from: { deepseek: "the route's default effort", kilo: "the model's default variant", unsloth: "load-time thinking default: Qwen3.5/3.6 of 9B or less off" },

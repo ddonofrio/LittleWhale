@@ -21,8 +21,8 @@ export default {
       help: "The guidance on using tools the system prompt holds, beside each tool's description. It names only the tools the agent has.",
       choices: [
         { id: "littlewhale", label: "Short lines", help: "One short line per kind of tool the agent has, naming the tool." },
-        { id: "deepseek-sections", label: "DeepSeek Harness's sections", help: "Each tool's own guidance section, as DeepSeek Harness writes them." },
-        { id: "unsloth-nudge", label: "Unsloth Studio's nudge", help: "One paragraph on when to use tools, with tips for code, web, canvases, research, and memory tools." },
+        { id: "deepseek-sections", label: "A section per tool", help: "Each tool's own guidance section (DeepSeek Harness)." },
+        { id: "unsloth-nudge", label: "One paragraph", help: "One paragraph on when to use tools, with tips for code, web, canvases, research, and memory tools (Unsloth Studio)." },
         { id: "none", label: "None", help: "Only the tools' descriptions." },
       ],
       presets: { littlewhale: "littlewhale", deepseek: "deepseek-sections", kilo: "none", unsloth: "unsloth-nudge" },

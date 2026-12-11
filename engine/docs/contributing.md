@@ -55,6 +55,8 @@ A feature is one harness behavior with its options: a folder under [`features/`]
 
 The architect adds the feature to [`features/index.mjs`](../features/index.mjs).
 
+**What a form shows.** An option's label, a choice's label, and a field's label say what the thing does, never which project it came from: a user chooses a behavior, and the presets are what carry the projects' names. A help text says the behavior in its first sentence and may end with the project whose behavior a choice reproduces, in parentheses: `(Kilo Code)`. Two kinds of choice are named after a project or product because the name is what they are: whose wording a text takes (`promptStyle`), and a file format a product defines (`hookFormat`).
+
 ## Adding a tool family
 
 A tool family is a set of tools that share an implementation: a folder under [`tools/`](../tools/).
