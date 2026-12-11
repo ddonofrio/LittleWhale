@@ -49,7 +49,7 @@ test("when nobody can approve, the first call does nothing and says it needs the
   const h = await computerHarness(t, { client: {}, answer: undefined, script: [call("computer", { action: "click", x: 10, y: 10 }), say("Stopped.")] });
   await h.send("Click.");
   assert.deepEqual(results(h).map(({ text, error }) => ({ text, error })), [
-    { text: "Error: computer use needs the user's go-ahead in this chat first, and this request had no way to ask for it, so nothing was done.", error: true },
+    { text: "Error: computer use needs the user's go-ahead in this conversation first, and this request had no way to ask for it, so nothing was done.", error: true },
   ]);
   assert.deepEqual(await inputs(h), []);
 });
@@ -172,7 +172,7 @@ test("keys are never typed while the engine's own client is in front", async (t)
   const own = { app: "Google Chrome", appId: "com.google.Chrome", title: "Review - My Little Whale", bounds: [0, 0, 1280, 800] };
   const h = await computerHarness(t, { standIn: { scenes: [{ ...SCENE, front: own, windows: [{ id: 9, ...own }] }] }, script: [look, call("computer", { action: "type", text: "allow" }), say("Done.")] });
   await h.send("Type.");
-  assert.match(results(h)[1].text, /LittleWhale's own window is in front, so the keys would go into this chat\. Click the window you mean first, or use open_app\./);
+  assert.match(results(h)[1].text, /LittleWhale's own window is in front, so the keys would go into this conversation\. Click the window you mean first, or use open_app\./);
   assert.deepEqual(await inputs(h), []);
 });
 
@@ -256,6 +256,6 @@ test("while another session holds the desktop, a call fails", async (t) => {
   await h.send("Look again.");
   const texts = results(h).map((result) => result.text);
   assert.match(texts[0], /^Done: Take a screenshot\./);
-  assert.equal(texts[1], "Error: another chat is using the computer; try again when it is done.");
+  assert.equal(texts[1], "Error: another conversation is using the computer; try again when it is done.");
   assert.match(results({ sessionEvents: () => h.sessionEvents(other.session) })[0].text, /^Done: Take a screenshot\./);
 });

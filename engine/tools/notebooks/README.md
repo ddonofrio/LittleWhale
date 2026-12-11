@@ -8,7 +8,7 @@ Kilo Code's three notebook tools, on Jupyter notebooks (`.ipynb` files, nbformat
 - `notebook_edit`: insert, replace, or delete one cell at a revision, or create an empty notebook; the file is saved;
 - `notebook_execute`: run one code cell in the notebook's Jupyter kernel, whose variables persist between runs, and save its outputs into the notebook.
 
-Their library entries are under [`tools/vendor/kilo/code`](../../../tools/vendor/kilo/code/). In Kilo Code, VS Code's editor does the work on its live notebook; here the plugin reads and writes the file and starts the kernel.
+Their library entries are LittleWhale's adaptations, under [`tools/littlewhale/code`](../../../tools/littlewhale/code/), with the descriptions this port sends. In Kilo Code, VS Code's editor does the work on its live notebook; here the plugin reads and writes the file and starts the kernel.
 
 ## How to use it
 
@@ -54,17 +54,13 @@ The descriptions are Kilo's, with its editor's words replaced ([`texts.mjs`](tex
 | | `failure` | A stale revision, a markdown cell, a kernel host that cannot import ipykernel (`no_kernel`) |
 | | `boundary` | With the environment feature, a notebook outside the folder is refused |
 | | `unavailable` | Without `jupyter` on the PATH, the tool is not offered |
-| | `jupyter`, `limits`, `live` | Manual, below |
+| | `jupyter`, `limits`, `live` | Manual ([manual-tests.md](../../docs/manual-tests.md#jupyter-notebooks)) |
 
 The scripted tests of `notebook_execute` put a `jupyter` script naming this machine's Python on the PATH and a stand-in for ipykernel's in-process kernel manager ([`e2e/fake_manager.py`](e2e/fake_manager.py)) in the environment, where kernel.py imports it: they test the engine's side (starting the host, the protocol, saving outputs, the errors), not Jupyter.
 
 ### Manual tests
 
-On a machine with Jupyter (`pip install jupyter`, so that `jupyter` is on the PATH and its Python has `ipykernel`):
-
-- `jupyter`: in a node whose agent has `notebook_read`, `notebook_edit`, and `notebook_execute`, create a notebook, insert `import sys; print(sys.version)` and `x = 6 * 7`, then `x`; run the three cells in order. The second run's result has no output, the third `{ mime: "text/plain", text: "42" }`, and the saved file shows execution counts 1, 2, 3. A cell `from IPython.display import display, HTML; display(HTML("<b>hi</b>"))` gives a `text/html` output.
-- `limits`: run a cell `import time; time.sleep(600)` with the tool-call-timeout feature's `toolTimeout` above 540: after 9 minutes the result is `Error: timeout: the cell ran longer than 9 minutes and was stopped; …`, and the next run starts a new kernel (`x` is undefined).
-- `live`: `LITTLEWHALE_E2E=live` with a test like [`e2e/live.e2e.mjs`](e2e/live.e2e.mjs)'s, asking the model to run the notebook's code cell and say what it printed; check `notebook_execute` was called.
+The `jupyter`, `limits`, and `live` classes run on a machine with Jupyter, by hand: [manual-tests.md](../../docs/manual-tests.md#jupyter-notebooks) gives the steps.
 
 ## How it works
 

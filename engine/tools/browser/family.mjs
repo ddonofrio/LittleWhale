@@ -54,6 +54,7 @@ export default {
   title: "Browser",
   tools: TOOL_IDS.map((id) => ({
     id,
+    when: "the harness gives it a browser (browser-agent-policy browserAgent) and its network is not denied (network-egress shellNetwork)",
     needs: NEEDS,
     ...(["browser_snapshot", "browser_find", "browser_screenshot", "browser_history", "browser_tabs"].includes(id) ? { readOnly: true } : {}),
     classes: CLASSES[id],

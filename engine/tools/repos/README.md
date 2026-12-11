@@ -2,7 +2,7 @@
 
 ## What it does
 
-Kilo Code's `repo_clone`, which clones or refreshes a remote git repository into a cache so its code can be read as a reference, and `repo_overview`, which summarizes a cached repository or a folder: its ecosystems, package manager, dependency files, likely entrypoints, and structure. Their library entries are [`tools/vendor/kilo/knowledge/repo-clone.json`](../../../tools/vendor/kilo/knowledge/repo-clone.json) and [`repo-overview.json`](../../../tools/vendor/kilo/knowledge/repo-overview.json).
+Kilo Code's `repo_clone`, which clones or refreshes a remote git repository into a cache so its code can be read as a reference, and `repo_overview`, which summarizes a cached repository or a folder: its ecosystems, package manager, dependency files, likely entrypoints, and structure. Their library entries are [`tools/littlewhale/knowledge/repo-clone.json`](../../../tools/littlewhale/knowledge/repo-clone.json) and [`repo-overview.json`](../../../tools/vendor/kilo/knowledge/repo-overview.json).
 
 ## How to use it
 
@@ -56,7 +56,7 @@ HEAD: 7c44bcc…
 
 ## What it took from which project
 
-Kilo Code (MIT, commit 7c44bcc): `packages/opencode/src/tool/repo_clone.ts` (parameters, output, errors), `packages/core/src/repository.ts` (references, branch rule, cache path, texts), `packages/core/src/repository-cache.ts` (`ensure`), `packages/core/src/git.ts` (the git commands, depth 100), `packages/opencode/src/kilocode/tool/repo-overview.ts` (parameters, ignored folders, dependency files, package managers, ecosystems, entrypoints, the structure walk and its limit, the output and errors); the descriptions are their prompt files, `repo_clone`'s with Kilo's data folder named as `.littlewhale/repos` inside the working folder. From the network-egress feature: `hostnameAllowed`, `isMetadataHost`, and their refusal texts (Unsloth Studio's).
+Kilo Code (MIT, commit 7c44bcc): `packages/opencode/src/tool/repo_clone.ts` (parameters, output, errors), `packages/core/src/repository.ts` (references, branch rule, cache path, texts), `packages/core/src/repository-cache.ts` (`ensure`), `packages/core/src/git.ts` (the git commands, depth 100), `packages/opencode/src/kilocode/tool/repo-overview.ts` (parameters, ignored folders, dependency files, package managers, ecosystems, entrypoints, the structure walk and its limit, the output and errors); the descriptions are their prompt files, `repo_clone`'s with Kilo's data folder named as `.littlewhale/repos` inside the working folder. From the network-egress feature: `hostnameAllowed`, `isMetadataHost`, and their refusal texts (Unsloth Studio's). `repo_clone`'s description is Kilo's with its data directory named as the working folder's `.littlewhale/repos`; its library entry is LittleWhale's adaptation ([tools/littlewhale/knowledge/repo-clone.json](../../../tools/littlewhale/knowledge/repo-clone.json)), and `repo_overview`'s is kept as Kilo defines it.
 
 ## Limits
 

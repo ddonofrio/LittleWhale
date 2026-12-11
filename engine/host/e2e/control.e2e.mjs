@@ -1,5 +1,6 @@
 // Controlling a working node through the public API: steering the lead, stopping it, and interrupting every agent.
 import assert from "node:assert/strict";
+import { EngineError } from "../../index.mjs";
 import { call, harness, hang, lastUserText, say, test } from "../../testing/index.mjs";
 
 test("a steered message is in the model's next request of the same turn", async (t) => {
@@ -58,4 +59,15 @@ test("interrupting with a send waiting resolves both as interrupted, and the nod
   const after = await h.send("Still there?");
   assert.equal(after.text, "Working again.");
   assert.equal(lastUserText(h.requests().at(-1)), "Still there?");
+});
+
+test("a command that fails rejects with an EngineError carrying the code its feature gave", async (t) => {
+  const h = await harness(t, { features: ["project-workspace"], script: [] });
+  const unknown = await h.node.command("no-such-command").catch((error) => error);
+  assert.ok(unknown instanceof EngineError, `rejected with ${unknown?.name}`);
+  assert.equal(unknown.code, "UNKNOWN_COMMAND");
+  assert.equal(unknown.message, 'No feature of this node offers the command "no-such-command".');
+  const refused = await h.node.command("working-directory", { session: "nobody" }).catch((error) => error);
+  assert.ok(refused instanceof EngineError, `rejected with ${refused?.name}`);
+  assert.equal(refused.code, "UNKNOWN_SESSION");
 });

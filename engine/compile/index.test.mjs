@@ -174,6 +174,12 @@ test("a tool needing another platform is not offered", () => {
   assert.equal(missingNeed({}, { client: {}, platform: "linux" }), null);
 });
 
+test("a tool needing a client that shows a kind is offered only when the client's shows names it", () => {
+  assert.equal(missingNeed({ needs: { shows: "html" } }, { client: { shows: ["chart"] }, platform: "linux" }), 'a client that shows HTML pages (client.shows "html"), and this node\'s client does not');
+  assert.equal(missingNeed({ needs: { shows: "chart" } }, { client: {}, platform: "linux" }), 'a client that shows charts (client.shows "chart"), and this node\'s client does not');
+  assert.equal(missingNeed({ needs: { shows: "chart" } }, { client: { shows: ["chart", "html"] }, platform: "linux" }), null);
+});
+
 test("a tool needing a service is offered only when the definition names a model for it", () => {
   const node = { client: {}, platform: "linux" };
   assert.equal(missingNeed({ needs: { service: "embeddings" } }, node), "the embeddings service, and the harness's definition names no model for it (services.embeddings)");

@@ -225,8 +225,11 @@
  * One tool of a family.
  * @typedef {object} Tool
  * @property {string} id  the tool's id in the tool library
- * @property {{binary?: string | string[], provider?: string, client?: string, platform?: string, service?: string}} [needs]  `binary`: a program on the PATH, or a list of which any one will do;
+ * @property {{binary?: string | string[], provider?: string, client?: string, shows?: string, platform?: string, service?: string}} [needs]  `binary`: a program on the PATH, or a list of which any one will do;
+ *   `client`: `questions` or `approvals`, what the client answers; `shows`: a kind the client draws (`client.shows`), such as `chart`;
  *   `service`: a service the definition must name (services.mjs), such as `embeddings`
+ * @property {string} [when]  what else compile requires to offer the tool, besides `needs`, completing the sentence
+ *   "Offered to an agent whose tools list it, when …": an option, the agent's swarm, or the client, as its notes say
  * @property {ToolClass[]} classes
  * @property {(string | {arg: string, as?: "path" | "glob" | "patch"})[]} [paths]  the arguments that name files or folders:
  *   a place such as `"file_path"` or `"files[].path"`, or `{ arg, as }` for a glob pattern or a patch (arguments.mjs)

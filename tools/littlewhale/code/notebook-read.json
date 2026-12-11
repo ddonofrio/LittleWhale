@@ -1,12 +1,12 @@
 {
   "id": "notebook_read",
   "name": "Notebook Read",
-  "summary": "Reads a Jupyter notebook open in VS Code, cell by cell, with its revision and optionally its outputs.",
+  "summary": "Reads a Jupyter notebook (.ipynb file), cell by cell, with its revision and optionally its outputs.",
   "category": "code",
-  "source": "packages/opencode/src/kilocode/tool/notebook-host.ts:39",
-  "availability": "Offered only in the VS Code client when experimental.native_notebook_tools is true in the config. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
-  "experimental": true,
-  "prompt": "vendor/kilo/tools/notebook-read.md",
+  "source": "engine/tools/notebooks/plugin.mjs; adapts Kilo Code's notebook_read (packages/opencode/src/kilocode/tool/notebook-host.ts:39, MIT)",
+  "availability": "Offered by the engine's notebooks family, which reads the .ipynb file itself where Kilo Code asks VS Code's editor.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/notebook-read.md",
   "guidance": [],
   "parameters": [
     {

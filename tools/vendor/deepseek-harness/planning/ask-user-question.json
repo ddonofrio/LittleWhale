@@ -4,7 +4,7 @@
   "summary": "Asks the user one or more short questions, optionally with choices, and waits for the answers.",
   "category": "planning",
   "source": "packages/interaction/tool-ask-user/src/index.ts:40",
-  "availability": "Offered when the tool-ask-user plugin is loaded (sdk-app and web-app presets). In timed mode (packages/interaction/tool-ask-user/src/timed.ts:111) the description changes, questions is described as \"Questions to ask the user.\", and the timeout parameter is added.",
+  "availability": "Offered when the tool-ask-user plugin is loaded (sdk-app and web-app presets), in its legacy mode, as here. In timed mode (packages/interaction/tool-ask-user/src/timed.ts:111) the description changes, questions is described as \"Questions to ask the user.\", and a timeout parameter is added.",
   "experimental": false,
   "prompt": "vendor/deepseek-harness/tools/ask-user-question.md",
   "guidance": [
@@ -58,12 +58,6 @@
       "type": "boolean",
       "required": false,
       "description": "Whether the user may select more than one option. Defaults to false."
-    },
-    {
-      "name": "timeout",
-      "type": "integer",
-      "required": false,
-      "description": "Wait seconds for the entire batch (default {{defaultTimeout}}); omit unless the user specifies a duration. Use -1 only when an answer is required before proceeding."
     }
   ]
 }

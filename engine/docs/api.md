@@ -30,7 +30,7 @@ Returns an engine. It throws when DeepSeek Harness is not built, with the comman
 | `engine.check(definition)` | `{ ok, problems, definition }`: every problem of a definition, and the definition completed from its preset |
 | `engine.options()` | The option registry: every feature with its options, for building a form |
 | `engine.presets()` | The presets, each with its id, label, a one-line summary, and values |
-| `engine.tools()` | The tool families and their tools, each with what it needs |
+| `engine.tools()` | The tool families, `[{ id, title, tools }]`, each tool `{ id, needs, when? }`. `needs` is what must be there for the tool to be offered (a program, a platform, a service, what the client answers or shows: [tools.md](tools.md)). `when`, for a tool that has one, ends the sentence "Offered to an agent whose tools list it, when …": what else the engine requires, such as an option or the agent's swarm (`the harness lets it ask the user (user-questions askUser)`). A tool left out for either reason is named in `node.notes` with why |
 | `engine.services()` | The services a definition may name (`embeddings`, `image`, `video`, `speech`, `transcription`), each `{ id, title, summary }`; which tools need each is in their `needs` |
 | `engine.schedules()`, `engine.cancelSchedule(id)`, `engine.on(type, listener)` | The engine's [schedules](#schedules) and its own events |
 | `engine.sessions(options)`, `engine.session(id)`, `engine.removeSession(id)`, `engine.sweepSessions(options)`, `engine.importSession(request)` | The [sessions](#sessions) kept in the engine's home |
@@ -56,6 +56,7 @@ Resolves with a node once the runtime reports healthy. Rejects with an `EngineEr
 | `RUNTIME_UNAVAILABLE` | DeepSeek Harness is not built, or the child did not start |
 | `RUNTIME_UNHEALTHY` | A row failed to load; `error.rows` names each with its reason |
 | `SESSION_UNAVAILABLE` | The session to continue does not exist or is open elsewhere |
+| `INVALID_REQUEST` | The engine is closed, `id` is malformed or already open in this engine, or `session` is not a string |
 
 ## Node
 
@@ -68,7 +69,7 @@ Resolves with a node once the runtime reports healthy. Rejects with an `EngineEr
 | `node.stop(target)` | Stop what one agent is doing. Stopping the lead ends the turn; its answer has `stopped: true`. A stop sent before the runtime received the lead's message stops that message's turn. Whether the agent's queued messages and background jobs survive is the `turn-lifecycle` feature's choice |
 | `node.interrupt()` | Stop every agent and drop every queued message. Pending `send`s resolve with `interrupted: true`. Conversations are kept |
 | `node.answer(id, response)` | Answer an interaction |
-| `node.command(name, params)` | A command a feature offers, such as `"compact"`, or `"permission-mode"` with `{ session, mode }` to change a live session's permission mode (`read-only`, `ask`, `auto`, `rules`, `off`, `full`); `"plan-mode"` and `"goal"` are the plan-mode and goal-mode features' |
+| `node.command(name, params)` | Run a command a feature or a tool family offers, such as `"compact"` or `"permission-mode"`; [Commands](#commands) lists them all, with their parameters and what each resolves with |
 | `node.holdSchedules(held)` | With `true`, the node takes no [scheduled task](#schedules) for now, as a paused client wants: what comes due for its session waits, and no `schedule-due` event is emitted for it; with `false`, what came due meanwhile is delivered. Returns `{ held }` |
 | `node.agents()` | The agents alive now: `[{ session, parent, name, agentId, status, model }]` |
 | `node.events()` | An async iterator over every event from now on |
@@ -99,9 +100,33 @@ Every event is `{ type, at, … }`.
 | `interaction` | `id`, `kind`, `session`, … | The runtime needs an answer. `kind` is `approval` (fields [below](#approvals)), `question` (`questions`), or `tool` (a call to a [client tool](#client-tools)) |
 | `interaction-closed` | `id`, `outcome` | An interaction was answered, expired, or was cancelled. An approval's `outcome` is `allowed`, `rejected`, `expired`, or `cancelled` |
 | `show` | `session`, `what`, … | A tool wants the client to show something: `html`, `chart`, `file` ([below](#show-events)) |
-| `notice` | `level`, `text`, `feature` | Something the user should know that is not an answer; a sentence the gateway's transforms noted about a request comes once per text, with `feature: null` |
+| `notice` | `level`, `text`, `feature` | Something the user should know that is not an answer. `level` is `info`, `warn`, or `error`; `feature` the id of the feature or tool family's policy that speaks, or `null` for the engine's own: the compile notes (`node.notes`, once each when the node opens), a sentence the gateway's transforms noted about a request (once per text), and `The runtime's bridge connection closed.` |
+| `feature` | `feature`, `name`, `data` | A feature tells the client something of its own: `name` says what, `data` holds its fields ([below](#feature-events)) |
 | `lead-session` | `session`, `previous` | The lead moved to another session, such as the branch a [revert](#file-history) made; `node.session` is now `session` |
-| `closed` | `reason` | The node ended |
+| `closed` | `reason`, `text` | The node ended: `reason` is `closed` (`node.close()`) or `runtime-exited` (the child stopped; `text` says why). Pending sends resolve first, with `error: true`, and open interactions close as `cancelled` |
+
+#### Feature events
+
+A `feature` event carries what one feature emits beyond notices and shows. A client that does not know a `name` may ignore it.
+
+| `name` | `feature` | `data` | When |
+|---|---|---|---|
+| `plan-handover` | `plan-mode` | `session`, `file` (the plan file), `text` (the hand-over: the plan file, then the open todos) | The user answered the plan review of `exit_plan_mode` with "Start new session"; the client opens a new session with `text` ([plan-mode](../features/plan-mode/README.md)) |
+| `research` | `deep-research-mode` | `session`, `run`, `phase`, and the phase's fields | Each phase of a deep research run: `started` (`question`), `planning`, `planned` and `approved` (`plan`), `step`, `step-completed`, `step-failed` (`position`, `action`, `title`, `input`, `sourceCount`), `synthesis`, `finished` (`status`, `text`, `sources`) ([deep-research-mode](../features/deep-research-mode/README.md)) |
+| `memory-omitted` | `memory` | `session`, `omitted` | The number of saved facts left out of an agent's context for its budget changed ([memory](../features/memory/README.md)) |
+| `memory-digest` | `memory` | `session`, `key` | In `digest` mode, a digest of the agent's turn was saved under `key` |
+
+#### Channels and order
+
+Events reach the host from the runtime by two channels ([architecture.md](architecture.md#three-channels)), and the host adds its own:
+
+| Channel | Carries |
+|---|---|
+| DeepSeek Harness's SDK protocol | `session` events, the end of each turn (which resolves `node.send`), questions, and approvals when the approval-flow feature is not mounted |
+| The bridge | `stream`, `agent`, `notice`, `show`, and `feature` events; approvals under the approval-flow feature; client tool calls; `lead-session` |
+| The host itself | `status`, `interaction`, `interaction-closed`, `closed`, and the engine's notices |
+
+Each channel keeps its own order, and `node.events()` gives events in the order the host received them. Between channels there is no order: a `notice`, `stream`, or `feature` event a feature emitted during a turn may arrive after that turn's answer resolved, and a `session` entry may arrive before the `stream` deltas of the same text. A client that ties them together does so by `session` and `turn`, not by arrival.
 
 ### Show events
 
@@ -109,7 +134,7 @@ A tool that shows something to the person emits `show`; the engine draws nothing
 
 | `what` | Fields | From |
 |---|---|---|
-| `file` | `files`: `[{ path, description?, mediaType? }]`, each `path` absolute; `turn` from `present` | `present` (the deliverables), and the media tools for what they saved (`mediaType` such as `image/png`, `video/mp4`, `audio/mpeg`) |
+| `file` | `files`: `[{ path, mediaType, description, size }]`: `path` absolute; `mediaType` as the tool knows it, else guessed from the name (`application/octet-stream` when the name says nothing); `description` a string or `null`; `size` in bytes, or `null` when the file cannot be read | `present` (the deliverables, with their descriptions), `python` (the files a run created or changed), and the media tools (what they saved, the prompt as the description) |
 | `chart` | `call` (the tool call's id), `library: "chart.js@4"`, `title`, `description` (or `null`), `spec`: a Chart.js v4 configuration as an object | `chart` |
 | `html` | `call`, `title` (or `null`), `html`: a whole HTML document, `sandbox: "allow-scripts"`, `network`: whether its code reaches the network or navigates away | `render_html` |
 
@@ -142,6 +167,42 @@ An approval asks whether one tool call may run. Its fields:
 | `expiresAt` | When it expires unanswered, as an ISO time; `null` for never |
 
 The answer is `{ choice, feedback?, lasts? }`: `choice` one of `choices`; `feedback` with `reject` when offered; `lasts` with `always`, to keep it for another of the four times. An answer the approval does not offer, or a second answer, is refused with `INVALID_REQUEST`. The approval-flow feature chooses the answers offered, how long they last, and when the approval expires; without it, an approval offers `once` and `reject`, with no feedback, and never expires. A client that does not answer approvals gets none: the call is refused, and the model is told nobody can approve it, unless the feature lets it run.
+
+## Commands
+
+`node.command(name, params)` sends a command to the runtime, where the feature or tool family that registered it answers; it resolves with that answer. A command whose feature is not mounted (or whose tools no agent has) does not exist in that node. Most act on one live agent, named by `session`: the lead's is `node.session`, a subagent's comes in its `agent` event.
+
+| Command | Offered by | Params | Resolves with |
+|---|---|---|---|
+| `queue` | [turn-lifecycle](../features/turn-lifecycle/README.md) | `{ session }` | `{ queue: [{ id, list, text, source }] }`: the agent's waiting messages, those for its next step (`list: "next-step"`) first, then those for its next turn |
+| `unqueue` | turn-lifecycle | `{ session, id }` | `{ removed }`: the message never runs; its send resolves with `reason: "removed"` |
+| `promote` | turn-lifecycle | `{ session, id }` | `{ promoted }`: a message waiting for the next turn is steered into the current one, or wakes an idle agent; `false` when no such message waits |
+| `compact` | [compaction-triggers](../features/compaction-triggers/README.md) | `{ session }` | `{ compacted, strategy, before, after, error? }`, once one compaction ran: now when the agent is idle, else when its turn ends. `before` and `after` are the context's measure in tokens |
+| `plan-mode` | [plan-mode](../features/plan-mode/README.md) | `{ session, active, text? }` | `{ session, active, text }`: plan mode turned on or off, `text` the sentence for the user (`Plan mode on.`); a given `text` starts the agent's next turn. `REFUSED` when the agent's `planMode` is off |
+| `goal` | [goal-mode](../features/goal-mode/README.md) | `{ session, action, objective? }`, `action` one of `show` (the default), `create`, `edit`, `pause`, `resume`, `clear` | `{ ok, text, goal }`: `text` the sentence for the user, `goal` `{ id, revision, objective, phase, roundsStarted, maxGoalRounds, … }` or `null`; an action the goal's state does not allow resolves with `ok: false`. `REFUSED` when the agent's `goals` is off |
+| `permission-mode` | [permission-modes](../features/permission-modes/README.md) | `{ session, mode }`, `mode` one of `read-only`, `ask`, `auto`, `rules`, `off`, `full` | `{ session, mode }`: the session runs under `mode` from its next tool call, and still after it is continued. `REFUSED` when `sessionModeOverride` is off |
+| `working-directory` | [project-workspace](../features/project-workspace/README.md) | `{ session, path? }` | `{ session, directory }` ([below](#working-directory)) |
+| `file-changes`, `file-diff`, `file-revert` | [file-history-revert](../features/file-history-revert/README.md) | [below](#file-history) | [below](#file-history) |
+| `cost` | [cost-accounting](../features/cost-accounting/README.md) | none | `{ node, sessions }` ([below](#cost)) |
+| `commands` | [skills](../features/skills/README.md) | none | `{ commands: [{ name, kind, usage, description }] }`: what a user may type after `/` ([below](#slash-commands)) |
+| `research` | the [research](../tools/research/README.md) family, for an agent offered `deep_research` | `{ session, question }` | `{ started, busy }`: a deep research run started, or one of the agent's is already under way; its progress comes as `research` [feature events](#feature-events). `UNAVAILABLE` when the agent is not offered `deep_research` |
+| `computer-use` | the [computer](../tools/computer/README.md) family, when some agent has `computer` | `{ resume: true }`, `{ revoke: true }`, or `{}` | `{ resumed }`: every session the user stopped by moving the pointer into a screen corner may use the computer again; `{ revoked }`: every session's go-ahead is withdrawn and running calls end between two inputs; `{ available: true }` with neither |
+
+The engine sends two commands itself, which a client does not: `scheduling-fire`, which delivers a [scheduled task](#schedules) to the node holding its session, and `session-import`, which `engine.importSession` runs in a short-lived node. Three are for tests only, and their modules' READMEs describe them: `computer-stand-in` (the computer family's stand-in desktop), and the end-to-end fixtures `tool-timing` (tool-call-parallelism) and `auxiliary-route` (auxiliary-model).
+
+A command that fails rejects with an `EngineError` whose `code` says why, and whose `message` is its feature's:
+
+| `code` | When |
+|---|---|
+| `UNKNOWN_COMMAND` | No feature or family of this node offers the command |
+| `UNKNOWN_SESSION` | No live agent of this node holds `session` |
+| `INVALID_REQUEST` | The params are not what the command takes |
+| `REFUSED` | The harness's options do not allow it, such as `permission-mode` with `sessionModeOverride` off, or a folder outside the environment for `working-directory` |
+| `BUSY` | It cannot run while an agent works, such as `file-revert` |
+| `UNAVAILABLE` | The agent lacks what the command needs, such as `research` without `deep_research` |
+| `FAILED` | The command failed for another reason; `message` says which |
+
+`node.command` on a closed node throws an `EngineError` with `NODE_CLOSED`.
 
 ## Working directory
 
@@ -267,6 +328,19 @@ A user's command is an ordinary message: `node.send({ text: "/compact" })`. With
 
 A control command (the first four) whose feature is not mounted is no command. The answer to a control command's send has no text; its outcome comes as a `notice` with `feature: "skills"`, such as `Plan mode on.` or `/permission failed: …`. Any other `/name` reaches the model as written. Which folders hold command files, and whether command files and skills answer commands, are the feature's options ([features/skills](../features/skills/README.md)).
 
+## Services
+
+A definition's `services` name the models that do not chat, which some tools need: `{ "<service id>": { providerId, modelId, …settings } }` ([concepts.md](concepts.md#services)). `engine.services()` lists the ids a definition may use, each `{ id, title, summary }`: `embeddings`, `image`, `video`, `speech`, and `transcription`. A service's provider is one of the definition's providers, and its key is given to `engine.open` in `secrets` like any other: the runtime reaches the service through the gateway, and the key stays on the host side. A tool that needs a service the definition does not name is not offered, and `node.notes` says so; [tools.md](tools.md) says which tool needs which.
+
 ## Errors
 
-Every error the engine throws is an `EngineError` with a `code`, a `message` for a person, and fields named in the tables above. A failure inside a turn is not thrown: it is an answer with `error: true`.
+Every error the engine throws is an `EngineError` (exported by `engine/index.mjs`) with a `code`, a `message` for a person, and the fields its code names. A failure inside a turn is not thrown: it is an answer with `error: true`. A [command](#commands) that fails rejects with the `code` its feature gives, listed there.
+
+| `code` | Fields | Thrown when |
+|---|---|---|
+| `DEFINITION_INVALID` | `problems`: `[{ path, message }]` | `engine.open` or `engine.importSession` got a definition with problems, or no absolute `environment.folder` |
+| `RUNTIME_UNAVAILABLE` | | `createEngine` found DeepSeek Harness not built (the message gives the command that builds it), or `engine.open` could not prepare or start the child |
+| `RUNTIME_UNHEALTHY` | `rows`: `[{ id, error }]` | A row failed to load, or the runtime did not report healthy in time |
+| `SESSION_UNAVAILABLE` | | The session to continue, read, or remove does not exist, or a node holds it |
+| `NODE_CLOSED` | | `node.send`, `steer`, `stop`, `interrupt`, or `command` on a closed node |
+| `INVALID_REQUEST` | | A call the engine cannot take as given: `createEngine` without `home`; `engine.open` on a closed engine, with a malformed or taken `id`, or a `session` that is not a string; `node.send` without text, images, or files, or with a malformed file; `node.steer` without text; `node.answer` for no waiting interaction, or with an answer the interaction does not take; `engine.sessions` or `engine.sweepSessions` with a relative `folder`, or the latter without a positive `olderThanDays`; `engine.importSession` when the harness does not import transcripts or the transcript cannot be read |

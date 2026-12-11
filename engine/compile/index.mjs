@@ -13,12 +13,16 @@ import { GATEWAY_KEY, GATEWAY_KEY_ENV, runtimeRoutes, serviceRoutes } from "./pr
 /** @typedef {import("../definition/types.mjs").Feature} Feature */
 /** @typedef {import("../definition/types.mjs").ToolFamily} ToolFamily */
 
+/** The kinds of show event a client may draw (`client.shows`), as a note names them. */
+const SHOWN_KINDS = { chart: "charts", html: "HTML pages", file: "files" };
+
 /**
  * What a node lacks that a tool may need, as the sentence a note gives after "it needs …".
  * Sent to the client as a note when the node opens.
  */
 const NEED_TEXT = {
   client: (what) => `a client that answers ${what}, and this node's client does not`,
+  shows: (kind) => `a client that shows ${SHOWN_KINDS[kind] ?? kind} (client.shows "${kind}"), and this node's client does not`,
   platform: (what, platform) => `the ${what} platform, and this node runs on ${platform}`,
   binary: (names) => `${names.length > 1 ? `one of the programs ${names.join(", ")}` : `the program ${names[0]}`}, and this machine has none on its PATH`,
   service: (id) => `the ${id} service, and the harness's definition names no model for it (services.${id})`,
@@ -35,6 +39,7 @@ export function missingNeed(tool, { client, platform, binaries = () => true, ser
   const needs = tool.needs ?? {};
   if (needs.service && !services?.[needs.service]) return NEED_TEXT.service(needs.service);
   if (needs.client && !client?.[needs.client]) return NEED_TEXT.client(needs.client);
+  if (needs.shows && !(client?.shows ?? []).includes(needs.shows)) return NEED_TEXT.shows(needs.shows);
   if (needs.platform) {
     const fits = needs.platform === "posix" ? platform !== "win32" : platform === needs.platform;
     if (!fits) return NEED_TEXT.platform(needs.platform, platform);

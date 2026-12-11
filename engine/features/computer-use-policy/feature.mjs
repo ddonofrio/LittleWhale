@@ -90,7 +90,7 @@ export default {
     { id: "title-fenced", text: "The window in front is named inside an <untrusted_screen_text> fence, and the fence's name in a window title comes back defanged.", on: "scripted" },
     { id: "nothing-changed", text: "An action after which the screen did not change says so instead of sending the same picture again.", on: "scripted" },
     { id: "grant-expires", text: "After the idle minutes pass without a call, the next call asks again.", on: "scripted" },
-    { id: "one-session", text: "While another session holds the desktop, a call fails with \"another chat is using the computer; try again when it is done.\"", on: "scripted" },
+    { id: "one-session", text: "While another session holds the desktop, a call fails with \"another conversation is using the computer; try again when it is done.\"", on: "scripted" },
     { id: "full-mode", text: "Under the full permission mode, calls run without asking.", on: "scripted" },
     { id: "ask-mode", text: "Under the ask permission mode, every computer call is asked about once, by the permission rules.", on: "scripted" },
   ],

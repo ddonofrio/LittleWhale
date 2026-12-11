@@ -4,6 +4,7 @@
 // The harness appends lists to some descriptions where a paragraph starts "The harness appends" (ported from
 // web/runtime/swarm-state.mjs `withModels`, `withEfforts`).
 import { readFileSync } from "node:fs";
+import { schemaOfType } from "../library.mjs";
 
 /** The repository's root, which holds prompts/ and tools/. */
 const ROOT = new URL("../../../", import.meta.url);
@@ -126,7 +127,8 @@ export function effortSetText(effort) {
 
 /**
  * The parameters of DeepSeek Harness's `defineTool` from a library file's parameters, keeping only the names given.
- * @param {{ name: string, type: string, required?: boolean, description: string, enum?: string[] }[]} parameters
+ * A library type (`"a" | "b"`, `array<string>`) becomes its schema (../library.mjs `schemaOfType`).
+ * @param {{ name: string, type: string, required?: boolean, description: string, additionalProperties?: boolean }[]} parameters
  * @param {(name: string) => boolean} [keep]
  * @returns {Record<string, object>}
  */
@@ -137,10 +139,8 @@ export function parametersOf(parameters, keep = () => true) {
       .map((item) => [
         item.name,
         {
-          type: item.type,
+          ...schemaOfType(item.type),
           ...(item.required ? { required: true } : {}),
-          ...(item.enum ? { enum: item.enum } : {}),
-          ...(item.items ? { items: item.items } : {}),
           ...(item.additionalProperties !== undefined ? { additionalProperties: item.additionalProperties } : {}),
           description: item.description,
         },

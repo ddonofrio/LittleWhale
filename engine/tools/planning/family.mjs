@@ -35,10 +35,10 @@ export default {
   id: "planning",
   title: "Planning",
   tools: [
-    { id: "todo_write", classes: [VALID, { id: "invalid-arguments", on: "scripted" }, BOUNDARY, LIVE] },
-    { id: "read_plans", readOnly: true, classes: [VALID, { id: "failure", on: "scripted" }, BOUNDARY, LIVE] },
+    { id: "todo_write", when: "it is in no swarm, or its swarm gives it Write access to Plans", classes: [VALID, { id: "invalid-arguments", on: "scripted" }, BOUNDARY, LIVE] },
+    { id: "read_plans", when: "its swarm gives it Read access to Plans", readOnly: true, classes: [VALID, { id: "failure", on: "scripted" }, BOUNDARY, LIVE] },
     {
-      id: "exit_plan_mode",
+      id: "exit_plan_mode", when: "the harness gives it plan mode (plan-mode planMode)",
       readOnly: true,
       needs: { client: "questions" },
       classes: [

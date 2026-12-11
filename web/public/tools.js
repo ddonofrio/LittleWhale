@@ -1,8 +1,9 @@
 // The Tools view of My Little Whale: the tool library (the repository's tools/ folder, read through /api/tools)
 // as a library view of folders and tools, one tool per job. A tool opens in its own window: its name, id, and
-// summary; whether this installation's engine runs it and what it needs; when it is offered and where it is
-// defined; its parameters; the description the model sees; and the system-prompt guidance about it, each prompt
-// with a Copy button and a way to open it in its own prompt window.
+// summary; whether this installation's engine runs it, when the engine offers it, and what it needs; for a tool
+// kept as another project defines it, when that project offers it; where it is defined; its parameters; the
+// description the model sees; and the system-prompt guidance about it, each prompt with a Copy button and a way to
+// open it in its own prompt window.
 import { FACE, FACE_DEFS, factList, renderLibrary, textBlock } from "/library-view.js";
 import { openPrompt } from "/prompts.js";
 import { openWindow } from "/window.js";
@@ -61,8 +62,10 @@ async function openTool(path) {
   head.append(
     factList([
       ["Engine", tool.engine && engineFact(tool.engine)],
+      // When LittleWhale offers the tool is the engine's; a LittleWhale file's own text stands in when the engine is not known.
+      ["Offered", tool.engine?.offered ?? (tool.project ? null : tool.availability)],
       ["Needs", tool.engine?.needs.length ? tool.engine.needs.map(needText).join("; ") : null],
-      ["Offered", tool.availability],
+      [tool.project && `In ${tool.project}`, tool.project ? tool.availability : null],
       ["Status", tool.experimental ? "Experimental" : null],
       ["Source", tool.source],
     ]),

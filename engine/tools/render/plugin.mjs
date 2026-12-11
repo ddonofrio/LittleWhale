@@ -2,7 +2,8 @@
 // `present` succeeds it asks the client to show the presented files, as a `show` event with `what: "file"`. The
 // files are recorded in the session log by `tool-present` itself (`deliverables/presented`); this plugin adds only
 // the event a client draws from.
-import { showOfPresent } from "./show.mjs";
+import { fileShow } from "../../runtime/shown-files.mjs";
+import { filesOfPresent } from "./show.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-render";
@@ -14,9 +15,11 @@ export const inject = ["tools", "littlewhale"];
  * @param {import("@deepseek-ai/cordis").Context} ctx
  */
 export function apply(ctx) {
-  ctx.on("tools/result", (exec, result) => {
+  ctx.on("tools/result", async (exec, result) => {
     if (exec.name !== "present" || result.isError) return;
-    const show = showOfPresent({ session: exec.agent?.session?.id, value: result.value });
+    const files = filesOfPresent(result.value);
+    if (!files.length) return;
+    const show = await fileShow({ session: exec.agent?.session?.id, base: ctx.littlewhale.paths.environment, files });
     if (show) ctx.littlewhale.emit("show", show);
   });
 }

@@ -11,21 +11,21 @@ export default {
   title: "MCP",
   tools: [
     {
-      id: "list_mcp_resources", readOnly: true,
+      id: "list_mcp_resources", when: "it is given an MCP server that the harness starts", readOnly: true,
       // `failure`: a server the agent is not given.
       classes: [{ id: "valid", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "live", on: "live" }],
     },
     {
-      id: "list_mcp_resource_templates", readOnly: true,
+      id: "list_mcp_resource_templates", when: "it is given an MCP server that the harness starts", readOnly: true,
       classes: [{ id: "valid", on: "scripted" }, { id: "live", on: "live" }],
     },
     {
-      id: "read_mcp_resource", readOnly: true,
+      id: "read_mcp_resource", when: "it is given an MCP server that the harness starts", readOnly: true,
       // `boundary`: a URI the server does not list; `failure`: a listed template whose resource the server cannot read.
       classes: [{ id: "valid", on: "scripted" }, { id: "boundary", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "live", on: "live" }],
     },
     {
-      id: "mcp_tool_search", readOnly: true,
+      id: "mcp_tool_search", when: "it is given an MCP server that the harness starts", readOnly: true,
       // `failure`: no tool matches; `limits`: the matches are too large for the window, and the limit caps a search.
       classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "limits", on: "scripted" }, { id: "live", on: "live" }],
     },

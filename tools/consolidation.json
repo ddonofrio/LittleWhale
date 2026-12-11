@@ -1,5 +1,5 @@
 {
-  "about": "The tool library's consolidation to one tool per job, as engine/docs/provenance.md records it. `tools` has one entry per tool file the library held before: kept; merged, with `into`, the library paths of the tools that do its job now; or left out, with `reason`. `pending` lists LittleWhale's merged tools whose files their families have not written yet. See tools/README.md.",
+  "about": "The tool library's consolidation to one tool per job, as engine/docs/provenance.md records it. `tools` has one entry per tool file the library holds or held: kept; moved, with `to`, the library path of the same tool's file now (a tool the engine adapts moves from vendor/ to littlewhale/); merged, with `into`, the library paths of the tools that do its job now; or left out, with `reason`. `pending` lists LittleWhale's merged tools whose files their families have not written yet. See tools/README.md.",
   "pending": [],
   "tools": [
     {
@@ -547,7 +547,7 @@
       "id": "stagehand_navigate",
       "decision": "merged",
       "into": [
-        "vendor/unsloth-studio/web/browser-navigate.json"
+        "littlewhale/web/browser-navigate.json"
       ],
       "note": "Stagehand needs a second model with its own key"
     },
@@ -575,7 +575,7 @@
       "id": "stagehand_tabs",
       "decision": "merged",
       "into": [
-        "vendor/unsloth-studio/web/browser-tabs.json"
+        "littlewhale/web/browser-tabs.json"
       ],
       "note": "Stagehand needs a second model with its own key"
     },
@@ -638,15 +638,33 @@
     {
       "path": "vendor/kilo/code/notebook-edit.json",
       "id": "notebook_edit",
+      "decision": "moved",
+      "to": "littlewhale/code/notebook-edit.json"
+    },
+    {
+      "path": "littlewhale/code/notebook-edit.json",
+      "id": "notebook_edit",
       "decision": "kept"
     },
     {
       "path": "vendor/kilo/code/notebook-execute.json",
       "id": "notebook_execute",
+      "decision": "moved",
+      "to": "littlewhale/code/notebook-execute.json"
+    },
+    {
+      "path": "littlewhale/code/notebook-execute.json",
+      "id": "notebook_execute",
       "decision": "kept"
     },
     {
       "path": "vendor/kilo/code/notebook-read.json",
+      "id": "notebook_read",
+      "decision": "moved",
+      "to": "littlewhale/code/notebook-read.json"
+    },
+    {
+      "path": "littlewhale/code/notebook-read.json",
       "id": "notebook_read",
       "decision": "kept"
     },
@@ -716,6 +734,12 @@
     },
     {
       "path": "vendor/kilo/knowledge/repo-clone.json",
+      "id": "repo_clone",
+      "decision": "moved",
+      "to": "littlewhale/knowledge/repo-clone.json"
+    },
+    {
+      "path": "littlewhale/knowledge/repo-clone.json",
       "id": "repo_clone",
       "decision": "kept"
     },
@@ -957,7 +981,7 @@
       "id": "browser_open",
       "decision": "merged",
       "into": [
-        "vendor/unsloth-studio/web/browser-navigate.json"
+        "littlewhale/web/browser-navigate.json"
       ],
       "note": "Kilo's tool needs its editor extension"
     },
@@ -1083,10 +1107,22 @@
     {
       "path": "vendor/unsloth-studio/media/analyze-audio.json",
       "id": "analyze_audio",
+      "decision": "moved",
+      "to": "littlewhale/media/analyze-audio.json"
+    },
+    {
+      "path": "littlewhale/media/analyze-audio.json",
+      "id": "analyze_audio",
       "decision": "kept"
     },
     {
       "path": "vendor/unsloth-studio/media/generate-audio.json",
+      "id": "generate_audio",
+      "decision": "moved",
+      "to": "littlewhale/media/generate-audio.json"
+    },
+    {
+      "path": "littlewhale/media/generate-audio.json",
       "id": "generate_audio",
       "decision": "kept"
     },
@@ -1135,6 +1171,12 @@
     },
     {
       "path": "vendor/unsloth-studio/media/transcribe.json",
+      "id": "transcribe",
+      "decision": "moved",
+      "to": "littlewhale/media/transcribe.json"
+    },
+    {
+      "path": "littlewhale/media/transcribe.json",
       "id": "transcribe",
       "decision": "kept"
     },
@@ -1323,6 +1365,12 @@
     {
       "path": "vendor/unsloth-studio/web/browser-history.json",
       "id": "browser_history",
+      "decision": "moved",
+      "to": "littlewhale/web/browser-history.json"
+    },
+    {
+      "path": "littlewhale/web/browser-history.json",
+      "id": "browser_history",
       "decision": "kept"
     },
     {
@@ -1332,6 +1380,12 @@
     },
     {
       "path": "vendor/unsloth-studio/web/browser-navigate.json",
+      "id": "browser_navigate",
+      "decision": "moved",
+      "to": "littlewhale/web/browser-navigate.json"
+    },
+    {
+      "path": "littlewhale/web/browser-navigate.json",
       "id": "browser_navigate",
       "decision": "kept"
     },
@@ -1362,6 +1416,12 @@
     },
     {
       "path": "vendor/unsloth-studio/web/browser-tabs.json",
+      "id": "browser_tabs",
+      "decision": "moved",
+      "to": "littlewhale/web/browser-tabs.json"
+    },
+    {
+      "path": "littlewhale/web/browser-tabs.json",
       "id": "browser_tabs",
       "decision": "kept"
     },

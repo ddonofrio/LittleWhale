@@ -21,7 +21,7 @@ agents: [{ id: "researcher", tools: ["knowledge_search", "embed"], … }]
 | `knowledge_search` | `query` (required); `scope` `files` (default) or `conversation`; `path`, a folder of the environment (files); `top_k`, at most 50 for files (default 10), 8 for the conversation (default 4) | `valid`, `path`, `conversation`, `dense`, `invalid-arguments`, `failure`, `boundary`, `limits`, `live` |
 | `embed` | `texts` (1 to 2048), `model` (another model of the service's provider), `query` (ranks the texts instead of returning vectors; then at most 2047 texts), `top_k` (with `query`, default 10) | `valid`, `query`, `unavailable`, `invalid-arguments`, `failure`, `limits`, `live` |
 
-`knowledge_search`'s description is [its prompt file](../../prompts/littlewhale/tools/knowledge-search.md) and its parameters [its library file](../../tools/littlewhale/knowledge/knowledge-search.json). A files search answers:
+`knowledge_search`'s description is [its prompt file](../../../prompts/littlewhale/tools/knowledge-search.md) and its parameters [its library file](../../../tools/littlewhale/knowledge/knowledge-search.json). A files search answers:
 
 ```
 <chunk id="1" source="docs/launch.md" lines="1-3">
@@ -31,7 +31,7 @@ The launch code for the ship is ZEPHYR-42.
 </chunk>
 ```
 
-or `No matching chunks were found in the knowledge base.`; a path outside the folder is refused with `path must be within the current workspace`, a folder that does not exist with `There is no folder <path> in your folder to search. Leave path empty to search every file.`, an empty query with `Error: query is empty.`. The conversation scope's answers are the conversation-archive feature's. `embed` answers JSON: `{ model, dimensions, embeddings }`, or with a query `{ model, matches: [{ index, score, text }] }`; its description is Unsloth Studio's ([vendored prompt](../../prompts/vendor/unsloth-studio/mcp-server/tools/embed.md)).
+or `No matching chunks were found in the knowledge base.`; a path outside the folder is refused with `path must be within the current workspace`, a folder that does not exist with `There is no folder <path> in your folder to search. Leave path empty to search every file.`, an empty query with `Error: query is empty.`. The conversation scope's answers are the conversation-archive feature's. `embed` answers JSON: `{ model, dimensions, embeddings }`, or with a query `{ model, matches: [{ index, score, text }] }`; its description is Unsloth Studio's ([vendored prompt](../../../prompts/vendor/unsloth-studio/mcp-server/tools/embed.md)).
 
 Class notes: `path` and `conversation` are parameter groups; `dense` is a search with the embeddings service; `failure` covers a folder that does not exist, an empty query, and a conversation search with nothing archived; `boundary` a path outside the folder; `limits` `top_k` past its cap (and, for `embed`, past 2048 texts); `embed`'s `unavailable` is the note without an embeddings service.
 

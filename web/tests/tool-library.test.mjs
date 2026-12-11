@@ -10,6 +10,7 @@ import { CONSOLIDATION, migrateToolPaths } from "../tool-consolidation.mjs";
 import { createEngine } from "../../engine/index.mjs";
 import { engineFamilies, engineStatus } from "../engine-tools.mjs";
 import { readPrompt } from "../prompt-library.mjs";
+import { readTool } from "../tool-library.mjs";
 
 const TOOLS = fileURLToPath(new URL("../../tools/", import.meta.url));
 
@@ -32,13 +33,17 @@ test("the consolidation has one decision per tool file the library had, each wel
   assert.equal(new Set(paths).size, paths.length, "a path is listed twice");
   const kept = new Set([...byDecision("kept").map((tool) => tool.path), ...pendingPaths]);
   for (const tool of CONSOLIDATION.tools) {
-    assert.ok(["kept", "merged", "left-out"].includes(tool.decision), `${tool.path}: ${tool.decision}`);
+    assert.ok(["kept", "moved", "merged", "left-out"].includes(tool.decision), `${tool.path}: ${tool.decision}`);
     assert.ok(typeof tool.id === "string" && tool.id, `${tool.path} has no id`);
     if (tool.decision === "merged") {
       assert.ok(tool.into.length, `${tool.path} is merged into nothing`);
       for (const target of tool.into) assert.ok(kept.has(target), `${tool.path} is merged into ${target}, which is not kept`);
     }
     if (tool.decision === "left-out") assert.ok(typeof tool.reason === "string" && tool.reason, `${tool.path} has no reason`);
+    if (tool.decision === "moved") {
+      assert.ok(kept.has(tool.to), `${tool.path} is moved to ${tool.to}, which is not kept`);
+      assert.equal(CONSOLIDATION.tools.find((entry) => entry.path === tool.to).id, tool.id, `${tool.path} is moved to another tool`);
+    }
   }
   for (const pending of CONSOLIDATION.pending) {
     assert.match(pending.path, /^littlewhale\//);
@@ -111,6 +116,17 @@ test("an agent's merged tools become the tools that do their job now, once each,
   assert.match(changes[2].reason, /Kilo's own service/);
 });
 
+test("an agent that named a tool's old path gets the tool at its new path, with no change to report", () => {
+  const { tools, changes } = migrateToolPaths([
+    "vendor/kilo/code/notebook-read.json",
+    "vendor/unsloth-studio/web/browser-navigate.json",
+    "vendor/unsloth-studio/web/browser-click.json",
+    "littlewhale/web/browser-navigate.json",
+  ]);
+  assert.deepEqual(tools, ["littlewhale/code/notebook-read.json", "littlewhale/web/browser-navigate.json", "vendor/unsloth-studio/web/browser-click.json"]);
+  assert.deepEqual(changes, []);
+});
+
 test("a tool merged into one whose file is pending keeps the pending path", () => {
   const { tools } = migrateToolPaths(["vendor/kilo/knowledge/semantic-search.json", "vendor/unsloth-studio/knowledge/search-knowledge-base.json"]);
   assert.deepEqual(tools, ["littlewhale/knowledge/knowledge-search.json"]);
@@ -129,20 +145,39 @@ test("the predefined agents hold only kept tools", async () => {
   }
 });
 
-test("the Tools view says whether the engine runs a tool and what it needs", () => {
+test("the Tools view says whether the engine runs a tool, when it offers it, and what it needs", () => {
   const families = [
     { id: "files", title: "Files", tools: [{ id: "read", needs: {} }] },
     { id: "shell", title: "Shell", tools: [{ id: "bash", needs: { platform: "posix" } }, { id: "pwsh", needs: { platform: "win32" } }] },
     { id: "lsp", title: "Language servers", tools: [{ id: "lsp", needs: { binary: ["gopls", "clangd"] } }] },
-    { id: "ask-user", title: "Ask the user", tools: [{ id: "ask_user_question", needs: { client: "questions" } }] },
+    { id: "ask-user", title: "Ask the user", tools: [{ id: "ask_user_question", needs: { client: "questions" }, when: "the harness lets it ask the user (user-questions askUser)" }] },
+    { id: "knowledge", title: "Knowledge", tools: [{ id: "embed", needs: { service: "embeddings" } }] },
+    { id: "render", title: "Render", tools: [{ id: "chart", needs: { shows: "chart" } }] },
   ];
   const here = { platform: "darwin", onPath: (name) => name === "clangd" };
-  assert.deepEqual(engineStatus("read", families, here), { runnable: true, family: "Files", needs: [], ready: true });
-  assert.deepEqual(engineStatus("pwsh", families, here), { runnable: true, family: "Shell", needs: [{ text: "Windows", met: false }], ready: false });
+  const always = "To an agent whose tools list it.";
+  assert.deepEqual(engineStatus("read", families, here), { runnable: true, family: "Files", offered: always, needs: [], ready: true });
+  assert.deepEqual(engineStatus("pwsh", families, here), { runnable: true, family: "Shell", offered: always, needs: [{ text: "Windows", met: false }], ready: false });
   assert.deepEqual(engineStatus("bash", families, here).needs, [{ text: "macOS, Linux, or another POSIX system", met: true }]);
   assert.deepEqual(engineStatus("lsp", families, here).needs, [{ text: "one of gopls, clangd on the PATH", met: true }]);
   assert.deepEqual(engineStatus("ask_user_question", families, here).needs, [{ text: "a client that answers questions", met: null }]);
-  assert.deepEqual(engineStatus("no_family_tool", families, here), { runnable: false, family: null, needs: [], ready: false });
+  assert.equal(engineStatus("ask_user_question", families, here).offered, "To an agent whose tools list it, when the harness lets it ask the user (user-questions askUser).");
+  assert.deepEqual(engineStatus("embed", families, here).needs, [{ text: "a model for the harness's embeddings service (services.embeddings)", met: null }]);
+  assert.deepEqual(engineStatus("chart", families, here).needs, [{ text: "a client that draws charts", met: null }]);
+  assert.deepEqual(engineStatus("no_family_tool", families, here), { runnable: false, family: null, offered: null, needs: [], ready: false });
+});
+
+test("every tool's window says when LittleWhale offers it, and a vendor tool's when its own project does", async (t) => {
+  const started = await createEngine({ home: await tempHome(t) });
+  t.after(() => started.close());
+  const engine = await engineFamilies(async () => started);
+  const terminal = await readTool("vendor/deepseek-harness/shell/terminal-open.json", engine);
+  assert.equal(terminal.engine.offered, "To an agent whose tools list it, when the harness gives it persistent terminals (background-jobs terminals).");
+  assert.equal(terminal.project, "DeepSeek Harness");
+  assert.match(terminal.availability, /./);
+  const own = await readTool("littlewhale/code/notebook-read.json", engine);
+  assert.equal(own.project, null);
+  assert.equal(own.engine.offered, "To an agent whose tools list it.");
 });
 
 async function tempHome(t) {

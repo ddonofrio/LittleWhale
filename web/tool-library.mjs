@@ -74,10 +74,14 @@ export async function listTools(path, engine) {
 /** Every tool, each with the labels of its folders. */
 export const allTools = () => tools.all();
 
+/** The projects whose tools are kept under tools/vendor, by folder. */
+const PROJECTS = { "deepseek-harness": "DeepSeek Harness", kilo: "Kilo Code", "unsloth-studio": "Unsloth Studio" };
+
 /**
- * One tool, with the text of its description prompt and of its guidance; a missing prompt is left out. With
- * `engine`, it has `engine`: whether the engine runs it, in which family, and what it needs (engine-tools.mjs),
- * with `error` when the engine could not be asked.
+ * One tool, with the text of its description prompt and of its guidance; a missing prompt is left out. `project`
+ * names the project a vendor tool is kept as, whose offering its `availability` describes; null for LittleWhale's
+ * own. With `engine`, it has `engine`: whether the engine runs it, in which family, when it offers it, and what it
+ * needs (engine-tools.mjs), with `error` when the engine could not be asked.
  * @param {string} path
  * @param {EngineTools} [engine]
  */
@@ -89,8 +93,10 @@ export async function readTool(path, engine) {
     return prompt && { path: prompt.path, name: prompt.name, kind: prompt.kind ?? null, text: prompt.text };
   };
   const [prompt, ...guidance] = await Promise.all([load(tool.prompt), ...tool.guidance.map(load)]);
+  const [top, folder] = path.split("/");
   return {
     ...tool,
+    project: top === "vendor" ? (PROJECTS[folder] ?? folder) : null,
     prompt,
     guidance: guidance.filter(Boolean),
     ...(engine && { engine: { ...engineStatus(tool.id, engine.families), error: engine.error } }),

@@ -70,7 +70,7 @@ test("an unapproved call may not use an app the session was not allowed", async 
   const d = desk(t);
   await run(d, { action: "screenshot" }, { approved: true });
   const answer = await run(d, { action: "click", x: 100, y: 100 });
-  assert.match(answer.text, /Notes has not been allowed in this chat, and this call was not asked about/);
+  assert.match(answer.text, /Notes has not been allowed in this conversation, and this call was not asked about/);
   const allowed = desk(t, { allowed: ["Notes"] });
   await run(allowed, { action: "screenshot" }, { approved: true });
   assert.match((await run(allowed, { action: "click", x: 100, y: 100 })).text, /^Done: Click at \(100, 100\)\./);

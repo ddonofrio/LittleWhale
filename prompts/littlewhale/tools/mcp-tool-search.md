@@ -6,9 +6,7 @@ used: Sent as the description of the `mcp_tool_search` tool, offered to an agent
 ---
 
 Find and load MCP tools. The connected MCP servers have the tools named below; one that is not in your tool list must be loaded with this tool before you call it. Search with keywords for the action (or the tool's exact name); the best matches are loaded and you can then call them with their full parameters. Tools:
-{{server_title}}:
-- {{tool_name}}: {{summary}}
-- and {{n}} more
+{{listing: for each server, a line "<server title>:", then a line "- <tool name>: <summary>" for each of its tools, ending with "- and <n> more" when the listing is cut short}}
 
 ## No room for a listing
 

@@ -34,7 +34,7 @@ agents: [{ id: "producer", tools: ["generate_image", "generate_video", "generate
 | `transcribe` | `audio`; `language`; `timestamps`; `expected_text` | `valid`, `timestamps`, `expected-text`, `unavailable`, `invalid-arguments`, `failure`, `boundary`, `limits`, `live` |
 | `analyze_audio` | `audio`; `expected_text` | `valid`, `expected-text`, `decoder`, `invalid-arguments`, `failure`, `boundary`, `limits`, `live` |
 
-`generate_image`'s and `generate_video`'s descriptions are their prompt files ([generate-image.md](../../../prompts/littlewhale/tools/generate-image.md), [generate-video.md](../../../prompts/littlewhale/tools/generate-video.md)) and their parameters their library files under [tools/littlewhale/media](../../../tools/littlewhale/media/). The other three are in [texts.mjs](texts.mjs).
+Each tool's description is its prompt file under [prompts/littlewhale/tools](../../../prompts/littlewhale/tools/) (such as [generate-image.md](../../../prompts/littlewhale/tools/generate-image.md)) and its parameters its library file under [tools/littlewhale/media](../../../tools/littlewhale/media/), read by [texts.mjs](texts.mjs), so the libraries show what the model reads.
 
 ### Settings of each service
 
@@ -73,7 +73,7 @@ Every request goes through `littlewhaleServices` and the gateway, which adds the
 - `transcribe`: JSON `{ text, language?, duration_s?, segments?: [{ start, end, text }], match_score? }`.
 - `analyze_audio`: JSON `{ duration_s, sample_rate, channels, integrated_lufs, true_peak_dbtp, clipped_samples, clipping_ratio, speech_start_s, speech_end_s }`, with `transcript` and `match_score` given `expected_text`.
 
-The `show` event of a saved file is `{ what: "file", session, files: [{ path, mediaType, description }] }`: `path` absolute, `mediaType` such as `image/png`, `video/mp4`, `audio/mpeg`, `description` the prompt or the spoken text.
+The `show` event of a saved file is the engine's show event of files ([api.md](../../docs/api.md#show-events)): `mediaType` such as `image/png`, `video/mp4`, `audio/mpeg`, `description` the prompt or the spoken text.
 
 Class notes: `edit`, `clone`, `timestamps`, and `expected-text` are parameter groups; `chat` and `openai` are the services' other formats; `decoder` is a file that is not WAV (read with ffmpeg, or refused without it); `failure` covers the provider's refusals, an answer without an image, a failed job, missing files, and `expected_text` without a transcription service; `boundary` is a path outside the folder, refused by the environment feature on the declared `paths`; `limits` an image to edit past 24 MiB, an audio file past 200 MiB, a transcription past 25 MB, and a video job past `timeoutSeconds`. `generate_video` has no `boundary`: it reads no file. `analyze_audio` has no `unavailable`: it needs no service.
 
@@ -103,7 +103,7 @@ Unit tests cover every rule; the measures are checked against what Unsloth Studi
 - `generate_audio` is Unsloth Studio's MCP server tool reduced to its speak and clone workflows, which have a common provider API; `edit`, `convert`, `music`, and `separate` have none and are left out, with `model`, `language`, `emotion`, `speed`, `seed`, `duration_s`, `variations`, `cancel_id`, `options`, and `return_media`, which served Unsloth Studio's own engine and galleries.
 - `transcribe` is Unsloth Studio's, without `translate` (OpenRouter has no translations endpoint; a chat model translates the transcript), `speakers` (few providers label speakers), and `model`.
 - `analyze_audio` and the match score are ported from `studio/backend/core/inference/audio_metrics.py` (BS.1770-4 loudness and gating, the 4x true-peak oversampler, the clipping rule, the sound span, the word normalization and alignment), with its output fields.
-- The descriptions of the three ported tools keep Unsloth Studio's sentences where they still hold; Unsloth Studio's library files (`tools/vendor/unsloth-studio/media/*.json`) still record its own parameters.
+- The descriptions of the three ported tools keep Unsloth Studio's sentences where they still hold; they are LittleWhale's adaptations in the tool library, and Unsloth Studio's own texts stay in the prompt library (`prompts/vendor/unsloth-studio/mcp-server/tools/`).
 
 ## Limits
 

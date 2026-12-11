@@ -88,11 +88,21 @@ test("an agent saved with tools the library no longer keeps reads with the tools
   await call("DELETE", `/api/agents/${bystander.id}`);
 });
 
+test("an agent saved with a tool's path from before the tool moved reads with the tool at its new path, without a note", async () => {
+  const old = { id: "77777777-7777-4777-8777-777777777777", name: "Notebook Keeper", models: [], prompts: [], tools: ["vendor/kilo/code/notebook-read.json", "vendor/unsloth-studio/web/browser-tabs.json"] };
+  const stored = JSON.parse(await readFile(join(home, "agents.json"), "utf8"));
+  await writeFile(join(home, "agents.json"), JSON.stringify({ agents: [...stored.agents, old] }));
+  const read = (await call("GET", "/api/agents")).body.agents.find((agent) => agent.id === old.id);
+  assert.deepEqual([read.tools, read.toolChanges], [["littlewhale/code/notebook-read.json", "littlewhale/web/browser-tabs.json"], undefined]);
+  assert.equal((await call("GET", "/api/tools?file=littlewhale/code/notebook-read.json")).body.id, "notebook_read");
+  await call("DELETE", `/api/agents/${old.id}`);
+});
+
 test("the tool library says what this installation's engine runs", async () => {
   const folder = (await call("GET", "/api/tools?path=vendor/deepseek-harness/files")).body;
   assert.deepEqual(folder.entries.find((entry) => entry.id === "read").engine, { runnable: true, ready: true });
   const read = (await call("GET", "/api/tools?file=vendor/deepseek-harness/files/read.json")).body;
-  assert.deepEqual(read.engine, { runnable: true, family: "Files", needs: [], ready: true, error: null });
+  assert.deepEqual(read.engine, { runnable: true, family: "Files", offered: "To an agent whose tools list it.", needs: [], ready: true, error: null });
   // Each tool of a folder is runnable exactly when one of the engine's families runs it, whichever tools those are.
   const engine = await createEngine({ home: await mkdtemp(join(tmpdir(), "littlewhale-engine-")) });
   const runs = new Set(engine.tools().flatMap((family) => family.tools.map((tool) => tool.id)));

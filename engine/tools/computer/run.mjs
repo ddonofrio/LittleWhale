@@ -35,18 +35,18 @@ export const TEXTS = {
   securityPrompt: "an operating system security prompt is there, and only the user can answer it. Ask the user to deal with it.",
   blockedApp: (app) => `${app} is blocked in LittleWhale's settings, so nothing is done in it. Do not try again; tell the user.`,
   unapprovedRisk: (risk) => `this needs the user's approval first (${risk}), and it was not asked for. Send this action again on its own so the user can be asked.`,
-  ownWindowKeys: "LittleWhale's own window is in front, so the keys would go into this chat. Click the window you mean first, or use open_app.",
+  ownWindowKeys: "LittleWhale's own window is in front, so the keys would go into this conversation. Click the window you mean first, or use open_app.",
   ownWindowClick: "that point is on LittleWhale's own window, which this tool does not control. Use open_app, or click a window that is not LittleWhale.",
   ownWindowScroll: "the pointer is over LittleWhale's own window. Give x and y of the window to scroll.",
   unidentified: `${UNIDENTIFIED}, and this call was not asked about. Send this action again on its own so the user can be asked.`,
-  appNotAllowed: (app) => `${app} has not been allowed in this chat, and this call was not asked about. Send this action again on its own so the user can be asked.`,
+  appNotAllowed: (app) => `${app} has not been allowed in this conversation, and this call was not asked about. Send this action again on its own so the user can be asked.`,
   noFrame: "there was no screenshot to take x and y from. This is the screen now; choose the point from it.",
   moved: "the screen around that point changed after the screenshot, so nothing was done there. This is the screen now; choose the point again.",
   noDisplay: (index) => `there is no display ${index}.`,
   blockedChord: (chord) => `${chord} takes the screen away or ends the session, so it is never sent.`,
   // The call-level refusals; `Error: ` is added when the model reads them.
-  sessionStopped: "the user stopped computer use in this chat, so nothing was done. Do not try again; tell the user they can allow it again by approving your next computer call, or by resuming computer use.",
-  needsGoAhead: "computer use needs the user's go-ahead in this chat first, and this request had no way to ask for it, so nothing was done.",
+  sessionStopped: "the user stopped computer use in this conversation, so nothing was done. Do not try again; tell the user they can allow it again by approving your next computer call, or by resuming computer use.",
+  needsGoAhead: "computer use needs the user's go-ahead in this conversation first, and this request had no way to ask for it, so nothing was done.",
   switchedOff: "computer use was switched off while this waited its turn, so nothing was done. Do not try again; tell the user.",
   unexpected: "the computer action failed unexpectedly, and may not have completed.",
   declined: "The user declined to run this tool call.",
@@ -540,7 +540,7 @@ export async function callAsks(desk, actions) {
     const windows = distinct(used);
     const found = risks(actions, front, windows, desk.driver.platform);
     if (used.some((window) => !window.app)) found.push(UNIDENTIFIED);
-    if (desk.state.isStopped(desk.key)) found.unshift("you stopped computer use in this chat");
+    if (desk.state.isStopped(desk.key)) found.unshift("you stopped computer use in this conversation");
     const session = desk.state.session(desk.key);
     return { risks: found, apps: newApps(windows, { sessionApps: session.apps, allowed: desk.lists.allowed, blocked: desk.lists.blocked }) };
   } catch {

@@ -49,17 +49,17 @@ export default {
   id: "agents",
   title: "Agents",
   tools: [
-    { id: "subagent", classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "refused", on: "scripted" }, { id: "background", on: "scripted" }, { id: "resume", on: "scripted" }, live] },
-    { id: "subagent_fork", classes: [{ id: "valid", on: "scripted" }, { id: "refused", on: "scripted" }, live] },
-    { id: "list_subagent_models", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "unknown-model", on: "scripted" }, live] },
-    { id: "send_message", classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "unknown-agent", on: "scripted" }, live] },
-    { id: "list_agents", readOnly: true, classes: [{ id: "valid", on: "scripted" }, live] },
-    { id: "wait_agent", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "timeout", on: "scripted" }, live] },
-    { id: "interrupt_agent", classes: [{ id: "valid", on: "scripted" }, { id: "refused", on: "scripted" }, live] },
-    { id: "structured_output", classes: [{ id: "valid", on: "scripted" }, live] },
-    { id: "set_model", classes: [{ id: "valid", on: "scripted" }, { id: "unknown-model", on: "scripted" }, live] },
+    { id: "subagent", when: "its swarm lets agents launch subagents and the delegation depth is above 0 (subagents maxDepth)", classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "refused", on: "scripted" }, { id: "background", on: "scripted" }, { id: "resume", on: "scripted" }, live] },
+    { id: "subagent_fork", when: "its swarm lets agents launch subagents, the delegation depth is above 0, and a subagent may start from its caller's context (subagents childContext is not fresh)", classes: [{ id: "valid", on: "scripted" }, { id: "refused", on: "scripted" }, live] },
+    { id: "list_subagent_models", when: "its swarm lets agents launch subagents and a caller may pick a subagent's model (subagents childModelChoice)", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "unknown-model", on: "scripted" }, live] },
+    { id: "send_message", when: "its swarm lets agents message each other", classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "unknown-agent", on: "scripted" }, live] },
+    { id: "list_agents", when: "it is in a swarm", readOnly: true, classes: [{ id: "valid", on: "scripted" }, live] },
+    { id: "wait_agent", when: "its swarm lets agents launch subagents or message each other", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "timeout", on: "scripted" }, live] },
+    { id: "interrupt_agent", when: "its swarm lets agents launch subagents", classes: [{ id: "valid", on: "scripted" }, { id: "refused", on: "scripted" }, live] },
+    { id: "structured_output", when: "it runs as a subagent whose caller asked for a structured result (an output schema)", classes: [{ id: "valid", on: "scripted" }, live] },
+    { id: "set_model", when: "its swarm lets agents switch their own model and it has more than one model", classes: [{ id: "valid", on: "scripted" }, { id: "unknown-model", on: "scripted" }, live] },
     // The scripted model's routes report no reasoning levels, so a valid level is tested on a live model.
-    { id: "set_reasoning_effort", classes: [{ id: "valid", on: "live" }, { id: "unknown-level", on: "scripted" }, live] },
+    { id: "set_reasoning_effort", when: "its swarm lets agents set their own reasoning effort", classes: [{ id: "valid", on: "live" }, { id: "unknown-level", on: "scripted" }, live] },
   ],
   /**
    * The family's row in one agent's preset, the tools it offers, and a note for each tool the agent was given

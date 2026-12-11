@@ -48,16 +48,21 @@ test("appendices replace the paragraph the harness fills, as web/runtime/swarm-s
   assert.equal(withEfforts("A.", [], null), "A.\n\nLevels of your current model:\nYour current model reports no levels.");
 });
 
-test("parameters keep the names asked for, with enum, items, and additionalProperties", () => {
+test("parameters keep the names asked for, their library types as schemas, and additionalProperties", () => {
   const spec = parametersOf(
     [
       { name: "a", type: "string", required: true, description: "A" },
-      { name: "b", type: "array", items: { type: "string" }, description: "B" },
+      { name: "b", type: "array<string>", description: "B" },
       { name: "c", type: "object", additionalProperties: true, description: "C" },
+      { name: "d", type: '"x" | "y"', description: "D" },
     ],
     (name) => name !== "a",
   );
-  assert.deepEqual(spec, { b: { type: "array", items: { type: "string" }, description: "B" }, c: { type: "object", additionalProperties: true, description: "C" } });
+  assert.deepEqual(spec, {
+    b: { type: "array", items: { type: "string" }, description: "B" },
+    c: { type: "object", additionalProperties: true, description: "C" },
+    d: { type: "string", enum: ["x", "y"], description: "D" },
+  });
 });
 
 test("the subagent tool keeps task_id, model, background, and output_schema only under the options that use them", () => {

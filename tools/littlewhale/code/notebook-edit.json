@@ -1,12 +1,12 @@
 {
   "id": "notebook_edit",
   "name": "Notebook Edit",
-  "summary": "Inserts, replaces, or deletes a cell in a Jupyter notebook through VS Code, or creates an empty notebook.",
+  "summary": "Inserts, replaces, or deletes a cell in a Jupyter notebook (.ipynb file), or creates an empty notebook, and saves the file.",
   "category": "code",
-  "source": "packages/opencode/src/kilocode/tool/notebook-host.ts:133",
-  "availability": "Offered only in the VS Code client when experimental.native_notebook_tools is true in the config. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
-  "experimental": true,
-  "prompt": "vendor/kilo/tools/notebook-edit.md",
+  "source": "engine/tools/notebooks/plugin.mjs; adapts Kilo Code's notebook_edit (packages/opencode/src/kilocode/tool/notebook-host.ts:133, MIT)",
+  "availability": "Offered by the engine's notebooks family, which edits and saves the .ipynb file itself where Kilo Code asks VS Code's editor.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/notebook-edit.md",
   "guidance": [],
   "parameters": [
     {

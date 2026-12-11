@@ -20,6 +20,8 @@ The [tool library](../../tools/README.md) described 194 tools of the three proje
 
 A tool kept as a project defines it stays under `tools/vendor/<project>`; a merged or new tool is under `tools/littlewhale`.
 
+**What the model is told.** The library shows exactly the description and parameters the engine sends a model, and an end-to-end test ([`e2e/library.e2e.mjs`](../e2e/library.e2e.mjs)) compares them with real requests. Where a project's text speaks of something the engine does not have (an editor, a panel beside a chat, its own galleries and ids, a tool no family runs), the engine's text changes it with the fewest words; such a tool is no longer kept as the project defines it, and is **adapted**: its file is under `tools/littlewhale`, its `source` names the project's tool, and the project's own text stays under `prompts/vendor` as a reference. [`tools/consolidation.json`](../../tools/consolidation.json) records each move (`moved`).
+
 **What was left out**
 
 - A tool that needs another company's cloud or account.
@@ -76,6 +78,18 @@ A tool kept as a project defines it stays under `tools/vendor/<project>`; a merg
 | **Context** | `compact`, `get_context_info` | Kilo Code | ported |
 | **Worktrees** | `enter_worktree`, `exit_worktree` | DeepSeek Harness | its worktrees |
 | **Unreal** | `unsloth_game_tools.GameTemplateTools`, `unsloth_level_tools.LevelSaveTools` | Unsloth Studio | their own Python, inside Unreal Editor, reached through its MCP server |
+
+### Adapted tools
+
+| Tool | From | What the engine's text changes |
+|---|---|---|
+| `notebook_read`, `notebook_edit`, `notebook_execute` | Kilo Code | A live, possibly unsaved VS Code notebook becomes a Jupyter notebook (.ipynb file); `notebook_edit` saves the file instead of leaving the document dirty; `notebook_execute` runs the cell in a kernel the engine starts, not one the user selected in VS Code |
+| `repo_clone` | Kilo Code | The cache is inside the working folder (`.littlewhale/repos`), not under Kilo's data directory |
+| `generate_audio` | Unsloth Studio | Its speak and clone workflows only, on the definition's speech service: the parameters for Studio's other workflows, models, galleries, and ids are gone, and `reference` is a file of the agent's folder |
+| `transcribe`, `analyze_audio` | Unsloth Studio | `audio` is a file of the agent's folder, not one of Studio's ids or a path on its computer; Studio's translation, speaker labels, model choice, and Audio history are gone |
+| `browser_navigate`, `browser_history`, `browser_tabs` | Unsloth Studio | The browser panel beside the chat becomes the browser; the history is the pages this browser opened, not the user's; `browser_tabs` no longer names `browser_read_file` and `browser_edit_file`, which no family runs |
+
+Two kept tools changed in their library files only, to show what the engine sends: `ask_user_question` lists no `timeout`, which DeepSeek Harness adds only in its timed mode and the engine does not use, and `structured_output` names DeepSeek Harness's description, which its file had left out.
 
 ### Tools that did the same job
 

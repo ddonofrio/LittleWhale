@@ -110,7 +110,7 @@ Nothing was ported. The wire format follows OpenAI's Chat Completions API as Dee
 
 ## Limits
 
-- The e2e test imports DeepSeek Harness's SDK client by its path under `vendor/deepseek`, as [web/runtime/runner.mjs](../../../web/runtime/runner.mjs) does, because the engine's `runtime/dsh.mjs` does not exist yet.
+- The e2e test ([`e2e/dsh-wire.e2e.mjs`](e2e/dsh-wire.e2e.mjs)) imports DeepSeek Harness's SDK client by its path under `vendor/deepseek`, not through [`runtime/dsh.mjs`](../../runtime/dsh.mjs).
 - The server does not check that a request is a valid Chat Completions request beyond its body being JSON; it answers whatever its script says.
 - Usage is an estimate at four characters a token, not a tokenizer's count.
 - `hang` and `disconnect` send chunks of an answer step only; for other partial streams, use `raw` without `[DONE]` and the stream ends normally, or a function step.

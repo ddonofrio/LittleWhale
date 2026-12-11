@@ -17,7 +17,7 @@ The model calls `python({ code })`. The result is what the program printed, stdo
 
 Texts: `No code provided.` for empty code; ``the code's `# coding:` line would make Python run different source than was written. Remove the coding line and run it again.`` for a coding line naming an encoding that would decode the script differently; with the shell-command-policy feature, `unsafe code detected (…). Please remove unsafe patterns from your code.` Each failure reaches the model with DeepSeek Harness's leading `Error: `.
 
-The files a run created or changed (at most 25, by path relative to the environment, with their sizes) reach the client as a `show` event, `{ what: "file", session, turn: null, files: [{ path, size }] }`, so it can offer them to the user, as the description promises the model.
+The files a run created or changed (at most 25) reach the client as a `show` event of files ([api.md](../../docs/api.md#show-events)), each with its absolute path, a media type guessed from its name, no description, and its size, so it can offer them to the user, as the description promises the model.
 
 | Class | Test |
 |---|---|

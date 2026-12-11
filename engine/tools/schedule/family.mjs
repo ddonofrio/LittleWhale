@@ -19,7 +19,7 @@ export default {
   title: "Schedules",
   tools: [
     {
-      id: "schedule_create",
+      id: "schedule_create", when: "the harness lets it schedule tasks (scheduling agentWakeups)",
       classes: [
         VALID,
         // Without agentWakeups for the agent, the tool is not offered and a note says why.
@@ -33,9 +33,9 @@ export default {
         LIVE,
       ],
     },
-    { id: "schedule_list", readOnly: true, classes: [VALID, LIVE] },
-    { id: "schedule_view", readOnly: true, classes: [VALID, { id: "failure", on: "scripted" }, LIVE] },
-    { id: "schedule_edit", classes: [VALID, { id: "invalid-arguments", on: "scripted" }, { id: "failure", on: "scripted" }, LIVE] },
+    { id: "schedule_list", when: "the harness lets it schedule tasks (scheduling agentWakeups)", readOnly: true, classes: [VALID, LIVE] },
+    { id: "schedule_view", when: "the harness lets it schedule tasks (scheduling agentWakeups)", readOnly: true, classes: [VALID, { id: "failure", on: "scripted" }, LIVE] },
+    { id: "schedule_edit", when: "the harness lets it schedule tasks (scheduling agentWakeups)", classes: [VALID, { id: "invalid-arguments", on: "scripted" }, { id: "failure", on: "scripted" }, LIVE] },
   ],
   /**
    * The row of one agent's preset that registers the schedule tools it has, with its limits, or notes.

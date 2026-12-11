@@ -47,7 +47,7 @@ export default {
       ],
     },
     {
-      id: "ralph",
+      id: "ralph", when: "it also has structured_output, through which each round reports",
       classes: [
         { id: "valid", on: "scripted" },
         { id: "invalid-arguments", on: "scripted" },

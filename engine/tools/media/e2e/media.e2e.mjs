@@ -2,7 +2,7 @@
 // transcription endpoints: what each tool sends, what it saves, the `show` event, and its refusals and limits.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFile, truncate, writeFile } from "node:fs/promises";
+import { readFile, realpath, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { call, covers, fail, harness, raw, say, test, toolNames } from "../../../testing/index.mjs";
 import { wavOf } from "../wav.mjs";
@@ -52,6 +52,9 @@ test("generate_image saves the image, shows it to the client, and gives it to a 
   assert.ok(show.files[0].path.endsWith(path));
   assert.equal(show.files[0].mediaType, "image/png");
   assert.equal(show.files[0].description, "a blue  whale");
+  assert.equal(show.files[0].path, join(await realpath(h.folder), path));
+  assert.equal(show.files[0].size, PNG.length);
+  assert.deepEqual(Object.keys(show.files[0]).sort(), ["description", "mediaType", "path", "size"]);
 });
 
 test("generate_image edits an image of the folder, and a model that cannot see reads only the text", async (t) => {

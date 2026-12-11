@@ -304,7 +304,7 @@ export function problemsOfFamily(family) {
       if (typeof tool.id !== "string" || !TOOL_ID.test(tool.id)) return report(`${path}.id`, `Tool id ${shown(tool.id)} ${SHAPE_ID_TEXT}, in parts joined by dots.`);
       if (seen.has(tool.id)) return report(`${path}.id`, `Tool ${shown(tool.id)} is listed twice in family ${shown(family.id)}. List each tool once.`);
       seen.add(tool.id);
-      if (tool.needs !== undefined && !isObject(tool.needs)) report(`${path}.needs`, `What tool ${shown(tool.id)} needs must be an object: { binary, provider, client, platform }.`);
+      if (tool.needs !== undefined && !isObject(tool.needs)) report(`${path}.needs`, `What tool ${shown(tool.id)} needs must be an object: { binary, platform, provider, service, client, shows }.`);
       problems.push(...problemsOfArguments(tool, path));
       if (!Array.isArray(tool.classes) || !tool.classes.length) {
         report(`${path}.classes`, `Tool ${shown(tool.id)} declares no classes. List the classes it is tested in, such as { id: "valid", on: "scripted" }.`);

@@ -13,7 +13,7 @@ export default {
   title: "Ask the user",
   tools: [
     {
-      id: "ask_user_question", readOnly: true,
+      id: "ask_user_question", when: "the harness lets it ask the user (user-questions askUser)", readOnly: true,
       needs: { client: "questions" },
       classes: [
         { id: "valid", on: "scripted" },

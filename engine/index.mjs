@@ -208,7 +208,7 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
     importSession: (request) => sessions.importTranscript(request),
     options: () => features.map((feature) => ({ id: feature.id, group: groupOf(feature.id), title: feature.title, summary: feature.summary, options: feature.options, behaviors: feature.behaviors ?? [] })),
     presets: () => PRESETS.map((preset) => ({ ...preset, values: presetValues(features, preset.id) })),
-    tools: () => families.map((family) => ({ id: family.id, title: family.title, tools: family.tools.map((tool) => ({ id: tool.id, needs: tool.needs ?? {} })) })),
+    tools: () => families.map((family) => ({ id: family.id, title: family.title, tools: family.tools.map((tool) => ({ id: tool.id, needs: tool.needs ?? {}, ...(tool.when ? { when: tool.when } : {}) })) })),
     services: () => SERVICES.map((service) => ({ ...service })),
     schedules: () => scheduler.list(),
     cancelSchedule: (id) => ({ cancelled: scheduler.cancel(id) }),

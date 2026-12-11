@@ -17,10 +17,9 @@
     },
     {
       "name": "scope",
-      "type": "string",
+      "type": "\"files\" | \"conversation\"",
       "required": false,
-      "description": "Where to search: \"files\" (the default) for the files of your folder, or \"conversation\" for earlier turns of this conversation removed from your context.",
-      "enum": ["files", "conversation"]
+      "description": "Where to search: \"files\" (the default) for the files of your folder, or \"conversation\" for earlier turns of this conversation removed from your context."
     },
     {
       "name": "path",

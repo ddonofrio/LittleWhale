@@ -7,7 +7,7 @@
 // feature over the bridge, with its choices and expiry (host/approvals.mjs), or from DeepSeek Harness's own channel,
 // which can only allow once or reject.
 import { randomUUID } from "node:crypto";
-import { EngineError } from "../errors.mjs";
+import { asEngineError, EngineError } from "../errors.mjs";
 import { answerOf } from "./answer.mjs";
 import { attachmentBlock, filesProblem } from "./attachments.mjs";
 import { answeredOutcome, approvalAnswerProblem, approvalFields, expiresAt, SDK_CHOICES, SDK_OUTCOMES } from "./approvals.mjs";
@@ -532,7 +532,10 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
     },
     async command(name, params = {}) {
       if (closed) throw new EngineError("NODE_CLOSED", `The node "${id}" is closed.`);
-      return bridge.request("command", { name, params });
+      // The runtime's refusal comes back as a plain error with a code; the client gets an EngineError (api.md, "Commands").
+      return bridge.request("command", { name, params }).catch((error) => {
+        throw asEngineError(error);
+      });
     },
     async agents() {
       if (closed) return [];

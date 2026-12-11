@@ -32,7 +32,7 @@ A result is Studio's envelope: `Page: <title> <url>`, a note, and the page's tex
 
 **Needs.** Each tool needs one of the Chrome or Chromium programs of [`chrome.mjs`](chrome.mjs) (Google Chrome, Chromium, Chrome Canary, or Edge in their usual places, or on the PATH). Compile offers the tools only where one is found, and otherwise notes why. They are also not offered, with a note, when `browserAgent` is `off` for the agent or network-egress's `shellNetwork` is `deny`.
 
-**Equivalence classes.** Each tool has `valid` and `live`; `invalid-arguments` where Studio checks arguments; `failure`, `boundary`, and `limits` where the tool has them; and its own parameter groups: `browser_navigate:workspace` and `:history-moves`, `browser_snapshot:full-page` and `:ref`, `browser_click:point`, `browser_type:submit`, `browser_select:checkbox`, `browser_scroll:ref`, `browser_tabs:switch`. `browser_navigate:watched` is manual: to run it, give an agent the browser tools with `browserAgent: "visible"`, ask it to open a page and click a link, and watch the window open and the agent's pointer (Studio's cursor, drawn only in a visible window) move to the link before the page changes.
+**Equivalence classes.** Each tool has `valid` and `live`; `invalid-arguments` where Studio checks arguments; `failure`, `boundary`, and `limits` where the tool has them; and its own parameter groups: `browser_navigate:workspace` and `:history-moves`, `browser_snapshot:full-page` and `:ref`, `browser_click:point`, `browser_type:submit`, `browser_select:checkbox`, `browser_scroll:ref`, `browser_tabs:switch`. `browser_navigate:watched` is manual: a person watches the window open and the agent's pointer (Studio's cursor, drawn only in a visible window) move to a link before the page changes ([manual-tests.md](../../docs/manual-tests.md#a-watched-browser)).
 
 ## How it works
 
@@ -63,13 +63,12 @@ Ported from Unsloth Studio (AGPL-3.0, commit 2453070ae4802f4e14ecffd10e593c613a1
 - `studio/frontend/src/features/browser/agent/page-agent.ts`, as [`page-agent.js`](page-agent.js) with only its types removed;
 - `studio/frontend/src/features/browser/agent/executor.ts` (the action flows, the checks on the page's answers, the texts) and `page-wait.ts`;
 - `studio/backend/core/inference/browser_agent.py` (argument checks, address rules, redirects, workspace files, the result envelope, the limits);
-- the tools' descriptions and parameters, kept in the tool library as Studio defines them.
+- the tools' descriptions and parameters, kept in the tool library as Studio defines them, but the descriptions of `browser_navigate`, `browser_history`, and `browser_tabs`, which LittleWhale adapts ([tools/littlewhale/web](../../../tools/littlewhale/web/)): Studio's speak of its browser panel beside the chat, of the user's history, and of `browser_read_file` and `browser_edit_file`, which the engine does not offer.
 
 Studio runs these tools in its chat client's browser panel, a native web view or a proxied frame; here the engine runs them in a Playwright browser of its own. Its loopback rule (only where the user typed the address in the panel) becomes `browserLocalOrigins`; its file tabs become the environment's files served to the browser; its visit history becomes the history of the agent's own browser; its "Always allow" per chat becomes the approval-flow feature's `always`.
 
 ## Limits
 
-- The descriptions are Studio's and speak of a panel beside the chat and of the user's history; here the panel is the engine's browser and the history is the pages the agent's browser opened. `browser_tabs` names `browser_read_file` and `browser_edit_file`, which the engine does not offer: the file tools read and edit the environment's files.
 - A download is never kept; the result says so. A document that is not HTML (a PDF, plain text) is not read; Studio's note says so.
 - Same-document history (`pushState`, hash changes) moves with `back` and `forward` as the browser moves; the destination of a move the agent did not make itself is unknown and asked about.
 - The page agent shares the page's world: a hostile page can answer in its place. Its answers are bounded and its errors limited to the page agent's own sentences, as in Studio.

@@ -8,6 +8,7 @@
 import { realpath } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { importDsh } from "../../runtime/dsh.mjs";
+import { fileShow } from "../../runtime/shown-files.mjs";
 import { decodeAudio } from "./decode.mjs";
 import { AUDIO_MAX_BYTES, IMAGE_MAX_BYTES, IMAGE_TYPES, mediaName, mediaTypeOf, readInput, saveMedia, TRANSCRIPTION_MAX_BYTES } from "./files.mjs";
 import { matchScore, measure } from "./metrics.mjs";
@@ -62,7 +63,8 @@ export async function apply(ctx, config) {
   async function keep(kind, bytes, declared, fallback, exec, description) {
     const mediaType = mediaTypeOf(bytes, declared, fallback);
     const saved = await saveMedia(environment, mediaName(kind, mediaType), bytes);
-    ctx.littlewhale.emit("show", { what: "file", session: sessionOf(exec), files: [{ path: saved.full, mediaType, description }] });
+    const show = await fileShow({ session: sessionOf(exec), base: environment, files: [{ path: saved.full, mediaType, description }] });
+    if (show) ctx.littlewhale.emit("show", show);
     return { ...saved, mediaType };
   }
 

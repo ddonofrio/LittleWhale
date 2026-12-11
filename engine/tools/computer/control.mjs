@@ -17,7 +17,7 @@ export const CONTROL_HOLD_MS = 20_000;
 const POLL_MS = 250;
 
 /** Said when another session holds the desktop (computer_use.py). */
-export const BUSY_TEXT = "another chat is using the computer; try again when it is done.";
+export const BUSY_TEXT = "another conversation is using the computer; try again when it is done.";
 /** Said when the call was stopped while it waited. */
 export const STOPPED_WAITING_TEXT = "the computer action was stopped.";
 

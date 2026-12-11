@@ -1,0 +1,25 @@
+{
+  "id": "browser_history",
+  "name": "Browser History",
+  "summary": "Searches the pages the agent's browser opened by title or address words, if the user allows it.",
+  "category": "web",
+  "source": "engine/tools/browser/plugin.mjs; adapts Unsloth Studio's browser_history (studio/backend/core/inference/browser_agent.py:282, AGPL-3.0)",
+  "availability": "Offered by the engine's browser family; the history is the pages the agent's own browser opened, where Unsloth Studio's is the user's browser panel.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/browser-history.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "query",
+      "type": "string",
+      "required": false,
+      "description": "Words to match; empty for the latest."
+    },
+    {
+      "name": "limit",
+      "type": "integer",
+      "required": false,
+      "description": "At most this many, up to 50."
+    }
+  ]
+}

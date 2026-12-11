@@ -41,6 +41,8 @@ Tests are written first. A change without a failing test that it makes pass is n
 - Every module has a `README.md` with these sections, in order: what it does; how to use it (its options or its tools, with examples); how it works (the hooks it uses, its state, its files); what it took from which project; its limits.
 - Document the present. Say what the code does, not what it used to do or will do.
 - English, plain words, complete sentences. Name things as the code names them and link the file.
+- [options.md](options.md), [tools.md](tools.md), and the counts table of the [engine's README](../README.md) are generated from the registries and the tool library. Never edit them by hand: run `npm run docs` after changing a feature's options, a tool family, or the library, and commit what it writes. A unit test fails until you do, and another fails on a relative link of the engine's documents that leads nowhere.
+- [api.md](api.md) names every command a module registers and every event it emits; a unit test fails when a new one is not there.
 - A change that alters behavior, structure, or tooling adds an entry to the [development log](../../.agents/notes/README.md) in the same commit.
 
 ## Adding a feature
@@ -61,8 +63,8 @@ The architect adds the feature to [`features/index.mjs`](../features/index.mjs).
 
 A tool family is a set of tools that share an implementation: a folder under [`tools/`](../tools/).
 
-1. Each tool has a JSON file in the repository's [tool library](../../tools/README.md) and a prompt file with the description the model sees.
-2. Write `family.mjs`: the family's id, the tools it runs, what each needs (a binary, a provider, a client capability), and `compile`, which returns the rows that mount them for an agent.
+1. Each tool has a JSON file in the repository's [tool library](../../tools/README.md) and a prompt file with the description the model sees; [`e2e/library.e2e.mjs`](../e2e/library.e2e.mjs) fails until the library shows exactly the description and parameters a model receives, and until each tool the defaults withhold declares `when`, the words that say when the engine offers it.
+2. Write `family.mjs`: the family's id, the tools it runs, what each needs (`needs`: a program on the PATH, a platform, a provider, a service, a client that answers `questions` or `approvals`, or a client that shows a kind of [show event](api.md#show-events), `shows`), and `compile`, which returns the rows that mount them for an agent.
 3. Write the implementation test-first, as a Cordis plugin that registers the tools, or as rows that mount a DeepSeek Harness plugin.
 4. Write the end-to-end tests: for each tool, its classes on the scripted model, and one test where a live small model calls it unaided.
 5. Write the README.

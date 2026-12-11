@@ -46,7 +46,7 @@ export default {
     {
       // `repository` names a remote, not a path, and not an http address the website rules could read; the plugin
       // applies the network-egress feature's website policy to the remote's host itself.
-      id: "repo_clone", paths: [], urls: [], commands: [], readOnly: false,
+      id: "repo_clone", when: "its network is not denied (network-egress shellNetwork)", paths: [], urls: [], commands: [], readOnly: false,
       needs: { binary: "git" },
       classes: [
         { id: "valid", on: "scripted" },

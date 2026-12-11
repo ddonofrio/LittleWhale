@@ -13,6 +13,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { importDsh } from "../../runtime/dsh.mjs";
+import { fileShow } from "../../runtime/shown-files.mjs";
 import { FALLBACK_NOTE } from "../../features/os-sandbox/rule.mjs";
 import { SCREEN_FAILED, screenCode, unsafeCodeText } from "../../features/shell-command-policy/screen.mjs";
 import { snapshotFiles } from "./python-files.mjs";
@@ -95,12 +96,8 @@ export async function apply(ctx, config) {
           const run = await runProcess({ argv, cwd, timeoutMs: PYTHON_TIMEOUT_SECONDS * 1000, signal: exec.signal, env: posix ? process.env : { ...process.env, ...variables } });
           const created = createdFiles(before, snapshotFiles(cwd), relative(cwd, scratch).split("\\").join("/"));
           if (created.files.length) {
-            ctx.get("littlewhale")?.emit("show", {
-              what: "file",
-              session: session ? String(session.id) : null,
-              turn: null,
-              files: created.files.map((file) => ({ path: relative(environment, join(cwd, file.path)).split("\\").join("/"), size: file.size })),
-            });
+            const show = await fileShow({ session: session?.id, base: cwd, files: created.files.map((file) => ({ path: file.path })) });
+            if (show) ctx.get("littlewhale")?.emit("show", show);
           }
           const result = resultOf({ ...run, timeoutSeconds: PYTHON_TIMEOUT_SECONDS });
           const plan = exec.agent ? ctx.get("littlewhaleSandbox")?.planOf?.(exec) : null;

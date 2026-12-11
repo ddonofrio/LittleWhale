@@ -23,7 +23,7 @@ export async function apply(ctx, _config) {
   ctx.tools.register({
     name: "deep_research",
     description: TOOL_DESCRIPTION,
-    parameters: { question: { type: "string", required: true, description: QUESTION_DESCRIPTION } },
+    parameters: { type: "object", properties: { question: { type: "string", description: QUESTION_DESCRIPTION } }, required: ["question"] },
     output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: value }] },
     isConcurrencySafe: () => false,
     async execute(args, exec) {

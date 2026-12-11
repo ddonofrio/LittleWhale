@@ -1,7 +1,7 @@
 // The runs API drives the harness nodes of a run through the engine, here a stand-in that records what it is asked
 // and answers when the test says: opening, answering, steering, interrupting, stopping, interactions, and notices.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -353,14 +353,24 @@ test("a message's images and text files reach the node, and the run keeps what t
   assert.match(refused.value.error, /doc\.pdf is neither an image .* nor a text file/);
 });
 
-test("the files a tool shows go to the journal, and a lead that moves to another session is saved there", async (t) => {
+test("the files a tool shows go to the journal and open from the environment, and a lead that moves to another session is saved there", async (t) => {
   const s = await setUp(t);
   await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Plot it." });
   const node = await s.nodeOpened();
-  node.emit("show", { session: node.session, what: "file", files: [{ path: "plot.png", size: 10 }] });
+  // What the python tool shows of a plot it saved: the engine's one shape of a shown file, its path absolute.
+  const folder = await realpath(join(s.home, "environments", "Chat"));
+  await writeFile(join(folder, "plot.png"), "png-bytes!");
+  node.emit("show", { session: node.session, what: "file", files: [{ path: join(folder, "plot.png"), mediaType: "image/png", description: null, size: 10 }] });
   node.emit("lead-session", { session: "branch-1", previous: node.session });
   const run = await s.until((current) => current.messages.some((message) => message.show) && current.sessions.h === "branch-1");
-  assert.deepEqual(run.messages.find((message) => message.show).show.files, [{ path: "plot.png", size: 10 }]);
+  const [shown] = run.messages.find((message) => message.show).show.files;
+  assert.deepEqual(shown, { path: "plot.png", mediaType: "image/png", size: 10 });
+  const url = `/api/runs/${s.runId}/file?path=${encodeURIComponent(shown.path)}`;
+  const res = { writeHead(status, headers) { Object.assign(this, { status, headers }); }, end(data) { this.body = data; } };
+  await s.api({ method: "GET", url }, res, url.split("?")[0]);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers["content-type"], "image/png");
+  assert.equal(String(res.body), "png-bytes!");
 });
 
 test("a chart, a page, and files given by absolute paths are kept with the run's journal", async (t) => {

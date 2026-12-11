@@ -35,7 +35,12 @@ test("the files a python run creates reach the client as a show event, and its s
   assert.match(h.lastToolResult().text, /^written/);
   const [show] = h.eventsOf("show");
   assert.equal(show.what, "file");
-  assert.deepEqual(show.files, [{ path: "out/plot.png", size: 3 }, { path: "report.csv", size: 8 }]);
+  assert.equal(show.session, h.node.session);
+  const root = await realpath(h.folder);
+  assert.deepEqual(show.files, [
+    { path: join(root, "out", "plot.png"), mediaType: "image/png", description: null, size: 3 },
+    { path: join(root, "report.csv"), mediaType: "text/csv", description: null, size: 8 },
+  ]);
   const files = Object.keys(await h.files());
   assert.ok(files.includes("report.csv"));
   assert.equal(files.filter((path) => path.includes("littlewhale_exec_")).length, 0);

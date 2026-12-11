@@ -21,7 +21,7 @@ test("present records a file as a deliverable and asks the client to show it", a
   const [show] = h.eventsOf("show");
   assert.equal(show.what, "file");
   assert.equal(show.session, h.node.session);
-  assert.deepEqual(show.files, [{ path, description: "The report." }]);
+  assert.deepEqual(show.files, [{ path, mediaType: "text/markdown", description: "The report.", size: 8 }]);
   const record = h.sessionEvents().find((event) => event.type === "deliverables/presented");
   assert.deepEqual(record.data.files, [{ path, description: "The report." }]);
 });

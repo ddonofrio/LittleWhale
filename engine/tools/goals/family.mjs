@@ -19,7 +19,7 @@ export default {
   title: "Goals",
   tools: [
     {
-      id: "create_goal",
+      id: "create_goal", when: "the harness lets it hold goals (goal-mode goals)",
       classes: [
         { id: "valid", on: "scripted" },
         // Without goals for the agent, the tool is not offered and a note says why.
@@ -29,9 +29,9 @@ export default {
         { id: "live", on: "live" },
       ],
     },
-    { id: "get_goal", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "live", on: "live" }] },
+    { id: "get_goal", when: "the harness lets it hold goals (goal-mode goals)", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "live", on: "live" }] },
     {
-      id: "update_goal",
+      id: "update_goal", when: "the harness lets it hold goals (goal-mode goals)",
       classes: [
         { id: "valid", on: "scripted" },
         { id: "invalid-arguments", on: "scripted" },

@@ -65,7 +65,7 @@ export default {
   title: "Research",
   tools: [
     {
-      id: "deep_research", readOnly: true,
+      id: "deep_research", when: "Deep Research is on for it (deep-research-mode deepResearch), its network is not denied, and its client answers questions when research plans need the user's approval", readOnly: true,
       classes: [
         { id: "valid", on: "scripted" },
         { id: "invalid-arguments", on: "scripted" },

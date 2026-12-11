@@ -16,7 +16,7 @@ agents: [{ id: "writer", tools: ["write", "present", "chart", "render_html"], â€
 engine.open({ definition, environment, client: { shows: ["file", "chart", "html"] } })
 ```
 
-`chart` is offered only when the client's `shows` holds `chart`, and `render_html` only when it holds `html`; otherwise a note says so: `The tool chart is not offered to Lead: it needs a client that shows charts (client.shows "chart"), and this node's client does not.`
+`chart` needs a client whose `shows` holds `chart`, and `render_html` one whose `shows` holds `html` (their `needs.shows`, which compile checks as it checks every need); otherwise a note says so: `The tool chart is not offered to Lead: it needs a client that shows charts (client.shows "chart"), and this node's client does not.`
 
 | Tool | Parameters | Classes |
 |---|---|---|
@@ -26,7 +26,7 @@ engine.open({ definition, environment, client: { shows: ["file", "chart", "html"
 
 The `show` events ([api.md](../../docs/api.md#show-events)):
 
-- `present`: `{ what: "file", session, turn, files: [{ path, description }] }`, for each successful call.
+- `present`: a show event of files, each with its description (or `null`), for each successful call; [`show.mjs`](show.mjs) takes the files from the result and [`runtime/shown-files.mjs`](../../runtime/shown-files.mjs) gives them their shape.
 - `chart`: `{ what: "chart", session, call, library: "chart.js@4", title, description, spec }`. `spec` is the parsed configuration, with `type: "area"` turned into `line` with `fill: true` on each dataset that does not say otherwise; `description` is `null` when not given. The model reads the configuration back as JSON. A spec that is not JSON, or lacks `type` or `data`, is refused with Kilo Code's advice to write a mermaid block for diagrams instead, and nothing is drawn.
 - `render_html`: `{ what: "html", session, call, title, html, sandbox: "allow-scripts", network }`. `html` is the document as the model wrote it; `title` is trimmed and cut at 120 characters, or `null`; `network` says whether the page's code fetches, loads from, opens a socket to, or navigates to an address (Unsloth Studio's test). The model reads `Rendered HTML canvas: <title>. Do not call render_html again in this response unless the user asks for changes. For a later user request for a new canvas, call render_html once.`; empty code is refused with `render_html requires a non-empty code string.` A second `render_html` in one turn is the tool-call-caps feature's (once per turn by default).
 

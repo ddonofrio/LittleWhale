@@ -1,0 +1,25 @@
+{
+  "id": "analyze_audio",
+  "name": "Analyze Audio",
+  "summary": "Measures an audio file of the agent's folder: duration, loudness, true peak, clipping, and where the sound starts and ends; with expected text it also transcribes it and scores the match.",
+  "category": "media",
+  "source": "engine/tools/media/plugin.mjs; adapts Unsloth Studio's analyze_audio (studio/backend/studio_mcp/tools/audio.py:664, AGPL-3.0)",
+  "availability": "Offered by the engine's media family; expected_text needs a speech-to-text model (services.transcription), and formats other than WAV need ffmpeg. Unsloth Studio's ids and Audio history are not part of it.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/analyze-audio.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "audio",
+      "type": "string",
+      "required": true,
+      "description": "The audio file to measure, in your folder."
+    },
+    {
+      "name": "expected_text",
+      "type": "string",
+      "required": false,
+      "description": "The words the audio should say; adds the transcript and match_score, 1.0 when every word matches and null when the texts are too long to align."
+    }
+  ]
+}

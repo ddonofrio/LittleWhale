@@ -27,6 +27,6 @@ The tools, the sandbox, and the escalation prompt are DeepSeek Harness's (MIT).
 
 ## Limits
 
-- `pwsh` is tested only for being unavailable off Windows; its `valid` and `live` classes are manual.
+- `pwsh` is tested only for being unavailable off Windows; its `valid` and `live` classes are run by hand on Windows ([manual-tests.md](../../docs/manual-tests.md#powershell)).
 - The sandbox lets a command write in the system's temporary folders, which lie outside the environment, and read anywhere; `workdir` may name a folder outside the environment, where writes are denied.
 - Output too long for the result is spilled to a file in the temporary folder; the tool-result-limits feature owns where it goes.

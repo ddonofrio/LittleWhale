@@ -57,7 +57,7 @@ export default {
   title: "Code",
   tools: [
     {
-      id: "run_code",
+      id: "run_code", when: "its tools are presented as programs (tool-presentation toolPresentation ptc)",
       classes: [
         { id: "valid", on: "scripted" },
         { id: "invalid-arguments", on: "scripted" },

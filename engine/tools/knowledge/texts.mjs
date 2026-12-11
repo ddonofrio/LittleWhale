@@ -9,6 +9,7 @@
 // Kilo Code (MIT, commit 7c44bcc): packages/opencode/src/kilocode/tool/semantic-search.ts (the path check's message).
 import { readFileSync } from "node:fs";
 import { descriptionOf } from "../agents/texts.mjs";
+import { schemaOfType } from "../library.mjs";
 
 /** The repository's root, which holds prompts/ and tools/. */
 const ROOT = new URL("../../../", import.meta.url);
@@ -134,10 +135,11 @@ export function searchParameters(scopes = SCOPES) {
   const out = {};
   for (const item of parameters) {
     if (item.name === "path" && !scopes.includes("files")) continue;
+    const schema = schemaOfType(item.type);
     out[item.name] = {
-      type: item.type,
+      ...schema,
+      ...(schema.enum ? { enum: schema.enum.filter((value) => scopes.includes(value)) } : {}),
       ...(item.required ? { required: true } : {}),
-      ...(item.enum ? { enum: item.enum.filter((value) => scopes.includes(value)) } : {}),
       description: item.description,
     };
   }

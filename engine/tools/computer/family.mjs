@@ -26,7 +26,7 @@ export default {
   title: "Computer",
   tools: [
     {
-      id: "computer",
+      id: "computer", when: "the harness lets it use the computer (computer-use-policy computerUse) and one of its models sees images",
       // The Cua Driver's tools and its permission checks are macOS's; on Windows and Linux it is not offered.
       needs: { platform: "darwin" },
       classes: [

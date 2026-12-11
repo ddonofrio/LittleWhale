@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { problemsOfFamily } from "../../definition/options.mjs";
-import render, { NOT_SHOWN, PLUGIN, TOOLS_PLUGIN } from "./family.mjs";
-import { showOfPresent } from "./show.mjs";
+import render, { PLUGIN, TOOLS_PLUGIN } from "./family.mjs";
+import { filesOfPresent } from "./show.mjs";
 
 test("the render family is a sound declaration", () => {
   assert.deepEqual(problemsOfFamily(render), []);
@@ -14,31 +14,27 @@ test("present mounts tool-present and the family's plugin, which asks the client
   assert.deepEqual(out.surface, { present: { from: "present" } });
 });
 
-test("chart and render_html are mounted in the tools plugin when the client shows charts and pages", () => {
+test("chart and render_html are mounted in the tools plugin", () => {
   const out = render.compile({ agent: { name: "Lead" }, tools: ["chart", "render_html"], client: { shows: ["chart", "html"] } });
   assert.deepEqual(out.preset, [{ id: "littlewhale-render-tools", name: TOOLS_PLUGIN, config: { tools: ["chart", "render_html"] } }]);
   assert.deepEqual(Object.keys(out.surface), ["chart", "render_html"]);
-  assert.deepEqual(out.notes, []);
+  assert.deepEqual(out.notes ?? [], []);
 });
 
-test("a tool the client cannot draw is not offered, and a note says what the client must show", () => {
-  const out = render.compile({ agent: { name: "Lead" }, tools: ["present", "chart", "render_html"], client: { shows: ["chart"] } });
-  assert.deepEqual(Object.keys(out.surface), ["present", "chart"]);
-  assert.deepEqual(out.notes, [NOT_SHOWN("render_html", "Lead", "html")]);
-  assert.equal(out.notes[0], 'The tool render_html is not offered to Lead: it needs a client that shows HTML pages (client.shows "html"), and this node\'s client does not.');
+test("chart and render_html declare the kind the client must show as a need", () => {
+  const needs = Object.fromEntries(render.tools.map((tool) => [tool.id, tool.needs ?? {}]));
+  assert.deepEqual(needs, { present: {}, chart: { shows: "chart" }, render_html: { shows: "html" } });
 });
 
-test("a present result becomes a show event of its files, keeping only paths and descriptions", () => {
-  assert.deepEqual(showOfPresent({ session: "s", value: { turn: 2, files: [{ path: "/a.md", description: "A.", extra: 1 }, { path: "/b.md" }] } }), {
-    what: "file",
-    session: "s",
-    turn: 2,
-    files: [{ path: "/a.md", description: "A." }, { path: "/b.md" }],
-  });
+test("a present result gives its files with their descriptions", () => {
+  assert.deepEqual(filesOfPresent({ turn: 2, files: [{ path: "/a.md", description: "A.", extra: 1 }, { path: "/b.md" }] }), [
+    { path: "/a.md", description: "A." },
+    { path: "/b.md", description: null },
+  ]);
 });
 
-test("a present result without files shows nothing", () => {
-  assert.equal(showOfPresent({ session: "s", value: { files: [] } }), null);
-  assert.equal(showOfPresent({ session: "s", value: { files: [{ path: "" }] } }), null);
-  assert.deepEqual(showOfPresent({ value: { files: [{ path: "/a" }] } }), { what: "file", session: null, turn: null, files: [{ path: "/a" }] });
+test("a present result without files gives none", () => {
+  assert.deepEqual(filesOfPresent({ files: [] }), []);
+  assert.deepEqual(filesOfPresent({ files: [{ path: "" }] }), []);
+  assert.deepEqual(filesOfPresent(undefined), []);
 });

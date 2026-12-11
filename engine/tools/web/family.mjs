@@ -58,7 +58,7 @@ export default {
       ],
     },
     {
-      id: "web_search", readOnly: true,
+      id: "web_search", when: "its network is not denied (network-egress shellNetwork) and the search backend is set up (web-search)", readOnly: true,
       classes: [
         { id: "valid", on: "scripted" },
         // The encyclopedia answers when the results page finds nothing or fails.

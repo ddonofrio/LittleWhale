@@ -14,7 +14,7 @@ export default {
   title: "Skills",
   tools: [
     {
-      id: "skill",
+      id: "skill", when: "the harness's skills are on for it (skills skillsEnabled)",
       readOnly: true,
       classes: [
         { id: "valid", on: "scripted" },
@@ -33,7 +33,7 @@ export default {
       ],
     },
     {
-      id: "create_skill",
+      id: "create_skill", when: "the harness's skills are on for it and it may create skills (skills skillCreate)",
       classes: [
         { id: "valid", on: "scripted" },
         { id: "invalid-arguments", on: "scripted" },

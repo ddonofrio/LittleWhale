@@ -31,12 +31,12 @@ export default {
   title: "Unreal Editor",
   tools: [
     {
-      id: "unsloth_game_tools.GameTemplateTools",
+      id: "unsloth_game_tools.GameTemplateTools", when: "it is given an MCP server named unreal that the harness starts, whose call_tool then runs the toolset's tools",
       // `defaults`: a parameter Epic asks a default for that the schema lets be left out is filled and sent once more.
       classes: [...shared, { id: "dotted-name", on: "scripted" }, { id: "defaults", on: "scripted" }],
     },
     {
-      id: "unsloth_level_tools.LevelSaveTools",
+      id: "unsloth_level_tools.LevelSaveTools", when: "it is given an MCP server named unreal that the harness starts, whose call_tool then runs the toolset's tools",
       classes: [...shared, { id: "invalid-arguments", on: "scripted" }, { id: "unknown-name", on: "scripted" }, { id: "boundary", on: "scripted" }],
     },
   ],

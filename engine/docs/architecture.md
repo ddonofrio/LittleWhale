@@ -51,6 +51,7 @@ A definition is a plain JSON value that says everything about a harness; [concep
   options:   { "<feature id>": { "<option id>": value } },
   agentOptions: { "<agent id>": { "<feature id>": { "<option id>": value } } },   // for options a feature lets differ per agent
   services:  { "<service id>": { providerId, modelId, …settings } },               // models that are not chat models (below)
+  mcpServers: [{ name, transport, command | url }],                                 // MCP servers the node starts; agents name them in their own mcpServers
 }
 ```
 
@@ -82,12 +83,14 @@ export default {
 // tools/<id>/family.mjs
 export default {
   id, title,
-  tools: [{ id, needs: { binary, provider, client, platform }, paths: ["file_path", { arg: "input", as: "patch" }], urls: ["url"], commands: ["command"], readOnly: true, classes: [...] }],
+  tools: [{ id, needs: { binary, platform, provider, service, client, shows }, paths: ["file_path", { arg: "input", as: "patch" }], urls: ["url"], commands: ["command"], readOnly: true, classes: [...] }],
   compile({ definition, agent, tools, options, paths }) {
     return { root: [rows], preset: [rows], surface: { "<tool id>": { from: "<name the plugin registers>" } }, notes: [] };
   },
 };
 ```
+
+`needs` says what must be there for compile to offer a tool: `binary`, a program on the PATH (or a list, any one of which will do); `platform`, `posix`, `win32`, or `darwin`; `provider`; `service`, a [service](#services-models-that-are-not-chat-models) the definition names; `client`, a client that answers `questions` or `approvals`; `shows`, a client whose `client.shows` names a kind of show event, such as `chart` or `html`. A tool whose need is missing is left out, and a note says which need and why.
 
 A tool declares what its arguments name, so that rules read it instead of keeping their own lists of argument names ([`definition/arguments.mjs`](../definition/arguments.mjs)): `paths` are the arguments that hold a path, each an argument name, a dotted path with `[]` for every item of a list (`files[].path`), or `{ arg, as }` with `as` one of `path`, `glob` (the fixed folder before the first wildcard is the path), or `patch` (the paths an `apply_patch` text names); `urls` the arguments that hold an address; `commands` those that hold a shell command's text; `readOnly` that the tool changes nothing. The environment, permission-rules, and risk-classifier features read them; a tool that names none is left out of their path and address checks.
 
@@ -159,11 +162,14 @@ The runtime labels every request with headers naming the session, the turn, the 
 [`runtime/`](../runtime/) holds what every feature shares inside the child:
 
 - **`dsh.mjs`**: the one place that imports DeepSeek Harness's built packages, by their path under `vendor/deepseek`.
+- **`framing.mjs`**: the bridge's messages, one JSON value per line, shared with the host.
 - **`bridge.mjs`**: the `littlewhale` service above.
 - **`health.mjs`**: reports the rows that loaded and the ones that did not.
-- **`tool-surface.mjs`**: the tool executor of each agent's preset. It decides which tools the model sees, under which name and description, and maps each call back to the plugin that runs it. Tool plugins register what they register; the surface shows the agent only the tools its definition lists.
+- **`live.mjs`**: the `stream` and `agent` messages the host turns into events, and the host's `steer`, `stop`, `interrupt`, and `agents`.
+- **`tool-surface.mjs`** and **`surface.mjs`**: the tool executor of each agent's preset. It decides which tools the model sees, under which name and description, and maps each call back to the plugin that runs it. Tool plugins register what they register; the surface shows the agent only the tools its definition lists.
 - **`lead.mjs`**: puts the node's root agent on its preset, and again on resume.
 - **`headers.mjs`**: labels model requests for the gateway.
+- **`shown-files.mjs`**: the one shape of a `show` event of files, which every tool that shows files builds with it.
 - **`services.mjs`**: `littlewhaleServices`, which reaches the definition's services through the gateway (above).
 
 A feature's plugin uses DeepSeek Harness's hooks ([the table](../../vendor/deepseek/docs/event-producer-consumer.md)):
@@ -184,12 +190,12 @@ The engine adds no package of its own. It uses Node's built-in modules and, thro
 
 | Package | Used by | For |
 |---|---|---|
-| DeepSeek Harness's own packages | `runtime/`, `host/` | The loop, sessions, tools, the SDK client |
-| `@modelcontextprotocol/server`, `@modelcontextprotocol/node`, `zod`, dependencies of DeepSeek Harness's MCP client (through `runtime/dsh.mjs` `importDshDependency`) | `features/mcp/e2e/fixture-server.mjs` | The MCP server the end-to-end tests run |
+| DeepSeek Harness's own packages | `runtime/`, `features/`, `tools/` (through `runtime/dsh.mjs` `importDsh`), `host/`, `index.mjs` | The loop, sessions, tools, the SDK client, and the recurrence rules of schedules |
+| `@modelcontextprotocol/server`, `@modelcontextprotocol/node`, `zod`, dependencies of DeepSeek Harness's MCP client (through `runtime/dsh.mjs` `importDshDependency`) | `features/mcp/e2e/fixture-server.mjs`, `tools/unreal/e2e/unreal-server.mjs` | The MCP servers the end-to-end tests run |
 | `playwright-core`, a dependency of the `@playwright/mcp` that DeepSeek Harness's experimental Playwright plugin installs (through `runtime/dsh.mjs` `importDshDependencyOf`), driving a Chrome or Chromium of the machine | `tools/browser/plugin.mjs` | The browser the browser tools drive |
 | Node's `node:sqlite`, with its full-text search (FTS5) | `tools/knowledge/store.mjs` | The knowledge index: passages searched by words; vectors are kept beside them and compared in JavaScript |
 | `@trycua/cua-driver`, the Cua Driver that DeepSeek Harness's experimental `computer-use-cua-driver-native` plugin installs (through `runtime/dsh.mjs` `importDshDependency`), run in the node's process | `tools/computer/cua.mjs` | The desktop the `computer` tool sees and controls: screenshots, pointer, keys, windows, apps, and the macOS permission check |
-| `sharp`, a dependency of DeepSeek Harness's local attachment store (through `runtime/dsh.mjs` `importDshDependency`) | `tools/computer/picture.mjs` | Resizing screenshots, their grey pixels, the pointer drawn on them, and JPEG encoding |
+| `sharp`, a dependency of DeepSeek Harness's local attachment store (through `runtime/dsh.mjs` `importDshDependency`) | `tools/computer/picture.mjs`, `features/computer-use-policy/e2e/policy.e2e.mjs` | Resizing screenshots, their grey pixels, the pointer drawn on them, and JPEG encoding; a test reads a screenshot's pixels |
 
 ## What the engine does not do
 

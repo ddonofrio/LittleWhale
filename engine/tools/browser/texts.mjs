@@ -1,6 +1,8 @@
-// The browser tools' model-facing descriptions and parameters, read from the tool library, where they are kept as
-// Unsloth Studio defines them (tools/vendor/unsloth-studio/web/browser-*.json, prompts/vendor/unsloth-studio/tools/
-// browser-*.md). A parameter whose library type lists its values (`"Enter" | "Escape"`) becomes a string with an enum.
+// The browser tools' model-facing descriptions and parameters, read from the tool library: most are kept as Unsloth
+// Studio defines them (tools/vendor/unsloth-studio/web/browser-*.json, prompts/vendor/unsloth-studio/tools/
+// browser-*.md); the three whose Studio text speaks of its browser panel beside the chat, and of file tools the engine
+// does not offer, are LittleWhale's adaptations (tools/littlewhale/web, prompts/littlewhale/tools). A parameter whose
+// library type lists its values (`"Enter" | "Escape"`) becomes a string with an enum.
 import { readFileSync } from "node:fs";
 import { descriptionOf } from "../agents/texts.mjs";
 
@@ -13,6 +15,9 @@ export const TOOL_IDS = [
   "browser_select", "browser_scroll", "browser_press_key", "browser_evaluate", "browser_screenshot", "browser_history", "browser_tabs",
 ];
 
+/** The tools whose descriptions are LittleWhale's adaptations of Studio's. */
+export const ADAPTED = ["browser_navigate", "browser_history", "browser_tabs"];
+
 /**
  * A tool's library file and prompt file, relative to the repository's root and to prompts/.
  * @param {string} id
@@ -20,6 +25,7 @@ export const TOOL_IDS = [
  */
 export function libraryFiles(id) {
   const slug = id.replace(/_/g, "-");
+  if (ADAPTED.includes(id)) return { file: `tools/littlewhale/web/${slug}.json`, prompt: `littlewhale/tools/${slug}.md` };
   return { file: `tools/vendor/unsloth-studio/web/${slug}.json`, prompt: `vendor/unsloth-studio/tools/${slug}.md` };
 }
 

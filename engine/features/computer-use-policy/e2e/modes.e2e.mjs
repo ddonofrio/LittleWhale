@@ -23,7 +23,7 @@ test("under the full permission mode calls run without asking, and a stop by the
   assert.equal(approvals(h).length, 0);
   assert.match(first.text, /^Done: Take a screenshot\./);
   assert.match(stopped.text, /the user moved the pointer into a corner of the screen/);
-  assert.equal(refused.text, "Error: the user stopped computer use in this chat, so nothing was done. Do not try again; tell the user they can allow it again by approving your next computer call, or by resuming computer use.");
+  assert.equal(refused.text, "Error: the user stopped computer use in this conversation, so nothing was done. Do not try again; tell the user they can allow it again by approving your next computer call, or by resuming computer use.");
   assert.deepEqual(await inputs(h), []);
 });
 

@@ -1,12 +1,12 @@
 {
   "id": "notebook_execute",
   "name": "Notebook Execute",
-  "summary": "Runs one cell of a Jupyter notebook in VS Code's kernel and returns its outputs.",
+  "summary": "Runs one code cell of a Jupyter notebook (.ipynb file) in a Python kernel the engine starts, and saves its outputs into the notebook.",
   "category": "code",
-  "source": "packages/opencode/src/kilocode/tool/notebook-host.ts:189",
-  "availability": "Offered only in the VS Code client when experimental.native_notebook_tools is true in the config. Like every built-in tool, it is hidden from agents whose permission rules deny it.",
-  "experimental": true,
-  "prompt": "vendor/kilo/tools/notebook-execute.md",
+  "source": "engine/tools/notebooks/plugin.mjs; adapts Kilo Code's notebook_execute (packages/opencode/src/kilocode/tool/notebook-host.ts:189, MIT)",
+  "availability": "Offered by the engine's notebooks family where Jupyter is installed; it runs the cell in a kernel it starts, where Kilo Code uses the kernel the user selected in VS Code.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/notebook-execute.md",
   "guidance": [],
   "parameters": [
     {

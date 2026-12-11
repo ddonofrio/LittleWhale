@@ -1,11 +1,10 @@
 // The media family's model-facing texts: each tool's description and parameters, and the sentences its results and
-// refusals say. generate_image's and generate_video's descriptions are their prompt files under
-// prompts/littlewhale/tools (front matter and the "Parameters" section left out) and their parameters their library
-// files under tools/littlewhale/media, so the libraries show exactly what the model reads. generate_audio,
-// transcribe, and analyze_audio are Unsloth Studio's MCP server tools ported onto a provider: their descriptions
-// keep Unsloth Studio's sentences (prompts/vendor/unsloth-studio/mcp-server/tools/*.md, commit 2453070, AGPL-3.0)
-// where they still hold, without the parts about Unsloth Studio's own galleries, ids, and loaded models, which the
-// engine has none of.
+// refusals say. Every tool's description is its prompt file under prompts/littlewhale/tools (front matter and the
+// "Parameters" section left out) and its parameters its library file under tools/littlewhale/media, so the libraries
+// show exactly what the model reads. generate_audio, transcribe, and analyze_audio are Unsloth Studio's MCP server
+// tools ported onto a provider: their descriptions keep Unsloth Studio's sentences
+// (prompts/vendor/unsloth-studio/mcp-server/tools/*.md, commit 2453070, AGPL-3.0) where they still hold, without the
+// parts about Unsloth Studio's own galleries, ids, and loaded models, which the engine has none of.
 import { readFileSync } from "node:fs";
 
 /** The repository's root, which holds prompts/ and tools/. */
@@ -42,38 +41,13 @@ export const GENERATE_IMAGE = library("generate-image.md", "generate-image.json"
 export const GENERATE_VIDEO = library("generate-video.md", "generate-video.json");
 
 /**
- * generate_audio: Unsloth Studio's speak and clone workflows. The first sentence is LittleWhale's; "speak text in the
- * voice of reference … reference_text is its transcript" is Unsloth Studio's.
+ * generate_audio, transcribe, and analyze_audio: LittleWhale's adaptations of Unsloth Studio's MCP server tools
+ * (tools/littlewhale/media, prompts/littlewhale/tools). generate_audio's first sentence is LittleWhale's; "speak text
+ * in the voice of reference … reference_text is its transcript" is Unsloth Studio's.
  */
-export const GENERATE_AUDIO = {
-  description: "Speak text aloud with the speech model and save the audio as a file. With reference, an audio file of your folder, speak text in the voice of that clip (reference_text is its transcript, which helps). Write instructions for the delivery, such as \"calm and slow\" or \"an excited child\".",
-  parameters: {
-    text: { type: "string", required: true, description: "The words to speak." },
-    instructions: { type: "string", description: "How to say it: tone, pace, emotion, accent." },
-    reference: { type: "string", description: "An audio file of your folder whose voice to speak in. Leave empty for the model's own voice." },
-    reference_text: { type: "string", description: "What is said in the reference clip." },
-  },
-};
-
-/** transcribe: Unsloth Studio's description, its own speech-to-text and translation left out. */
-export const TRANSCRIBE = {
-  description: "Transcribe speech from an audio file of your folder with the speech-to-text model.\n``timestamps`` adds segments, each with its start and end in seconds; some models refuse it.\n``expected_text`` adds match_score: 1 minus the word error rate against it, so 1.0 when every word matches; it is null when the texts are too long to align (over 50 million word pairs; in Chinese, Japanese and Thai each character counts as a word).",
-  parameters: {
-    audio: { type: "string", required: true, description: "The audio file to transcribe, in your folder." },
-    language: { type: "string", description: "The language spoken, as an ISO 639-1 code such as \"en\". Leave empty to detect it." },
-    timestamps: { type: "boolean", description: "Also return segments with their times." },
-    expected_text: { type: "string", description: "The words the audio should say; adds match_score, 1.0 when every word matches and null when the texts are too long to align." },
-  },
-};
-
-/** analyze_audio: Unsloth Studio's description, its ids and Audio history left out. */
-export const ANALYZE_AUDIO = {
-  description: "Measure a clip: its duration, integrated loudness (LUFS), true peak (dBTP), clipped samples and where the sound starts and ends.\n``audio`` is an audio file of your folder, such as one generate_audio saved.\nWith ``expected_text`` the clip is also transcribed by the speech-to-text model, and match_score is 1 minus the word error rate, or null when the texts are too long to align.",
-  parameters: {
-    audio: { type: "string", required: true, description: "The audio file to measure, in your folder." },
-    expected_text: { type: "string", description: "The words the audio should say; adds the transcript and match_score, 1.0 when every word matches and null when the texts are too long to align." },
-  },
-};
+export const GENERATE_AUDIO = library("generate-audio.md", "generate-audio.json");
+export const TRANSCRIBE = library("transcribe.md", "transcribe.json");
+export const ANALYZE_AUDIO = library("analyze-audio.md", "analyze-audio.json");
 
 /** Characters of a prompt a result repeats (Unsloth Studio `_PROMPT_ECHO_CHARS`, generate_image_tool.py). */
 export const PROMPT_ECHO_CHARS = 300;

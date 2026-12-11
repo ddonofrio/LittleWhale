@@ -11,12 +11,9 @@
   "parameters": [
     {
       "name": "agents",
-      "type": "array",
+      "type": "array<string>",
       "required": false,
-      "description": "Names of the agents to wait for, as list_agents shows them; omit to wait for any subagent you launched.",
-      "items": {
-        "type": "string"
-      }
+      "description": "Names of the agents to wait for, as list_agents shows them; omit to wait for any subagent you launched."
     },
     {
       "name": "timeout_ms",
