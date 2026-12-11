@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkDefinition } from "../../engine/definition/check.mjs";
+import { agentCodes, NAME } from "../../engine/features/agent-definition/rules.mjs";
 import { matchPreset } from "../../engine/definition/presets.mjs";
 import { features } from "../../engine/features/index.mjs";
 import { families } from "../../engine/tools/index.mjs";
@@ -11,7 +12,7 @@ import { readBuiltins } from "../builtins.mjs";
 import { harnessDefinition } from "../harness-definition.mjs";
 import { promptSection } from "../public/agent.js";
 import { normalizeHarness } from "../public/harness.js";
-import { TOOLS, normalizeSwarm, requiredTools } from "../public/swarm.js";
+import { TOOLS, launchableAgents, normalizeSwarm, requiredTools } from "../public/swarm.js";
 import { normalizeWorkflow } from "../public/workflow.js";
 import { readPrompt } from "../prompt-library.mjs";
 import { migrateToolPaths } from "../tool-consolidation.mjs";
@@ -100,6 +101,25 @@ test("a swarm is kept as saved, and gives its agents every swarm tool they list"
       assert.deepEqual(withheld, [], `${swarm.name}: ${agent.name} lists only swarm tools the swarm allows`);
     }
   }
+});
+
+test("every swarm's launchable agents, its own and other projects', go by distinct readable codes, in the engine and in the Web", () => {
+  const byId = new Map(agents.map((agent) => [agent.id, agent]));
+  const checked = new Set();
+  for (const swarm of swarms) {
+    const { id, folder, ...stored } = swarm;
+    const normalized = normalizeSwarm(stored);
+    if (!normalized.subagents.enabled) continue;
+    const members = normalized.agents.map((member) => byId.get(member.agentId));
+    const engine = agentCodes(members);
+    const launchable = normalized.subagents.agentIds.filter((agentId) => members.some((agent) => agent.id === agentId));
+    const codes = launchable.map((agentId) => engine.get(agentId));
+    assert.equal(new Set(codes).size, codes.length, `${swarm.name}: launchable agents have distinct codes (${codes.join(", ")})`);
+    for (const code of codes) assert.match(`${code}-1`, NAME, `${swarm.name}: ${code} makes an instance name`);
+    assert.deepEqual(launchableAgents(normalized, members).map((entry) => entry.code), codes, `${swarm.name}: the Web shows the engine's codes`);
+    checked.add(folder.join("/"));
+  }
+  assert.ok([...checked].some((folder) => folder.startsWith("Vendor/Kilo")), "the Kilo swarms are checked");
 });
 
 test("a harness runs swarms that exist and is a definition the engine accepts as saved", () => {

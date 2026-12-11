@@ -7,7 +7,7 @@
 // are the subagents and agent-messaging features'; this plugin only names and records.
 import { randomUUID } from "node:crypto";
 import { importDsh } from "../../runtime/dsh.mjs";
-import { agentCode, instanceName, LEAD_NAME } from "./rules.mjs";
+import { instanceName, LEAD_NAME } from "./rules.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-agents";
@@ -154,7 +154,7 @@ export async function apply(ctx, config) {
      * @returns {{ ok: true, name: string, release: () => void } | { ok: false, code: string, message: string }}
      */
     reserveName(agentId, requested) {
-      const result = instanceName(config.agents[agentId]?.code ?? agentCode(agentId), takenNames(), requested);
+      const result = instanceName(config.agents[agentId]?.code ?? "agent", takenNames(), requested);
       if (!result.ok) return result;
       reserved.add(result.name);
       return { ...result, release: () => reserved.delete(result.name) };

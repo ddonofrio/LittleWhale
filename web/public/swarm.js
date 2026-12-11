@@ -180,20 +180,32 @@ export function missingTools(swarm, agents, options) {
 }
 
 /**
- * The code each agent goes by in tool calls: its name in lower case, letters and digits joined by hyphens, and a
- * number after it when another agent already has that code.
+ * The code each agent goes by in tool calls, as the engine gives it (engine/features/agent-definition/rules.mjs
+ * `agentCodes`): its name in lower case with accents dropped, letters and digits joined by hyphens, starting with a
+ * letter, at most 26 characters; an agent whose code an earlier agent has takes the next number no agent goes by.
  * @returns {Map<string, string>} agent id → code
  */
 export function agentCodes(agents) {
+  const LENGTH = 26;
+  const bases = agents.map((agent) => {
+    let code = agent.name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!code) return "agent";
+    if (!/^[a-z]/.test(code)) code = `a-${code}`;
+    return code.slice(0, LENGTH).replace(/-+$/, "");
+  });
+  const taken = new Set(bases);
+  const claimed = new Set();
   const codes = new Map();
-  const taken = new Set();
-  for (const agent of agents) {
-    const base = agent.name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "agent";
+  agents.forEach((agent, index) => {
+    const base = bases[index];
     let code = base;
-    for (let n = 2; taken.has(code); n += 1) code = `${base}-${n}`;
-    taken.add(code);
+    if (claimed.has(base)) {
+      for (let n = 2; taken.has(code); n += 1) code = `${base.slice(0, LENGTH - String(n).length - 1).replace(/-+$/, "")}-${n}`;
+      taken.add(code);
+    }
+    claimed.add(base);
     codes.set(agent.id, code);
-  }
+  });
   return codes;
 }
 
