@@ -207,3 +207,27 @@ test("the predefined Workflow Wizard, given a model, is a definition the engine 
   assert.deepEqual(built.definition.agents[0].tools.length, agent.tools.length);
   assert.deepEqual(built.notes, []);
 });
+
+test("a harness's models for other jobs and MCP servers go into the definition, the servers' secrets beside the keys", () => {
+  const harness = saved({
+    services: { embeddings: { providerId: LOCAL.id, modelId: "bge", dimensions: 384 }, image: { providerId: "99999999-9999-4999-8999-999999999999", modelId: "gone" } },
+    mcpServers: [
+      { name: "files", transport: "stdio", command: "node", args: ["server.mjs"], agentIds: [HELPER.id] },
+      { name: "web", title: "Web", transport: "http", url: "https://x.test/mcp" },
+      { name: "off", transport: "http", url: "https://y.test/mcp", enabled: false },
+    ],
+  });
+  const { definition, secrets, notes } = build(harness, { mcpSecrets: { files: { env: { TOKEN: "t" }, headers: {} }, off: { env: {}, headers: { Authorization: "x" } } } });
+  assert.deepEqual(definition.services, { embeddings: { providerId: LOCAL.id, modelId: "bge", dimensions: 384 } });
+  assert.ok(definition.providers.some((provider) => provider.id === LOCAL.id), "a service's provider joins the definition");
+  assert.ok(notes.some((note) => /image model gone no longer exists/.test(note)));
+  assert.deepEqual(definition.mcpServers, [
+    { name: "files", transport: "stdio", command: "node", args: ["server.mjs"] },
+    { name: "web", title: "Web", transport: "http", url: "https://x.test/mcp" },
+  ]);
+  assert.deepEqual(Object.fromEntries(definition.agents.map((agent) => [agent.name, agent.mcpServers])), { Coder: ["web"], Helper: ["files", "web"] });
+  assert.deepEqual(secrets["mcp:files"], { env: { TOKEN: "t" }, headers: {} });
+  assert.equal(secrets["mcp:off"], undefined, "a server turned off gets nothing");
+  const checked = checkDefinition(definition, { features, families });
+  assert.deepEqual(checked.problems, []);
+});

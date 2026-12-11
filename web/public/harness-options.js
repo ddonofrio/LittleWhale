@@ -9,6 +9,34 @@ export const DEFAULT_PRESET = "littlewhale";
 /** The group of a feature the engine lists under none. */
 const OTHER_GROUP = { id: "other", title: "Other" };
 
+/**
+ * The control the form draws for each kind of option, and for each kind of field of a `rules` option, in a few
+ * words. harnesses.js draws one control per entry; an option or field of a kind not listed here has no control.
+ */
+export const CONTROLS = { toggle: "switch", select: "list", number: "number field", slider: "slider", text: "text field", list: "editor of lines", rules: "table of rules" };
+export const FIELD_CONTROLS = { toggle: "check box", select: "list", number: "number field", slider: "number field", text: "text field", list: "text field of items separated by commas" };
+
+/**
+ * The options and fields of a registry's features that the form has no control for, as `feature/option` or
+ * `feature/option/field` with their kind. Empty when every one has a control.
+ * @param {{ id: string, options: object[] }[]} features
+ * @returns {string[]}
+ */
+export function missingControls(features) {
+  const missing = [];
+  for (const feature of features) {
+    for (const option of feature.options) {
+      if (!Object.hasOwn(CONTROLS, option.kind)) missing.push(`${feature.id}/${option.id} (${option.kind})`);
+      if (option.kind === "rules" && !(option.fields ?? []).length) missing.push(`${feature.id}/${option.id} (rules without fields)`);
+      for (const field of option.fields ?? []) {
+        if (!Object.hasOwn(FIELD_CONTROLS, field.kind)) missing.push(`${feature.id}/${option.id}/${field.id} (${field.kind})`);
+        else if (field.kind === "select" && !field.choices?.length) missing.push(`${feature.id}/${option.id}/${field.id} (select without choices)`);
+      }
+    }
+  }
+  return missing;
+}
+
 /** The fields of an option (or of a field of a `rules` option) a form draws from; `presets` and `from` stay out. */
 const OPTION_FIELDS = ["id", "kind", "label", "help", "min", "max", "unlimited", "choices", "fields", "maxItems", "maxLength", "perAgent", "advanced", "when"];
 
@@ -316,4 +344,54 @@ export function newRule(option) {
       }
     }),
   );
+}
+
+/**
+ * What a user may do to a live agent of a harness, from the harness's values: each control shows only when the
+ * harness turns its feature on for that agent. `agentId` null for the harness's own values.
+ * @param {{ options: object, agentOptions?: object }} harness
+ * @param {string | null} agentId
+ * @returns {{ permissionMode: boolean, planMode: boolean, goal: boolean, compact: boolean, workingDirectory: boolean,
+ *   fileHistory: boolean, revert: boolean, transcriptImport: boolean, startMode: string | null }}
+ */
+export function liveControls(harness, agentId = null) {
+  const value = (featureId, optionId) => effectiveValue(harness, agentId, featureId, optionId);
+  const has = (featureId) => Object.hasOwn(harness.options ?? {}, featureId);
+  const history = value("file-history-revert", "fileHistory");
+  return {
+    permissionMode: value("permission-modes", "sessionModeOverride") === true,
+    startMode: value("permission-modes", "permissionMode") ?? null,
+    planMode: value("plan-mode", "planMode") === true,
+    goal: value("goal-mode", "goals") === true,
+    compact: has("compaction-triggers"),
+    workingDirectory: has("project-workspace"),
+    fileHistory: typeof history === "string" && history !== "off",
+    revert: typeof history === "string" && history !== "off" && value("file-history-revert", "revert") === true,
+    transcriptImport: value("session-store", "transcriptImport") === true,
+  };
+}
+
+/** The permission modes a live session may be put in, in the words the form uses. */
+export const PERMISSION_MODES = [
+  { id: "read-only", label: "Read only" },
+  { id: "ask", label: "Ask before everything" },
+  { id: "auto", label: "Ask about what is risky" },
+  { id: "rules", label: "Follow the rules" },
+  { id: "off", label: "Ask about nothing, classify shells" },
+  { id: "full", label: "Ask about nothing" },
+];
+
+/**
+ * What something cost, in a line: dollars (or tokens alone, counted in tokens only), requests, and the models that
+ * have no price. Null without a cost.
+ * @param {{ requests: number, tokens: object, cost: number | null, unpriced: string[], estimated: number } | null} cost
+ */
+export function costText(cost) {
+  if (!cost || !cost.requests) return null;
+  const tokens = Object.values(cost.tokens ?? {}).reduce((sum, n) => sum + (n || 0), 0);
+  const money = typeof cost.cost === "number" ? `$${cost.cost < 0.01 && cost.cost > 0 ? cost.cost.toFixed(4) : cost.cost.toFixed(2)}` : null;
+  const parts = [money, `${cost.requests} request${cost.requests === 1 ? "" : "s"}`, `${tokens.toLocaleString("en")} tokens`];
+  if (cost.estimated) parts.push(`${cost.estimated} estimated`);
+  const unpriced = cost.unpriced?.length ? `; no price for ${cost.unpriced.join(", ")}` : "";
+  return `${parts.filter(Boolean).join(" · ")}${unpriced}`;
 }

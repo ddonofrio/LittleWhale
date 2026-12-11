@@ -20,7 +20,7 @@ import { engineFamilies } from "./engine-tools.mjs";
 import { migrateToolPaths } from "./tool-consolidation.mjs";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 import { CUSTOM, CUSTOM_APIS, catalogEntry } from "./public/provider-catalog.js";
-import { convertOldHarness } from "./harness-definition.mjs";
+import { convertOldHarness, definitionServer } from "./harness-definition.mjs";
 import { isOldHarness, normalizeHarness } from "./public/harness.js";
 import { completeAgentOptions, completeOptions, optionRegistry } from "./public/harness-options.js";
 import { normalizeSwarm } from "./public/swarm.js";
@@ -30,17 +30,17 @@ import { WIZARD, readBuiltins } from "./builtins.mjs";
 import { wizardApi } from "./wizard-api.mjs";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
-const port = Number(process.env.PORT ?? 5173);
-const host = process.env.HOST ?? "127.0.0.1";
-const home = process.env.LITTLEWHALE_HOME ?? join(homedir(), ".littlewhale");
-const stateFile = join(home, "desktop.json");
-const providersFile = join(home, "providers.json");
-const modelSettingsFile = join(home, "model-settings.json");
-const agentsFile = join(home, "agents.json");
-const swarmsFile = join(home, "swarms.json");
-const harnessesFile = join(home, "harnesses.json");
-const workflowsFile = join(home, "workflows.json");
-const wizardFile = join(home, "wizard.json");
+// The LittleWhale home folder and its state files, set by `startWebServer`.
+let home;
+let stateFile;
+let providersFile;
+let modelSettingsFile;
+let agentsFile;
+let swarmsFile;
+let harnessesFile;
+let workflowsFile;
+let wizardFile;
+let mcpSecretsFile;
 const types = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -65,39 +65,96 @@ let writing = Promise.resolve(); // serializes updates of the state files
 const serialize = (task) => (writing = writing.catch(() => {}).then(task));
 /**
  * The server's engine, started once on the LittleWhale home folder, where DeepSeek Harness's sessions of earlier
- * runs already are. It is loaded here rather than imported, so the server starts whatever state the engine is in;
- * it rejects, with the reason, when it cannot start, such as when DeepSeek Harness is not built.
+ * runs already are. It is loaded rather than imported, so the server starts whatever state the engine is in; it
+ * rejects, with the reason, when it cannot start, such as when DeepSeek Harness is not built.
  */
-const engine = import("../engine/index.mjs").then(({ createEngine }) =>
-  createEngine({ home, log: (level, message) => level !== "debug" && console.error(`LittleWhale engine (${level}): ${message}`) }),
-);
-engine.catch((error) => console.error(`LittleWhale: the engine could not start. ${error?.message ?? error}`));
+let engine;
 /** The engine, or null when it could not start. */
 const startedEngine = () => engine.catch(() => null);
 /**
  * The engine's option registry as the harness form draws it (web/public/harness-options.js): the groups of
- * features with their options, and the presets with their values. Null when the engine could not start.
+ * features with their options, the presets with their values, and the services a harness may name with the tools
+ * each enables. Null when the engine could not start.
  */
-const harnessRegistry = engine.then((started) => optionRegistry(started.options(), started.presets()), () => null);
-const handleRuns = runsApi({ home, readJson, json, writeState, serialize, readWorkflows: () => listWorkflows(), runtimeContext: () => runtimeContext(), engine: () => engine });
-const handleWizard = wizardApi({
-  json,
-  readJson,
-  runs: handleRuns,
-  readProviders: () => readProviders(),
-  readWorkflows: () => listWorkflows(),
-  readWizardModel: async () => (await readWizardState()).model ?? null,
-  setWizardModel: (model) => serialize(() => writeState(wizardFile, { model })),
-});
-// Closing the server closes the runs' nodes and the engine; running runs go on at the next start.
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.once(signal, () => {
-    handleRuns
-      .closeAll()
-      .then(() => engine.then((started) => started.close(), () => {}))
-      .finally(() => process.exit(0));
-    setTimeout(() => process.exit(0), 8000).unref();
+let harnessRegistry;
+let handleRuns;
+let handleWizard;
+
+/**
+ * Start the server: the engine on the LittleWhale home folder, then HTTP on `host` and `port`. `clock` times the
+ * engine's schedules (engine/docs/api.md, "Schedules"), so a test can move time; the system's by default.
+ * Resolves with `{ url, close }`; `close` stops the runs' nodes, the engine, and the HTTP server.
+ * @param {{ home?: string, port?: number, host?: string, clock?: object }} [options]
+ */
+export async function startWebServer(options = {}) {
+  home = options.home ?? process.env.LITTLEWHALE_HOME ?? join(homedir(), ".littlewhale");
+  const port = Number(options.port ?? process.env.PORT ?? 5173);
+  const host = options.host ?? process.env.HOST ?? "127.0.0.1";
+  stateFile = join(home, "desktop.json");
+  providersFile = join(home, "providers.json");
+  modelSettingsFile = join(home, "model-settings.json");
+  agentsFile = join(home, "agents.json");
+  swarmsFile = join(home, "swarms.json");
+  harnessesFile = join(home, "harnesses.json");
+  workflowsFile = join(home, "workflows.json");
+  wizardFile = join(home, "wizard.json");
+  mcpSecretsFile = join(home, "mcp-secrets.json");
+  engine = import("../engine/index.mjs").then(({ createEngine }) =>
+    createEngine({ home, log: (level, message) => level !== "debug" && console.error(`LittleWhale engine (${level}): ${message}`), ...(options.clock ? { clock: options.clock } : {}) }),
+  );
+  engine.catch((error) => console.error(`LittleWhale: the engine could not start. ${error?.message ?? error}`));
+  harnessRegistry = engine.then((started) => ({ ...optionRegistry(started.options(), started.presets()), services: serviceList(started) }), () => null);
+  handleRuns = runsApi({ home, readJson, json, writeState, serialize, readWorkflows: () => listWorkflows(), runtimeContext: () => runtimeContext(), engine: () => engine });
+  handleWizard = wizardApi({
+    json,
+    readJson,
+    runs: handleRuns,
+    readProviders: () => readProviders(),
+    readWorkflows: () => listWorkflows(),
+    readWizardModel: async () => (await readWizardState()).model ?? null,
+    setWizardModel: (model) => serialize(() => writeState(wizardFile, { model })),
   });
+  const server = createServer(serve);
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, resolve);
+  });
+  const url = `http://${host.includes(":") ? `[${host}]` : host}:${server.address().port}`;
+  // Agents reach the API at this address: the Workflow Wizard, through its shell.
+  process.env.LITTLEWHALE_URL = url;
+  let closing = null;
+  const close = () =>
+    (closing ??= (async () => {
+      await new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      });
+      await handleRuns.closeAll().catch(() => {});
+      await engine.then((started) => started.close(), () => {});
+    })());
+  return { url, close };
+}
+
+/**
+ * The services a harness may name, each with the tools that need it (engine.services(), engine.tools()).
+ * @returns {{ id: string, title: string, summary: string, tools: string[] }[]}
+ */
+function serviceList(started) {
+  const tools = started.tools().flatMap((family) => family.tools);
+  return (started.services?.() ?? []).map((service) => ({ ...service, tools: tools.filter((tool) => tool.needs?.service === service.id).map((tool) => tool.id) }));
+}
+
+// Run as a program, the server starts on LITTLEWHALE_HOME, HOST, and PORT; closing it closes the runs' nodes and the
+// engine, and running runs go on at the next start.
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const started = await startWebServer();
+  console.log(`LittleWhale Web: ${started.url}`);
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.once(signal, () => {
+      started.close().finally(() => process.exit(0));
+      setTimeout(() => process.exit(0), 8000).unref();
+    });
+  }
 }
 
 /** How long a provider's model listing is reused for the definitions of runs, in milliseconds. */
@@ -137,10 +194,10 @@ async function runtimeContext() {
       if (!toolIds.has(path)) toolIds.set(path, (await readTool(path))?.id ?? path);
     }
   }
-  return { harnesses, swarms, agents, providers, prompts, toolIds, modelSettings, env: process.env, listings: providerListings };
+  return { harnesses, swarms, agents, providers, prompts, toolIds, modelSettings, env: process.env, listings: providerListings, mcpSecrets: await readMcpSecrets() };
 }
 
-createServer(async (req, res) => {
+async function serve(req, res) {
   let path = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
   if (path.startsWith("/api/")) {
     try {
@@ -168,11 +225,7 @@ createServer(async (req, res) => {
   } catch {
     res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Not found");
   }
-}).listen(port, host, () => {
-  // Agents reach the API at this address: the Workflow Wizard, through its shell.
-  process.env.LITTLEWHALE_URL = `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
-  console.log(`LittleWhale Web: http://${host}:${port}`);
-});
+}
 
 /**
  * GET /api/desktop returns the layout; PUT /api/desktop/icons/<id> stores one icon's {x, y};
@@ -941,7 +994,7 @@ async function updateSwarms(change) {
  */
 async function harnessesApi(req, res, path) {
   if (path === "/api/harnesses" && req.method === "GET") {
-    json(res, 200, { harnesses: await listHarnesses() });
+    json(res, 200, { harnesses: withSecretNames(await listHarnesses(), await readMcpSecrets()) });
     return;
   }
   if (path === "/api/harnesses/order" && req.method === "PUT") {
@@ -963,7 +1016,8 @@ async function harnessesApi(req, res, path) {
   if (adds || (route && req.method === "PUT")) {
     const body = await readJson(req, MAX_HARNESS_BODY);
     const fields = isOldHarness(body) ? null : normalizeHarness(body, await knownForHarnesses());
-    if (!fields) {
+    const given = fields ? givenSecrets(body.mcpServers) : null;
+    if (!fields || !given) {
       json(res, 400, { error: HARNESS_SHAPE });
       return;
     }
@@ -972,7 +1026,7 @@ async function harnessesApi(req, res, path) {
       json(res, 503, { error: await engineUnavailable() });
       return;
     }
-    const problems = optionProblems(started, fields);
+    const problems = [...optionProblems(started, fields), ...(await toolProblems(started, fields))];
     if (problems.length) {
       json(res, 400, { error: `Some options cannot take the values given. ${problems.map((problem) => problem.message).join(" ")}`, problems });
       return;
@@ -991,16 +1045,119 @@ async function harnessesApi(req, res, path) {
         return saved;
       });
     });
-    if (saved) json(res, adds ? 201 : 200, saved);
-    else json(res, 404, { error: "No such harness." });
+    if (saved) {
+      const secrets = await updateMcpSecrets(saved.id, (own) => mergeSecrets(own, saved.mcpServers, given));
+      [saved] = withSecretNames([saved], { [saved.id]: secrets });
+      json(res, adds ? 201 : 200, saved);
+    } else json(res, 404, { error: "No such harness." });
     return;
   }
   if (route && req.method === "DELETE") {
     await updateHarnesses((harnesses) => harnesses.filter((harness) => harness.id !== route[1]));
+    await updateMcpSecrets(route[1], () => null);
     json(res, 200, { deleted: route[1] });
     return;
   }
   json(res, 404, { error: "Not found" });
+}
+
+/** Names of a server's environment variables and headers. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const HEADER_NAME = /^[A-Za-z0-9-]{1,128}$/;
+const MAX_SECRET = 8192;
+
+/**
+ * The secrets a harness's request gives its MCP servers, by server name: `{ env, headers }`, each a value by name, an
+ * empty value keeping the saved one; a server given neither keeps all its saved secrets (`null`). Null for the whole
+ * when one is malformed.
+ */
+function givenSecrets(servers = []) {
+  const given = {};
+  for (const server of Array.isArray(servers) ? servers : []) {
+    if (server?.env === undefined && server?.headers === undefined) {
+      given[server?.name] = null;
+      continue;
+    }
+    const part = (value, pattern) => {
+      if (value === undefined) return {};
+      if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+      const entries = Object.entries(value);
+      return entries.every(([key, item]) => pattern.test(key) && typeof item === "string" && item.length <= MAX_SECRET) ? Object.fromEntries(entries) : null;
+    };
+    const env = part(server.env, ENV_NAME);
+    const headers = part(server.headers, HEADER_NAME);
+    if (!env || !headers) return null;
+    given[server.name] = { env, headers };
+  }
+  return given;
+}
+
+/** A harness's saved MCP secrets after a save: each kept server's given values, an empty one keeping the saved. */
+function mergeSecrets(own = {}, servers, given) {
+  const merged = {};
+  for (const server of servers) {
+    const saved = own?.[server.name] ?? { env: {}, headers: {} };
+    const asked = given[server.name];
+    if (asked === null || asked === undefined) {
+      merged[server.name] = saved;
+      continue;
+    }
+    const take = (values, before) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value || before?.[key] || ""]).filter(([, value]) => value));
+    merged[server.name] = { env: take(asked.env, saved.env), headers: take(asked.headers, saved.headers) };
+  }
+  return merged;
+}
+
+/** Each harness with, on each MCP server, the names of its saved secrets: never their values. */
+function withSecretNames(harnesses, secrets) {
+  return harnesses.map((harness) => ({
+    ...harness,
+    mcpServers: (harness.mcpServers ?? []).map((server) => {
+      const own = secrets[harness.id]?.[server.name];
+      return { ...server, secrets: { env: Object.keys(own?.env ?? {}), headers: Object.keys(own?.headers ?? {}) } };
+    }),
+  }));
+}
+
+/** The MCP servers' secrets of every harness, `{ <harness id>: { <server>: { env, headers } } }`, from mcp-secrets.json. */
+async function readMcpSecrets() {
+  try {
+    const stored = JSON.parse(await readFile(mcpSecretsFile, "utf8"));
+    return stored?.harnesses && typeof stored.harnesses === "object" ? stored.harnesses : {};
+  } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+    return {};
+  }
+}
+
+/** Change one harness's MCP secrets (null removes them); readable only by the user, like providers.json. */
+async function updateMcpSecrets(harnessId, change) {
+  let result;
+  await serialize(async () => {
+    const all = await readMcpSecrets();
+    result = change(all[harnessId] ?? {});
+    if (result) all[harnessId] = result;
+    else delete all[harnessId];
+    await writeState(mcpSecretsFile, { harnesses: all });
+  });
+  return result ?? {};
+}
+
+/**
+ * What the engine finds wrong with a harness's models for other jobs and its MCP servers, as `{ path, message }`.
+ */
+async function toolProblems(started, fields) {
+  const services = fields.services ?? {};
+  const servers = (fields.mcpServers ?? []).filter((server) => server.enabled);
+  if (!Object.keys(services).length && !servers.length) return [];
+  const providers = await readProviders();
+  const problems = [];
+  for (const [id, service] of Object.entries(services)) {
+    if (!providers.some((provider) => provider.id === service.providerId)) problems.push({ path: `services.${id}.providerId`, message: `The ${id} model's provider no longer exists; choose another.` });
+  }
+  const named = providers.filter((provider) => Object.values(services).some((service) => service.providerId === provider.id)).map((provider) => ({ id: provider.id, kind: provider.kind, api: "openai", baseURL: "" }));
+  const { problems: found } = started.check({ version: 1, name: "Check", providers: named, agents: [], swarms: [], services, ...(servers.length ? { mcpServers: servers.map(definitionServer) } : {}) });
+  return [...problems, ...found.filter((problem) => /^(services|mcpServers)\b/.test(problem.path))];
 }
 
 const HARNESS_SHAPE =

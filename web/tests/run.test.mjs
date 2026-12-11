@@ -253,3 +253,24 @@ test("questions are answered with options and words of one's own, or dismissed",
   assert.deepEqual(interactionResponse(question, { cancelled: true }), { response: { cancelled: true } });
   assert.ok(interactionResponse(question, { answers: [{ id: "q9", selected: [] }] }).error);
 });
+
+test("a message may carry attachments; one with only attachments stands for them, and a queued one goes out with them", async () => {
+  const { inputMessageFor, normalizeAttachments, queueMessage: queue, sendFromUser: send, unaskedAnswer, scheduledMessage, harnessShow } = await import("../public/run.js");
+  const attachments = normalizeAttachments([{ id: "a1", name: "notes.txt", kind: "text", size: 4 }]);
+  assert.equal(normalizeAttachments([{ id: "a1", name: "x.pdf", kind: "image", mimeType: "application/pdf" }]), null);
+  const sent = send(run, "", "2026-12-09T12:01:00Z", { attachments }).run;
+  assert.equal(sent.messages[0].text, "(notes.txt)");
+  assert.deepEqual(inputMessageFor(sent, "a"), { text: "", attachments });
+  const queued = queue({ ...sent }, "More.", "2026-12-09T12:02:00Z", { attachments }).run;
+  assert.deepEqual(queued.queue[0].attachments, attachments);
+  // A turn nobody asked for: the schedule's message is nobody's input, and its answer follows the arrows.
+  const asked = scheduledMessage(run, "a", { schedule: { id: "s1", title: "Nightly" }, text: "Check." }).run;
+  assert.equal(inputMessageFor(asked, "a").text, "Begin the work you are here to do.");
+  const answered = unaskedAnswer(asked, "a", "Checked.", "2026-12-09T12:03:00Z", { scheduled: { id: "s1", title: "Nightly" } }).run;
+  assert.deepEqual([answered.waitingOn, answered.turn, answered.messages.at(-1).to], [["c"], null, ["c"]]);
+  const shown = harnessShow(run, "a", { kind: "file", files: [{ path: "plot.png", mediaType: "image/png" }, { nope: true }] }).run;
+  assert.deepEqual(shown.messages.at(-1).show, { kind: "file", files: [{ path: "plot.png", mediaType: "image/png" }] });
+  assert.equal(harnessShow(run, "a", { kind: "chart", title: "Sales", description: null, spec: { type: "bar", data: {} } }).run.messages.at(-1).text, "Chart: Sales");
+  assert.deepEqual(harnessShow(run, "a", { kind: "html", title: null, htmlId: "p1", network: true, bytes: 9 }).run.messages.at(-1).show, { kind: "html", title: null, htmlId: "p1", network: true, bytes: 9 });
+  assert.ok(harnessShow(run, "a", { kind: "video" }).error);
+});

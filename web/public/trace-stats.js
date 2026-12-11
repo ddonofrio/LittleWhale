@@ -48,6 +48,7 @@ export function agentTree(events, rootId = null) {
     // The LittleWhale agent behind the session, by the preset it runs: the lead's for the harness's own session.
     const preset = named.get(agent.id) ?? presets?.presets?.[agent.preset ?? (agent.root ? presets.lead : agent.name)] ?? null;
     agent.agentName = preset?.name ?? null;
+    agent.agentId = preset?.agentId ?? null;
     delete agent.preset;
     if (agent.root) agent.name = agent.name || preset?.name || "lead";
     // A subagent whose launch was not seen hangs from the harness's own agent.

@@ -205,13 +205,28 @@ function membersOf(harnessSwarms, agents) {
  * @param {Record<string, object[]>} [input.listings]  provider id → its model listing (web/model-listing.mjs)
  * @param {Record<string, Record<string, number>>} [input.modelSettings]  saved sampling, by model settings key
  * @param {Record<string, string | undefined>} [input.env]  where a provider's key comes from when none is saved
- * @returns {{ definition: object, secrets: Record<string, string>, notes: string[] }}
+ * @param {Record<string, { env?: Record<string, string>, headers?: Record<string, string> }>} [input.mcpSecrets]  this
+ *   harness's MCP servers' secrets, by server name; they go to the engine under `mcp:<name>`
+ * @returns {{ definition: object, secrets: Record<string, unknown>, notes: string[] }}
  */
-export function harnessDefinition({ harness, swarms, agents, providers, prompts, toolIds, runnable = null, features = null, listings = {}, modelSettings = {}, env = {} }) {
+export function harnessDefinition({ harness, swarms, agents, providers, prompts, toolIds, runnable = null, features = null, listings = {}, modelSettings = {}, env = {}, mcpSecrets = {} }) {
   const notes = [];
   const harnessSwarms = harness.swarmIds.map((id) => swarms.find((swarm) => swarm.id === id)).filter(Boolean);
   const members = membersOf(harnessSwarms, agents);
   const used = new Map();
+  // The MCP servers the harness turns on, as the definition declares them; their secrets go apart.
+  const mcpServers = (harness.mcpServers ?? []).filter((server) => server.enabled !== false);
+  // The models for other jobs: each names one of the saved providers, which joins the definition's providers.
+  const services = {};
+  for (const [id, service] of Object.entries(harness.services ?? {})) {
+    const provider = providers.find((item) => item.id === service.providerId);
+    if (!provider) {
+      notes.push(`The provider of the ${id} model ${service.modelId} no longer exists, so this harness has no ${id} model.`);
+      continue;
+    }
+    used.set(provider.id, provider);
+    services[id] = { providerId: provider.id, modelId: service.modelId, ...(Number.isInteger(service.dimensions) ? { dimensions: service.dimensions } : {}) };
+  }
 
   const definitionAgents = members.map((agent) => {
     const models = [];
@@ -251,7 +266,8 @@ export function harnessDefinition({ harness, swarms, agents, providers, prompts,
       .map((item) => (item.text ?? prompts.get(item.path) ?? "").trim())
       .filter(Boolean)
       .join("\n\n");
-    return { id: agent.id, name: agent.name, description: agent.description ?? "", toolDescription: agent.toolDescription ?? "", models, prompt, tools };
+    const servers = mcpServers.filter((server) => server.agentIds === null || server.agentIds.includes(agent.id)).map((server) => server.name);
+    return { id: agent.id, name: agent.name, description: agent.description ?? "", toolDescription: agent.toolDescription ?? "", models, prompt, tools, ...(mcpServers.length ? { mcpServers: servers } : {}) };
   });
 
   const definitionProviders = [];
@@ -262,6 +278,10 @@ export function harnessDefinition({ harness, swarms, agents, providers, prompts,
     definitionProviders.push({ id: provider.id, kind: provider.kind, api, baseURL: provider.baseURL || entry?.baseURL || "" });
     const key = provider.apiKey || (entry?.keyEnv ? env[entry.keyEnv] : "") || "";
     if (key) secrets[provider.id] = key;
+  }
+  for (const server of mcpServers) {
+    const own = mcpSecrets[server.name];
+    if (own && (Object.keys(own.env ?? {}).length || Object.keys(own.headers ?? {}).length)) secrets[`mcp:${server.name}`] = { env: { ...own.env }, headers: { ...own.headers } };
   }
 
   const definitionSwarms = harnessSwarms.map((swarm) => ({
@@ -285,8 +305,17 @@ export function harnessDefinition({ harness, swarms, agents, providers, prompts,
     swarms: definitionSwarms,
     options,
     ...(Object.keys(agentOptions).length ? { agentOptions } : {}),
+    ...(Object.keys(services).length ? { services } : {}),
+    ...(mcpServers.length ? { mcpServers: mcpServers.map(definitionServer) } : {}),
   };
   return { definition, secrets, notes };
+}
+
+/** An MCP server as a definition declares it (engine/definition/README.md, `mcpServers`). */
+export function definitionServer(server) {
+  const title = server.title ? { title: server.title } : {};
+  if (server.transport === "http") return { name: server.name, ...title, transport: "http", url: server.url };
+  return { name: server.name, ...title, transport: "stdio", command: server.command, args: [...server.args], ...(server.cwd ? { cwd: server.cwd } : {}) };
 }
 
 /**

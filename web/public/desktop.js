@@ -11,6 +11,7 @@ import { openMenu } from "/menu.js";
 import { renderMyLittleWhale } from "/my-little-whale.js";
 import { isActive } from "/run.js";
 import { elapsed, openRun, openRunView, playSvg, runStatus, watchRuns } from "/runs.js";
+import { openSchedules, schedulesSvg } from "/schedules.js";
 import { openWindow } from "/window.js";
 import { WIZARD_WORKFLOW, openWizard, wizardSvg } from "/wizard.js";
 import { openWorkflowById } from "/workflows.js";
@@ -31,6 +32,13 @@ const ICONS = [
     svg: wizardSvg(),
     position: { x: 148, y: 28 },
     open: () => openWizard(),
+  },
+  {
+    id: "schedules",
+    label: "Schedules",
+    svg: schedulesSvg(),
+    position: { x: 148, y: 176 },
+    open: () => openSchedules(),
   },
 ];
 const DRAG_THRESHOLD = 4; // pixels the pointer must travel before a press becomes a drag

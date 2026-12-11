@@ -6,6 +6,7 @@ import { validValue } from "../../engine/definition/options.mjs";
 import { PRESETS, matchPreset, presetValues } from "../../engine/definition/presets.mjs";
 import { features, groupOf } from "../../engine/features/index.mjs";
 import {
+  missingControls,
   agentTabs,
   anyAgentValue,
   changedCounts,
@@ -211,4 +212,22 @@ test("a new rule holds a value its option takes", () => {
   const rulesOptions = featuresOf(ENGINE).flatMap((feature) => feature.options.filter((option) => option.kind === "rules"));
   assert.ok(rulesOptions.length > 0);
   for (const option of rulesOptions) assert.ok(validValue(option, [newRule(option)]), option.id);
+});
+
+test("every option of the engine, and every field of a rules option, has a control in the form", () => {
+  assert.deepEqual(missingControls(features), []);
+  // A kind the form does not know is found, and so is a field of an unknown kind.
+  assert.deepEqual(missingControls([{ id: "f", options: [{ id: "a", kind: "color" }, { id: "b", kind: "rules", fields: [{ id: "c", kind: "date" }] }] }]), ["f/a (color)", "f/b/c (date)"]);
+});
+
+test("a live harness's controls show only for the features its values turn on, an agent's own values first", async () => {
+  const { costText, liveControls } = await import("../public/harness-options.js");
+  const harness = {
+    options: { "permission-modes": { permissionMode: "rules", sessionModeOverride: true }, "plan-mode": { planMode: false }, "goal-mode": { goals: true }, "compaction-triggers": {}, "file-history-revert": { fileHistory: "call-history", revert: false } },
+    agentOptions: { a: { "plan-mode": { planMode: true } } },
+  };
+  assert.deepEqual(liveControls(harness, null), { permissionMode: true, startMode: "rules", planMode: false, goal: true, compact: true, workingDirectory: false, fileHistory: true, revert: false, transcriptImport: false });
+  assert.equal(liveControls(harness, "a").planMode, true);
+  assert.equal(costText({ requests: 2, tokens: { input: 10, output: 5 }, cost: 0.004, unpriced: ["local/m"], estimated: 0 }), "$0.0040 · 2 requests · 15 tokens; no price for local/m");
+  assert.equal(costText(null), null);
 });

@@ -31,6 +31,7 @@ import {
   whenHolds,
   whenText,
 } from "/harness-options.js";
+import { editableServer, mcpSection, savedServer, servicesSection } from "/harness-tools.js";
 import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
 import { createSearchSelect } from "/search-select.js";
@@ -181,12 +182,24 @@ async function openHarness(harness) {
   remember.observe(win);
   let swarms = [];
   let agents = [];
+  let providers = [];
+  let models = {};
   let registry;
   try {
-    [swarms, agents] = await Promise.all([request("GET", "/api/swarms").then((answer) => answer.swarms), request("GET", "/api/agents").then((answer) => answer.agents)]);
+    [swarms, agents, providers] = await Promise.all([
+      request("GET", "/api/swarms").then((answer) => answer.swarms),
+      request("GET", "/api/agents").then((answer) => answer.agents),
+      request("GET", "/api/providers").then((answer) => answer.providers),
+    ]);
   } catch (error) {
-    console.warn("LittleWhale: could not load the swarms and agents.", error);
+    console.warn("LittleWhale: could not load the swarms, agents, and providers.", error);
   }
+  // The models the online providers list, for the models of other jobs; a model may also be typed.
+  request("GET", "/api/models")
+    .then((answer) => {
+      for (const vendor of answer.vendors ?? []) for (const model of vendor.models) for (const at of model.providers ?? []) (models[at.id] ??= []).push(at.modelId);
+    })
+    .catch(() => {});
   try {
     registry = await loadRegistry();
   } catch (error) {
@@ -199,10 +212,10 @@ async function openHarness(harness) {
     return;
   }
   delete body.dataset.loading;
-  showForm(win, harness ?? { name: "", swarmIds: [], options: presetOptions(registry), agentOptions: {} }, swarms, agents, registry);
+  showForm(win, harness ?? { name: "", swarmIds: [], options: presetOptions(registry), agentOptions: {}, services: {}, mcpServers: [] }, swarms, agents, registry, { providers, models });
 }
 
-function showForm(win, harness, swarms, agents, registry) {
+function showForm(win, harness, swarms, agents, registry, { providers = [], models = {} } = {}) {
   const body = win.querySelector(".window-body");
   const readOnly = Boolean(harness.builtin);
   body.classList.add("provider-form-body");
@@ -214,6 +227,14 @@ function showForm(win, harness, swarms, agents, registry) {
     <fieldset class="agent-field" data-field="swarms">
       <legend>Swarms</legend>
       <p class="provider-form-note">The swarms this harness runs, at least one. Under each, what the harness inherits from it and enforces while it runs; change it in the swarm.</p>
+    </fieldset>
+    <fieldset class="agent-field" data-field="services">
+      <legend>Models for other jobs</legend>
+      <p class="provider-form-note">Models that are not chat models, for the tools and features that need them. A tool whose model is None is not offered.</p>
+    </fieldset>
+    <fieldset class="agent-field" data-field="mcp">
+      <legend>MCP servers</legend>
+      <p class="provider-form-note">Servers whose tools the harness's agents are given, as mcp__name__tool.</p>
     </fieldset>
     <fieldset class="agent-field harness-options-field" data-field="options">
       <legend>Options</legend>
@@ -246,8 +267,13 @@ function showForm(win, harness, swarms, agents, registry) {
   const changedOnlyBox = form.querySelector('[data-filter="changed"]');
   const allOptionsBox = form.querySelector('[data-filter="all"]');
 
-  // What the form holds: every option's value, and agents' own values.
-  const state = { options: completeOptions(registry, harness.options), agentOptions: structuredClone(harness.agentOptions ?? {}) };
+  // What the form holds: every option's value, agents' own values, the models for other jobs, and the MCP servers.
+  const state = {
+    options: completeOptions(registry, harness.options),
+    agentOptions: structuredClone(harness.agentOptions ?? {}),
+    services: structuredClone(harness.services ?? {}),
+    mcpServers: (harness.mcpServers ?? []).map(editableServer),
+  };
   const allFeatures = featuresOf(registry);
   // Which features show For each agent, and which tab each shows.
   const perAgentOn = new Set(allFeatures.filter((feature) => hasPerAgent(feature) && anyAgentValue(state, feature.id)).map((feature) => feature.id));
@@ -270,6 +296,7 @@ function showForm(win, harness, swarms, agents, registry) {
   });
 
   let chosen = null;
+  let servers = null;
   const swarmIds = () => (chosen ? chosen.value.map((option) => option.id) : harness.swarmIds.filter((id) => swarmById.has(id)));
   chosen = createSearchSelect({
     placeholder: "Search swarms by name or agent",
@@ -278,10 +305,17 @@ function showForm(win, harness, swarms, agents, registry) {
     selected: harness.swarmIds.filter((id) => swarmById.has(id)).map((id) => swarmOption(swarmById.get(id))),
     load: async () => swarms.map(swarmOption),
     below: (option) => inherited(swarmById.get(option.id), agentName),
-    onChange: () => drawDetail(),
+    onChange: () => {
+      drawDetail();
+      servers?.redraw();
+    },
     emptyText: "There is no swarm yet. Add one in Swarms.",
   });
   form.querySelector('[data-field="swarms"] legend').after(chosen.element);
+  form.querySelector('[data-field="services"]').append(servicesSection(state, registry.services ?? [], providers, models));
+  const harnessAgents = () => harnessAgentIds({ swarmIds: swarmIds() }, swarms).map((id) => ({ id, name: agentName(id) }));
+  servers = mcpSection(state, harnessAgents);
+  form.querySelector('[data-field="mcp"]').append(servers.element);
 
   /** After a value changes: the nearest preset, the status line, the counts, and every row's marks. */
   function refresh() {
@@ -622,13 +656,18 @@ function showForm(win, harness, swarms, agents, registry) {
     const members = new Set(harnessAgentIds({ swarmIds: ids }, swarms));
     // Only the agents of the harness's swarms keep values of their own.
     const agentOptions = Object.fromEntries(Object.entries(state.agentOptions).filter(([agentId]) => members.has(agentId)));
-    return normalizeHarness({ name: el.name.value, swarmIds: ids, options: state.options, agentOptions });
+    return normalizeHarness({ name: el.name.value, swarmIds: ids, options: state.options, agentOptions, services: state.services, mcpServers: state.mcpServers.map(savedServer) });
   }
-  const initial = JSON.stringify(fields());
+  /** What a save sends: the fields, with each MCP server's secrets, which the fields leave out. */
+  const saveBody = () => {
+    const current = fields();
+    return current && { ...current, mcpServers: state.mcpServers.map(savedServer) };
+  };
+  const initial = JSON.stringify(saveBody());
 
   /** Save what changed; false, with the server's reason shown, when it is refused. */
   const save = async () => {
-    const current = fields();
+    const current = saveBody();
     // A form closed as it opened saves nothing, so an old copy of a harness never overwrites a newer one.
     if (!current || JSON.stringify(current) === initial) return true;
     const answer = harness.id ? await call("PUT", `/api/harnesses/${harness.id}`, current) : await call("POST", "/api/harnesses", current);
@@ -645,7 +684,7 @@ function showForm(win, harness, swarms, agents, registry) {
     lockBuiltin(win, form, { item: harness, noun: "harness", url: "/api/harnesses", changed: "harnesses-changed" });
     // Read-only, its options can still be browsed: only what would change it stays out of reach.
     form.inert = false;
-    for (const part of [form.querySelector(".harness-name"), chosen.element.querySelector(".chips"), chosen.element.querySelector("input"), presetsButton]) part.inert = true;
+    for (const part of [form.querySelector(".harness-name"), chosen.element.querySelector(".chips"), chosen.element.querySelector("input"), presetsButton, form.querySelector('[data-field="services"]'), form.querySelector('[data-field="mcp"]')]) part.inert = true;
     return;
   }
   el.name.addEventListener("input", () => setWindowTitle(win, el.name.value.trim() || "New Harness"));
@@ -687,8 +726,15 @@ function control(option, get, set, id) {
       return listControl(option, get, set, id);
     case "rules":
       return rulesControl(option, get, set, id);
-    default:
+    case "number":
       return numberControl(option, get, set, id);
+    default: {
+      // A kind the form does not know yet (harness-options.js, CONTROLS): its value is kept and shown, not edited.
+      const note = document.createElement("span");
+      note.className = "provider-form-note";
+      note.textContent = `${valueText(option, get())} (this kind of option cannot be changed here yet)`;
+      return note;
+    }
   }
 }
 

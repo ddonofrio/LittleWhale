@@ -11,8 +11,19 @@ import { dirname, join } from "node:path";
 import { compactionOf, harnessDefinition, leadAgentId } from "./harness-definition.mjs";
 import { UNTRACED, activityOfEvent, agentLine, traceFile, traceLine } from "./trace-log.mjs";
 
-/** What the Web interface answers for its nodes: approvals and questions, both shown in the run's journal. */
-export const CLIENT = { approvals: true, questions: true };
+/**
+ * What the Web interface does for its nodes: it answers approvals and questions, both shown in the run's journal,
+ * and shows what a tool asks to show: files, charts, and HTML pages.
+ */
+export const CLIENT = { approvals: true, questions: true, shows: ["file", "chart", "html"] };
+/** The source DeepSeek Harness's log gives a scheduled task's message (engine/features/scheduling). */
+const SCHEDULED_SOURCE = "littlewhale-scheduling";
+/** What a harness working on a turn nobody in the run asked for is doing. */
+const ON_ITS_OWN = "Working on its own";
+const SCHEDULED_WORK = "Working on a scheduled task";
+
+/** The text parts of an assistant or user message, joined. */
+const textOf = (message) => (Array.isArray(message?.content) ? message.content.filter((part) => part?.type === "text").map((part) => part.text ?? "").join("") : typeof message?.content === "string" ? message.content : "");
 /** Characters of each part of what a model is writing now that the live view keeps, from its end. */
 const LIVE_KEEP = 6000;
 /** What a harness waiting on the user is doing, in a few words. */
@@ -62,16 +73,43 @@ function providerIdsOf(harness, swarms, agents) {
  * @param {(runId: string, nodeId: string, request: object) => Promise<void>} [options.onInteraction]
  * @param {(runId: string, nodeId: string, interactionId: string, outcome: string) => Promise<void>} [options.onInteractionClosed]
  * @param {(runId: string, nodeId: string, notice: {level: string, text: string}) => Promise<void>} [options.onNotice]
+ * @param {(runId: string, nodeId: string, show: object) => Promise<void>} [options.onShow]  a tool asks to show something:
+ *   the engine's `show` event (`what` file, chart, or html)
+ * @param {(runId: string, nodeId: string, start: {schedule: {id: string, title: string} | null, text: string}) => Promise<void>} [options.onUnaskedStart]
+ *   the node's own agent started a turn nobody in the run asked for, a scheduled task's when `schedule` is given
+ * @param {(runId: string, nodeId: string, answer: {text: string, error: boolean, schedule: object | null}) => Promise<void>} [options.onUnaskedAnswer]
+ * @param {(runId: string, nodeId: string, data: object) => Promise<void>} [options.onResearch]  a research run's progress
+ * @param {(run: object, attachment: object) => Promise<{data?: string, text?: string} | null>} [options.readAttachment]
+ *   the content of a message's attachment: an image's base64 data, a file's text
+ * @param {(scheduleId: string) => {id: string, title: string} | null} [options.scheduleOf]  a schedule's title, by id
  */
-export function createRunNodes({ engine: getEngine, context, logFolder, onAnswer, onSession = async () => {}, onInteraction = async () => {}, onInteractionClosed = async () => {}, onNotice = async () => {} }) {
+export function createRunNodes({
+  engine: getEngine,
+  context,
+  logFolder,
+  onAnswer,
+  onSession = async () => {},
+  onInteraction = async () => {},
+  onInteractionClosed = async () => {},
+  onNotice = async () => {},
+  onShow = async () => {},
+  onUnaskedStart = async () => {},
+  onUnaskedAnswer = async () => {},
+  onResearch = async () => {},
+  readAttachment = async () => null,
+  scheduleOf = () => null,
+}) {
   const entries = new Map(); // `${runId}:${nodeId}` -> the open node and what it shows
   const opening = new Map(); // `${runId}:${nodeId}` -> the promise of its entry
   const activity = new Map(); // `${runId}:${nodeId}` -> {detail, interrupted, stopped}: the work in hand
   const generations = new Map(); // runId -> how many times its nodes were closed, so a late open closes again
   const key = (runId, nodeId) => `${runId}:${nodeId}`;
+  /** The runs whose nodes take no scheduled task for now: paused runs. */
+  const heldRuns = new Set();
   const report = (promise) => promise.catch((error) => console.error("LittleWhale: could not record what a harness did.", error));
 
-  async function openEntry(run, workflowNode) {
+  /** What opening a run's harness node takes: the engine, the checked definition, and the request's parts. */
+  async function prepare(run, workflowNode) {
     const engine = await getEngine();
     const saved = await context();
     const harness = saved.harnesses.find((item) => item.id === workflowNode.harnessId);
@@ -80,12 +118,17 @@ export function createRunNodes({ engine: getEngine, context, logFolder, onAnswer
     if (!environment) throw new Error("This run's environment no longer exists.");
     const listings = await saved.listings(providerIdsOf(harness, saved.swarms, saved.agents));
     const runnable = new Set(engine.tools().flatMap((family) => family.tools.map((tool) => tool.id)));
-    const built = harnessDefinition({ ...saved, harness, runnable, features: engine.options(), listings });
+    const built = harnessDefinition({ ...saved, harness, runnable, features: engine.options(), listings, mcpSecrets: saved.mcpSecrets?.[harness.id] ?? {} });
     const checked = engine.check(built.definition);
     if (!checked.ok) throw new Error(cannotStart(checked.problems));
+    return { engine, built, checked, environment };
+  }
+
+  async function openEntry(run, workflowNode, { fresh = false } = {}) {
+    const { engine, built, checked, environment } = await prepare(run, workflowNode);
     const notes = [...built.notes];
     const request = { definition: built.definition, environment: { folder: environment.folder }, secrets: built.secrets, id: engineNodeId(run.id, workflowNode.id), client: CLIENT };
-    const sessionId = run.sessions?.[workflowNode.id];
+    const sessionId = fresh ? null : run.sessions?.[workflowNode.id];
     let node;
     try {
       node = await engine.open(sessionId ? { ...request, session: sessionId } : request);
@@ -97,7 +140,8 @@ export function createRunNodes({ engine: getEngine, context, logFolder, onAnswer
     const definition = checked.definition;
     const lead = leadAgentId(definition);
     const names = new Map(definition.agents.map((agent) => [agent.id, agent.name]));
-    const entry = { node, folder: logFolder(run), writing: Promise.resolve(), live: new Map(), waiting: new Set(), seen: new Set(), work: null };
+    const entry = { node, definition: checked.definition, folder: logFolder(run), writing: Promise.resolve(), live: new Map(), waiting: new Set(), seen: new Set(), work: null, unasked: null, pendingSchedule: null, handover: null };
+    const id = key(run.id, workflowNode.id);
     const write = (line) => {
       entry.writing = entry.writing
         .then(async () => {
@@ -117,10 +161,56 @@ export function createRunNodes({ engine: getEngine, context, logFolder, onAnswer
     };
     node.on("session", ({ session, event }) => {
       if (!event || UNTRACED.has(event.type)) return;
+      if (session === node.session) followLead(event);
       const detail = activityOfEvent(event);
       if (detail) doing(detail);
       write(traceLine(session, event));
     });
+    /**
+     * The lead's turns that nobody in the run asked for: a scheduled task delivered to the open node, a background
+     * job's end that woke it, a goal's round. Each is work of the node until it ends, and its answer goes to the run.
+     */
+    function followLead(event) {
+      if (event.type === "turn/start" && !entry.work && !activity.has(id)) {
+        const work = { detail: ON_ITS_OWN, interrupted: false, stopped: false, unasked: true };
+        activity.set(id, work);
+        entry.work = work;
+        entry.unasked = { work, text: "", schedule: entry.pendingSchedule, told: false };
+        entry.pendingSchedule = null;
+        if (entry.unasked.schedule) {
+          work.detail = SCHEDULED_WORK;
+          entry.unasked.told = true;
+          report(onUnaskedStart(run.id, workflowNode.id, { schedule: entry.unasked.schedule, text: entry.unasked.schedule.text ?? "" }));
+        }
+        return;
+      }
+      const unasked = entry.unasked;
+      if (!unasked) return;
+      if (event.type === "user/message" && !unasked.told) {
+        unasked.told = true;
+        const source = event.data?.source ?? event.data?.message?.source;
+        if (source?.kind === SCHEDULED_SOURCE) {
+          const scheduleId = /Scheduled task (\S+)/.exec(source.summary ?? "")?.[1] ?? "";
+          unasked.schedule = scheduleOf(scheduleId) ?? { id: scheduleId, title: scheduleId };
+          unasked.work.detail = SCHEDULED_WORK;
+          report(onUnaskedStart(run.id, workflowNode.id, { schedule: unasked.schedule, text: textOf(event.data?.message ?? event.data) }));
+        }
+      } else if (event.type === "assistant/message") {
+        const said = textOf(event.data?.message);
+        if (said) unasked.text = said;
+      } else if (event.type === "turn/end") {
+        entry.unasked = null;
+        if (entry.work === unasked.work) entry.work = null;
+        if (activity.get(id) === unasked.work) activity.delete(id);
+        if (unasked.work.interrupted) return;
+        const kind = event.data?.reason?.kind;
+        const error = kind === "error";
+        const { text: _, ...schedule } = unasked.schedule ?? {};
+        const answer = { text: unasked.text || (error ? "The agent stopped with an error." : "(no answer)"), error, schedule: unasked.schedule ? schedule : null };
+        entry.writing.then(() => onUnaskedAnswer(run.id, workflowNode.id, answer)).catch((failure) => console.error("LittleWhale: could not save an answer.", failure));
+        flushDeferred(run.id, workflowNode.id);
+      }
+    }
     node.on("agent", (agent) => {
       if (agent.change !== "started") return;
       const agentId = agent.agentId ?? (agent.session === node.session ? lead : null);
@@ -160,23 +250,33 @@ export function createRunNodes({ engine: getEngine, context, logFolder, onAnswer
       report(onInteractionClosed(run.id, workflowNode.id, id, outcome));
     });
     node.on("notice", ({ level, text }) => notice(text, level));
+    // The lead moved to another session, such as the branch a revert made: the run saves it.
+    node.on("lead-session", ({ session }) => report(onSession(run.id, workflowNode.id, session)));
+    node.on("show", (shown) => {
+      if (["file", "chart", "html"].includes(shown.what)) report(onShow(run.id, workflowNode.id, shown));
+    });
+    node.on("feature", ({ name, data }) => {
+      // The plan's review chose a new session: once the turn ends, the node goes on in a new conversation.
+      if (name === "plan-handover" && typeof data?.text === "string") entry.handover = data.text;
+      else if (name === "research") report(onResearch(run.id, workflowNode.id, data ?? {}));
+    });
     node.on("closed", () => {
-      const id = key(run.id, workflowNode.id);
       if (entries.get(id) === entry) entries.delete(id);
     });
     for (const text of notes) notice(text);
+    if (heldRuns.has(run.id)) node.holdSchedules?.(true);
     await onSession(run.id, workflowNode.id, node.session);
     return entry;
   }
 
-  /** The open node of a run's harness node, opening it when it is not. */
-  async function open(run, workflowNode) {
+  /** The open node of a run's harness node, opening it when it is not; `fresh` opens it on a new session. */
+  async function open(run, workflowNode, { fresh = false } = {}) {
     const id = key(run.id, workflowNode.id);
     if (entries.has(id)) return entries.get(id);
     if (!opening.has(id)) {
       const generation = generations.get(run.id) ?? 0;
       const opened = (async () => {
-        const entry = await openEntry(run, workflowNode);
+        const entry = await openEntry(run, workflowNode, { fresh });
         if ((generations.get(run.id) ?? 0) !== generation) {
           await entry.node.close().catch(() => {});
           throw new Error("The run's harnesses were closed while this one opened.");
@@ -193,8 +293,25 @@ export function createRunNodes({ engine: getEngine, context, logFolder, onAnswer
     return opening.get(id);
   }
 
-  /** Send `text` to a harness node of a run; its answer arrives through `onAnswer`. */
-  function send(run, nodeId, text) {
+  /** A message's attachments as `node.send` takes them: images and files' texts. */
+  async function attachmentsOf(run, attachments) {
+    const images = [];
+    const files = [];
+    for (const attachment of attachments ?? []) {
+      const content = await readAttachment(run, attachment).catch(() => null);
+      if (!content) continue;
+      if (attachment.kind === "image" && content.data) images.push({ data: content.data, mimeType: attachment.mimeType, name: attachment.name });
+      else if (attachment.kind === "text" && typeof content.text === "string") files.push({ name: attachment.name, text: content.text });
+    }
+    return { images, files };
+  }
+
+  /**
+   * Send a harness node of a run what it works on, `{text, attachments}` (or a text); its answer arrives through
+   * `onAnswer`.
+   */
+  function send(run, nodeId, input) {
+    const { text, attachments = [] } = typeof input === "string" ? { text: input } : input;
     const id = key(run.id, nodeId);
     if (activity.has(id)) return;
     const workflowNode = run.workflow.nodes.find((item) => item.id === nodeId);
@@ -209,7 +326,21 @@ export function createRunNodes({ engine: getEngine, context, logFolder, onAnswer
         if (work.interrupted) return;
         entry.folder = logFolder(run);
         entry.work = work;
-        const result = await entry.node.send({ text });
+        const extra = await attachmentsOf(run, attachments);
+        let result = await entry.node.send({ text: text || (extra.files.length || extra.images.length ? "See the attached files." : text), ...(extra.images.length ? { images: extra.images } : {}), ...(extra.files.length ? { files: extra.files } : {}) });
+        // The plan's review handed the plan to a new session: the node goes on in a new conversation from it.
+        while (entry.handover && !work.interrupted) {
+          const handover = entry.handover;
+          entry.handover = null;
+          await entry.writing;
+          await onNotice(run.id, nodeId, { level: "info", text: `${workflowNode.label} goes on in a new conversation, which starts with the plan.` }).catch(() => {});
+          entries.delete(id);
+          await entry.node.close().catch(() => {});
+          entry = await open(run, workflowNode, { fresh: true });
+          entry.folder = logFolder(run);
+          entry.work = work;
+          result = await entry.node.send({ text: handover });
+        }
         await entry.writing;
         const stopped = work.stopped || result.stopped;
         answer = stopped
@@ -224,8 +355,85 @@ export function createRunNodes({ engine: getEngine, context, logFolder, onAnswer
       }
       if (work.interrupted) return;
       await onAnswer(run.id, nodeId, answer).catch((error) => console.error("LittleWhale: could not save an answer.", error));
+      flushDeferred(run.id, nodeId);
     })();
   }
+
+  /** Deliveries that waited for a node's work to end, by node: `[{run, text, schedule}]`. */
+  const deferred = new Map();
+  function flushDeferred(runId, nodeId) {
+    const id = key(runId, nodeId);
+    const waiting = deferred.get(id);
+    if (!waiting?.length || activity.has(id)) return;
+    const next = waiting.shift();
+    if (!waiting.length) deferred.delete(id);
+    deliver(next.run, nodeId, next);
+  }
+
+  /**
+   * Deliver a scheduled task's text into a harness node's own conversation, as a turn of its own nobody in the run
+   * asked for (a task aimed at a new session: a harness node has one conversation). It waits for the node's work.
+   */
+  async function deliver(run, nodeId, { text, schedule }) {
+    const id = key(run.id, nodeId);
+    if (activity.has(id)) {
+      deferred.set(id, [...(deferred.get(id) ?? []), { run, text, schedule }]);
+      return;
+    }
+    const workflowNode = run.workflow.nodes.find((item) => item.id === nodeId);
+    const entry = await open(run, workflowNode);
+    entry.pendingSchedule = { ...schedule, text };
+    entry.node.send({ text }).catch((error) => console.error("LittleWhale: could not deliver a scheduled task.", error));
+  }
+
+  /** Open a run's harness node if it is not open: a node holding a due task's session then takes it. */
+  async function ensureOpen(run, nodeId) {
+    const workflowNode = run.workflow.nodes.find((item) => item.id === nodeId && item.kind === "harness");
+    if (!workflowNode) throw new Error("No such harness in this run.");
+    return open(run, workflowNode);
+  }
+
+  /**
+   * Run a command a feature offers on a run's harness node (engine/docs/api.md, `node.command`), opening the node
+   * when it is not open. Rejects with the engine's error.
+   */
+  async function nodeCommand(run, nodeId, name, params = {}) {
+    const entry = await ensureOpen(run, nodeId);
+    return entry.node.command(name, params);
+  }
+
+  /**
+   * Write a transcript of another tool (a Claude Code or Codex JSONL) as a new session of a run's harness node, which
+   * the node then continues (engine.importSession). The node closes, so its next message opens it there. Resolves
+   * with the engine's `{ session, format, messages, dropped }`.
+   */
+  async function importTranscript(run, nodeId, transcript) {
+    const workflowNode = run.workflow.nodes.find((item) => item.id === nodeId && item.kind === "harness");
+    if (!workflowNode) throw new Error("No such harness in this run.");
+    if (activity.has(key(run.id, nodeId))) throw Object.assign(new Error(`${workflowNode.label} is working; wait until it is done.`), { code: "BUSY" });
+    const { engine, built, environment } = await prepare(run, workflowNode);
+    const imported = await engine.importSession({ definition: built.definition, environment: { folder: environment.folder }, transcript, secrets: built.secrets });
+    const entry = entries.get(key(run.id, nodeId));
+    if (entry) {
+      entries.delete(key(run.id, nodeId));
+      await entry.node.close().catch(() => {});
+    }
+    await onSession(run.id, nodeId, imported.session);
+    return imported;
+  }
+
+  /**
+   * Hold or release the scheduled tasks of a run's nodes (`node.holdSchedules`): a paused run takes none, and what
+   * came due meanwhile is delivered once it runs again. A node opened while the run is held is held too.
+   */
+  function holdSchedules(runId, held) {
+    if (held) heldRuns.add(runId);
+    else heldRuns.delete(runId);
+    for (const [id, entry] of entries) if (id.startsWith(`${runId}:`)) entry.node.holdSchedules?.(held);
+  }
+
+  /** The checked definition of an open node, or null. */
+  const definitionOf = (runId, nodeId) => entries.get(key(runId, nodeId))?.definition ?? null;
 
   /**
    * Stop what the working nodes of a run are doing; their runtimes stay open and their answers are dropped.
@@ -297,6 +505,7 @@ export function createRunNodes({ engine: getEngine, context, logFolder, onAnswer
   /** Close every node of a run, ending what its agents are doing and dropping their answers. */
   async function close(runId) {
     generations.set(runId, (generations.get(runId) ?? 0) + 1);
+    for (const id of [...deferred.keys()]) if (id.startsWith(`${runId}:`)) deferred.delete(id);
     for (const [id, work] of activity) {
       if (!id.startsWith(`${runId}:`)) continue;
       work.interrupted = true;
@@ -331,5 +540,5 @@ export function createRunNodes({ engine: getEngine, context, logFolder, onAnswer
   /** Close every node of every run. */
   const closeAll = () => Promise.all([...new Set([...entries.keys(), ...activity.keys()].map((id) => id.split(":")[0]))].map(close));
 
-  return { send, steer, command, answer, live, sessionOf, interrupt, close, activityOf, busy, clearTraces, closeAll };
+  return { send, steer, command, answer, live, sessionOf, interrupt, close, activityOf, busy, clearTraces, closeAll, deliver, ensureOpen, nodeCommand, definitionOf, importTranscript, holdSchedules };
 }

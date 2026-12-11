@@ -175,7 +175,7 @@ test("harnesses are added, listed, changed, reordered, and removed", async () =>
   assert.deepEqual((await call("GET", "/api/harnesses")).body, { harnesses: [] });
   const created = await call("POST", "/api/harnesses", { name: "Main", swarmIds: [swarm.id] });
   assert.equal(created.status, 201);
-  assert.deepEqual(Object.keys(created.body).sort(), ["agentOptions", "id", "name", "options", "swarmIds"]);
+  assert.deepEqual(Object.keys(created.body).sort(), ["agentOptions", "id", "mcpServers", "name", "options", "services", "swarmIds"]);
   assert.deepEqual(created.body.swarmIds, [swarm.id]);
   assert.deepEqual(created.body.options, littlewhale, "every option left out takes LittleWhale's value");
   const second = await call("POST", "/api/harnesses", { name: "Short", options: { "step-limit": { maxSteps: 5 } } });
@@ -222,11 +222,11 @@ test("a harness stored in the old shape reads as its old preset's values with it
   const expected = structuredClone(presets.find((preset) => preset.id === "kilo").values);
   expected["step-limit"].maxSteps = 12;
   expected["compaction-triggers"].thresholdPercent = 60;
-  assert.deepEqual(read, { id: old.id, name: "Old Kilo", swarmIds: [swarm.id], options: expected, agentOptions: {} }, "a value the engine refuses stays at the preset's");
+  assert.deepEqual(read, { id: old.id, name: "Old Kilo", swarmIds: [swarm.id], options: expected, agentOptions: {}, services: {}, mcpServers: [] }, "a value the engine refuses stays at the preset's");
   const saved = await call("PUT", `/api/harnesses/${old.id}`, read);
   assert.equal(saved.status, 200);
   const again = JSON.parse(await readFile(join(home, "harnesses.json"), "utf8")).harnesses.find((harness) => harness.id === old.id);
-  assert.deepEqual(Object.keys(again).sort(), ["agentOptions", "id", "name", "options", "swarmIds"]);
+  assert.deepEqual(Object.keys(again).sort(), ["agentOptions", "id", "mcpServers", "name", "options", "services", "swarmIds"]);
   await call("DELETE", `/api/harnesses/${old.id}`);
 });
 
@@ -400,4 +400,36 @@ test("the wizard offers LittleWhale's own folder and refuses what cannot start",
   const unknown = await callRaw("POST", "/api/wizard", { providerId: "99999999-9999-4999-8999-999999999999", modelId: "m", folder: wizard.folder, goal: "Compare agents" });
   assert.equal(unknown.status, 404);
   assert.equal((await callRaw("POST", "/api/wizard/99999999-9999-4999-8999-999999999999/finish", { workflowId: "99999999-9999-4999-8999-999999999999" })).status, 404);
+});
+
+test("a harness keeps its MCP servers and models for other jobs, and its servers' secrets apart, saying only which are set", async () => {
+  const provider = await call("POST", "/api/providers", { kind: "custom", name: "Local", baseURL: "http://127.0.0.1:9/v1", api: "openai" });
+  const created = await call("POST", "/api/harnesses", {
+    name: "Tools",
+    services: { embeddings: { providerId: provider.body.id, modelId: "bge-small" } },
+    mcpServers: [{ name: "files", transport: "stdio", command: "node", args: ["server.mjs"], env: { FILES_TOKEN: "secret-1" } }],
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.deepEqual(created.body.services, { embeddings: { providerId: provider.body.id, modelId: "bge-small" } });
+  assert.deepEqual(created.body.mcpServers[0].secrets, { env: ["FILES_TOKEN"], headers: [] });
+  assert.ok(!JSON.stringify((await call("GET", "/api/harnesses")).body).includes("secret-1"), "a secret never leaves the server");
+  assert.ok(!(await readFile(join(home, "harnesses.json"), "utf8")).includes("secret-1"), "nor is it kept with the harness");
+  assert.deepEqual(JSON.parse(await readFile(join(home, "mcp-secrets.json"), "utf8")).harnesses[created.body.id], { files: { env: { FILES_TOKEN: "secret-1" }, headers: {} } });
+  // An empty value keeps the saved one; a name left out drops it; a new one is added.
+  const { secrets, ...server } = created.body.mcpServers[0];
+  const kept = await call("PUT", `/api/harnesses/${created.body.id}`, { ...created.body, mcpServers: [{ ...server, env: { FILES_TOKEN: "", OTHER: "two" } }] });
+  assert.deepEqual(kept.body.mcpServers[0].secrets.env, ["FILES_TOKEN", "OTHER"]);
+  assert.deepEqual(JSON.parse(await readFile(join(home, "mcp-secrets.json"), "utf8")).harnesses[created.body.id].files.env, { FILES_TOKEN: "secret-1", OTHER: "two" });
+  // The engine's problems with a server are the save's.
+  const bad = await call("POST", "/api/harnesses", { name: "Bad", mcpServers: [{ name: "web", transport: "http", url: "ftp://x" }] });
+  assert.equal(bad.status, 400);
+  assert.ok(bad.body.problems.some((problem) => problem.path.startsWith("mcpServers")), JSON.stringify(bad.body));
+  await call("DELETE", `/api/harnesses/${created.body.id}`);
+  assert.equal(JSON.parse(await readFile(join(home, "mcp-secrets.json"), "utf8")).harnesses[created.body.id], undefined);
+});
+
+test("the option registry lists the services a harness may name, with the tools each enables", async () => {
+  const { services } = (await call("GET", "/api/harness/options")).body;
+  assert.deepEqual(services.map((service) => service.id), ["embeddings", "image", "video", "speech", "transcription"]);
+  assert.ok(services[0].tools.includes("embed"));
 });

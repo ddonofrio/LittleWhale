@@ -4193,3 +4193,363 @@ body {
 .form-button[hidden] {
   display: none;
 }
+
+/* A harness's models for other jobs and its MCP servers. */
+.harness-services,
+.harness-mcp,
+.harness-mcp-list {
+  display: grid;
+  gap: 10px;
+}
+
+.harness-service-head {
+  display: grid;
+  grid-template-columns: 120px minmax(120px, 200px) minmax(140px, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.harness-service .harness-help {
+  margin: 2px 0 0 128px;
+}
+
+.harness-mcp-server {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid rgb(189 170 241 / 0.25);
+  border-radius: 8px;
+}
+
+.harness-mcp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+
+.harness-tool-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.harness-tool-field > span:first-child {
+  color: rgb(221 221 221 / 0.65);
+}
+
+.harness-tool-field[hidden] {
+  display: none;
+}
+
+.harness-mcp-agents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.harness-mcp-secrets ul {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.harness-mcp-secrets li {
+  display: flex;
+  gap: 6px;
+}
+
+.harness-mcp-secrets li input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The composer's attachments and the commands offered after "/". */
+.run-composer {
+  position: relative;
+  flex-wrap: wrap;
+}
+
+.run-attached,
+.run-attach-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.run-attached {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.run-attached[hidden],
+.run-attach-note[hidden],
+.run-commands[hidden],
+.run-attach[hidden] {
+  display: none;
+}
+
+.run-attached-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.run-attached-item button {
+  border: 0;
+  background: none;
+  color: var(--lw-light);
+  cursor: default;
+}
+
+.run-attach-note {
+  color: #ff9a9a;
+  font-size: 12px;
+}
+
+.run-attach {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--lw-lilac);
+  cursor: default;
+}
+
+.run-attach:hover,
+.run-attach:focus-visible {
+  outline: none;
+  background: rgb(189 170 241 / 0.15);
+}
+
+.run-attach svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.run-commands {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 100%;
+  z-index: 5;
+  max-height: 220px;
+  overflow: auto;
+  margin: 4px 0 0;
+  padding: 4px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  border-radius: 10px;
+  background: rgb(30 30 34 / 0.97);
+  list-style: none;
+}
+
+.run-command {
+  display: grid;
+  gap: 2px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.run-command[aria-selected="true"] {
+  background: rgb(189 170 241 / 0.2);
+}
+
+.run-command-usage {
+  color: var(--lw-lilac);
+  font-family: ui-monospace, monospace;
+}
+
+.run-command-detail {
+  color: rgb(221 221 221 / 0.65);
+}
+
+/* A message's attachments and the files a harness shows. */
+.run-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.run-attachment {
+  padding: 4px 8px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  border-radius: 8px;
+  background: none;
+  color: var(--lw-light);
+  font-size: 12px;
+  text-decoration: none;
+  cursor: default;
+}
+
+.run-attachment img {
+  display: block;
+  max-width: 220px;
+  max-height: 160px;
+  border-radius: 4px;
+}
+
+/* What a user does to a live harness, and what its turns changed. */
+.run-controls,
+.run-changes {
+  display: grid;
+  gap: 6px;
+}
+
+.run-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.run-control-label {
+  min-width: 120px;
+  color: rgb(221 221 221 / 0.65);
+  font-size: 12px;
+}
+
+.run-control input:not([type="file"]),
+.run-control select {
+  flex: 1;
+  min-width: 120px;
+}
+
+.run-control-status {
+  margin: 0;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.run-control-status.failed {
+  color: #ff9a9a;
+}
+
+.run-turn-changes summary {
+  font-size: 12px;
+}
+
+.run-diff {
+  margin: 0;
+  padding: 12px;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.run-diff-added {
+  color: #8fe3a6;
+}
+
+.run-diff-removed {
+  color: #ff9a9a;
+}
+
+.run-diff-hunk {
+  color: var(--lw-lilac);
+}
+
+/* The Schedules window. */
+.schedules-list {
+  display: grid;
+  gap: 10px;
+}
+
+.schedule {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid rgb(189 170 241 / 0.25);
+  border-radius: 8px;
+}
+
+.schedule dd {
+  white-space: pre-wrap;
+}
+
+.schedule .form-button {
+  justify-self: start;
+}
+
+.schedule-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.schedule-status {
+  color: var(--lw-lilac);
+  font-size: 12px;
+}
+
+.schedule-status.waiting {
+  color: #ffc27a;
+}
+
+.harness-service-head strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.harness-mcp > .harness-small-button,
+.harness-mcp-secrets > .harness-small-button {
+  justify-self: start;
+}
+
+/* What a harness shows: a chart drawn by the Web, a page in a sandboxed frame, a player. */
+.run-chart {
+  margin: 6px 0 0;
+}
+
+.run-chart figcaption {
+  margin-bottom: 4px;
+  color: rgb(221 221 221 / 0.75);
+  font-size: 12px;
+}
+
+.run-chart-svg svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.run-chart-data table {
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.run-chart-data th,
+.run-chart-data td {
+  padding: 2px 8px 2px 0;
+  text-align: left;
+}
+
+.run-page-frame {
+  display: block;
+  width: 100%;
+  height: 320px;
+  margin-top: 6px;
+  border: 1px solid rgb(189 170 241 / 0.35);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.run-shown-player {
+  max-width: 100%;
+}
