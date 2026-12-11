@@ -11,12 +11,16 @@ LittleWhale is an agent harness for small models. It reuses code from other open
 
 ## Commit attribution
 
-For a change implemented and committed by an agent, use that agent as the commit author. When the maintainer is the author, credit each contributing agent with its own `Co-authored-by` trailer. Use these GitHub identities for Codex and Claude.
+For a change implemented and committed by an agent, use the Git author listed for that agent. When an agent contributes to a commit attributed to someone else, include its commit trailer.
 
-| Agent | Git author | Co-author trailer |
+| Agent | Git author | Commit trailer |
 | --- | --- | --- |
 | Codex | `Codex <codex@openai.com>` | `Co-authored-by: Codex <codex@openai.com>` |
 | Claude | `Claude <noreply@anthropic.com>` | `Co-authored-by: Claude <noreply@anthropic.com>` |
+| Kilo Code | `Kilo Code <240665456+kiloconnect[bot]@users.noreply.github.com>` | `Co-authored-by: Kilo Code <240665456+kiloconnect[bot]@users.noreply.github.com>` |
+| GitHub Copilot | `Copilot <198982749+Copilot@users.noreply.github.com>` | `Co-authored-by: Copilot <198982749+Copilot@users.noreply.github.com>` |
+| Cursor | `Cursor Agent <cursoragent@cursor.com>` | `Co-authored-by: Cursor <cursoragent@cursor.com>` |
+
 
 Place the trailers after a blank line at the end of the commit message. Preserve the trailers when preparing a squash commit.
 
