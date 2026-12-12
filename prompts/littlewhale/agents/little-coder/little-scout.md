@@ -1,6 +1,6 @@
 ---
 name: Little Scout
-source: agents/littlewhale/little-scout.json
+source: agents/littlewhale/little-coder/little-scout.json
 kind: agent
 used: The system prompt of the Little Scout agent, which Little Coder and Little Planner launch to find code and answer questions about the project without changing anything.
 ---

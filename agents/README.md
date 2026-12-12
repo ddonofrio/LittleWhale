@@ -1,11 +1,13 @@
 # Agents
 
-Agents that come with LittleWhale, shown in the **Agents** view of the My Little Whale window inside a **LittleWhale** folder, and other projects' in a **Vendor** folder. The user's own agents are kept in `~/.littlewhale/agents.json`; these are predefined, read-only in the view, and can be duplicated into the user's own.
+Agents that come with LittleWhale, shown in the **Agents** view of the My Little Whale window inside a **LittleWhale** folder (one subfolder per group, such as **Little Coder**), and other projects' in a **Vendor** folder. The user's own agents are kept in `~/.littlewhale/agents.json`; these are predefined, read-only in the view, and can be duplicated into the user's own.
 
 ```
 agents/
-  littlewhale/              LittleWhale's own agents
-    <name>.json
+  littlewhale/              LittleWhale's own agents, one subfolder per group
+    little-coder/           Little Coder
+    workflow-wizard/        the Workflow Wizard
+      <name>.json
   vendor/                   other projects' agents, as each project defines them by default
     deepseek-harness/       DeepSeek Harness (MIT)
     kilo/                   Kilo Code (MIT)

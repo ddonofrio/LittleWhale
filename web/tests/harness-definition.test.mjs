@@ -211,7 +211,7 @@ test("a model whose provider is gone is left out and named", () => {
 
 test("the predefined Workflow Wizard, given a model, is a definition the engine runs whole", async () => {
   const read = async (path) => JSON.parse(await readFile(new URL(`../../${path}`, import.meta.url), "utf8"));
-  const [agent, swarm, harness] = await Promise.all(["agents", "swarms", "harnesses"].map((kind) => read(`${kind}/littlewhale/workflow-wizard.json`)));
+  const [agent, swarm, harness] = await Promise.all(["agents", "swarms", "harnesses"].map((kind) => read(`${kind}/littlewhale/workflow-wizard/workflow-wizard.json`)));
   const toolIds = new Map(await Promise.all(agent.tools.map(async (path) => [path, (await readTool(path)).id])));
   const wizard = { ...agent, models: [{ providerId: LOCAL.id, modelId: "local-model", vendor: "Other", effort: null }] };
   const built = harnessDefinition({ harness: { ...harness, ...normalizeHarness(harness) }, swarms: [{ ...swarm, ...normalizeSwarm(swarm, new Set([agent.id])) }], agents: [wizard], providers: [LOCAL], prompts: new Map([[agent.prompts[0].path, "You build workflows."]]), toolIds, runnable: RUNNABLE, features: REGISTRY });

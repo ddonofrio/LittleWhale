@@ -1,6 +1,6 @@
 ---
 name: Little Coder
-source: agents/littlewhale/little-coder.json
+source: agents/littlewhale/little-coder/little-coder.json
 kind: agent
 used: The system prompt of the Little Coder agent, the lead of the Little Coder swarm, which codes on models with small context windows by keeping its own context small and handing work to subagents that start with a fresh one.
 ---

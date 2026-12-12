@@ -1,6 +1,6 @@
 ---
 name: Little Builder
-source: agents/littlewhale/little-builder.json
+source: agents/littlewhale/little-coder/little-builder.json
 kind: agent
 used: The system prompt of the Little Builder agent, which Little Coder launches to make one change of its plan, starting with a fresh context window.
 ---

@@ -10,7 +10,7 @@ prompts/
     unsloth-studio/       Unsloth Studio, AGPL-3.0
   littlewhale/            LittleWhale's own prompts
     tools/                the descriptions of the tools in tools/littlewhale
-    agents/               the prompts of LittleWhale's predefined agents, in agents/littlewhale
+    agents/               the prompts of LittleWhale's predefined agents, in agents/littlewhale, one subfolder per group (little-coder/, workflow-wizard/)
     docs/                 guides agents read, such as how a workflow is built, for the Workflow Wizard
 ```
 

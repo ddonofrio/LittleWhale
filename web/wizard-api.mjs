@@ -1,6 +1,6 @@
 // The Workflow Creator Wizard: the user picks a model, says what a workflow is for, and the Workflow Wizard agent
-// (agents/littlewhale/workflow-wizard.json) builds it: prompts, tools, agents, swarms, harnesses, and the workflow.
-// The wizard is a run like any other: a run of the predefined Workflow Wizard workflow (workflows/littlewhale), the
+// (agents/littlewhale/workflow-wizard/workflow-wizard.json) builds it: prompts, tools, agents, swarms, harnesses, and the workflow.
+// The wizard is a run like any other: a run of the predefined Workflow Wizard workflow (workflows/littlewhale/workflow-wizard), the
 // user and the Workflow Wizard harness with an arrow each way, launched through the runs API (runs-api.mjs) in an
 // environment whose folder is LittleWhale's source. Its run shows on the desktop, logs to the "Workflow Wizard" log
 // group, and is talked to, queued to, steered, interrupted, and stopped through /api/runs. The agent reaches the

@@ -1,6 +1,6 @@
 ---
 name: Workflow Wizard
-source: agents/littlewhale/workflow-wizard.json
+source: agents/littlewhale/workflow-wizard/workflow-wizard.json
 kind: agent
 used: The system prompt of the Workflow Wizard agent, which the Workflow Creator Wizard runs to build a workflow from what the user wants.
 ---

@@ -89,7 +89,8 @@ test("an agent keeps library prompts by path and section, each once", async () =
 test("predefined items show in LittleWhale's folder, then in each project's under Vendor", async () => {
   for (const kind of ["agents", "swarms", "harnesses", "workflows"]) {
     const items = (await callRaw("GET", `/api/${kind}`)).body[kind].filter((item) => item.builtin);
-    assert.deepEqual(items[0].folder, ["LittleWhale"], `${kind}: LittleWhale's own come first`);
+    assert.equal(items[0].folder[0], "LittleWhale", `${kind}: LittleWhale's own come first`);
+    assert.deepEqual([...new Set(items.filter((item) => item.folder[0] === "LittleWhale").map((item) => item.folder[1]))], ["Little Coder", "Workflow Wizard"], `${kind}: one folder per group`);
     const projects = [...new Set(items.filter((item) => item.folder[0] === "Vendor").map((item) => item.folder[1]))];
     assert.deepEqual(projects, ["DeepSeek Harness", "Kilo", "Unsloth Studio"], `${kind}: one folder per project`);
   }
@@ -423,8 +424,8 @@ test("the predefined Workflow Wizard is among LittleWhale's own, cannot change, 
   const agents = (await callRaw("GET", "/api/agents")).body.agents;
   const wizard = agents.find((agent) => agent.builtin && agent.name === "Workflow Wizard");
   assert.ok(wizard, "the Workflow Wizard agent is listed");
-  assert.deepEqual(wizard.folder, ["LittleWhale"]);
-  assert.deepEqual(wizard.prompts, [{ path: "littlewhale/agents/workflow-wizard.md" }]);
+  assert.deepEqual(wizard.folder, ["LittleWhale", "Workflow Wizard"]);
+  assert.deepEqual(wizard.prompts, [{ path: "littlewhale/agents/workflow-wizard/workflow-wizard.md" }]);
   assert.equal((await callRaw("GET", `/api/prompts?file=${wizard.prompts[0].path}`)).status, 200);
   const swarm = (await callRaw("GET", "/api/swarms")).body.swarms.find((item) => item.builtin && item.name === "Workflow Wizard");
   assert.deepEqual(swarm.agents.map((member) => member.agentId), [wizard.id]);

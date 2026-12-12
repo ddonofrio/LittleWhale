@@ -4,7 +4,7 @@
   "description": "Builds a workflow from what the user wants: the prompts, tools, agents, swarms, and harnesses it needs, then the workflow. The Workflow Creator Wizard runs it, with the model chosen there.",
   "toolDescription": "Creates LittleWhale workflows from a goal and a description, through LittleWhale's API and its source code.",
   "models": [],
-  "prompts": [{ "path": "littlewhale/agents/workflow-wizard.md" }],
+  "prompts": [{ "path": "littlewhale/agents/workflow-wizard/workflow-wizard.md" }],
   "tools": [
     "vendor/deepseek-harness/files/read.json",
     "vendor/deepseek-harness/files/write.json",

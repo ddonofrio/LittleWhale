@@ -1,11 +1,13 @@
 # Harnesses
 
-Harnesses that come with LittleWhale, shown in the **Harnesses** view of the My Little Whale window inside a **LittleWhale** folder, and other projects' in a **Vendor** folder. The user's own harnesses are kept in `~/.littlewhale/harnesses.json`; these are predefined, read-only in the view, and can be duplicated into the user's own.
+Harnesses that come with LittleWhale, shown in the **Harnesses** view of the My Little Whale window inside a **LittleWhale** folder (one subfolder per group, such as **Little Coder**), and other projects' in a **Vendor** folder. The user's own harnesses are kept in `~/.littlewhale/harnesses.json`; these are predefined, read-only in the view, and can be duplicated into the user's own.
 
 ```
 harnesses/
-  littlewhale/              LittleWhale's own harnesses
-    <name>.json
+  littlewhale/              LittleWhale's own harnesses, one subfolder per group
+    little-coder/           Little Coder
+    workflow-wizard/        the Workflow Wizard
+      <name>.json
   vendor/                   other projects' harnesses, as each project defines them by default
     deepseek-harness/       DeepSeek Harness (MIT)
     kilo/                   Kilo Code (MIT)

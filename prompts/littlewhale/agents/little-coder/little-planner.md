@@ -1,6 +1,6 @@
 ---
 name: Little Planner
-source: agents/littlewhale/little-planner.json
+source: agents/littlewhale/little-coder/little-planner.json
 kind: agent
 used: The system prompt of the Little Planner agent, which turns a coding task into a plan of small steps for the user to approve before Little Coder carries it out.
 ---

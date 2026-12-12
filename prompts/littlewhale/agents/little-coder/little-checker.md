@@ -1,6 +1,6 @@
 ---
 name: Little Checker
-source: agents/littlewhale/little-checker.json
+source: agents/littlewhale/little-coder/little-checker.json
 kind: agent
 used: The system prompt of the Little Checker agent, which Little Coder launches to verify a change by running the project's checks and reading the diff, without changing anything.
 ---

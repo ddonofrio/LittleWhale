@@ -1,7 +1,7 @@
 // The definitions that come with LittleWhale: the agents, swarms, harnesses, and workflows under the repository's
 // agents/, swarms/, harnesses/, and workflows/ folders, one JSON file each, with fixed ids. Each folder holds
-// LittleWhale's own under littlewhale/ and other projects' under vendor/<project>/, kept as those projects define
-// them by default.
+// LittleWhale's own under littlewhale/, grouped in subfolders such as littlewhale/little-coder/, and other projects'
+// under vendor/<project>/, kept as those projects define them by default.
 // The server lists them before the user's own, marked `builtin` and with the folder they show in, and refuses to
 // change or delete them. See the README.md of each folder.
 import { readdir, readFile } from "node:fs/promises";
@@ -26,12 +26,17 @@ export const WIZARD = {
 
 /**
  * The predefined items of a kind ("agents", "swarms", "harnesses", "workflows"), as stored, each with `folder`: the
- * labels of the folders it shows in. LittleWhale's own come first (`["LittleWhale"]`), then each project's under
- * vendor/ in folder order (`["Vendor", "Kilo"]`); within a folder, in file-name order. Files that are not JSON
- * objects with an id are left out.
+ * labels of the folders it shows in. LittleWhale's own come first: those directly in littlewhale/ (`["LittleWhale"]`),
+ * then each of its subfolders in folder order (`["LittleWhale", "Little Coder"]`); then each project's under vendor/
+ * in folder order (`["Vendor", "Kilo"]`). Within a folder, in file-name order. Files that are not JSON objects with
+ * an id are left out.
  */
 export async function readBuiltins(kind, root = SOURCE_ROOT) {
-  const items = await readFolder(join(root, kind, "littlewhale"), ["LittleWhale"]);
+  const own = join(root, kind, "littlewhale");
+  const items = await readFolder(own, ["LittleWhale"]);
+  for (const group of await names(own, (dirent) => dirent.isDirectory())) {
+    items.push(...(await readFolder(join(own, group), ["LittleWhale", folderLabel(group)])));
+  }
   for (const project of await names(join(root, kind, "vendor"), (dirent) => dirent.isDirectory())) {
     items.push(...(await readFolder(join(root, kind, "vendor", project), ["Vendor", folderLabel(project)])));
   }

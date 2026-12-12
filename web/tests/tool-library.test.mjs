@@ -139,7 +139,7 @@ test("paths that are kept, or not in the library at all, stay as they are", () =
 
 test("the predefined agents hold only kept tools", async () => {
   const folder = fileURLToPath(new URL("../../agents/littlewhale/", import.meta.url));
-  for (const name of (await readdir(folder)).filter((file) => file.endsWith(".json"))) {
+  for (const name of (await readdir(folder, { recursive: true })).filter((file) => file.endsWith(".json"))) {
     const agent = JSON.parse(await readFile(join(folder, name), "utf8"));
     assert.deepEqual(migrateToolPaths(agent.tools).changes, [], `${name} holds tools that are no longer kept`);
   }

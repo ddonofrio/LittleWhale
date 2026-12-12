@@ -1,11 +1,13 @@
 # Swarms
 
-Swarms that come with LittleWhale, shown in the **Swarms** view of the My Little Whale window inside a **LittleWhale** folder, and other projects' in a **Vendor** folder. The user's own swarms are kept in `~/.littlewhale/swarms.json`; these are predefined, read-only in the view, and can be duplicated into the user's own.
+Swarms that come with LittleWhale, shown in the **Swarms** view of the My Little Whale window inside a **LittleWhale** folder (one subfolder per group, such as **Little Coder**), and other projects' in a **Vendor** folder. The user's own swarms are kept in `~/.littlewhale/swarms.json`; these are predefined, read-only in the view, and can be duplicated into the user's own.
 
 ```
 swarms/
-  littlewhale/              LittleWhale's own swarms
-    <name>.json
+  littlewhale/              LittleWhale's own swarms, one subfolder per group
+    little-coder/           Little Coder
+    workflow-wizard/        the Workflow Wizard
+      <name>.json
   vendor/                   other projects' swarms, as each project defines them by default
     deepseek-harness/       DeepSeek Harness (MIT)
     kilo/                   Kilo Code (MIT)

@@ -5,7 +5,7 @@ An agent is a role a model plays: a name, descriptions, the models it runs on, t
 Open **My Little Whale** → **Agents**. The view works like every [collection view](desktop.md#collection-views):
 
 - **Add Agent** creates one.
-- The **LittleWhale** folder holds LittleWhale's predefined agents: the **Workflow Wizard**, and **Little Coder** with its helpers (see [Little Coder](#little-coder)). The **Vendor** folder holds, one folder per project, the agents of **DeepSeek Harness**, **Kilo**, and **Unsloth Studio** as those projects define them by default: examples of how to model a coding agent in LittleWhale (see [Agents from other projects](#agents-from-other-projects)). Predefined agents open read-only; **Duplicate** makes an editable copy.
+- The **LittleWhale** folder holds LittleWhale's predefined agents, one folder per group: **Workflow Wizard**, and **Little Coder** with its helpers (see [Little Coder](#little-coder)). The **Vendor** folder holds, one folder per project, the agents of **DeepSeek Harness**, **Kilo**, and **Unsloth Studio** as those projects define them by default: examples of how to model a coding agent in LittleWhale (see [Agents from other projects](#agents-from-other-projects)). Predefined agents open read-only; **Duplicate** makes an editable copy.
 - Right-click an agent for **Duplicate** and **Delete**; drag to reorder; right-click the empty view for **Sort Alphabetically**.
 - A **green dot** marks an agent with at least one model. An agent without one is dimmed, and hovering it says so and how many models, prompts, and tools it has. An incomplete agent is still saved. A prompt is not needed: an agent without one runs with its harness's own (the harness's **Prompt for an agent without one** option).
 
@@ -69,7 +69,7 @@ If the tool library changes and a tool you saved is no longer kept, LittleWhale 
 | **Little Checker** | Runs the project's tests, build, or linter, reads `git diff`, and reports **PASS** or **FAIL** with the key failures. It has no editing tools | read, glob, grep, bash |
 | **Little Planner** | Turns a task into a plan of small, self-contained steps for Little Coder, asking Little Scout about the code and you about choices that are yours. It changes no code | read, glob, grep, questions to the user, present a plan, subagents |
 
-Their prompts are in the [prompt library](libraries.md#prompts) under **LittleWhale** → **agents**. Each agent has a short prompt and only the tools its job needs, since every tool's description takes room in the window.
+They are in **LittleWhale** → **Little Coder** in the Agents, Swarms, Harnesses, and Workflows views, and their prompts in the [prompt library](libraries.md#prompts) under **LittleWhale** → **agents** → **Little Coder**. Each agent has a short prompt and only the tools its job needs, since every tool's description takes room in the window.
 
 They come with the swarms, harnesses, and workflows that run them, all named after them:
 

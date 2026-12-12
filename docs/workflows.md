@@ -2,7 +2,7 @@
 
 A workflow is a canvas of nodes joined by arrows. Each node is a [harness](harnesses.md), with its own swarms, models, and options, or a **User**, a person. One node is the **start**. An arrow says where a node's answer goes.
 
-Open **My Little Whale** → **Workflows**. The view works like every [collection view](desktop.md#collection-views): **Add Workflow**, the **LittleWhale** folder of predefined workflows (such as the Workflow Wizard's) and the **Vendor** folder of other projects', **Duplicate** and **Delete** on right click, drag to reorder, **Sort Alphabetically** on the empty view. A **green dot** marks a workflow with at least one harness and a start: one that can be launched.
+Open **My Little Whale** → **Workflows**. The view works like every [collection view](desktop.md#collection-views): **Add Workflow**, the **LittleWhale** folder of predefined workflows (with a folder for the Workflow Wizard's and one for Little Coder's) and the **Vendor** folder of other projects', **Duplicate** and **Delete** on right click, drag to reorder, **Sort Alphabetically** on the empty view. A **green dot** marks a workflow with at least one harness and a start: one that can be launched.
 
 ## The canvas
 

@@ -6,7 +6,7 @@
   "models": [],
   "prompts": [
     {
-      "path": "littlewhale/agents/little-scout.md"
+      "path": "littlewhale/agents/little-coder/little-scout.md"
     }
   ],
   "tools": [
