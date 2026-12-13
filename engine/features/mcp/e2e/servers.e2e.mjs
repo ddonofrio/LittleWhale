@@ -179,7 +179,7 @@ test("a local server runs with the environment process-environment gives the age
   await h.send("Show the environment.");
   const { env } = JSON.parse(toolResults(h.requests()[1]).at(-1).text);
   const folder = await realpath(h.folder);
-  assert.equal(env.HOME, folder);
+  assert.equal(env.HOME, `${folder}/.littlewhale/home`);
   assert.ok(env.TMPDIR.startsWith(folder), env.TMPDIR);
   assert.equal(env.GITHUB_TOKEN, null);
 });

@@ -1,0 +1,25 @@
+{
+  "id": "pull_request_create",
+  "name": "Pull Request Create",
+  "summary": "Commits the working folder's changes to a new branch, delivers it to the upstream when there is one, and records the pull request for review.",
+  "category": "other",
+  "source": "engine/tools/pull-requests/plugin.mjs",
+  "availability": "Offered by the engine's pull-requests family when git is on the PATH; the pull-requests feature's options say where records are kept and which repository a pull request belongs to.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/pull-request-create.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "title",
+      "type": "string",
+      "required": true,
+      "description": "One line that says what the change does, as an order, such as \"Reject an empty workflow name\"."
+    },
+    {
+      "name": "body",
+      "type": "string",
+      "required": true,
+      "description": "What a reviewer reads: the problem, what changed, and how it was tested."
+    }
+  ]
+}

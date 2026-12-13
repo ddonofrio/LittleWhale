@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, linkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, mkdirSync, linkSync, chmodSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { escalationTransform, withoutEscalation } from "./gateway.mjs";
 import { launchArgv } from "./launch.mjs";
 import { bwrapArgs, seatbeltProfile } from "./profile.mjs";
-import { backendOf, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, mutatesGit, roughCommands } from "./rule.mjs";
+import { backendOf, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, mutatesGit, roughCommands, RUNTIME_FOLDER_PREFIX, runtimeFolderPath, runtimeFolderRefusal } from "./rule.mjs";
+import { ensureRuntimeFolder } from "./runtime-folder.mjs";
 import { createScanner, scanEnvironment, SCAN_MAX_ENTRIES, SCAN_SECONDS } from "./scan.mjs";
 import feature from "./feature.mjs";
 
@@ -49,6 +50,60 @@ test("the bubblewrap arguments bind the environment and, under the narrow scope,
   assert.ok(all.join(" ").includes("--bind /w /w --ro-bind /w/.git /w/.git"));
   const narrow = bwrapArgs({ environment: "/w", readScope: "environment-and-system", gitReadOnly: false, network: { mode: "allow" } }, (path) => path === "/usr");
   assert.ok(narrow.includes("/usr") && !narrow.includes("/etc") && !narrow.includes("--unshare-net"));
+});
+
+test("the runtime folder's path is short, in /tmp, and the same for the same environment", () => {
+  const path = runtimeFolderPath("/Users/someone-with-a-long-name/.littlewhale/environments/a-rather-long-environment-name");
+  assert.match(path, /^\/tmp\/lw-run-[0-9a-f]{10}$/);
+  assert.equal(path.length, "/tmp/lw-run-".length + 10);
+  assert.equal(runtimeFolderPath("/w"), runtimeFolderPath("/w"));
+  assert.notEqual(runtimeFolderPath("/w"), runtimeFolderPath("/v"));
+  assert.match(runtimeFolderPath("/w", "/private/tmp"), /^\/private\/tmp\/lw-run-[0-9a-f]{10}$/);
+  assert.equal(RUNTIME_FOLDER_PREFIX, "lw-run-");
+});
+
+test("a runtime folder that is a link, not a folder, or someone else's is refused", () => {
+  const folder = { isSymbolicLink: () => false, isDirectory: () => true, uid: 501 };
+  assert.equal(runtimeFolderRefusal(folder, 501), null);
+  assert.match(runtimeFolderRefusal({ ...folder, isSymbolicLink: () => true }, 501), /is a link/);
+  assert.match(runtimeFolderRefusal({ ...folder, isDirectory: () => false }, 501), /is not a folder/);
+  assert.match(runtimeFolderRefusal({ ...folder, uid: 0 }, 501), /belongs to another user/);
+});
+
+test("the runtime folder is made private once, reused, and replaced by a fresh one when its name is taken", () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "lw-rt-")));
+  try {
+    const first = ensureRuntimeFolder({ environment: "/w", base });
+    assert.equal(first.folder, runtimeFolderPath("/w", base));
+    assert.equal(first.refused, null);
+    assert.equal(statSync(first.folder).mode & 0o777, 0o700);
+    chmodSync(first.folder, 0o755);
+    assert.equal(ensureRuntimeFolder({ environment: "/w", base }).folder, first.folder);
+    assert.equal(statSync(first.folder).mode & 0o777, 0o700);
+    // A link at the name (someone else's, or pointing anywhere) is never followed.
+    symlinkSync(base, runtimeFolderPath("/v", base));
+    const linked = ensureRuntimeFolder({ environment: "/v", base });
+    assert.match(linked.refused, /is a link/);
+    assert.notEqual(linked.folder, runtimeFolderPath("/v", base));
+    assert.match(linked.folder, new RegExp(`^${base}/lw-run-`));
+    assert.equal(lstatSync(linked.folder).isDirectory(), true);
+    assert.equal(statSync(linked.folder).mode & 0o777, 0o700);
+    writeFileSync(runtimeFolderPath("/u", base), "");
+    assert.match(ensureRuntimeFolder({ environment: "/u", base }).refused, /is not a folder/);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("the Seatbelt profile and the bubblewrap arguments grant the runtime folder as a writable root", () => {
+  const confinement = { environment: "/w", writable: ["/private/tmp/lw-run-0123456789"], readScope: "environment-and-system", gitReadOnly: false, network: { mode: "allow" } };
+  const profile = seatbeltProfile(confinement);
+  assert.match(profile, /\(allow file-write\* \(subpath "\/w"\) \(subpath "\/private\/tmp\/lw-run-0123456789"\)/);
+  assert.match(profile, /\(allow file-read-data \(subpath "\/w"\) \(subpath "\/private\/tmp\/lw-run-0123456789"\)/);
+  assert.equal(profile.split("\n").find((line) => line.startsWith("(allow file-write*")).includes('(subpath "/private/tmp")'), false);
+  const args = bwrapArgs({ ...confinement, writable: ["/tmp/lw-run-0123456789"] }).join(" ");
+  // Bound after the fresh /tmp, so the folder is the host's and not hidden by it.
+  assert.ok(args.indexOf("--tmpfs /tmp") < args.indexOf("--bind /tmp/lw-run-0123456789 /tmp/lw-run-0123456789"), args);
 });
 
 test("a launch's argv: env, the runner, the prelude, then the command", () => {

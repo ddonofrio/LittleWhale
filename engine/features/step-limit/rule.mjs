@@ -1,4 +1,5 @@
-// The step-limit rule, as plain functions of one agent's turn state: which steps count, when the limit is reached,
+// The step-limit rule, as plain functions of one agent's turn state: whose limit applies to the agent, when the model
+// is told how many steps are left, which steps count, when the limit is reached,
 // what is added to a step when it is (Kilo Code's "last step" prompt, or Unsloth Studio's final pass), which tool
 // calls are refused during the final pass, and when the turn ends without an answer. plugin.mjs keeps one state
 // per agent and applies these on DeepSeek Harness's hooks; it decides nothing itself.
@@ -49,6 +50,17 @@ export const FINAL_ANSWER_RETRY_NUDGE = "Tools are no longer available. Write yo
  */
 export const FINAL_ANSWER_TOOL_LIMIT_MESSAGE = "The model asked for another tool after its tools ran out, so it gave no answer. Ask again, or raise Max Tool Calls Per Message if it hit that limit.";
 
+/**
+ * Attached to the result of the step after which exactly `stepsLeftNotice` steps remain before the limit, once per
+ * turn, where `nudges.noticePlacement` says. A small model cannot count its own calls, and the final pass's notice
+ * comes when its tools are already gone; this one comes while it can still save its work. LittleWhale's own.
+ * @param {number} left  the steps that remain
+ * @returns {string}
+ */
+export function stepsLeftText(left) {
+  return `You have ${left} tool calls left in this turn. Now write or save whatever must outlive the turn, then give your answer.`;
+}
+
 /** The answer's reason when the turn ends that way (host/answer.mjs reads it from the record). */
 export const NO_ANSWER_REASON = "tool-limit-no-answer";
 
@@ -63,12 +75,37 @@ export const NO_ANSWER_REASON = "tool-limit-no-answer";
  * @property {"normal" | "final" | "retry" | "off"} phase  `final`: tools listed, `tool_choice: none`; `retry` and
  *   `off`: no tools
  * @property {boolean} forced  another feature asked for the final pass at the next step
+ * @property {boolean} noticed  the steps-left notice was sent in this turn
  */
 
 /**
  * The options as the rule reads them.
- * @typedef {{ maxSteps: number | null, stepCounting: string, stepLimitAction: string }} Limits
+ * @typedef {{ maxSteps: number | null, stepCounting: string, stepLimitAction: string, stepsLeftNotice?: number | null }} Limits
  */
+
+/** The options that may differ per agent. */
+export const PER_AGENT = ["maxSteps", "stepsLeftNotice"];
+
+/**
+ * Each agent's own values of the options in PER_AGENT, by preset id.
+ * @typedef {Record<string, { maxSteps?: number | null, stepsLeftNotice?: number | null }>} AgentLimits
+ */
+
+/**
+ * The limits one agent's turns run under: the harness's, with the agent's own `maxSteps` and `stepsLeftNotice` over
+ * them when it has them. An own `null` is no limit (or no notice), even where the harness has one. An agent whose
+ * preset is unknown, such as one the definition does not name, takes the harness's.
+ * @param {Limits} limits  the harness's
+ * @param {AgentLimits | undefined} agents
+ * @param {string | undefined} preset  the agent's preset id
+ * @returns {Limits}
+ */
+export function limitsOf(limits, agents, preset) {
+  const own = preset === undefined ? undefined : agents?.[preset];
+  if (!own) return limits;
+  const kept = Object.fromEntries(PER_AGENT.filter((id) => Object.hasOwn(own, id)).map((id) => [id, own[id]]));
+  return { ...limits, ...kept };
+}
 
 /**
  * The state at the start of a turn. `maxSteps: 0` counted in tool rounds turns tools off for the whole turn.
@@ -78,7 +115,7 @@ export const NO_ANSWER_REASON = "tool-limit-no-answer";
  */
 export function startTurn(limits, turn) {
   const off = limits.maxSteps === 0 && limits.stepCounting === "tool-rounds";
-  return { turn, step: 0, counted: 0, ran: false, called: false, phase: off ? "off" : "normal", forced: false };
+  return { turn, step: 0, counted: 0, ran: false, called: false, phase: off ? "off" : "normal", forced: false, noticed: false };
 }
 
 /**
@@ -154,4 +191,21 @@ export function budgetSpentByStep(limits, state) {
   if (limits.maxSteps === null || limits.maxSteps === undefined) return false;
   const after = limits.stepCounting === "requests" ? state.step : state.counted + (state.ran ? 1 : 0);
   return after >= limits.maxSteps;
+}
+
+/**
+ * The steps-left notice due on the last tool result of the current step: the number of steps that remain when,
+ * counted as `stepCounting` counts, exactly `stepsLeftNotice` remain after this step. Null when it is not due: no
+ * limit, no notice, a limit not larger than the notice (a turn that short would open with it), already sent in this
+ * turn, or the tools are gone (a final pass, forced or not).
+ * @param {Limits} limits
+ * @param {TurnState} state  with `ran` for this step
+ * @returns {number | null}
+ */
+export function stepsLeftDue(limits, state) {
+  const notice = limits.stepsLeftNotice;
+  if (notice === null || notice === undefined || state.noticed || state.phase !== "normal") return null;
+  if (limits.maxSteps === null || limits.maxSteps === undefined || limits.maxSteps <= notice) return null;
+  const after = limits.stepCounting === "requests" ? state.step : state.counted + (state.ran ? 1 : 0);
+  return limits.maxSteps - after === notice ? notice : null;
 }

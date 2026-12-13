@@ -101,7 +101,7 @@ test("under the OS sandbox, a python run writes inside the environment and not o
   const folder = await realpath(h.folder);
   const text = h.lastToolResult().text;
   assert.match(text, /outside refused 1/);
-  assert.ok(text.includes(`home ${folder}\n`), text);
+  assert.ok(text.includes(`home ${folder}/.littlewhale/home\n`), text);
   assert.ok(text.includes(`tmp ${folder}/.littlewhale/tmp`), text);
   assert.equal((await h.files())["inside.txt"], "in");
   assert.equal(existsSync("/tmp/lw-python-outside-probe"), false);

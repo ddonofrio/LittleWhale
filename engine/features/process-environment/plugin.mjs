@@ -1,10 +1,11 @@
 // The process-environment feature's Cordis plugin, at the root of a node. It provides `littlewhaleProcessEnvironment`,
 // which the os-sandbox feature's launcher asks, for each launch, what environment and limits the agent's processes
-// get (rule.mjs). After a shell call (`tools/post-execute`) it adds a note when a process was stopped by a limit. It
+// get (rule.mjs), and makes the allowlist's home folder (`.littlewhale/home`, mode 0700) before each launch that needs
+// it. After a shell call (`tools/post-execute`) it adds a note when a process was stopped by a limit. It
 // keeps no state beyond its configuration.
-import { realpathSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { childEnvironment, limitNote, limitPrelude } from "./rule.mjs";
+import { childEnvironment, limitNote, limitPrelude, needsPrivateHome, privateHomeOf } from "./rule.mjs";
 import { PRIVATE_TMP } from "../os-sandbox/rule.mjs";
 import { presetOf } from "../provider-connections/agent-models.mjs";
 
@@ -37,12 +38,15 @@ export function apply(ctx, config) {
     /**
      * The environment and limits of one launch of an agent's process.
      * @param {string | undefined} preset
-     * @param {{ facts?: Record<string, string>, network?: Record<string, string> }} [parts]
+     * @param {{ facts?: Record<string, string>, network?: Record<string, string>, runtime?: string | null }} [parts]  `runtime`: the
+     *   launcher's runtime folder for the environment, which XDG_RUNTIME_DIR names
      */
-    launch(preset, { facts = {}, network = {} } = {}) {
+    launch(preset, { facts = {}, network = {}, runtime = null } = {}) {
       const entry = entryOf(preset);
+      // Made at each launch that needs it, as a command may have removed it; mkdir changes nothing when it is there.
+      if (needsPrivateHome(entry.childEnvironment)) mkdirSync(privateHomeOf(environment), { recursive: true, mode: 0o700 });
       return {
-        env: childEnvironment({ mode: entry.childEnvironment, parent: process.env, environment, tmp, extraEnv: entry.extraEnv, facts, network }),
+        env: childEnvironment({ mode: entry.childEnvironment, parent: process.env, environment, tmp, runtime, extraEnv: entry.extraEnv, facts, network }),
         prelude: limitPrelude(entry.limits),
         limits: entry.limits,
       };

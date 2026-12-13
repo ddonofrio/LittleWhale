@@ -3,16 +3,20 @@
 // starts the final pass, or ends a turn whose model still asks for a tool; around each model call (`llm/stream`) it
 // sets `tool_choice: none` or drops the tools through the gateway; it refuses tool calls once the tools are gone
 // (`tools/pre-execute`), notes which steps ran a tool (`tools/execute`), and appends Unsloth Studio's budget notice
-// to the last tool result of the step that used the budget (`tools/post-execute`). It provides
-// `littlewhaleFinalPass`, with which tool-call-caps forces the same final pass.
+// to the last tool result of the step that used the budget (`tools/post-execute`), and the steps-left notice to the
+// last result of the step after which that many steps remain, where `nudges.noticePlacement` says. It provides
+// `littlewhaleFinalPass`, with which tool-call-caps and repeated-calls force the same final pass. Each agent runs
+// under its own limit, found by its preset at the start of each turn.
+import { withNotice } from "../nudges/notices.mjs";
+import { presetOf } from "../provider-connections/agent-models.mjs";
 import { importDsh } from "../../runtime/dsh.mjs";
-import { BUDGET_EXHAUSTED_NUDGE, budgetSpentByStep, enterStep, FINAL_ANSWER_TOOL_LIMIT_MESSAGE, NO_ANSWER_REASON, refusal, requestFields, startTurn } from "./rule.mjs";
+import { BUDGET_EXHAUSTED_NUDGE, budgetSpentByStep, enterStep, FINAL_ANSWER_TOOL_LIMIT_MESSAGE, limitsOf, NO_ANSWER_REASON, refusal, requestFields, startTurn, stepsLeftDue, stepsLeftText } from "./rule.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-step-limit";
 
-/** The bridge, for request fields. */
-export const inject = ["littlewhale"];
+/** The bridge, for request fields, and the presets, to know whose limit applies. */
+export const inject = ["littlewhale", "agentPresets"];
 
 /** The record type of this feature's entries in a session log. */
 export const RECORD = "plugin:littlewhale/step-limit";
@@ -22,12 +26,11 @@ const SOURCE_KIND = "littlewhale-step-limit";
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
- * @param {{ options: import("./rule.mjs").Limits }} config
+ * @param {{ options: import("./rule.mjs").Limits, agents?: import("./rule.mjs").AgentLimits, placement?: "tool-result" | "user-message" }} config
  */
 export async function apply(ctx, config) {
   const [{ appendPluginRecord }, { createUserMessage }] = await Promise.all([importDsh("core/session/lib/index.js"), importDsh("llm/llm/lib/index.js")]);
-  const limits = config.options;
-  /** Per session: the turn state, the tool calls of the current step, and how many of them have been committed. */
+  /** Per session: the agent's limits, the turn state, the tool calls of the current step, and how many of them have been committed. */
   const agents = new Map();
   const of = (id) => agents.get(String(id));
 
@@ -43,10 +46,11 @@ export async function apply(ctx, config) {
     const id = String(payload.agent.session.id);
     let entry = agents.get(id);
     if (!entry || entry.state.turn !== payload.turn) {
-      entry = { state: startTurn(limits, payload.turn), calls: 0, committed: 0 };
+      const limits = limitsOf(config.options, config.agents, presetOf(ctx, payload.agent));
+      entry = { limits, state: startTurn(limits, payload.turn), calls: 0, committed: 0 };
       agents.set(id, entry);
     }
-    const { state, messages, end, entered } = enterStep(limits, entry.state, payload.step);
+    const { state, messages, end, entered } = enterStep(entry.limits, entry.state, payload.step);
     entry.state = state;
     entry.calls = 0;
     entry.committed = 0;
@@ -54,7 +58,7 @@ export async function apply(ctx, config) {
       record(payload.agent, { kind: "no-answer", turn: payload.turn, step: payload.step, turnEnd: { reason: NO_ANSWER_REASON, text: FINAL_ANSWER_TOOL_LIMIT_MESSAGE } });
       return { kind: "reject" };
     }
-    if (entered) record(payload.agent, { kind: "final-pass", turn: payload.turn, step: payload.step, counted: state.counted });
+    if (entered) record(payload.agent, { kind: "final-pass", turn: payload.turn, step: payload.step, counted: state.counted, maxSteps: entry.limits.maxSteps });
     const decision = await next();
     if (decision.kind !== "enter" || !messages.length) return decision;
     const added = messages.map((text) => createUserMessage({ content: [{ type: "text", text }], source: { kind: SOURCE_KIND, form: "notice", summary: text.split("\n")[0].slice(0, 100) } }));
@@ -96,7 +100,15 @@ export async function apply(ctx, config) {
     const entry = exec.parent === undefined && exec.agent ? of(exec.agent.session.id) : undefined;
     if (!entry) return decision;
     entry.committed += 1;
-    if (entry.committed !== entry.calls || decision.kind !== "accept" || !budgetSpentByStep(limits, entry.state)) return decision;
+    if (entry.committed !== entry.calls) return decision;
+    const left = stepsLeftDue(entry.limits, entry.state);
+    if (left !== null) {
+      entry.state = { ...entry.state, noticed: true };
+      const text = stepsLeftText(left);
+      const message = () => createUserMessage({ content: [{ type: "text", text }], source: { kind: SOURCE_KIND, form: "notice", summary: text.slice(0, 100) } });
+      return withNotice({ decision, result, text: `\n\n${text}`, placement: config.placement ?? "tool-result", message });
+    }
+    if (decision.kind !== "accept" || !budgetSpentByStep(entry.limits, entry.state)) return decision;
     const content = decision.content ?? result.content ?? [];
     return { ...decision, content: [...content, { type: "text", text: `\n\n${BUDGET_EXHAUSTED_NUDGE}` }] };
   });

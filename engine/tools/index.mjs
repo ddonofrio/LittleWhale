@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 export const FAMILY_IDS = [
   "files", "shell", "jobs", "terminals", "code", "notebooks", "web", "browser", "computer", "agents", "team", "workflow", "research", "planning",
   "goals", "ask-user", "memory", "schedule", "lsp", "knowledge", "sessions", "repos", "mcp", "media", "render", "office", "skills", "context",
-  "worktrees", "unreal",
+  "worktrees", "unreal", "pull-requests",
 ];
 
 /**

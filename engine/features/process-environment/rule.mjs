@@ -1,6 +1,8 @@
 // What the processes an agent's tools start get: their environment variables and their resource limits, as plain
 // functions. `childEnvironment` builds the variables a launch sets, keeps, and removes; `limitPrelude` is the shell
-// text that sets the limits, the file mode mask, and runs the command. Credential-shaped variables (by name, prefix,
+// text that sets the limits, the file mode mask, and runs the command. Under the allowlist HOME is a folder of its
+// own in the engine's folder of the environment (`privateHomeOf`), so programs' own files stay out of the project; the
+// plugin makes it. Credential-shaped variables (by name, prefix,
 // marker, or a value with a password in it) never pass, under either choice. The os-sandbox feature's launcher
 // applies both to every launch.
 //
@@ -46,6 +48,37 @@ const SECRET_VALUE = /(?:password|pwd|accountkey|accesskey)\s*=\s*[^\s;]/i;
 
 /** The variables the allowlist passes from the runtime's own environment, when set. */
 export const PASSED_NAMES = ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "USER", "LOGNAME", "SHELL", "VIRTUAL_ENV", "SystemRoot"];
+
+/**
+ * The home folder of an allowlist launch, inside the engine's own folder of the environment (beside TMPDIR's
+ * `.littlewhale/tmp`): programs keep their files in HOME (npm's `.npm`, macOS's `Library`, git's `.gitconfig`), and
+ * there they stay out of the project, which the engine's folder is not part of.
+ */
+export const PRIVATE_HOME = ".littlewhale/home";
+
+/**
+ * The home folder an allowlist launch gets in an environment.
+ * @param {string} environment  the environment folder
+ * @returns {string}
+ */
+export function privateHomeOf(environment) {
+  return `${environment}/${PRIVATE_HOME}`;
+}
+
+/**
+ * Whether a choice's launches need the private home folder made: only the allowlist sets HOME.
+ * @param {string} mode  `scrubbed-parent` or `allowlist`
+ * @returns {boolean}
+ */
+export function needsPrivateHome(mode) {
+  return mode === "allowlist";
+}
+
+/**
+ * The standard variable naming a user's private folder for sockets and other IPC files (the XDG Base Directory
+ * specification's `XDG_RUNTIME_DIR`): the launcher's runtime folder for the environment, never the parent's own.
+ */
+export const RUNTIME_VARIABLE = "XDG_RUNTIME_DIR";
 
 /**
  * Variables every launch sets: a terminal that draws nothing (DeepSeek Harness's `ENV_OVERRIDES`) and Python's
@@ -108,25 +141,28 @@ export function parseExtra(entry) {
  * @param {object} input
  * @param {string} input.mode  `scrubbed-parent` or `allowlist`
  * @param {Record<string, string | undefined>} input.parent  the runtime's own variables, which a child would inherit
- * @param {string} input.environment  the environment folder: HOME under the allowlist
+ * @param {string} input.environment  the environment folder: HOME under the allowlist is its `.littlewhale/home`
  * @param {string} input.tmp  the private temporary folder: TMPDIR under both
+ * @param {string | null} [input.runtime]  the environment's runtime folder: XDG_RUNTIME_DIR under both; without one,
+ *   the parent's own XDG_RUNTIME_DIR does not pass either
  * @param {string[]} [input.extraEnv]  `NAME=value` entries; a credential-shaped one is left out
  * @param {Record<string, string>} [input.facts]  DeepSeek Harness's `DSH_*` facts for this call
  * @param {Record<string, string>} [input.network]  the proxy variables of the network-egress feature
  * @returns {LaunchEnvironment}
  */
-export function childEnvironment({ mode, parent, environment, tmp, extraEnv = [], facts = {}, network = {} }) {
+export function childEnvironment({ mode, parent, environment, tmp, runtime = null, extraEnv = [], facts = {}, network = {} }) {
   const extras = Object.fromEntries(extraEnv.map(parseExtra).filter((entry) => entry && !isWithheld(entry.name, entry.value)).map(({ name, value }) => [name, value]));
+  const own = runtime ? { [RUNTIME_VARIABLE]: runtime } : {};
   if (mode === "allowlist") {
     const passed = Object.fromEntries(PASSED_NAMES.filter((name) => typeof parent[name] === "string").map((name) => [name, parent[name]]));
     return {
       clear: true,
-      set: { ...passed, LANG: parent.LANG ?? "C.UTF-8", HOME: environment, TMPDIR: tmp, ...FIXED_VARIABLES, ...facts, ...network, ...extras },
+      set: { ...passed, LANG: parent.LANG ?? "C.UTF-8", HOME: privateHomeOf(environment), TMPDIR: tmp, ...FIXED_VARIABLES, ...facts, ...network, ...extras, ...own },
       unset: [],
     };
   }
-  const unset = Object.entries(parent).filter(([name, value]) => typeof value === "string" && (isSecretName(name) || isSecretValue(value))).map(([name]) => name);
-  return { clear: false, set: { TMPDIR: tmp, ...network, ...extras }, unset: unset.sort() };
+  const unset = Object.entries(parent).filter(([name, value]) => typeof value === "string" && (isSecretName(name) || isSecretValue(value) || (name === RUNTIME_VARIABLE && !runtime))).map(([name]) => name);
+  return { clear: false, set: { TMPDIR: tmp, ...network, ...extras, ...own }, unset: unset.sort() };
 }
 
 /**

@@ -62,6 +62,32 @@ test("under os-required with a backend, writes land only inside the environment 
   assert.equal(existsSync(join(away, "x")), false);
 });
 
+/** A Python program that serves a Unix socket in XDG_RUNTIME_DIR, connects to it, and prints what came through. */
+const SOCKET_PROBE = [
+  "import os, socket",
+  "path = os.path.join(os.environ['XDG_RUNTIME_DIR'], 'probe.sock')",
+  "server = socket.socket(socket.AF_UNIX); server.bind(path); server.listen(1)",
+  "client = socket.socket(socket.AF_UNIX); client.connect(path); client.sendall(b'through')",
+  "peer, _ = server.accept(); print('socket=' + peer.recv(16).decode())",
+  "os.unlink(path)",
+].join("\n");
+
+for (const scope of ["environment-and-system", "all"]) {
+  test(`under os-required with ${scope} reads, a command can serve and reach a Unix socket in its short runtime folder, and /tmp stays unwritable`, { skip }, async (t) => {
+    covers(t, "os-sandbox.sandbox:os-required", "os-sandbox#runtime-folder", `os-sandbox.sandboxReadScope:${scope}`);
+    const h = await run(t, [`echo "runtime=$XDG_RUNTIME_DIR"; ls -ld "$XDG_RUNTIME_DIR"; /usr/bin/python3 -c "${SOCKET_PROBE}"; touch /tmp/lw-sandbox-probe-$$`], { options: { "os-sandbox": { sandboxReadScope: scope } } });
+    await h.send("Use a socket.");
+    const [{ text }] = resultsOf(h);
+    const runtime = /^runtime=(\S+)$/m.exec(text)?.[1];
+    assert.match(runtime ?? "", /^\/private\/tmp\/lw-run-[0-9a-f]{10}$/, text);
+    assert.ok(runtime.length + "/lw-0123456789ab.sock".length < 100);
+    assert.equal(runtime.startsWith(await realpath(h.folder)), false);
+    assert.match(text, /^drwx------[@+ ]/m);
+    assert.match(text, /^socket=through$/m);
+    assert.match(text, /lw-sandbox-probe-\d+: Operation not permitted/);
+  });
+}
+
 test("under os-required without a backend, the call returns SANDBOX_UNAVAILABLE and nothing runs", { skip }, async (t) => {
   covers(t, "os-sandbox#required-unavailable");
   const h = await withoutBackend(t, () => run(t, ["touch ran.txt"], { options: { "os-sandbox": { sandbox: "os-required" } } }));

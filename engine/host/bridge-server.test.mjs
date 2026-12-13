@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { connect } from "node:net";
 import { test } from "node:test";
 import { createLineReader, formatLine } from "../runtime/framing.mjs";
-import { bridgeAddress, startBridgeServer } from "./bridge-server.mjs";
+import { bridgeAddress, MAX_SOCKET_FOLDER, startBridgeServer } from "./bridge-server.mjs";
 
 /** A client connection that collects the values it receives. */
 async function client(address) {
@@ -36,6 +36,29 @@ test("a bridge address is a short socket path, or a named pipe on Windows", () =
   assert.match(bridgeAddress("darwin"), /lw-[0-9a-f]{12}\.sock$/);
   assert.ok(bridgeAddress("linux").length < 100);
   assert.match(bridgeAddress("win32"), /^\\\\\.\\pipe\\lw-[0-9a-f]{12}$/);
+});
+
+test("a bridge socket goes to XDG_RUNTIME_DIR when it is usable, then the temporary folder, then /tmp", () => {
+  const short = "/private/tmp/lw-run-0123456789";
+  const long = `/Users/someone/.littlewhale/environments/${"x".repeat(MAX_SOCKET_FOLDER)}/.littlewhale/tmp`;
+  const folders = new Set([short, long, "/var/t"]);
+  const address = (env, temporary) => bridgeAddress("darwin", { env, temporary, isFolder: (path) => folders.has(path) });
+  assert.equal(MAX_SOCKET_FOLDER, 80);
+  assert.match(address({ XDG_RUNTIME_DIR: short }, long), new RegExp(`^${short}/lw-[0-9a-f]{12}\\.sock$`));
+  assert.match(address({ XDG_RUNTIME_DIR: short }, "/var/t"), new RegExp(`^${short}/`));
+  // Not set, relative, missing, or too long: the temporary folder when it is short enough.
+  assert.match(address({}, "/var/t"), /^\/var\/t\/lw-/);
+  assert.match(address({ XDG_RUNTIME_DIR: "run" }, "/var/t"), /^\/var\/t\/lw-/);
+  assert.match(address({ XDG_RUNTIME_DIR: "/gone" }, "/var/t"), /^\/var\/t\/lw-/);
+  assert.match(address({ XDG_RUNTIME_DIR: long }, "/var/t"), /^\/var\/t\/lw-/);
+  // Neither is usable: /tmp.
+  assert.match(address({ XDG_RUNTIME_DIR: long }, long), /^\/tmp\/lw-[0-9a-f]{12}\.sock$/);
+  assert.match(address({}, long), /^\/tmp\/lw-/);
+  // Exactly the limit is short enough.
+  const edge = `/${"e".repeat(MAX_SOCKET_FOLDER - 1)}`;
+  folders.add(edge);
+  assert.match(address({ XDG_RUNTIME_DIR: edge }, long), new RegExp(`^${edge}/`));
+  assert.match(bridgeAddress("win32", { env: { XDG_RUNTIME_DIR: short } }), /^\\\\\.\\pipe\\lw-/);
 });
 
 test("a runtime with the node's token is welcomed, and the host's requests reach it", async (t) => {

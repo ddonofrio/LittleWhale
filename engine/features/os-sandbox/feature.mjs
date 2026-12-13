@@ -92,6 +92,7 @@ export default {
     { id: "preferred-fallback", text: "Under os-preferred without a backend, the command runs, its result carries the fallback note, and the launch record says software.", on: "scripted" },
     { id: "read-scope", text: "Under environment-and-system, reading a file outside the environment and the system folders fails, and ls /usr/bin succeeds.", on: "scripted" },
     { id: "writes-inside-only", text: "At any OS level, touch /tmp/x fails, touch x succeeds, and TMPDIR is inside the environment.", on: "scripted" },
+    { id: "runtime-folder", text: "Under os-required, XDG_RUNTIME_DIR names a short private folder outside the environment in which a command can create and connect to a Unix socket, while /tmp itself stays unwritable.", on: "scripted" },
     { id: "git-read-only", text: "With gitReadOnly, git commit fails with a permission error; with escalation ask, a git commit asks first and runs when approved.", on: "scripted" },
     { id: "escalation-off", text: "With escalation off, the bash tool's schema has no sandbox_permissions or justification, and a call that uses them is refused.", on: "scripted" },
     { id: "host-channel", text: "An environment holding a Unix socket refuses shell calls with a sentence naming it.", on: "scripted" },

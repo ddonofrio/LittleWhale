@@ -113,6 +113,26 @@
       "decision": "kept"
     },
     {
+      "path": "littlewhale/other/pull-request-create.json",
+      "id": "pull_request_create",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/other/pull-request-list.json",
+      "id": "pull_request_list",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/other/pull-request-read.json",
+      "id": "pull_request_read",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/other/pull-request-start.json",
+      "id": "pull_request_start",
+      "decision": "kept"
+    },
+    {
       "path": "littlewhale/other/skill.json",
       "id": "skill",
       "decision": "kept"

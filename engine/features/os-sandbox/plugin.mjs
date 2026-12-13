@@ -1,7 +1,9 @@
 // The os-sandbox feature's Cordis plugin, at the root of a node: the engine's launcher. It provides DeepSeek
 // Harness's `sandbox` service in place of `dsh-sandbox-local`, so every command the shell executor runs is wrapped
 // here: in the environment the process-environment feature builds, with its resource limits, under the backend's
-// profile for the agent's level, read scope, `.git`, and the network the network-egress feature gives it. It also
+// profile for the agent's level, read scope, `.git`, and the network the network-egress feature gives it. At the
+// first launch it makes the environment's runtime folder (runtime-folder.mjs), which XDG_RUNTIME_DIR names to every
+// launch and the profile lets a confined one write: a short path for sockets, outside the scanned folder. It also
 // provides `littlewhaleSandbox` (`isolated(exec)`, `planOf(exec)`), which the permission rules and the shell command
 // policy read. Before a shell call (`tools/pre-execute`) it refuses wider access the agent may not ask for, checks
 // the environment (scan.mjs, walked at most once a minute: host channels refuse the call; files hard-linked from
@@ -10,12 +12,13 @@
 // (`tools/post-execute`) it adds the fallback note and records the launch in the agent's log. State is per session.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { presetOf } from "../provider-connections/agent-models.mjs";
 import { importDsh } from "../../runtime/dsh.mjs";
 import { launchArgv } from "./launch.mjs";
 import { bwrapArgs, SANDBOX_EXEC, seatbeltProfile } from "./profile.mjs";
 import { backendOf, ESCALATION_OFF, FALLBACK_NOTE, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, mutatesGit, PRIVATE_TMP, roughCommands, SCAN_INCOMPLETE } from "./rule.mjs";
+import { ensureRuntimeFolder } from "./runtime-folder.mjs";
 import { createScanner, SCAN_MAX_ENTRIES, SCAN_SECONDS } from "./scan.mjs";
 
 /** Cordis plugin name. */
@@ -38,6 +41,27 @@ const DENIALS = { "macos-seatbelt": ["operation not permitted"], bubblewrap: ["r
 
 /** The stderr text each backend's runner writes when it fails to start (DeepSeek Harness's runner-failure rules). */
 const RUNNER_FAILURES = { "macos-seatbelt": [{ fatalSignatures: ["sandbox-exec: "] }], bubblewrap: [{ fatalSignatures: ["bwrap: "] }] };
+
+/**
+ * The environment's runtime folder, made in `/tmp`, or, when `/tmp` cannot be written (the engine itself runs under
+ * another sandbox), in the folder the engine's own XDG_RUNTIME_DIR names; null when neither works, and launches then
+ * get no XDG_RUNTIME_DIR.
+ * @param {string} environment  the environment's real path
+ * @returns {string | null}
+ */
+function runtimeFolderOf(environment) {
+  const bases = ["/tmp", process.env.XDG_RUNTIME_DIR].filter((base) => typeof base === "string" && isAbsolute(base));
+  for (const base of bases) {
+    try {
+      const { folder, refused } = ensureRuntimeFolder({ environment, base });
+      if (refused) process.stderr.write(`littlewhale-os-sandbox: did not use the runtime folder ${refused}; using ${folder} instead\n`);
+      return folder;
+    } catch (error) {
+      process.stderr.write(`littlewhale-os-sandbox: could not make a runtime folder in ${base}: ${error?.message ?? error}\n`);
+    }
+  }
+  return null;
+}
 
 /** Whether a program is on the PATH. */
 function onPath(program) {
@@ -94,6 +118,8 @@ export async function apply(ctx, config) {
     ctx.get("littlewhale")?.emit("notice", { level: "warn", feature: "os-sandbox", text });
   };
   let lastScan = null;
+  /** The environment's runtime folder, made at the first launch; undefined until then. */
+  let runtime;
   const entryOf = (preset) => config.agents[preset] ?? config.agents[config.fallback];
   const remember = (agent, exec) => {
     if (!agent?.session) return undefined;
@@ -152,12 +178,15 @@ export async function apply(ctx, config) {
       const egress = ctx.get("littlewhaleEgress");
       const network = egress ? await egress.launch(preset) : { mode: "allow", env: {} };
       const facts = known?.exec ? (ctx.get("shellEnv")?.collect?.(known.exec) ?? {}) : {};
-      const shaped = processes?.launch(preset, { facts, network: network.env }) ?? { env: { clear: false, set: { TMPDIR: tmp, ...network.env }, unset: [] }, prelude: null };
+      if (runtime === undefined) runtime = runtimeFolderOf(environment);
+      const shaped = processes?.launch(preset, { facts, network: network.env, runtime })
+        ?? { env: { clear: false, set: { TMPDIR: tmp, ...network.env, ...(runtime ? { XDG_RUNTIME_DIR: runtime } : {}) }, unset: runtime ? [] : ["XDG_RUNTIME_DIR"] }, prelude: null };
       let runner = null;
       if (plan.isolated) {
         const grant = known?.exec && gitGrants.has(String(known.exec.callId));
         const confinement = {
           environment,
+          writable: runtime ? [runtime] : [],
           readScope: entry.sandboxReadScope,
           gitReadOnly: entry.gitReadOnly && !grant,
           network: network.mode === "deny" ? { mode: "deny" } : network.port ? { mode: "proxy", port: network.port } : { mode: "allow" },

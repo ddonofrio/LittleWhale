@@ -26,7 +26,7 @@ The files a run created or changed (at most 25) reach the client as a `show` eve
 | `packages` | A first run writes a module into `PIP_TARGET`, a second imports it |
 | `invalid-arguments` | A call without `code` is an error naming it |
 | `failure` | A program that raises: `Exit code 1:` and its traceback; empty code: `No code provided.` |
-| `boundary` | With shell-command-policy, code that runs `rm` through `os.system` is refused and nothing runs; under os-sandbox `os-required` with process-environment, a write to `/tmp` fails, one in the environment lands, `HOME` is the environment and `TMPDIR` its `.littlewhale/tmp` |
+| `boundary` | With shell-command-policy, code that runs `rm` through `os.system` is refused and nothing runs; under os-sandbox `os-required` with process-environment, a write to `/tmp` fails, one in the environment lands, `HOME` is the environment's `.littlewhale/home` and `TMPDIR` its `.littlewhale/tmp` |
 | `limits` | With tool-result-limits, a long output is cut and saved in the environment; with tool-call-timeout at 2 s, a sleeping program is stopped and its process is gone |
 | `unavailable` | With only Node's folder on the PATH, the tool is not offered and the note says why |
 | `live` | A live small model computes a sum of squares with Python |

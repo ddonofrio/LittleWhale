@@ -2,7 +2,7 @@
 
 # Options
 
-The harness has 83 features with 276 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
+The harness has 84 features with 283 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
 
 | Preset | What it is |
 |---|---|
@@ -22,7 +22,7 @@ The harness has 83 features with 276 options. Each feature is one behavior of th
 - [Safety](#safety): [OS sandbox](#os-sandbox-os-sandbox), [Shell command policy](#shell-command-policy-shell-command-policy), [Process environment](#process-environment-process-environment), [Network egress](#network-egress-network-egress), [Secret redaction](#secret-redaction-secret-redaction), [Read before edit](#read-before-edit-read-before-edit)
 - [Files](#files): [File history and revert](#file-history-and-revert-file-history-revert), [Edit feedback](#edit-feedback-edit-feedback), [Lifecycle hooks](#lifecycle-hooks-lifecycle-hooks), [Project folder](#project-folder-project-workspace)
 - [Agents](#agents): [Agents](#agents-agent-definition), [Subagents](#subagents-subagents), [Messages between agents](#messages-between-agents-agent-messaging), [Shared memory](#shared-memory-swarm-shared-state), [Questions to the user](#questions-to-the-user-user-questions), [Todo list](#todo-list-todo-list), [Plan mode](#plan-mode-plan-mode), [Goals](#goals-goal-mode)
-- [Integrations](#integrations): [MCP servers](#mcp-servers-mcp), [Client tools](#client-tools-client-tools), [Scheduled tasks](#scheduled-tasks-scheduling), [Background jobs](#background-jobs-background-jobs), [Web search](#web-search-web-search), [Computer use](#computer-use-computer-use-policy), [Browser agent](#browser-agent-browser-agent-policy), [Deep research](#deep-research-deep-research-mode)
+- [Integrations](#integrations): [MCP servers](#mcp-servers-mcp), [Client tools](#client-tools-client-tools), [Scheduled tasks](#scheduled-tasks-scheduling), [Background jobs](#background-jobs-background-jobs), [Web search](#web-search-web-search), [Pull requests](#pull-requests-pull-requests), [Computer use](#computer-use-computer-use-policy), [Browser agent](#browser-agent-browser-agent-policy), [Deep research](#deep-research-deep-research-mode)
 - [Sessions](#sessions): [Session store](#session-store-session-store), [Session titles](#session-titles-session-titles), [Cost accounting](#cost-accounting-cost-accounting)
 
 ## Turns
@@ -45,9 +45,10 @@ How many steps a turn may take, which steps count, and how the model is brought 
 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
-| Steps per turn | `maxSteps` | number: 0 to 10000, or no limit |  | 30 | no limit | no limit | 50 |
+| Steps per turn | `maxSteps` | number: 0 to 10000, or no limit | yes | 30 | no limit | no limit | 50 |
 | What counts as a step | `stepCounting` | select: `requests` (Every request), `tool-rounds` (Tool rounds) |  | `tool-rounds` | `requests` | `requests` | `tool-rounds` |
 | At the limit | `stepLimitAction` | select: `prompt` (Last-step prompt), `final-pass` (Final pass) |  | `final-pass` | `prompt` | `prompt` | `final-pass` |
+| Warn when steps are few | `stepsLeftNotice` | number: 1 to 100, or no limit | yes | 5 | no limit | no limit | no limit |
 
 ### Tool call caps (`tool-call-caps`)
 
@@ -710,7 +711,7 @@ The environment variables and resource limits of the processes an agent's tools 
 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
-| Environment variables | `childEnvironment` | select: `scrubbed-parent` (The engine's, scrubbed), `allowlist` (A short list) | yes | `allowlist` | `scrubbed-parent` | `scrubbed-parent` | `allowlist` |
+| Environment variables | `childEnvironment` | select: `scrubbed-parent` (The engine's, scrubbed), `allowlist` (A short list, with a home of its own) | yes | `allowlist` | `scrubbed-parent` | `scrubbed-parent` | `allowlist` |
 | Extra variables | `extraEnv` | list of text, at most 64 items | yes | none | none | none | none |
 | Memory limit (GiB) | `memoryLimitGb` | number: 1 to 4096, or no limit |  | 8 | no limit | no limit | 8 |
 | Largest file (MB) | `fileSizeLimitMb` | number: 1 to 1048576, or no limit |  | 4096 | no limit | no limit | 4096 |
@@ -932,6 +933,19 @@ Where web_search and research runs search: a public results page, the encycloped
 | Search server | `searchServerURL` | text, at most 2048 characters |  | empty | empty | empty | empty |
 | Results page address | `searchPageURL` | text, at most 2048 characters |  | empty | empty | empty | empty |
 | Encyclopedia API address | `encyclopediaURL` | text, at most 2048 characters |  | empty | empty | empty | empty |
+
+### Pull requests (`pull-requests`)
+
+Changes agents publish for review as a branch with one commit and a record in a folder, which states follow as people merge with git. [README](../features/pull-requests/README.md)
+
+| Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
+|---|---|---|---|---|---|---|---|
+| Pull requests folder | `pullRequestsFolder` | text, at most 1024 characters |  | `<home>/pull-requests` | `<home>/pull-requests` | `<home>/pull-requests` | `<home>/pull-requests` |
+| Upstream repository | `upstream` | text, at most 1024 characters |  | empty | empty | empty | empty |
+| Base branch | `baseBranch` | text, at most 200 characters |  | empty | empty | empty | empty |
+| Branch prefix | `branchPrefix` | text, at most 100 characters |  | empty | empty | empty | empty |
+| Commit author | `authorName` | text, at most 200 characters |  | `LittleWhale` | `LittleWhale` | `LittleWhale` | `LittleWhale` |
+| Commit author's email | `authorEmail` | text, at most 200 characters |  | `agent@littlewhale.invalid` | `agent@littlewhale.invalid` | `agent@littlewhale.invalid` | `agent@littlewhale.invalid` |
 
 ### Computer use (`computer-use-policy`)
 

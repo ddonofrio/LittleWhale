@@ -4,10 +4,10 @@ import { problemsOfFeature } from "../../definition/options.mjs";
 import stepLimit, { PLUGIN } from "./feature.mjs";
 import {
   ACTIONS, BUDGET_EXHAUSTED_NUDGE, budgetSpentByStep, COUNTING, enterStep, FINAL_ANSWER_RETRY_NUDGE, FINAL_ANSWER_TOOL_LIMIT_MESSAGE, limitReached, MAX_STEPS_PROMPT,
-  refusal, requestFields, startTurn,
+  limitsOf, refusal, requestFields, startTurn, stepsLeftDue, stepsLeftText,
 } from "./rule.mjs";
 
-const limits = (maxSteps, stepCounting = "tool-rounds", stepLimitAction = "final-pass") => ({ maxSteps, stepCounting, stepLimitAction });
+const limits = (maxSteps, stepCounting = "tool-rounds", stepLimitAction = "final-pass", stepsLeftNotice = null) => ({ maxSteps, stepCounting, stepLimitAction, stepsLeftNotice });
 
 /** Run steps of one turn: each item says whether the model called a tool and whether one ran. */
 function run(config, steps) {
@@ -27,16 +27,55 @@ test("the step-limit feature is a sound declaration whose choices are the rule's
   assert.deepEqual(stepLimit.options[2].choices.map((choice) => choice.id), ACTIONS);
 });
 
-test("the presets: littlewhale 30 tool rounds and a final pass, deepseek and kilo no limit, unsloth 50 tool rounds", () => {
+test("the presets: littlewhale 30 tool rounds, a final pass, and a notice at 5 left; deepseek and kilo no limit; unsloth 50 tool rounds", () => {
   const value = (preset) => stepLimit.options.map((option) => option.presets[preset]);
-  assert.deepEqual(value("littlewhale"), [30, "tool-rounds", "final-pass"]);
-  assert.deepEqual(value("deepseek"), [null, "requests", "prompt"]);
-  assert.deepEqual(value("kilo"), [null, "requests", "prompt"]);
-  assert.deepEqual(value("unsloth"), [50, "tool-rounds", "final-pass"]);
+  assert.deepEqual(value("littlewhale"), [30, "tool-rounds", "final-pass", 5]);
+  assert.deepEqual(value("deepseek"), [null, "requests", "prompt", null]);
+  assert.deepEqual(value("kilo"), [null, "requests", "prompt", null]);
+  assert.deepEqual(value("unsloth"), [50, "tool-rounds", "final-pass", null]);
 });
 
-test("compile mounts the plugin at the root with the options", () => {
-  assert.deepEqual(stepLimit.compile({ options: limits(3) }), { root: [{ id: "littlewhale-step-limit", name: PLUGIN, config: { options: limits(3) } }] });
+test("the step limit and the steps-left notice may differ per agent; what counts and the action stay the harness's", () => {
+  assert.deepEqual(stepLimit.options.map((option) => [option.id, option.perAgent === true]), [["maxSteps", true], ["stepCounting", false], ["stepLimitAction", false], ["stepsLeftNotice", true]]);
+  const notice = stepLimit.options[3];
+  assert.deepEqual([notice.kind, notice.min, notice.max, notice.unlimited], ["number", 1, 100, true]);
+});
+
+test("compile mounts the plugin at the root with the harness's options, each agent's own by preset, and the notice placement", () => {
+  const definition = { agents: [{ id: "lead" }, { id: "scout" }, { id: "coder" }] };
+  const own = { lead: { maxSteps: 2 }, scout: { maxSteps: null, stepsLeftNotice: 4 } };
+  const optionsFor = (agent) => ({ ...limits(3, "tool-rounds", "final-pass", 1), ...own[agent.id] });
+  assert.deepEqual(stepLimit.compile({ definition, options: limits(3, "tool-rounds", "final-pass", 1), optionsFor }), {
+    root: [{
+      id: "littlewhale-step-limit",
+      name: PLUGIN,
+      config: {
+        options: limits(3, "tool-rounds", "final-pass", 1),
+        agents: { "lw-lead": { maxSteps: 2, stepsLeftNotice: 1 }, "lw-scout": { maxSteps: null, stepsLeftNotice: 4 }, "lw-coder": { maxSteps: 3, stepsLeftNotice: 1 } },
+        placement: "tool-result",
+      },
+    }],
+  });
+  const placed = stepLimit.compile({ definition: { ...definition, options: { nudges: { noticePlacement: "user-message" } } }, options: limits(3), optionsFor });
+  assert.equal(placed.root[0].config.placement, "user-message");
+});
+
+test("an agent's own limit replaces the harness's, no limit included; an unknown agent takes the harness's", () => {
+  const agents = { "lw-lead": { maxSteps: 2 }, "lw-scout": { maxSteps: null }, "lw-coder": {} };
+  assert.deepEqual(limitsOf(limits(5), agents, "lw-lead"), limits(2));
+  assert.deepEqual(limitsOf(limits(5), agents, "lw-scout"), limits(null));
+  assert.deepEqual(limitsOf(limits(5), agents, "lw-coder"), limits(5));
+  assert.deepEqual(limitsOf(limits(5), agents, "lw-other"), limits(5));
+  assert.deepEqual(limitsOf(limits(5), agents, undefined), limits(5));
+  assert.deepEqual(limitsOf(limits(5), undefined, "lw-lead"), limits(5));
+  assert.deepEqual(limitsOf(limits(5, "requests", "prompt"), agents, "lw-lead"), limits(2, "requests", "prompt"));
+  assert.deepEqual(limitsOf(limits(5, "tool-rounds", "final-pass", 3), { "lw-lead": { stepsLeftNotice: null } }, "lw-lead"), limits(5, "tool-rounds", "final-pass", null));
+});
+
+test("maxSteps 0 of one agent turns its tools off while another agent keeps them", () => {
+  const agents = { "lw-scout": { maxSteps: 0 } };
+  assert.equal(startTurn(limitsOf(limits(5), agents, "lw-scout"), 1).phase, "off");
+  assert.equal(startTurn(limitsOf(limits(5), agents, "lw-lead"), 1).phase, "normal");
 });
 
 test("the texts are the source projects' own", () => {
@@ -115,4 +154,44 @@ test("the budget notice goes to the step that uses the budget, under final-pass 
   assert.equal(budgetSpentByStep(limits(2, "requests", "prompt"), { ...state, step: 2 }), false);
   assert.equal(budgetSpentByStep(limits(null), state), false);
   assert.equal(budgetSpentByStep(limits(2), { ...state, phase: "final" }), false);
+});
+
+test("the steps-left text names the number", () => {
+  assert.equal(stepsLeftText(3), "You have 3 tool calls left in this turn. Now write or save whatever must outlive the turn, then give your answer.");
+});
+
+/** The number of steps left that each step's result is told, given which steps ran a tool. */
+function noticesOf(config, ran) {
+  let state = startTurn(config, 1);
+  return ran.map((didRun, index) => {
+    state = { ...enterStep(config, state, index + 1).state, called: true, ran: didRun };
+    const due = stepsLeftDue(config, state);
+    if (due !== null) state = { ...state, noticed: true };
+    return due;
+  });
+}
+
+test("counting tool rounds, the step after which exactly that many steps remain is told how many", () => {
+  assert.deepEqual(noticesOf(limits(5, "tool-rounds", "final-pass", 2), [true, false, true, true, true]), [null, null, null, 2, null]);
+});
+
+test("counting requests, every step counts toward the notice", () => {
+  assert.deepEqual(noticesOf(limits(5, "requests", "final-pass", 2), [true, false, true, true]), [null, null, 2, null]);
+  assert.deepEqual(noticesOf(limits(4, "requests", "prompt", 1), [true, true, true, true]), [null, null, 1, null]);
+});
+
+test("the notice is not sent without a limit, without a notice, or when the limit is not larger than the notice", () => {
+  assert.deepEqual(noticesOf(limits(null, "tool-rounds", "final-pass", 2), [true, true, true]), [null, null, null]);
+  assert.deepEqual(noticesOf(limits(3), [true, true, true]), [null, null, null]);
+  assert.deepEqual(noticesOf(limits(2, "tool-rounds", "final-pass", 2), [true, true]), [null, null]);
+  assert.deepEqual(noticesOf(limits(0, "requests", "final-pass", 1), [true]), [null]);
+});
+
+test("the notice is sent once per turn, and not during a final pass", () => {
+  const config = limits(5, "tool-rounds", "final-pass", 2);
+  const state = { ...startTurn(config, 1), step: 4, counted: 2, ran: true };
+  assert.equal(stepsLeftDue(config, state), 2);
+  assert.equal(stepsLeftDue(config, { ...state, noticed: true }), null);
+  assert.equal(stepsLeftDue(config, { ...state, phase: "final" }), null);
+  assert.equal(startTurn(config, 2).noticed, false);
 });

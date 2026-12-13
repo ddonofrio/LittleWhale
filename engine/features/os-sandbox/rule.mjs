@@ -1,11 +1,12 @@
 // The OS sandbox's decisions, as plain functions: which backend a host offers, what a launch runs under at each
-// level (`launchPlan`), the record each launch leaves, whether a command changes a git repository, and the texts
-// the model and the user read. The profiles are profile.mjs's; plugin.mjs applies these.
+// level (`launchPlan`), the record each launch leaves, where an environment's runtime folder is and whether an
+// existing one may be used, whether a command changes a git repository, and the texts the model and the user read. The profiles are profile.mjs's; plugin.mjs applies these.
 //
 // The levels and the launch record follow Unsloth Studio (AGPL-3.0, commit 2453070,
 // studio/backend/core/inference/os_sandbox.py: `auto`, `required`, `software`, `full`, `ToolExecutionRecord`); the
 // git commands follow Kilo Code (MIT, commit 7c44bcc13dec1b7e04470da33e66284eaa30c6f9,
 // packages/opencode/src/kilocode/sandbox/git.ts).
+import { createHash } from "node:crypto";
 
 /** The levels of `sandbox`. */
 export const LEVELS = ["off", "software", "os-preferred", "os-required"];
@@ -53,6 +54,42 @@ export const SCAN_INCOMPLETE = "workdir_scan_incomplete";
 
 /** The private temporary folder of the environment, which TMPDIR names: inside it, so a sandbox lets it be written. */
 export const PRIVATE_TMP = ".littlewhale/tmp";
+
+/** The name of an environment's runtime folder in `/tmp`, before its hash. */
+export const RUNTIME_FOLDER_PREFIX = "lw-run-";
+
+/**
+ * Hex digits of the environment's hash in its runtime folder's name: ten (40 bits) keep `/private/tmp/lw-run-…` at 29
+ * characters, far below the 104-byte socket path limit, and make two environments sharing a name unlikely.
+ */
+export const RUNTIME_FOLDER_HASH_DIGITS = 10;
+
+/**
+ * The runtime folder of an environment: a short folder in `/tmp` for sockets and other IPC files, which
+ * `XDG_RUNTIME_DIR` names to a launch. It depends only on the environment, so its launches share it; inside the
+ * environment its path could pass the socket path limit, and a socket left there would stop the environment scan.
+ * @param {string} environment  the environment's real path
+ * @param {string} [base]  the folder it is made in
+ * @returns {string}
+ */
+export function runtimeFolderPath(environment, base = "/tmp") {
+  const hash = createHash("sha256").update(String(environment)).digest("hex").slice(0, RUNTIME_FOLDER_HASH_DIGITS);
+  return `${base}/${RUNTIME_FOLDER_PREFIX}${hash}`;
+}
+
+/**
+ * Why an existing runtime folder may not be used, or null: it must be a folder, not a link, and the current user's,
+ * since anyone may have made that name in `/tmp` first.
+ * @param {{ isSymbolicLink: () => boolean, isDirectory: () => boolean, uid: number }} stats  its `lstat`
+ * @param {number} uid  the current user's id
+ * @returns {string | null}
+ */
+export function runtimeFolderRefusal(stats, uid) {
+  if (stats.isSymbolicLink()) return "it is a link";
+  if (!stats.isDirectory()) return "it is not a folder";
+  if (stats.uid !== uid) return "it belongs to another user";
+  return null;
+}
 
 /** Each backend's name in a launch record, and what it cannot promise (Unsloth Studio's `LIMITATIONS`, reduced). */
 export const BACKENDS = {

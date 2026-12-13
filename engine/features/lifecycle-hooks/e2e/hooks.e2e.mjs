@@ -167,5 +167,5 @@ test("a hook process gets the environment process-environment builds, through os
     script: [call("bash", { command: "echo ran", description: "Echo" }), say("Done.")],
   });
   await h.send("Run it.");
-  assert.equal((await h.files())["hook-home.txt"], await realpath(h.folder));
+  assert.equal((await h.files())["hook-home.txt"], `${await realpath(h.folder)}/.littlewhale/home`);
 });

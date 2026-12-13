@@ -1,28 +1,48 @@
-// The host end of the bridge: one local socket server per engine (a Unix socket with a short path in the OS
-// temporary folder, or a named pipe on Windows). Each node gets a token; a runtime connects, says hello with its
-// node id and token, and is welcomed, or the connection is closed. After that the two ends speak the framing of
-// runtime/framing.mjs. What the messages mean is host/node.mjs's business.
+// The host end of the bridge: one local socket server per engine (a Unix socket with a short path in the user's
+// runtime folder or the OS temporary folder, or a named pipe on Windows). Each node gets a token; a runtime connects,
+// says hello with its node id and token, and is welcomed, or the connection is closed. After that the two ends speak
+// the framing of runtime/framing.mjs. What the messages mean is host/node.mjs's business.
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { createLineReader, createPeer, formatLine, kindOf } from "../runtime/framing.mjs";
 
 /** Longest wait for a connection's hello, in milliseconds. */
 export const HELLO_TIMEOUT_MS = 10_000;
 
 /**
- * The address of a new bridge: a named pipe on Windows, else a socket file with a short name in the temporary
- * folder, since socket paths are limited to about 100 bytes.
+ * Longest folder a bridge socket is put in. A socket's path is limited by the kernel (`sun_path`: 104 bytes on macOS,
+ * 108 on Linux); the socket's own name, `/lw-<12 hex>.sock`, takes 21, and 80 leaves room to spare.
+ */
+export const MAX_SOCKET_FOLDER = 80;
+
+/** Whether a path is an existing folder. */
+function isFolderPath(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The address of a new bridge: a named pipe on Windows, else a socket file with a short name in the first folder
+ * that is short enough: the one XDG_RUNTIME_DIR names (the user's private folder for sockets, which the OS sandbox
+ * gives each environment) when it is set, absolute, and exists; then the temporary folder; then `/tmp`.
  * @param {string} [platform]
+ * @param {{ env?: Record<string, string | undefined>, temporary?: string, isFolder?: (path: string) => boolean }} [host]
  * @returns {string}
  */
-export function bridgeAddress(platform = process.platform) {
+export function bridgeAddress(platform = process.platform, { env = process.env, temporary = tmpdir(), isFolder = isFolderPath } = {}) {
   const name = `lw-${randomBytes(6).toString("hex")}`;
   if (platform === "win32") return `\\\\.\\pipe\\${name}`;
-  const folder = tmpdir();
-  return folder.length > 80 ? join("/tmp", `${name}.sock`) : join(folder, `${name}.sock`);
+  const runtime = env.XDG_RUNTIME_DIR;
+  const usable = (folder) => typeof folder === "string" && isAbsolute(folder) && folder.length <= MAX_SOCKET_FOLDER;
+  const folder = usable(runtime) && isFolder(runtime) ? runtime : usable(temporary) ? temporary : "/tmp";
+  return join(folder, `${name}.sock`);
 }
 
 /** Whether two tokens are equal, in constant time. */
