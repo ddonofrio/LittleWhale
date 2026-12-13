@@ -1,10 +1,11 @@
 // A Kanban board's workspaces, with real git in temporary folders: a directory made ready (initialized, refused,
 // given rules), a ticket's branch and worktree opened and closed, fast-forwards, the merger's folder, a branch's
 // state, and the authorship of commits. Git reads no configuration of the machine's: the tests set
-// GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM, and give identities through the environment.
+// GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM, and give identities through the environment. Nor does it look for a
+// repository above the temporary folder, which may lie inside one (a board's work folder): GIT_CEILING_DIRECTORIES.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,8 +13,11 @@ import { test } from "node:test";
 import { DEFAULT_BRANCH, LITTLEWHALE, SETUP_TIMEOUT, TRAILER, branchName, runGit, workspaces } from "../board-workspaces.mjs";
 
 const PERSON = { name: "Pat Person", email: "pat@example.com" };
+// Every test's folders lie below the temporary folder; git looks no higher for a repository.
+const CEILING = realpathSync(tmpdir());
 const ENV = {
   ...process.env,
+  GIT_CEILING_DIRECTORIES: CEILING,
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_AUTHOR_NAME: PERSON.name,
@@ -36,13 +40,16 @@ const sh = (cwd, ...args) => execFileSync("git", args, { cwd, env: ENV, encoding
 /** Run git as the person would, where it must fail. */
 const shFails = (cwd, ...args) => assert.throws(() => execFileSync("git", args, { cwd, env: ENV, stdio: "pipe" }));
 
+/** The module's git, which passes none of the process's GIT_ variables, with the ceiling given as the tests' own. */
+const ceiled = (args, options) => runGit(args, { ...options, env: { ...options.env, GIT_CEILING_DIRECTORIES: CEILING } });
+
 /** A temporary place: the person's directory and LittleWhale's home, removed after the test. */
 async function place(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lw-workspaces-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
   const dir = join(root, "project");
-  return { root, home, dir, ws: workspaces({ home, identity: PERSON }) };
+  return { root, home, dir, ws: workspaces({ run: ceiled, home, identity: PERSON }) };
 }
 
 /** A repository of the person's, with one commit and, unless told otherwise, an instruction file. */

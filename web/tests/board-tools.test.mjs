@@ -763,13 +763,15 @@ test("what a team writes on the board through the tools is kept with its paths m
   await mkdir(join(work, "T-3"), { recursive: true });
   await qaAtWork(s);
   const run = s.runOf("qa", "T-3");
-  await s.call(run, "ticket_create", { type: "issue", title: `Fault in ${link}/index.html`, description: `How to see it: open file://${directory}/index.html, then ${join(work, "T-3", "js", "main.js")}.` });
+  // The title stays without a path: the temporary folder's path can be long enough to pass a title's limit (the
+  // next test makes a title's path relative, on a short folder).
+  await s.call(run, "ticket_create", { type: "issue", title: "Fault on the home page", description: `Fault in ${link}/index.html. How to see it: open file://${directory}/index.html, then ${join(work, "T-3", "js", "main.js")}.` });
   await s.call(run, "ticket_note", { text: `Checked in ${join(work, "T-3")} and ${directory}/css/site.css.` });
   await s.call(run, "ticket_note", { text: `Also ${directory}/a.js`, on: "parent" });
   await s.call(run, "ticket_finish", { verdict: "advance", note: `Ran ${link}/test.mjs` });
   const issue = await s.ticket("T-4");
-  assert.equal(issue.title, "Fault in index.html");
-  assert.equal(issue.description, "How to see it: open index.html, then js/main.js.");
+  assert.equal(issue.title, "Fault on the home page");
+  assert.equal(issue.description, "Fault in index.html. How to see it: open index.html, then js/main.js.");
   const notes = (await s.ticket("T-3")).notes.filter((note) => note.actor === "qa").map((note) => note.text);
   assert.deepEqual(notes, ["Checked in the project's root and css/site.css.", "Ran test.mjs"]);
   assert.equal((await s.ticket("T-1")).notes.at(-1).text, "Also a.js");
@@ -789,10 +791,12 @@ test("a text whose paths made relative would pass its limit is kept as the team 
   await s.call(run, "ticket_note", { text: at(LIMITS.note) });
   // Within the limit, the path is made relative as always.
   await s.call(run, "ticket_note", { text: "Ran /srv/a/test.mjs", on: "parent" });
+  await s.call(run, "ticket_create", { type: "issue", title: "Fault in /srv/a/index.html", description: "Open /srv/a/index.html." });
   await s.call(run, "ticket_finish", { verdict: "advance", note: at(LIMITS.note) });
   const issue = await s.ticket("T-4");
   assert.equal(issue.title, at(LIMITS.title));
   assert.equal(issue.description, at(LIMITS.description));
   assert.deepEqual((await s.ticket("T-3")).notes.filter((note) => note.actor === "qa").map((note) => note.text), [at(LIMITS.note), at(LIMITS.note)]);
   assert.equal((await s.ticket("T-1")).notes.at(-1).text, "Ran test.mjs");
+  assert.deepEqual([(await s.ticket("T-5")).title, (await s.ticket("T-5")).description], ["Fault in index.html", "Open index.html."]);
 });
