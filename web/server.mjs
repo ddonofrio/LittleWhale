@@ -2,7 +2,7 @@
 // layout (icon positions and favorite locations) on disk behind /api/desktop, the inference providers behind /api/providers, and the
 // models those providers serve behind /api/models, the agents behind /api/agents, the swarms behind /api/swarms,
 // the harnesses behind /api/harnesses, the workflows behind /api/workflows with each one's options (the model its
-// agents without one run on, kept in workflow-options.json), their runs behind /api/runs (runs-api.mjs), and the prompt and tool libraries behind /api/prompts and /api/tools.
+// agents without one run on, kept in workflow-options.json), their runs behind /api/runs (runs-api.mjs), Kanban boards behind /api/boards (boards-api.mjs), and the prompt and tool libraries behind /api/prompts and /api/tools.
 // The server starts one engine (engine/index.mjs) on the LittleWhale home folder, which runs the harnesses of every
 // run, and closes it when it stops.
 // POST /api/reset deletes all of it but the providers, which {"providers": true} deletes too.
@@ -33,6 +33,7 @@ import { promptKey } from "./public/agent.js";
 import { isActive } from "./public/run.js";
 import { wizardApi } from "./wizard-api.mjs";
 import { selfImprovementApi } from "./self-improvement-api.mjs";
+import { boardsApi } from "./boards-api.mjs";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
 // The LittleWhale home folder and its state files, set by `startWebServer`.
@@ -87,6 +88,7 @@ let harnessRegistry;
 let handleRuns;
 let handleWizard;
 let handleSelfImprovement;
+let handleBoards;
 
 /**
  * Start the server: the engine on the LittleWhale home folder, then HTTP on `host` and `port`. `clock` times the
@@ -146,6 +148,8 @@ export async function startWebServer(options = {}) {
     readModel: async () => (await readWorkflowOptions())[SELF_IMPROVEMENT.workflowId]?.model ?? null,
     setModel: (model) => keepWorkflowModel(SELF_IMPROVEMENT.workflowId, model),
   });
+  // Kanban boards (boards-api.mjs): definitions, tickets, and the one function every change to a board goes through.
+  handleBoards = boardsApi({ home, readJson, json, writeState, serialize, readPredefined: () => readBuiltins("boards"), readWorkflowIds: async () => new Set((await listWorkflows()).map((workflow) => workflow.id)) });
   const server = createServer(serve);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -304,6 +308,7 @@ async function api(req, res, path) {
     await workflowsApi(req, res, path);
     return;
   }
+  if (path.startsWith("/api/boards") && (await handleBoards(req, res, path))) return;
   if (await handleWizard(req, res, path)) return;
   if (await handleSelfImprovement(req, res, path)) return;
   if (await handleRuns(req, res, path)) return;
