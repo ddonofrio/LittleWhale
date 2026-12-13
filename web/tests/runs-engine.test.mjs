@@ -143,7 +143,7 @@ function standInEngine({ missingSessions = new Set() } = {}) {
 }
 
 /** The runs API over a temporary home, the stand-in engine, and saved items the test gives. */
-async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow = WORKFLOW, workflowOptions = {}, home: given = null } = {}) {
+async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow = WORKFLOW, workflowOptions = {}, home: given = null, clientTools } = {}) {
   const home = given ?? (await mkdtemp(join(tmpdir(), "littlewhale-runs-")));
   let writing = Promise.resolve();
   const api = runsApi({
@@ -162,6 +162,7 @@ async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow =
     readWorkflows: async () => [workflow],
     runtimeContext: async () => ({ harnesses: [HARNESS], swarms: [SWARM], agents, providers: [PROVIDER], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => ({}), workflowOptions }),
     engine: async () => engine,
+    ...(clientTools ? { clientTools } : {}),
   });
   t.after(async () => {
     await api.closeAll();
@@ -1074,4 +1075,55 @@ test("a branch the engine refuses as a malformed request is an error, not a fres
   await s.call("POST", "/api/runs", linked({ board: { ...LINK, ticket: "T-2", start: "resumed" }, session: { node: "h", id: "session-gone", fork: true } }));
   await eventually(() => heard.some(([kind]) => kind === "fresh"));
   assert.deepEqual(heard.find(([kind]) => kind === "fresh"), ["fresh", "unavailable", "T-2"]);
+});
+
+/** Client tools as a board offers them: one tool for a linked run, and every call it answers recorded. */
+function standInClientTools() {
+  const asked = [];
+  const answered = [];
+  const tool = { name: "board_read", description: "Read the board.", parameters: { type: "object", properties: {} } };
+  return {
+    asked,
+    answered,
+    tool,
+    // A tool for every run: whether a run is offered it is run-nodes' choice, by the run's board link.
+    async declarations(run) {
+      asked.push(run.id);
+      return [tool];
+    },
+    async answer(run, nodeId, call) {
+      answered.push([run.board.ticket, nodeId, call.session, call.tool, call.arguments]);
+      return call.arguments?.fail ? { text: "Refused.", isError: true } : { text: "Columns: To do 1.", isError: false };
+    },
+  };
+}
+
+test("a board's run opens its team's node with the board's tools, and each call is answered for the run, never as a person's question", async (t) => {
+  const clientTools = standInClientTools();
+  const s = await setUp(t, { workflow: TEAM, clientTools });
+  const heard = [];
+  s.api.onChange(({ kind, reason }) => heard.push([kind, reason]));
+  const { id, node } = await launchTeam(s);
+  assert.deepEqual(node.request.client, { ...CLIENT, tools: [clientTools.tool] });
+  assert.ok(clientTools.asked.includes(id));
+  node.emit("interaction", { id: "i7", kind: "tool", session: "session-lead", tool: "board_read", call: "call_1", arguments: {}, expiresAt: null });
+  await eventually(() => node.answered.length === 1);
+  node.emit("interaction", { id: "i8", kind: "tool", session: "session-lead", tool: "board_read", call: "call_2", arguments: { fail: true }, expiresAt: null });
+  await eventually(() => node.answered.length === 2);
+  assert.deepEqual(node.answered, [["i7", { text: "Columns: To do 1.", error: false }], ["i8", { text: "Refused.", error: true }]]);
+  assert.deepEqual(clientTools.answered, [["T-12", "h", "session-lead", "board_read", {}], ["T-12", "h", "session-lead", "board_read", { fail: true }]]);
+  // The run holds no interaction for the calls, and the board hears no wait for a person.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual((await s.api.findRun(id)).interactions ?? [], []);
+  assert.deepEqual(heard, []);
+});
+
+test("a run without a board link opens its node as before, with no client tools", async (t) => {
+  const clientTools = standInClientTools();
+  const s = await setUp(t, { clientTools });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  assert.deepEqual(node.request.client, CLIENT);
+  assert.deepEqual(clientTools.asked, [], "an unlinked run never consults the client tools");
+  assert.deepEqual(clientTools.answered, []);
 });

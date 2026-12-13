@@ -1,0 +1,304 @@
+// The board's tools for agents: the five client tools (engine/docs/api.md, "Client tools") the server offers the lead
+// of a team in a run a board launched, through which it reads the board and acts on its ticket. The server knows the
+// run, so the actor (`run.board.actor`) and the ticket worked on (`run.board.ticket`, the current ticket) are never
+// taken from the model: where a tool can address another ticket (`board_read` of one ticket, `ticket_note` on the
+// parent) that is a checked parameter. Every call's arguments are checked and bounded here; then the change goes
+// through the boards API's `act`, the one authority, whose rules (web/public/board.js) answer a refusal the model
+// reads as it is. A model pays for every word of a description in every call, and every optional parameter is a way
+// to go wrong, so both are kept few. See web/README.md, "The board's tools for agents".
+import { TICKET_ID } from "./boards-api.mjs";
+import { CLOSED, LIMITS, decide, roleOf } from "./public/board.js";
+
+/** The verdicts `ticket_finish` gives: the rules' actions that end a team's work on a ticket. */
+export const VERDICTS = ["advance", "reject", "return", "approve", "reopen", "cancel"];
+/** The tools, in the order they are offered. */
+export const TOOL_NAMES = ["board_read", "ticket_create", "ticket_note", "ticket_finish", "ticket_ask"];
+/** How much of the board a read answers: characters of a description and of a note, notes of a ticket, lines of a list, and the whole. */
+export const READ_LIMITS = { description: 4000, note: 1000, notes: 10, lines: 40, text: 16000, search: 200 };
+
+const STOP = "Your work on it is over: end your turn with one line.";
+const FAILED = "The board could not be read just now. End your turn with one line.";
+const CUT = "… (cut)";
+const NO_TICKET = "You have no current ticket: you were woken with nothing open. Read the board with board_read, and create stories with ticket_create.";
+const ID_PROPERTY = { type: "string", description: "A ticket id, such as T-3." };
+
+/** The tools' declarations as the engine takes them; `types` are the board's ticket types. */
+function declarationsFor(types) {
+  const object = (properties, required = []) => ({ type: "object", properties, ...(required.length ? { required } : {}), additionalProperties: false });
+  const text = (description) => ({ type: "string", description });
+  return [
+    {
+      name: "board_read",
+      description: "Read the board: its columns and the tickets of your story. Give ticket to read one ticket whole, or search to find closed tickets by words.",
+      parameters: object({ ticket: ID_PROPERTY, search: text("Words that closed tickets hold.") }),
+    },
+    {
+      name: "ticket_create",
+      description: "Create a ticket in your own column, under your story. It answers the new ticket's id.",
+      parameters: object({ type: { type: "string", enum: types }, title: text("A short title."), description: text("What to do, and how it is known to be done."), dependsOn: { type: "array", items: ID_PROPERTY, description: "Tickets it waits for." } }, ["type", "title", "description"]),
+    },
+    {
+      name: "ticket_note",
+      description: "Add a note to your ticket, or to its parent with on: parent. Use kind drift for something you did other than what was asked, saying what and why.",
+      parameters: object({ text: text("The note."), kind: { type: "string", enum: ["note", "drift"] }, on: { type: "string", enum: ["parent"] } }, ["text"]),
+    },
+    {
+      name: "ticket_finish",
+      description: "Give your verdict on your ticket: this ends your work on it. Reject, return, and reopen need a note that says why.",
+      parameters: object({ verdict: { type: "string", enum: VERDICTS }, note: text("Why, for whoever reads the ticket next.") }, ["verdict"]),
+    },
+    {
+      name: "ticket_ask",
+      description: "Send your ticket back to its creator with a question, when it does not match what you find. The answer comes back to you later; stop after this call.",
+      parameters: object({ question: text("What you found, and what you need to know.") }, ["question"]),
+    },
+  ];
+}
+
+/** The parameters each tool takes, as said to a model that gave another. */
+const TAKES = Object.fromEntries(declarationsFor([]).map((tool) => [tool.name, Object.keys(tool.parameters.properties)]));
+
+const list = (items) => (items.length < 3 ? items.join(" and ") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`);
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+/** A text of at most `limit` characters, the cut said. */
+const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - CUT.length)}${CUT}` : value);
+
+/** A refusal of this module: the call is answered with it, and nothing is changed. */
+class Refused extends Error {}
+const refuse = (text) => {
+  throw new Refused(text);
+};
+
+/** A text argument: trimmed, required or not, at most `limit` characters. */
+function textArg(args, name, limit, required) {
+  const value = args[name];
+  if (value === undefined || value === null || (typeof value === "string" && !value.trim())) {
+    if (required) refuse(`${name} is required.`);
+    return null;
+  }
+  if (typeof value !== "string") refuse(`${name} must be text.`);
+  if (value.length > limit) refuse(`${name} has at most ${limit} characters; yours has ${value.length}. Shorten it.`);
+  return value.trim();
+}
+
+/** A call's arguments as an object: as the engine gives them, or JSON text of one. */
+function argsOf(raw) {
+  let args = raw === undefined ? {} : raw;
+  if (typeof args === "string") {
+    try {
+      args = JSON.parse(args || "{}");
+    } catch {
+      args = null;
+    }
+  }
+  if (!isObject(args)) refuse("The arguments must be an object, such as {\"text\": \"...\"}.");
+  return args;
+}
+
+/**
+ * The board's tools. `boards` is the boards API's handler (`act`, `readBoard`, `readState`, `readTicket`,
+ * `searchTickets`), or a function answering it, for a server that makes it after the runs. Answers
+ * `{ declarations(run), answer(run, nodeId, call) }`: the tools a run is offered (none without a board link), and
+ * what one call does, `{ text, isError }`, the text being what the model reads.
+ */
+export function boardTools({ boards }) {
+  // The handler is itself a function (the route handler), so a getter is told apart by what it carries.
+  const api = () => (typeof boards?.act === "function" ? boards : boards());
+
+  /** The tools a run's team is offered: the five for a run a board launched, whose board exists; none otherwise. */
+  async function declarations(run) {
+    if (!run?.board?.id) return [];
+    const board = await api().readBoard(run.board.id).catch(() => null);
+    return board ? declarationsFor(board.types) : [];
+  }
+
+  /** One call of a tool, `call` the engine's interaction (`tool`, `arguments`, `session`): `{ text, isError }`. */
+  async function answer(run, nodeId, call) {
+    try {
+      if (!run?.board?.id) refuse("This run is not on a board, so it has no board tools.");
+      const tool = call?.tool;
+      if (!TOOL_NAMES.includes(tool)) refuse(`There is no board tool ${String(tool).slice(0, 64)}. The tools are: ${TOOL_NAMES.join(", ")}.`);
+      const args = argsOf(call.arguments);
+      const context = await contextOf(run);
+      // The run's verdict ended its work on the ticket: the board may be read, not written.
+      if (context.over && tool !== "board_read") refuse(`Your work on ${context.ticket.id} is over. End your turn with one line.`);
+      const extra = Object.keys(args).find((name) => !TAKES[tool].includes(name));
+      if (extra !== undefined) {
+        const where = tool === "board_read" ? "" : context.ticket ? ` It always works on your current ticket, ${context.ticket.id}, as ${nameOf(context.board, context.actor)}.` : ` It always works as ${nameOf(context.board, context.actor)}.`;
+        refuse(`${tool} takes only ${list(TAKES[tool])}.${where}`);
+      }
+      const text = await TOOLS[tool](context, args, { run, session: typeof call.session === "string" && call.session ? call.session : null });
+      return { text, isError: false };
+    } catch (error) {
+      if (error instanceof Refused) return { text: error.message, isError: true };
+      // A stored file that does not read, or another failure: logged for the person, and a fixed sentence for the
+      // model, which could do nothing with the raw error (and its paths).
+      console.error("LittleWhale: a board tool call failed.", error);
+      return { text: FAILED, isError: true };
+    }
+  }
+
+  /**
+   * What every call works from: the board, its state, the actor, the current ticket (null for an idle run), and
+   * whether the run's work on it is `over`, by the board pump's test: the ticket arrived again since the run began, is
+   * no longer the actor's, or is closed (its verdict was given).
+   */
+  async function contextOf(run) {
+    const { id, actor, ticket: ticketId } = run.board;
+    const board = await api().readBoard(id);
+    if (!board) refuse("The board of this run no longer exists. End your turn.");
+    const state = await api().readState(id);
+    const ticket = ticketId ? (state.tickets.find((item) => item.id === ticketId) ?? null) : null;
+    if (ticketId && !ticket) refuse(`Your ticket ${ticketId} is no longer on the board. End your turn.`);
+    const over = Boolean(ticket) && (ticket.arrival !== run.board.arrival || ticket.assignee !== actor || CLOSED.includes(roleOf(ticket.column)));
+    return { boardId: id, board, state, actor, ticket, over };
+  }
+
+  /** Apply an action as the run's actor; a refusal is the rules' sentence. */
+  async function act(context, action) {
+    const result = await api().act(context.boardId, { ...action, actor: context.actor });
+    if (result.refusal) refuse(result.refusal);
+    return result;
+  }
+
+  const columnName = (board, id) => board.columns.find((column) => column.id === id)?.name ?? id;
+  const nameOf = (board, id) => (id ? (board.actors.find((item) => item.id === id)?.name ?? id) : "nobody");
+  const needTicket = (context) => context.ticket ?? refuse(NO_TICKET);
+  const line = (board, ticket, withAssignee = true) => `- ${ticket.id} ${ticket.type} "${ticket.title}": ${columnName(board, ticket.column)}${withAssignee ? `, ${nameOf(board, ticket.assignee)}` : ""}`;
+  const bounded = (lines, limit = READ_LIMITS.lines) => (lines.length > limit ? [...lines.slice(0, limit), `(${lines.length - limit} more not shown)`] : lines);
+
+  /** The board in a few lines: the columns with their counts, and the tickets of the caller's story. */
+  function overview({ board, state, ticket }) {
+    const counts = board.columns.map((column) => `${column.name} ${state.tickets.filter((item) => item.column === column.id).length}`);
+    const lines = [`Columns: ${counts.join(", ")}.`];
+    if (!ticket) {
+      const stories = state.tickets.filter((item) => !item.parent && !CLOSED.includes(roleOf(item.column))).sort((a, b) => b.arrival - a.arrival);
+      lines.push("You have no current ticket.", stories.length ? "Open stories:" : "No story is open.", ...bounded(stories.map((item) => line(board, item))));
+      lines.push("Use search to find closed tickets.");
+      return lines.join("\n");
+    }
+    const byId = new Map(state.tickets.map((item) => [item.id, item]));
+    let story = ticket;
+    for (const seen = new Set(); story.parent && byId.has(story.parent) && !seen.has(story.id); story = byId.get(story.parent)) seen.add(story.id);
+    const under = [story];
+    for (let index = 0; index < under.length; index += 1) under.push(...state.tickets.filter((item) => item.parent === under[index].id && !under.includes(item)));
+    lines.push(`Your ticket: ${ticket.id}. Its story, ${story.id}, and the tickets under it:`, ...bounded(under.map((item) => line(board, item))));
+    return lines.join("\n");
+  }
+
+  /** One ticket whole, bounded: its fields, dependencies, children, description, and latest notes. */
+  async function whole({ boardId, board, state }, id) {
+    const ticket = await api().readTicket(boardId, id);
+    if (!ticket) refuse(`There is no ticket ${id} on this board.`);
+    const byId = new Map(state.tickets.map((item) => [item.id, item]));
+    const parent = ticket.parent ? byId.get(ticket.parent) : null;
+    const lines = [
+      `${ticket.id} ${ticket.type} "${ticket.title}"`,
+      `Column: ${columnName(board, ticket.column)}. Creator: ${nameOf(board, ticket.creator)}. Assignee: ${nameOf(board, ticket.assignee)}. Parent: ${parent ? `${parent.id} "${parent.title}"` : "none"}.`,
+    ];
+    if (ticket.dependsOn.length) lines.push(`Depends on: ${ticket.dependsOn.map((dep) => `${dep} (${byId.has(dep) ? columnName(board, byId.get(dep).column) : "missing"})`).join(", ")}.`);
+    if (ticket.branch) lines.push(`Branch: ${ticket.branch}.`);
+    const children = state.tickets.filter((item) => item.parent === ticket.id);
+    if (children.length) lines.push("Tickets under it:", ...bounded(children.map((item) => line(board, item, false))));
+    lines.push("Description:", cut(ticket.description || "(none)", READ_LIMITS.description));
+    const notes = ticket.notes.slice(-READ_LIMITS.notes);
+    if (notes.length) {
+      const hidden = ticket.notes.length - notes.length;
+      lines.push(hidden ? `Notes (the last ${notes.length}; ${hidden} earlier notes not shown):` : "Notes:");
+      for (const note of notes) lines.push(`- ${nameOf(board, note.actor)}, ${note.kind}: ${cut(String(note.text ?? ""), READ_LIMITS.note)}`);
+    }
+    return cut(lines.join("\n"), READ_LIMITS.text);
+  }
+
+  /** Closed tickets that hold every word. */
+  async function search({ boardId, board }, words) {
+    const found = await api().searchTickets(boardId, words);
+    if (!found.length) return `No closed ticket holds all of: ${words}.`;
+    const lines = [];
+    for (const ticket of found) {
+      lines.push(line(board, ticket, false));
+      if (ticket.description) lines.push(`  ${ticket.description.replaceAll("\n", " ")}`);
+      for (const note of ticket.notes) lines.push(`  ${nameOf(board, note.actor)}, ${note.kind}: ${String(note.text ?? "").replaceAll("\n", " ")}`);
+    }
+    return cut(lines.join("\n"), READ_LIMITS.text);
+  }
+
+  const TOOLS = {
+    async board_read(context, args) {
+      const id = textArg(args, "ticket", 40, false);
+      const words = textArg(args, "search", READ_LIMITS.search, false);
+      if (id && words) refuse("Give ticket or search, not both.");
+      if (id) {
+        if (!TICKET_ID.test(id)) refuse("ticket is a ticket id, such as T-3.");
+        return whole(context, id);
+      }
+      return words ? search(context, words) : overview(context);
+    },
+
+    async ticket_create(context, args) {
+      const type = textArg(args, "type", LIMITS.id, true);
+      const title = textArg(args, "title", LIMITS.title, true);
+      const description = textArg(args, "description", LIMITS.description, true);
+      let dependsOn = [];
+      if (args.dependsOn !== undefined && args.dependsOn !== null) {
+        if (!Array.isArray(args.dependsOn) || !args.dependsOn.every((id) => typeof id === "string" && TICKET_ID.test(id.trim()))) refuse('dependsOn is a list of ticket ids, such as ["T-3"].');
+        if (args.dependsOn.length > LIMITS.dependsOn) refuse(`dependsOn lists at most ${LIMITS.dependsOn} tickets.`);
+        dependsOn = args.dependsOn.map((id) => id.trim());
+      }
+      // No column: the rules give the actor's own. The current ticket gives the default parent, its story.
+      const { state, events } = await act(context, { type: "create", ticketType: type, title, description, dependsOn, working: context.ticket?.id ?? null });
+      const created = state.tickets.find((item) => item.id === events.find((event) => event.type === "created").ticket);
+      return `Created ${created.id} in ${columnName(context.board, created.column)}${created.parent ? `, under ${created.parent}` : ""}.`;
+    },
+
+    async ticket_note(context, args) {
+      const ticket = needTicket(context);
+      const text = textArg(args, "text", LIMITS.note, true);
+      const kind = args.kind ?? "note";
+      if (kind !== "note" && kind !== "drift") refuse("kind is note or drift.");
+      if (args.on !== undefined && args.on !== null && args.on !== "parent") refuse('on is "parent" or left out.');
+      let target = ticket.id;
+      if (args.on === "parent") {
+        if (!ticket.parent) refuse(`${ticket.id} has no parent ticket. Leave out on to note on ${ticket.id} itself.`);
+        target = ticket.parent;
+      }
+      await act(context, { type: "note", ticket: target, kind, note: text });
+      return `Note added to ${target}.`;
+    },
+
+    async ticket_finish(context, args) {
+      const verdict = textArg(args, "verdict", 20, true);
+      if (!VERDICTS.includes(verdict)) refuse(`verdict is one of ${VERDICTS.join(", ")}.`);
+      const note = textArg(args, "note", LIMITS.note, false);
+      const ticket = needTicket(context);
+      const { state } = await act(context, { type: verdict, ticket: ticket.id, ...(note ? { note } : {}) });
+      const now = state.tickets.find((item) => item.id === ticket.id);
+      return `${ticket.id} is now in ${columnName(context.board, now.column)}. ${STOP}`;
+    },
+
+    async ticket_ask(context, args, { run, session }) {
+      const question = textArg(args, "question", LIMITS.note, true);
+      const ticket = needTicket(context);
+      const { board, state, actor } = context;
+      if (ticket.creator === actor) refuse(`You created ${ticket.id} yourself, so there is nobody to ask. Decide, and give your verdict with ticket_finish.`);
+      // The rejection is checked first, so a question that cannot be sent leaves nothing behind.
+      const creator = nameOf(board, ticket.creator);
+      const rejection = `A question for ${creator}, in the note before this one.`;
+      const decision = decide(board, state, ticket, actor, { type: "reject", note: rejection });
+      if (decision) refuse(decision.refusal);
+      // The caller's context, to resume it on when the ticket comes back answered.
+      if (session) await act(context, { type: "snapshot", ticket: ticket.id, session, run: run.id });
+      await act(context, { type: "note", ticket: ticket.id, kind: "question", note: question });
+      try {
+        await act(context, { type: "reject", ticket: ticket.id, note: rejection });
+      } catch (error) {
+        // Refused between the check and the send (the person moved the card): the question stays written.
+        if (error instanceof Refused) refuse(`Your question is written on ${ticket.id}, but the ticket could not be sent: ${error.message} Do not ask again: end your turn with one line.`);
+        throw error;
+      }
+      return `Your question is on ${ticket.id}, sent to ${creator}. The answer will come back to you later, in this conversation. End your turn now with one line.`;
+    },
+  };
+
+  return { declarations, answer };
+}

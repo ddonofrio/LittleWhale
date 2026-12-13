@@ -6,8 +6,9 @@
 // each answer, the session to save, each interaction and its end, and each note or notice for the user. A message sent
 // `fresh` starts a new conversation: the node closes, its trace is set aside, and it opens on a new session. A run a
 // board launched (`run.board`) compiles its harnesses with the board's memory scope, and the session it was launched
-// to resume (`run.resume`) opens as is or, with `fork`, on a branch of it. This module knows nothing of whose turn it
-// is: runs-api.mjs decides what each node is sent. See web/README.md, "Runs".
+// to resume (`run.resume`) opens as is or, with `fork`, on a branch of it, and offers its team the board's tools
+// (`clientTools`, board-tools.mjs), whose calls are answered here. This module knows nothing of whose turn it is:
+// runs-api.mjs decides what each node is sent. See web/README.md, "Runs".
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -94,9 +95,13 @@ const CLOSED_WHILE_OPENING = "The run's harnesses were closed while this one ope
  * @param {(run: object, attachment: object) => Promise<{data?: string, text?: string} | null>} [options.readAttachment]
  *   the content of a message's attachment: an image's base64 data, a file's text
  * @param {(scheduleId: string) => {id: string, title: string} | null} [options.scheduleOf]  a schedule's title, by id
+ * @param {{declarations: (run: object) => Promise<object[]>, answer: (run: object, nodeId: string, call: object) => Promise<{text: string, isError: boolean}>} | null} [options.clientTools]
+ *   the tools a run a board launched offers its team (board-tools.mjs): declared when its node opens, and each call,
+ *   an interaction of kind `tool`, answered here, never shown to the user
  */
 export function createRunNodes({
   engine: getEngine,
+  clientTools = null,
   context,
   logFolder,
   onAnswer,
@@ -148,7 +153,9 @@ export function createRunNodes({
   async function openEntry(run, workflowNode, { fresh = false, generation }) {
     const { engine, built, checked, environment } = await prepare(run, workflowNode);
     const notes = [...built.notes];
-    const request = { definition: built.definition, environment: { folder: environment.folder }, secrets: built.secrets, id: engineNodeId(run.id, workflowNode.id), client: CLIENT };
+    // A board's run offers its team the board's tools; any other run opens as it always did.
+    const tools = run.board && clientTools ? await clientTools.declarations(run) : [];
+    const request = { definition: built.definition, environment: { folder: environment.folder }, secrets: built.secrets, id: engineNodeId(run.id, workflowNode.id), client: tools.length ? { ...CLIENT, tools } : CLIENT };
     const sessionId = fresh ? null : run.sessions?.[workflowNode.id];
     // The session a run was launched to resume opens on a branch of its own when the launch asked for one (`fork`);
     // once open, the node's session is the branch, which the run saves, so a later open continues that.
@@ -266,13 +273,24 @@ export function createRunNodes({
       }
       stream.updatedAt = Date.now();
     });
+    /** The calls of the board's tools: answered here, so their ends are nobody's business. */
+    const toolCalls = new Set();
     node.on("interaction", (interaction) => {
+      if (interaction.kind === "tool") {
+        toolCalls.add(interaction.id);
+        (async () => {
+          const result = clientTools && run.board ? await clientTools.answer(run, workflowNode.id, interaction) : { text: "This run offers no client tools.", isError: true };
+          node.answer(interaction.id, { text: result.text, error: result.isError === true });
+        })().catch((error) => console.error("LittleWhale: could not answer a tool call.", error));
+        return;
+      }
       entry.waiting.add(interaction.id);
       if (entry.work) entry.work.detail = WAITING;
       // The asking agent goes to the user by its LittleWhale name.
       report(onInteraction(run.id, workflowNode.id, { ...interaction, agentName: names.get(interaction.agent) ?? null }));
     });
     node.on("interaction-closed", ({ id, outcome }) => {
+      if (toolCalls.delete(id)) return;
       entry.waiting.delete(id);
       if (entry.work?.detail === WAITING && !entry.waiting.size) entry.work.detail = "Working";
       report(onInteractionClosed(run.id, workflowNode.id, id, outcome));

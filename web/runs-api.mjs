@@ -196,9 +196,10 @@ function inside(folder, path) {
  * the workflows' options). A workflow as `readWorkflows` gives it may name the agents that run on its model
  * (`agentsWithoutModel`), say whether it cannot start without one (`needsModel`), and carry its options
  * (`options.model`). `checkWorkflowModel(model)` gives a launch's model as it would be kept, or null when it is
- * malformed; `keepWorkflowModel(workflowId, model)` keeps it as the workflow's option.
+ * malformed; `keepWorkflowModel(workflowId, model)` keeps it as the workflow's option. `clientTools`
+ * (`{declarations(run), answer(run, nodeId, call)}`, board-tools.mjs) gives the tools a board's run offers its team.
  */
-export function runsApi({ home, readJson, json, writeState, serialize, readWorkflows, runtimeContext, engine, checkWorkflowModel = () => null, keepWorkflowModel = async () => ({ error: "Models cannot be kept here." }) }) {
+export function runsApi({ home, readJson, json, writeState, serialize, readWorkflows, runtimeContext, engine, checkWorkflowModel = () => null, keepWorkflowModel = async () => ({ error: "Models cannot be kept here." }), clientTools = null }) {
   const files = { runs: join(home, "runs.json"), logGroups: join(home, "log-groups.json"), environments: join(home, "environments.json") };
   const environmentsRoot = join(home, "environments");
   const logsRoot = join(home, "logs");
@@ -495,6 +496,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
 
   const nodes = createRunNodes({
     engine,
+    clientTools,
     logFolder,
     context: async () => ({ ...(await runtimeContext()), environments: await readEnvironments() }),
     onAnswer: async (runId, nodeId, answer) => {
