@@ -646,16 +646,14 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
   async function answerForBoard(run, nodeId, request) {
     const asked = openInteraction(run, nodeId, request).run?.interactions.at(-1);
     if (!asked) return;
-    let response;
+    const place = (await readEnvironments()).find((item) => item.id === run.environmentId);
+    const folder = place ? await realpath(place.folder).catch(() => place.folder) : null;
+    const root = await realpath(boardsRoot).catch(() => boardsRoot);
+    const { outcome, response } = boardInteractionAnswer(asked, { inWorkFolder: isBoardWorkFolder(root, run.board.id, folder) });
     await changeRun(run.id, `${request.kind} from ${nodeId}, answered by the board`, async (latest) => {
-      const place = (await readEnvironments()).find((item) => item.id === run.environmentId);
-      const folder = place ? await realpath(place.folder).catch(() => place.folder) : null;
-      const root = await realpath(boardsRoot).catch(() => boardsRoot);
-      const { outcome, response: r } = boardInteractionAnswer(asked, { inWorkFolder: isBoardWorkFolder(root, run.board.id, folder) });
-      response = r;
       const opened = openInteraction(latest, nodeId, request);
       if (!opened.run) return opened;
-      const answer = outcome === "cancelled" ? { ...r, feedback: BOARD_NO_ANSWER } : r;
+      const answer = outcome === "cancelled" ? { ...response, feedback: BOARD_NO_ANSWER } : response;
       return closeInteraction(opened.run, opened.run.interactions.at(-1).id, outcome, answer);
     });
     try {
