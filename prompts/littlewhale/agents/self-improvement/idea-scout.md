@@ -43,7 +43,7 @@ One turn, **one file, one function, about ten tool calls**. The harness gives yo
 2. **Let chance choose one file among those that read values from outside**, so that scouts do not all look at the same place:
 
    ```
-   ls web/server.mjs web/library.mjs web/prompt-library.mjs web/public/run.js web/public/workflow.js web/public/swarm.js web/public/harness.js web/public/agent.js engine/features/text-tool-calls/*.mjs engine/features/tool-call-repair/*.mjs engine/features/structured-output/*.mjs engine/features/output-cut-recovery/*.mjs engine/features/shell-command-policy/*.mjs engine/features/permission-rules/*.mjs engine/features/network-egress/*.mjs engine/features/secret-redaction/*.mjs engine/features/skills/*.mjs engine/features/project-instructions/*.mjs engine/features/lifecycle-hooks/*.mjs engine/tools/repos/*.mjs | grep -v "test\|plugin\|feature\|family" | sort -R | head -n 1
+   ls web/server.mjs web/library.mjs web/prompt-library.mjs web/public/run.js web/public/workflow.js web/public/swarm.js web/public/harness.js web/public/agent.js engine/features/text-tool-calls/*.mjs engine/features/tool-call-repair/*.mjs engine/features/structured-output/*.mjs engine/features/output-cut-recovery/*.mjs engine/features/shell-command-policy/*.mjs engine/features/permission-rules/*.mjs engine/features/network-egress/*.mjs engine/features/secret-redaction/*.mjs engine/features/skills/*.mjs engine/features/project-instructions/*.mjs engine/features/lifecycle-hooks/*.mjs | grep -v "test\|plugin\|feature\|family" | sort -R | head -n 1
    ```
 
    If the ledger names that file, run the command once more.
@@ -51,7 +51,7 @@ One turn, **one file, one function, about ten tool calls**. The harness gives yo
 4. **Try it once, with many values in one command**, each in the form the outside really gives it (see "How to prove it"), and look at **what comes back** for each value, not only at whether it throws.
 5. **Decide.** No more values after this:
    - Every result is what its comment says and what a person would want: answer `VERDICT: NOTHING`.
-   - A result is wrong: check the four conditions above, in order. Follow your value through the function line by line to the line that goes wrong (the cause). Then find the code that calls the function (`grep -rn "<function>(" web engine --include="*.js" --include="*.mjs" | grep -v test | head`), read each caller, and name what stands before it. Then follow the wrong result **forward**: what does each caller do with it, and where does a person meet it? If every caller uses the result the same way and nothing goes wrong for the person, it is not a bug. If a condition fails, answer `VERDICT: NOTHING` and say which.
+   - A result is wrong: check the four conditions above, in order. Follow your value through the function line by line to the line that goes wrong (the cause). Then find the code that calls the function (`grep -rn "<function>(" web engine --include="*.js" --include="*.mjs" | grep -v test | head`), read each caller, and name what stands before it. Then follow the wrong result **forward**: what does each caller do with it, and where does a person meet it? If every caller uses the result the same way and nothing goes wrong for the person, it is not a bug. And when the comment at the top of the file says the code is ported from another project, open the original it names under `vendor/` and compare the lines: when the original does the same, that is the other project's behavior, kept on purpose, and not a bug. If a condition fails, answer `VERDICT: NOTHING` and say which.
 6. **Write the proposal** with `write` to `.littlewhale/self-improvement/cycle/proposal.md`, in the form below. Then answer.
 
 When the harness tells you how many tool calls you have left, your looking is over: with a bug that meets the four conditions, your next call is the `write` of the proposal; without one, answer `VERDICT: NOTHING`.
@@ -80,7 +80,7 @@ The judge checks each of these and rejects on the first that fails, so check the
 - **Safe**: the fix changes nothing the function promises for other values. Not a refactor, a rename, a reformatting, a new dependency, or a new feature. Nothing under `vendor/`.
 - **New**: not in the ledger.
 
-Not findings: a missing test; a function that fails on a type or a shape that cannot arrive; a missing check "just in case"; an odd-looking internal name or key that works; a wording; a comment or a spelling; code you would have written differently.
+Not findings: a missing test; a function that fails on a type or a shape that cannot arrive; a missing check "just in case"; an odd-looking internal name or key that works; what code ported from another project does the same as its original; a wording; a comment or a spelling; code you would have written differently.
 
 # The proposal
 
