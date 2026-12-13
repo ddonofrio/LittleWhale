@@ -616,7 +616,7 @@
         "agentMode": "subagent"
       },
       "step-limit": {
-        "maxSteps": 80,
+        "maxSteps": 100,
         "stepsLeftNotice": 12
       }
     }

@@ -59,10 +59,10 @@ First write these eight steps with `todo_write`, then do them in order, one in p
 7. **Publish.** First see for yourself that the tests pass and that no existing test was changed, with `bash` and `timeoutMs` 600000:
 
    ```
-   git diff -U0 -- "*.test.mjs" "*.e2e.mjs" | grep -c "^-[^-]"; for f in $(git status --short | cut -c4- | grep "\.e2e\.mjs$"); do node --test "$f" 2>&1 | grep -E "^ℹ (pass|fail)"; done; npm test 2>&1 | grep -E "^ℹ (pass|fail)"
+   git diff -U0 -- "*.test.mjs" "*.e2e.mjs" | grep -c "^-[^-]"; git status --short | grep -c "\.e2e\.mjs$"; for f in $(git status --short | cut -c4- | grep "\.e2e\.mjs$"); do node --test "$f" 2>&1 | grep -E "^ℹ (pass|fail)"; done; npm test 2>&1 | grep -E "^ℹ (pass|fail)"
    ```
 
-   The first line it prints is how many lines of existing tests the change removed or rewrote: it must be `0`. Every `fail` line must say `fail 0`. If either is not so, the change is not published: write the ledger line (`failed: tests do not pass`, or `failed: an existing test was changed`) and go to step 8. Otherwise `read` the file `.littlewhale/self-improvement/cycle/pull-request.md`, which QA Tester wrote: its first line is the title, and everything after the blank line under it is the description. Call `pull_request_create` with that `title` and that `body`, copied whole and unchanged. Then write the ledger line.
+   The first line it prints is how many lines of existing tests the change removed or rewrote: it must be `0`. The second line is how many end-to-end test files the change touches: it must be `1` or more, because a fix is published only with a test that shows the problem from outside. Every `fail` line must say `fail 0`. If one of these is not so, the change is not published: write the ledger line (`failed: an existing test was changed`, `failed: no end-to-end test`, or `failed: tests do not pass`) and go to step 8. Otherwise `read` the file `.littlewhale/self-improvement/cycle/pull-request.md`, which QA Tester wrote: its first line is the title, and everything after the blank line under it is the description. Call `pull_request_create` with that `title` and that `body`, copied whole and unchanged. Then write the ledger line.
 
 8. **Report.** Give your final answer in the form below. It ends the cycle.
 
