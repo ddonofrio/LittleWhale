@@ -113,11 +113,26 @@ test("a .git that belongs to a repository around the working folder is no reposi
 });
 
 test("pull_request_start neither reads nor writes .git/info/exclude; git status and the stash leave .littlewhale out", async (t) => {
-  const { io, calls } = fakeIo(t, { rules: [...refs("refs/heads/main", "HEAD"), [["status"], () => OK(" M a.txt\0")]] });
+  const { io, calls } = fakeIo(t, { rules: [[["check-ignore"], () => NO()], ...refs("refs/heads/main", "HEAD"), [["status"], () => OK(" M a.txt\0")]] });
   await startChange(io);
   assert.equal(calls.some((args) => args.includes("--git-path")), false);
   assert.deepEqual(calls.find((args) => args[0] === "status").slice(-3), ["--", ".", ":(exclude).littlewhale"]);
   assert.deepEqual(calls.find((args) => args.includes("stash")).slice(-3), ["--", ".", ":(exclude).littlewhale"]);
+});
+
+test("in a repository that ignores .littlewhale, the tools name no path git ignores: git would refuse the command", async (t) => {
+  const ignored = [["check-ignore"], () => OK()];
+  const started = fakeIo(t, { rules: [ignored, ...refs("refs/heads/main", "HEAD"), [["status"], () => OK(" M a.txt\0")]] });
+  await startChange(started.io);
+  assert.deepEqual(started.calls.find((args) => args[0] === "check-ignore"), ["check-ignore", "--", ".littlewhale", ".littlewhale/"]);
+  assert.deepEqual(started.calls.find((args) => args[0] === "status").slice(-3), ["--untracked-files=all", "--", "."]);
+  assert.deepEqual(started.calls.find((args) => args.includes("stash")).slice(-2), ["--", "."]);
+  assert.equal(started.calls.some((args) => args.includes(":(exclude).littlewhale")), false);
+
+  const created = fakeIo(t, { rules: [ignored, ...createRules()], hosts: reserved });
+  await createPullRequest(created.io, { title: "Add a", body: "Why." });
+  assert.deepEqual(created.calls.find((args) => args[0] === "add"), ["add", "-A", "--", "."]);
+  assert.equal(created.calls.some((args) => args.includes(":(exclude).littlewhale")), false);
 });
 
 /** Rules for a create whose change is in the index, on a folder started from `main` at HEAD's parent. */

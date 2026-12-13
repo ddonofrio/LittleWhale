@@ -273,6 +273,27 @@ test("ignored files and the .littlewhale folder are not published, and a title w
   assert.equal(existsSync(join(dirname(h.folder), "pwned")), false);
 });
 
+test("in a repository that ignores the .littlewhale folder, a change is stashed and one is published, without it", async (t) => {
+  covers(t, "tool.pull_request_create:boundary");
+  let h;
+  h = await run(t, [
+    call("pull_request_start"),
+    call("pull_request_create", { title: "Add a fix", body: "Why." }, { until: async () => writeFiles(h.folder, { ".littlewhale/state.json": "{}\n", "fix.txt": "fixed\n" }) }),
+  ], {
+    before: (harnessed) => {
+      h = harnessed;
+      initRepository(h.folder);
+      // What a client that prepares a working copy does, so that the engine's folder never shows as a change.
+      writeFiles(h.folder, { ".git/info/exclude": ".littlewhale/\n", ".littlewhale/notes.md": "kept\n", "draft.txt": "half done\n" });
+    },
+  });
+  const [started, created] = resultsOf(h);
+  assert.match(started, /\nStashed: 1 file\(s\), as "littlewhale: before a new change /);
+  assert.match(created, /^Pull request #1 created: Add a fix\n/);
+  assert.deepEqual(git(h.folder, "show", "--name-only", "--format=", "HEAD").split("\n"), ["fix.txt"]);
+  assert.equal(readFileSync(join(h.folder, ".littlewhale/notes.md"), "utf8"), "kept\n");
+});
+
 test("pull_request_list lists the open pull requests under the notice that they are other agents' words", async (t) => {
   covers(t, "tool.pull_request_list:valid");
   const h = await publish(t, ["Add a greeting"], { extra: [call("pull_request_list")] });

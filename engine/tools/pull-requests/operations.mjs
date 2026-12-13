@@ -23,6 +23,23 @@ export const ENGINE_FOLDER = ".littlewhale";
  */
 export const CHANGE_PATHSPEC = ["--", ".", `:(exclude)${ENGINE_FOLDER}`];
 
+/** The pathspec of a change in a repository whose own ignore rules already leave the engine's folder out. */
+export const WHOLE_FOLDER_PATHSPEC = ["--", "."];
+
+/**
+ * The pathspec of a change in this working folder. Git refuses `stash push` and `add` when a pathspec names a
+ * path its ignore rules cover, even to exclude it ("The following paths are ignored by one of your .gitignore
+ * files"), so where the repository ignores the engine's folder, as a client that prepares a working copy may have
+ * it do, the folder is left to those rules.
+ * @param {Io} io
+ * @returns {Promise<string[]>}
+ */
+export async function changePathspec(io) {
+  // Without --quiet, which takes one path only: git exits 0 when it ignores either spelling.
+  const ignored = await io.git(["check-ignore", "--", ENGINE_FOLDER, `${ENGINE_FOLDER}/`]);
+  return ignored.exitCode === 0 ? WHOLE_FOLDER_PATHSPEC : CHANGE_PATHSPEC;
+}
+
 /** Where the upstream's branches are fetched to in the working folder. */
 export const UPSTREAM_REFS = "refs/remotes/upstream";
 
@@ -172,13 +189,14 @@ export async function startChange(io) {
   await checkPlaces(io);
   const { must } = gitOf(io);
   const { base, ref } = await baseOf(io, await io.host("base"));
-  const files = changedFiles(await must(["status", "--porcelain=v1", "-z", "--untracked-files=all", ...CHANGE_PATHSPEC]));
+  const pathspec = await changePathspec(io);
+  const files = changedFiles(await must(["status", "--porcelain=v1", "-z", "--untracked-files=all", ...pathspec]));
   let stash = null;
   if (files) {
     // A stash needs a commit; checking out the base would drop the files or clash with them.
     if (!(await hasCommit(io))) throw new PullRequestError("NO_COMMIT", unstashableText(files));
     const message = stashMessage(io.now().toISOString());
-    await must([...identity(io), "stash", "push", "--include-untracked", "--quiet", "-m", message, ...CHANGE_PATHSPEC]);
+    await must([...identity(io), "stash", "push", "--include-untracked", "--quiet", "-m", message, ...pathspec]);
     stash = { files, message };
   }
   await must(["checkout", "--quiet", "--detach", ref]);
@@ -217,7 +235,7 @@ export async function createPullRequest(io, args) {
     base = found.base;
     baseCommit = (await must(["merge-base", "HEAD", found.ref])).trim();
   }
-  await must(["add", "-A", ...CHANGE_PATHSPEC]);
+  await must(["add", "-A", ...(await changePathspec(io))]);
   // A change to the engine's folder that git tracks stays out of the commit too.
   await must(["reset", "--quiet", "--", ENGINE_FOLDER]);
   // Nothing new on a commit that is already a pull request: a second call would publish the same change again.
