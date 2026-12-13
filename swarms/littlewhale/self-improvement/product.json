@@ -1,0 +1,52 @@
+{
+  "id": "1e0a0210-0000-4000-8000-000000000010",
+  "name": "Product",
+  "agents": [
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000019",
+      "startOnLaunch": true,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "readwrite",
+        "plans": "write"
+      }
+    },
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000020",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "read",
+        "plans": "none"
+      }
+    },
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000021",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "read",
+        "plans": "none"
+      }
+    }
+  ],
+  "switchModel": false,
+  "switchEffort": false,
+  "subagents": {
+    "enabled": true,
+    "agentIds": [
+      "1e0a0200-0000-4000-8000-000000000020",
+      "1e0a0200-0000-4000-8000-000000000021"
+    ],
+    "parallel": 1,
+    "serial": 30,
+    "stopOthers": false
+  },
+  "messaging": false
+}

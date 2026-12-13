@@ -1,0 +1,39 @@
+{
+  "id": "1e0a0230-0000-4000-8000-000000000005",
+  "name": "QA",
+  "startId": "user",
+  "nodes": [
+    {
+      "id": "user",
+      "kind": "user",
+      "label": "User",
+      "x": 40,
+      "y": 80
+    },
+    {
+      "id": "team",
+      "kind": "harness",
+      "harnessId": "1e0a0220-0000-4000-8000-000000000005",
+      "label": "QA",
+      "x": 320,
+      "y": 80
+    },
+    {
+      "id": "end",
+      "kind": "user",
+      "label": "End",
+      "x": 600,
+      "y": 80
+    }
+  ],
+  "edges": [
+    {
+      "from": "user",
+      "to": "team"
+    },
+    {
+      "from": "team",
+      "to": "end"
+    }
+  ]
+}

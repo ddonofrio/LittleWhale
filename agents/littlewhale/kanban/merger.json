@@ -1,0 +1,31 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000018",
+  "name": "Merger",
+  "description": "A Kanban board's Merge team, one agent. Woken for a merge ticket, it merges the named branch in the folder it is given, resolves each conflict by reading both sides and the tickets, never by taking one side blindly, runs the tests, and commits the merge. A conflict it cannot resolve without someone else's decision it asks about on the ticket.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/merger.md"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Your board"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Your team's logbook"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/files/edit.json",
+    "vendor/deepseek-harness/files/write.json",
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/planning/todo-write.json",
+    "littlewhale/memory/memory-read.json",
+    "littlewhale/memory/memory-write.json"
+  ]
+}

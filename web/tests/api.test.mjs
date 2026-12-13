@@ -99,7 +99,7 @@ test("predefined items show in LittleWhale's folder, then in each project's unde
   for (const kind of ["agents", "swarms", "harnesses", "workflows"]) {
     const items = (await callRaw("GET", `/api/${kind}`)).body[kind].filter((item) => item.builtin);
     assert.equal(items[0].folder[0], "LittleWhale", `${kind}: LittleWhale's own come first`);
-    assert.deepEqual([...new Set(items.filter((item) => item.folder[0] === "LittleWhale").map((item) => item.folder[1]))], ["Little Coder", "Self-Improvement", "Workflow Wizard"], `${kind}: one folder per group`);
+    assert.deepEqual([...new Set(items.filter((item) => item.folder[0] === "LittleWhale").map((item) => item.folder[1]))], ["Kanban", "Little Coder", "Self-Improvement", "Workflow Wizard"], `${kind}: one folder per group`);
     const projects = [...new Set(items.filter((item) => item.folder[0] === "Vendor").map((item) => item.folder[1]))];
     assert.deepEqual(projects, ["DeepSeek Harness", "Kilo", "Unsloth Studio"], `${kind}: one folder per project`);
   }
@@ -307,7 +307,7 @@ test("workflows are added, listed, changed, reordered, and removed, and forget d
   const swarm = (await call("POST", "/api/swarms", { name: "Flowing", agents: [{ agentId: coder.id }] })).body;
   const harness = (await call("POST", "/api/harnesses", { name: "Runner", swarmIds: [swarm.id] })).body;
   const predefined = (await callRaw("GET", "/api/workflows")).body.workflows.filter((workflow) => workflow.builtin);
-  assert.deepEqual(predefined.filter((workflow) => workflow.folder[0] === "LittleWhale").map((workflow) => [workflow.name, workflow.builtin]), [["Little Coder Plan then Code", true], ["Little Coder", true], ["Self-Improvement", true], ["Workflow Wizard", true]]);
+  assert.deepEqual(predefined.filter((workflow) => workflow.folder[0] === "LittleWhale").map((workflow) => [workflow.name, workflow.builtin]), [["Architect", true], ["Design Review", true], ["Developer", true], ["Documentation", true], ["Merge", true], ["Peer Review", true], ["QA", true], ["Security Review", true], ["Viability", true], ["Little Coder Plan then Code", true], ["Little Coder", true], ["Product", true], ["Self-Improvement", true], ["Workflow Wizard", true]]);
   assert.equal((await call("PUT", `/api/workflows/${predefined[0].id}`, { name: "Mine" })).status, 403);
   assert.equal((await call("DELETE", `/api/workflows/${predefined[0].id}`)).status, 403);
   const nodes = [

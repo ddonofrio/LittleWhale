@@ -1,0 +1,16 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000020",
+  "name": "Junior Product Manager",
+  "description": "Looks on the web at what projects like this one offer that it lacks, and answers with at most five ideas, each with its source. It changes nothing.",
+  "toolDescription": "Junior Product Manager. Searches the web for what similar projects offer that this one lacks, and answers with at most five ideas, each with what it is, why it matters, and its source. Give it what the project is and what was turned down before. Changes nothing.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/self-improvement/junior-product-manager.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/web/web-search.json",
+    "vendor/deepseek-harness/web/web-fetch.json"
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000017",
+  "name": "Technical Writer",
+  "description": "A Kanban board's Documentation team, one agent. Woken for a documentation ticket once the code is done, it reads what was really built and writes what a user reads (the README, the guide) and the project's log entry if it keeps one, and commits on the ticket's branch.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/technical-writer.md"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Your board"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Your team's logbook"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/files/edit.json",
+    "vendor/deepseek-harness/files/write.json",
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/planning/todo-write.json",
+    "littlewhale/memory/memory-read.json",
+    "littlewhale/memory/memory-write.json"
+  ]
+}

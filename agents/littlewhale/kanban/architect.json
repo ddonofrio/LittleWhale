@@ -1,0 +1,30 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000004",
+  "name": "Architect",
+  "description": "The lead of a Kanban board's Architect team. Woken for a story in Refinement, it decides the design at a high level and splits the story into tickets with their dependencies: development, QA, and, when the story needs them, design, security, and documentation tickets. When its tickets come back it checks them against what they asked, and it answers their questions. It reads nothing itself: its helpers read and plan.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/architect.md"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Your board"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Your team's logbook"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Asking a helper"
+    }
+  ],
+  "tools": [
+    "littlewhale/agents/subagent.json",
+    "vendor/deepseek-harness/planning/todo-write.json",
+    "littlewhale/memory/memory-read.json",
+    "littlewhale/memory/memory-write.json"
+  ]
+}

@@ -10,7 +10,7 @@ prompts/
     unsloth-studio/       Unsloth Studio, AGPL-3.0
   littlewhale/            LittleWhale's own prompts
     tools/                the descriptions of the tools in tools/littlewhale
-    agents/               the prompts of LittleWhale's predefined agents, in agents/littlewhale, one subfolder per group (little-coder/, self-improvement/, workflow-wizard/)
+    agents/               the prompts of LittleWhale's predefined agents, in agents/littlewhale, one subfolder per group (kanban/, little-coder/, self-improvement/, workflow-wizard/)
     docs/                 guides agents read, such as how a workflow is built, for the Workflow Wizard
 ```
 
@@ -37,6 +37,8 @@ Run a shell command…
 | `source` | Where the text comes from, relative to the project it was copied from |
 | `kind` | What sort of prompt it is: a system-prompt section, a tool description, a task prompt, an agent or mode, … |
 | `used` | When it is sent to a model |
+
+One file may hold several prompts, each under a `# <heading>`, which agents take one by one as sections: the leads of the Kanban boards' teams each take the sections of `littlewhale/agents/kanban/board-lead.md` they need.
 
 Code interpolations in copied prompts are written as `{{variable}}`. Text that changes with a condition keeps each variant under a `## <condition>` heading.
 

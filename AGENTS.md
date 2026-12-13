@@ -40,6 +40,7 @@ agents/        predefined agents shown in the Web interface; agents/littlewhale 
 swarms/        predefined swarms, in swarms/littlewhale
 harnesses/     predefined harnesses, in harnesses/littlewhale
 workflows/     predefined workflows, in workflows/littlewhale, such as the Workflow Wizard's, Little Coder's, and Self-Improvement's
+boards/        predefined Kanban boards, in boards/littlewhale, and in boards/littlewhale/rules the rules a project with none of its own is given
 tools/         tool library shown in the Web interface, one tool per job; tools/vendor holds the tools kept as other projects define them, by category, each folder with its license; tools/littlewhale holds LittleWhale's own and merged ones; tools/consolidation.json records what became of the others
 engine/        Little Whale Harness, the engine that runs a harness; start at engine/README.md, follow engine/docs/contributing.md when changing it, and run `npm run docs` after changing a feature or a tool (it writes engine/docs/options.md and tools.md)
 docs/          the user guide: how to use LittleWhale from the Web interface (see the standing order above)

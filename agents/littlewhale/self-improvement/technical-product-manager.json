@@ -1,0 +1,18 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000021",
+  "name": "Technical Product Manager",
+  "description": "Looks in the project's code for bugs and points of improvement, one file and one function at a time, and answers with at most three findings it saw go wrong and can show a person would meet. It changes no file of the project.",
+  "toolDescription": "Technical Product Manager. Reads and tries the project's code for bugs and points of improvement, and answers with at most three findings, each with the file, the line, the command that shows it, and its result. Give it what was turned down before. Changes no file of the project.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/self-improvement/technical-product-manager.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/shell/bash.json"
+  ]
+}

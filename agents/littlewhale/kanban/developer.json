@@ -1,0 +1,30 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000009",
+  "name": "Developer",
+  "description": "The lead of a Kanban board's Developer team. Woken for a development or issue ticket in To do, it has the Code Scout find where the change goes, splits the work into at most five steps, the first always the failing test, and gives each to the Coder, who commits in the ticket's folder. It reads and changes nothing itself.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/developer.md"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Your board"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Your team's logbook"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Asking a helper"
+    }
+  ],
+  "tools": [
+    "littlewhale/agents/subagent.json",
+    "vendor/deepseek-harness/planning/todo-write.json",
+    "littlewhale/memory/memory-read.json",
+    "littlewhale/memory/memory-write.json"
+  ]
+}

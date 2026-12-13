@@ -1,0 +1,68 @@
+# Boards
+
+The Kanban boards that come with LittleWhale, and the rules a project is given when it has none. The server reads each board here through `readBuiltins("boards")` ([`web/builtins.mjs`](../../web/builtins.mjs)) and lists it before the user's own, read-only and ready to duplicate; a board's settings, source, and the workflow of each team are the user's to change ([`web/boards-api.mjs`](../../web/boards-api.mjs)). A board's shape and rules are those of [`web/public/board.js`](../../web/public/board.js).
+
+```
+boards/littlewhale/
+  software-development.json   the Software development board
+  self-improvement.json       the Self-Improvement board
+  rules/
+    AGENTS.md                 the rules every agent reads, for a project that has none
+    DEVELOPMENT.md            how a change is made there
+```
+
+## The two boards
+
+Both have the ten columns of `DEFAULT_COLUMNS`, the ticket types of `TYPES`, the actors of `DEFAULT_ACTORS` with each team on its workflow, and the default settings: the human in the loop on, at most five stories waiting in User review, every run without a verdict tried again without limit.
+
+- **Software development** (`software-development.json`): the person plays the product manager and creates stories in Backlog. It has no directory: the person chooses the one it works in.
+- **Self-Improvement** (`self-improvement.json`): the same board, plus the actor `pm`, the Product team, woken when it has no ticket of its own open. Its directory is `<source>`, which stands for LittleWhale's own source, the repository the server runs from, as in the `pull-requests` feature's `upstream` option. A copy of the board keeps `<source>`; wherever a board's directory is used, for this board and for every copy, it is resolved with that feature's `resolvePlace` ([`settings.mjs`](../../engine/features/pull-requests/settings.mjs)), which the catalog test checks gives the server's own source folder.
+
+## The teams
+
+Each team is a workflow shaped User → the team's harness → End (a user with no arrow out), so that the board gives it one message and its run finishes. Its harness runs one swarm, whose first agent is the lead. The agents are in [`agents/littlewhale/kanban/`](../../agents/littlewhale/kanban) and, for the Product team, [`agents/littlewhale/self-improvement/`](../../agents/littlewhale/self-improvement); the swarms, harnesses, and workflows in the same folders of `swarms/`, `harnesses/`, and `workflows/`; the prompts in [`prompts/littlewhale/agents/kanban/`](../../prompts/littlewhale/agents/kanban) and `prompts/littlewhale/agents/self-improvement/`.
+
+| Actor | Workflow | Lead (steps) | Helpers (steps): tools | Git |
+|---|---|---|---|---|
+| `viability` | Viability | Viability Lead (30) | Outside Researcher (20): web search, fetch; Project Reader (20): read, glob, grep | read-only |
+| `architect` | Architect | Architect (60) | Project Reader (20); Development Planner (30), QA Planner (30), Security Adviser (20): read, glob, grep; Design Adviser (30): web search, fetch, read, glob, grep | read-only |
+| `developer` | Developer | Developer (40) | Code Scout (20): read, glob, grep; Coder (100): read, glob, grep, edit, write, bash, todo list | commits |
+| `reviewer` | Peer Review | Peer Reviewer (60): read, glob, grep, bash | | commits |
+| `qa` | QA | QA Lead (40) | Test Writer (100): read, glob, grep, edit, write, bash, todo list | commits |
+| `designer` | Design Review | Design Reviewer (60): read, glob, grep, bash | | commits |
+| `security` | Security Review | Security Reviewer (60): read, glob, grep, bash | | commits |
+| `writer` | Documentation | Technical Writer (80): read, glob, grep, edit, write, bash, todo list | | commits |
+| `merger` | Merge | Merger (40): read, glob, grep, edit, write, bash, todo list | | commits |
+| `pm` (Self-Improvement only) | Product | Product Manager (40) | Junior Product Manager (30): web search, fetch; Technical Product Manager (60): read, glob, grep, bash | read-only |
+
+- **A lead with helpers** has the subagent tool, the todo list, and the memory tools, and no file or shell tool: to find anything out it asks a helper. Its prompt is its own file and the sections "Your board", "Your team's logbook", and "Asking a helper" of [`board-lead.md`](../../prompts/littlewhale/agents/kanban/board-lead.md). A **team of one** has its file and shell tools and the memory tools, and the first two of those sections. The server adds the board's five tools (`board_read`, `ticket_create`, `ticket_note`, `ticket_finish`, `ticket_ask`) to the lead of a board's run; no agent lists them.
+- **A helper** has only the tools of its task (the table above), and no board tool. Its description for agents is what the lead reads when it chooses whom to ask.
+- **The team's logbook** is its swarm's memory: the lead reads and writes it (`episodic: readwrite`), the helpers read it (`read`), and every agent hears it before its first step.
+
+## The teams' harness
+
+The LittleWhale preset with only these changes, which [`web/tests/catalog.test.mjs`](../../web/tests/catalog.test.mjs) checks:
+
+| Option | Value | Why |
+|---|---|---|
+| `permission-modes.permissionMode` | full | Nobody is there to approve |
+| `user-questions.askUser` | off | No agent may ask the person: a team asks on the ticket |
+| `approval-flow.approvalParkSeconds` | 10 | The few calls that still ask are refused after the shortest wait |
+| `repeated-calls.repeatIgnore` | the preset's, `subagent`, and `board_read` | A lead asks the same helper again, and reads the board again after changing it |
+| `repeated-calls.repeatForceFinalAfter` | no limit | A repeated call is skipped but never ends the turn: an answer cut off gives no verdict, and each agent's step limit bounds it |
+| `tool-call-timeout.toolTimeout` | 3600 | A call may be a helper's whole turn or a project's test suite |
+| `os-sandbox.sandboxReadScope` | all | The project's tools (node, pnpm) are often installed in the user's home |
+| `network-egress.shellNetwork` | allow | The project's tests start servers on the loopback interface; only the helpers that search have the web tools |
+| `os-sandbox.gitReadOnly` | on, for Viability, Architect, and Product | These teams work in the board's directory itself, and may not change its git folder. Only the git folder is protected: the Technical Product Manager's shell can still write files in the working tree (a test run's output, an install), which then hold back the story's merge until they are removed |
+
+And per agent (`agentOptions`), nothing but: each agent's `agent-definition.agentMode` (the lead primary, the helpers subagents), its own `step-limit.maxSteps` (the table above) and `stepsLeftNotice`, and, in a team that commits, `os-sandbox.gitWorktreeCommits` on for each agent with the shell, so that it commits from the ticket's linked worktree. The catalog test checks each agent's tools against the table above and each agent's options against this list.
+
+Left as the preset has them: the swarm's memory in its facts mode with notices, and `session-store.retentionDays` with no limit. A ticket may wait in Feedback or User review for as long as the person takes, and the session saved on it must still be there when its team is resumed, so no time limit would be safe.
+
+## The rules a project is given
+
+[`rules/AGENTS.md`](rules/AGENTS.md) (the rules every agent reads) and [`rules/DEVELOPMENT.md`](rules/DEVELOPMENT.md) (how a change is made) are what the board writes, by program and as its first commit, into a repository with no instruction file of its own. They are general and true of any project: one change per task, the test first, the documentation kept true, what a commit and a task's description hold, English, licences kept. The rules of one role alone (branches, worktrees, who commits where) are in that role's prompt, not here. `AGENTS.md` leaves the test commands to be filled in, and says that whoever learns one during a task fills it in within that task.
+
+## Ids
+
+Fixed ids, so that boards and users' copies can refer to them: agents `1e0a0200-…-0000000000NN`, swarms `1e0a0210-…`, harnesses `1e0a0220-…`, workflows `1e0a0230-…`, boards `1e0a0240-…`, each numbered from 1.

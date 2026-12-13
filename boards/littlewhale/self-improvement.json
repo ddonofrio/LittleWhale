@@ -1,0 +1,267 @@
+{
+  "id": "1e0a0240-0000-4000-8000-000000000002",
+  "name": "Self-Improvement",
+  "columns": [
+    {
+      "id": "backlog",
+      "name": "Backlog",
+      "role": "backlog"
+    },
+    {
+      "id": "refinement",
+      "name": "Refinement",
+      "role": "refinement"
+    },
+    {
+      "id": "todo",
+      "name": "To do",
+      "role": "todo"
+    },
+    {
+      "id": "in-progress",
+      "name": "In progress",
+      "role": "in-progress"
+    },
+    {
+      "id": "resolved",
+      "name": "Resolved",
+      "role": "resolved"
+    },
+    {
+      "id": "user-review",
+      "name": "User review",
+      "role": "user-review"
+    },
+    {
+      "id": "done",
+      "name": "Done",
+      "role": "done"
+    },
+    {
+      "id": "merged",
+      "name": "Merged",
+      "role": "merged"
+    },
+    {
+      "id": "feedback",
+      "name": "Feedback",
+      "role": "feedback"
+    },
+    {
+      "id": "cancelled",
+      "name": "Cancelled",
+      "role": "cancelled"
+    }
+  ],
+  "types": [
+    "story",
+    "development",
+    "issue",
+    "review",
+    "qa",
+    "design",
+    "security",
+    "docs",
+    "merge"
+  ],
+  "actors": [
+    {
+      "id": "human",
+      "name": "You",
+      "kind": "human",
+      "workflowId": null,
+      "creates": [
+        "backlog"
+      ],
+      "returnsTo": "backlog",
+      "takes": [],
+      "whenIdle": false
+    },
+    {
+      "id": "viability",
+      "name": "Viability",
+      "kind": "team",
+      "workflowId": "1e0a0230-0000-4000-8000-000000000001",
+      "creates": [],
+      "returnsTo": null,
+      "takes": [
+        {
+          "column": "backlog",
+          "type": "story",
+          "then": "refinement"
+        }
+      ],
+      "whenIdle": false
+    },
+    {
+      "id": "architect",
+      "name": "Architect",
+      "kind": "team",
+      "workflowId": "1e0a0230-0000-4000-8000-000000000002",
+      "creates": [
+        "todo"
+      ],
+      "returnsTo": "backlog",
+      "takes": [
+        {
+          "column": "refinement",
+          "type": "story",
+          "then": "in-progress"
+        }
+      ],
+      "whenIdle": false
+    },
+    {
+      "id": "developer",
+      "name": "Developer",
+      "kind": "team",
+      "workflowId": "1e0a0230-0000-4000-8000-000000000003",
+      "creates": [
+        "todo"
+      ],
+      "returnsTo": null,
+      "takes": [
+        {
+          "column": "todo",
+          "type": "development",
+          "then": "resolved"
+        },
+        {
+          "column": "todo",
+          "type": "issue",
+          "then": "resolved"
+        }
+      ],
+      "whenIdle": false
+    },
+    {
+      "id": "reviewer",
+      "name": "Peer reviewer",
+      "kind": "team",
+      "workflowId": "1e0a0230-0000-4000-8000-000000000004",
+      "creates": [],
+      "returnsTo": null,
+      "takes": [
+        {
+          "column": "todo",
+          "type": "review",
+          "then": "done"
+        }
+      ],
+      "whenIdle": false
+    },
+    {
+      "id": "qa",
+      "name": "QA",
+      "kind": "team",
+      "workflowId": "1e0a0230-0000-4000-8000-000000000005",
+      "creates": [
+        "todo"
+      ],
+      "returnsTo": null,
+      "takes": [
+        {
+          "column": "todo",
+          "type": "qa",
+          "then": "resolved"
+        }
+      ],
+      "whenIdle": false
+    },
+    {
+      "id": "designer",
+      "name": "Designer",
+      "kind": "team",
+      "workflowId": "1e0a0230-0000-4000-8000-000000000006",
+      "creates": [
+        "todo"
+      ],
+      "returnsTo": null,
+      "takes": [
+        {
+          "column": "todo",
+          "type": "design",
+          "then": "resolved"
+        }
+      ],
+      "whenIdle": false
+    },
+    {
+      "id": "security",
+      "name": "Security",
+      "kind": "team",
+      "workflowId": "1e0a0230-0000-4000-8000-000000000007",
+      "creates": [
+        "todo"
+      ],
+      "returnsTo": null,
+      "takes": [
+        {
+          "column": "todo",
+          "type": "security",
+          "then": "resolved"
+        }
+      ],
+      "whenIdle": false
+    },
+    {
+      "id": "writer",
+      "name": "Technical writer",
+      "kind": "team",
+      "workflowId": "1e0a0230-0000-4000-8000-000000000008",
+      "creates": [
+        "todo"
+      ],
+      "returnsTo": null,
+      "takes": [
+        {
+          "column": "todo",
+          "type": "docs",
+          "then": "resolved"
+        }
+      ],
+      "whenIdle": false
+    },
+    {
+      "id": "merger",
+      "name": "Merger",
+      "kind": "team",
+      "workflowId": "1e0a0230-0000-4000-8000-000000000009",
+      "creates": [
+        "todo"
+      ],
+      "returnsTo": null,
+      "takes": [
+        {
+          "column": "todo",
+          "type": "merge",
+          "then": "resolved"
+        }
+      ],
+      "whenIdle": false
+    },
+    {
+      "id": "pm",
+      "name": "Product manager",
+      "kind": "team",
+      "workflowId": "1e0a0230-0000-4000-8000-000000000010",
+      "creates": [
+        "backlog"
+      ],
+      "returnsTo": "backlog",
+      "takes": [],
+      "whenIdle": true
+    }
+  ],
+  "settings": {
+    "humanInTheLoop": true,
+    "reviewLimit": 5,
+    "retryLimit": null,
+    "concurrency": 1
+  },
+  "source": {
+    "folder": "<source>",
+    "base": "",
+    "setup": ""
+  }
+}

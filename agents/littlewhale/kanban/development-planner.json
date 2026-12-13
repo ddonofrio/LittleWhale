@@ -1,0 +1,17 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000005",
+  "name": "Development Planner",
+  "description": "Proposes the development tasks for a design: each small enough for one developer's turn, with what it must do, what it must not touch, how it is known to be done, and what it depends on. It changes nothing.",
+  "toolDescription": "Development Planner. Reads the project and proposes the development tasks for a design: each with what it must do, the files, what it must not touch, how it is known to be done, and what it depends on. Give it the design and the story. Changes nothing.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/development-planner.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json"
+  ]
+}

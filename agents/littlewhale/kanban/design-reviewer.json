@@ -1,0 +1,28 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000015",
+  "name": "Design Reviewer",
+  "description": "A Kanban board's Design Review team, one agent. Woken for a design ticket, it checks what was built against the story's design note, and files an issue for each difference. It changes nothing of the product.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/design-reviewer.md"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Your board"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Your team's logbook"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/shell/bash.json",
+    "littlewhale/memory/memory-read.json",
+    "littlewhale/memory/memory-write.json"
+  ]
+}

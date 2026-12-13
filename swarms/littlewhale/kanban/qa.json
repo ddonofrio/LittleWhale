@@ -1,0 +1,40 @@
+{
+  "id": "1e0a0210-0000-4000-8000-000000000005",
+  "name": "QA",
+  "agents": [
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000013",
+      "startOnLaunch": true,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "readwrite",
+        "plans": "write"
+      }
+    },
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000014",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "read",
+        "plans": "write"
+      }
+    }
+  ],
+  "switchModel": false,
+  "switchEffort": false,
+  "subagents": {
+    "enabled": true,
+    "agentIds": [
+      "1e0a0200-0000-4000-8000-000000000014"
+    ],
+    "parallel": 1,
+    "serial": 30,
+    "stopOthers": false
+  },
+  "messaging": false
+}
