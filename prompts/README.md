@@ -33,7 +33,7 @@ Run a shell command…
 
 | Field | Meaning |
 |---|---|
-| `name` | The name shown under the icon and in the prompt's window; without it, the file name |
+| `name` | The name shown under the icon and in the prompt's window; without it, or when it is empty, the file name |
 | `source` | Where the text comes from, relative to the project it was copied from |
 | `kind` | What sort of prompt it is: a system-prompt section, a tool description, a task prompt, an agent or mode, … |
 | `used` | When it is sent to a model |
