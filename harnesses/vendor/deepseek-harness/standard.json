@@ -316,6 +316,7 @@
       "sandbox": "os-required",
       "sandboxReadScope": "all",
       "gitReadOnly": false,
+      "gitWorktreeCommits": false,
       "outsideHardLinks": "ignore",
       "escalation": "ask"
     },

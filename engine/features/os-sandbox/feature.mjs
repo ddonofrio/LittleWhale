@@ -59,6 +59,15 @@ export default {
       when: { option: "sandbox", is: ["os-preferred", "os-required"] },
     },
     {
+      id: "gitWorktreeCommits",
+      kind: "toggle",
+      perAgent: true,
+      label: "Commits from a git worktree",
+      help: "Under OS isolation on macOS, when the environment folder is a linked git worktree, commands may also write what a commit from it needs in the main repository's git folder: the worktree's own index, new objects, and the branch it has checked out. Hooks, the configuration, the worktree's HEAD, and every other branch stay closed, so the worktree cannot switch branches. .git read-only, when on, wins. On Linux (bubblewrap) nothing is granted, and you are told so.",
+      presets: { littlewhale: false, deepseek: false, kilo: false, unsloth: false },
+      when: { option: "sandbox", is: ["os-preferred", "os-required"] },
+    },
+    {
       id: "outsideHardLinks",
       kind: "select",
       perAgent: true,
@@ -94,6 +103,7 @@ export default {
     { id: "writes-inside-only", text: "At any OS level, touch /tmp/x fails, touch x succeeds, and TMPDIR is inside the environment.", on: "scripted" },
     { id: "runtime-folder", text: "Under os-required, XDG_RUNTIME_DIR names a short private folder outside the environment in which a command can create and connect to a Unix socket, while /tmp itself stays unwritable.", on: "scripted" },
     { id: "git-read-only", text: "With gitReadOnly, git commit fails with a permission error; with escalation ask, a git commit asks first and runs when approved.", on: "scripted" },
+    { id: "worktree-commits", text: "With gitWorktreeCommits, a command in a linked worktree can add and commit to the branch it has checked out with no error line, while hooks, the configuration, other branches, packed-refs, the main checkout, other worktrees, and the worktree's own HEAD and metadata stay unwritable, so a node cannot hand the next one another branch; off, or in a folder that is not a linked worktree, nothing more is writable.", on: "scripted" },
     { id: "escalation-off", text: "With escalation off, the bash tool's schema has no sandbox_permissions or justification, and a call that uses them is refused.", on: "scripted" },
     { id: "host-channel", text: "An environment holding a Unix socket refuses shell calls with a sentence naming it.", on: "scripted" },
     { id: "outside-hard-links", text: "An environment laid out as pnpm lays out node_modules (files hard-linked from a store outside it) runs shell commands under littlewhale, and the user is told once.", on: "scripted" },
@@ -108,7 +118,7 @@ export default {
     const agents = Object.fromEntries(
       definition.agents.map((agent) => {
         const own = optionsFor(agent);
-        return [presetIdOf(agent.id), { sandbox: own.sandbox, sandboxReadScope: own.sandboxReadScope, gitReadOnly: own.gitReadOnly, outsideHardLinks: own.outsideHardLinks, escalation: own.escalation }];
+        return [presetIdOf(agent.id), { sandbox: own.sandbox, sandboxReadScope: own.sandboxReadScope, gitReadOnly: own.gitReadOnly, gitWorktreeCommits: own.gitWorktreeCommits, outsideHardLinks: own.outsideHardLinks, escalation: own.escalation }];
       }),
     );
     return {

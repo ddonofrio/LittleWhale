@@ -350,6 +350,7 @@
       "sandbox": "os-preferred",
       "sandboxReadScope": "environment-and-system",
       "gitReadOnly": false,
+      "gitWorktreeCommits": false,
       "outsideHardLinks": "refuse",
       "escalation": "ask"
     },

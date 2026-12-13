@@ -351,6 +351,7 @@
       "sandbox": "os-required",
       "sandboxReadScope": "all",
       "gitReadOnly": false,
+      "gitWorktreeCommits": false,
       "outsideHardLinks": "notice",
       "escalation": "off"
     },

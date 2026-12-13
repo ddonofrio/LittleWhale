@@ -8,7 +8,10 @@
 // policy read. Before a shell call (`tools/pre-execute`) it refuses wider access the agent may not ask for, checks
 // the environment (scan.mjs, walked at most once a minute: host channels refuse the call; files hard-linked from
 // outside are ignored, noted once to the user, or refuse it, as `outsideHardLinks` says; a tree too large to walk
-// is noted once and recorded), and asks before a git command changes a read-only `.git`; after it
+// is noted once and recorded), and asks before a git command changes a read-only `.git`. Under `gitWorktreeCommits`,
+// when the environment is a linked git worktree (worktree.mjs, worked out at the node's first launch), the profile
+// also lets commands write what a commit from it needs in the main repository's git folder (under bubblewrap it
+// grants nothing and tells the user once); after it
 // (`tools/post-execute`) it adds the fallback note and records the launch in the agent's log. State is per session.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
@@ -19,6 +22,7 @@ import { launchArgv } from "./launch.mjs";
 import { bwrapArgs, SANDBOX_EXEC, seatbeltProfile } from "./profile.mjs";
 import { backendOf, ESCALATION_OFF, FALLBACK_NOTE, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, mutatesGit, PRIVATE_TMP, roughCommands, SCAN_INCOMPLETE } from "./rule.mjs";
 import { ensureRuntimeFolder } from "./runtime-folder.mjs";
+import { linkedWorktree, WORKTREE_BWRAP_LIMITATION, WORKTREE_BWRAP_NOTICE, worktreeGrant } from "./worktree.mjs";
 import { createScanner, SCAN_MAX_ENTRIES, SCAN_SECONDS } from "./scan.mjs";
 
 /** Cordis plugin name. */
@@ -94,7 +98,7 @@ function withLine(decision, result, line) {
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
- * @param {{ environment: string, agents: Record<string, { sandbox: string, sandboxReadScope: string, gitReadOnly: boolean, escalation: string }>,
+ * @param {{ environment: string, agents: Record<string, { sandbox: string, sandboxReadScope: string, gitReadOnly: boolean, gitWorktreeCommits?: boolean, escalation: string }>,
  *   fallback: string, tools: Record<string, { commands: string[] }> }} config
  */
 export async function apply(ctx, config) {
@@ -120,6 +124,11 @@ export async function apply(ctx, config) {
   let lastScan = null;
   /** The environment's runtime folder, made at the first launch; undefined until then. */
   let runtime;
+  /**
+   * The linked worktree the environment is, or null, worked out at the node's first launch under
+   * `gitWorktreeCommits` and kept for the node: its branch is the one checked out before any command of the node ran.
+   */
+  let worktree;
   const entryOf = (preset) => config.agents[preset] ?? config.agents[config.fallback];
   const remember = (agent, exec) => {
     if (!agent?.session) return undefined;
@@ -184,11 +193,16 @@ export async function apply(ctx, config) {
       let runner = null;
       if (plan.isolated) {
         const grant = known?.exec && gitGrants.has(String(known.exec.callId));
+        const gitReadOnly = entry.gitReadOnly && !grant;
+        if (entry.gitWorktreeCommits && !gitReadOnly && worktree === undefined) worktree = linkedWorktree(environment);
+        const gitWorktree = entry.gitWorktreeCommits && !gitReadOnly && worktree ? worktreeGrant(worktree) : null;
+        if (gitWorktree && backend !== "macos-seatbelt") tell("worktree-bwrap", WORKTREE_BWRAP_NOTICE);
         const confinement = {
           environment,
           writable: runtime ? [runtime] : [],
           readScope: entry.sandboxReadScope,
-          gitReadOnly: entry.gitReadOnly && !grant,
+          gitReadOnly,
+          gitWorktree,
           network: network.mode === "deny" ? { mode: "deny" } : network.port ? { mode: "proxy", port: network.port } : { mode: "allow" },
         };
         runner = backend === "macos-seatbelt"
@@ -247,7 +261,9 @@ export async function apply(ctx, config) {
     const preset = remember(exec.agent);
     const plan = planOf(preset);
     try {
-      const limitations = lastScan && !lastScan.complete && plan.effective !== "off" ? [...plan.record.limitations, SCAN_INCOMPLETE] : plan.record.limitations;
+      let limitations = lastScan && !lastScan.complete && plan.effective !== "off" ? [...plan.record.limitations, SCAN_INCOMPLETE] : plan.record.limitations;
+      const entry = entryOf(preset);
+      if (plan.isolated && backend === "bubblewrap" && entry.gitWorktreeCommits && !entry.gitReadOnly && worktree) limitations = [...limitations, WORKTREE_BWRAP_LIMITATION];
       appendPluginRecord(exec.agent.session, RECORD, { kind: "launch", call: String(exec.callId), tool: exec.name, ...plan.record, limitations });
     } catch (error) {
       process.stderr.write(`littlewhale-os-sandbox: could not record a launch: ${error?.message ?? error}\n`);

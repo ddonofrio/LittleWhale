@@ -48,6 +48,8 @@ export function sbplString(path) {
  * @property {string[]} [writable]  further real folders that are writable (the private temporary folder is inside the environment)
  * @property {"all" | "environment-and-system"} readScope
  * @property {boolean} gitReadOnly  the environment's `.git` folder is not writable
+ * @property {import("./worktree.mjs").WorktreeGrant | null} [gitWorktree]  what a linked worktree's commit may write in
+ *   the main repository's git folder; left out when `gitReadOnly` is on
  * @property {{ mode: "allow" | "deny" | "proxy", port?: number }} network  `proxy`: only the loopback port of the egress proxy
  */
 
@@ -56,14 +58,21 @@ export function sbplString(path) {
  * @param {Confinement} confinement
  * @returns {string}
  */
-export function seatbeltProfile({ environment, writable = [], readScope, gitReadOnly, network }) {
+export function seatbeltProfile({ environment, writable = [], readScope, gitReadOnly, gitWorktree = null, network }) {
   const roots = [environment, ...writable];
+  const worktree = gitReadOnly ? null : gitWorktree;
   const lines = ["(version 1)", "(allow default)", "(deny file-write*)"];
   lines.push(`(allow file-write* ${[...roots.map((root) => `(subpath ${sbplString(root)})`), ...DEVICES.map((device) => `(literal ${sbplString(device)})`), '(regex #"^/dev/fd/[0-9]+$")', XCRUN_CACHE].join(" ")})`);
   if (gitReadOnly) lines.push(`(deny file-write* (subpath ${sbplString(`${environment}/.git`)}))`);
+  if (worktree) {
+    // Later rules win: the grant opens its folders and files, then closes again the packs, `info`, the two folders
+    // themselves (a rename or removal of the folder is a write of its own path), and the worktree's HEAD and metadata.
+    lines.push(`(allow file-write* ${[...worktree.writeFolders.map((path) => `(subpath ${sbplString(path)})`), ...worktree.writeFiles.map((path) => `(literal ${sbplString(path)})`)].join(" ")})`);
+    lines.push(`(deny file-write* ${[...worktree.readOnlyFolders.map((path) => `(subpath ${sbplString(path)})`), ...(worktree.readOnlyPaths ?? []).map((path) => `(literal ${sbplString(path)})`)].join(" ")})`);
+  }
   if (readScope === "environment-and-system") {
     lines.push(`(deny file-read-data ${PRIVATE_ROOTS_DARWIN.map((root) => `(subpath ${sbplString(root)})`).join(" ")})`);
-    lines.push(`(allow file-read-data ${[...roots, ...SYSTEM_EXCEPTIONS_DARWIN].map((root) => `(subpath ${sbplString(root)})`).join(" ")} ${XCRUN_CACHE})`);
+    lines.push(`(allow file-read-data ${[...roots, ...(worktree?.read ?? []), ...SYSTEM_EXCEPTIONS_DARWIN].map((root) => `(subpath ${sbplString(root)})`).join(" ")} ${XCRUN_CACHE})`);
   }
   if (network.mode === "deny" || network.mode === "proxy") {
     // Filtered to IP: unix sockets (the DNS resolver's among them) stay reachable.
@@ -79,6 +88,11 @@ export const SYSTEM_ROOTS_LINUX = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/
 /**
  * The bubblewrap arguments of one launch, before the command: the read scope as binds, the writable roots bound
  * read-write, `.git` bound read-only, a fresh `/tmp`, and no network when it is denied. Untested on a Linux host.
+ *
+ * A linked worktree's grant (`gitWorktree`) is left out here. Git moves a branch by renaming its lock over the ref,
+ * which a bind mount of the ref cannot take, and binding `refs/heads/` would open every branch; and a file that does
+ * not exist yet, such as the worktree's `config.worktree`, cannot be bound read-only inside a writable folder. The
+ * launcher tells the user instead (worktree.mjs's `WORKTREE_BWRAP_NOTICE`).
  * @param {Confinement} confinement
  * @param {(path: string) => boolean} [exists]
  * @returns {string[]}
