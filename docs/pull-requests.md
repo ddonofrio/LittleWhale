@@ -1,6 +1,6 @@
 # Pull requests
 
-Agents that change code can publish each change as an internal pull request for you to review: a branch with one commit in a git repository, and a record of it in a folder. Nothing leaves your machine, and you review and merge with plain git. LittleWhale's [Self-Improvement](self-improvement.md) works this way; any agent given the pull request tools can too.
+Agents that change code can publish each change as an internal pull request for you to review: a branch with one commit in a git repository, and a record of it in a folder. Nothing leaves your machine, and you review and merge with plain git. Any agent given the pull request tools can work this way. (The teams of a [Kanban board](boards.md) do not use them: a board makes its own branches and merges them itself.)
 
 ## What agents do
 
