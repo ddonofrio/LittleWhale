@@ -265,6 +265,8 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
   /** The short records of a board's ended runs, which `readBoardRuns` reads: `<home>/boards/<board>/runs/index.json`. */
   const indexFile = (boardId) => join(boardsRoot, boardId, "runs", "index.json");
 
+  let interactionChain = Promise.resolve();
+
   async function readList(file, key) {
     try {
       const stored = JSON.parse(await readFile(file, "utf8"));
@@ -592,10 +594,13 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     // The session a node opened on is saved at once, so a restarted server continues it.
     onSession: (runId, nodeId, sessionId) =>
       changeRun(runId, `session of ${nodeId}`, (run) => ({ run: run.sessions?.[nodeId] === sessionId ? run : { ...run, sessions: { ...run.sessions, [nodeId]: sessionId } } })),
-    onInteraction: async (runId, nodeId, request) => {
-      const run = (await readRuns()).find((item) => item.id === runId);
-      if (run?.board) return answerForBoard(run, nodeId, request);
-      return changeRun(runId, `${request.kind} from ${nodeId}`, (latest) => openInteraction(latest, nodeId, request));
+    onInteraction: (runId, nodeId, request) => {
+      interactionChain = interactionChain.catch(() => {}).then(async () => {
+        const run = (await readRuns()).find((item) => item.id === runId);
+        if (run?.board) return answerForBoard(run, nodeId, request);
+        return changeRun(runId, `${request.kind} from ${nodeId}`, (latest) => openInteraction(latest, nodeId, request));
+      });
+      return interactionChain;
     },
     onInteractionClosed: (runId, nodeId, engineId, outcome) =>
       changeRun(runId, `${outcome} interaction of ${nodeId}`, (run) => {
@@ -645,7 +650,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     const folder = place ? await realpath(place.folder).catch(() => place.folder) : null;
     const root = await realpath(boardsRoot).catch(() => boardsRoot);
     const { outcome, response } = boardInteractionAnswer(asked, { inWorkFolder: isBoardWorkFolder(root, run.board.id, folder) });
-    await changeRun(run.id, `${request.kind} from ${nodeId}, answered by the board`, (latest) => {
+    await changeRun(run.id, `${request.kind} from ${nodeId}, answered by the board`, async (latest) => {
       const opened = openInteraction(latest, nodeId, request);
       if (!opened.run) return opened;
       const answer = outcome === "cancelled" ? { ...response, feedback: BOARD_NO_ANSWER } : response;

@@ -1,0 +1,7 @@
+# Serialize answerForBoard so board interactions are answered in emission order
+
+Two board interactions emitted back-to-back could have their answers recorded out of order, because `onInteraction`'s async `readRuns()` ran outside any serialization queue. Two concurrent calls both did `readRuns()` concurrently, then entered `changeRun`'s `serialize` in whatever order the FS promises resolved, not emission order.
+
+- **What changed.** Added a dedicated serialization chain (`interactionChain`) for `onInteraction` in [`web/runs-api.mjs`](../../web/runs-api.mjs), separate from `changeRun`'s `serialize` (to avoid deadlock — `changeRun` calls `serialize` internally). The outer function is no longer `async`; it chains each call onto `interactionChain`, capturing emission order synchronously at call time. The inner callback (which does `readRuns()`, `answerForBoard`, or `changeRun`) runs only when the previous interaction has finished.
+- **Why.** `changeRun`'s `serialize` guarantees ordering inside its own queue, but the `readRuns()` that precedes it was outside that queue. Wrapping `onInteraction` in `serialize` would deadlock because `changeRun` itself calls `serialize`. A separate promise chain avoids both problems: it serializes at the right level and captures order at call time.
+- **Test.** The test at [`web/tests/runs-engine.test.mjs`](../../web/tests/runs-engine.test.mjs) line 859 passes under `npm test`; 2607/2609 pass (2 pre-existing failures unrelated).
