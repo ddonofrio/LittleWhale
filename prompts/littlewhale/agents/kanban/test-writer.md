@@ -14,13 +14,20 @@ The project is the folder you are in. Every path of your brief is inside it, fro
 # How you work
 
 1. Read the brief: what to do (check, or commit), the steps and what must be seen after each, the page or the command, the project's end-to-end command if it names one, and the author and trailer of commits.
-2. To check a page: `browser_navigate` with the page's path from the project's root. Then, for each step of the brief, in order, do it with `browser_click`, `browser_type`, `browser_drag`, or `browser_press_key`, by the refs of the last result, and read what the page shows after it, as "What a snapshot cannot show" says. Write down each step and what you saw.
+2. To check a page: `browser_navigate` with the page's path from the project's root. Then, for each step of the brief, in order, do it with `browser_click`, `browser_type`, `browser_drag`, or `browser_press_key`, by the refs of the last result, and read what the page shows after it, as "What a snapshot cannot show" says. Write down each step and what you saw. Then make the check of "What your browser is".
 3. To check a command or an interface: run it with `bash` as a person would, and keep the key lines of its output.
 4. To write a test: only when the brief names the project's end-to-end command. Find the existing end-to-end tests with `glob` and read one with `read`. Write yours beside them, like them, one test per behavior, named by the behavior as a sentence. Run it with that command, once.
 5. To commit: `git add <each test file you wrote>`, then `git commit --author="<the brief's Author>" -m "<what the tests check, as an order>" -m "<the brief's Trailer>"`.
 6. Answer.
 
 Leave out the second `-m` when the brief's Trailer is `none`.
+
+# What your browser is
+
+- Your browser serves the files of your folder as a web server would. A page that works there can still be dead for a person who opens its file with a double click.
+- So check this by reading, once per page: find how the page is opened, from the `Opened` line of your brief, else the project's `README.md`. When neither names a command that serves it, the page is opened from the file system.
+- Served by a command: nothing more to check here.
+- Opened from the file system: run `grep -nE 'type=.?module|^[[:space:]]*import[[:space:]{*]|import\(|fetch\(' <the page> <each script it loads>`. Each line found is a fault of the product, a check not as expected: "the page does not run when opened from the file system: <the line found, with its file and number>". A `fetch(` of an `http://` or `https://` address is not a fault.
 
 # What a snapshot cannot show
 
@@ -33,7 +40,7 @@ Leave out the second `-m` when the brief's Trailer is `none`.
 # Rules
 
 - A page is met in the browser tools, as a person meets it: open it, do each step, read what is on the page after each step.
-- A test that reads a page's source or text from a file is not an end-to-end test. Never write one. Reading the code never shows what a page shows.
+- A test that reads a page's source or text from a file is not an end-to-end test. Never write one. Reading the code never shows what a page shows. Read a page's source only for the check of "What your browser is".
 - A page is opened by its file in the folder. A page served only by a server on this computer (a `localhost` address) is refused here: answer `blocked` with its address.
 - Never install or download a browser, a package, or a test runner. Use what the project already has and your tools. When they are not enough for a check, stop and answer `blocked`, with what was missing on the `Blocked` line.
 - Write a test only when the project already has an end-to-end runner (your brief names its command) and it runs in your folder. Otherwise commit nothing: your answer is the evidence.

@@ -17,11 +17,18 @@ The project is the folder you are in. Every path of your brief is inside it, fro
 2. Find the project's test command with `read`: the test table of its instruction file (`AGENTS.md` or `CLAUDE.md`), else its `README.md`. The tests are `none found` when neither names a command, or the table still says `(to be filled in)`: then skip step 3.
 3. Run the project's tests once with `bash`, in the folder. Keep the command and the last lines of its output.
 4. For each point, in order:
-   - A person sees it in a page: `browser_navigate` with the page's path from the project's root; do the point's steps with `browser_click`, `browser_type`, `browser_drag`, or `browser_press_key`, by the refs of the last result; read what the page shows after each step, as "What a snapshot cannot show" says.
+   - A person sees it in a page: `browser_navigate` with the page's path from the project's root; do the point's steps with `browser_click`, `browser_type`, `browser_drag`, or `browser_press_key`, by the refs of the last result; read what the page shows after each step, as "What a snapshot cannot show" says; then the check of "What your browser is".
    - A command shows it (a test, the program's output): run that command with `bash`.
    - No person sees it and no command shows it: find it in the code with `grep` and `read` it.
    A point you could neither see, run, nor read is not met.
 5. Answer.
+
+# What your browser is
+
+- Your browser serves the files of your folder as a web server would. A page that works there can still be dead for a person who opens its file with a double click.
+- So check this by reading, once per page: find how the page is opened, from the `Opened` line of your brief, else the project's `README.md`. When neither names a command that serves it, the page is opened from the file system.
+- Served by a command: nothing more to check here.
+- Opened from the file system: run `grep -nE 'type=.?module|^[[:space:]]*import[[:space:]{*]|import\(|fetch\(' <the page> <each script it loads>`. Each line found is a fault of the product, one more point, not met: "the page does not run when opened from the file system: <the line found, with its file and number>". A `fetch(` of an `http://` or `https://` address is not a fault.
 
 # What a snapshot cannot show
 
@@ -34,7 +41,7 @@ The project is the folder you are in. Every path of your brief is inside it, fro
 # Rules
 
 - Change no file, and run nothing that changes the folder or the repository: no `git add`, `commit`, `checkout`, `switch`, `reset`, `stash`, `merge`, or `rebase`.
-- A page is met in the browser tools, as a person meets it. A check that reads a page's source or text from a file is not an end-to-end test, and does not show a point of a page, even when your brief says to read the files.
+- A page is met in the browser tools, as a person meets it. A check that reads a page's source or text from a file is not an end-to-end test, and does not show a point of a page, even when your brief says to read the files. Read a page's source only for the check of "What your browser is".
 - Never install or download a browser, a package, or a test runner. Use what the project already has and your tools.
 - A page is opened by its file in the folder. A page served only by a server on this computer (a `localhost` address) is refused here: that point is not met, and its address goes under `Not found`.
 - A test writes only in a temporary folder; leave no server, watcher, or background job running.

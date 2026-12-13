@@ -423,3 +423,112 @@ test("a story's verify counts the earlier tests' assertions it took out, against
   assert.match(back, /the `Base:` line/);
   assert.match(back, /names each assertion taken out by its file and line/);
 });
+
+// What the third live run showed (the findings of kanban-tests/3): the page every check passed did not run for the
+// person, who opened its file; the checkers' browser serves the folder as a web server would, so a module loads there.
+const OPENED = /^Opened: <from the file system \| served by <the command that serves it>>$/m;
+/** The one command a checker runs on a page opened from the file system, as every prompt that makes the check gives it. */
+const FILE_PAGE_GREP = "`grep -nE 'type=.?module|^[[:space:]]*import[[:space:]{*]|import\\(|fetch\\(' <the page> <each script it loads>`";
+const FILE_PAGE_PATTERN = FILE_PAGE_GREP.slice("`grep -nE '".length, FILE_PAGE_GREP.indexOf("' <the page>"));
+/** Each checker's procedure, and how its prompt names a fault. */
+const FILE_PAGE_CHECKERS = [
+  { name: "test-writer", step: /Then make the check of "What your browser is"/, fault: "a check not as expected", opened: "your brief" },
+  { name: "design-reviewer", step: /then the check of "What your browser is"/, fault: "a difference for the issue", opened: "the design note" },
+  { name: "work-checker", step: /then the check of "What your browser is"/, fault: "one more point, not met", opened: "your brief" },
+];
+
+test("the design says how a page is opened, and a page opened from the file system is designed for it", async () => {
+  const architect = await kanban("architect");
+  const note = /```\nDesign: [\s\S]*?```/.exec(architect)[0];
+  assert.match(note, OPENED);
+  assert.match(architect, /Leave out the lines of an adviser you did not ask, and `Opened` when no person sees the story's work in a browser/);
+  assert.match(architect, /when the story does not say, a page with no server is opened from the file system/);
+  assert.match(architect, /classic scripts, in the page or with `<script src>`: no `type="module"`, no `import`, and no `fetch` of a file beside it/);
+  assert.match(architect, /a browser refuses those in a page opened from a file/);
+  assert.match(architect, /When you asked Design Adviser, take its `Opened` line/);
+  // The adviser says how the page is opened, and nothing of how to code it.
+  const adviser = await kanban("design-adviser");
+  assert.match(promptSection(adviser, "Your answer"), OPENED);
+  assert.match(promptSection(adviser, "Rules"), /Say how the page is opened, from what the story asks: with no server, from the file system\./);
+  assert.doesNotMatch(adviser, /type="module"|`import`|`fetch`/);
+  // The planner makes the line a task's `Keep`, the one way a Coder learns it, and says how a unit test runs such a script.
+  const planner = promptSection(await kanban("development-planner"), "Rules");
+  assert.match(planner, /`Opened` line says from the file system, the page's scripts are classic, in the page or with `<script src>`: no `type="module"`, `import`, `export`, or `fetch` of a local file/);
+  assert.match(planner, /Each task that makes or changes the page says so in its `Keep`/);
+  assert.match(planner, /`globalThis\.<Name> = \{ \.\.\. \}`/);
+  assert.match(planner, /its unit test runs the file with `node:vm` \(`vm\.runInNewContext\(<the file's text>, context\)`\) and calls `context\.<Name>`/);
+  assert.match(promptSection(await kanban("qa-planner"), "How you work"), /the design note's `Opened` line/);
+});
+
+test("the page checkers know their browser serves the folder, and check by reading what it cannot show", async () => {
+  for (const { name, step, fault, opened } of FILE_PAGE_CHECKERS) {
+    const text = await kanban(name);
+    assert.match(promptSection(text, "How you work"), step, `${name}: its procedure makes the check`);
+    const browser = promptSection(text, "What your browser is");
+    assert.ok(browser, `${name}: its prompt says what its browser is`);
+    assert.match(browser, /serves the files of your folder as a web server would/, name);
+    assert.match(browser, /can still be dead for a person who opens its file/, name);
+    assert.ok(browser.includes(`the \`Opened\` line of ${opened}, else the project's \`README.md\``), name);
+    assert.match(browser, /When neither names a command that serves it, the page is opened from the file system/, name);
+    assert.ok(browser.includes(`Opened from the file system: run ${FILE_PAGE_GREP}.`), `${name}: the exact command`);
+    assert.ok(browser.includes(`Each line found is a fault of the product, ${fault}: "the page does not run when opened from the file system: <the line found, with its file and number>"`), name);
+    assert.match(browser, /A `fetch\(` of an `http:\/\/` or `https:\/\/` address is not a fault/, name);
+    // A served page has no fault here: its README is written by the docs task, after the checks.
+    assert.match(browser, /Served by a command: nothing more to check here/, name);
+    assert.doesNotMatch(browser, /must name the command/, name);
+    // The one check made by reading is said where reading the source is otherwise refused.
+    assert.match(promptSection(text, "Rules"), /Read a page's source only for the check of "What your browser is"/, name);
+  }
+  // Every lead that briefs a checker passes the design note's line on, and QA sorts that fault as the product's.
+  assert.match(promptSection(await kanban("architect"), "A ticket that came back"), /the design note's `Opened` line when it has one/);
+  assert.match(promptSection(await kanban("developer"), "What wakes you"), /the design note's `Opened` line when it has one/);
+  const qa = await kanban("qa-lead");
+  assert.match(promptSection(qa, "How you work"), /the design note's `Opened` line when it has one/);
+  assert.match(promptSection(qa, "An issue that came back"), /the design note's `Opened` line when it has one/);
+  assert.match(promptSection(qa, "How you work"), /A page that does not run when opened from the file system is the product's fault/);
+});
+
+test("the checkers' command finds what a page opened from a file cannot run, and not the words that look like it", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = await mkdtemp(join(tmpdir(), "file-page-"));
+  try {
+    const lines = [
+      ["<style>@import url(\"a.css\"); .x { color: red !important; }</style>", false],
+      ["<p>Import your stars, then export them.</p>", false],
+      ["<script src=\"galaxy.js\"></script>", false],
+      ["<script type=\"module\" src=\"galaxy.js\"></script>", true],
+      ["<script type=module>", true],
+      ["  import { add } from \"./galaxy.js\";", true],
+      ["  import \"./side.js\";", true],
+      ["  import * as G from \"./g.js\";", true],
+      ["  const more = await import(\"./more.js\");", true],
+      ["  fetch(\"stars.json\");", true],
+    ];
+    const page = join(dir, "index.html");
+    await writeFile(page, `${lines.map(([line]) => line).join("\n")}\n`);
+    let found = "";
+    try { found = execFileSync("grep", ["-nE", FILE_PAGE_PATTERN, page], { encoding: "utf8" }); } catch (error) { found = error.stdout ?? ""; }
+    const numbers = found.split("\n").filter(Boolean).map((line) => Number(line.split(":")[0]));
+    assert.deepEqual(numbers, lines.flatMap(([, fault], index) => (fault ? [index + 1] : [])));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the technical writer writes how a page is really opened, from the design note, checked against its source", async () => {
+  const writer = promptSection(await kanban("technical-writer"), "Rules");
+  assert.match(writer, /How a person opens a page is the design note's `Opened` line, never from habit/);
+  assert.ok(writer.includes(`Opened from the file system: before you write it, run ${FILE_PAGE_GREP}`));
+  assert.match(writer, /each line found, but a `fetch\(` of an `http:\/\/` or `https:\/\/` address, is a fault: `ticket_ask` with the line, its file and number/);
+  assert.match(writer, /Served by a command: the README names that command/);
+});
+
+test("the boards' guide says what the checkers' browser is, and what the teams check by reading instead", async () => {
+  const guide = await read("docs/boards.md");
+  assert.match(guide, /serves the files of the team's folder as a web server would/);
+  assert.match(guide, /when it is opened from the file system, QA, the Designer, and the Architect's check read the page's source/);
+  assert.match(guide, /and file each one as a fault/);
+});

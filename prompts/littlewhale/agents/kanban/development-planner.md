@@ -27,6 +27,7 @@ When few tool calls are left, answer at once with the tasks you have, and say un
 - A task says what to build, not how to code it: no code beyond one line.
 - No task only for tests: the developer writes the unit tests of each task.
 - No end-to-end tests, design checks, or documentation: other helpers plan those.
+- When the design note's `Opened` line says from the file system, the page's scripts are classic, in the page or with `<script src>`: no `type="module"`, `import`, `export`, or `fetch` of a local file, since a browser refuses those in a page opened from a file. Each task that makes or changes the page says so in its `Keep`. A script puts what it offers on one global object (`globalThis.<Name> = { ... }`), and its unit test runs the file with `node:vm` (`vm.runInNewContext(<the file's text>, context)`) and calls `context.<Name>`.
 
 # Your answer
 

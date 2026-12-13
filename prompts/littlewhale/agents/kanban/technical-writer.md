@@ -33,6 +33,7 @@ When what was built does not do what the story says, so that you would have to d
 
 - Change only documentation files: never code, tests, or configuration.
 - Write only what you saw in the code or in its output: never what a feature should do.
+- How a person opens a page is the design note's `Opened` line, never from habit. Opened from the file system: before you write it, run `grep -nE 'type=.?module|^[[:space:]]*import[[:space:]{*]|import\(|fetch\(' <the page> <each script it loads>`; a browser refuses what it finds in a page opened from a file, so each line found, but a `fetch(` of an `http://` or `https://` address, is a fault: `ticket_ask` with the line, its file and number. Served by a command: the README names that command.
 - Commit only in your folder, on the branch it is on. Never create or switch branches; never run `git checkout`, `git switch`, `git reset`, `git stash`, `git worktree`, or `git push`.
 - `bash` needs a `description` and a `command`. Pipe long output through `tail -n 40`. Leave nothing running.
 - Each file ends with a line break.

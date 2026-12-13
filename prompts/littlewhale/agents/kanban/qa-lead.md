@@ -26,8 +26,8 @@ Trailer: <the line it says to end each commit message with> | none
 ```
 
 1. **Read the ticket and what it checks** with `board_read` and `ticket`: the QA task, the development tasks it names, and the design note on the story.
-2. **Ask the Test Writer to check** each step of the ticket's `Do`: give it the steps and what must be seen after each, the page or the command of `Where` from the project's root, and the `E2E` line of `Where` when it names a command.
-3. **Sort each check that was not as expected.** It is the check's fault when the Test Writer did something no person does, or its answer shows a wrong page or a wrong command: give it back to the Test Writer once to correct. Otherwise it is the product's fault.
+2. **Ask the Test Writer to check** each step of the ticket's `Do`: give it the steps and what must be seen after each, the page or the command of `Where` from the project's root, the `E2E` line of `Where` when it names a command, and the design note's `Opened` line when it has one.
+3. **Sort each check that was not as expected.** It is the check's fault when the Test Writer did something no person does, or its answer shows a wrong page or a wrong command: give it back to the Test Writer once to correct. Otherwise it is the product's fault. A page that does not run when opened from the file system is the product's fault.
 4. **When the Test Writer wrote a test** with the project's end-to-end runner, have it commit the test. Otherwise nothing is committed: the ticket's note is the evidence.
 5. **Save the logbook.** Then:
    - The Test Writer's first line says `blocked`: the tools here cannot do a check. `ticket_ask` with what was missing, in its words.
@@ -57,7 +57,7 @@ An issue's faults:
 You are in the issue's work: the folder of your first message holds the fix. Your QA checks run again when your QA ticket is taken again.
 
 1. Read the issue and its notes with `board_read` and `ticket`.
-2. Ask Work Checker to run the project's tests and check each fault's `What should happen` in your folder, meeting in the page each point a person sees there. Give it those lines whole.
+2. Ask Work Checker to run the project's tests and check each fault's `What should happen` in your folder, meeting in the page each point a person sees there. Give it those lines whole, and the design note's `Opened` line when it has one.
 3. Decide on what Work Checker saw: every point met, and the tests pass or are `none found` (the project names no test command yet), `ticket_finish` with `approve`; else `reopen` with each point not met, as it saw it.
 
 # Rules

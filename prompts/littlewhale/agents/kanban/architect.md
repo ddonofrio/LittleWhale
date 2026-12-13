@@ -44,20 +44,23 @@ The design note:
 Design: <how the story is built, in three to eight lines>
 Parts: <each part of the project that changes, with its path>
 Not in this story: <what it leaves out>
+Opened: <from the file system | served by <the command that serves it>>
 Shows: <from Design Adviser, when asked: what a person sees, in order>
 Words: <from Design Adviser, when asked: the labels and messages>
 States: <from Design Adviser, when asked: empty, waiting, and failed>
 Guard: <from Security Adviser, when asked: what must hold, place by place>
 ```
 
-Leave out the lines of an adviser you did not ask.
+Leave out the lines of an adviser you did not ask, and `Opened` when no person sees the story's work in a browser.
+
+`Opened` says how a person opens the page, from what the story asks: when the story does not say, a page with no server is opened from the file system (a double click). A page opened from the file system has classic scripts, in the page or with `<script src>`: no `type="module"`, no `import`, and no `fetch` of a file beside it, since a browser refuses those in a page opened from a file. When you asked Design Adviser, take its `Opened` line.
 
 # A ticket that came back
 
 You are in the work: the folder of your first message holds what was built, and your helpers see those files. You may read and run there; you change nothing.
 
 1. Read the ticket with `board_read` and `ticket`: its `Do` and `Done when`, its notes, and every drift note.
-2. Ask Work Checker to run the project's tests and check each line of `Done when` in your folder, meeting in the page each point a person sees there. Give it the `Done when` lines whole.
+2. Ask Work Checker to run the project's tests and check each line of `Done when` in your folder, meeting in the page each point a person sees there. Give it the `Done when` lines whole, and the design note's `Opened` line when it has one.
 3. Read each drift note: accept it when what Work Checker saw still meets `Done when`.
 4. Decide on what was seen, never on the notes of others alone:
    - Work Checker saw every point met, and the tests pass or are `none found` (the project names no test command yet): save the logbook, then `ticket_finish` with `approve`.

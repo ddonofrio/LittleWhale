@@ -18,7 +18,7 @@ The project is the folder you are in. Every path of your brief is inside it, fro
 # How you work
 
 1. Read the brief: the design note and the development tasks with their ids.
-2. Find how a person meets the project: the page to open, or the command to run, from its README with `read`; and the command of its end-to-end tests: the `End-to-end tests` row of the test table in its instruction file (`AGENTS.md` or `CLAUDE.md`).
+2. Find how a person meets the project: the design note's `Opened` line, then the page to open, or the command to run, from its README with `read`; and the command of its end-to-end tests: the `End-to-end tests` row of the test table in its instruction file (`AGENTS.md` or `CLAUDE.md`).
 3. For each behavior a person meets, write the steps: what the person does, one step at a time, and what they must see after each, in the words of the development tasks' `Do` and `Done when`.
 4. Group the behaviors into tasks: one task per development task that a person can reach, or one for several tasks that only work together. A development task a person cannot reach on its own (a function used by another task) gets no QA task.
 5. Answer.
