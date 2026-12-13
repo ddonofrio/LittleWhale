@@ -286,3 +286,53 @@ test("the second line names the kind of call in the prompts' words, and a review
   const closed = messageFor({ kind: "review", ticket: "T-1", actor: "pm" }, { board: value, state: resolved, ticket: { ...story, column: "resolved" }, place: { folder: "/project", branch: "main", work: { branch: "kanban/T-1-a-small-galaxy", folder: null } } });
   assert.ok(closed.text.includes("Work: the branch kanban/T-1-a-small-galaxy; its folder is closed"));
 });
+
+test("the person is called the person in what a team reads, never by the name the interface shows", () => {
+  const value = board();
+  const state = run(value, [
+    { type: "create", actor: "human", ticketType: "story", title: "A small galaxy", description: "Simulate stars." },
+    { type: "take", actor: "viability", ticket: "T-1" },
+  ]);
+  const ticket = withText(state, "T-1", { description: "Simulate stars.", notes: [{ at: AT(3), actor: "human", kind: "note", text: "Keep it small." }] });
+  const { text } = messageFor({ kind: "take", ticket: "T-1", actor: "viability" }, { board: value, state, ticket, place: { folder: "/project", branch: "main" } });
+  for (const part of ["T-1, a story ticket in Backlog; created by the person.", "- note, by the person, ", "it goes back to its creator, the person.", "If you need its creator, the person, to decide something"]) {
+    assert.ok(text.includes(part), `missing: ${part}`);
+  }
+  assert.doesNotMatch(text, /(by |creator, )(You|human)\b/);
+  // A drift note the person wrote, as a creator reads it back.
+  const drift = withText(state, "T-1", { notes: [{ at: AT(4), actor: "human", kind: "drift", text: "Smaller than asked." }] });
+  const review = messageFor({ kind: "review", ticket: "T-1", actor: "viability" }, { board: value, state, ticket: { ...drift, column: "resolved" }, place: { folder: "/project" } });
+  assert.ok(review.text.includes("- on T-1, by the person: Smaller than asked."));
+});
+
+test("a creator's review that works in the ticket's work is told so: it may read and run there, and changes nothing", () => {
+  const { value, state } = grooming();
+  const next = run(value, [
+    { type: "advance", actor: "developer", ticket: "T-2" },
+    { type: "take", actor: "reviewer", ticket: "T-3" },
+    { type: "advance", actor: "reviewer", ticket: "T-3" },
+  ], state);
+  const here = { folder: place.folder, branch: "kanban/T-2-gravity-step", verify: true, commit: place.commit };
+  const resolved = messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: next, ticket: withText(next, "T-2"), place: here, resume: { since: AT(20) } });
+  assert.equal(resolved.text.split("\n")[1], `${KIND_TEXT.resolved({ id: "T-2", type: "development" })} The work you asked for is done. ${MESSAGE_TEXT.reviewHere}`);
+  assert.ok(resolved.text.includes(`## Where you work\nFolder: ${place.folder}\nBranch: kanban/T-2-gravity-step\n${MESSAGE_TEXT.verify("T-2")}`), resolved.text);
+  assert.equal(MESSAGE_TEXT.verify("T-2"), "This folder holds the work of T-2, checked out on its branch: the files here are the work as it stands. Read them, and run the project's commands here to check it. Change nothing: whatever you change here is undone when your call ends.");
+  // Nothing of the old pointer elsewhere, and no commit lines: this call commits nothing.
+  for (const gone of ["Work:", "git show", "read the branch", "Author:", "Trailer:"]) assert.ok(!resolved.text.includes(gone), gone);
+  // In Feedback, the same place lines.
+  const back = run(value, [{ type: "reject", actor: "developer", ticket: "T-2", note: "Which units?" }], state);
+  const feedback = messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: back, ticket: withText(back, "T-2"), place: here, resume: { since: AT(20) } });
+  assert.ok(feedback.text.includes(`Branch: kanban/T-2-gravity-step\n${MESSAGE_TEXT.verify("T-2")}`));
+  // A merge ticket: the receiving branch, with the merged one in it.
+  const merge = { ...withText(state, "T-2"), id: "T-9", type: "merge", column: "resolved", parent: "T-2" };
+  const merged = messageFor({ kind: "review", ticket: "T-9", actor: "architect" }, { board: value, state, ticket: merge, parent: withText(state, "T-2"), place: { folder: "/work/T-9", branch: "kanban/T-1-a-small-galaxy", mergeBranch: "kanban/T-2-gravity-step", verify: true } });
+  assert.ok(merged.text.includes(`Folder: /work/T-9\nBranch: kanban/T-1-a-small-galaxy\nMerged: kanban/T-2-gravity-step\n${MESSAGE_TEXT.verifyMerge("kanban/T-1-a-small-galaxy", "kanban/T-2-gravity-step")}`), merged.text);
+  assert.equal(MESSAGE_TEXT.verifyMerge("main", "kanban/T-2"), "This folder holds main, with kanban/T-2 merged into it: the files here are the merge as it stands. Read them, and run the project's commands here to check it. Change nothing: whatever you change here is undone when your call ends.");
+  assert.ok(merged.text.includes(MESSAGE_TEXT.reviewHere));
+  // verify without a branch reads as a place without verify: no Branch line, no verify sentence, the old second line.
+  const bare = messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: next, ticket: withText(next, "T-2"), place: { folder: "/project", verify: true }, resume: { since: AT(20) } });
+  const plainPlace = messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: next, ticket: withText(next, "T-2"), place: { folder: "/project" }, resume: { since: AT(20) } });
+  assert.equal(bare.text, plainPlace.text);
+  assert.equal(bare.text.split("\n")[1], `${KIND_TEXT.resolved({ id: "T-2", type: "development" })} The work you asked for is done. ${MESSAGE_TEXT.reviewHow}`);
+  for (const gone of ["Branch:", "This folder holds", MESSAGE_TEXT.reviewHere]) assert.ok(!bare.text.includes(gone), gone);
+});
