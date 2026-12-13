@@ -36,6 +36,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFile, open, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { resolvePlace } from "../engine/features/pull-requests/settings.mjs";
 import { ACTIONS, CLOSED, allowedActions, emptyState, apply, normalizeBoard, roleOf } from "./public/board.js";
 
 const UUID = /^[a-f0-9-]{36}$/;
@@ -75,7 +76,7 @@ const problemsError = (problems) => ({ error: problems.join(" "), problems });
  * Answers the route handler, which also carries the functions other modules call: `act`, `readBoards`, `readBoard`,
  * `readState`, `readTicket`, `searchTickets`, `pause`, `resume`, and `on` (or `onAct`).
  */
-export function boardsApi({ home, readJson, json, writeState, serialize, readPredefined = async () => [], readWorkflowIds = async () => null, beforeDelete = async () => {}, pumpStatus = () => null, now = () => new Date().toISOString() }) {
+export function boardsApi({ home, readJson, json, writeState, serialize, readPredefined = async () => [], readWorkflowIds = async () => null, beforeDelete = async () => {}, pumpStatus = () => null, now = () => new Date().toISOString(), sourceRoot = resolvePlace("<source>", { home }, home) }) {
   const files = { boards: join(home, "boards.json"), options: join(home, "board-options.json") };
   const folderOf = (id) => join(home, "boards", id);
   const stateFile = (id) => join(folderOf(id), "state.json");
@@ -156,9 +157,15 @@ export function boardsApi({ home, readJson, json, writeState, serialize, readPre
     });
   }
 
+  /**
+   * A board as it is used: a directory given as `<source>` (the Self-Improvement board's, and its copies') is the
+   * folder LittleWhale's server runs from. What is stored keeps the placeholder.
+   */
+  const inPlace = (board) => (board.source?.folder === "<source>" ? { ...board, source: { ...board.source, folder: sourceRoot } } : board);
+
   /** Every board: the predefined ones first, marked `builtin`, then the user's. */
   async function readBoards() {
-    return [...(await readBuiltinEntries()).map((entry) => entry.board), ...(await readOwn())];
+    return [...(await readBuiltinEntries()).map((entry) => entry.board), ...(await readOwn())].map(inPlace);
   }
 
   /** One board as it is used, or null. */
@@ -185,8 +192,10 @@ export function boardsApi({ home, readJson, json, writeState, serialize, readPre
   async function readRaw(id) {
     const stored = await readStored(stateFile(id), { strict: true });
     if (stored !== null && (!isObject(stored) || !Array.isArray(stored.tickets))) throw new UnreadableFile(stateFile(id));
-    if (!stored) return { ...emptyState(), paused: false, seq: 0, owed: null };
-    return { paused: false, seq: 0, owed: null, ...stored };
+    // A board does nothing until the person starts it: a new one begins paused, and `started` once first resumed. A
+    // state stored before `started` existed was running unless it was paused.
+    if (!stored) return { ...emptyState(), paused: true, started: false, seq: 0, owed: null };
+    return { paused: false, seq: 0, owed: null, ...stored, started: stored.started ?? !stored.paused };
   }
 
   /** The state other modules see: without what is owed to the texts. */
@@ -343,7 +352,7 @@ export function boardsApi({ home, readJson, json, writeState, serialize, readPre
     const result = await serialize(async () => {
       if (!(await readBoard(id))) return null;
       const raw = await loadForChange(id);
-      const next = { ...raw, paused };
+      const next = { ...raw, paused, started: raw.started || !paused };
       await writeState(stateFile(id), next);
       const event = { type: paused ? "paused" : "resumed", at: now(), actor: "human", ticket: null };
       await appendLines(id, [{ seq: raw.seq, ...event }], (await loggedTail(id)).torn);
@@ -407,7 +416,7 @@ export function boardsApi({ home, readJson, json, writeState, serialize, readPre
   function summaryOf(state) {
     const columns = {};
     for (const ticket of state.tickets) columns[ticket.column] = (columns[ticket.column] ?? 0) + 1;
-    return { tickets: state.tickets.length, columns, paused: state.paused };
+    return { tickets: state.tickets.length, columns, paused: state.paused, started: state.started };
   }
 
   /** Only the fields that differ from the definition's: what the user changed of a predefined board. */
@@ -610,7 +619,9 @@ export function boardsApi({ home, readJson, json, writeState, serialize, readPre
     if (part === "settings" && req.method === "PUT") answer(res, await changeSettings(id, await readJson(req, BOARD_BODY_LIMITS.settings)));
     else if (part === "tickets" && req.method === "GET") {
       const state = publicState(await readRaw(id));
-      const pump = pumpStatus(id, board) ?? null;
+      // What the pump is doing, with the board's own flag: the stored state says whether it is paused.
+      const status = pumpStatus(id, board) ?? null;
+      const pump = status ? { ...status, paused: Boolean(state.paused) } : null;
       const signature = signatureOf(board, state, pump);
       const seen = new URL(req.url ?? "/", "http://x").searchParams.get("signature");
       json(res, 200, seen === signature ? { unchanged: true, signature } : { state, signature, pump });

@@ -190,7 +190,7 @@ test("the actor and the ticket come from the run, never from the arguments", asy
   for (const args of [{ verdict: "advance", actor: "architect" }, { verdict: "cancel", ticket: "T-1" }]) {
     const refused = await s.call(s.runOf("developer", "T-2"), "ticket_finish", args);
     assert.equal(refused.isError, true);
-    assert.match(refused.text, /^ticket_finish takes only verdict and note\. It always works on your current ticket, T-2, as Developer\.$/);
+    assert.match(refused.text, /^ticket_finish takes only verdict, note, and on\. It always works on your current ticket, T-2, as Developer\.$/);
   }
   assert.deepEqual([(await s.ticket("T-1")).column, (await s.ticket("T-2")).column], ["in-progress", "in-progress"]);
   assert.match((await s.call(s.runOf("developer", "T-2"), "ticket_note", { text: "x", ticket: "T-1" })).text, /^ticket_note takes only text, kind, and on\./);
@@ -406,4 +406,26 @@ test("an unexpected failure answers a fixed sentence and is logged, never the ra
   assert.deepEqual(answer, { text: "The board could not be read just now. End your turn with one line.", isError: true });
   assert.equal(logged.length, 1);
   assert.match(String(logged[0].at(-1)?.message), /EACCES/);
+});
+
+test("ticket_finish with on: parent passes the story up: the architect answering a question sends the story to its creator", async () => {
+  const s = await setUp();
+  await storyWithTask(s);
+  await s.act({ type: "create", actor: "architect", working: "T-2", ticketType: "development", title: "Rank the notes", description: "Order them." });
+  await s.act({ type: "reject", actor: "developer", ticket: "T-2", note: "The notes are not stored as the task says." });
+  const architect = s.runOf("architect", "T-2");
+  const refused = await s.call(architect, "ticket_finish", { verdict: "cancel", on: "parent" });
+  assert.deepEqual([refused.isError, refused.text], [true, "on: parent is only for reject: it sends your story back to its creator."]);
+  const answered = await s.call(architect, "ticket_finish", { verdict: "reject", on: "parent", note: "The story cannot be done as approved: notes are not stored." });
+  assert.equal(answered.isError, false, answered.text);
+  assert.equal(answered.text, "T-1 is now in Feedback, and its open tickets are cancelled. Your work on it is over: end your turn with one line.");
+  assert.deepEqual([(await s.ticket("T-1")).column, (await s.ticket("T-1")).assignee], ["feedback", "human"]);
+  assert.deepEqual([(await s.ticket("T-2")).column, (await s.ticket("T-3")).column], ["cancelled", "cancelled"]);
+  // A developer, whose story it is not, cannot.
+  const s2 = await setUp();
+  await storyWithTask(s2);
+  const developer = await s2.call(s2.runOf("developer", "T-2"), "ticket_finish", { verdict: "reject", on: "parent", note: "No." });
+  assert.equal(developer.isError, true);
+  assert.match(developer.text, /may reject it/);
+  assert.equal((await s2.ticket("T-1")).column, "in-progress");
 });

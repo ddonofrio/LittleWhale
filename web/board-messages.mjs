@@ -55,6 +55,25 @@ export const MESSAGE_TEXT = {
   reviewHow: "Verify the functionality, not the implementation: that what was built is what you asked for. Do not do the work again; read the branch or ask a helper to.",
 };
 
+/** A ticket as its creator names it: a story, an issue it filed, or a ticket. */
+const ownNoun = (ticket) => (ticket?.type === "story" ? "story" : ticket?.type === "issue" ? "issue" : "ticket");
+const article = (noun) => (/^[aeiou]/.test(noun) ? "An" : "A");
+const ownVerb = (ticket) => (ticket?.type === "issue" ? "filed" : "created");
+
+/**
+ * The kind of a call, as the first line after the greeting says it: the words each prompt's "What wakes you" section
+ * waits for. Named, so that the prompts and the tests read the same sentences.
+ */
+export const KIND_TEXT = {
+  take: (ticket) => `A ticket to take: ${ticket.id}, a ${ticket.type} ticket.`,
+  reviewed: (ticket) => `Your ticket came back to you after a review: ${ticket.id}. Put right what the review's notes ask, on the work you had already done.`,
+  answered: (ticket) => `The answer to your question: ${ticket.id} came back to you. Go on from where you asked, with what the answer says, on the work you had already done.`,
+  resolved: (ticket) => `${article(ownNoun(ticket))} ${ownNoun(ticket)} you ${ownVerb(ticket)} came back resolved: ${ticket.id}.`,
+  merge: (ticket, parent) => `A merge ticket of your ${ownNoun(parent)} came back resolved: ${ticket.id}${parent ? `, the merge of ${parent.id}` : ""}.`,
+  feedback: (ticket) => `${article(ownNoun(ticket))} ${ownNoun(ticket)} you ${ownVerb(ticket)} came back to Feedback: ${ticket.id}.`,
+  idle: () => "Nothing of yours is open: no ticket of yours is being worked on or waits for you.",
+};
+
 const byteLength = (text) => new TextEncoder().encode(text).length;
 const name = (board, actorId) => board.actors.find((actor) => actor.id === actorId)?.name ?? actorId ?? "nobody";
 const columnName = (board, id) => board.columns.find((column) => column.id === id)?.name ?? COLUMN_NAMES[id] ?? id;
@@ -130,16 +149,34 @@ function ticketParts(board, ticket, { heading, notes = ticket.notes ?? [], notes
   return parts;
 }
 
-/** Where the call works: the folder it runs in, its branch, and how its commits are made. */
+/**
+ * Where the call works, in lines a lead copies into a helper's brief: `Folder:`, `Branch:`, for a review `Base:` (the
+ * branch to compare against), for a creator's review `Work:` (the folder the work is checked out in, while it is
+ * open, else its branch), and, for every team that commits, `Author:` and `Trailer:`.
+ */
 function placeText(place) {
   if (!place) return null;
-  const lines = ["## Where you work", `Your folder: ${place.folder}. You work there and nowhere else.`];
-  if (place.review && place.branch) lines.push(`It is the worktree of the change under review, on its branch ${place.branch}${place.from ? `, cut from ${place.from}. Read the change there (git diff ${place.from}...${place.branch})` : ". Read the change there"}; do not commit, and change no file.`);
-  else if (place.worktree && place.branch) lines.push(`It is a git worktree on the branch ${place.branch}${place.from ? `, cut from ${place.from}` : ""}. Commit your work there, on that branch; never check out or change another branch.`);
-  else if (place.merge) lines.push(`Merge into ${place.branch}, which is checked out there${place.mergeBranch ? `: merge ${place.mergeBranch}` : ""}. Commit the merge there.`);
-  else if (place.branch) lines.push(`It is the project's directory, on its branch ${place.branch}. Read it; do not commit there.`);
-  if (place.work) lines.push(`The work to look at is on the branch ${place.work.branch}${place.work.folder ? `, checked out in ${place.work.folder}` : ""}.`);
-  if (place.commit?.author) lines.push(`Commit with the author ${place.commit.author} (git commit --author="${place.commit.author}")${place.commit.trailer ? `, and end each commit message with the line: ${place.commit.trailer}` : ""}.`);
+  const lines = ["## Where you work", `Folder: ${place.folder}`];
+  if (place.review && place.branch) {
+    lines.push(`Branch: ${place.branch}`);
+    if (place.from) lines.push(`Base: ${place.from}`);
+    lines.push(`This folder is the worktree of the change under review.${place.from ? ` Compare it with its base: git diff ${place.from}...${place.branch}.` : ""} Do not commit, and change no file.`);
+  } else if (place.worktree && place.branch) {
+    lines.push(`Branch: ${place.branch}${place.from ? `, cut from ${place.from}` : ""}`);
+    lines.push("This folder is a git worktree on that branch. Commit your work there; never check out or change another branch.");
+  } else if (place.merge) {
+    lines.push(`Branch: ${place.branch}`, ...(place.mergeBranch ? [`Merge: ${place.mergeBranch}`] : []));
+    lines.push(`Merge ${place.mergeBranch ?? "the branch"} into ${place.branch}, which is checked out in this folder, and commit the merge there.`);
+  } else if (place.branch) {
+    lines.push(`Branch: ${place.branch}`, "This folder is the project's directory. Read it; do not commit there.");
+  }
+  if (place.work) {
+    lines.push(place.work.folder ? `Work: ${place.work.folder}, on the branch ${place.work.branch}` : `Work: the branch ${place.work.branch}; its folder is closed, so read it with git show ${place.work.branch}:<path> or git diff`);
+  }
+  if (place.commit?.author) {
+    lines.push(`Author: ${place.commit.author}`, `Trailer: ${place.commit.trailer || "none"}`);
+    lines.push(`Commit with that author: git commit --author="${place.commit.author}"${place.commit.trailer ? ", and end each commit message with the trailer's line" : ""}.`);
+  }
   return plain(lines.join("\n"));
 }
 
@@ -240,6 +277,8 @@ function boardPart(board, state) {
 export function messageFor(item, { board, state = null, ticket = null, parent = null, story = null, children = [], place = null, resume = null, earlier = null }) {
   const actor = board.actors.find((entry) => entry.id === item.actor) ?? { id: item.actor, name: item.actor, creates: [] };
   const start = resume ? "resumed" : "fresh";
+  // The first line says who the call is for, the second which kind of call it is, in the words the prompts' "What
+  // wakes you" sections use.
   const opening = `You are ${actor.name} on the board "${board.name}".`;
   let kind;
   let parts;
@@ -247,7 +286,7 @@ export function messageFor(item, { board, state = null, ticket = null, parent = 
     kind = "idle";
     const columns = actor.creates?.length ? actor.creates.map((role) => columnName(board, role)).join(" or ") : null;
     parts = [
-      plain(`${opening} You have no ticket of your own open: nothing of yours is being worked on or waits for you.\nLook at the project and decide what comes next${columns ? `: create 1 to 3 tickets with ticket_create in ${columns}, each with what, why, and the motivation written in it` : ""}. If nothing is worth doing now, create nothing.`),
+      plain(`${opening}\n${KIND_TEXT.idle()}\nLook at the project and decide what comes next${columns ? `: create 1 to 3 tickets with ticket_create in ${columns}, each with what, why, and the motivation written in it` : ""}. If nothing is worth doing now, create nothing.`),
       plain(MESSAGE_TEXT.boardText),
       state ? boardPart(board, state) : null,
       placeText(place),
@@ -257,11 +296,11 @@ export function messageFor(item, { board, state = null, ticket = null, parent = 
     kind = "review";
     const where = roleOf(ticket.column);
     const came = where === "feedback"
-      ? `${ticket.id}, a ticket you created, came back to you in ${columnName(board, "feedback")}: it was turned down, or someone asks you something. Read the notes and decide: correct it and reopen it, add or split tickets under its parent, cancel it, or, when what was found changes what the story delivers, write that on the parent as drift.`
-      : `${ticket.id}, a ticket you created, came back to you in ${columnName(board, "resolved")}: the work you asked for is done. ${MESSAGE_TEXT.reviewHow}`;
+      ? `${KIND_TEXT.feedback(ticket)} It was turned down, or someone asks you something. Read the notes and decide: correct it and reopen it, add or split tickets under its parent, cancel it, or, when what was found changes what the story delivers, write that on the parent as drift.`
+      : `${ticket.type === "merge" ? KIND_TEXT.merge(ticket, parent) : KIND_TEXT.resolved(ticket)} The work you asked for is done. ${MESSAGE_TEXT.reviewHow}`;
     const since = resume ? notesSince(ticket.notes ?? [], resume.since) : null;
     parts = [
-      plain(`${opening} ${came}`),
+      plain(`${opening}\n${came}`),
       plain(MESSAGE_TEXT.boardText),
       ...(resume
         ? [plain(`## ${ticket.id}: what came back\n${header(board, ticket)}.`), since.length ? quoted(`The notes written since you created it, oldest first:`, ticket.id, notesText(board, since)) : plain("No note was written on it since you created it.")]
@@ -275,8 +314,10 @@ export function messageFor(item, { board, state = null, ticket = null, parent = 
   } else if (resume) {
     kind = "answered";
     const since = notesSince(ticket.notes ?? [], resume.since);
+    // A peer review's rejection is written by its reviewer; an answer to a question by the ticket's creator.
+    const reviewed = since.some((note) => note.kind === "rejection" && note.actor !== ticket.creator);
     parts = [
-      plain(`${opening} ${ticket.id} came back to you: you handed it over, and it is yours again to carry on with, on the work you had already done.`),
+      plain(`${opening}\n${reviewed ? KIND_TEXT.reviewed(ticket) : KIND_TEXT.answered(ticket)}`),
       plain(MESSAGE_TEXT.boardText),
       plain(`## ${ticket.id}: what came back\n${header(board, ticket)}.`),
       since.length ? quoted("The notes written since you handed it over, oldest first: the answer, or the review's notes.", ticket.id, notesText(board, since)) : plain("No note was written on it since you handed it over: read it again with board_read."),
@@ -286,7 +327,7 @@ export function messageFor(item, { board, state = null, ticket = null, parent = 
   } else {
     kind = "work";
     parts = [
-      plain(`${opening} You take ${ticket.id}, a ${ticket.type} ticket. Do what it asks, and only that.`),
+      plain(`${opening}\n${KIND_TEXT.take(ticket)} Do what it asks, and only that.`),
       plain(MESSAGE_TEXT.boardText),
       ...ticketParts(board, ticket, { heading: `The ticket ${ticket.id}` }),
       ...earlierParts(board, ticket, earlier, place),

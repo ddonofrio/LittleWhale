@@ -294,24 +294,33 @@ test("search finds closed tickets by words in their title, description, and note
   assert.equal((await api.searchTickets(id, "idea", { limit: 3 })).length, 3);
 });
 
-test("a paused board keeps the flag with its state, and listeners hear it", async () => {
+test("a board begins paused and not started; resuming it starts it, and the flags stay with its state", async () => {
   const api = make();
   const id = await saveBoard();
   const heard = [];
   api.on((boardId, events) => heard.push(events.map((event) => event.type)));
-  assert.equal((await api.readState(id)).paused, false);
-  await api.pause(id);
-  assert.equal((await api.readState(id)).paused, true);
-  await api.act(id, story("While paused"));
+  assert.deepEqual([(await api.readState(id)).paused, (await api.readState(id)).started], [true, false], "a new board does nothing until the person starts it");
+  assert.deepEqual([(await api.readState(PREDEFINED_ID)).paused, (await api.readState(PREDEFINED_ID)).started], [true, false], "so does a predefined one");
+  await api.act(id, story("Before the start"));
   assert.equal((await api.readState(id)).paused, true, "an act keeps the flag");
   assert.equal(JSON.parse(await readFile(join(home, "boards", id, "state.json"), "utf8")).paused, true);
   await api.resume(id);
-  assert.equal((await api.readState(id)).paused, false);
+  assert.deepEqual([(await api.readState(id)).paused, (await api.readState(id)).started], [false, true]);
+  await api.pause(id);
+  assert.deepEqual([(await api.readState(id)).paused, (await api.readState(id)).started], [true, true], "a pause after the start keeps it started");
   assert.equal(heard.length, 3);
-  assert.deepEqual(heard[0], ["paused"]);
-  assert.ok(heard[1].includes("created"));
-  assert.deepEqual(heard[2], ["resumed"]);
+  assert.ok(heard[0].includes("created"));
+  assert.deepEqual(heard[1], ["resumed"]);
+  assert.deepEqual(heard[2], ["paused"]);
   assert.equal(await api.pause("2e0a0b00-0000-4000-8000-00000000ffff"), null);
+  // A state stored before the flag existed was running: it reads as started.
+  await writeFile(join(home, "boards", id, "state.json"), JSON.stringify({ tickets: [], counters: { ticket: 0, arrival: 0 }, idle: {}, paused: false, seq: 0 }));
+  assert.deepEqual([(await api.readState(id)).paused, (await api.readState(id)).started], [false, true]);
+});
+
+test("a board's <source> directory is the folder the server runs from, when the board is read", async () => {
+  const api = make({ readPredefined: async () => [{ ...predefined(), source: { folder: "<source>", base: "", setup: "" } }], sourceRoot: "/the/source" });
+  assert.equal((await api.readBoard(PREDEFINED_ID)).source.folder, "/the/source");
 });
 
 test("predefined boards come first, marked builtin, and their options are the user's", async () => {

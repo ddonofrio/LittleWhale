@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { allowedActions, apply, defaultBoard, emptyState, normalizeBoard } from "../public/board.js";
 import {
   actionBody, boardFromSettings, boardSummary, callView, cardOf, columnsInOrder, dropAction, gateChange, newBoard, newTicketAction,
-  noteView, settingsFrom, statusLine, teamsLackingModel, ticketActions, ticketLinks, ticketsByColumn,
+  noteView, pauseLabel, settingsFrom, statusLine, teamsLackingModel, ticketActions, ticketLinks, ticketsByColumn,
 } from "../public/board-display.js";
 
 const AT = "2026-12-13T10:00:00.000Z";
@@ -66,6 +66,7 @@ test("a board's summary counts its tickets per column in the board's order, and 
   const b = board();
   assert.equal(boardSummary({ ...b, summary: { tickets: 0, columns: {}, paused: false } }), "No tickets");
   assert.equal(boardSummary({ ...b, summary: { tickets: 3, columns: { todo: 1, backlog: 2 }, paused: true } }), "3 tickets: Backlog 2, To do 1 · Paused");
+  assert.equal(boardSummary({ ...b, summary: { tickets: 0, columns: {}, paused: true, started: false } }), "No tickets · Not started");
   assert.equal(boardSummary({ ...b, summary: { tickets: 1, columns: { backlog: 1 }, paused: false } }), "1 ticket: Backlog 1");
   assert.equal(boardSummary({ ...b, summary: { tickets: 0, columns: {}, paused: false, error: "state.json does not read." } }), "state.json does not read.");
 });
@@ -75,6 +76,8 @@ test("the status line says what runs, what it waits for, that it is paused, or i
   const state = emptyState();
   assert.deepEqual(statusLine(b, { ...state, paused: false }), { kind: "idle", text: "Not paused.", run: null });
   assert.deepEqual(statusLine(b, { ...state, paused: true }), { kind: "paused", text: "Paused: no team is called until you resume it.", run: null });
+  assert.deepEqual(statusLine(b, { ...state, paused: true, started: false }), { kind: "paused", text: "Not started: no team is called until you start the board.", run: null });
+  assert.deepEqual([pauseLabel({ paused: true, started: false }), pauseLabel({ paused: false, started: true }), pauseLabel({ paused: true, started: true }), pauseLabel({ paused: true })], ["Start", "Pause", "Resume", "Resume"]);
   const running = { running: { run: "r1", ticket: "T-4", actor: "developer" }, waiting: null, paused: false, problem: null };
   assert.deepEqual(statusLine(b, state, running), { kind: "running", text: "Running: Developer on T-4.", run: "r1" });
   assert.deepEqual(statusLine(b, state, { running: { run: "r2", ticket: null, actor: "viability" } }), { kind: "running", text: "Running: Viability.", run: "r2" });
@@ -230,9 +233,9 @@ test("the model step: the board shows once nothing lacks a model, a new lacking 
   assert.equal(gateChange(["a"], lack("a", "c")), "draw");
 });
 
-// The spec (spec-notes "Human in the loop"): in User review the person has two options and no others. board.js lets
-// the human do anything (architecture section 4), so the menu offers more. Pinned here until the rules decide it.
-test("in User review, the person's menu offers only Approve, Reject, and a note", { todo: "board.js lets the human do anything; the spec says two options in User review" }, () => {
+// The spec (spec-notes "Human in the loop"): in User review the person has two options and no others, and may add a
+// note. The rule is board.js's; the menu shows what it allows.
+test("in User review, the person's menu offers only Approve, Reject, and a note", () => {
   const b = board();
   const state = play(b, emptyState(), story(), { type: "move", actor: "human", ticket: "T-1", column: "user-review" });
   const actions = new Set(ticketActions(b, state, state.tickets[0]).map((entry) => entry.action));

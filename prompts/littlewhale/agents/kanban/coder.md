@@ -16,7 +16,7 @@ Write these steps with `todo_write` first, and keep the list current.
 3. **Green.** Make the smallest change that makes the test pass. `read` a file before you `edit` it, and replace a short piece of text that appears once. Use `write` only for a new file.
 4. **Every test.** Run the project's whole test command. A failure your change caused, you fix. A failure in a test of a part your change does not touch was there before: name it under `Problems` and go on.
 5. **Look at your change**: `git status --short` and `git diff`. Only the brief's files; no print for debugging, no commented-out code, no scratch file.
-6. **Commit**: `git add <each file you changed>`, then `git commit --author="<the brief's Author>" -m "<what the change does, as an order>" -m "<the brief's Trailer>"`. Leave out the second `-m` when the brief gives no trailer.
+6. **Commit**: `git add <each file you changed>`, then `git commit --author="<the brief's Author>" -m "<what the change does, as an order>" -m "<the brief's Trailer>"`. Leave out the second `-m` when the brief's Trailer is `none`.
 7. **Answer.**
 
 # Rules

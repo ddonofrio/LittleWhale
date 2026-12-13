@@ -60,17 +60,63 @@ async function commitIn(folder, file, text) {
   sh(folder, "commit", "--quiet", "-m", `Change ${file}`);
 }
 
-test("a missing directory becomes a repository with the rules committed by LittleWhale", async (t) => {
+test("a missing directory becomes a repository whose first commit is the rules, by LittleWhale", async (t) => {
   const { dir, ws } = await place(t);
   const answer = await ws.prepare(dir, { rules: RULES });
   assert.deepEqual(answer, { base: DEFAULT_BRANCH, created: ["AGENTS.md", "docs/DEVELOPMENT.md"], initialized: true, note: null });
   assert.equal(sh(dir, "branch", "--show-current"), DEFAULT_BRANCH);
-  assert.equal(sh(dir, "log", "--format=%an <%ae>|%cn|%s"), [
-    "LittleWhale <agent@littlewhale.invalid>|LittleWhale|Add the project's working rules",
-    "LittleWhale <agent@littlewhale.invalid>|LittleWhale|Start the repository",
-  ].join("\n"));
+  assert.equal(sh(dir, "log", "--format=%an <%ae>|%cn|%s"), "LittleWhale <agent@littlewhale.invalid>|LittleWhale|Add the project's working rules");
   assert.equal(await readFile(join(dir, "docs/DEVELOPMENT.md"), "utf8"), RULES[1].text);
   assert.equal(sh(dir, "status", "--porcelain"), "");
+});
+
+test("a repository the board made and left without a commit, as a crash between git init and the rules leaves it, still gets the rules as its first commit", async (t) => {
+  const { dir, ws } = await place(t);
+  // As after a crash: git init done, one rules file written, the other not yet; .littlewhale/ there too.
+  await mkdir(dir, { recursive: true });
+  sh(dir, "init", "--quiet", `--initial-branch=${DEFAULT_BRANCH}`);
+  await writeFile(join(dir, "AGENTS.md"), RULES[0].text);
+  await mkdir(join(dir, ".littlewhale"), { recursive: true });
+  const answer = await ws.prepare(dir, { rules: RULES });
+  assert.deepEqual(answer.created, ["AGENTS.md", "docs/DEVELOPMENT.md"]);
+  assert.equal(answer.note, null);
+  assert.equal(sh(dir, "log", "--format=%s"), "Add the project's working rules", "the rules are the only, first commit");
+  assert.equal(sh(dir, "status", "--porcelain"), "");
+  // A repository with no commit and a file of the person's is not the board's: it starts with an empty commit.
+  const other = join(dir, "..", "other");
+  await mkdir(other);
+  sh(other, "init", "--quiet", `--initial-branch=${DEFAULT_BRANCH}`);
+  await writeFile(join(other, "notes.txt"), "mine\n");
+  await ws.prepare(other, { rules: RULES });
+  assert.equal(sh(other, "log", "--reverse", "--format=%s").split("\n")[0], "Start the repository");
+});
+
+test("LittleWhale's own folder in a directory, .littlewhale, is left out of git's view, once, worktrees included", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  await ws.prepare(dir, { rules: RULES });
+  await ws.prepare(dir, { rules: RULES });
+  const exclude = await readFile(join(dir, ".git", "info", "exclude"), "utf8");
+  assert.equal(exclude.split("\n").filter((line) => line === ".littlewhale/").length, 1);
+  await mkdir(join(dir, ".littlewhale", "tmp"), { recursive: true });
+  await writeFile(join(dir, ".littlewhale", "tmp", "x"), "x");
+  assert.equal(sh(dir, "status", "--porcelain"), "");
+  const opened = await ws.open(dir, { boardId: "dev", ticket: TICKET });
+  await mkdir(join(opened.folder, ".littlewhale", "home"), { recursive: true });
+  await writeFile(join(opened.folder, ".littlewhale", "home", "y"), "y");
+  assert.equal(sh(opened.folder, "status", "--porcelain"), "");
+});
+
+test("the person's identity is git's: its author variables first, then its configuration", async (t) => {
+  const { home } = await place(t);
+  const before = [process.env.GIT_AUTHOR_NAME, process.env.GIT_AUTHOR_EMAIL];
+  t.after(() => {
+    for (const [name, value] of [["GIT_AUTHOR_NAME", before[0]], ["GIT_AUTHOR_EMAIL", before[1]]]) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  });
+  process.env.GIT_AUTHOR_NAME = "Env Person";
+  process.env.GIT_AUTHOR_EMAIL = "env@example.com";
+  const answer = await workspaces({ home }).authorFor("human");
+  assert.deepEqual([answer.author, answer.trailer], [{ name: "Env Person", email: "env@example.com" }, TRAILER]);
 });
 
 test("an empty directory becomes a repository, and with no rules gets one empty commit", async (t) => {
@@ -333,6 +379,7 @@ test("uncommitted changes to files the merge would touch refuse the fast-forward
   const answer = await ws.fastForward(dir, { branch: opened.branch, into: "trunk" });
   assert.equal(answer.merged, false);
   assert.match(answer.reason, /has uncommitted changes to app\.txt that the merge of kanban\/T-1-add-a-login-form would touch/);
+  assert.equal(answer.dirty, true, "the caller tells this refusal from a merge that needs a merger");
   assert.equal(sh(dir, "rev-parse", "trunk"), before);
   assert.equal(await readFile(join(dir, "app.txt"), "utf8"), "edited by the person\n");
 });

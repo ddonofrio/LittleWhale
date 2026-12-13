@@ -40,6 +40,8 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 
 const RULES_MESSAGE = "Add the project's working rules\n\nWritten by LittleWhale's Kanban board from its template, because the project had no AGENTS.md or CLAUDE.md.";
 const START_MESSAGE = "Start the repository";
+/** The engine's own folder in every folder a run works in (its tmp, its private home): never part of the project. */
+const ENGINE_FOLDER = ".littlewhale/";
 /** What a git folder holds while an operation is stopped half-way, and its name. */
 const OPERATIONS = [
   ["MERGE_HEAD", "a merge"],
@@ -237,6 +239,17 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     await git(dir, ["worktree", "add", "--quiet", "--", target, branch]);
   }
 
+  /** Whether a repository has no commit yet and holds nothing but rules files with the template's text. */
+  async function onlyRulesBegun(dir, base, files) {
+    if (await sha(dir, base)) return false;
+    const changes = statusEntries((await git(dir, ["status", "--porcelain", "-z", "--untracked-files=all"])).stdout);
+    for (const entry of changes) {
+      const file = files.find((item) => item.path === entry.path);
+      if (!file || (await readFile(join(dir, file.path), "utf8").catch(() => null)) !== file.text) return false;
+    }
+    return true;
+  }
+
   async function prepare(folder, { rules = [] } = {}) {
     const dir = resolve(folder);
     const files = rules.map((rule) => ({ path: rulesPath(rule.path), text: String(rule.text) }));
@@ -255,6 +268,18 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     const head = await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"], { ok: [0, 1, 128] });
     if (head.code !== 0) fail(`${dir} has no branch checked out (its HEAD is detached); check out the branch the board should work from.`);
     const base = head.stdout.trim();
+    await excludeEngineFolder(dir);
+    if (files.length && (initialized || (await onlyRulesBegun(dir, base, files)))) {
+      // A repository the board just made holds nothing to keep apart: its first commit is the rules. So does one it
+      // made and left with no commit, holding only rules files of the template's text (a stop between the two).
+      for (const file of files) {
+        await mkdir(dirname(join(dir, file.path)), { recursive: true });
+        await writeFile(join(dir, file.path), file.text);
+      }
+      await git(dir, ["add", "--", ...files.map((file) => file.path)]);
+      await git(dir, ["commit", "--quiet", "-m", RULES_MESSAGE]);
+      return { base, created: files.map((file) => file.path), initialized, note: null };
+    }
     if (!(await sha(dir, base))) {
       // No commit yet: an empty one, made without the index, so nothing the person staged is committed.
       const tree = (await git(dir, ["hash-object", "-t", "tree", "-w", "--", "/dev/null"])).stdout.trim();
@@ -297,6 +322,20 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
       await git(dir, ["commit", "--quiet", "--only", "-m", RULES_MESSAGE, "--", ...answer.created]);
     }
     return answer;
+  }
+
+  /**
+   * Leave the engine's folder out of git's view in the repository and every worktree of it: `.littlewhale/` in the
+   * repository's own exclude file (`info/exclude` of its common git folder), written once. A run makes it in the
+   * folder it works in, and it must neither show as a change nor be committed.
+   */
+  async function excludeEngineFolder(dir) {
+    const common = resolve(dir, (await git(dir, ["rev-parse", "--git-common-dir"])).stdout.trim());
+    const file = join(common, "info", "exclude");
+    const text = await readFile(file, "utf8").catch((error) => (error.code === "ENOENT" ? "" : Promise.reject(error)));
+    if (text.split("\n").includes(ENGINE_FOLDER)) return;
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}${ENGINE_FOLDER}\n`);
   }
 
   /** The ticket's branch: its recorded one when it is one of its own, else the name made from it. */
@@ -425,7 +464,8 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     }
     const changed = new Set((await git(dir, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", to, from])).stdout.split("\0").filter(Boolean));
     const touched = statusPaths((await git(holder.path, ["status", "--porcelain", "-z", "--untracked-files=all"])).stdout).filter((path) => changed.has(path));
-    if (touched.length) return refuse(`${holder.path} has uncommitted changes to ${[...new Set(touched)].join(", ")} that the merge of ${branch} would touch; commit or discard them, and the merge is tried again.`);
+    // Marked `dirty`: the person's work is in the way, so the merge waits for them, not for a merger.
+    if (touched.length) return { ...refuse(`${holder.path} has uncommitted changes to ${[...new Set(touched)].join(", ")} that the merge of ${branch} would touch; commit or discard them, and the merge is tried again.`), dirty: true };
     const merged = await git(holder.path, ["merge", "--ff-only", "--quiet", "--no-edit", from], { ok: [0, 1, 128] });
     if (merged.code !== 0) return refuse(`git could not fast-forward ${into} to ${branch}: ${(merged.stderr || merged.stdout).trim().split("\n")[0]}`);
     return { merged: true, head: from };
@@ -458,10 +498,11 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     return { merged: await ancestor(dir, from, to), ahead, behind, files };
   }
 
-  /** The person's identity: given, or read from their own git configuration. */
+  /** The person's identity: given, or as git takes it: its author variables, else the person's own configuration. */
   async function person(folder) {
     if (typeof identity === "function") return identity(folder);
     if (identity) return identity;
+    if (process.env.GIT_AUTHOR_NAME && process.env.GIT_AUTHOR_EMAIL) return { name: process.env.GIT_AUTHOR_NAME, email: process.env.GIT_AUTHOR_EMAIL };
     const env = { ...withoutGit(), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
     for (const name of ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"]) if (process.env[name] !== undefined) env[name] = process.env[name];
     const read = async (key) => (await run(["config", "--get", key], { cwd: folder ?? homeFolder, env, timeout })).stdout?.trim() || null;

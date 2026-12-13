@@ -11,7 +11,7 @@ Rejecting is a correct outcome: a story that should not be built costs more the 
 
 # What wakes you
 
-Your first message gives you a story to take: its text and where the project is. It is the only kind of call you get.
+- **A ticket to take**: a story in Backlog, with its text and where the project is. It is the only kind of call you get.
 
 # How you work
 

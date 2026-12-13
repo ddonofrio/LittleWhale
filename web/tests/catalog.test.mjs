@@ -121,7 +121,10 @@ const OWN_CHANGES = {
     "pull-requests.maxOpen",
     "session-store.retentionDays",
   ],
-  ...Object.fromEntries(["Developer", "Peer Review", "QA", "Design Review", "Security Review", "Documentation", "Merge"].map((name) => [name, BOARD_TEAM])),
+  // The teams whose agents commit run git with LittleWhale as the committer (process-environment extraEnv): their
+  // private home has no git identity, and the author is the one each call's first message names.
+  ...Object.fromEntries(["Developer", "QA", "Documentation", "Merge"].map((name) => [name, [...BOARD_TEAM, "process-environment.extraEnv"]])),
+  ...Object.fromEntries(["Peer Review", "Design Review", "Security Review"].map((name) => [name, BOARD_TEAM])),
   ...Object.fromEntries(["Viability", "Architect", "Product"].map((name) => [name, [...BOARD_TEAM, READS_ONLY]])),
 };
 

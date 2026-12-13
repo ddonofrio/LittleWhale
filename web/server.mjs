@@ -159,7 +159,7 @@ export async function startWebServer(options = {}) {
       readEnvironments: handleRuns.readEnvironments,
       readLogGroups: handleRuns.readLogGroups,
       readWorkflow: async (id) => (await listWorkflows()).find((workflow) => workflow.id === id) ?? null,
-      stop: (id) => stopRun(id),
+      stop: handleRuns.stop,
     },
     workspaces: workspaces({ home }),
     rules: () => readRulesTemplate(join(SOURCE_ROOT, "boards", "littlewhale", "rules")),
@@ -209,24 +209,6 @@ export async function startWebServer(options = {}) {
       await engine.then((started) => started.close(), () => {});
     })());
   return { url, close };
-}
-
-/**
- * Stop a run as its Stop button does, through the runs handler's own route: what the pump does to a board's run that
- * waits for a person or failed, since the runs API offers no function of its own for it. Answers the route's body,
- * or `{ error }` when the route refused.
- */
-async function stopRun(id) {
-  let body = null;
-  let status = 200;
-  const res = {
-    writeHead: (code) => ((status = code), res),
-    setHeader: () => res,
-    end: (text) => (body = text ? JSON.parse(String(text)) : null),
-  };
-  await handleRuns({ method: "POST", url: `/api/runs/${id}/stop`, headers: {} }, res, `/api/runs/${id}/stop`);
-  // A refusal is an error the pump reads: it tries the stop again later.
-  return status >= 400 ? { error: body?.error ?? `The stop of the run ${id} was answered ${status}.` } : body;
 }
 
 /**

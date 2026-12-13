@@ -60,13 +60,13 @@ export function cardOf(board, ticket) {
   return { id: ticket.id, type: ticket.type, title: ticket.title, who: actorName(board, ticket.assignee), waits: Boolean(human) && ticket.assignee === human.id && !isClosed(ticket) };
 }
 
-/** A board's short summary, from `summary` as GET /api/boards gives it: tickets per column, and paused. */
+/** A board's short summary, from `summary` as GET /api/boards gives it: tickets per column, and paused (or not started yet). */
 export function boardSummary(board) {
   const summary = board.summary ?? { tickets: 0, columns: {}, paused: false };
   if (summary.error) return summary.error;
   const counts = columnsInOrder(board).filter((column) => summary.columns?.[column.id]).map((column) => `${column.name} ${summary.columns[column.id]}`);
   const tickets = summary.tickets ? `${summary.tickets} ticket${summary.tickets === 1 ? "" : "s"}: ${counts.join(", ")}` : "No tickets";
-  return summary.paused ? `${tickets} · Paused` : tickets;
+  return summary.paused ? `${tickets} · ${summary.started === false ? "Not started" : "Paused"}` : tickets;
 }
 
 const words = (value) => (typeof value === "string" ? value : (value?.message ?? value?.reason ?? ""));
@@ -84,6 +84,7 @@ export function statusLine(board, state, pump) {
   const running = pump?.running ?? null;
   const run = running ? runOf(running) : null;
   const what = running && typeof running === "object" ? `${actorName(board, running.actor)}${running.ticket ? ` on ${running.ticket}` : ""}` : "a team";
+  if (paused && state.started === false && !running) return { kind: "paused", text: "Not started: no team is called until you start the board.", run: null };
   if (paused) {
     const text = running ? `Paused: the run in progress (${what}) goes on to its end, then no team is called until you resume it.` : "Paused: no team is called until you resume it.";
     return { kind: "paused", text, run };
@@ -95,6 +96,9 @@ export function statusLine(board, state, pump) {
   }
   return { kind: "idle", text: pump ? "Nothing to do now." : "Not paused.", run: null };
 }
+
+/** The board's button for its pump: Start before it was ever started, then Pause and Resume. */
+export const pauseLabel = (state) => (!state.paused ? "Pause" : state.started === false ? "Start" : "Resume");
 
 /** Whether the rules need a note for this entry: refused without one, allowed with one. */
 function noteNeeded(board, state, ticket, human, action) {

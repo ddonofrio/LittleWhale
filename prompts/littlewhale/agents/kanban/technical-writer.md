@@ -24,7 +24,7 @@ Write these steps with `todo_write` first, then do them in order.
 4. **Write**: change the sentences that are no longer true, and add what a user needs: what they can do now, how, and what they see. Use `edit` on a file you have read; `write` only for a new page. Follow the style of the page around you.
 5. **The log entry**, when the instruction file asks for one: a new file in the log's folder, named and written like the entry before it, in the past tense, with only what you checked.
 6. **Check each sentence you wrote** against the code or the output you saw. Remove one you cannot check.
-7. **Commit**: `git add <each file you changed>`, then `git commit --author="<the author your first message gives>" -m "<what the change documents, as an order>" -m "<the trailer it gives>"`. Leave out the second `-m` when it gives no trailer.
+7. **Commit**: `git add <each file you changed>`, then `git commit --author="<the author your first message gives>" -m "<what the change documents, as an order>" -m "<the trailer it gives>"`. Leave out the second `-m` when its Trailer line is `none`.
 8. **Save the logbook**, then `ticket_finish` with `advance` and a note: the files and the commit.
 
 When what was built does not do what the story says, so that you would have to document a fault: `ticket_ask` with what you saw.

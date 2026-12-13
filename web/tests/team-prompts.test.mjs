@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
+import { KIND_TEXT } from "../board-messages.mjs";
 import { TOOL_NAMES as BOARD_TOOLS } from "../board-tools.mjs";
 import { promptSection } from "../public/agent.js";
 
@@ -60,6 +61,15 @@ test("every commit a team makes carries the author and trailer its call's first 
   assert.match(await kanban("qa-lead"), /Author: <[^\n]*\n\s*Trailer: </, "the QA Lead's brief to the Test Writer");
 });
 
+test("a prompt that commits with the brief's Trailer leaves it out when the Trailer is none, as the message says when there is none", async () => {
+  for (const name of (await readdir(new URL(KANBAN, root))).map((file) => file.replace(/\.md$/, ""))) {
+    const text = await kanban(name);
+    if (!/git commit[^\n]*-m "<the (brief's )?[Tt]railer/.test(text)) continue;
+    assert.match(text, /[Ll]eave out the second `-m` when (the brief's Trailer|its Trailer line) is `none`/, name);
+    assert.doesNotMatch(text, /no trailer/, name);
+  }
+});
+
 test("a lead that files issues files one for all its faults, since the board makes its ticket wait on the first only", async () => {
   for (const name of ["qa-lead", "design-reviewer", "security-reviewer"]) {
     const text = await kanban(name);
@@ -80,7 +90,8 @@ test("the Architect makes the security task wait for the code, checks a story's 
   assert.match(text, /a `security` task when Security Adviser said one is needed, depending on the development tasks/);
   const step = /5\. \*\*Ask Development Planner\*\*[^\n]*/.exec(text)[0];
   assert.ok(step.indexOf("more than eight") < step.indexOf("ticket_create"), "the size check comes before any ticket is created");
-  assert.match(text, /create nothing more/, "a story that cannot be done stops the Architect creating");
+  assert.match(text, /Create nothing more/, "a story that cannot be done stops the Architect creating");
+  assert.match(text, /`ticket_finish` with `reject`, `on` `parent`/, "and sends the story back to its creator");
   for (const name of ["architect", "developer"]) assert.match(await kanban(name), /do only what is left/, `${name} resumes`);
 });
 
@@ -89,10 +100,10 @@ test("every agent that creates tickets knows what to do with their merge tickets
   assert.match(await product("product-manager"), /merge ticket/i);
 });
 
-test("the Developer tells a review's rejection from an answer by the notes, as its message does not say which", async () => {
+test("the Developer tells a review's rejection from the answer to its question, as its first message says which", async () => {
   const wakes = promptSection(await kanban("developer"), "What wakes you");
-  assert.doesNotMatch(wakes, /says which of these/);
-  assert.match(wakes, /`reject`[^\n]*question|question[^\n]*`reject`/);
+  assert.match(wakes, /\*\*Your ticket came back to you after a review\*\*/);
+  assert.match(wakes, /\*\*The answer to your question\*\*/);
 });
 
 test("the Product Manager reopens a story the person rejected for what does not work yet, and checks a story on its branch", async () => {
@@ -112,4 +123,24 @@ test("the shared lead file names the items that take it, in plain words", async 
   const source = /^source: (.*)$/m.exec(await read(`${KANBAN}board-lead.md`))[1];
   assert.doesNotMatch(source, /\*/);
   assert.match(source, /agents\/littlewhale\/self-improvement\/product-manager\.json/);
+});
+
+// What wakes a team is said in the second line of its call's first message (board-messages.mjs `KIND_TEXT`): every
+// case a prompt's "What wakes you" names in bold is one the board sends, in its words.
+test("each case of a prompt's \"What wakes you\" is a kind of call the board's first message names, in the same words", async () => {
+  const ticket = (type) => ({ id: "T-1", type });
+  const kinds = [
+    KIND_TEXT.take(ticket("story")), KIND_TEXT.reviewed(ticket("development")), KIND_TEXT.answered(ticket("development")), KIND_TEXT.idle(),
+    ...["story", "issue", "development"].flatMap((type) => [KIND_TEXT.resolved(ticket(type)), KIND_TEXT.feedback(ticket(type)), KIND_TEXT.merge(ticket("merge"), ticket(type))]),
+  ].map((line) => line.split(":")[0]);
+  let seen = 0;
+  for (const { file, text } of await teamAgents()) {
+    const section = text.split(/^# What wakes you$/m)[1]?.split(/^# /m)[0];
+    if (!section) continue;
+    for (const [, phrase] of section.matchAll(/^- \*\*([^*]+)\*\*/gm)) {
+      seen += 1;
+      assert.ok(kinds.includes(phrase.replace(/:$/, "")), `${file}: "${phrase}" is not a kind of call the board names (${kinds.join(" | ")})`);
+    }
+  }
+  assert.ok(seen >= 20, `the prompts name ${seen} cases`);
 });

@@ -184,6 +184,8 @@ async function rig({ board = definition(), clock = fakeClock(), runs = null, wor
     home, readJson: async () => null, json, writeState, serialize: serializer(), now: later,
     beforeDelete: (value) => pumpRef.pump.beforeDelete(value), pumpStatus: (id, value) => pumpRef.pump?.status(id, value) ?? null,
   });
+  // A board does nothing until the person starts it: the rig's board is started.
+  if (!(await boards.readState(BOARD)).started) await boards.resume(BOARD);
   const logged = [];
   const pump = boardPump({ boards, runs: runsApi, workspaces, rules: async () => [{ path: "AGENTS.md", text: "rules" }], clock, log: (message) => logged.push(message), home, writeState });
   pumpRef.pump = pump;
@@ -243,7 +245,7 @@ test("every row of the context map launches the team it names, fresh or resumed,
   // 1: the PM has nothing open: fresh, idle. It creates a story; its context is saved with it.
   let call = launched();
   assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["pm", null, "fresh"]);
-  assert.match(call.body.message.text, /You have no ticket of your own open/);
+  assert.match(call.body.message.text, /\nNothing of yours is open/);
   assert.equal(call.body.session, undefined);
   await act(boards, { type: "create", actor: "pm", ticketType: "story", title: "Orbits", description: "Planets orbit a star." });
   await finish();
@@ -251,7 +253,7 @@ test("every row of the context map launches the team it names, fresh or resumed,
   // 2: viability takes the story fresh, and rejects it to its creator.
   call = launched();
   assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["viability", "T-1", "fresh"]);
-  assert.match(call.body.message.text, /You take T-1, a story ticket/);
+  assert.match(call.body.message.text, /\nA ticket to take: T-1, a story ticket/);
   assert.match(call.body.message.text, /Planets orbit a star\./);
   await act(boards, { type: "reject", actor: "viability", ticket: "T-1", note: "Too vague: which planets?" });
   await finish();
@@ -259,7 +261,7 @@ test("every row of the context map launches the team it names, fresh or resumed,
   call = launched();
   assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["pm", "T-1", "resumed"]);
   assert.deepEqual(call.body.session, { node: "lead", id: "s-1", fork: true });
-  assert.match(call.body.message.text, /came back to you in Feedback/);
+  assert.match(call.body.message.text, /\nA story you created came back to Feedback: T-1\./);
   assert.match(call.body.message.text, /Too vague: which planets\?/);
   assert.doesNotMatch(call.body.message.text, /Planets orbit a star\./);
   await act(boards, { type: "reopen", actor: "pm", ticket: "T-1", note: "The eight planets of the solar system." });
@@ -301,14 +303,14 @@ test("every row of the context map launches the team it names, fresh or resumed,
   assert.equal(call.body.environment.folder, `/home/boards/${BOARD}/work/T-2`);
   assert.match(call.body.message.text, /Its parent T-2/);
   assert.match(call.body.message.text, /The gravity step\./);
-  assert.match(call.body.message.text, /Read the change there/);
+  assert.match(call.body.message.text, /This folder is the worktree of the change under review/);
   await act(boards, { type: "reject", actor: "reviewer", ticket: "T-4", note: "The step has no test for two bodies." });
   await finish();
   // The coder takes its task again on the context it had (8b's mechanism), with the review's notes.
   call = launched();
   assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["developer", "T-2", "resumed"]);
   assert.deepEqual(call.body.session, { node: "lead", id: developerRun.sessions.lead, fork: true });
-  assert.match(call.body.message.text, /T-2 came back to you/);
+  assert.match(call.body.message.text, /\nYour ticket came back to you after a review: T-2\./);
   assert.match(call.body.message.text, /The step has no test for two bodies\./);
   await act(boards, { type: "advance", actor: "developer", ticket: "T-2" });
   await finish();
@@ -320,8 +322,8 @@ test("every row of the context map launches the team it names, fresh or resumed,
   call = launched();
   assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["architect", "T-2", "resumed"]);
   assert.deepEqual(call.body.session, { node: "lead", id: architectRun.sessions.lead, fork: true });
-  assert.match(call.body.message.text, /came back to you in Resolved/);
-  assert.match(call.body.message.text, /kanban\/T-2, checked out in/);
+  assert.match(call.body.message.text, /\nA ticket you created came back resolved: T-2\./);
+  assert.match(call.body.message.text, /Work: the branch kanban\/T-2; its folder is closed/);
   await act(boards, { type: "approve", actor: "architect", ticket: "T-2" });
   await finish();
   // Done authorizes the merge: a fast-forward into the story's branch, so the task is merged and its worktree closed.
@@ -362,7 +364,7 @@ test("every row of the context map launches the team it names, fresh or resumed,
   call = launched();
   assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["pm", "T-1", "resumed"]);
   assert.deepEqual(call.body.session, { node: "lead", id: "s-1", fork: true });
-  assert.match(call.body.message.text, /came back to you in Resolved/);
+  assert.match(call.body.message.text, /\nA story you created came back resolved: T-1\./);
   // 10: the story approved cannot be fast-forwarded into the directory's branch: a merge ticket, for the merger, fresh.
   workspaces.fastForwardAnswer = { merged: false, reason: "main has commits that kanban/T-1 does not have." };
   await act(boards, { type: "approve", actor: "pm", ticket: "T-1" });
@@ -374,14 +376,14 @@ test("every row of the context map launches the team it names, fresh or resumed,
   assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["merger", merge.id, "fresh"]);
   const where = workspaces.calls.find((item) => item.name === "mergeFolder");
   assert.deepEqual([where.options.ticketId, where.options.into], [merge.id, "main"]);
-  assert.match(call.body.message.text, /Merge into main/);
+  assert.match(call.body.message.text, /into main, which is checked out in this folder/);
   await act(boards, { type: "advance", actor: "merger", ticket: merge.id });
   await finish();
   // The merge resolved goes to its creator, the story's, resumed on the call whose approval created it.
   call = launched();
   assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["pm", merge.id, "resumed"]);
   assert.deepEqual(call.body.session, { node: "lead", id: approval.sessions.lead, fork: true });
-  assert.match(call.body.message.text, /came back to you in Resolved/);
+  assert.match(call.body.message.text, /\nA merge ticket of your story came back resolved/);
   await act(boards, { type: "approve", actor: "pm", ticket: merge.id });
   await finish();
   assert.equal((await ticket(boards, "T-1")).column, "merged");
@@ -660,13 +662,13 @@ test("a paused board launches nothing until it is resumed; a directory refused p
 });
 
 test("a board whose directory is not an absolute path launches nothing, touches no folder, and says so", async () => {
-  const board = definition({ source: { folder: "<source>", base: "", setup: "" } });
+  const board = definition({ source: { folder: "projects/galaxy", base: "", setup: "" } });
   const { boards, runs, workspaces, pump, settle } = await rig({ board });
   await act(boards, story("Orbits"));
   await settle();
   assert.equal(runs.launches.length, 0);
   assert.deepEqual(workspaces.calls, []);
-  assert.equal(pump.status(BOARD, board).problem, PUMP_TEXT.notAbsolute("<source>"));
+  assert.equal(pump.status(BOARD, board).problem, PUMP_TEXT.notAbsolute("projects/galaxy"));
 });
 
 test("a board with no directory launches nothing and says so", async () => {
@@ -1178,4 +1180,113 @@ test("a reset waits for a pass in flight, and what that pass would have done is 
   await settle();
   assert.equal(runs.launches.length, 1);
   assert.deepEqual(pump.status(BOARD), { running: null, waiting: null, paused: false, problem: null });
+});
+
+test("a fast-forward the person's uncommitted changes hold is said on the ticket and in the status, makes no merge ticket, and is tried at the next look", async () => {
+  const { boards, workspaces, pump, settle } = await rig({ board: withoutActors("pm", "viability") });
+  const dirty = { merged: false, reason: "/project has uncommitted changes to app.txt that the merge of kanban/T-1 would touch; commit or discard them, and the merge is tried again.", dirty: true };
+  workspaces.fastForwardAnswer = dirty;
+  await act(boards, story("Orbits"));
+  await act(boards, { type: "branch", ticket: "T-1", branch: "kanban/T-1" });
+  await move(boards, "T-1", "resolved");
+  await act(boards, { type: "approve", actor: "human", ticket: "T-1" });
+  await settle();
+  assert.equal((await ticket(boards, "T-1")).column, "done");
+  assert.ok(!(await boards.readState(BOARD)).tickets.some((item) => item.type === "merge"), "no merge ticket for the person's own changes");
+  const held = (await boards.readTicket(BOARD, "T-1")).notes.filter((note) => note.kind === "system");
+  assert.deepEqual(held.map((note) => note.text), [PUMP_TEXT.mergeHeld(dirty.reason)]);
+  assert.equal(pump.status(BOARD).problem, PUMP_TEXT.mergeHeldStatus("T-1", dirty.reason));
+  assert.equal(pump.status(BOARD).paused, false, "the board is not paused for it");
+  // Looked at again with the changes still there: tried, and said once.
+  const tried = () => workspaces.calls.filter((item) => item.name === "fastForward").length;
+  const before = tried();
+  pump.kick(BOARD);
+  await settle();
+  assert.equal(tried(), before + 1);
+  assert.equal((await boards.readTicket(BOARD, "T-1")).notes.filter((note) => note.kind === "system").length, 1);
+  // Once the person committed them, the next look merges it, and the status forgets it.
+  workspaces.fastForwardAnswer = null;
+  pump.kick(BOARD);
+  await settle();
+  assert.equal((await ticket(boards, "T-1")).column, "merged");
+  assert.equal(pump.status(BOARD).problem, null);
+});
+
+test("a held merge is tried again by itself a minute later, with no event on the board", async () => {
+  const clock = fakeClock();
+  const { boards, workspaces, pump, settle } = await rig({ clock, board: withoutActors("pm", "viability") });
+  workspaces.fastForwardAnswer = { merged: false, reason: "/project has uncommitted changes to app.txt.", dirty: true };
+  await act(boards, story("Orbits"));
+  await act(boards, { type: "branch", ticket: "T-1", branch: "kanban/T-1" });
+  await move(boards, "T-1", "resolved");
+  await act(boards, { type: "approve", actor: "human", ticket: "T-1" });
+  await settle();
+  const tried = () => workspaces.calls.filter((item) => item.name === "fastForward").length;
+  const before = tried();
+  workspaces.fastForwardAnswer = null;
+  clock.advance(PUMP_LIMITS.first - 1000);
+  await settle();
+  assert.equal(tried(), before, "not before the minute");
+  clock.advance(1000);
+  await settle();
+  assert.equal(tried(), before + 1);
+  assert.equal((await ticket(boards, "T-1")).column, "merged");
+  assert.equal(pump.status(BOARD).problem, null);
+  // Nothing held: no timer keeps trying.
+  clock.advance(10 * PUMP_LIMITS.first);
+  await settle();
+  assert.equal(tried(), before + 1);
+});
+
+test("a held merge whose ticket is no longer owed one is forgotten: its status problem goes with it", async () => {
+  const { boards, workspaces, pump, settle } = await rig({ board: withoutActors("pm", "viability") });
+  const reason = "/project has uncommitted changes to app.txt.";
+  workspaces.fastForwardAnswer = { merged: false, reason, dirty: true };
+  await act(boards, story("Orbits"));
+  await act(boards, { type: "branch", ticket: "T-1", branch: "kanban/T-1" });
+  await move(boards, "T-1", "resolved");
+  await act(boards, { type: "approve", actor: "human", ticket: "T-1" });
+  await settle();
+  assert.equal(pump.status(BOARD).problem, PUMP_TEXT.mergeHeldStatus("T-1", reason));
+  await move(boards, "T-1", "resolved");
+  pump.kick(BOARD);
+  await settle();
+  assert.equal((await ticket(boards, "T-1")).column, "resolved");
+  assert.equal(pump.status(BOARD).problem, null);
+});
+
+test("at start the sweep keeps as open a ticket in Done whose merge is still owed, so its leftovers are not committed onto its approved branch", async () => {
+  const board = withoutActors("pm", "viability");
+  const pumpRef = { pump: null };
+  const first = await rig({ board, pumpRef });
+  first.workspaces.fastForwardAnswer = { merged: false, reason: "/project has uncommitted changes to app.txt.", dirty: true };
+  await act(first.boards, story("Orbits"));
+  await act(first.boards, { type: "branch", ticket: "T-1", branch: "kanban/T-1" });
+  await move(first.boards, "T-1", "resolved");
+  await act(first.boards, { type: "approve", actor: "human", ticket: "T-1" });
+  await first.settle();
+  assert.equal((await ticket(first.boards, "T-1")).column, "done");
+  await first.pump.stop();
+  const second = await rig({ board, runs: first.runs, workspaces: first.workspaces, pumpRef });
+  const swept = first.workspaces.calls.filter((item) => item.name === "sweep");
+  assert.equal(swept.length, 1);
+  assert.deepEqual(swept[0].options.openTickets, ["T-1"]);
+  await second.pump.stop();
+});
+
+test("at its start the pump sweeps the worktrees of a board's tickets that are no longer open, once the board has worked in its directory", async () => {
+  const board = withoutActors("pm");
+  const pumpRef = { pump: null };
+  const first = await rig({ board, pumpRef });
+  await act(first.boards, story("Orbits"));
+  await act(first.boards, story("Comets"));
+  await first.settle();
+  assert.ok(!first.workspaces.calls.some((item) => item.name === "sweep"), "nothing to sweep before the board worked");
+  await first.pump.stop();
+  await act(first.boards, { type: "cancel", actor: "human", ticket: "T-2" });
+  const second = await rig({ board, runs: first.runs, workspaces: first.workspaces, pumpRef });
+  const swept = first.workspaces.calls.filter((item) => item.name === "sweep");
+  assert.equal(swept.length, 1);
+  assert.deepEqual([swept[0].folder, swept[0].options.boardId, swept[0].options.openTickets], ["/project", BOARD, ["T-1"]]);
+  await second.pump.stop();
 });

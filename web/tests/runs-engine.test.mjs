@@ -924,6 +924,27 @@ test("a linked run that ended before the server stopped, still in runs.json, is 
   assert.equal((await second.call("GET", `/api/runs/${launched.value.id}`)).value.status, "stopped");
 });
 
+test("at the next start, the environment of a board's run that left runs.json goes with it, and a board's environment no run uses goes too", async (t) => {
+  const first = await setUp(t, { workflow: TEAM });
+  const launched = await first.call("POST", "/api/runs", linked({ environment: { name: "Board T-12" } }));
+  assert.equal(launched.status, 201);
+  const environmentId = launched.value.environmentId;
+  await first.api.closeAll();
+  const stored = JSON.parse(await readFile(join(first.home, "runs.json"), "utf8"));
+  stored.runs = stored.runs.map((run) => (run.id === launched.value.id ? { ...run, status: "stopped", waitingOn: [] } : run));
+  await writeFile(join(first.home, "runs.json"), JSON.stringify(stored));
+  // A board's environment that no run uses, as a crash after the run left runs.json leaves it, and the person's own.
+  const places = JSON.parse(await readFile(join(first.home, "environments.json"), "utf8"));
+  places.environments.push({ id: "00000000-0000-4000-8000-0000000000e1", name: "Orphan", folder: join(first.home, "orphan"), createdAt: "2026-12-13T10:00:00.000Z", board: BOARD });
+  await writeFile(join(first.home, "environments.json"), JSON.stringify(places));
+  const second = await setUp(t, { workflow: TEAM, home: first.home });
+  await eventually(async () => !(await second.api.readRuns()).some((run) => run.id === launched.value.id));
+  await eventually(async () => !(await second.api.readEnvironments()).some((item) => item.board));
+  const left = await second.api.readEnvironments();
+  assert.ok(!left.some((item) => item.id === environmentId));
+  assert.ok(left.some((item) => item.name === "Chat"), "the person's own stays");
+});
+
 /** Launch a board's run of TEAM and wait until its harness has its job; returns the run's id and its node. */
 async function launchTeam(s, fields = {}) {
   const launched = await s.call("POST", "/api/runs", linked(fields));
@@ -1126,4 +1147,36 @@ test("a run without a board link opens its node as before, with no client tools"
   assert.deepEqual(node.request.client, CLIENT);
   assert.deepEqual(clientTools.asked, [], "an unlinked run never consults the client tools");
   assert.deepEqual(clientTools.answered, []);
+});
+
+test("a board's run environment is made for it and removed once the run has ended; one another run still uses, or the person's own, stays", async (t) => {
+  const s = await setUp(t, { workflow: TEAM });
+  const folder = join(s.home, "boards", BOARD, "work", "T-12");
+  const own = (await s.api.readEnvironments()).find((item) => item.name === "Chat");
+  const heard = [];
+  s.api.onChange(({ kind, run }) => heard.push([kind, run.board.ticket]));
+  const first = await launchTeam(s, { environment: { name: "Board T-12", folder } });
+  first.run = await s.api.findRun(first.id);
+  const second = await launchTeam(s, { board: { ...LINK, ticket: "T-13" }, environment: { id: first.run.environmentId } });
+  const inOwn = await launchTeam(s, { board: { ...LINK, ticket: "T-14" }, environment: { id: own.id } });
+  assert.equal((await s.api.readEnvironments()).find((item) => item.id === first.run.environmentId).board, BOARD, "made for the board");
+  assert.ok(!(await s.call("GET", "/api/environments")).value.environments.some((item) => item.board), "the person's list holds no board's environment");
+  first.node.finish({ text: "Done." });
+  await eventually(() => heard.length === 1);
+  assert.ok((await s.api.readEnvironments()).some((item) => item.id === first.run.environmentId), "still used by the second run");
+  second.node.finish({ text: "Done." });
+  inOwn.node.finish({ text: "Done." });
+  await eventually(() => heard.length === 3);
+  const left = await s.api.readEnvironments();
+  assert.ok(!left.some((item) => item.id === first.run.environmentId), "gone once no run uses it");
+  assert.ok(left.some((item) => item.id === own.id), "the person's own environment stays");
+});
+
+test("the runs handler stops a run as its Stop button does, and answers why it cannot", async (t) => {
+  const s = await setUp(t, { workflow: TEAM });
+  const { id } = await launchTeam(s);
+  const stopped = await s.api.stop(id);
+  assert.equal(stopped.run.status, "stopped");
+  assert.match((await s.api.stop(id)).error, /has ended|already stopped/);
+  assert.equal((await s.api.stop("00000000-0000-4000-8000-00000000ffff")).error, "No such run.");
 });

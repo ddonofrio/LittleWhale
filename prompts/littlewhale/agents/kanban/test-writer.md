@@ -18,7 +18,7 @@ An end-to-end test meets the project from outside, as a person or another progra
 5. To commit: `git add <each test file you wrote>`, then `git commit --author="<the brief's Author>" -m "<what the tests check, as an order>" -m "<the brief's Trailer>"`.
 6. Answer.
 
-Leave out the second `-m` when the brief gives no trailer.
+Leave out the second `-m` when the brief's Trailer is `none`.
 
 # Rules
 

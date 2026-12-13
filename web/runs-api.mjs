@@ -434,6 +434,24 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     return { tokens: { input: less(sum.tokens.input, base.input), output: less(sum.tokens.output, base.output) }, cost: sum.cost === null || sum.cost === undefined ? null : less(sum.cost, base.cost) };
   }
 
+  /**
+   * A board's environment record, once the board's run that ended was the last in runs.json to use it, is removed, so
+   * that one record per ticket does not pile up: the folder stays (the board's workspaces close it), and the ended run,
+   * kept with its board, no longer needs it. An environment of the person's is never removed.
+   */
+  async function forgetBoardEnvironment(run) {
+    try {
+      await serialize(async () => {
+        const environments = await readList(files.environments, "environments");
+        const place = environments.find((item) => item?.id === run.environmentId);
+        if (!place?.board || (await readRuns()).some((other) => other.environmentId === place.id)) return;
+        await writeState(files.environments, { environments: environments.filter((item) => item !== place) });
+      });
+    } catch (error) {
+      console.error("LittleWhale: could not forget a board's environment.", error);
+    }
+  }
+
   /** Keep what a board's ended run cost with it, once its nodes have said. */
   async function keepUsage(run, endedAt) {
     try {
@@ -480,7 +498,10 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
   function announce(changes, run, endedAt) {
     if (!changes.length && !endedAt) return;
     telling = telling.then(async () => {
-      if (endedAt) await keepUsage(run, endedAt);
+      if (endedAt) {
+        await keepUsage(run, endedAt);
+        await forgetBoardEnvironment(run);
+      }
       for (const change of changes) {
         for (const listener of listeners) {
           try {
@@ -656,7 +677,8 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
    * What a stop of the server in the middle of `changeRun`'s end of a board's run left, put right before any run goes
    * on: a board's run that its board already keeps has ended, whatever runs.json says, and its kept copy wins; one
    * that ended in runs.json but is not kept yet is kept now. Both leave runs.json, and their short records are made
-   * sure of, so no ended run's harnesses are sent work again.
+   * sure of, so no ended run's harnesses are sent work again. Then the environments of a board that no run in
+   * runs.json uses are removed.
    */
   async function keepEndedWithBoards() {
     const moved = [];
@@ -675,7 +697,14 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
           leaving.add(run.id);
         }
       }
-      if (leaving.size) await writeState(files.runs, { runs: runs.filter((run) => !leaving.has(run.id)) });
+      const staying = runs.filter((run) => !leaving.has(run.id));
+      if (leaving.size) await writeState(files.runs, { runs: staying });
+      // A board's environment that no run in runs.json uses is no longer needed (`forgetBoardEnvironment`): the runs
+      // that left above, and a stop of the server before an ended run's record was removed, leave such records.
+      const environments = await readList(files.environments, "environments");
+      const used = new Set(staying.map((run) => run.environmentId));
+      const kept = environments.filter((item) => !item?.board || used.has(item.id));
+      if (kept.length !== environments.length) await writeState(files.environments, { environments: kept });
     });
     for (const [run, endedAt] of moved) await keepUsage(run, endedAt);
   }
@@ -825,7 +854,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       }
       const logGroups = await readLogGroups();
       const environments = await readEnvironments();
-      const places = resolvePlaces(logGroup, environment, logGroups, environments);
+      const places = resolvePlaces(logGroup, environment, logGroups, environments, linked.link?.id ?? null);
       if (places.error) {
         result = { status: 400, error: places.error };
         return;
@@ -929,8 +958,12 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     },
   };
 
-  /** Resolve a log group and an environment as a launch gives them: a saved one by id, or a new one by name. */
-  function resolvePlaces(logGroup, environment, logGroups, environments) {
+  /**
+   * Resolve a log group and an environment as a launch gives them: a saved one by id, or a new one by name. A new
+   * environment a board's launch makes is marked with the board's id (`board`): it is the board's, not the person's,
+   * and goes once no run uses it (`forgetBoardEnvironment`).
+   */
+  function resolvePlaces(logGroup, environment, logGroups, environments, boardId = null) {
     let group = logGroups.find((item) => item.id === logGroup?.id);
     if (!group) {
       if (typeof logGroup?.name !== "string" || !logGroup.name.trim()) return { error: "No such log group." };
@@ -944,7 +977,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       const envName = freeName(environment.name, environments.map((item) => item.name));
       const folder = environment.folder ? toFolder(environment.folder) : join(environmentsRoot, folderName(envName));
       if (!folder) return { error: "The environment's folder must be an absolute path." };
-      place = { id: randomUUID(), name: envName, folder, createdAt: new Date().toISOString() };
+      place = { id: randomUUID(), name: envName, folder, createdAt: new Date().toISOString(), ...(boardId ? { board: boardId } : {}) };
       environments.push(place);
     }
     return { group, place };
@@ -1276,7 +1309,8 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       return true;
     }
     if (path === "/api/environments" && req.method === "GET") {
-      json(res, 200, { environments: await readEnvironments(), root: environmentsRoot });
+      // A board's environments are its own, quiet as its runs are.
+      json(res, 200, { environments: (await readEnvironments()).filter((item) => !item.board), root: environmentsRoot });
       return true;
     }
     const named = NAMED_ROUTE.exec(path);
@@ -1409,6 +1443,14 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
   };
   // What the Workflow Creator Wizard drives: it launches its workflow's run and talks through it. A board also
   // hears its runs change (`onChange`), and reads them in short (`readBoardRuns`) and one by id (`findRun`).
-  Object.assign(handle, { launch, message, note, setOutcome, readRuns, readEnvironments, activityOf: (id) => nodes.activityOf(id), readLogGroups, onChange, readBoardRuns, findRun });
+  /** Stop a run as its Stop button does: `{ run }`, or `{ error }` with why it cannot. */
+  async function stop(id) {
+    const result = await changeRun(id, "stop", actions.stop);
+    if (!result.run) return { error: result.error };
+    await settle(result.run);
+    return { run: result.run };
+  }
+
+  Object.assign(handle, { launch, stop, message, note, setOutcome, readRuns, readEnvironments, activityOf: (id) => nodes.activityOf(id), readLogGroups, onChange, readBoardRuns, findRun });
   return handle;
 }

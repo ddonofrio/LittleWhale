@@ -25,7 +25,7 @@ const WRITTEN_KINDS = ["note", "drift", "question", "answer"];
 /** The actions of actors: the architecture's table, and `move`, the human's drag of a card. */
 export const ACTIONS = ["create", "advance", "reject", "return", "approve", "reopen", "cancel", "note", "user-approve", "user-reject", "move"];
 /** The server's own actions: what follows by itself where the server must act. Never offered to agents. */
-export const SYSTEM_ACTIONS = ["take", "branch", "merge-done", "merge-ticket", "snapshot", "attempt", "call"];
+export const SYSTEM_ACTIONS = ["take", "branch", "merge-done", "merge-ticket", "merge-held", "snapshot", "attempt", "call"];
 /** The ticket types that get a peer review when they advance. */
 const REVIEWED = ["development", "issue"];
 
@@ -120,6 +120,7 @@ export const REFUSALS = {
   dependencyAncestor: (id, dependency) => `${dependency} is an ancestor of ${id}, and a ticket may not depend on its own ancestor. Depend on the tickets beside it instead.`,
   dependencyCycle: (id, dependency) => `Depending on ${dependency} would make a cycle: ${dependency} already waits, directly or not, for ${id}. Remove that dependency.`,
   tooMany: (what, limit) => `A ticket has at most ${limit} ${what}.`,
+  userReviewOnly: (ticket) => `${ticket.id} waits for the person in User review: there the person approves it or rejects it, and may add a note.`,
 };
 const instead = (allowed) => (allowed.length ? `You may instead ${list(allowed.map((type) => PHRASES[type]))}.` : "Leave it to others and go on with your own ticket.");
 
@@ -427,11 +428,26 @@ function parentFor(state, action) {
   return working ? (working.parent ?? working.id) : null;
 }
 
+/**
+ * Whether a team passes a story up: it rejects, to the story's creator, a ticket that waits In progress for the
+ * tickets under it, when it is the team that broke it down: one that takes its type into In progress and created
+ * some of its tasks, issues aside (the architect, when what it found means the story cannot be done as approved:
+ * spec-notes, "When a ticket is wrong"). A team that only filed an issue under the story may not.
+ */
+const passesUp = (state, ticket, actor, type) =>
+  type === "reject" && actor.kind === "team" && roleOf(ticket.column) === "in-progress" && ticket.assignee === null
+  && actor.takes.some((take) => take.type === ticket.type && roleOf(take.then) === "in-progress")
+  && childrenOf(state, ticket.id).some((child) => child.creator === actor.id && child.type !== "issue");
+
+/** The person's only actions on a ticket in User review: approve, reject, and a note (spec-notes, "Human in the loop"). */
+const USER_REVIEW_ACTIONS = ["note", "user-approve", "user-reject"];
+
 /** Why `actor` may not do `action` on `ticket` as it stands, without the "instead" part; null when it may. */
 function why(board, state, ticket, actor, action) {
   const type = action.type;
   const human = actor.kind === "human";
   const role = roleOf(ticket.column);
+  if (human && role === "user-review" && !USER_REVIEW_ACTIONS.includes(type)) return { text: REFUSALS.userReviewOnly(ticket), instead: true };
   if (type === "move") {
     if (!human) return { text: REFUSALS.humanOnly("move a ticket by hand") };
     if (columnIndex(board, action.column) < 0) return { text: REFUSALS.noColumn(action.column) };
@@ -451,7 +467,8 @@ function why(board, state, ticket, actor, action) {
     if (!human) return { text: REFUSALS.humanOnly(PHRASES[type]) };
     if (role !== "user-review") return { text: REFUSALS.wrongColumn(ticket, columnName(board, ticket.column), type, [columnName(board, "user-review")]), instead: true };
   } else if (["advance", "reject", "return"].includes(type)) {
-    if (!human && ticket.assignee !== actor.id) return { text: REFUSALS.notAssignee(ticket, type), instead: true };
+    if (type === "reject" && role === "feedback") return { text: REFUSALS.alreadyThere(ticket, columnName(board, ticket.column)), instead: true };
+    if (!human && ticket.assignee !== actor.id && !passesUp(state, ticket, actor, type)) return { text: REFUSALS.notAssignee(ticket, type), instead: true };
     if (type === "advance") {
       const take = human ? (triggerOf(actorOf(board, ticket.assignee), ticket) ?? takerOf(board, ticket)?.take) : triggerOf(actor, ticket);
       if (!take) return { text: REFUSALS.noNext(ticket) };
@@ -469,6 +486,7 @@ function why(board, state, ticket, actor, action) {
       if (!human && columnIndex(board, target) < columnIndex(board, actor.returnsTo)) return { text: REFUSALS.returnTooFar(ticket, columnName(board, target), columnName(board, actor.returnsTo)) };
       const takers = board.actors.filter((other) => other.kind === "team" && other.takes.some((take) => take.column === roleOf(target) && take.type === ticket.type));
       if (!takers.some((other) => other.id !== actor.id)) return { text: (takers.length ? REFUSALS.returnToSelf : REFUSALS.returnNowhere)(ticket, columnName(board, target)) };
+      if (target === ticket.column) return { text: REFUSALS.alreadyThere(ticket, columnName(board, target)) };
     }
   } else if (["approve", "reopen", "cancel"].includes(type)) {
     if (!human && ticket.creator !== actor.id) return { text: REFUSALS.notCreator(ticket, type), instead: true };
@@ -493,6 +511,7 @@ function decideSystem(board, state, ticket, actor, action) {
   }
   if (type === "branch") return text(action.branch, LIMITS.branch) ? null : REFUSALS.malformed(type);
   if (type === "merge-done") return roleOf(ticket.column) === "done" ? null : REFUSALS.notDone(ticket);
+  if (type === "merge-held") return text(action.note, LIMITS.note) ? null : REFUSALS.malformed(type);
   if (type === "merge-ticket") {
     if (roleOf(ticket.column) !== "done") return REFUSALS.notDone(ticket);
     const open = childrenOf(state, ticket.id).find((child) => child.type === "merge" && !isClosed(child));
@@ -510,9 +529,10 @@ function decideSystem(board, state, ticket, actor, action) {
 /**
  * The permission part of an action alone: null when `actor` (an id or an actor) may do `action` on `ticket` (null
  * for `create`) as the board stands, or `{ refusal }`, a sentence that says why and what the actor may do instead.
- * The human may do anything an action allows; what binds teams is the architecture's table: the assignee advances,
- * rejects, and returns; the creator approves, reopens, and cancels; either adds notes; only the person decides on
- * User review and moves a card by hand.
+ * The human may do anything an action allows, except in User review, where the person approves, rejects, or adds a
+ * note, and nothing else; what binds teams is the architecture's table: the assignee advances, rejects, and returns;
+ * the creator approves, reopens, and cancels; either adds notes; only the person decides on User review and moves a
+ * card by hand. The team that broke a story down into tasks may also reject it while it waits for them (`passesUp`).
  */
 export function decide(board, state, ticket, actor, action) {
   const found = asActor(board, actor);
@@ -728,9 +748,11 @@ const EFFECTS = {
     change.enter(ticket, take.then);
     return null;
   },
-  reject(change, ticket, _actor, action) {
+  reject(change, ticket, actor, action) {
     const words = text(action.note, LIMITS.note);
     change.note(ticket, "rejection", words);
+    // A story passed up: the tickets under it that are still open are cancelled, and it goes to its creator.
+    if (passesUp(change.state, ticket, actor, "reject")) for (const child of childrenOf(change.state, ticket.id)) if (!isClosed(child)) change.enter(child, "cancelled", null);
     if (ticket.type === "review") {
       // A rejected peer review is done, and its ticket returns to To do for the same team to take again.
       change.enter(ticket, "done", null);
@@ -750,10 +772,11 @@ const EFFECTS = {
     change.enter(ticket, returnTarget(actor, action), null);
     return null;
   },
-  approve(change, ticket, _actor, action) {
+  approve(change, ticket, actor, action) {
     const words = text(action.note, LIMITS.note);
     if (words) change.note(ticket, "approval", words);
-    if (change.board.settings.humanInTheLoop && !ticket.parent) {
+    // The human in the loop decides on what a team approved; what the person approves is decided already.
+    if (change.board.settings.humanInTheLoop && !ticket.parent && actor.kind !== "human") {
       // The human in the loop: a ticket with no parent waits for the person, and its creator is done with it.
       change.enter(ticket, "user-review");
       change.event("told", ticket.id, { to: ticket.creator, text: toldDone(ticket) });
@@ -818,6 +841,11 @@ const EFFECTS = {
   },
   "merge-done"(change, ticket) {
     change.enter(ticket, "merged", null);
+    return null;
+  },
+  /** A merge the server could not do now (the person's uncommitted changes are in its way): said on the ticket. */
+  "merge-held"(change, ticket, _actor, action) {
+    change.note(ticket, "system", text(action.note, LIMITS.note), "system");
     return null;
   },
   "merge-ticket"(change, ticket) {
@@ -886,7 +914,7 @@ export function apply(board, state, action) {
     if (action.revision !== undefined && action.revision !== ticket.revision) return { refusal: REFUSALS.stale(ticket, action.revision) };
   }
   const actor = actorOf(board, action.actor);
-  if (!actor && type !== "branch" && type !== "merge-done" && type !== "merge-ticket") {
+  if (!actor && !["branch", "merge-done", "merge-ticket", "merge-held"].includes(type)) {
     return { refusal: type === "take" ? REFUSALS.noTrigger(ticket, action.actor) : REFUSALS.noActor(action.actor) };
   }
   if (type === "attempt" && actor.kind !== "team") return { refusal: REFUSALS.malformed(type) };

@@ -10,7 +10,7 @@
 // Everything the person may do comes from board.js through board-display.js; this file holds no rule.
 import { request } from "/api.js";
 import { boardUrl, call, refusalOf, setPaused, sendAction, watchBoard } from "/board-client.js";
-import { cardOf, columnsInOrder, dropAction, gateChange, newTicketAction, statusLine, teamsLackingModel, ticketActions, ticketsByColumn } from "/board-display.js";
+import { cardOf, columnsInOrder, dropAction, gateChange, newTicketAction, pauseLabel, statusLine, teamsLackingModel, ticketActions, ticketsByColumn } from "/board-display.js";
 import { formDialog } from "/dialog.js";
 import { openMenu } from "/menu.js";
 import { DEFS } from "/providers.js";
@@ -272,7 +272,7 @@ function showBoard(win, body, id) {
     body.querySelector(".board-status").dataset.kind = status.kind;
     statusRun.hidden = !status.run;
     statusRun.onclick = status.run ? () => openRunView(status.run) : null;
-    pauseButton.textContent = state.paused ? "Resume" : "Pause";
+    pauseButton.textContent = pauseLabel(state);
     // The columns are drawn anew; while a card is dragged that waits for the drag's end, or the drag would lose its card.
     if (dragging) {
       held = true;

@@ -45,7 +45,7 @@ function declarationsFor(types) {
     {
       name: "ticket_finish",
       description: "Give your verdict on your ticket: this ends your work on it. Reject, return, and reopen need a note that says why.",
-      parameters: object({ verdict: { type: "string", enum: VERDICTS }, note: text("Why, for whoever reads the ticket next.") }, ["verdict"]),
+      parameters: object({ verdict: { type: "string", enum: VERDICTS }, note: text("Why, for whoever reads the ticket next."), on: { type: "string", enum: ["parent"], description: "With reject: send your story back to its creator." } }, ["verdict"]),
     },
     {
       name: "ticket_ask",
@@ -271,6 +271,14 @@ export function boardTools({ boards }) {
       if (!VERDICTS.includes(verdict)) refuse(`verdict is one of ${VERDICTS.join(", ")}.`);
       const note = textArg(args, "note", LIMITS.note, false);
       const ticket = needTicket(context);
+      if (args.on !== undefined && args.on !== null) {
+        if (args.on !== "parent" || verdict !== "reject") refuse("on: parent is only for reject: it sends your story back to its creator.");
+        if (!ticket.parent) refuse(`${ticket.id} has no parent ticket to send back.`);
+        // A story passed up: the rules allow it to the team that created the tickets it waits for, and cancel them.
+        const { state } = await act(context, { type: "reject", ticket: ticket.parent, ...(note ? { note } : {}) });
+        const parent = state.tickets.find((item) => item.id === ticket.parent);
+        return `${parent.id} is now in ${columnName(context.board, parent.column)}, and its open tickets are cancelled. ${STOP}`;
+      }
       const { state } = await act(context, { type: verdict, ticket: ticket.id, ...(note ? { note } : {}) });
       const now = state.tickets.find((item) => item.id === ticket.id);
       return `${ticket.id} is now in ${columnName(context.board, now.column)}. ${STOP}`;

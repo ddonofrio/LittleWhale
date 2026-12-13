@@ -87,7 +87,8 @@ test("boards are added, read, changed, listed with a summary, and deleted with t
   assert.equal(listed.name, "Renamed");
   assert.equal(listed.summary.tickets, 1);
   assert.equal(listed.summary.columns.backlog, 1);
-  assert.equal(listed.summary.paused, false);
+  assert.equal(listed.summary.paused, true, "a board begins paused, until the person starts it");
+  assert.equal(listed.summary.started, false);
 
   const settings = await call("PUT", `/api/boards/${id}/settings`, { settings: { reviewLimit: 3 }, source: { folder: "/tmp/somewhere" } });
   assert.equal(settings.status, 200);
@@ -134,13 +135,17 @@ test("the person's actions: the actor is always the human, the revision is requi
   assert.equal((await call("POST", `/api/boards/${id}/actions`, { action: "note", ticket: "T-1", revision: 2, note: "y".repeat(70 * 1024) })).status, 400);
 });
 
-test("a board is paused and resumed, and the signature follows", async () => {
+test("a board is started, paused, and resumed, and the signature follows", async () => {
   const id = (await call("POST", "/api/boards", await definition())).body.id;
   const before = (await call("GET", `/api/boards/${id}/tickets`)).body.signature;
+  assert.equal((await call("POST", `/api/boards/${id}/resume`)).body.paused, false, "started");
+  const started = await call("GET", `/api/boards/${id}/tickets`);
+  assert.equal(started.body.state.paused, false);
+  assert.notEqual(started.body.signature, before);
   assert.equal((await call("POST", `/api/boards/${id}/pause`)).body.paused, true);
   const paused = await call("GET", `/api/boards/${id}/tickets`);
   assert.equal(paused.body.state.paused, true);
-  assert.notEqual(paused.body.signature, before);
+  assert.notEqual(paused.body.signature, started.body.signature);
   assert.equal((await ownBoards()).find((board) => board.id === id).summary.paused, true);
   assert.equal((await call("POST", `/api/boards/${id}/resume`)).body.paused, false);
   assert.equal((await call("POST", "/api/boards/00000000-0000-4000-8000-000000000000/pause")).status, 404);

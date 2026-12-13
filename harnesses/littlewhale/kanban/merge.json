@@ -398,7 +398,10 @@
     },
     "process-environment": {
       "childEnvironment": "allowlist",
-      "extraEnv": [],
+      "extraEnv": [
+        "GIT_COMMITTER_NAME=LittleWhale",
+        "GIT_COMMITTER_EMAIL=agent@littlewhale.invalid"
+      ],
       "memoryLimitGb": 8,
       "fileSizeLimitMb": 4096,
       "maxProcesses": 10000,

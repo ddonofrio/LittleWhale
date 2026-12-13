@@ -1053,11 +1053,12 @@ test("allowedActions lists what an actor may do on a ticket", () => {
   assert.deepEqual(allowedActions(board, state, ticket(state, "T-2"), "human"), ["advance", "reject", "return", "cancel", "note", "move"]);
   assert.deepEqual(returnTargets(board, state, ticket(state, "T-2"), "human"), ["todo"]);
   const rejected = rejectedTask(board);
-  assert.deepEqual(allowedActions(board, rejected, ticket(rejected, "T-2"), "architect"), ["reject", "return", "reopen", "cancel", "note"]);
+  // In Feedback, a reject would send it where it is: not offered.
+  assert.deepEqual(allowedActions(board, rejected, ticket(rejected, "T-2"), "architect"), ["return", "reopen", "cancel", "note"]);
   assert.deepEqual(returnTargets(board, rejected, ticket(rejected, "T-2"), "architect"), ["todo"]);
   assert.deepEqual(returnTargets(board, state, ticket(state, "T-2"), "developer"), []);
   assert.deepEqual(ACTIONS, ["create", "advance", "reject", "return", "approve", "reopen", "cancel", "note", "user-approve", "user-reject", "move"]);
-  assert.deepEqual(SYSTEM_ACTIONS, ["take", "branch", "merge-done", "merge-ticket", "snapshot", "attempt", "call"]);
+  assert.deepEqual(SYSTEM_ACTIONS, ["take", "branch", "merge-done", "merge-ticket", "merge-held", "snapshot", "attempt", "call"]);
 });
 
 // A whole story, end to end.
@@ -1186,3 +1187,112 @@ for (const [seed, hitl, retryLimit] of [[1, true, 1], [2, false, 1], [3, true, 1
     assert.ok(allowed > 200, `only ${allowed} actions were allowed`);
   });
 }
+
+// The person's part, and a story passed up, as the integration of the boards settled them.
+
+test("in User review the person approves or rejects, and may add a note; nothing else is offered there", () => {
+  const board = devBoard({ pm: true });
+  const state = run(board, emptyState(), story("pm"), { type: "move", ticket: "T-1", actor: "human", column: "resolved" }, { type: "approve", ticket: "T-1", actor: "pm" }).state;
+  assert.equal(ticket(state, "T-1").column, "user-review");
+  assert.deepEqual(allowedActions(board, state, ticket(state, "T-1"), "human"), ["note", "user-approve", "user-reject"]);
+  assert.deepEqual(returnTargets(board, state, ticket(state, "T-1"), "human"), []);
+  for (const action of [{ type: "move", column: "backlog" }, { type: "cancel" }, { type: "reject", note: "No." }, { type: "return", column: "backlog", note: "Again." }]) {
+    assert.equal(refusal(board, state, { ...action, ticket: "T-1", actor: "human" }), `${REFUSALS.userReviewOnly(ticket(state, "T-1"))} You may instead add a note to it, approve it as the person, or reject it as the person.`);
+  }
+  run(board, state, { type: "note", ticket: "T-1", actor: "human", note: "Looks right." }, { type: "user-reject", ticket: "T-1", actor: "human", note: "Not yet." });
+  // Elsewhere the person may still do anything.
+  const resolved = run(board, emptyState(), story("pm"), { type: "move", ticket: "T-1", actor: "human", column: "resolved" }).state;
+  assert.ok(["move", "cancel", "reject", "approve"].every((type) => allowedActions(board, resolved, ticket(resolved, "T-1"), "human").includes(type)));
+});
+
+test("with the human in the loop, a story the person approves goes to Done: the person is who decides", () => {
+  const board = devBoard();
+  const state = run(board, emptyState(), story(), { type: "branch", ticket: "T-1", branch: "kanban/dev/T-1" }, { type: "move", ticket: "T-1", actor: "human", column: "resolved" }).state;
+  assert.equal(ticket(state, "T-1").assignee, "human");
+  const { state: after, events } = run(board, state, { type: "approve", ticket: "T-1", actor: "human" });
+  assert.equal(ticket(after, "T-1").column, "done");
+  assert.equal(events.some((event) => event.type === "told"), false);
+  assert.equal(events.find((event) => event.type === "merge").into, null);
+});
+
+test("a team that created a waiting story's tasks may reject the story to its creator with a note; its open tasks are cancelled with it", () => {
+  const board = devBoard({ pm: true });
+  let state = run(board, emptyState(),
+    story("pm"),
+    { type: "take", ticket: "T-1", actor: "viability" }, { type: "advance", ticket: "T-1", actor: "viability" },
+    { type: "take", ticket: "T-1", actor: "architect" },
+    { type: "create", actor: "architect", working: "T-1", ticketType: "development", title: "One" },
+    { type: "create", actor: "architect", working: "T-1", ticketType: "development", title: "Two" },
+    { type: "advance", ticket: "T-1", actor: "architect" },
+    { type: "take", ticket: "T-2", actor: "developer" },
+    { type: "reject", ticket: "T-2", actor: "developer", note: "The code is not as the task says." },
+  ).state;
+  assert.deepEqual([ticket(state, "T-1").column, ticket(state, "T-1").assignee], ["in-progress", null]);
+  assert.equal(refusal(board, state, { type: "reject", ticket: "T-1", actor: "architect" }), REFUSALS.needsNote("reject"));
+  assert.match(refusal(board, state, { type: "reject", ticket: "T-1", actor: "developer", note: "No." }), /^Only nobody|^Only the actor T-1 is assigned to may reject it/);
+  const { state: after, events } = run(board, state, { type: "reject", ticket: "T-1", actor: "architect", note: "The story cannot be done as approved." });
+  assert.deepEqual([ticket(after, "T-1").column, ticket(after, "T-1").assignee], ["feedback", "pm"]);
+  assert.deepEqual([ticket(after, "T-2").column, ticket(after, "T-3").column], ["cancelled", "cancelled"]);
+  assert.ok(events.some((event) => event.type === "note" && event.ticket === "T-1" && event.note.kind === "rejection"));
+  // A story that does not wait for its tasks is not the architect's to reject.
+  const backlog = run(board, emptyState(), story("pm")).state;
+  assert.match(refusal(board, backlog, { type: "reject", ticket: "T-1", actor: "architect", note: "No." }), /may reject it/);
+});
+
+test("only the team that broke the story down passes it up: a developer that filed an issue under the story may not reject it", () => {
+  const board = devBoard({ pm: true });
+  const state = run(board, emptyState(),
+    story("pm"),
+    { type: "take", ticket: "T-1", actor: "viability" }, { type: "advance", ticket: "T-1", actor: "viability" },
+    { type: "take", ticket: "T-1", actor: "architect" },
+    { type: "create", actor: "architect", working: "T-1", ticketType: "development", title: "One" },
+    { type: "advance", ticket: "T-1", actor: "architect" },
+    { type: "take", ticket: "T-2", actor: "developer" },
+    { type: "create", actor: "developer", working: "T-2", ticketType: "issue", title: "Found on the way" },
+  ).state;
+  assert.equal(ticket(state, "T-3").parent, "T-1");
+  assert.equal(ticket(state, "T-3").creator, "developer");
+  assert.match(refusal(board, state, { type: "reject", ticket: "T-1", actor: "developer", note: "No." }), /may reject it/);
+  assert.ok(!allowedActions(board, state, ticket(state, "T-1"), "developer").includes("reject"));
+  assert.ok(allowedActions(board, state, ticket(state, "T-1"), "architect").includes("reject"));
+});
+
+test("a story passed up cancels every open ticket under it, a review of a sibling task included", () => {
+  const board = devBoard({ pm: true });
+  const state = run(board, emptyState(),
+    story("pm"),
+    { type: "take", ticket: "T-1", actor: "viability" }, { type: "advance", ticket: "T-1", actor: "viability" },
+    { type: "take", ticket: "T-1", actor: "architect" },
+    { type: "create", actor: "architect", working: "T-1", ticketType: "development", title: "One" },
+    { type: "create", actor: "architect", working: "T-1", ticketType: "development", title: "Two" },
+    { type: "advance", ticket: "T-1", actor: "architect" },
+    { type: "take", ticket: "T-2", actor: "developer" }, { type: "advance", ticket: "T-2", actor: "developer" },
+  ).state;
+  const review = state.tickets.find((item) => item.type === "review" && item.parent === "T-2");
+  assert.equal(review.column, "todo");
+  const after = run(board, state, { type: "reject", ticket: "T-1", actor: "architect", note: "The story cannot stand." }).state;
+  const open = after.tickets.filter((item) => item.id !== "T-1" && !CLOSED.includes(item.column));
+  assert.deepEqual(open, []);
+  assert.equal(ticket(after, review.id).column, "cancelled");
+});
+
+test("a merge held by the person's uncommitted changes is said on the ticket as a system note, and nothing else changes", () => {
+  const board = devBoard();
+  const state = run(board, emptyState(), story(), { type: "branch", ticket: "T-1", branch: "kanban/dev/T-1" }, { type: "move", ticket: "T-1", actor: "human", column: "resolved" }, { type: "approve", ticket: "T-1", actor: "human" }).state;
+  const { state: after, events } = run(board, state, { type: "merge-held", ticket: "T-1", note: "src/a.js has uncommitted changes the merge would touch." });
+  assert.deepEqual(events.map((event) => [event.type, event.note?.kind, event.note?.actor]), [["note", "system", "system"]]);
+  assert.equal(ticket(after, "T-1").column, "done");
+  assert.equal(ticket(after, "T-1").attempts, 0);
+  assert.equal(refusal(board, after, { type: "merge-held", ticket: "T-1" }), REFUSALS.malformed("merge-held"));
+  assert.ok(SYSTEM_ACTIONS.includes("merge-held"));
+  assert.equal(apply(board, after, { type: "merge-held", ticket: "T-1", note: "x", actor: "human", at: AT }).refusal, undefined, "the server's, whoever it names");
+});
+
+test("a ticket is not returned to the column it is in, nor rejected to Feedback while it is there", () => {
+  const board = devBoard();
+  const state = run(board, emptyState(), story()).state;
+  assert.equal(refusal(board, state, { type: "return", ticket: "T-1", actor: "human", column: "backlog", note: "Again." }), REFUSALS.alreadyThere(ticket(state, "T-1"), "Backlog"));
+  assert.ok(!returnTargets(board, state, ticket(state, "T-1"), "human").includes("backlog"));
+  const feedback = run(board, state, { type: "move", ticket: "T-1", actor: "human", column: "feedback" }).state;
+  assert.ok(!allowedActions(board, feedback, ticket(feedback, "T-1"), "human").includes("reject"));
+});

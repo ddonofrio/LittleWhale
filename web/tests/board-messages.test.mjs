@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { MESSAGE_LIMITS, MESSAGE_TEXT, fit, messageFor } from "../board-messages.mjs";
+import { KIND_TEXT, MESSAGE_LIMITS, MESSAGE_TEXT, fit, messageFor } from "../board-messages.mjs";
 import { apply, defaultBoard, emptyState } from "../public/board.js";
 
 const AT = (n) => `2026-12-13T12:00:${String(n).padStart(2, "0")}.000Z`;
@@ -56,7 +56,7 @@ test("a team taking a ticket it did not create is told the ticket whole, its par
   const message = messageFor({ kind: "take", ticket: "T-2", actor: "developer", arrival: ticket.arrival }, { board: value, state, ticket, parent, place });
   assert.equal(message.kind, "work");
   assert.equal(message.start, "fresh");
-  for (const part of ["You are Developer on the board \"Galaxy\".", "You take T-2, a development ticket.", "Gravity step", "Write the step function.", "Use leapfrog integration.", "Its parent T-1", "Simulate stars.", "Worth doing.", place.folder, "kanban/T-2-gravity-step, cut from kanban/T-1-a-small-galaxy", 'git commit --author="Ada <ada@example.com>"', "Co-authored-by: LittleWhale", "End with ticket_finish on T-2", "`advance`", "`reject`", "ticket_ask", MESSAGE_TEXT.ends, MESSAGE_TEXT.boardText]) {
+  for (const part of ["You are Developer on the board \"Galaxy\".", "\nA ticket to take: T-2, a development ticket.", "Gravity step", "Write the step function.", "Use leapfrog integration.", "Its parent T-1", "Simulate stars.", "Worth doing.", `Folder: ${place.folder}\n`, "Branch: kanban/T-2-gravity-step, cut from kanban/T-1-a-small-galaxy\n", "Author: Ada <ada@example.com>\n", "Trailer: Co-authored-by: LittleWhale <agent@littlewhale.invalid>\n", 'git commit --author="Ada <ada@example.com>"', "End with ticket_finish on T-2", "`advance`", "`reject`", "ticket_ask", MESSAGE_TEXT.ends, MESSAGE_TEXT.boardText]) {
     assert.ok(message.text.includes(part), `missing: ${part}`);
   }
   // The creator's verdicts are not offered to the worker.
@@ -104,7 +104,7 @@ test("a creator gets its own ticket back resolved, resumed: what came back, the 
   const message = messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: next, ticket, children: [withText(next, "T-3")], place: { folder: "/project", branch: "main", work: { branch: "kanban/T-2-gravity-step", folder: place.folder } }, resume: { since: AT(20) } });
   assert.equal(message.kind, "review");
   assert.equal(message.start, "resumed");
-  for (const part of ["T-2, a ticket you created, came back to you in Resolved", MESSAGE_TEXT.reviewHow, "Used Verlet instead of leapfrog.", "Peer review approved.", "Drift notes", "kanban/T-2-gravity-step, checked out in", "`approve`", "`reopen`", "`cancel`", "The tickets under T-2:", "You may create tickets with ticket_create in To do"]) {
+  for (const part of ["\nA ticket you created came back resolved: T-2.", MESSAGE_TEXT.reviewHow, "Used Verlet instead of leapfrog.", "Peer review approved.", "Drift notes", `Work: ${place.folder}, on the branch kanban/T-2-gravity-step`, "`approve`", "`reopen`", "`cancel`", "The tickets under T-2:", "You may create tickets with ticket_create in To do"]) {
     assert.ok(message.text.includes(part), `missing: ${part}`);
   }
   // What it already had in its context is not told again.
@@ -118,7 +118,7 @@ test("a creator gets its ticket back in Feedback, resumed with the note (8a); wi
   const ticket = withText(next, "T-2", { description: "Write the step function.", notes: [{ at: AT(40), actor: "developer", kind: "rejection", text: "The step function already exists in physics.js." }] });
   const resumed = messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: next, ticket, place: { folder: "/project" }, resume: { since: AT(20) } });
   assert.equal(resumed.start, "resumed");
-  assert.ok(resumed.text.includes("came back to you in Feedback"));
+  assert.ok(resumed.text.includes("\nA ticket you created came back to Feedback: T-2."));
   assert.ok(resumed.text.includes("The step function already exists in physics.js."));
   assert.ok(resumed.text.includes("`reopen`"));
   assert.ok(resumed.text.includes("`cancel`"));
@@ -141,7 +141,7 @@ test("a team getting back a ticket it asked about is resumed with the answer (8b
   const message = messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state: next, ticket, place, resume: { since: AT(10) } });
   assert.equal(message.kind, "answered");
   assert.equal(message.start, "resumed");
-  assert.ok(message.text.includes("T-2 came back to you"));
+  assert.ok(message.text.includes(`\n${KIND_TEXT.answered({ id: "T-2" })}`));
   assert.ok(message.text.includes("Use SI units."));
   assert.ok(!message.text.includes("Which units?"));
   assert.ok(message.text.includes(place.folder));
@@ -157,7 +157,7 @@ test("an idle team is told it has nothing open, and the board in a few lines", (
   const message = messageFor({ kind: "idle", ticket: null, actor: "pm", arrival: null }, { board: value, state, place: { folder: "/project", branch: "main" } });
   assert.equal(message.kind, "idle");
   assert.equal(message.start, "fresh");
-  for (const part of ["You are Product manager", "You have no ticket of your own open", "create 1 to 3 tickets with ticket_create in Backlog", "Tickets per column: Backlog: 0", "Cancelled: 1", "T-1, story, Cancelled: Old idea", "board_read", "/project", MESSAGE_TEXT.idleEnds]) {
+  for (const part of ["You are Product manager", "\nNothing of yours is open", "create 1 to 3 tickets with ticket_create in Backlog", "Tickets per column: Backlog: 0", "Cancelled: 1", "T-1, story, Cancelled: Old idea", "board_read", "/project", MESSAGE_TEXT.idleEnds]) {
     assert.ok(message.text.includes(part), `missing: ${part}`);
   }
 });
@@ -261,4 +261,28 @@ test("a fresh call on a ticket that earlier calls left without a verdict is told
   assert.match(message.text, /- T-3, qa, in To do: Test the ‹board-text> step/);
   assert.match(message.text, /git log/);
   assert.doesNotMatch(messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state, ticket, parent, place }).text, /An earlier call/);
+});
+
+// The prompts' "What wakes you" sections wait for these words (team-prompts.test.mjs checks the prompts' side).
+test("the second line names the kind of call in the prompts' words, and a review names its base and a closed work's branch", () => {
+  const { value, state } = grooming();
+  const line = (message) => message.text.split("\n")[1];
+  const reviewing = run(value, [{ type: "advance", actor: "developer", ticket: "T-2" }, { type: "take", actor: "reviewer", ticket: "T-3" }], state);
+  const review = messageFor({ kind: "take", ticket: "T-3", actor: "reviewer" }, { board: value, state: reviewing, ticket: withText(reviewing, "T-3"), parent: withText(reviewing, "T-2"), place: { folder: place.folder, branch: "kanban/T-2-gravity-step", from: "kanban/T-1-a-small-galaxy", review: true } });
+  assert.equal(line(review), "A ticket to take: T-3, a review ticket. Do what it asks, and only that.");
+  assert.ok(review.text.includes("\nBase: kanban/T-1-a-small-galaxy\n"));
+  assert.ok(!review.text.includes("Author:"), "a reviewer commits nothing");
+  const rejected = run(value, [{ type: "reject", actor: "reviewer", ticket: "T-3", note: "The test asserts nothing." }], reviewing);
+  const back = messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state: rejected, ticket: withText(rejected, "T-2", { notes: [{ at: AT(50), actor: "reviewer", kind: "rejection", text: "Peer review T-3 rejected: The test asserts nothing." }] }), place, resume: { since: AT(40) } });
+  assert.equal(line(back), KIND_TEXT.reviewed({ id: "T-2" }));
+  assert.equal(line(back), "Your ticket came back to you after a review: T-2. Put right what the review's notes ask, on the work you had already done.");
+  const story = withText(state, "T-1");
+  const resolved = run(value, [{ type: "move", actor: "human", ticket: "T-1", column: "resolved" }], state);
+  assert.equal(line(messageFor({ kind: "review", ticket: "T-1", actor: "pm" }, { board: value, state: resolved, ticket: { ...story, type: "story", column: "resolved" }, place: { folder: "/project", branch: "main", work: { branch: "kanban/T-1-a-small-galaxy", folder: null } } })).startsWith("A story you created came back resolved: T-1."), true);
+  const issue = { ...withText(state, "T-2"), type: "issue", column: "feedback" };
+  assert.ok(line(messageFor({ kind: "review", ticket: "T-2", actor: "qa" }, { board: value, state, ticket: issue, place: { folder: "/project" } })).startsWith("An issue you filed came back to Feedback: T-2."));
+  const merge = { ...withText(state, "T-2"), id: "T-9", type: "merge", column: "resolved", parent: "T-2" };
+  assert.equal(line(messageFor({ kind: "review", ticket: "T-9", actor: "architect" }, { board: value, state, ticket: merge, parent: withText(state, "T-2"), place: { folder: "/project" } })).startsWith("A merge ticket of your ticket came back resolved: T-9, the merge of T-2."), true);
+  const closed = messageFor({ kind: "review", ticket: "T-1", actor: "pm" }, { board: value, state: resolved, ticket: { ...story, column: "resolved" }, place: { folder: "/project", branch: "main", work: { branch: "kanban/T-1-a-small-galaxy", folder: null } } });
+  assert.ok(closed.text.includes("Work: the branch kanban/T-1-a-small-galaxy; its folder is closed"));
 });
