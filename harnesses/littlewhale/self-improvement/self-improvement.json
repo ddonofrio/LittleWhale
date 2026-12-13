@@ -529,7 +529,8 @@
       "baseBranch": "",
       "branchPrefix": "self-improvement/",
       "authorName": "LittleWhale",
-      "authorEmail": "agent@littlewhale.invalid"
+      "authorEmail": "agent@littlewhale.invalid",
+      "maxOpen": 10
     },
     "computer-use-policy": {
       "computerUse": false,

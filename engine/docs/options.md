@@ -2,7 +2,7 @@
 
 # Options
 
-The harness has 84 features with 283 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
+The harness has 84 features with 284 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
 
 | Preset | What it is |
 |---|---|
@@ -946,6 +946,7 @@ Changes agents publish for review as a branch with one commit and a record in a 
 | Branch prefix | `branchPrefix` | text, at most 100 characters |  | empty | empty | empty | empty |
 | Commit author | `authorName` | text, at most 200 characters |  | `LittleWhale` | `LittleWhale` | `LittleWhale` | `LittleWhale` |
 | Commit author's email | `authorEmail` | text, at most 200 characters |  | `agent@littlewhale.invalid` | `agent@littlewhale.invalid` | `agent@littlewhale.invalid` | `agent@littlewhale.invalid` |
+| Open pull requests at most | `maxOpen` | number: 1 to 1000, or no limit |  | no limit | no limit | no limit | no limit |
 
 ### Computer use (`computer-use-policy`)
 

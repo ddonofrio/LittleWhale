@@ -39,10 +39,11 @@ The workflow is one harness, **Self-Improvement**, with an arrow to itself that 
 | Test | **QA Tester** | Reads the diff, runs the tests itself, runs the evidence again, adds the end-to-end test when the change can have one, and writes the pull request's title and description | `PASS` or `FAIL` |
 | Publish | **Improvement Coordinator** | Publishes the change as a pull request, writes the ledger, and reports | |
 
-- A scout looks at one file in a short turn, and often finds nothing there. A scout that finds nothing, or an idea that is covered or rejected, uses up one attempt, and the next scout is launched: four attempts at most in a cycle.
+- A scout looks at one file in a short turn, and often finds nothing there. A scout that finds nothing, or an idea that is covered or rejected, uses up one attempt, and the next scout is launched: four attempts at most in a cycle. The first three look for a bug only; the last one also takes a function that works but has no test, so most cycles end with something worth reviewing.
 - A change that fails QA goes back to the coder with the problems, twice at most.
 - A cycle that publishes nothing still ends with a report; the next one starts all the same.
 - **One at a time**: one idea, one specialist, one pull request. Nothing runs side by side.
+- **At most ten pull requests wait for you.** With ten open, a cycle builds nothing: it waits nine minutes and reports `waiting for review`, until you merge one or delete its branch. Change the number in the harness's **Pull requests** options (**Open pull requests at most**) of a copy of your own.
 
 The pull request follows [DEVELOPMENT.md](../DEVELOPMENT.md): a title that says what the change does, and a description with **Problem**, **Change**, **Tests**, and **Notes**.
 

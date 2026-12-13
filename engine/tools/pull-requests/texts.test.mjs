@@ -4,7 +4,7 @@ import {
   CONTENT_NOTICE, createdText, DESCRIPTION_LENGTH, DIFF_LENGTH, listText, LIST_DESCRIPTION_LENGTH, LIST_FILES, noBaseText, NOT_A_REPOSITORY_TEXT, notFoundText,
   nothingToPublishText, readText, startText, upstreamUnavailableText, deliveryFailedText, alreadyPublishedText, NO_COMMIT_TEXT, unstashableText,
   upstreamNoBaseText, invalidOptionText, NOT_RESERVED_TEXT, NODE_CLOSED_TEXT, recordExistsText, unknownRequestText, branchExistsReason, fetchExitReason,
-  gitFailedText, GIT_FAILED_LINES,
+  gitFailedText, GIT_FAILED_LINES, openText, openBelowLimitText, openAtLimitText, openLine, tooManyOpenText,
 } from "./texts.mjs";
 
 const ITEM = {
@@ -36,6 +36,27 @@ test("start's result names the commit, what was stashed, and the open pull reque
   assert.equal(
     startText({ repository: "LittleWhale", commit: "1234567890", subject: "Add a test", base: "main", stash: { files: 3, message: "littlewhale: before a new change (2026-12-13T10:00:00.000Z)" }, open: 0 }),
     'Ready for a new change in LittleWhale.\nCommit: 1234567 Add a test (branch main)\nStashed: 3 file(s), as "littlewhale: before a new change (2026-12-13T10:00:00.000Z)"\nOpen pull requests: 0',
+  );
+});
+
+test("start's last line counts the open pull requests, against the limit when there is one", () => {
+  assert.equal(openText(2), "Open pull requests: 2");
+  assert.equal(openBelowLimitText(2, 3), "Open pull requests: 2 of at most 3");
+  assert.equal(openAtLimitText(3, 3), "Open pull requests: 3 of at most 3. No more can be published until one is merged or closed: do not start a change now.");
+  assert.equal(openLine(2, null), openText(2));
+  assert.equal(openLine(0, 1), openBelowLimitText(0, 1));
+  assert.equal(openLine(1, 1), openAtLimitText(1, 1));
+  assert.equal(openLine(5, 3), openAtLimitText(5, 3));
+  assert.equal(
+    startText({ repository: "LittleWhale", commit: "1234567890", subject: "Add a test", base: "main", stash: null, open: 3, maxOpen: 3 }),
+    "Ready for a new change in LittleWhale.\nCommit: 1234567 Add a test (branch main)\nStashed: nothing\nOpen pull requests: 3 of at most 3. No more can be published until one is merged or closed: do not start a change now.",
+  );
+});
+
+test("a create past the limit says how many are open, that nothing was published, and when to try again", () => {
+  assert.equal(
+    tooManyOpenText(3, 3),
+    "3 pull requests are open, and at most 3 may wait for review. Nothing was published, and the change is still in the working folder. Try again once one is merged or closed.",
   );
 });
 

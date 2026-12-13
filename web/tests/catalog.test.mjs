@@ -74,7 +74,7 @@ const OWN_CHANGES = {
   // Self-Improvement runs unattended on a copy of LittleWhale's own code (docs/self-improvement.md). Its turns are
   // long: a coder's whole change, and a specialist's whole turn as one tool call of the coordinator, who repeats the
   // same call. Nothing asks a person. The project's tools are read from the user's home, and its tests use the
-  // loopback interface. Changes start from LittleWhale's source and their branches go back there. A new conversation
+  // loopback interface. Changes start from LittleWhale's source and their branches go back there, ten waiting for review at most. A new conversation
   // starts every cycle, so old ones are not kept forever, and the cycle's state is in files, not the swarm's memory.
   "Self-Improvement": [
     "step-limit.maxSteps",
@@ -89,6 +89,7 @@ const OWN_CHANGES = {
     "network-egress.shellNetwork",
     "pull-requests.upstream",
     "pull-requests.branchPrefix",
+    "pull-requests.maxOpen",
     "session-store.retentionDays",
   ],
 };

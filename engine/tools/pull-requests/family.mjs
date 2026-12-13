@@ -2,7 +2,8 @@
 // prepares the working folder for a new change, `pull_request_create` commits it to a new branch and records it,
 // and `pull_request_list` and `pull_request_read` show what is recorded, with states that follow git. The working
 // folder is the environment, a git repository; the pull-requests feature's options name the upstream, the base
-// branch, the branch prefix, the author, and where the engine's host keeps the records (settings.mjs). The family's
+// branch, the branch prefix, the author, how many pull requests may be open at once, and where the engine's host
+// keeps the records (settings.mjs). The family's
 // plugin (plugin.mjs) runs the tools; every tool needs git.
 import { pullRequestSettings } from "../../features/pull-requests/settings.mjs";
 import { homeOf } from "../../features/skills/config.mjs";
@@ -93,9 +94,9 @@ export default {
    * @param {{ definition: import("../../definition/types.mjs").Definition, tools: string[], options: Record<string, any>, paths: { environment: string, swarmMemory: string } }} input
    */
   compile({ tools, options, paths }) {
-    const { upstream, baseBranch, authorName, authorEmail } = pullRequestSettings(options?.["pull-requests"], { home: homeOf(paths), environment: paths.environment });
+    const { upstream, baseBranch, authorName, authorEmail, maxOpen } = pullRequestSettings(options?.["pull-requests"], { home: homeOf(paths), environment: paths.environment });
     return {
-      preset: [{ id: "littlewhale-pull-requests", name: PLUGIN, config: { environment: paths.environment, tools: [...tools], settings: { upstream, baseBranch, authorName, authorEmail } } }],
+      preset: [{ id: "littlewhale-pull-requests", name: PLUGIN, config: { environment: paths.environment, tools: [...tools], settings: { upstream, baseBranch, authorName, authorEmail, maxOpen } } }],
       surface: Object.fromEntries(tools.map((id) => [id, { from: id }])),
     };
   },

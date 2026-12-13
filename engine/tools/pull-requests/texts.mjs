@@ -63,13 +63,65 @@ function cut(text, limit, lines) {
  * @param {{ repository: string, commit: string, subject: string, base: string, stash: { files: number, message: string } | null, open: number }} input
  * @returns {string}
  */
-export function startText({ repository, commit, subject, base, stash, open }) {
+export function startText({ repository, commit, subject, base, stash, open, maxOpen = null }) {
   return [
     `Ready for a new change in ${repository}.`,
     `Commit: ${short(commit)} ${subject} (branch ${base})`,
     stash ? `Stashed: ${stash.files} file(s), as ${JSON.stringify(stash.message)}` : "Stashed: nothing",
-    `Open pull requests: ${open}`,
+    openLine(open, maxOpen),
   ].join("\n");
+}
+
+/**
+ * The last line of `pull_request_start`'s result when the maxOpen option sets no limit.
+ * @param {number} open
+ * @returns {string}
+ */
+export function openText(open) {
+  return `Open pull requests: ${open}`;
+}
+
+/**
+ * The last line of `pull_request_start`'s result when fewer pull requests are open than maxOpen allows.
+ * @param {number} open
+ * @param {number} maxOpen
+ * @returns {string}
+ */
+export function openBelowLimitText(open, maxOpen) {
+  return `Open pull requests: ${open} of at most ${maxOpen}`;
+}
+
+/**
+ * The last line of `pull_request_start`'s result when as many pull requests are open as maxOpen allows, or more: the
+ * start succeeded, but a create would be refused.
+ * @param {number} open
+ * @param {number} maxOpen
+ * @returns {string}
+ */
+export function openAtLimitText(open, maxOpen) {
+  return `Open pull requests: ${open} of at most ${maxOpen}. No more can be published until one is merged or closed: do not start a change now.`;
+}
+
+/**
+ * The line of `pull_request_start`'s result that counts the open pull requests, against maxOpen when it is set.
+ * @param {number} open
+ * @param {number | null} maxOpen
+ * @returns {string}
+ */
+export function openLine(open, maxOpen) {
+  if (maxOpen === null || maxOpen === undefined) return openText(open);
+  return open >= maxOpen ? openAtLimitText(open, maxOpen) : openBelowLimitText(open, maxOpen);
+}
+
+/**
+ * Sent by `pull_request_create`, and by the host when it would give out a number, when as many pull requests are open
+ * as maxOpen allows, or more: nothing was committed and no branch was made.
+ * @param {number} open
+ * @param {number} maxOpen
+ * @returns {string}
+ */
+export function tooManyOpenText(open, maxOpen) {
+  return `${open} pull requests are open, and at most ${maxOpen} may wait for review. Nothing was published, and the change is still in the working folder. Try again once one is merged or closed.`;
 }
 
 /**

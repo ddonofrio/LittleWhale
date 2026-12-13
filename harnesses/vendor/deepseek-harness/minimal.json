@@ -490,7 +490,8 @@
       "baseBranch": "",
       "branchPrefix": "",
       "authorName": "LittleWhale",
-      "authorEmail": "agent@littlewhale.invalid"
+      "authorEmail": "agent@littlewhale.invalid",
+      "maxOpen": null
     }
   },
   "agentOptions": {}

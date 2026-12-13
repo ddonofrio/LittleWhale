@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { createPullRequest, startChange } from "./operations.mjs";
 import { DIFF_CUT_LINE, MAX_DIFF_BYTES } from "./record.mjs";
 import { isolatedArgv } from "./plugin.mjs";
+import { openAtLimitText, openBelowLimitText, tooManyOpenText } from "./texts.mjs";
 
 const HEAD = "a".repeat(40);
 const OK = (stdout = "") => ({ exitCode: 0, stdout, stderr: "" });
@@ -172,6 +173,48 @@ test("pull_request_create sends the host a patch already cut to what a record ke
   const sent = requests.find((request) => request.op === "finish").params.diff;
   assert.ok(Buffer.byteLength(sent) <= MAX_DIFF_BYTES + DIFF_CUT_LINE.length + 1);
   assert.ok(sent.endsWith(`${DIFF_CUT_LINE}\n`));
+});
+
+/** A host's list of `open` pull requests, numbered from 1, whose branches the rules say exist. */
+const openItems = (count, environment) => ({
+  repository: { name: "env", path: environment },
+  items: Array.from({ length: count }, (_, index) => ({ number: count - index, state: "open", branch: `${count - index}-x`, base: "main", baseCommit: "b".repeat(40), commit: "d".repeat(40) })),
+});
+
+/** Rules under which no open pull request's change is in its base and every branch is still there. */
+const stillOpen = [
+  [["merge-base", "--is-ancestor", "d".repeat(40)], () => NO()],
+  [["cherry"], () => OK("+ dddd\n")],
+];
+
+test("pull_request_start counts the open pull requests against maxOpen", async (t) => {
+  for (const [count, line] of [[1, openBelowLimitText(1, 2)], [2, openAtLimitText(2, 2)]]) {
+    const branches = Array.from({ length: count }, (_, index) => `refs/heads/${index + 1}-x`);
+    const { io } = fakeIo(t, { rules: [...stillOpen, ...refs("refs/heads/main", "HEAD", ...branches)], hosts: { list: () => openItems(count, io.environment) }, settings: { maxOpen: 2 } });
+    assert.equal((await startChange(io)).split("\n").at(-1), line);
+  }
+});
+
+test("pull_request_create at maxOpen is refused before anything is staged, committed, or branched", async (t) => {
+  const { io, calls, requests } = fakeIo(t, {
+    rules: [...stillOpen, ...refs("refs/heads/main", "HEAD", "refs/heads/1-x", "refs/heads/2-x"), ...createRules()],
+    hosts: { ...reserved, list: () => openItems(2, io.environment) },
+    settings: { maxOpen: 2 },
+  });
+  await assert.rejects(createPullRequest(io, { title: "Add a", body: "Why." }), (error) => error.code === "TOO_MANY_OPEN" && error.message === tooManyOpenText(2, 2));
+  assert.equal(calls.some((args) => ["add", "commit", "reset"].includes(args[0]) || (args[0] === "checkout" && args.includes("-b"))), false);
+  assert.equal(requests.some((request) => request.op === "begin"), false);
+});
+
+test("pull_request_create frees the place of a pull request whose branch was merged, before it counts", async (t) => {
+  const { io, requests } = fakeIo(t, {
+    rules: [[["merge-base", "--is-ancestor", "d".repeat(40)], () => OK()], ...createRules()],
+    hosts: { ...reserved, list: () => openItems(2, io.environment) },
+    settings: { maxOpen: 2 },
+  });
+  await createPullRequest(io, { title: "Add a", body: "Why." });
+  assert.deepEqual(requests.find((request) => request.op === "states").params, { changes: [{ number: 2, state: "merged" }, { number: 1, state: "merged" }] });
+  assert.ok(requests.some((request) => request.op === "begin"));
 });
 
 test("isolatedArgv keeps the user's and the system's git configuration out on a POSIX host", () => {

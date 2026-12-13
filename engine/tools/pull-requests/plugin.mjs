@@ -58,7 +58,7 @@ export function pullRequestTool(id) {
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
- * @param {{ environment: string, tools: string[], settings: { upstream: string | null, baseBranch: string, authorName: string, authorEmail: string } }} config
+ * @param {{ environment: string, tools: string[], settings: { upstream: string | null, baseBranch: string, authorName: string, authorEmail: string, maxOpen: number | null } }} config
  */
 export async function apply(ctx, config) {
   const [{ defineTool }, { HarnessError }] = await Promise.all([importDsh("core/tools/lib/index.js"), importDsh("llm/llm/lib/index.js")]);

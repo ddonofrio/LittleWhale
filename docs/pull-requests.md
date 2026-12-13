@@ -41,9 +41,13 @@ git branch -D 12-reject-an-empty-workflow-name              # reject it
 
 The commits are authored by **LittleWhale** at `agent@littlewhale.invalid` unless you set another **Commit author**; agents' commits skip hooks and signing.
 
+## How many may wait for you
+
+A workflow that publishes without end can leave more pull requests than you can review. Set **Open pull requests at most** to say how many may be open at once. Agents then see the count against it each time they start a change (`Open pull requests: 2 of at most 3`). With that many open, `pull_request_start` tells the agent that no more can be published and not to start a change, and `pull_request_create` publishes nothing: no commit and no branch are made, no record is written, and the change stays in the working folder. Publishing works again as soon as you merge or delete a branch: the tools check git themselves before they count, so you do not need to wait for a list.
+
 ## How states follow
 
-A pull request is **open**, **merged**, or **closed**, and the record keeps up with git: whenever agents list or read pull requests, an open one whose change is in the base branch (merged, squashed, or cherry-picked) becomes **merged**, and one whose branch is gone without being merged becomes **closed**. The record's file changes then, not before: a record may still say open for a branch you merged since the last list.
+A pull request is **open**, **merged**, or **closed**, and the record keeps up with git: whenever agents list, read, or start pull requests, or create one under a limit, an open one whose change is in the base branch (merged, squashed, or cherry-picked) becomes **merged**, and one whose branch is gone without being merged becomes **closed**. The record's file changes then, not before: a record may still say open for a branch you merged since the last list.
 
 A squash or a cherry-pick is found by comparing the change with git's `cherry`, which also compares the lines around it: if the base branch changed lines near the pull request's before you squashed it, the pull request still reads open, and closed once you delete its branch. Merge with `--no-ff`, or keep the branch until the list says merged.
 
@@ -58,6 +62,7 @@ In the [harness](harnesses.md#integrations), the **Pull requests** feature of th
 | **Base branch** | The branch changes start from and are meant to merge into. Empty: the branch the upstream has checked out, or `main` (else `master`, else the branch the working folder is on) without one | empty |
 | **Branch prefix** | What every branch's name starts with, such as `improve/` | empty |
 | **Commit author**, **Commit author's email** (advanced) | Who the commits are by | LittleWhale, `agent@littlewhale.invalid` |
+| **Open pull requests at most** | How many pull requests of the repository may wait for your review at once, from 1 to 1000. No limit allows any number | No limit |
 
 When the agents run under the **OS sandbox** with **What commands may read** set to **Environment and system**, they cannot read an upstream outside the run's environment: set it to **Everything**. With **.git read-only** on, the tools that write the repository fail.
 

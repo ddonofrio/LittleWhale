@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { parseRecord } from "../tools/pull-requests/record.mjs";
 import { prefixProblem } from "../tools/pull-requests/naming.mjs";
-import { invalidOptionText, NODE_CLOSED_TEXT, NOT_RESERVED_TEXT, recordExistsText, unknownRequestText } from "../tools/pull-requests/texts.mjs";
+import { invalidOptionText, NODE_CLOSED_TEXT, NOT_RESERVED_TEXT, recordExistsText, tooManyOpenText, unknownRequestText } from "../tools/pull-requests/texts.mjs";
 import { createPullRequests, deliveryArgs } from "./pull-requests.mjs";
 
 const SHA = (letter) => letter.repeat(40);
@@ -19,7 +19,7 @@ function places(t) {
 }
 
 /** Settings as settings.mjs resolves them. */
-const settings = (where, extra = {}) => ({ folder: join(where.home, "pull-requests"), upstream: null, baseBranch: "", branchPrefix: "", authorName: "LittleWhale", authorEmail: "agent@littlewhale.invalid", ...extra });
+const settings = (where, extra = {}) => ({ folder: join(where.home, "pull-requests"), upstream: null, baseBranch: "", branchPrefix: "", authorName: "LittleWhale", authorEmail: "agent@littlewhale.invalid", maxOpen: null, ...extra });
 
 /** A git runner that records each call and answers from `answers(args)`. */
 function fakeGit(answers = () => ({ exitCode: 0, stdout: "", stderr: "" })) {
@@ -96,6 +96,44 @@ test("pull requests of one repository are created one at a time", async (t) => {
   const second = store.request(context, { op: "begin", title: "Second" });
   await store.request(context, { op: "finish", token: first.token, record: RECORD("First"), diff: "" });
   assert.equal((await second).number, 2);
+});
+
+test("with maxOpen pull requests open, a begin is refused without a number, a lock, or a git command", async (t) => {
+  const where = places(t);
+  const { git, calls } = fakeGit();
+  const store = createPullRequests({ git });
+  const context = { node: "n1", environment: where.environment, settings: settings(where, { maxOpen: 2 }) };
+  await publish(store, context, "One");
+  await publish(store, context, "Two");
+  await assert.rejects(store.request(context, { op: "begin", title: "Three" }), (error) => {
+    assert.equal(error.code, "TOO_MANY_OPEN");
+    assert.equal(error.message, tooManyOpenText(2, 2));
+    return true;
+  });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(readdirSync(join(where.home, "pull-requests", "LittleWhale")).filter((name) => name.endsWith(".md")).length, 2);
+  // The lock was given back: a record that leaves the open state frees a place for the next begin.
+  const { items } = await store.request(context, { op: "list" });
+  await store.request(context, { op: "states", changes: [{ number: items[0].number, state: "merged" }] });
+  assert.equal((await store.request(context, { op: "begin", title: "Three" })).number, 3);
+});
+
+test("without maxOpen, any number of pull requests may be open", async (t) => {
+  const where = places(t);
+  const store = createPullRequests({ git: fakeGit().git });
+  const context = { node: "n1", environment: where.environment, settings: settings(where, { maxOpen: null }) };
+  for (const title of ["One", "Two", "Three"]) await publish(store, context, title);
+  assert.equal((await store.request(context, { op: "begin", title: "Four" })).number, 4);
+});
+
+test("two begins at the limit's edge: the second waits for the first's record and is refused", async (t) => {
+  const where = places(t);
+  const store = createPullRequests({ git: fakeGit().git });
+  const context = { node: "n1", environment: where.environment, settings: settings(where, { maxOpen: 1 }) };
+  const first = await store.request(context, { op: "begin", title: "First" });
+  const second = store.request({ ...context, node: "n2" }, { op: "begin", title: "Second" });
+  await store.request(context, { op: "finish", token: first.token, record: RECORD("First"), diff: "" });
+  await assert.rejects(second, (error) => error.code === "TOO_MANY_OPEN" && error.message === tooManyOpenText(1, 1));
 });
 
 test("a held number is let go when its node closes", async (t) => {

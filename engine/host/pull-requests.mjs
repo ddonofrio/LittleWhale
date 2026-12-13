@@ -5,7 +5,9 @@
 // path and the last number given. Each pull request is `<NNNN>-<slug>.md` and `<NNNN>-<slug>.diff`, created
 // exclusively and never overwritten; only a state change rewrites the `.md` file's state and update time. The host
 // creates the pull requests of one repository one at a time: `begin` takes the repository's lock and a number, and
-// `finish` (delivery, then the record) or `abort` gives it back. Delivery is the one git command the host runs
+// `finish` (delivery, then the record) or `abort` gives it back. Under the lock, `begin` refuses when the records
+// in state open are as many as the maxOpen option allows, so two nodes cannot both pass the limit; the family's
+// tools bring the states up to date from git first. Delivery is the one git command the host runs
 // unconfined, in the upstream: a fetch of the branch from the working folder. The host builds the branch name
 // itself. It answers the pull-requests family's bridge requests (`list`, `read`, `states`, `begin`, `finish`,
 // `abort`), and keeps in memory the base each working folder's last start chose (`start`, `base`), so a create uses
@@ -18,7 +20,7 @@ import { basename, join } from "node:path";
 import { branchName, prefixProblem, recordName } from "../tools/pull-requests/naming.mjs";
 import { parseRecord, recordText, STATES, storedDiff, withState } from "../tools/pull-requests/record.mjs";
 import {
-  branchExistsReason, deliveryFailedText, fetchExitReason, gitReason, invalidOptionText, NODE_CLOSED_TEXT, NOT_RESERVED_TEXT, notFoundText, PullRequestError, recordExistsText, unknownRequestText,
+  branchExistsReason, deliveryFailedText, fetchExitReason, gitReason, invalidOptionText, NODE_CLOSED_TEXT, NOT_RESERVED_TEXT, notFoundText, PullRequestError, recordExistsText, tooManyOpenText, unknownRequestText,
 } from "../tools/pull-requests/texts.mjs";
 import { GIT_ENV } from "../tools/repos/git.mjs";
 
@@ -190,6 +192,11 @@ export function createPullRequests({ git = runGit, now = () => new Date(), lockT
     try {
       if ((closings.get(context.node) ?? 0) !== closed) throw new PullRequestError("NODE_CLOSED", NODE_CLOSED_TEXT);
       const place = await folderOf(context.settings.folder, repository, true);
+      const maxOpen = context.settings.maxOpen ?? null;
+      if (maxOpen !== null) {
+        const open = (await recordsOf(place)).filter((record) => record.state === "open").length;
+        if (open >= maxOpen) throw new PullRequestError("TOO_MANY_OPEN", tooManyOpenText(open, maxOpen));
+      }
       const numbers = (await readdir(place.path)).map(numberOf).filter((number) => number !== null);
       // A number whose branch the working folder already has (left by a create that did not finish) is skipped.
       const taken = new Set(Array.isArray(params.branches) ? params.branches.map(String) : []);

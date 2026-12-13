@@ -22,15 +22,15 @@ test("the tools mount one plugin with the defaults when the feature is not part 
   assert.deepEqual(out.preset, [{
     id: "littlewhale-pull-requests",
     name: PLUGIN,
-    config: { environment: "/env", tools: ["pull_request_start", "pull_request_create"], settings: { upstream: null, baseBranch: "", authorName: "LittleWhale", authorEmail: "agent@littlewhale.invalid" } },
+    config: { environment: "/env", tools: ["pull_request_start", "pull_request_create"], settings: { upstream: null, baseBranch: "", authorName: "LittleWhale", authorEmail: "agent@littlewhale.invalid", maxOpen: null } },
   }]);
   assert.deepEqual(out.surface, { pull_request_start: { from: "pull_request_start" }, pull_request_create: { from: "pull_request_create" } });
 });
 
-test("the plugin is given the feature's upstream, resolved, and its base branch and author", () => {
-  const options = { "pull-requests": { upstream: "<source>", baseBranch: "main", authorName: "Orca", authorEmail: "orca@pod.invalid", branchPrefix: "improve/" } };
+test("the plugin is given the feature's upstream, resolved, its base branch and author, and maxOpen", () => {
+  const options = { "pull-requests": { upstream: "<source>", baseBranch: "main", authorName: "Orca", authorEmail: "orca@pod.invalid", branchPrefix: "improve/", maxOpen: 5 } };
   const { settings } = family.compile({ tools: ["pull_request_list"], options, paths: PATHS }).preset[0].config;
-  assert.deepEqual(settings, { upstream: SOURCE_ROOT, baseBranch: "main", authorName: "Orca", authorEmail: "orca@pod.invalid" });
+  assert.deepEqual(settings, { upstream: SOURCE_ROOT, baseBranch: "main", authorName: "Orca", authorEmail: "orca@pod.invalid", maxOpen: 5 });
 });
 
 test("each tool's description and parameters come from the library", () => {

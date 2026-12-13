@@ -11,7 +11,7 @@ import { storedDiff } from "./record.mjs";
 import { changedFiles } from "./status.mjs";
 import {
   alreadyPublishedText, createdText, gitFailedText, gitReason, listText, NO_COMMIT_TEXT, noBaseText, NOT_A_REPOSITORY_TEXT, nothingToPublishText, PullRequestError, readText, startText, stashMessage,
-  unstashableText, upstreamNoBaseText, upstreamUnavailableText,
+  tooManyOpenText, unstashableText, upstreamNoBaseText, upstreamUnavailableText,
 } from "./texts.mjs";
 
 /** The engine's own folder in an environment, which is never part of a change. */
@@ -64,7 +64,7 @@ const UNREADABLE = /does not appear to be a git repository|Could not read from r
  * @property {(args: string[], options?: { cwd?: string }) => Promise<GitResult>} git  runs git, in the working folder unless `cwd` says
  * @property {(op: string, params?: object) => Promise<any>} host  a request to the engine's host
  * @property {string} environment  the working folder, as a real path
- * @property {{ upstream: string | null, baseBranch: string, authorName: string, authorEmail: string }} settings
+ * @property {{ upstream: string | null, baseBranch: string, authorName: string, authorEmail: string, maxOpen?: number | null }} settings
  * @property {() => Date} now
  */
 
@@ -205,7 +205,12 @@ export async function startChange(io) {
   // The host keeps the base, so the create that follows starts from it even if the upstream switches branches.
   await io.host("start", { base, commit });
   const { repository, items } = await refreshed(io);
-  return startText({ repository: repository.name, commit, subject, base, stash, open: items.filter((item) => item.state === "open").length });
+  return startText({ repository: repository.name, commit, subject, base, stash, open: openCount(items), maxOpen: io.settings.maxOpen ?? null });
+}
+
+/** How many of a repository's pull requests are open. */
+function openCount(items) {
+  return items.filter((item) => item.state === "open").length;
 }
 
 /** The command-line settings that make the options' author the author and committer, with no signing or hooks. */
@@ -224,6 +229,13 @@ export async function createPullRequest(io, args) {
   await checkPlaces(io);
   const { run, must } = gitOf(io);
   if (!(await hasCommit(io))) throw new PullRequestError("NO_COMMIT", NO_COMMIT_TEXT);
+  // With a limit, the states are brought up to date first, so a merged or deleted branch frees its place, and the
+  // create is refused before anything is staged. The host checks again under its lock, where it gives out the number.
+  const maxOpen = io.settings.maxOpen ?? null;
+  if (maxOpen !== null) {
+    const open = openCount((await refreshed(io)).items);
+    if (open >= maxOpen) throw new PullRequestError("TOO_MANY_OPEN", tooManyOpenText(open, maxOpen));
+  }
   // The base the last start chose, while the working folder still descends from its commit; else it is found again.
   const remembered = await io.host("base");
   let base;

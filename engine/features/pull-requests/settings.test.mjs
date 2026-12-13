@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULTS, pullRequestSettings, resolvePlace, SOURCE_ROOT } from "./settings.mjs";
+import { DEFAULTS, maxOpenOf, pullRequestSettings, resolvePlace, SOURCE_ROOT } from "./settings.mjs";
 
 const PLACES = { home: "/engine", environment: "/env", user: "/me" };
 
@@ -27,6 +27,7 @@ test("the settings take the defaults when the feature is not part of the harness
     branchPrefix: "",
     authorName: "LittleWhale",
     authorEmail: "agent@littlewhale.invalid",
+    maxOpen: null,
   });
   assert.equal(DEFAULTS.pullRequestsFolder, "<home>/pull-requests");
 });
@@ -35,10 +36,18 @@ test("empty texts take the defaults, and set ones are used, trimmed", () => {
   const empty = { pullRequestsFolder: "", upstream: "  ", baseBranch: "", branchPrefix: "", authorName: "", authorEmail: "" };
   assert.deepEqual(pullRequestSettings(empty, PLACES), pullRequestSettings({}, PLACES));
   const set = { pullRequestsFolder: "~/prs", upstream: "/work/app", baseBranch: " develop ", branchPrefix: "improve/", authorName: "Orca", authorEmail: "orca@pod.invalid" };
-  assert.deepEqual(pullRequestSettings(set, PLACES), { folder: "/me/prs", upstream: "/work/app", baseBranch: "develop", branchPrefix: "improve/", authorName: "Orca", authorEmail: "orca@pod.invalid" });
+  assert.deepEqual(pullRequestSettings(set, PLACES), { folder: "/me/prs", upstream: "/work/app", baseBranch: "develop", branchPrefix: "improve/", authorName: "Orca", authorEmail: "orca@pod.invalid", maxOpen: null });
 });
 
 test("an upstream that is the working folder itself is no upstream", () => {
   assert.equal(pullRequestSettings({ upstream: "/env" }, PLACES).upstream, null);
   assert.equal(pullRequestSettings({ upstream: "." }, PLACES).upstream, null);
+});
+
+test("maxOpen is read as a limit from 1 to 1000, and anything else is no limit", () => {
+  assert.equal(pullRequestSettings({ maxOpen: 3 }, PLACES).maxOpen, 3);
+  assert.equal(pullRequestSettings({ maxOpen: null }, PLACES).maxOpen, null);
+  assert.equal(maxOpenOf(1), 1);
+  assert.equal(maxOpenOf(1000), 1000);
+  for (const value of [undefined, null, 0, -1, 1001, 1.5, "3", Number.NaN]) assert.equal(maxOpenOf(value), null, String(value));
 });

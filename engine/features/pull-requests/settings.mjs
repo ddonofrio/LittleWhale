@@ -1,5 +1,6 @@
 // The pull-requests feature's options, read as the family's tools and the engine's host use them: where the records
-// are kept, the upstream repository, the base branch, the branch prefix, and the commits' author. A place resolves
+// are kept, the upstream repository, the base branch, the branch prefix, the commits' author, and how many pull
+// requests may be open at once. A place resolves
 // `<home>` to the engine's home, `~` to the user's, and `<source>` to the root of the repository that holds this
 // engine; a relative records folder is inside the engine's home, a relative upstream inside the working folder.
 // Pure: it reads no file. It decides nothing about git.
@@ -18,7 +19,11 @@ export const DEFAULTS = {
   branchPrefix: "",
   authorName: "LittleWhale",
   authorEmail: "agent@littlewhale.invalid",
+  maxOpen: null,
 };
+
+/** The range of maxOpen, as the feature declares it: one open pull request at least, a thousand at most. */
+export const MAX_OPEN_RANGE = { min: 1, max: 1000 };
 
 /**
  * @typedef {object} PullRequestSettings
@@ -28,6 +33,7 @@ export const DEFAULTS = {
  * @property {string} branchPrefix
  * @property {string} authorName
  * @property {string} authorEmail
+ * @property {number | null} maxOpen  how many pull requests may be open at once; null for any number
  */
 
 /**
@@ -68,5 +74,16 @@ export function pullRequestSettings(options, places) {
     branchPrefix: text("branchPrefix"),
     authorName: text("authorName"),
     authorEmail: text("authorEmail"),
+    maxOpen: maxOpenOf(options?.maxOpen),
   };
+}
+
+/**
+ * The maxOpen option as a limit: an integer in its range, else null (no limit). The definition refuses any other
+ * value before a node opens; this keeps a value that slipped past from limiting anything.
+ * @param {unknown} value
+ * @returns {number | null}
+ */
+export function maxOpenOf(value) {
+  return Number.isInteger(value) && value >= MAX_OPEN_RANGE.min && value <= MAX_OPEN_RANGE.max ? value : null;
 }
