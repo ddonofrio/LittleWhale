@@ -1,0 +1,479 @@
+// Everything a Kanban board does with git, for the server to call: the directory it is given made ready (a
+// repository, with working rules when it has none), a branch and a linked worktree per ticket that has work, in
+// LittleWhale's home and never inside the person's directory, the worktree closed without losing what it holds,
+// fast-forwards, the folder a merger works in, a branch's state, and who authors a board's commits. It decides
+// nothing about the board (web/public/board.js does) and keeps no state but a queue per repository, shared by every
+// instance and keyed by the repository's real path, so two calls never run git in the same repository at once.
+//
+// Every command runs git without a shell, with a timeout, in an environment that reads neither the machine's nor the
+// user's git configuration (only the person's identity is read from it, by `authorFor`), and with the repository's
+// hooks and fsmonitor switched off: the server runs outside every sandbox. Branch names are made by code (an id and
+// a slug), refs are passed as `refs/heads/<name>` or commit ids, and paths come after `--`, so nothing a model wrote
+// can be read as an option. Nothing here rewrites history; a branch is deleted only by `close` with `keepBranch:
+// false`, and only the ticket's own branch. Of the person's repository it changes only what the board made: its
+// branches, its worktrees under LittleWhale's home (a stale record of the person's own is never pruned), the rules
+// commit, and fast-forwards. A worktree in the middle of a merge, a cherry-pick, a revert, or a rebase is never
+// committed nor removed.
+import { execFile } from "node:child_process";
+import { lstat, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
+import { slugOf } from "../engine/tools/pull-requests/naming.mjs";
+
+/** LittleWhale's identity, the author of what a team had the idea of and the committer of every board commit. */
+export const LITTLEWHALE = { name: "LittleWhale", email: "agent@littlewhale.invalid" };
+/** The trailer of a commit whose author is the person. */
+export const TRAILER = `Co-authored-by: ${LITTLEWHALE.name} <${LITTLEWHALE.email}>`;
+/** The branch an empty directory's new repository starts on. */
+export const DEFAULT_BRANCH = "main";
+/** The files that say a project has rules of its own, at the top of its repository. */
+export const INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
+/** Where a ticket's branch lives: `kanban/<ticket id>-<slug of its title>`. */
+export const BRANCH_PREFIX = "kanban/";
+/** How long one git command may take: a local branch, worktree, or commit takes seconds. */
+export const GIT_TIMEOUT = 2 * 60 * 1000;
+/** The most a git command may print, so a runaway output cannot fill memory. */
+const GIT_OUTPUT_BYTES = 16 * 1024 * 1024;
+/** Configuration every command runs with: no hook, no fsmonitor program, no signing prompt, paths as they are. */
+const SETTINGS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false", "-c", "core.quotePath=false"];
+/** An id a branch or a folder is made from: a board's or a ticket's. */
+const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
+
+const RULES_MESSAGE = "Add the project's working rules\n\nWritten by LittleWhale's Kanban board from its template, because the project had no AGENTS.md or CLAUDE.md.";
+const START_MESSAGE = "Start the repository";
+/** What a git folder holds while an operation is stopped half-way, and its name. */
+const OPERATIONS = [
+  ["MERGE_HEAD", "a merge"],
+  ["CHERRY_PICK_HEAD", "a cherry-pick"],
+  ["REVERT_HEAD", "a revert"],
+  ["rebase-merge", "a rebase"],
+  ["rebase-apply", "a rebase"],
+  ["BISECT_LOG", "a bisect"],
+];
+/** The queue of each repository, by its real path, for every instance. */
+const QUEUES = new Map();
+const LEFT_MESSAGE = (actor) => `Work left uncommitted by ${actor}\n\nThe ticket's worktree was closed with these changes in it; LittleWhale committed them so that they are not lost.`;
+
+/** A failure with a sentence that says what is wrong and what to do; public functions answer it as a value. */
+class WorkspaceError extends Error {}
+const fail = (message) => {
+  throw new WorkspaceError(message);
+};
+
+const checkId = (id) => (typeof id === "string" && ID.test(id) ? id : fail(`${JSON.stringify(id)} is not a valid id for a branch or a folder: use letters, digits, "-", and "_".`));
+
+/**
+ * A ticket's branch: `kanban/<id>-<slug of the title>`, at most 98 characters, valid for git, never an option.
+ * @param {{ id: string, title: string }} ticket
+ * @returns {string}
+ */
+export function branchName(ticket) {
+  checkTicket(ticket);
+  return `${BRANCH_PREFIX}${ticket.id}-${slugOf(ticket.title ?? "")}`;
+}
+
+/** A ticket as this module needs it: an object with a valid id and a title that is text (or none). */
+function checkTicket(ticket) {
+  if (!ticket || typeof ticket !== "object") fail("A ticket is needed: an object with an id and a title.");
+  checkId(ticket.id);
+  if (ticket.title != null && typeof ticket.title !== "string") fail(`The title of the ticket ${ticket.id} is not text.`);
+  return ticket;
+}
+
+const identityEnv = (author, committer = LITTLEWHALE) => ({ GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_NAME: committer.name, GIT_COMMITTER_EMAIL: committer.email });
+
+/** The process's environment without git's own variables, which could point git at another repository. */
+const withoutGit = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+
+/** The environment of every command: no configuration of the machine's or the user's, LittleWhale as the identity. */
+const cleanEnv = (extra = {}) => ({ ...withoutGit(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1", LC_ALL: "C", ...identityEnv(LITTLEWHALE), ...extra });
+
+/**
+ * Run git with an argument list, no shell, a timeout.
+ * @param {string[]} args
+ * @param {{ cwd: string, env: object, timeout: number }} options
+ * @returns {Promise<{ code: number | null, stdout: string, stderr: string }>}
+ */
+export function runGit(args, { cwd, env, timeout }) {
+  return new Promise((done) => {
+    execFile("git", args, { cwd, env, timeout, killSignal: "SIGKILL", maxBuffer: GIT_OUTPUT_BYTES }, (error, stdout, stderr) => {
+      const code = error ? (typeof error.code === "number" ? error.code : null) : 0;
+      done({ code, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") || (error && code === null ? (error.killed ? `timed out after ${timeout} ms` : error.message) : "") });
+    });
+  });
+}
+
+/** A path's real form, or for a path that does not exist yet, its folder's real form and its name. */
+async function real(path) {
+  try {
+    return await realpath(path);
+  } catch {
+    const parent = dirname(path);
+    return parent === path ? path : join(await real(parent), basename(path));
+  }
+}
+
+/** What a folder holds, or null when it does not exist. */
+const entriesOf = (folder) => readdir(folder).catch((error) => (error.code === "ENOENT" ? null : error.code === "ENOTDIR" ? fail(`${folder} is a file, not a folder.`) : Promise.reject(error)));
+const present = (path) => lstat(path).then(() => true, () => false);
+
+/** The entries of a `git status --porcelain -z`, `{ code, path }`, a renamed or copied file under both names. */
+function statusEntries(stdout) {
+  const fields = stdout.split("\0");
+  const entries = [];
+  for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
+    if (field.length < 4) continue;
+    const code = field.slice(0, 2);
+    entries.push({ code, path: field.slice(3) });
+    if (code[0] === "R" || code[0] === "C") entries.push({ code, path: fields[++index] });
+  }
+  return entries;
+}
+const statusPaths = (stdout) => statusEntries(stdout).map((entry) => entry.path);
+const insideSentence = (dir, found) => `${dir} is inside the repository ${found}; give the board ${found} itself, or an empty folder.`;
+
+/** A rules file's path, checked: relative, inside the directory, not in its git folder. */
+function rulesPath(path) {
+  const clean = typeof path === "string" && !isAbsolute(path) ? normalize(path) : "";
+  if (!clean || clean.startsWith("..") || clean.split(sep).some((part) => part === ".git" || part === "..") || clean === ".") fail(`The rules file ${JSON.stringify(path)} cannot be written: give a path inside the directory, outside .git.`);
+  return clean.split(sep).join("/");
+}
+
+/**
+ * A board's workspaces.
+ * @param {{ run?: typeof runGit, home: string, identity?: { name: string, email: string } | ((folder?: string) => Promise<{ name: string, email: string } | null>), timeout?: number }} input
+ *   `run` runs git (injected so tests can fake it); `home` is LittleWhale's home; `identity` is the person's git
+ *   identity, or how to read it (by default, `git config user.name` and `user.email` with the person's configuration).
+ */
+export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT }) {
+  const homeFolder = resolve(home);
+  /** Where every board's work folders are, in its real form. */
+  const boardsRoot = () => real(join(homeFolder, "boards"));
+
+  /** Run git; a code outside `ok` is a failure with git's first line of error. */
+  async function git(cwd, args, { env, ok = [0] } = {}) {
+    const result = await run([...SETTINGS, ...args], { cwd, env: env ?? cleanEnv(), timeout });
+    if (!ok.includes(result.code)) {
+      const said = (result.stderr || result.stdout).trim().split("\n")[0] || `exit code ${result.code}`;
+      const lock = result.code === null ? "; git was stopped and may have left a lock file (index.lock, or a ref's .lock) in the repository's .git folder: remove it once no git command runs there" : "";
+      fail(`git ${args[0]} failed in ${cwd}: ${said}${lock}`);
+    }
+    return result;
+  }
+
+  /** One call at a time per repository, whatever its spelling; a sentence for every failure this module foresees. */
+  function serial(folder, work, answer = (message) => ({ error: message })) {
+    const mine = Promise.resolve()
+      .then(() => (typeof folder === "string" && folder ? real(resolve(folder)) : fail("A folder is needed: the board's directory.")))
+      .then((key) => {
+        const before = QUEUES.get(key) ?? Promise.resolve();
+        const done = before.then(work);
+        const tail = done.catch(() => {});
+        QUEUES.set(key, tail);
+        tail.then(() => QUEUES.get(key) === tail && QUEUES.delete(key));
+        return done;
+      });
+    return mine.catch((error) => (error instanceof WorkspaceError ? answer(error.message) : Promise.reject(error)));
+  }
+
+  /** The repository's top folder: `folder` itself, which must be one. */
+  async function top(folder) {
+    const dir = await real(resolve(folder));
+    const result = await git(dir, ["rev-parse", "--show-toplevel"], { ok: [0, 128] }).catch(() => ({ code: 128 }));
+    if (result.code !== 0) fail(`${dir} is not a git repository; the board prepares it first.`);
+    const found = await real(result.stdout.trim());
+    if (found !== dir) fail(insideSentence(dir, found));
+    return dir;
+  }
+
+  /** The commit a branch names, or null. */
+  async function sha(dir, branch) {
+    if (typeof branch !== "string" || !branch || branch.startsWith("-") || /[\0\s]/.test(branch)) fail(`${JSON.stringify(branch)} is not a branch name.`);
+    const result = await git(dir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], { ok: [0, 1, 128] });
+    return result.code === 0 ? result.stdout.trim() : null;
+  }
+  const need = async (dir, branch) => (await sha(dir, branch)) ?? fail(`The branch ${branch} does not exist.`);
+  const ancestor = async (dir, a, b) => (await git(dir, ["merge-base", "--is-ancestor", a, b], { ok: [0, 1] })).code === 0;
+
+  /**
+   * The worktrees, the main one first: `{ path, branch }`, `path` real. A board's worktree whose folder is gone is
+   * removed from git's records first; a stale record of the person's own (a disk not mounted) is left as it is.
+   */
+  async function worktrees(dir) {
+    const { stdout } = await git(dir, ["worktree", "list", "--porcelain", "-z"]);
+    const list = [];
+    let current = null;
+    for (const field of stdout.split("\0")) {
+      if (!field) {
+        if (current) list.push(current);
+        current = null;
+      } else if (field.startsWith("worktree ")) current = { path: await real(field.slice(9)), recorded: field.slice(9), branch: null, prunable: false };
+      else if (field.startsWith("branch refs/heads/") && current) current.branch = field.slice(18);
+      else if (field.startsWith("prunable") && current) current.prunable = true;
+    }
+    if (current) list.push(current);
+    const boards = (await boardsRoot()) + sep;
+    const kept = [];
+    for (const item of list) {
+      if (item.prunable && item !== list[0] && item.path.startsWith(boards)) await git(dir, ["worktree", "remove", "--", item.recorded]);
+      else kept.push({ path: item.path, branch: item.branch });
+    }
+    return kept;
+  }
+
+  /**
+   * A ticket's work folder, `<home>/boards/<board>/work/<ticket>`.
+   * @param {string} boardId
+   * @param {string} ticketId
+   * @returns {string}
+   */
+  const workFolder = (boardId, ticketId) => join(homeFolder, "boards", checkId(boardId), "work", checkId(ticketId));
+
+  /** Add a worktree on an existing branch at the ticket's work folder, which must be free. */
+  async function addWorktree(dir, target, branch) {
+    const entries = await entriesOf(target);
+    if (entries?.length) fail(`${target} exists and is not the ticket's worktree; move it away and open the ticket again.`);
+    await mkdir(dirname(target), { recursive: true });
+    await git(dir, ["worktree", "add", "--quiet", "--", target, branch]);
+  }
+
+  async function prepare(folder, { rules = [] } = {}) {
+    const dir = resolve(folder);
+    const files = rules.map((rule) => ({ path: rulesPath(rule.path), text: String(rule.text) }));
+    const entries = await entriesOf(dir);
+    let initialized = false;
+    if (!entries?.length) {
+      await mkdir(dir, { recursive: true });
+      await git(dir, ["init", "--quiet", `--initial-branch=${DEFAULT_BRANCH}`]);
+      initialized = true;
+    } else {
+      const result = await git(dir, ["rev-parse", "--show-toplevel"], { ok: [0, 128] });
+      if (result.code !== 0) fail(`${dir} holds files and is not a git repository; LittleWhale does not make a repository over them. Choose an empty folder, or run git init there yourself.`);
+      const found = await real(result.stdout.trim());
+      if (found !== (await real(dir))) fail(insideSentence(dir, found));
+    }
+    const head = await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"], { ok: [0, 1, 128] });
+    if (head.code !== 0) fail(`${dir} has no branch checked out (its HEAD is detached); check out the branch the board should work from.`);
+    const base = head.stdout.trim();
+    if (!(await sha(dir, base))) {
+      // No commit yet: an empty one, made without the index, so nothing the person staged is committed.
+      const tree = (await git(dir, ["hash-object", "-t", "tree", "-w", "--", "/dev/null"])).stdout.trim();
+      const commit = (await git(dir, ["commit-tree", tree, "-m", START_MESSAGE])).stdout.trim();
+      await git(dir, ["update-ref", `refs/heads/${base}`, commit, ""]);
+    }
+    const answer = { base, created: [], initialized, note: null };
+    // The project has rules when its last commit holds an instruction file, whatever the working tree holds.
+    const committed = (await git(dir, ["ls-tree", "--name-only", "-z", "HEAD", "--", ...INSTRUCTION_FILES])).stdout.split("\0").filter(Boolean);
+    if (committed.length || !files.length) return answer;
+    // A rules file new to the repository whose text is the template's was written by a prepare that did not finish.
+    const changes = statusEntries((await git(dir, ["status", "--porcelain", "-z", "--untracked-files=all", "--", ...files.map((file) => file.path)])).stdout);
+    const resumed = new Set();
+    for (const entry of changes) {
+      const file = files.find((item) => item.path === entry.path);
+      if (file && (entry.code === "??" || entry.code === "A ") && (await readFile(join(dir, file.path), "utf8").catch(() => null)) === file.text) resumed.add(file.path);
+    }
+    const dirty = [...new Set(changes.map((entry) => entry.path).filter((path) => !resumed.has(path)))];
+    if (dirty.length) return { ...answer, note: `Nothing was written: ${dirty.join(", ")} ${dirty.length === 1 ? "has" : "have"} uncommitted changes in ${dir}. Commit or discard them, and the board writes its rules the next time.` };
+    const uncommitted = [];
+    for (const name of INSTRUCTION_FILES) if (!resumed.has(name) && (await present(join(dir, name)))) uncommitted.push(name);
+    if (uncommitted.length) return { ...answer, note: `${uncommitted.join(" and ")} ${uncommitted.length === 1 ? "is" : "are"} in ${dir} but not committed; the board leaves the project's rules as they are.` };
+    const kept = [];
+    for (const file of files) {
+      if (resumed.has(file.path)) {
+        answer.created.push(file.path);
+        continue;
+      }
+      if (await present(join(dir, file.path))) {
+        kept.push(file.path);
+        continue;
+      }
+      await mkdir(dirname(join(dir, file.path)), { recursive: true });
+      await writeFile(join(dir, file.path), file.text);
+      answer.created.push(file.path);
+    }
+    if (kept.length) answer.note = `${kept.join(", ")} ${kept.length === 1 ? "was" : "were"} kept as ${kept.length === 1 ? "it is" : "they are"}; the board wrote only what was missing.`;
+    if (answer.created.length) {
+      await git(dir, ["add", "--", ...answer.created]);
+      await git(dir, ["commit", "--quiet", "--only", "-m", RULES_MESSAGE, "--", ...answer.created]);
+    }
+    return answer;
+  }
+
+  async function open(folder, { boardId, ticket, parentBranch = null }) {
+    checkTicket(ticket);
+    const dir = await top(folder);
+    const branch = typeof ticket.branch === "string" && ticket.branch.startsWith(`${BRANCH_PREFIX}${checkId(ticket.id)}-`) && /^[A-Za-z0-9/_-]+$/.test(ticket.branch) ? ticket.branch : branchName(ticket);
+    const target = workFolder(boardId, ticket.id);
+    const path = await real(target);
+    const list = await worktrees(dir);
+    const here = list.find((item) => item.path === path);
+    if (here) return here.branch === branch ? { branch, folder: target } : fail(`${target} holds a worktree on ${here.branch ?? "a detached HEAD"}, not on ${branch}; close the ticket's work first.`);
+    const elsewhere = list.find((item) => item.branch === branch);
+    if (elsewhere) fail(`The branch ${branch} is checked out in ${elsewhere.path}; a branch can be worked on in one folder only. Close that work first.`);
+    if (!(await sha(dir, branch))) {
+      const from = parentBranch ?? (await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"])).stdout.trim();
+      const start = (await sha(dir, from)) ?? fail(`The branch ${from} to start ${branch} from does not exist.`);
+      // An empty old value: the branch must not exist. Lost to a caller that made it meanwhile, it is used as it is.
+      const made = await git(dir, ["update-ref", `refs/heads/${branch}`, start, ""], { ok: [0, 1, 128] });
+      if (made.code !== 0 && !(await sha(dir, branch))) fail(`git update-ref failed in ${dir}: ${(made.stderr || made.stdout).trim().split("\n")[0]}`);
+    }
+    await addWorktree(dir, target, branch);
+    return { branch, folder: target };
+  }
+
+  /** Close without the queue, for `close` and `sweep`. */
+  /** What is stopped half-way in a worktree: a merge, a cherry-pick, a revert, a rebase, a bisect, conflicts. */
+  async function halfway(folder) {
+    const gitDir = (await git(folder, ["rev-parse", "--absolute-git-dir"])).stdout.trim();
+    const found = [];
+    for (const [name, what] of OPERATIONS) if (!found.includes(what) && (await present(join(gitDir, name)))) found.push(what);
+    if (!found.length && (await git(folder, ["ls-files", "--unmerged", "-z"])).stdout) found.push("a conflict");
+    return found;
+  }
+
+  async function closeIn(dir, { boardId, ticketId, keepBranch = true, actor = "an unknown actor", author = null }) {
+    const target = workFolder(boardId, ticketId);
+    const path = await real(target);
+    const here = (await worktrees(dir)).find((item) => item.path === path);
+    const answer = { removed: false, committed: null, branch: here?.branch ?? null, deleted: [] };
+    if (here) {
+      const stopped = await halfway(target);
+      if (stopped.length) fail(`${target} is in the middle of ${stopped.join(" and ")}; it was left in place, nothing committed. Finish it or abort it there (git merge --abort, for a merge), then close the ticket's work again.`);
+      const status = () => git(target, ["status", "--porcelain", "-z", "--untracked-files=all"]);
+      if ((await status()).stdout) {
+        if (!here.branch) fail(`${target} has uncommitted changes on a detached HEAD; it was left in place so that they are not lost.`);
+        if (!author?.env || typeof author.env !== "object") fail(`${target} has uncommitted changes and no author was given for their commit (an answer of authorFor); it was left in place.`);
+        const who = String(actor).replace(/\s+/g, " ").trim().slice(0, 80) || "an unknown actor";
+        const message = LEFT_MESSAGE(who) + (author.trailer ? `\n\n${author.trailer}` : "");
+        await git(target, ["add", "--all"]);
+        await git(target, ["commit", "--quiet", "--no-verify", "-m", message], { env: cleanEnv(author.env) });
+        answer.committed = (await git(target, ["rev-parse", "HEAD"])).stdout.trim();
+        if ((await status()).stdout) fail(`${target} still has changes after LittleWhale committed what it could; it was left in place.`);
+      }
+      await git(dir, ["worktree", "remove", "--", target]);
+      answer.removed = true;
+    }
+    if (keepBranch === false) {
+      const own = `${BRANCH_PREFIX}${checkId(ticketId)}-`;
+      const listed = (await git(dir, ["for-each-ref", "--format=%(refname:short)", `refs/heads/${own}*`])).stdout.split("\n").filter(Boolean);
+      for (const branch of new Set([...(here?.branch?.startsWith(own) ? [here.branch] : []), ...listed.filter((name) => name.startsWith(own))])) {
+        if ((await worktrees(dir)).some((item) => item.branch === branch)) continue;
+        await git(dir, ["update-ref", "-d", `refs/heads/${branch}`, await need(dir, branch)]);
+        answer.deleted.push(branch);
+      }
+    }
+    return answer;
+  }
+
+  async function sweep(folder, { boardId, openTickets = [], actor = "a run that did not finish", authorOf = null }) {
+    const dir = await top(folder);
+    const open = new Set(openTickets.map((ticket) => (typeof ticket === "string" ? ticket : ticket.id)));
+    const work = await real(join(homeFolder, "boards", checkId(boardId), "work"));
+    const answer = { closed: [], errors: [] };
+    for (const item of await worktrees(dir)) {
+      const ticketId = basename(item.path);
+      if (dirname(item.path) !== work || open.has(ticketId) || !ID.test(ticketId)) continue;
+      try {
+        await closeIn(dir, { boardId, ticketId, actor, author: authorOf ? await authorOf(ticketId) : null });
+        answer.closed.push(ticketId);
+      } catch (error) {
+        if (!(error instanceof WorkspaceError)) throw error;
+        answer.errors.push({ ticketId, error: error.message });
+      }
+    }
+    return answer;
+  }
+
+  async function fastForward(folder, { branch, into, allowWorktree = false }) {
+    const dir = await top(folder);
+    const refuse = (reason) => ({ merged: false, reason });
+    let from, to;
+    try {
+      from = await need(dir, branch);
+      to = await need(dir, into);
+    } catch (error) {
+      if (error instanceof WorkspaceError) return refuse(error.message);
+      throw error;
+    }
+    if (await ancestor(dir, from, to)) return { merged: true, head: to };
+    if (!(await ancestor(dir, to, from))) return refuse(`${into} has commits that ${branch} does not have, so it cannot take ${branch} as a fast-forward; the merge needs a merger.`);
+    const list = await worktrees(dir);
+    const holder = list.find((item) => item.branch === into);
+    if (holder && holder !== list[0] && holder.path.startsWith((await boardsRoot()) + sep) && !allowWorktree) {
+      return refuse(`${into} is checked out in ${holder.path}, a board's work folder where a run may be at work; the fast-forward waits until that work is closed, or until the caller says the run there has stopped (allowWorktree).`);
+    }
+    if (!holder) {
+      // Nobody has it checked out: the ref moves only if it still names the commit checked above.
+      await git(dir, ["update-ref", `refs/heads/${into}`, from, to]);
+      return { merged: true, head: from };
+    }
+    const changed = new Set((await git(dir, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", to, from])).stdout.split("\0").filter(Boolean));
+    const touched = statusPaths((await git(holder.path, ["status", "--porcelain", "-z", "--untracked-files=all"])).stdout).filter((path) => changed.has(path));
+    if (touched.length) return refuse(`${holder.path} has uncommitted changes to ${[...new Set(touched)].join(", ")} that the merge of ${branch} would touch; commit or discard them, and the merge is tried again.`);
+    const merged = await git(holder.path, ["merge", "--ff-only", "--quiet", "--no-edit", from], { ok: [0, 1, 128] });
+    if (merged.code !== 0) return refuse(`git could not fast-forward ${into} to ${branch}: ${(merged.stderr || merged.stdout).trim().split("\n")[0]}`);
+    return { merged: true, head: from };
+  }
+
+  async function mergeFolder(folder, { boardId, ticketId, into }) {
+    const dir = await top(folder);
+    await need(dir, into);
+    const list = await worktrees(dir);
+    const target = workFolder(boardId, ticketId);
+    const path = await real(target);
+    const holder = list.find((item) => item.branch === into);
+    if (holder === list[0]) return { folder: dir, branch: into, worktree: false };
+    if (holder) return holder.path === path ? { folder: target, branch: into, worktree: true } : fail(`${into} is checked out in ${holder.path}, where other work is under way; the merge waits until that work is closed.`);
+    const here = list.find((item) => item.path === path);
+    if (here) fail(`${target} holds a worktree on ${here.branch ?? "a detached HEAD"}, not on ${into}; close the ticket's work first.`);
+    await addWorktree(dir, target, into);
+    return { folder: target, branch: into, worktree: true };
+  }
+
+  async function state(folder, { branch, into }) {
+    const dir = await top(folder);
+    const from = await need(dir, branch);
+    const to = await need(dir, into);
+    const [behind, ahead] = (await git(dir, ["rev-list", "--left-right", "--count", `${to}...${from}`])).stdout.trim().split(/\s+/).map(Number);
+    const files = (await git(dir, ["diff", "--no-ext-diff", "--name-only", "-z", `${to}...${from}`])).stdout.split("\0").filter(Boolean);
+    return { merged: await ancestor(dir, from, to), ahead, behind, files };
+  }
+
+  /** The person's identity: given, or read from their own git configuration. */
+  async function person(folder) {
+    if (typeof identity === "function") return identity(folder);
+    if (identity) return identity;
+    const env = { ...withoutGit(), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
+    for (const name of ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"]) if (process.env[name] !== undefined) env[name] = process.env[name];
+    const read = async (key) => (await run(["config", "--get", key], { cwd: folder ?? homeFolder, env, timeout })).stdout?.trim() || null;
+    const [name, email] = [await read("user.name"), await read("user.email")];
+    return name && email ? { name, email } : null;
+  }
+
+  /**
+   * Who authors the commits of a story's work: the person, with LittleWhale's trailer, when the person created the
+   * story (`"human"` or an actor of kind `human`); LittleWhale alone when a team did. LittleWhale commits.
+   */
+  async function authorFor(storyCreator, { folder } = {}) {
+    const human = storyCreator === "human" || storyCreator?.kind === "human";
+    const alone = (note = null) => ({ author: LITTLEWHALE, trailer: "", env: identityEnv(LITTLEWHALE), note });
+    if (!human) return alone();
+    const who = await person(folder);
+    if (!who?.name || !who?.email) return alone("No git identity (user.name and user.email) is configured, so LittleWhale is the author of the story's commits.");
+    return { author: { name: who.name, email: who.email }, trailer: TRAILER, env: identityEnv(who), note: null };
+  }
+
+  return {
+    run,
+    workFolder,
+    branchName,
+    prepare: (folder, options) => serial(folder, () => prepare(folder, options), (refusal) => ({ refusal })),
+    open: (folder, options) => serial(folder, () => open(folder, options)),
+    close: (folder, options) => serial(folder, async () => closeIn(await top(folder), options)),
+    sweep: (folder, options) => serial(folder, () => sweep(folder, options)),
+    fastForward: (folder, options) => serial(folder, () => fastForward(folder, options), (reason) => ({ merged: false, reason })),
+    mergeFolder: (folder, options) => serial(folder, () => mergeFolder(folder, options)),
+    state: (folder, options) => serial(folder, () => state(folder, options)),
+    authorFor,
+  };
+}
