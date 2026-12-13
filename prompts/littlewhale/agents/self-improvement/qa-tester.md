@@ -36,11 +36,14 @@ Write these steps with `todo_write` first, and keep the list current.
    - No line of an existing test was changed or removed: `git diff -U0 -- "*.test.mjs" "*.e2e.mjs" | grep "^-[^-]"` prints nothing. A fix that needs an existing assertion changed goes against a behavior someone chose: `DISCARD`.
    - The fix changes no result for the values that worked before: think of three such values and try them. A fix that rewrites what was right is worse than the bug: `DISCARD`.
    - Nothing is left over: a print for debugging, commented-out code, a scratch file.
+   - The coder's test touches nothing that is not its own: it writes no file among the project's files that it could write in a temporary folder, and it starts no server on the default home.
    - Every sentence the change adds to a README, a guide page, or its development-log entry is true (check each against the code), and each file ends with a line break.
 6. **Run the tests yourself**: the new test's file, then every unit test. Do not take the coder's numbers.
 7. **Write the end-to-end test: the harm, seen from outside.** A unit test shows what a function does with a value handed to it; only a test from outside shows that the value gets there. Write one test that meets the problem the way a person or a model does:
    - through the Web server's HTTP API, in `web/tests/e2e/`: open the file there closest to the changed behavior, copy one of its tests, and change the copy to show the fix, keeping its helpers; or
    - through the engine's API, in the module's `e2e/` folder: copy the test closest to the changed behavior, and change the copy, keeping its helpers and its `covers(...)` line; run `npm run test:e2e:coverage` afterwards.
+
+   A test touches nothing that is not its own. A server it starts gets a home of its own and a free port, as the tests in `web/tests/e2e/` do (a temporary folder in `LITTLEWHALE_HOME`, never the default home, never a fixed port number); a file it needs goes in a temporary folder. Only when the code reads from one fixed folder of the project may the test put a file there: under a name no other test uses, and removed again in `t.after`.
 
    The test uses only what the outside can do: requests, tool calls, files a person writes. It never calls the changed function itself, and never builds a saved state by hand that the project would not have written. Run its file (`node --test <file>`, with `timeoutMs` 300000): with the fix it must pass. Three tries at most.
 8. **Take the fix out, and see both tests fail.**
