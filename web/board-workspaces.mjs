@@ -2,7 +2,8 @@
 // repository, with working rules when it has none), a branch and a linked worktree per ticket that has work, in
 // LittleWhale's home and never inside the person's directory, what a work folder holds uncommitted (listed, or
 // discarded, never committed), the worktree closed, fast-forwards, the folder a merger works in, a branch's state,
-// and who authors a board's commits. It decides
+// who authors a board's commits, and, the one command that is not git, the board's setup command run once in a work
+// folder (`setup`). It decides
 // nothing about the board (web/public/board.js does) and keeps no state but a queue per repository, shared by every
 // instance and keyed by the repository's real path, so two calls never run git in the same repository at once.
 //
@@ -16,7 +17,7 @@
 // commit, and fast-forwards. What a work folder holds uncommitted is never committed by the board: `discard` and
 // `close` throw it away (a merge, cherry-pick, revert, or rebase stopped half-way is aborted) and say what went,
 // and only ever in a board's work folder, never in the person's directory.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { lstat, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { slugOf } from "../engine/tools/pull-requests/naming.mjs";
@@ -57,8 +58,108 @@ const OPERATIONS = [
 const QUEUES = new Map();
 /** The most paths an answer names of what a work folder holds uncommitted; its count says how many there are. */
 export const NAMED_PATHS = 20;
-/** How each operation stopped half-way is undone, by the name `halfway` gives it. */
-const ABORTS = { "a merge": ["merge", "--abort"], "a cherry-pick": ["cherry-pick", "--abort"], "a revert": ["revert", "--abort"], "a rebase": ["rebase", "--abort"], "a bisect": ["bisect", "reset"] };
+/**
+ * How each operation stopped half-way is undone, by the name `halfway` gives it: git's arguments. The board's tools
+ * (board-tools.mjs) tell a team these same commands, so the two cannot differ.
+ */
+export const ABORTS = { "a merge": ["merge", "--abort"], "a cherry-pick": ["cherry-pick", "--abort"], "a revert": ["revert", "--abort"], "a rebase": ["rebase", "--abort"], "a bisect": ["bisect", "reset"] };
+
+/** How long a board's setup command may run in a work folder before it is stopped: an install can take minutes. */
+export const SETUP_TIMEOUT = 15 * 60 * 1000;
+/** Where a work folder keeps the setup command that ran there, inside the engine's folder, which git does not list. */
+const SETUP_MARK = join(".littlewhale", "board-setup.json");
+/** The most of a setup command's output kept for the log, its end; and how many of its last lines a failure names. */
+const SETUP_OUTPUT = 256 * 1024;
+const SETUP_LINES = 5;
+/** How long a stopped setup's programs have to end after SIGTERM before they get SIGKILL. */
+const KILL_GRACE = 5000;
+/** A setup command gets a process group of its own, so that its time limit ends everything it started. */
+const GROUPS = process.platform !== "win32";
+
+/** A time limit as a person reads it. */
+const duration = (ms) => (ms >= 60_000 && ms % 60_000 === 0 ? `${ms / 60_000} minutes` : `${ms / 1000} seconds`);
+
+/** The process groups of the setup commands running now: ended with the server, so that none outlives it. */
+const running = new Set();
+let exitHook = false;
+const killGroup = (pid, signal) => {
+  try {
+    if (GROUPS) process.kill(-pid, signal);
+    else process.kill(pid, signal);
+  } catch {
+    // The group has ended already.
+  }
+};
+
+/**
+ * Run a command with a shell in `cwd`, with the server's environment, in a process group of its own, at most
+ * `timeout` ms, or until `signal` aborts: then the whole group gets SIGTERM, then SIGKILL. A group still running when
+ * the server's process exits gets SIGKILL. Answers `{ code, signal, timedOut, aborted, error, output }`, `output` the
+ * end of what it printed, at most `SETUP_OUTPUT` characters, `signal` the one that ended the shell when it did not exit.
+ */
+function runShell(command, { cwd, timeout, signal = null }) {
+  if (!exitHook) {
+    exitHook = true;
+    process.once("exit", () => {
+      for (const pid of running) killGroup(pid, "SIGKILL");
+    });
+  }
+  return new Promise((done) => {
+    let output = "";
+    let timedOut = false;
+    let aborted = false;
+    let finished = false;
+    let child;
+    try {
+      child = spawn(command, { cwd, env: process.env, shell: true, stdio: ["ignore", "pipe", "pipe"], detached: GROUPS });
+    } catch (error) {
+      done({ code: null, signal: null, timedOut, aborted, error: error.message, output });
+      return;
+    }
+    if (child.pid) running.add(child.pid);
+    const kill = (sent) => {
+      if (child.pid) killGroup(child.pid, sent);
+      else child.kill(sent);
+    };
+    const keep = (chunk) => {
+      output = (output + chunk.toString()).slice(-SETUP_OUTPUT);
+    };
+    const stop = () => {
+      kill("SIGTERM");
+      setTimeout(() => {
+        kill("SIGKILL");
+        running.delete(child.pid);
+      }, KILL_GRACE).unref();
+      // A program the command started may keep its output open: the answer does not wait for it.
+      setTimeout(() => finish(null, null), 200).unref();
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
+    }, timeout);
+    const onAbort = () => {
+      aborted = true;
+      stop();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const finish = (code, ended, error = null) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      // A group stopped by the board is forgotten once its SIGKILL is sent; one that ended by itself, now.
+      if (!timedOut && !aborted) running.delete(child.pid);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      done({ code, signal: ended, timedOut, aborted, error, output });
+    };
+    child.stdout.on("data", keep);
+    child.stderr.on("data", keep);
+    child.once("error", (error) => finish(null, null, error.message));
+    child.once("close", (code, ended) => finish(code, ended));
+    if (signal?.aborted) onAbort();
+  });
+}
 
 /** A failure with a sentence that says what is wrong and what to do; public functions answer it as a value. */
 class WorkspaceError extends Error {}
@@ -547,9 +648,59 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     return { author: { name: who.name, email: who.email }, trailer: TRAILER, env: identityEnv(who), note: null };
   }
 
+  /**
+   * A board's setup command (`source.setup`, the person's own) run once in a board's work folder, before a call works
+   * there: with a shell, the folder as its working directory, at most `timeout` ms, as the server runs, outside every
+   * sandbox, stopped at once when `signal` aborts (the board was stopped, paused, or deleted meanwhile). The command
+   * that succeeded is kept in the folder's `.littlewhale/`, so that it is not run again there; a failed one is run
+   * again the next time. A command that succeeds but leaves changes git lists (a tracked file rewritten, a file the
+   * project does not ignore) fails: a team would be refused its own work for them, and a check could not be told
+   * apart from them; what it left is undone when the folder was clean before it. Answers `{ ran: false }` (an empty
+   * command, or one that ran already), `{ ran: false, aborted: true }` (aborted before it began), `{ ran: true,
+   * output }`, or `{ ran: true, error, code, signal, timedOut, aborted, output }`, `error` a sentence with the
+   * command, how it ended, and its last lines (or the changes it left).
+   */
+  async function setup(folder, { command, timeout: limit = SETUP_TIMEOUT, signal = null }) {
+    const given = typeof command === "string" ? command.trim() : "";
+    if (!given) return { ran: false };
+    const path = await boardWork(folder);
+    const mark = join(path, SETUP_MARK);
+    const kept = await readFile(mark, "utf8").then((text) => JSON.parse(text)?.command ?? null, () => null);
+    if (kept === given) return { ran: false };
+    if (signal?.aborted) return { ran: false, aborted: true };
+    // What git lists there, queued with the folder's other git work; null when git could not say.
+    const look = async () => {
+      const found = await serial(path, () => changesIn(path));
+      return found.error ? null : found;
+    };
+    const before = await look();
+    const result = await runShell(given, { cwd: path, timeout: limit, signal });
+    const ended = { code: result.code, signal: result.signal, timedOut: result.timedOut, aborted: result.aborted, output: result.output };
+    if (result.code === 0 && !result.timedOut && !result.aborted) {
+      const after = before ? await look() : null;
+      const left = after ? after.files.filter((file) => !before.files.includes(file)) : [];
+      if (after && (after.count > before.count || left.length)) {
+        if (!before.count && !before.halfway.length) await serial(path, () => discardIn(path));
+        const named = left.length ? left : after.files;
+        return { ran: true, ...ended, error: `The setup command ${JSON.stringify(given)} left changes that git lists in the work folder: ${named.join(", ")}. Make it change no file of the project, or list what it makes in the project's .gitignore; the board commits none of it.` };
+      }
+      await mkdir(dirname(mark), { recursive: true });
+      await writeFile(mark, `${JSON.stringify({ command: given })}\n`);
+      return { ran: true, output: result.output };
+    }
+    if (result.aborted) return { ran: true, ...ended, error: `The setup command ${JSON.stringify(given)} was stopped by the board before it ended.` };
+    const lines = result.output.trimEnd().split("\n").slice(-SETUP_LINES).join("\n").trim();
+    const what = result.timedOut
+      ? `ran out of its time limit (${duration(limit)}) and was stopped`
+      : result.error ? `could not start: ${result.error}` : result.code === null && result.signal ? `was stopped by ${result.signal}` : `ended with exit code ${result.code}`;
+    const error = `The setup command ${JSON.stringify(given)} ${what}.${lines ? ` Its last lines: ${lines}` : " It printed nothing."}`;
+    return { ran: true, ...ended, error };
+  }
+
   return {
     run,
     workFolder,
+    setup: (folder, options) => setup(folder, options ?? {}).catch((error) => (error instanceof WorkspaceError ? { ran: false, error: error.message } : Promise.reject(error))),
     branchName,
     prepare: (folder, options) => serial(folder, () => prepare(folder, options), (refusal) => ({ refusal })),
     branch: (folder, options) => serial(folder, () => branchOnly(folder, options ?? {})),
@@ -557,6 +708,7 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     close: (folder, options) => serial(folder, async () => closeIn(await top(folder), options)),
     uncommitted: (folder) => serial(folder, () => changesIn(resolve(folder))),
     discard: (folder) => serial(folder, async () => discardIn(await boardWork(folder))),
+    exists: (folder) => (typeof folder === "string" && folder ? present(folder) : Promise.resolve(false)),
     sweep: (folder, options) => serial(folder, () => sweep(folder, options)),
     fastForward: (folder, options) => serial(folder, () => fastForward(folder, options), (reason) => ({ merged: false, reason })),
     mergeFolder: (folder, options) => serial(folder, () => mergeFolder(folder, options)),

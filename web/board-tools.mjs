@@ -8,7 +8,8 @@
 // to go wrong, so both are kept few. The person is "the person" in every answer, whatever name the interface shows
 // for it: a model that read "You" could take itself for the person. See web/README.md, "The board's tools for agents".
 import { TICKET_ID } from "./boards-api.mjs";
-import { CLOSED, LIMITS, decide, roleOf } from "./public/board.js";
+import { ABORTS } from "./board-workspaces.mjs";
+import { CLOSED, LIMITS, PERSON, actorWords, decide, roleOf } from "./public/board.js";
 
 /** The verdicts `ticket_finish` gives: the rules' actions that end a team's work on a ticket. */
 export const VERDICTS = ["advance", "reject", "return", "approve", "reopen", "cancel"];
@@ -18,8 +19,8 @@ export const TOOL_NAMES = ["board_read", "ticket_create", "ticket_note", "ticket
 export const READ_LIMITS = { description: 4000, note: 1000, notes: 10, lines: 40, text: 16000, search: 200 };
 /** How many other tickets a cancel may name (`also`), and how many uncommitted files a refusal names. */
 export const FINISH_LIMITS = { also: 20, files: 10 };
-/** What the person is called in every text a model reads. */
-export const PERSON = "the person";
+/** What the person is called in every text a model reads: the rules' own word. */
+export { PERSON };
 
 const STOP = "Your work on it is over: end your turn with one line.";
 const FAILED = "The board could not be read just now. End your turn with one line.";
@@ -27,12 +28,14 @@ const CUT = "… (cut)";
 const NO_TICKET = "You have no current ticket: you were woken with nothing open. Read the board with board_read, and create stories with ticket_create.";
 const ID_PROPERTY = { type: "string", description: "A ticket id, such as T-3." };
 const IDS_REFUSAL = (name) => `${name} is a list of ticket ids, such as ["T-3"].`;
+/** How an operation a work folder was left in half way is abandoned: the workspaces' own command, or null for none. */
+const abortOf = (what) => (Object.hasOwn(ABORTS, what) ? `git ${ABORTS[what].join(" ")}` : null);
 /**
- * How each operation a work folder can be left in half way (board-workspaces.mjs `halfway`) is abandoned, the same
- * commands as that module's own `ABORTS`. Conflicts with no operation, and any name not here, have no way out but to
- * be resolved and committed.
+ * What a team does with files it did not commit, one fixed text: in a board's teams `rm -r` is refused by the engine
+ * and a `.gitignore` line is itself a change to the product, so what does not belong to the ticket is moved into the
+ * run's own temporary folder (`$TMPDIR`, `.littlewhale/tmp` in the work folder), which git does not list.
  */
-const ABORT = { "a merge": "git merge --abort", "a cherry-pick": "git cherry-pick --abort", "a revert": "git revert --abort", "a rebase": "git rebase --abort", "a bisect": "git bisect reset" };
+export const UNCOMMITTED = 'move what does not out of the work with mv <path> "$TMPDIR"/ (git does not list that folder)';
 
 /** The tools' declarations as the engine takes them; `types` are the board's ticket types. */
 function declarationsFor(types) {
@@ -106,7 +109,7 @@ function notCommitted(ticket, answer) {
   const count = Math.max(Number.isInteger(answer?.count) ? answer.count : 0, files.length);
   const again = "Then call ticket_finish again.";
   if (halfway.length) {
-    const aborts = halfway.every((what) => ABORT[what]) ? [...new Set(halfway.map((what) => ABORT[what]))] : [];
+    const aborts = halfway.every(abortOf) ? [...new Set(halfway.map(abortOf))] : [];
     const out = aborts.length ? `Resolve what is left and commit it, or abort it with ${list(aborts)}.` : "Resolve what is left and commit it.";
     return `${ticket.id} is not advanced: ${list(halfway)} ${halfway.length === 1 ? "is" : "are"} not finished in your work folder. ${out} ${again}`;
   }
@@ -114,7 +117,7 @@ function notCommitted(ticket, answer) {
   const shown = files.slice(0, FINISH_LIMITS.files);
   const names = !shown.length ? "" : count > shown.length ? `: ${shown.join(", ")}, and ${count - shown.length} more` : `: ${shown.join(", ")}`;
   const these = count === 1 ? "1 file in your work folder is" : `${count} files in your work folder are`;
-  return `${ticket.id} is not advanced: ${these} not committed${names}. Commit what belongs to ${ticket.id}. Delete what does not belong to it, or list it in .gitignore. ${again}`;
+  return `${ticket.id} is not advanced: ${these} not committed${names}. Commit what belongs to ${ticket.id}, and ${UNCOMMITTED}. ${again}`;
 }
 
 /** A text argument: trimmed, required or not, at most `limit` characters. */
@@ -212,11 +215,7 @@ export function boardTools({ boards, uncommitted = null }) {
   }
 
   const columnName = (board, id) => board.columns.find((column) => column.id === id)?.name ?? id;
-  const nameOf = (board, id) => {
-    if (!id) return "nobody";
-    const actor = board.actors.find((item) => item.id === id);
-    return actor?.kind === "human" ? PERSON : (actor?.name ?? id);
-  };
+  const nameOf = actorWords;
   const needTicket = (context) => context.ticket ?? refuse(NO_TICKET);
   const line = (board, ticket, withAssignee = true) => `- ${ticket.id} ${ticket.type} "${ticket.title}": ${columnName(board, ticket.column)}${withAssignee ? `, ${nameOf(board, ticket.assignee)}` : ""}`;
   const bounded = (lines, limit = READ_LIMITS.lines) => (lines.length > limit ? [...lines.slice(0, limit), `(${lines.length - limit} more not shown)`] : lines);

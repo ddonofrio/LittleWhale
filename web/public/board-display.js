@@ -4,7 +4,7 @@
 // decides nothing: what the person may do comes from board.js (`allowedActions`, `returnTargets`, `decide`), and the
 // server refuses anything else with the rules' sentence. The views (boards.js, board-view.js, ticket-view.js,
 // board-settings.js) draw what these functions answer.
-import { CLOSED, COLUMN_NAMES, allowedActions, decide, defaultBoard, returnTargets, roleOf } from "./board.js";
+import { CLOSED, COLUMN_NAMES, allowedActions, decide, defaultBoard, returnTargets, roleOf, waitsOf } from "./board.js";
 
 /** The roles of the columns that stand apart from the main line: drawn last. */
 export const APART = ["feedback", "cancelled"];
@@ -24,7 +24,7 @@ export const ACTION_LABELS = {
 /** The actions that come first, as buttons that stand out: the person's decision on a ticket that waits for it. */
 const PRIMARY = ["user-approve", "user-reject"];
 
-const NOTE_KINDS = { note: "Note", approval: "Approval", rejection: "Rejection", drift: "Drift", question: "Question", answer: "Answer", system: "Board" };
+const NOTE_KINDS = { note: "Note", approval: "Approval", rejection: "Rejection", drift: "Drift", question: "Question", answer: "Answer", reopen: "Reopened", system: "Board" };
 const STANDS_OUT = ["drift", "question"];
 
 export const humanOf = (board) => board.actors.find((actor) => actor.kind === "human");
@@ -72,11 +72,21 @@ export function boardSummary(board) {
 const words = (value) => (typeof value === "string" ? value : (value?.message ?? value?.reason ?? ""));
 const runOf = (running) => (typeof running === "string" ? running : (running?.run ?? running?.id ?? null));
 
+const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+
+/** What each item the pump passed over waits for, one line each: the ticket, or an idle call, and why. */
+const blockedLines = (pump) => (Array.isArray(pump?.blocked) ? pump.blocked : []).map((entry) => `${entry.ticket ?? "An idle call"} waits: ${oneLine(entry.reason)}`);
+const withDetails = (line, details) => (details.length ? { ...line, details } : line);
+
 /**
- * The board's status line: `{ kind, text, run }`, `kind` one of problem, paused, running, waiting, idle, and `run`
- * the run in progress to open. `pump` is what the tickets route carries when the pump runs (`{ running, waiting,
- * paused, problem }`): `running` a run id or `{ run, ticket, actor }`, `waiting` a sentence or `{ reason, until }`,
- * `problem` a sentence or `{ message }`. Without it, the line says only whether the board is paused.
+ * The board's status line: `{ kind, text, run, details? }`, `kind` one of problem, paused, running, waiting, blocked,
+ * idle, `run` the run in progress to open, and `details` lines under it, one per ticket: each item the pump passed over
+ * and why, and, when nothing runs, what each open ticket that no team can take now waits for (board.js `waitsOf`), so
+ * that a board never sits idle with open tickets and says nothing. `pump` is what the tickets route carries when the
+ * pump runs (`{ running, waiting, paused, problem, blocked, setup }`): `running` a run id or `{ run, ticket, actor }`,
+ * `waiting` a sentence or `{ reason, until }`, `problem` a sentence or `{ message }`, `blocked` `[{ ticket, reason }]`,
+ * `setup` `{ ticket, folder }` while a work folder's setup command runs. Without it, the line says only whether the
+ * board is paused.
  */
 export function statusLine(board, state, pump) {
   const paused = Boolean(state.paused || pump?.paused);
@@ -89,12 +99,17 @@ export function statusLine(board, state, pump) {
     const text = running ? `Paused: the run in progress (${what}) goes on to its end, then no team is called until you resume it.` : "Paused: no team is called until you resume it.";
     return { kind: "paused", text, run };
   }
-  if (running) return { kind: "running", text: `Running: ${what}.`, run };
+  const blocked = blockedLines(pump);
+  if (running) return withDetails({ kind: "running", text: `Running: ${what}.`, run }, blocked);
+  if (pump?.setup) return withDetails({ kind: "running", text: `Setting up the work folder of ${pump.setup.ticket ?? "an idle call"}…`, run: null }, blocked);
   if (pump?.waiting) {
     const line = { kind: "waiting", text: `Waiting: ${words(pump.waiting)}`, run: null };
-    return pump.waiting.until ? { ...line, until: pump.waiting.until } : line;
+    return withDetails(pump.waiting.until ? { ...line, until: pump.waiting.until } : line, blocked);
   }
-  return { kind: "idle", text: pump ? "Nothing to do now." : "Not paused.", run: null };
+  if (blocked.length) return { kind: "blocked", text: "Nothing can run now: the place of each call could not be made.", run: null, details: blocked };
+  if (!pump) return { kind: "idle", text: "Not paused.", run: null };
+  const waits = waitsOf(board, state).map((entry) => entry.text);
+  return waits.length ? { kind: "idle", text: "Nothing can run now.", run: null, details: waits } : { kind: "idle", text: "Nothing to do now.", run: null };
 }
 
 /** The board's button for its pump: Start before it was ever started, then Pause and Resume. */
@@ -180,6 +195,30 @@ export function gateChange(shown, lacking) {
   if (!lacking.length) return "board";
   if (!shown) return "draw";
   return lacking.every((item) => shown.includes(item.workflow.id)) ? "trim" : "draw";
+}
+
+const andList = (items) => (items.length < 3 ? items.join(" and ") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`);
+
+/**
+ * The model step's fields, from `teamsLackingModel`'s `lacking`: `every`, when more than one workflow lacks a model,
+ * the one field put first, "Model for every team", which keeps the model chosen for every listed workflow at once
+ * (`workflows`, their ids); and `each`, a field per workflow, below it, for whoever wants them different.
+ */
+export function modelGate(lacking) {
+  if (lacking.length < 2) return { every: null, each: lacking };
+  const teams = lacking.flatMap((item) => item.teams);
+  return {
+    every: { label: "Model for every team", note: `Kept for every workflow listed below, at once: ${andList(teams)}. Choose a model under a workflow to give it another.`, workflows: lacking.map((item) => item.workflow.id) },
+    each: lacking,
+  };
+}
+
+/**
+ * The workflows the field for every team keeps its model for, read when the person chooses it: those that lack a
+ * model at that moment, so that a model already chosen for a workflow below is never overwritten.
+ */
+export function everyTeamModel(board, workflows, needs) {
+  return teamsLackingModel(board, workflows, needs).lacking.map((item) => item.workflow.id);
 }
 
 /** A ticket's links, as ticket ids: its parent, its children, what it depends on, and what depends on it. */

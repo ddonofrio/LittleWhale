@@ -5,7 +5,8 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
-import { boardTools, TOOL_NAMES } from "../board-tools.mjs";
+import { boardTools, TOOL_NAMES, UNCOMMITTED } from "../board-tools.mjs";
+import { ABORTS } from "../board-workspaces.mjs";
 import { boardsApi } from "../boards-api.mjs";
 import { defaultBoard } from "../public/board.js";
 
@@ -130,8 +131,8 @@ test("ticket_finish: approve, reopen, and cancel are the creator's; each refusal
   const developer = s.runOf("developer", "T-2");
   // Refused while the developer works on T-2: what only its creator may do, a return with no column to return to, a
   // reject without a note. Each sentence says what it may do instead.
-  assert.match((await s.call(developer, "ticket_finish", { verdict: "approve" })).text, /^Only architect, who created T-2, may approve it\./);
-  assert.match((await s.call(developer, "ticket_finish", { verdict: "cancel" })).text, /^Only architect, who created T-2, may cancel it\./);
+  assert.match((await s.call(developer, "ticket_finish", { verdict: "approve" })).text, /^Only Architect, who created T-2, may approve it\./);
+  assert.match((await s.call(developer, "ticket_finish", { verdict: "cancel" })).text, /^Only Architect, who created T-2, may cancel it\./);
   assert.deepEqual(await s.call(developer, "ticket_finish", { verdict: "return", note: "Not mine." }), { text: "You have no column to send a ticket back to. Reject it with a note instead.", isError: true });
   assert.match((await s.call(developer, "ticket_finish", { verdict: "reject" })).text, /^To reject a ticket, write a note/);
   // The developer advances its task: it waits In progress for a peer review, which the reviewer approves.
@@ -469,7 +470,7 @@ test("ticket_finish advance is refused while files are not committed, naming at 
   const { s, asked } = await withUncommitted({ files, count: 3, halfway: [] });
   const run = s.runOf("developer", "T-2");
   const expected = {
-    text: "T-2 is not advanced: 3 files in your work folder are not committed: src/index.js, src/index.test.js, notes.txt. Commit what belongs to T-2. Delete what does not belong to it, or list it in .gitignore. Then call ticket_finish again.",
+    text: "T-2 is not advanced: 3 files in your work folder are not committed: src/index.js, src/index.test.js, notes.txt. Commit what belongs to T-2, and move what does not out of the work with mv <path> \"$TMPDIR\"/ (git does not list that folder). Then call ticket_finish again.",
     isError: true,
   };
   assert.deepEqual(await s.call(run, "ticket_finish", { verdict: "advance", note: "Done." }), expected);
@@ -479,7 +480,7 @@ test("ticket_finish advance is refused while files are not committed, naming at 
   assert.deepEqual([ticket.column, ticket.assignee, ticket.notes.length], ["in-progress", "developer", 0], "nothing changed");
   // One file, and more than ten.
   const one = await withUncommitted({ files: ["a.txt"], count: 1, halfway: [] });
-  assert.equal((await one.s.call(one.s.runOf("developer", "T-2"), "ticket_finish", { verdict: "advance" })).text, "T-2 is not advanced: 1 file in your work folder is not committed: a.txt. Commit what belongs to T-2. Delete what does not belong to it, or list it in .gitignore. Then call ticket_finish again.");
+  assert.equal((await one.s.call(one.s.runOf("developer", "T-2"), "ticket_finish", { verdict: "advance" })).text, "T-2 is not advanced: 1 file in your work folder is not committed: a.txt. Commit what belongs to T-2, and move what does not out of the work with mv <path> \"$TMPDIR\"/ (git does not list that folder). Then call ticket_finish again.");
   const many = Array.from({ length: 20 }, (_, n) => `file-${n + 1}.txt`);
   const lots = await withUncommitted({ files: many, count: 25, halfway: [] });
   const text = (await lots.s.call(lots.s.runOf("developer", "T-2"), "ticket_finish", { verdict: "advance" })).text;
@@ -493,7 +494,7 @@ test("ticket_finish advance: what the work folder check answers oddly still give
     return (await s.call(s.runOf("developer", "T-2"), "ticket_finish", { verdict: "advance" })).text;
   };
   // A count with no names: the count alone.
-  assert.equal(await text({ files: [], count: 2, halfway: [] }), "T-2 is not advanced: 2 files in your work folder are not committed. Commit what belongs to T-2. Delete what does not belong to it, or list it in .gitignore. Then call ticket_finish again.");
+  assert.equal(await text({ files: [], count: 2, halfway: [] }), "T-2 is not advanced: 2 files in your work folder are not committed. Commit what belongs to T-2, and move what does not out of the work with mv <path> \"$TMPDIR\"/ (git does not list that folder). Then call ticket_finish again.");
   // Names with no count: as many as named.
   assert.match(await text({ files: ["a.txt", "b.txt"] }), /^T-2 is not advanced: 2 files in your work folder are not committed: a\.txt, b\.txt\. /);
   // An operation with no known way out, or conflicts alone: only resolve and commit.
@@ -502,6 +503,15 @@ test("ticket_finish advance: what the work folder check answers oddly still give
   const { s } = await withUncommitted(null);
   const advanced = await s.call(s.runOf("developer", "T-2"), "ticket_finish", { verdict: "advance" });
   assert.equal(advanced.isError, false, advanced.text);
+});
+
+test("ticket_finish advance: what is not committed is told one way, fixed, and each abort is the workspaces' own command", async () => {
+  assert.equal(UNCOMMITTED, 'move what does not out of the work with mv <path> "$TMPDIR"/ (git does not list that folder)');
+  for (const [what, args] of Object.entries(ABORTS)) {
+    const { s } = await withUncommitted({ files: [], count: 0, halfway: [what] });
+    const answer = await s.call(s.runOf("developer", "T-2"), "ticket_finish", { verdict: "advance" });
+    assert.match(answer.text, new RegExp(`abort it with git ${args.join(" ")}\\.`), what);
+  }
 });
 
 test("ticket_finish advance is refused while a merge is half done, with the two ways out", async () => {

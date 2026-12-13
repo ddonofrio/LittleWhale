@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { DEFAULT_BRANCH, LITTLEWHALE, TRAILER, branchName, runGit, workspaces } from "../board-workspaces.mjs";
+import { DEFAULT_BRANCH, LITTLEWHALE, SETUP_TIMEOUT, TRAILER, branchName, runGit, workspaces } from "../board-workspaces.mjs";
 
 const PERSON = { name: "Pat Person", email: "pat@example.com" };
 const ENV = {
@@ -107,6 +107,12 @@ test("LittleWhale's own folder in a directory, .littlewhale, is left out of git'
   await mkdir(join(opened.folder, ".littlewhale", "home"), { recursive: true });
   await writeFile(join(opened.folder, ".littlewhale", "home", "y"), "y");
   assert.equal(sh(opened.folder, "status", "--porcelain"), "");
+  // What a team moves out of the work into its temporary folder, as the board's tools tell it to, is not uncommitted.
+  await writeFile(join(opened.folder, "download.bin"), "x");
+  assert.equal((await ws.uncommitted(opened.folder)).count, 1);
+  await mkdir(join(opened.folder, ".littlewhale", "tmp"), { recursive: true });
+  execFileSync("mv", ["download.bin", join(".littlewhale", "tmp") + "/"], { cwd: opened.folder });
+  assert.deepEqual(await ws.uncommitted(opened.folder), { files: [], count: 0, halfway: [] });
 });
 
 test("the person's identity is git's: its author variables first, then its configuration", async (t) => {
@@ -777,4 +783,114 @@ test("the runner stops a git command at its timeout, and a timeout names the loc
   const ws = workspaces({ home, identity: PERSON, run: (args, options) => (args.includes("update-ref") ? Promise.resolve({ code: null, stdout: "", stderr: "timed out after 1 ms" }) : runGit(args, options)) });
   const answer = await ws.open(dir, { boardId: "dev", ticket: TICKET, parentBranch: null });
   assert.match(answer.error, /timed out.*lock file/);
+});
+
+// A board's setup command, run once in each work folder it makes.
+
+test("the setup command runs once in a work folder, with a shell, the folder as its working directory", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  assert.equal(SETUP_TIMEOUT, 15 * 60 * 1000);
+  await ws.prepare(dir, { rules: RULES });
+  const { folder } = await ws.open(dir, { boardId: "dev", ticket: TICKET });
+  // What the command makes is ignored by the project, as an install's folder is.
+  await commitIn(folder, ".gitignore", "made.txt\n");
+  const first = await ws.setup(folder, { command: "echo installed > made.txt && echo done" });
+  assert.equal(first.ran, true);
+  assert.equal(first.error, undefined);
+  assert.match(first.output, /done/);
+  assert.equal(await readFile(join(folder, "made.txt"), "utf8"), "installed\n");
+  await rm(join(folder, "made.txt"));
+  assert.deepEqual(await ws.setup(folder, { command: "echo installed > made.txt && echo done" }), { ran: false }, "once per folder");
+  assert.equal(existsSync(join(folder, "made.txt")), false);
+  assert.equal(sh(folder, "status", "--porcelain"), "", "what it keeps to know it ran is not part of the work");
+  assert.deepEqual(await ws.setup(folder, { command: "" }), { ran: false }, "an empty setup runs nothing");
+  assert.deepEqual(await ws.setup(folder, { command: "  " }), { ran: false });
+});
+
+test("a setup command that fails answers its exit code and last lines, and runs again the next time", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  const { folder } = await ws.open(dir, { boardId: "dev", ticket: TICKET });
+  const command = "echo counting >> tries.txt; echo 'npm ERR! missing script: setup' >&2; exit 3";
+  const failed = await ws.setup(folder, { command });
+  assert.equal(failed.ran, true);
+  assert.equal(failed.code, 3);
+  assert.equal(failed.error, `The setup command ${JSON.stringify(command)} ended with exit code 3. Its last lines: npm ERR! missing script: setup`);
+  await ws.setup(folder, { command });
+  assert.equal(await readFile(join(folder, "tries.txt"), "utf8"), "counting\ncounting\n");
+});
+
+test("a setup command that outlasts its time limit is stopped with everything it started", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  const { folder } = await ws.open(dir, { boardId: "dev", ticket: TICKET });
+  const began = Date.now();
+  const answer = await ws.setup(folder, { command: "echo starting; sleep 30 & sleep 30", timeout: 300 });
+  assert.ok(Date.now() - began < 10_000, "it does not wait for the command");
+  assert.equal(answer.timedOut, true);
+  assert.equal(answer.error, `The setup command "echo starting; sleep 30 & sleep 30" ran out of its time limit (0.3 seconds) and was stopped. Its last lines: starting`);
+  // What it started in the background ends too.
+  const started = await ws.setup(folder, { command: "echo $$ > ../shell.pid; sleep 30 & echo $! > ../child.pid; sleep 30", timeout: 300 });
+  assert.equal(started.timedOut, true);
+  await gone(Number(await readFile(join(folder, "..", "child.pid"), "utf8")));
+});
+
+/** Wait, at most a few seconds, until no process has the id `pid`. */
+async function gone(pid) {
+  const alive = () => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (let n = 0; n < 60 && alive(); n += 1) await new Promise((done) => setTimeout(done, 100));
+  assert.equal(alive(), false, `the process ${pid} still runs`);
+}
+
+test("a setup command stopped by a signal says which; one the board stops through its signal ends with everything it started", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  const { folder } = await ws.open(dir, { boardId: "dev", ticket: TICKET });
+  const killed = await ws.setup(folder, { command: "echo going; kill -9 $$" });
+  assert.equal(killed.error, 'The setup command "echo going; kill -9 $$" was stopped by SIGKILL. Its last lines: going');
+  assert.equal(killed.signal, "SIGKILL");
+  const controller = new AbortController();
+  const began = Date.now();
+  const running = ws.setup(folder, { command: "sleep 30 & echo $! > ../child.pid; sleep 30", signal: controller.signal });
+  while (!existsSync(join(folder, "..", "child.pid"))) await new Promise((done) => setTimeout(done, 20));
+  controller.abort();
+  const stopped = await running;
+  assert.ok(Date.now() - began < 5000, "it answers at once");
+  assert.equal(stopped.aborted, true);
+  assert.equal(stopped.error, 'The setup command "sleep 30 & echo $! > ../child.pid; sleep 30" was stopped by the board before it ended.');
+  await gone(Number(await readFile(join(folder, "..", "child.pid"), "utf8")));
+  // A signal aborted already runs nothing.
+  assert.deepEqual(await ws.setup(folder, { command: "echo no > no.txt", signal: controller.signal }), { ran: false, aborted: true });
+  assert.equal(existsSync(join(folder, "no.txt")), false);
+});
+
+test("a setup command that leaves changes git lists fails, naming them, and the folder is left as it was", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  const { folder } = await ws.open(dir, { boardId: "dev", ticket: TICKET });
+  const command = "echo two >> app.txt; echo made > stray.txt";
+  const answer = await ws.setup(folder, { command });
+  assert.equal(answer.ran, true);
+  assert.equal(answer.error, `The setup command ${JSON.stringify(command)} left changes that git lists in the work folder: app.txt, stray.txt. Make it change no file of the project, or list what it makes in the project's .gitignore; the board commits none of it.`);
+  assert.equal(sh(folder, "status", "--porcelain"), "", "what it changed is undone");
+  // Not marked as done: it runs again the next time.
+  const again = await ws.setup(folder, { command });
+  assert.equal(again.ran, true);
+  assert.match(again.error, /left changes that git lists/);
+});
+
+test("the setup command runs only in a board's work folder", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  const answer = await ws.setup(dir, { command: "echo no > no.txt" });
+  assert.match(answer.error, /is not a board's work folder/);
+  assert.equal(existsSync(join(dir, "no.txt")), false);
 });

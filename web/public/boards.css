@@ -59,6 +59,20 @@
 .board-status .form-button,
 .board-buttons .form-button { min-width: 0; padding: 7px 12px; }
 .board-status-run[hidden] { display: none; }
+/* What each waiting ticket waits for, one line each, under the status line. */
+.board-status-details {
+  flex-basis: 100%;
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0 0 0 16px;
+  color: var(--lw-muted);
+  font-size: 12px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.board-status-details[hidden] { display: none; }
+.board-status[data-kind="blocked"] .board-status-text::before { background: #f5b74f; }
 .board-buttons {
   display: flex;
   flex-wrap: wrap;
@@ -198,6 +212,7 @@
   border-top: 1px solid var(--lw-line);
 }
 .board-gate-workflow h4 { margin: 0; font-size: 15px; }
+.board-gate-every { border-top: 0; padding-top: 0; }
 
 /* A ticket's window. */
 .window-body.ticket-body {

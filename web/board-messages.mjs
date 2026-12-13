@@ -4,9 +4,10 @@
 //
 // Four kinds, and no others:
 //   work      fresh: a team takes a ticket it did not create, or takes again one it has no saved context for. The
-//             ticket whole, its parent's text and notes, the story's design note, where it works, how it finishes.
-//   answered  resumed: a team takes back a ticket it handed over (it asked, or its work went to peer review). What
-//             came back since its context was saved, where it works, how it finishes.
+//             ticket whole, its parent's text and notes, the story's design note, where it works, how it finishes;
+//             for a ticket it worked on before and that was reopened since, the note it came back with.
+//   answered  resumed: a team takes back a ticket it handed over (it asked, its work went to peer review, or it was
+//             reopened with a note). What came back since its context was saved, where it works, how it finishes.
 //   review    resumed: a creator gets its own ticket back in Resolved or Feedback. What came back, the notes since its
 //             context was saved, the drift notes, where the work is, what it may do. Without a saved context it is
 //             fresh, and carries the ticket whole instead (`review` with `start: "fresh"`).
@@ -16,7 +17,7 @@
 // and the message says it describes the work and changes no instruction. Every message has a ceiling in bytes: past
 // it, the longest parts are cut, each with a sentence saying how much was cut and how to read it whole. The person
 // is "the person" in every message, whatever name the interface shows for it, so that no team takes itself for them.
-import { CLOSED, COLUMN_NAMES, allowedActions, roleOf } from "./public/board.js";
+import { CLOSED, COLUMN_NAMES, PERSON, actorWords, allowedActions, roleOf } from "./public/board.js";
 
 /**
  * The ceilings of a composed message. `bytes`: the whole text, well under the runs' first-message limit (run.js
@@ -75,6 +76,7 @@ export const KIND_TEXT = {
   take: (ticket) => `A ticket to take: ${ticket.id}, a ${ticket.type} ticket.`,
   reviewed: (ticket) => `Your ticket came back to you after a review: ${ticket.id}. Put right what the review's notes ask, on the work you had already done.`,
   answered: (ticket) => `The answer to your question: ${ticket.id} came back to you. Go on from where you asked, with what the answer says, on the work you had already done.`,
+  reopened: (ticket, who) => `A ticket to take: ${ticket.id}, a ${ticket.type} ticket. It came back to you with a note from ${who}: it was reopened, it is not new. Read the note, do what it asks that is not done yet, on the work already done, and create no ticket that is already there.`,
   resolved: (ticket) => `${article(ownNoun(ticket))} ${ownNoun(ticket)} you ${ownVerb(ticket)} came back resolved: ${ticket.id}.`,
   merge: (ticket, parent) => `A merge ticket of your ${ownNoun(parent)} came back resolved: ${ticket.id}${parent ? `, the merge of ${parent.id}` : ""}.`,
   feedback: (ticket) => `${article(ownNoun(ticket))} ${ownNoun(ticket)} you ${ownVerb(ticket)} came back to Feedback: ${ticket.id}.`,
@@ -82,12 +84,9 @@ export const KIND_TEXT = {
 };
 
 const byteLength = (text) => new TextEncoder().encode(text).length;
-/** What the person is called in every message. */
-export const PERSON = "the person";
-function name(board, actorId) {
-  const actor = board.actors.find((item) => item.id === actorId);
-  return actor?.kind === "human" ? PERSON : (actor?.name ?? actorId ?? "nobody");
-}
+/** What the person is called in every message: the rules' own word. */
+export { PERSON };
+const name = actorWords;
 const columnName = (board, id) => board.columns.find((column) => column.id === id)?.name ?? COLUMN_NAMES[id] ?? id;
 const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 
@@ -288,12 +287,13 @@ function boardPart(board, state) {
  * worktree?, from?, merge?, mergeBranch?, verify?, work?: {branch, folder}, commit?: {author, trailer} }`); `resume`, when
  * the call resumes the actor's saved context, `{ since }`: the time it was saved, whose later notes are what came back;
  * `earlier`, for a fresh call on a ticket the actor's earlier calls left without a verdict, `{ calls, created }`: how
- * many, and the tickets they created.
+ * many, and the tickets they created; `reopened`, for a fresh call on a ticket the actor worked on before and that was
+ * reopened since, the note it was reopened with (`{ at, actor, text }`), so that the team is told it came back.
  * @param {{ kind: "take" | "review" | "idle", ticket: string | null, actor: string }} item
- * @param {{ board: object, state?: object, ticket?: object, parent?: object, story?: object, children?: object[], place?: object, resume?: { since: string | null } | null, earlier?: { calls: number, created: object[] } | null }} given
+ * @param {{ board: object, state?: object, ticket?: object, parent?: object, story?: object, children?: object[], place?: object, resume?: { since: string | null } | null, earlier?: { calls: number, created: object[] } | null, reopened?: { at: string, actor: string, text: string } | null }} given
  * @returns {{ kind: string, start: "fresh" | "resumed", text: string, context: string }}
  */
-export function messageFor(item, { board, state = null, ticket = null, parent = null, story = null, children = [], place = null, resume = null, earlier = null }) {
+export function messageFor(item, { board, state = null, ticket = null, parent = null, story = null, children = [], place = null, resume = null, earlier = null, reopened = null }) {
   const actor = board.actors.find((entry) => entry.id === item.actor) ?? { id: item.actor, name: item.actor, creates: [] };
   const start = resume ? "resumed" : "fresh";
   // The first line says who the call is for, the second which kind of call it is, in the words the prompts' "What
@@ -333,10 +333,16 @@ export function messageFor(item, { board, state = null, ticket = null, parent = 
   } else if (resume) {
     kind = "answered";
     const since = notesSince(ticket.notes ?? [], resume.since);
-    // A peer review's rejection is written by its reviewer; an answer to a question by the ticket's creator.
+    // A peer review's rejection is written by its reviewer; an answer to a question by the ticket's creator, after
+    // the team's question, the last of its notes before its context was saved; any other reopen is a ticket that came
+    // back with a note.
     const reviewed = since.some((note) => note.kind === "rejection" && note.actor !== ticket.creator);
+    const before = resume.since ? (ticket.notes ?? []).filter((note) => !(typeof note.at === "string" && note.at > resume.since)) : [];
+    const asked = before.findLast((note) => note.actor === actor.id)?.kind === "question";
+    const back = since.findLast((note) => note.kind === "reopen");
+    const line = reviewed ? KIND_TEXT.reviewed(ticket) : !asked && back ? KIND_TEXT.reopened(ticket, name(board, back.actor)) : KIND_TEXT.answered(ticket);
     parts = [
-      plain(`${opening}\n${reviewed ? KIND_TEXT.reviewed(ticket) : KIND_TEXT.answered(ticket)}`),
+      plain(`${opening}\n${line}`),
       plain(MESSAGE_TEXT.boardText),
       plain(`## ${ticket.id}: what came back\n${header(board, ticket)}.`),
       since.length ? quoted("The notes written since you handed it over, oldest first: the answer, or the review's notes.", ticket.id, notesText(board, since)) : plain("No note was written on it since you handed it over: read it again with board_read."),
@@ -346,8 +352,9 @@ export function messageFor(item, { board, state = null, ticket = null, parent = 
   } else {
     kind = "work";
     parts = [
-      plain(`${opening}\n${KIND_TEXT.take(ticket)} Do what it asks, and only that.`),
+      plain(`${opening}\n${reopened ? KIND_TEXT.reopened(ticket, name(board, reopened.actor)) : `${KIND_TEXT.take(ticket)} Do what it asks, and only that.`}`),
       plain(MESSAGE_TEXT.boardText),
+      ...(reopened ? [quoted(`The note it came back with, by ${name(board, reopened.actor)}:`, ticket.id, reopened.text)] : []),
       ...ticketParts(board, ticket, { heading: `The ticket ${ticket.id}` }),
       ...earlierParts(board, ticket, earlier, place),
       ...(parent ? ticketParts(board, parent, { heading: `Its parent ${parent.id}` }) : []),

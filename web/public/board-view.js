@@ -1,16 +1,17 @@
 // A Kanban board's window: its columns in order (Feedback and Cancelled, which stand apart, last), each with its
-// cards; a status line (what runs now, which opens that run, or what the board waits for, that it is paused, or its
-// problem); New ticket, Pause or Resume, and Settings. A card shows its ticket's id, type, title, who has it, and a
+// cards; a status line (what runs now, which opens that run, a work folder being set up, or what the board waits for,
+// that it is paused, or its problem), with a line under it for each ticket that waits and why; New ticket, Pause or Resume, and Settings. A card shows its ticket's id, type, title, who has it, and a
 // mark when it waits for the person; a click opens the ticket's window. A card moves by the browser's own drag and
 // drop between columns, or by the button on the card, whose menu lists what the rules let the person do with it, so
 // touch and keyboard users can do all a drag does. A drop or a menu entry sends the action with the ticket's
 // revision, and the columns are drawn again from the server's answer, never moved by hand here. A refusal's sentence
 // shows at the top of the column the person is acting in. Opening a board whose teams' workflows need a model asks
-// for those models first, with each workflow's Model field, and keeps each choice as the workflow's option.
+// for those models first: one field for every team, then each workflow's Model field, and keeps each choice as the
+// workflow's option.
 // Everything the person may do comes from board.js through board-display.js; this file holds no rule.
 import { request } from "/api.js";
 import { boardUrl, call, refusalOf, setPaused, sendAction, watchBoard } from "/board-client.js";
-import { cardOf, columnsInOrder, dropAction, gateChange, newTicketAction, pauseLabel, statusLine, teamsLackingModel, ticketActions, ticketsByColumn } from "/board-display.js";
+import { cardOf, columnsInOrder, dropAction, everyTeamModel, gateChange, modelGate, newTicketAction, pauseLabel, statusLine, teamsLackingModel, ticketActions, ticketsByColumn } from "/board-display.js";
 import { formDialog } from "/dialog.js";
 import { openMenu } from "/menu.js";
 import { DEFS } from "/providers.js";
@@ -98,6 +99,19 @@ export function openBoard(id, name = "Board") {
 function trimGate(body, lacking) {
   const left = new Set(lacking.map((item) => item.workflow.id));
   for (const section of body.querySelectorAll("[data-gate-workflow]")) if (!left.has(section.dataset.gateWorkflow)) section.remove();
+  const { every } = modelGate(lacking);
+  const field = body.querySelector("[data-gate-every]");
+  if (!every) field?.remove();
+  else if (field) field.querySelector(".provider-form-note").textContent = every.note;
+}
+
+/** Keep one model for several workflows at once; the workflows are told changed once, when all are kept. */
+async function keepModels(workflowIds, model) {
+  try {
+    for (const workflowId of workflowIds) await request("PUT", `/api/workflows/${workflowId}/options`, { model });
+  } finally {
+    document.dispatchEvent(new Event("workflows-changed"));
+  }
 }
 
 /** The models a board's teams lack: one Model field per workflow that needs one, each kept as soon as it is chosen. */
@@ -107,11 +121,34 @@ function showGate(body, board, lacking) {
   form.addEventListener("submit", (event) => event.preventDefault());
   form.append(
     element("h3", "run-title", `${board.name} needs models`),
-    element("p", "provider-form-note", "These teams run workflows whose agents have no model of their own. Choose a model for each workflow; it is kept as that workflow's option, and the board opens once none is missing."),
+    element("p", "provider-form-note", "These teams run workflows whose agents have no model of their own. Choose one model for every team, or a model for each workflow; it is kept as that workflow's option, and the board opens once none is missing."),
   );
   const error = element("p", "run-error");
   error.setAttribute("role", "alert");
-  for (const { workflow, teams } of lacking) {
+  const { every, each } = modelGate(lacking);
+  if (every) {
+    // The Model field of the first workflow, worded for all of them: its choice is kept for every one listed.
+    const section = element("section", "board-gate-workflow board-gate-every");
+    section.dataset.gateEvery = "";
+    const field = modelField({ ...each[0].workflow, options: {} }, {
+      onChange: async (model) => {
+        error.textContent = "";
+        if (!model) return;
+        try {
+          // Kept for the workflows that lack a model now, not those the step was drawn with: never over one chosen below.
+          const workflows = (await request("GET", "/api/workflows")).workflows;
+          await keepModels(everyTeamModel(board, workflows, needsModel), model);
+        } catch (failure) {
+          error.textContent = `The model could not be kept for every team (${failure.message}).`;
+        }
+      },
+    });
+    field.element.querySelector("legend").textContent = every.label;
+    field.element.querySelector(".provider-form-note").textContent = every.note;
+    section.append(field.element);
+    form.append(section);
+  }
+  for (const { workflow, teams } of each) {
     const section = element("section", "board-gate-workflow");
     section.dataset.gateWorkflow = workflow.id;
     section.append(element("h4", "", `${workflow.name}`), element("p", "provider-form-note", `Run by: ${teams.join(", ")}.`));
@@ -138,7 +175,7 @@ function showBoard(win, body, id) {
   body.classList.remove("provider-form-body");
   body.innerHTML = `
     <div class="board-bar">
-      <div class="board-status" role="status"><span class="board-status-text"></span><button type="button" class="form-button board-status-run" hidden>Open the run</button></div>
+      <div class="board-status" role="status"><span class="board-status-text"></span><button type="button" class="form-button board-status-run" hidden>Open the run</button><ul class="board-status-details" hidden></ul></div>
       <div class="board-buttons">
         <button type="button" class="form-button primary" data-action="new">New ticket</button>
         <button type="button" class="form-button" data-action="pause">Pause</button>
@@ -150,6 +187,7 @@ function showBoard(win, body, id) {
   const columnsEl = body.querySelector(".board-columns");
   const statusText = body.querySelector(".board-status-text");
   const statusRun = body.querySelector(".board-status-run");
+  const statusDetails = body.querySelector(".board-status-details");
   const pauseButton = body.querySelector('[data-action="pause"]');
   const error = body.querySelector(".board-error");
   let view = null; // { board, state, pump }
@@ -270,6 +308,8 @@ function showBoard(win, body, id) {
     const status = statusLine(board, state, pump);
     statusText.textContent = status.until ? `${status.text} Tries again at ${new Date(status.until).toLocaleTimeString([], { timeStyle: "short" })}.` : status.text;
     body.querySelector(".board-status").dataset.kind = status.kind;
+    statusDetails.replaceChildren(...(status.details ?? []).map((line) => element("li", "", line)));
+    statusDetails.hidden = !status.details?.length;
     statusRun.hidden = !status.run;
     statusRun.onclick = status.run ? () => openRunView(status.run) : null;
     pauseButton.textContent = pauseLabel(state);

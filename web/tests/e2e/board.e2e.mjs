@@ -6,8 +6,12 @@
 // and commit them there under the OS sandbox, the peer review the board makes by itself is approved, and the
 // Architect, resumed on a branch of the context it created the tickets in, in the task's worktree, has its Project
 // Reader read the file there and approves it; the board fast-forwards each into the story's branch, so the second is
-// cut from a branch that has the first and needs no merge ticket; the person approves the story, and it lands on the
-// directory's branch. The board commits nothing of its own, and no message becomes a file.
+// cut from a branch that has the first and needs no merge ticket; each Coder deletes a scratch file it made with a
+// plain rm, whose approval the server allows at once, since nobody answers on a board; the person reopens the resolved story with a note,
+// and it goes back to the Architect (not to viability), resumed on the context it designed the story in, told it came
+// back with that note; the Architect finds nothing missing and advances it, so the story resolves again; the person
+// approves it, and it lands on the directory's branch. The board commits nothing of its own, and no message becomes a
+// file.
 // The scripted model answers by what each call's system prompt and first message say, so the test also shows that
 // each team can tell which call it got. The test waits on the board's state alone: it reads the tickets route with
 // the signature it last saw, every 100 ms, as the Web interface does (the route has no long poll); nothing waits on
@@ -36,6 +40,8 @@ const DESIGN = "Design: two modules, greet.mjs with greet(name) and farewell.mjs
 const BOARD_MESSAGE = 'on the board "';
 /** The Project Reader, the Architect's helper that reads the project. */
 const READER = "1e0a0200-0000-4000-8000-000000000003";
+/** The note the person reopens the resolved story with. */
+const REOPEN = "Check that a farewell is said once only, then send it back to me.";
 /** Each task's module: its ticket, its file, its function, and what it answers. */
 const TASKS = { "T-2": { file: "greet", fn: "greet", says: "Hello" }, "T-3": { file: "farewell", fn: "farewell", says: "Goodbye" } };
 /** The story's description: longer than the 4,000 characters over which the LittleWhale preset saves a message as a file. */
@@ -65,9 +71,12 @@ function play(request) {
     const author = lineOf(brief, "Author");
     const trailer = lineOf(brief, "Trailer");
     const { file, fn, says } = TASKS[lineOf(brief, "Ticket")?.split(" ")[0]] ?? TASKS["T-2"];
-    if (step === 0) return call("write", { file_path: `${file}.mjs`, content: `export const ${fn} = (name) => \`${says}, \${name}.\`;\n` });
-    if (step === 1) return call("write", { file_path: `${file}.test.mjs`, content: `import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { ${fn} } from "./${file}.mjs";\n\ntest("${fn}", () => assert.equal(${fn}("Ada"), "${says}, Ada."));\n` });
-    if (step === 2) return call("bash", { description: "Commit the step", command: `git add ${file}.mjs ${file}.test.mjs && git commit -q --author="${author}" -m "Add a ${fn} function" -m "${trailer}" && git log -1 --format=committed:%H` });
+    // A scratch file it made, then deleted with a plain rm: the shell asks for an approval, which the board answers.
+    if (step === 0) return call("write", { file_path: `${file}.scratch.txt`, content: "notes\n" });
+    if (step === 1) return call("bash", { description: "Delete the scratch file", command: `rm ${file}.scratch.txt` });
+    if (step === 2) return call("write", { file_path: `${file}.mjs`, content: `export const ${fn} = (name) => \`${says}, \${name}.\`;\n` });
+    if (step === 3) return call("write", { file_path: `${file}.test.mjs`, content: `import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { ${fn} } from "./${file}.mjs";\n\ntest("${fn}", () => assert.equal(${fn}("Ada"), "${says}, Ada."));\n` });
+    if (step === 4) return call("bash", { description: "Commit the step", command: `git add ${file}.mjs ${file}.test.mjs && git commit -q --author="${author}" -m "Add a ${fn} function" -m "${trailer}" && git log -1 --format=committed:%H` });
     return say(`Result: done\nCommit: Add a ${fn} function\nProblems: none`);
   }
   if (/You are the Project Reader\b/.test(system)) {
@@ -84,6 +93,10 @@ function play(request) {
     if (step === 0) return call("ticket_note", { text: "Viability: approved\n1. Makes sense: yes, a greeting." });
     if (step === 1) return finish("advance", "Approved: small and worth it.");
     return say("Viability done.");
+  }
+  if (/You are the Architect\b/.test(system) && first.includes("A ticket to take: T-1") && first.includes("It came back to you with a note")) {
+    if (step === 0) return finish("advance", "Checked: farewell is said once; nothing is missing, so no new task.");
+    return say("Architect done.");
   }
   if (/You are the Architect\b/.test(system) && first.includes("A ticket to take: T-1")) {
     if (step === 0) return call("ticket_note", { text: DESIGN });
@@ -201,6 +214,12 @@ test("a story goes from Backlog to Merged through every team of the Software dev
 
   // The teams' part: the story resolves to the person once its one task is merged into its branch.
   await until((current) => ticketIn(current, "T-1")?.column === "resolved" && !current.pump?.running, "the story to come back resolved");
+  const resolvedOnce = (await api("GET", `/api/boards/${board.id}/tickets/T-1`)).ticket;
+  assert.equal(resolvedOnce.assignee, "human");
+  // The person sends it back with a note: it goes to Refinement, for the team that designed it, not to Backlog.
+  await api("POST", `/api/boards/${board.id}/actions`, { action: "reopen", ticket: "T-1", revision: resolvedOnce.revision, note: REOPEN });
+  assert.equal(ticketIn(await tickets(), "T-1").column, "refinement");
+  await until((current) => ticketIn(current, "T-1")?.column === "resolved" && ticketIn(current, "T-1").arrival > resolvedOnce.arrival && !current.pump?.running, "the reopened story to come back resolved");
   const story = (await api("GET", `/api/boards/${board.id}/tickets/T-1`)).ticket;
   assert.equal(story.assignee, "human");
   await api("POST", `/api/boards/${board.id}/actions`, { action: "approve", ticket: "T-1", revision: story.revision });
@@ -254,6 +273,7 @@ test("a story goes from Backlog to Merged through every team of the Software dev
     ["developer", "fresh", "T-3"],
     ["reviewer", "fresh", "T-5"],
     ["architect", "resumed", "T-3"],
+    ["architect", "resumed", "T-1"],
   ]);
   for (const item of runs) assert.equal(item.run.status, "finished", `${item.actor}'s run on ${item.ticket} finished by itself`);
   // Never two runs of the board at once.
@@ -271,8 +291,28 @@ test("a story goes from Backlog to Merged through every team of the Software dev
   assert.ok(textOf((viability.body.messages ?? []).find((message) => message.role === "user")).includes(DESCRIPTION.trim()), "the story's description reached viability whole");
   for (const request of requests) assert.ok(!JSON.stringify(request.body.messages).includes("<pasted_text"), "no message became a file");
   for (const request of leads) assert.ok(toolNames(request).includes("ticket_finish"), "a lead is offered ticket_finish");
-  assert.ok(coder.length >= 4, "the Coder was called");
+  assert.ok(coder.length >= 6, "the Coder was called");
+  // Each Coder's plain rm asked for an approval, which the server allowed at once: the file it made in its own work
+  // folder was deleted, and its call went on to its verdict (no attempt was counted, above).
+  if (committed) {
+    const developers = runs.filter((item) => item.actor === "developer");
+    for (const item of developers) {
+      const asked = (item.run.interactions ?? []).filter((interaction) => interaction.kind === "approval");
+      assert.deepEqual(asked.map((interaction) => [interaction.tool, interaction.outcome]), [["bash", "allowed"]], `${item.ticket}'s approvals: ${JSON.stringify(item.run.interactions)}`);
+    }
+    const results = coder.flatMap((request) => toolResults(request)).map((result) => result.text);
+    assert.ok(!results.some((text) => /rejected permission|Nobody answers|Blocked command/.test(text)), `no Coder call was refused: ${JSON.stringify(results.map((text) => text.slice(0, 120)))}`);
+    assert.ok(!git(directory, "log", "--all", "--name-only", "--format=").split("\n").some((path) => path.endsWith(".scratch.txt")), "no scratch file was committed");
+  }
   for (const request of coder) assert.ok(!toolNames(request).includes("ticket_finish"), "a helper is not offered the board's tools");
+
+  // The reopened story reached the Architect with the person's note, told it came back, on the context it designed it in.
+  const reopenedText = (request) => (request.body.messages ?? []).filter((message) => message.role === "user").map(textOf).find((text) => text.includes("It came back to you with a note from the person")) ?? null;
+  const reopened = requests.find((request) => /You are the Architect\b/.test(systemText(request)) && reopenedText(request));
+  assert.ok(reopened, "the Architect was called on the reopened story");
+  assert.ok(reopenedText(reopened).includes(REOPEN), "with the person's note");
+  assert.ok(!requests.some((request) => /You are the Viability Lead\b/.test(systemText(request)) && JSON.stringify(request.body.messages).includes(REOPEN)), "viability was not called again");
+  assert.ok(JSON.stringify(reopened.body.messages).includes(DESIGN), "resumed on the conversation it designed the story in");
 
   // The resumed Architect's first request carried the conversation it created the ticket in.
   // Its new folder is said after the board's message, as the engine says a session's new working directory.

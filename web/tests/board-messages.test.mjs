@@ -336,3 +336,43 @@ test("a creator's review that works in the ticket's work is told so: it may read
   assert.equal(bare.text.split("\n")[1], `${KIND_TEXT.resolved({ id: "T-2", type: "development" })} The work you asked for is done. ${MESSAGE_TEXT.reviewHow}`);
   for (const gone of ["Branch:", "This folder holds", MESSAGE_TEXT.reviewHere]) assert.ok(!bare.text.includes(gone), gone);
 });
+
+/** The story of `grooming` resolved and reopened by the person from Resolved, back in Refinement for the architect. */
+function reopenedStory() {
+  const { value, state } = grooming();
+  const next = run(value, [
+    { type: "move", actor: "human", ticket: "T-1", column: "resolved" },
+    { type: "reopen", actor: "human", ticket: "T-1", note: "The planets are drawn inside the star." },
+    { type: "take", actor: "architect", ticket: "T-1" },
+  ], state);
+  const notes = [
+    { at: AT(5), actor: "architect", kind: "note", text: "Design: a leapfrog step, then the page." },
+    { at: AT(40), actor: "human", kind: "reopen", text: "The planets are drawn inside the star." },
+  ];
+  return { value, state: next, ticket: withText(next, "T-1", { description: "Simulate stars.", notes }) };
+}
+
+test("a team resumed on a ticket reopened with a note is told it came back with that note, not that it was answered", () => {
+  const { value, state, ticket } = reopenedStory();
+  assert.equal(ticket.column, "refinement");
+  const message = messageFor({ kind: "take", ticket: "T-1", actor: "architect" }, { board: value, state, ticket, resume: { since: AT(10) } });
+  assert.equal(message.kind, "answered");
+  assert.equal(message.start, "resumed");
+  assert.ok(message.text.includes(`\n${KIND_TEXT.reopened(ticket, "the person")}`), message.text);
+  assert.ok(message.text.startsWith(`You are Architect on the board "Galaxy".\nA ticket to take: T-1, a story ticket. It came back to you with a note from the person`));
+  assert.ok(message.text.includes("The planets are drawn inside the star."));
+  assert.ok(!message.text.includes(KIND_TEXT.answered(ticket)));
+});
+
+test("a team taking fresh a ticket it worked on before, reopened since, is told it came back, with the note", () => {
+  const { value, state, ticket } = reopenedStory();
+  const reopened = ticket.notes[1];
+  const message = messageFor({ kind: "take", ticket: "T-1", actor: "architect" }, { board: value, state, ticket, reopened });
+  assert.equal(message.kind, "work");
+  assert.equal(message.start, "fresh");
+  assert.ok(message.text.includes(`\n${KIND_TEXT.reopened(ticket, "the person")}`));
+  assert.ok(message.text.includes("The note it came back with, by the person:\n<board-text ticket=\"T-1\">\nThe planets are drawn inside the star.\n</board-text>"), message.text);
+  // Without it, the same ticket is a ticket to take, as for a team that never saw it.
+  const plainTake = messageFor({ kind: "take", ticket: "T-1", actor: "architect" }, { board: value, state, ticket });
+  assert.ok(!plainTake.text.includes("came back"));
+});

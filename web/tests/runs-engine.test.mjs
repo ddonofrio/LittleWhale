@@ -13,7 +13,7 @@ import { normalizeHarness } from "../public/harness.js";
 import { normalizeSwarm } from "../public/swarm.js";
 import { normalizeWorkflow } from "../public/workflow.js";
 import { CLIENT, cannotStart, engineNodeId } from "../run-nodes.mjs";
-import { BOARD_RUN_OPTIONS, boardHarness, runsApi } from "../runs-api.mjs";
+import { BOARD_NO_ANSWER, BOARD_RUN_OPTIONS, boardHarness, runsApi } from "../runs-api.mjs";
 
 const PROVIDER = { id: "11111111-1111-4111-8111-111111111111", kind: "custom", name: "Local", baseURL: "http://127.0.0.1:9/v1", apiKey: "", api: "openai" };
 const AGENT = { id: "22222222-2222-4222-8222-222222222222", name: "Coder", description: "", toolDescription: "", models: [{ providerId: PROVIDER.id, modelId: "lead", vendor: "Other", effort: null }], prompts: [{ text: "You code." }], tools: ["vendor/deepseek-harness/files/write.json"] };
@@ -838,7 +838,7 @@ test("a linked run resumes its team's saved session, on a branch when asked, and
   assert.equal((await s.call("POST", "/api/runs", linked({ session: { node: "u", id: "session-saved", fork: false } }))).status, 400);
 });
 
-test("the listener hears a linked run wait for a person, pause after errors, and end; never the user's runs", async (t) => {
+test("the listener hears a linked run pause after errors, and end; never the user's runs, nor an approval or question the server answers", async (t) => {
   const s = await setUp(t, { workflow: LOOP });
   const heard = [];
   s.api.onChange(() => {
@@ -852,21 +852,26 @@ test("the listener hears a linked run wait for a person, pause after errors, and
   const launched = await s.call("POST", "/api/runs", linked());
   const id = launched.value.id;
   const node = await eventually(() => s.engine.nodes.find((item) => item.request.id === engineNodeId(id, "h") && item.sent.length));
-  node.emit("interaction", { id: "i1", kind: "approval", session: node.session, tool: "write", choices: ["once", "reject"] });
-  await eventually(() => heard.length === 1);
+  // Nobody answers on a board: the server answers at once, and the run never waits on them.
+  node.emit("interaction", { id: "i1", kind: "approval", session: node.session, tool: "write", choices: ["once", "reject"], feedback: true });
   node.emit("interaction", { id: "i2", kind: "question", session: node.session, questions: [{ id: "q1", question: "Which?", options: [] }] });
-  await eventually(() => heard.length === 2);
+  await eventually(() => node.answered.length === 2);
+  assert.deepEqual(node.answered, [["i1", { choice: "reject", feedback: BOARD_NO_ANSWER }], ["i2", { cancelled: true }]]);
+  const asked = await eventually(async () => {
+    const run = (await s.call("GET", `/api/runs/${id}`)).value;
+    return run.interactions?.length === 2 && run.interactions.every((item) => item.outcome) ? run.interactions : null;
+  });
+  assert.deepEqual(asked.map((item) => [item.kind, item.outcome]), [["approval", "rejected"], ["question", "cancelled"]]);
+  assert.deepEqual((await s.call("GET", `/api/runs/${id}/interactions`)).value.interactions, []);
   // Three error answers going round the loop pause the run.
   for (let n = 1; n <= 3; n++) {
     await eventually(() => node.sent.length === n);
     node.finish({ text: "Provider down.", error: true });
   }
-  await eventually(() => heard.length === 3);
+  await eventually(() => heard.length === 1);
   assert.equal((await s.call("POST", `/api/runs/${id}/stop`)).status, 200);
-  await eventually(() => heard.length === 4);
+  await eventually(() => heard.length === 2);
   assert.deepEqual(heard, [
-    ["waiting", "approval", "T-12"],
-    ["waiting", "question", "T-12"],
     ["paused", "errors", "T-12"],
     ["ended", "stopped", "T-12"],
   ]);

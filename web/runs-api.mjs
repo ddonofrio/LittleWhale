@@ -100,6 +100,7 @@ import {
 } from "./public/run.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { createRunNodes, engineNodeId } from "./run-nodes.mjs";
+import { plainRmAskText } from "../engine/features/shell-command-policy/rule.mjs";
 import { readTrace, traceFile } from "./trace-log.mjs";
 import { agentTree, contextTotals, emptyStats, sumContexts, traceStats } from "./public/trace-stats.js";
 
@@ -153,6 +154,43 @@ export function boardHarness(harness) {
     for (const own of Object.values(agentOptions)) if (own?.[featureId]) for (const optionId of Object.keys(values)) delete own[featureId][optionId];
   }
   return { ...harness, options, agentOptions };
+}
+
+/** What a board's run is answered when it asks for an approval the board cannot give, or asks the person a question. */
+export const BOARD_NO_ANSWER = "Nobody answers approvals on a board: do it another way, or use ticket_ask if the ticket cannot be done without it.";
+
+/**
+ * Whether an approval asks to delete files: the shell command policy's ask for one plain `rm` of named files
+ * (engine/features/shell-command-policy). The request carries no field of its own that says so (its permission and
+ * patterns are empty), so it is told by the policy's own sentence, rebuilt from the files it names.
+ */
+function asksToDelete(asked) {
+  if (asked.tool !== "bash" || typeof asked.reason !== "string") return false;
+  const head = plainRmAskText([""]).slice(0, -1);
+  if (!asked.reason.startsWith(head) || !asked.reason.endsWith(".")) return false;
+  const files = asked.reason.slice(head.length, -1).split(", ");
+  return files.every(Boolean) && plainRmAskText(files) === asked.reason;
+}
+
+/**
+ * The server's answer, at once, to an interaction of a board's run, where nobody answers: `{ outcome, response }`,
+ * `response` in the engine's shape. A question to the person is closed as cancelled; an approval to delete files in
+ * the board's work folder the run works in (the team's own, under the sandbox, what is tracked there in git) is
+ * allowed once; any other approval is refused, with `BOARD_NO_ANSWER` when it takes feedback.
+ * @param {object} asked  the interaction as the run keeps it (run.js `openInteraction`)
+ * @param {{ inWorkFolder: boolean }} where
+ */
+export function boardInteractionAnswer(asked, { inWorkFolder }) {
+  if (asked.kind === "question") return { outcome: "cancelled", response: { cancelled: true } };
+  if (inWorkFolder && asksToDelete(asked) && (asked.choices ?? ["once"]).includes("once")) return { outcome: "allowed", response: { choice: "once" } };
+  return { outcome: "rejected", response: { choice: "reject", ...(asked.feedback ? { feedback: BOARD_NO_ANSWER } : {}) } };
+}
+
+/** Whether `folder` is one of a board's work folders, `<boardsRoot>/<board>/work/<ticket>`, by its spelling. */
+export function isBoardWorkFolder(boardsRoot, boardId, folder) {
+  if (typeof folder !== "string" || !folder) return false;
+  const rel = relative(join(boardsRoot, boardId, "work"), resolve(folder));
+  return Boolean(rel) && !rel.startsWith("..") && !isAbsolute(rel) && !rel.includes(sep);
 }
 
 /** Tokens as a board's run keeps them, `{input, output}`, or null. */
@@ -554,7 +592,11 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     // The session a node opened on is saved at once, so a restarted server continues it.
     onSession: (runId, nodeId, sessionId) =>
       changeRun(runId, `session of ${nodeId}`, (run) => ({ run: run.sessions?.[nodeId] === sessionId ? run : { ...run, sessions: { ...run.sessions, [nodeId]: sessionId } } })),
-    onInteraction: (runId, nodeId, request) => changeRun(runId, `${request.kind} from ${nodeId}`, (run) => openInteraction(run, nodeId, request)),
+    onInteraction: async (runId, nodeId, request) => {
+      const run = (await readRuns()).find((item) => item.id === runId);
+      if (run?.board) return answerForBoard(run, nodeId, request);
+      return changeRun(runId, `${request.kind} from ${nodeId}`, (latest) => openInteraction(latest, nodeId, request));
+    },
     onInteractionClosed: (runId, nodeId, engineId, outcome) =>
       changeRun(runId, `${outcome} interaction of ${nodeId}`, (run) => {
         const asked = (run.interactions ?? []).findLast((item) => item.node === nodeId && item.engineId === engineId);
@@ -591,6 +633,30 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       return known ? { id: known.id, title: known.title } : null;
     },
   });
+
+  /**
+   * An interaction of a board's run, answered at once (`boardInteractionAnswer`): nobody answers on a board, and a run
+   * that waited would be ended by the board. It is recorded already closed, so it never reads as waiting for a person.
+   */
+  async function answerForBoard(run, nodeId, request) {
+    const asked = openInteraction(run, nodeId, request).run?.interactions.at(-1);
+    if (!asked) return;
+    const place = (await readEnvironments()).find((item) => item.id === run.environmentId);
+    const folder = place ? await realpath(place.folder).catch(() => place.folder) : null;
+    const root = await realpath(boardsRoot).catch(() => boardsRoot);
+    const { outcome, response } = boardInteractionAnswer(asked, { inWorkFolder: isBoardWorkFolder(root, run.board.id, folder) });
+    await changeRun(run.id, `${request.kind} from ${nodeId}, answered by the board`, (latest) => {
+      const opened = openInteraction(latest, nodeId, request);
+      if (!opened.run) return opened;
+      const answer = outcome === "cancelled" ? { ...response, feedback: BOARD_NO_ANSWER } : response;
+      return closeInteraction(opened.run, opened.run.interactions.at(-1).id, outcome, answer);
+    });
+    try {
+      nodes.answer(run.id, nodeId, String(request.id), response);
+    } catch (error) {
+      console.error("LittleWhale: could not answer a board's run.", error);
+    }
+  }
 
   /**
    * What a run keeps of a `show` event: files by their path in the environment (one outside it is named, not served);

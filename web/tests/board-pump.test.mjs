@@ -154,10 +154,19 @@ function fakeWorkspaces() {
     workFolder: (boardId, ticketId) => `/home/boards/${boardId}/work/${ticketId}`,
     prepare: record("prepare", () => api.prepareAnswer),
     branch: record("branch", (folder, { ticket }) => ({ branch: ticket.branch ?? `kanban/${ticket.id}` })),
-    open: record("open", (folder, { boardId, ticket }) => ({ branch: ticket.branch ?? `kanban/${ticket.id}`, folder: `/home/boards/${boardId}/work/${ticket.id}` })),
+    open: record("open", (folder, { boardId, ticket }) => {
+      api.closed.delete(api.workFolder(boardId, ticket.id));
+      return { branch: ticket.branch ?? `kanban/${ticket.id}`, folder: `/home/boards/${boardId}/work/${ticket.id}` };
+    }),
     mergeFolder: record("mergeFolder", (folder, { into, holder }) => (holder ? { folder: holder, branch: into, worktree: true } : { folder, branch: into, worktree: false })),
     closeAnswer: { removed: true, branch: null, deleted: [], discarded: { files: [], count: 0 } },
-    close: record("close", () => api.closeAnswer),
+    /** The work folders closed, and not opened again since. */
+    closed: new Set(),
+    close: record("close", (folder, { boardId, ticketId }) => {
+      api.closed.add(api.workFolder(boardId, ticketId));
+      return api.closeAnswer;
+    }),
+    exists: async (folder) => !api.closed.has(folder),
     /** What each folder holds uncommitted, by folder; clean when not given. */
     dirty: {},
     uncommitted: record("uncommitted", (folder) => api.dirty[folder] ?? { files: [], count: 0, halfway: [] }),
@@ -255,8 +264,9 @@ test("every row of the context map launches the team it names, fresh or resumed,
   await act(boards, { type: "create", actor: "pm", ticketType: "story", title: "Orbits", description: "Planets orbit a star." });
   await finish();
   assert.deepEqual((await ticket(boards, "T-1")).snapshots.pm, { session: "s-1", run: runs.launches[0].run.id });
-  // 2: viability takes the story fresh, and rejects it to its creator.
+  // 2: viability takes the story fresh, and rejects it to its creator; its context is saved, to get the story back.
   call = launched();
+  const viabilityRun = call.run;
   assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["viability", "T-1", "fresh"]);
   assert.match(call.body.message.text, /\nA ticket to take: T-1, a story ticket/);
   assert.match(call.body.message.text, /Planets orbit a star\./);
@@ -271,8 +281,12 @@ test("every row of the context map launches the team it names, fresh or resumed,
   assert.doesNotMatch(call.body.message.text, /Planets orbit a star\./);
   await act(boards, { type: "reopen", actor: "pm", ticket: "T-1", note: "The eight planets of the solar system." });
   await finish();
+  // Reopened, the story goes back to Backlog, where it was rejected: viability takes it again on its context, with the note.
   call = launched();
-  assert.deepEqual([call.body.board.actor, call.body.board.start], ["viability", "fresh"]);
+  assert.deepEqual([call.body.board.actor, call.body.board.start], ["viability", "resumed"]);
+  assert.deepEqual(call.body.session, { node: "lead", id: viabilityRun.sessions.lead, fork: true });
+  assert.match(call.body.message.text, /It came back to you with a note from Product manager: it was reopened/);
+  assert.match(call.body.message.text, /The eight planets of the solar system\./);
   await act(boards, { type: "advance", actor: "viability", ticket: "T-1" });
   await finish();
   // 4: the architect takes the story fresh, writes a task and its QA, and advances; its context is saved with each.
@@ -737,7 +751,7 @@ test("a reset forgets every board: no run, no wait, no problem", async () => {
   assert.ok(pump.status(BOARD).waiting);
   pump.reset();
   await rm(join(home, "boards"), { recursive: true, force: true });
-  assert.deepEqual(pump.status(BOARD), { running: null, waiting: null, paused: false, problem: null, blocked: [] });
+  assert.deepEqual(pump.status(BOARD), { running: null, waiting: null, paused: false, problem: null, blocked: [], setup: null });
   clock.advance(PUMP_LIMITS.most);
   await settle();
   assert.equal(runs.launches.length, 1);
@@ -1192,7 +1206,7 @@ test("a reset waits for a pass in flight, and what that pass would have done is 
   await resetting;
   await settle();
   assert.equal(runs.launches.length, 1);
-  assert.deepEqual(pump.status(BOARD), { running: null, waiting: null, paused: false, problem: null, blocked: [] });
+  assert.deepEqual(pump.status(BOARD), { running: null, waiting: null, paused: false, problem: null, blocked: [], setup: null });
 });
 
 test("a fast-forward the person's uncommitted changes hold is said on the ticket and in the status, makes no merge ticket, and is tried at the next look", async () => {
@@ -1499,6 +1513,28 @@ test("a call that may not commit leaves its work folder as it found it; one that
   assert.ok(logged.some((line) => line.includes(folder) && /was not clean/.test(line)), logged.join("\n"));
 });
 
+test("a call whose verdict closed its work folder leaves nothing to undo: no attempt, no log line", async () => {
+  const workspaces = fakeWorkspaces();
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces });
+  const { boards, runs, settle, logged } = rigged;
+  await groomedInto(rigged, ["Doc"], "docs");
+  const folder = workspaces.workFolder(BOARD, "T-2");
+  await act(boards, { type: "advance", actor: "writer", ticket: "T-2" });
+  runs.end(runs.last().run.id);
+  await settle();
+  // The creator's review works in the task's worktree, clean when it began: what it changes there would be undone.
+  const review = runs.last();
+  assert.deepEqual([review.body.board.actor, review.body.board.ticket, review.body.environment.folder], ["architect", "T-2", folder]);
+  // Its approval merges the task, which closes the folder, before the call ends.
+  await act(boards, { type: "approve", actor: "architect", ticket: "T-2" });
+  await settle();
+  assert.ok(workspaces.closed.has(folder));
+  runs.end(review.run.id);
+  await settle();
+  assert.ok(!workspaces.calls.some((item) => item.name === "discard"), "no attempt to restore a closed folder");
+  assert.ok(!logged.some((line) => line.includes(folder) && /undo|not clean/.test(line)), logged.join("\n"));
+});
+
 test("closing a ticket's work discards what it left and says so on the ticket; the board commits nothing", async () => {
   const workspaces = fakeWorkspaces();
   const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces });
@@ -1673,4 +1709,281 @@ test("what a sweep at start discarded is said on each ticket it was left on", as
   const notes = (await second.boards.readTicket(BOARD, "T-2")).notes.filter((note) => note.kind === "system");
   assert.deepEqual(notes.map((note) => note.text), [PUMP_TEXT.discarded(first.workspaces.workFolder(BOARD, "T-2"), discarded)]);
   await second.pump.stop();
+});
+
+// After the first live run: a reopened story goes back to the team that designed it, on its saved context, told that it
+// came back with a note; and a board's setup command runs in every work folder it makes.
+
+/** A story designed into one task by the architect, built, reviewed, approved, merged: T-1 resolved for the person. */
+async function resolvedStory(rigged) {
+  const { boards, runs, settle } = rigged;
+  const finish = async (action) => {
+    if (action) await act(boards, { ...action, actor: runs.last().body.board.actor });
+    runs.end(runs.last().run.id);
+    await settle();
+  };
+  await act(boards, story("Orbits"));
+  await settle();
+  await finish({ type: "advance", ticket: "T-1" });
+  assert.deepEqual([runs.last().body.board.actor, runs.last().body.board.ticket], ["architect", "T-1"]);
+  await act(boards, { type: "create", actor: "architect", working: "T-1", parent: "T-1", ticketType: "development", title: "Gravity step" });
+  const design = runs.last().run;
+  await finish({ type: "advance", ticket: "T-1" });
+  await finish({ type: "advance", ticket: "T-2" });
+  await finish({ type: "advance", ticket: "T-3" });
+  await finish({ type: "approve", ticket: "T-2" });
+  const story1 = await ticket(boards, "T-1");
+  assert.deepEqual([story1.column, story1.assignee], ["resolved", "human"]);
+  return design;
+}
+
+test("a story the person reopens from Resolved goes to the architect, resumed on the context it designed it with, told it came back with the note", async () => {
+  const rigged = await rig({ board: withoutActors("pm") });
+  const { boards, runs, settle } = rigged;
+  const design = await resolvedStory(rigged);
+  assert.deepEqual((await ticket(boards, "T-1")).snapshots.architect, { session: design.sessions.lead, run: design.id }, "the team that designed the story will get it back");
+  const before = runs.launches.length;
+  await act(boards, { type: "reopen", actor: "human", ticket: "T-1", note: "The planets are drawn inside the star." });
+  await settle();
+  assert.equal(runs.launches.length, before + 1);
+  const call = runs.last();
+  assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["architect", "T-1", "resumed"]);
+  assert.deepEqual(call.body.session, { node: "lead", id: design.sessions.lead, fork: true });
+  assert.match(call.body.message.text, /\nA ticket to take: T-1, a story ticket\. It came back to you with a note from the person: it was reopened, it is not new\./);
+  assert.match(call.body.message.text, /The planets are drawn inside the star\./);
+  assert.doesNotMatch(call.body.message.text, /The answer to your question/);
+});
+
+test("a story reopened for a team whose saved context is gone is taken fresh, told it came back with the note, not that earlier calls gave no verdict", async () => {
+  const rigged = await rig({ board: withoutActors("pm") });
+  const { boards, runs, settle } = rigged;
+  const design = await resolvedStory(rigged);
+  // The run the context was saved in is gone, and the runs cannot say which node it was: the call starts fresh.
+  runs.forget(design.id);
+  await act(boards, { type: "reopen", actor: "human", ticket: "T-1", note: "The planets are drawn inside the star." });
+  await settle();
+  const call = runs.last();
+  assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["architect", "T-1", "fresh"]);
+  assert.match(call.body.message.text, /\nA ticket to take: T-1, a story ticket\. It came back to you with a note from the person/);
+  assert.match(call.body.message.text, /The note it came back with, by the person:\n<board-text ticket="T-1">\nThe planets are drawn inside the star\./);
+  assert.doesNotMatch(call.body.message.text, /ended without a verdict/);
+});
+
+test("a team that rejected a ticket gets it back reopened on the context it rejected it with", async () => {
+  const rigged = await rig({ board: withoutActors("pm") });
+  const { boards, runs, settle } = rigged;
+  await act(boards, story("Orbits"));
+  await settle();
+  const first = runs.last().run;
+  await act(boards, { type: "reject", actor: "viability", ticket: "T-1", note: "Which planets?" });
+  runs.end(first.id);
+  await settle();
+  assert.deepEqual((await ticket(boards, "T-1")).snapshots.viability, { session: first.sessions.lead, run: first.id });
+  await act(boards, { type: "reopen", actor: "human", ticket: "T-1", note: "The eight of the solar system." });
+  await settle();
+  const call = runs.last();
+  assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["viability", "T-1", "resumed"]);
+  assert.equal((await ticket(boards, "T-1")).column, "backlog");
+  assert.match(call.body.message.text, /It came back to you with a note from the person/);
+  assert.match(call.body.message.text, /The eight of the solar system\./);
+});
+
+test("a fresh call after a reopen does not count the calls without a verdict made before it", async () => {
+  const rigged = await rig({ board: withoutActors("pm") });
+  const { boards, runs, settle } = rigged;
+  await act(boards, story("Orbits"));
+  await settle();
+  await act(boards, { type: "advance", actor: "viability", ticket: "T-1" });
+  runs.end(runs.last().run.id);
+  await settle();
+  // The architect's first call ends without a verdict; its second asks the person, and its run's record is then deleted.
+  assert.equal(runs.last().body.board.actor, "architect");
+  runs.end(runs.last().run.id);
+  await settle();
+  const asking = runs.last();
+  assert.equal(asking.body.board.actor, "architect");
+  assert.match(asking.body.message.text, /ended without a verdict/);
+  await act(boards, { type: "reject", actor: "architect", ticket: "T-1", note: "Which planets?" });
+  runs.end(asking.run.id);
+  await settle();
+  runs.forget(asking.run.id);
+  await act(boards, { type: "reopen", actor: "human", ticket: "T-1", note: "The eight of the solar system." });
+  await settle();
+  const call = runs.last();
+  assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["architect", "T-1", "fresh"]);
+  assert.match(call.body.message.text, /It came back to you with a note from the person/);
+  assert.doesNotMatch(call.body.message.text, /ended without a verdict/);
+});
+
+test("a team that first works on a ticket after it was reopened is not told it came back", async () => {
+  const rigged = await rig({ board: withoutActors("pm") });
+  const { boards, runs, settle } = rigged;
+  await act(boards, story("Orbits"));
+  await settle();
+  await act(boards, { type: "reject", actor: "viability", ticket: "T-1", note: "Which planets?" });
+  runs.end(runs.last().run.id);
+  await settle();
+  await act(boards, { type: "reopen", actor: "human", ticket: "T-1", note: "The eight of the solar system." });
+  await settle();
+  await act(boards, { type: "advance", actor: "viability", ticket: "T-1" });
+  runs.end(runs.last().run.id);
+  await settle();
+  // The architect's first call on it, after the reopen, ends without a verdict; its second is a plain take.
+  assert.equal(runs.last().body.board.actor, "architect");
+  assert.doesNotMatch(runs.last().body.message.text, /It came back to you/);
+  runs.end(runs.last().run.id);
+  await settle();
+  const call = runs.last();
+  assert.deepEqual([call.body.board.actor, call.body.board.start], ["architect", "fresh"]);
+  assert.doesNotMatch(call.body.message.text, /It came back to you/);
+  assert.match(call.body.message.text, /ended without a verdict/);
+});
+
+/** Workspaces whose setup is recorded, answered by `answer(folder)`, which the test may hold. */
+function setupWorkspaces(answer = async () => ({ ran: true, output: "installed\n" })) {
+  const spaces = fakeWorkspaces();
+  spaces.setups = [];
+  spaces.setup = async (folder, options) => {
+    spaces.setups.push({ folder, command: options.command });
+    return answer(folder, options);
+  };
+  return spaces;
+}
+
+test("a board's setup command runs in each work folder before its call, never in the directory, and an empty one runs nothing", async () => {
+  const workspaces = setupWorkspaces();
+  const board = { ...withoutActors("pm", "viability"), source: { folder: "/project", base: "", setup: "npm run setup" } };
+  const rigged = await rig({ board, workspaces });
+  const { runs, logged } = rigged;
+  await groomedInto(rigged, ["One"]);
+  // The architect worked in the directory: no setup there. The developer's work folder was set up before its launch.
+  assert.deepEqual(workspaces.setups, [{ folder: `/home/boards/${BOARD}/work/T-2`, command: "npm run setup" }]);
+  assert.deepEqual([runs.last().body.board.actor, runs.last().body.board.ticket], ["developer", "T-2"]);
+  assert.ok(logged.some((line) => line.includes("npm run setup") && line.includes("installed")), logged.join("\n"));
+});
+
+test("a board with no setup command sets up nothing", async () => {
+  const workspaces = setupWorkspaces();
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces });
+  await groomedInto(rigged, ["One"]);
+  assert.deepEqual([rigged.runs.last().body.board.actor, rigged.runs.last().body.board.ticket], ["developer", "T-2"]);
+  assert.deepEqual(workspaces.setups, []);
+});
+
+test("a setup that fails passes its item over as blocked, with the command's words, and tries it again at the next round", async () => {
+  const clock = fakeClock();
+  let failing = true;
+  const failure = 'The setup command "npm run setup" ended with exit code 1. Its last lines: npm ERR! missing script: setup';
+  const workspaces = setupWorkspaces(async () => (failing ? { ran: true, error: failure, code: 1, output: "npm ERR! missing script: setup\n" } : { ran: true, output: "" }));
+  const board = { ...withoutActors("pm", "viability"), source: { folder: "/project", base: "", setup: "npm run setup" } };
+  const rigged = await rig({ board, workspaces, clock });
+  const { runs, pump, settle } = rigged;
+  await groomedInto(rigged, ["One"]);
+  const launched = runs.launches.length;
+  assert.notEqual(runs.last().body.board.actor, "developer");
+  assert.deepEqual(pump.status(BOARD).blocked, [{ ticket: "T-2", reason: PUMP_TEXT.setupFailed(`/home/boards/${BOARD}/work/T-2`, failure) }]);
+  assert.equal(pump.status(BOARD).paused, false);
+  failing = false;
+  clock.advance(PUMP_LIMITS.blocked);
+  await settle();
+  assert.equal(runs.launches.length, launched + 1);
+  assert.deepEqual([runs.last().body.board.actor, runs.last().body.board.ticket], ["developer", "T-2"]);
+  assert.deepEqual(pump.status(BOARD).blocked, []);
+});
+
+test("while a work folder is set up, the pump's status says which ticket's", async () => {
+  let release;
+  const held = new Promise((done) => (release = done));
+  const workspaces = setupWorkspaces(async () => {
+    await held;
+    return { ran: true, output: "" };
+  });
+  const board = { ...withoutActors("pm", "viability"), source: { folder: "/project", base: "", setup: "npm ci" } };
+  const rigged = await rig({ board, workspaces });
+  const { boards, runs, pump, settle } = rigged;
+  await act(boards, story("Orbits"));
+  await move(boards, "T-1", "refinement");
+  await settle();
+  await act(boards, { type: "create", actor: "architect", working: "T-1", parent: "T-1", ticketType: "development", title: "One" });
+  await act(boards, { type: "advance", actor: "architect", ticket: "T-1" });
+  runs.end(runs.last().run.id);
+  for (let n = 0; n < 400 && !pump.status(BOARD).setup; n += 1) await new Promise((done) => setTimeout(done, 5));
+  const status = pump.status(BOARD);
+  assert.equal(status.setup.ticket, "T-2");
+  assert.equal(status.setup.folder, `/home/boards/${BOARD}/work/T-2`);
+  assert.equal(typeof status.setup.since, "string");
+  assert.equal(status.running, null);
+  release();
+  await settle();
+  assert.equal(pump.status(BOARD).setup, null);
+  assert.equal(runs.last().body.board.ticket, "T-2");
+});
+
+/**
+ * A setup held until the test releases it, or until its signal aborts (as the workspaces' does): `rigged`, the
+ * setup's signal once it began, and `release`. `obey`: whether it ends when its signal aborts.
+ */
+async function heldSetup({ obey = true } = {}) {
+  let release;
+  const held = new Promise((done) => (release = done));
+  const seen = { signal: null };
+  const workspaces = setupWorkspaces(async (folder, options) => {
+    seen.signal = options.signal ?? null;
+    const aborted = obey && options.signal ? new Promise((done) => options.signal.addEventListener("abort", done, { once: true })) : new Promise(() => {});
+    const how = await Promise.race([held.then(() => "released"), aborted.then(() => "aborted")]);
+    return how === "aborted" ? { ran: true, aborted: true, error: 'The setup command "npm ci" was stopped by the board before it ended.', output: "" } : { ran: true, output: "" };
+  });
+  const board = { ...withoutActors("pm", "viability"), source: { folder: "/project", base: "", setup: "npm ci" } };
+  const rigged = await rig({ board, workspaces });
+  const { boards, runs, pump } = rigged;
+  await act(boards, story("Orbits"));
+  await move(boards, "T-1", "refinement");
+  await rigged.settle();
+  await act(boards, { type: "create", actor: "architect", working: "T-1", parent: "T-1", ticketType: "development", title: "One" });
+  await act(boards, { type: "advance", actor: "architect", ticket: "T-1" });
+  runs.end(runs.last().run.id);
+  for (let n = 0; n < 400 && !pump.status(BOARD).setup; n += 1) await new Promise((done) => setTimeout(done, 5));
+  assert.equal(pump.status(BOARD).setup?.ticket, "T-2");
+  return { rigged, seen, release, launched: runs.launches.length };
+}
+
+test("a pause while a work folder is set up stops the setup, and nothing is launched", async () => {
+  const { rigged, seen, launched } = await heldSetup();
+  await rigged.boards.pause(BOARD);
+  await rigged.settle();
+  assert.equal(seen.signal.aborted, true);
+  assert.equal(rigged.runs.launches.length, launched);
+  assert.equal(rigged.pump.status(BOARD).setup, null);
+  assert.deepEqual(rigged.pump.status(BOARD).blocked, [], "a setup the board stopped is no failure");
+  assert.equal((await ticket(rigged.boards, "T-2")).assignee, null, "the ticket is not taken");
+});
+
+test("a setup that goes on to its end after a pause launches nothing: the board is read again first", async () => {
+  const { rigged, release, launched } = await heldSetup({ obey: false });
+  await rigged.boards.pause(BOARD);
+  release();
+  await rigged.settle();
+  assert.equal(rigged.runs.launches.length, launched);
+  assert.equal((await ticket(rigged.boards, "T-2")).assignee, null, "the ticket is not taken");
+});
+
+test("a stop of the pump while a work folder is set up stops the setup, and returns at once", async () => {
+  const { rigged, seen, launched } = await heldSetup();
+  await rigged.pump.stop();
+  assert.equal(seen.signal.aborted, true);
+  assert.equal(rigged.runs.launches.length, launched);
+});
+
+test("a reset of the pump while a work folder is set up stops the setup, and returns at once", async () => {
+  const { rigged, seen, launched } = await heldSetup();
+  await rigged.pump.reset();
+  assert.equal(seen.signal.aborted, true);
+  assert.equal(rigged.runs.launches.length, launched);
+});
+
+test("a board deleted while a work folder is set up stops the setup, and the deletion goes through", async () => {
+  const { rigged, seen, launched } = await heldSetup();
+  await rigged.pump.beforeDelete(await rigged.boards.readBoard(BOARD));
+  assert.equal(seen.signal.aborted, true);
+  assert.equal(rigged.runs.launches.length, launched);
 });

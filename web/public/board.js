@@ -18,8 +18,8 @@ export const NO_ROLE = "none";
 export const TYPES = ["story", "development", "issue", "review", "qa", "design", "security", "docs", "merge"];
 /** The roles of the columns where a ticket is closed. */
 export const CLOSED = ["done", "merged", "cancelled"];
-/** The kinds a ticket's note may have; `system` is the board's own. */
-export const NOTE_KINDS = ["note", "approval", "rejection", "drift", "question", "answer", "system"];
+/** The kinds a ticket's note may have; `system` is the board's own, `reopen` the note a ticket is reopened with. */
+export const NOTE_KINDS = ["note", "approval", "rejection", "drift", "question", "answer", "reopen", "system"];
 /** The kinds of note an actor writes with the `note` action. */
 const WRITTEN_KINDS = ["note", "drift", "question", "answer"];
 /** The actions of actors: the architecture's table, and `move`, the human's drag of a card. */
@@ -90,9 +90,9 @@ export const REFUSALS = {
   cannotCreateHere: (column, columns) => (columns.length ? `You may not create tickets in ${column}. You may create them in: ${columns.join(", ")}.` : "You may not create tickets."),
   stale: (ticket, seen) => `${ticket.id} changed since you read it (revision ${ticket.revision}, you saw ${seen}). Read it again and decide on what it is now.`,
   closed: (ticket, column) => `${ticket.id} is in ${column}: it is closed, and only a note may be added to it.`,
-  notAssignee: (ticket, type) => (ticket.assignee ? `Only ${ticket.assignee}, to whom ${ticket.id} is assigned, may ${type} it.` : `Only the actor ${ticket.id} is assigned to may ${type} it, and it is assigned to nobody.`),
-  notCreator: (ticket, type) => `Only ${ticket.creator}, who created ${ticket.id}, may ${type} it.`,
-  notInvolved: (ticket) => `Only its assignee (${ticket.assignee ?? "nobody"}) or its creator (${ticket.creator}) may add a note to ${ticket.id}.`,
+  notAssignee: (ticket, type, assignee) => (ticket.assignee ? `Only ${assignee}, to whom ${ticket.id} is assigned, may ${type} it.` : `Only the actor ${ticket.id} is assigned to may ${type} it, and it is assigned to nobody.`),
+  notCreator: (ticket, type, creator) => `Only ${creator}, who created ${ticket.id}, may ${type} it.`,
+  notInvolved: (ticket, assignee, creator) => `Only its assignee (${assignee}) or its creator (${creator}) may add a note to ${ticket.id}.`,
   humanOnly: (what) => `Only the person may ${what}.`,
   wrongColumn: (ticket, column, type, columns) => `${ticket.id} is in ${column}; it can be ${PAST[type]} only from ${list(columns)}.`,
   needsNote: (type) => (type === "note" ? "A note needs text. Call again with the note." : `To ${type} a ticket, write a note that says why. Call again with the note.`),
@@ -107,8 +107,8 @@ export const REFUSALS = {
   createClosed: (column) => `A ticket cannot be created in ${column}: a ticket starts open, and gets there through the board's steps. Create it in Backlog or To do.`,
   moveInProgress: (ticket) => `A ticket enters In progress when a team takes it, so ${ticket.id} cannot be moved there by hand. Move it to the column a team takes it from instead.`,
   alreadyThere: (ticket, column) => `${ticket.id} is already in ${column}.`,
-  noTrigger: (ticket, actor) => `${actor} does not take ${ticket.type} tickets in ${ticket.column}.`,
-  takenByOther: (ticket) => `${ticket.id} is assigned to ${ticket.assignee}.`,
+  noTrigger: (ticket, actor, column) => `${capital(actor)} does not take ${ticket.type} tickets in ${column}.`,
+  takenByOther: (ticket, assignee) => `${ticket.id} is assigned to ${assignee}.`,
   notReady: (ticket, waits) => `${ticket.id} is not ready: it waits for ${waits.join(", ")}.`,
   triedTooOften: (ticket) => `${ticket.id} was tried ${ticket.attempts} times without a verdict.`,
   notDone: (ticket) => `${ticket.id} is not in Done, so it cannot be merged.`,
@@ -122,14 +122,18 @@ export const REFUSALS = {
   tooMany: (what, limit) => `A ticket has at most ${limit} ${what}.`,
   userReviewOnly: (ticket) => `${ticket.id} waits for the person in User review: there the person approves it or rejects it, and may add a note.`,
 };
+/** A sentence's first letter in capitals: an actor's name may start one ("the person"). */
+const capital = (words) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 const instead = (allowed) => (allowed.length ? `You may instead ${list(allowed.map((type) => PHRASES[type]))}.` : "Leave it to others and go on with your own ticket.");
 
 /** The system note on a ticket that waited for tickets under it that were all cancelled. */
 const allCancelledNote = (ticket) => `Every ticket under ${ticket.id} was cancelled, so nothing is left to finish it. Reopen it or cancel it.`;
+/** The system note on an open ticket that waited for a ticket that was cancelled. */
+const freedNote = (ticket, cancelled) => `${ticket.id} no longer waits for ${cancelled}, which was cancelled.`;
 /** What the creator of a ticket held in User review is told. */
 const toldDone = (ticket) => `${ticket.id} is done for you: the person decides on it now.`;
 /** The system note on a ticket whose runs kept ending without a verdict. */
-const triedNote = (ticket, actor, times) => `${actor} was called ${times} times on ${ticket.id} and ended without a verdict each time. Read its calls, then reopen the ticket or cancel it.`;
+const triedNote = (ticket, actor, times) => `${capital(actor)} was called ${times} times on ${ticket.id} and ended without a verdict each time. Read its calls, then reopen the ticket or cancel it.`;
 
 // Small readers.
 
@@ -138,6 +142,16 @@ export const roleOf = (column) => (ROLES.includes(column) ? column : NO_ROLE);
 const ticketOf = (state, id) => state.tickets.find((ticket) => ticket.id === id) ?? null;
 const actorOf = (board, id) => board.actors.find((actor) => actor.id === id) ?? null;
 const humanOf = (board) => board.actors.find((actor) => actor.kind === "human");
+/**
+ * An actor as the rules' texts name it, read by models and by the person alike: a team by its name, the human as
+ * "the person" (whatever name the interface shows for it, so that no team takes itself for them), "nobody" for none.
+ */
+export const PERSON = "the person";
+export function actorWords(board, id) {
+  if (!id) return "nobody";
+  const actor = actorOf(board, id);
+  return actor?.kind === "human" ? PERSON : (actor?.name ?? id);
+}
 const columnName = (board, id) => board.columns.find((column) => column.id === id)?.name ?? id;
 const columnIndex = (board, id) => board.columns.findIndex((column) => column.id === id);
 const isClosed = (ticket) => CLOSED.includes(roleOf(ticket.column));
@@ -465,7 +479,7 @@ function why(board, state, ticket, actor, action) {
   }
   if (type === "note") {
     const involved = human || ticket.assignee === actor.id || ticket.creator === actor.id || childrenOf(state, ticket.id).some((child) => child.assignee === actor.id);
-    if (!involved) return { text: REFUSALS.notInvolved(ticket), instead: true };
+    if (!involved) return { text: REFUSALS.notInvolved(ticket, actorWords(board, ticket.assignee), actorWords(board, ticket.creator)), instead: true };
     if (action.kind !== undefined && !WRITTEN_KINDS.includes(action.kind)) return { text: REFUSALS.noteKind(action.kind) };
     if (!text(action.note, LIMITS.note)) return { text: REFUSALS.needsNote("note") };
     return null;
@@ -476,7 +490,7 @@ function why(board, state, ticket, actor, action) {
     if (role !== "user-review") return { text: REFUSALS.wrongColumn(ticket, columnName(board, ticket.column), type, [columnName(board, "user-review")]), instead: true };
   } else if (["advance", "reject", "return"].includes(type)) {
     if (type === "reject" && role === "feedback") return { text: REFUSALS.alreadyThere(ticket, columnName(board, ticket.column)), instead: true };
-    if (!human && ticket.assignee !== actor.id && !passesUp(state, ticket, actor, type)) return { text: REFUSALS.notAssignee(ticket, type), instead: true };
+    if (!human && ticket.assignee !== actor.id && !passesUp(state, ticket, actor, type)) return { text: REFUSALS.notAssignee(ticket, type, actorWords(board, ticket.assignee)), instead: true };
     if (type === "advance") {
       const take = human ? (triggerOf(actorOf(board, ticket.assignee), ticket) ?? takerOf(board, ticket)?.take) : triggerOf(actor, ticket);
       if (!take) return { text: REFUSALS.noNext(ticket) };
@@ -497,7 +511,7 @@ function why(board, state, ticket, actor, action) {
       if (target === ticket.column) return { text: REFUSALS.alreadyThere(ticket, columnName(board, target)) };
     }
   } else if (["approve", "reopen", "cancel"].includes(type)) {
-    if (!human && ticket.creator !== actor.id) return { text: REFUSALS.notCreator(ticket, type), instead: true };
+    if (!human && ticket.creator !== actor.id) return { text: REFUSALS.notCreator(ticket, type, actorWords(board, ticket.creator)), instead: true };
     const from = type === "approve" ? ["resolved"] : type === "reopen" ? ["resolved", "feedback"] : null;
     if (from && !from.includes(role)) return { text: REFUSALS.wrongColumn(ticket, columnName(board, ticket.column), type, from.map((id) => columnName(board, id))), instead: true };
   }
@@ -510,9 +524,9 @@ function why(board, state, ticket, actor, action) {
 function decideSystem(board, state, ticket, actor, action) {
   const { type } = action;
   if (type === "take") {
-    if (!actor || !triggerOf(actor, ticket)) return REFUSALS.noTrigger(ticket, action.actor);
+    if (!actor || !triggerOf(actor, ticket)) return REFUSALS.noTrigger(ticket, actorWords(board, action.actor), columnName(board, ticket.column));
     if (isClosed(ticket)) return REFUSALS.closed(ticket, columnName(board, ticket.column));
-    if (ticket.assignee && ticket.assignee !== actor.id) return REFUSALS.takenByOther(ticket);
+    if (ticket.assignee && ticket.assignee !== actor.id) return REFUSALS.takenByOther(ticket, actorWords(board, ticket.assignee));
     if (!isReady(state, ticket)) return REFUSALS.notReady(ticket, ticket.dependsOn.filter((id) => !isReady(state, { dependsOn: [id] })));
     if (pastLimit(ticket.attempts, board.settings.retryLimit)) return REFUSALS.triedTooOften(ticket);
     return null;
@@ -602,6 +616,8 @@ class Change {
     this.actor = action.actor ?? "system";
     this.events = [];
     this.touched = new Set();
+    /** The tickets this action cancelled, in order: their open dependents are freed once it is done (`free`). */
+    this.cancelled = [];
   }
 
   event(type, ticket, fields = {}) {
@@ -618,11 +634,16 @@ class Change {
     ticket.column = column;
     ticket.arrival = ++this.state.counters.arrival;
     ticket.held = roleOf(column) === "user-review" ? "user-review" : null;
+    // A ticket sent to Feedback remembers where it was, to go back there when it is reopened.
+    if (from !== column && roleOf(column) === "feedback") ticket.feedbackFrom = from;
     this.event("moved", ticket.id, { from, to: column });
     this.assign(ticket, assignee);
     this.touch(ticket);
     if (from !== column && roleOf(column) === "done") this.enteredDone(ticket);
-    if (from !== column && roleOf(column) === "cancelled") this.cancelChildren(ticket);
+    if (from !== column && roleOf(column) === "cancelled") {
+      this.cancelled.push(ticket.id);
+      this.cancelChildren(ticket);
+    }
   }
 
   assign(ticket, assignee) {
@@ -678,12 +699,30 @@ class Change {
   }
 
   /**
+   * A cancelled ticket can never be met, so the open tickets that waited for one stop waiting for it, each with an
+   * event of its own (`freed`) and a system note. Done once every ticket the action cancels is cancelled, so that a
+   * ticket cancelled with it is left as it is.
+   */
+  free() {
+    for (const cancelled of this.cancelled) {
+      for (const ticket of this.state.tickets) {
+        if (isClosed(ticket) || !ticket.dependsOn.includes(cancelled)) continue;
+        ticket.dependsOn = ticket.dependsOn.filter((id) => id !== cancelled);
+        this.event("freed", ticket.id, { from: cancelled, dependsOn: [...ticket.dependsOn] });
+        this.note(ticket, "system", freedNote(ticket, cancelled), "system");
+      }
+    }
+    this.cancelled = [];
+  }
+
+  /**
    * A story resolves when its children are done: a ticket waiting In progress, unassigned, whose children are all
    * finished (merged, cancelled, or done with nothing left to merge), and not all cancelled, goes to Resolved,
    * assigned to its creator. When they were all cancelled, nothing is left to finish it: it goes to Feedback for its
    * creator, with a system note. Repeated until nothing changes, since one resolution may finish another's children.
    */
   settle() {
+    this.free();
     for (let changed = true; changed;) {
       changed = false;
       for (const ticket of this.state.tickets) {
@@ -707,6 +746,38 @@ class Change {
 
 /** Whether the board has a team that takes review tickets in To do, so that development and issues get peer review. */
 const hasReviewer = (board) => board.actors.some((actor) => actor.kind === "team" && actor.takes.some((take) => take.column === "todo" && take.type === "review"));
+
+/** The column a ticket first entered, the earlier rule: a story's Backlog, any other ticket's To do. */
+const firstColumn = (ticket) => (ticket.type === "story" ? "backlog" : "todo");
+
+/**
+ * The column a ticket a team took into In progress is taken from: the column of the trigger that sends its type to In
+ * progress (a story's Refinement, for the architect), else of one that takes it from To do (a task's), else null.
+ */
+function takenFrom(board, ticket) {
+  const takes = board.actors.filter((actor) => actor.kind === "team").flatMap((actor) => actor.takes).filter((take) => take.type === ticket.type);
+  return (takes.find((take) => roleOf(take.then) === "in-progress") ?? takes.find((take) => take.column === "todo"))?.column ?? null;
+}
+
+/**
+ * Where a reopened ticket goes back to its work. From Resolved: a story to Refinement, where the team that turns it into
+ * tasks reads the note and makes the tasks that are missing; any other ticket to To do. From Feedback: the column it
+ * was in when it was sent there (`feedbackFrom`), so that the team that asked or rejected gets it back: a column where
+ * tickets start, or one of the board's own; In progress gives the column a team took it from; User review or Resolved
+ * gives the rule from Resolved. A ticket in Feedback that does not remember where it was (saved before this rule) goes
+ * to the column it first entered.
+ */
+function reopenTarget(board, ticket) {
+  const fromResolved = () => (ticket.type === "story" ? "refinement" : "todo");
+  if (roleOf(ticket.column) === "resolved") return fromResolved();
+  const was = ticket.feedbackFrom;
+  if (!was || columnIndex(board, was) < 0) return firstColumn(ticket);
+  const role = roleOf(was);
+  if (START_ROLES.includes(role) || role === NO_ROLE) return was;
+  if (role === "in-progress") return takenFrom(board, ticket) ?? firstColumn(ticket);
+  if (role === "user-review" || role === "resolved") return fromResolved();
+  return firstColumn(ticket);
+}
 
 const EFFECTS = {
   create(change, _ticket, actor, action) {
@@ -794,8 +865,8 @@ const EFFECTS = {
     return null;
   },
   reopen(change, ticket, _actor, action) {
-    change.note(ticket, "note", text(action.note, LIMITS.note));
-    change.enter(ticket, ticket.type === "story" ? "backlog" : "todo", null);
+    change.note(ticket, "reopen", text(action.note, LIMITS.note));
+    change.enter(ticket, reopenTarget(change.board, ticket), null);
     return null;
   },
   cancel(change, ticket, _actor, action) {
@@ -884,7 +955,7 @@ const EFFECTS = {
     change.event("attempt", ticket.id, { of: actor.id, attempts: ticket.attempts });
     const reviewing = ticket.creator === actor.id && ["resolved", "feedback"].includes(roleOf(ticket.column));
     if (pastLimit(ticket.attempts, change.board.settings.retryLimit)) {
-      change.note(ticket, "system", triedNote(ticket, actor.id, ticket.attempts), "system");
+      change.note(ticket, "system", triedNote(ticket, actorWords(change.board, actor.id), ticket.attempts), "system");
       ticket.attempts = 0;
       change.enter(ticket, "feedback", reviewing ? humanOf(change.board).id : ticket.creator);
       return null;
@@ -923,7 +994,7 @@ export function apply(board, state, action) {
   }
   const actor = actorOf(board, action.actor);
   if (!actor && !["branch", "merge-done", "merge-ticket", "merge-held"].includes(type)) {
-    return { refusal: type === "take" ? REFUSALS.noTrigger(ticket, action.actor) : REFUSALS.noActor(action.actor) };
+    return { refusal: type === "take" ? REFUSALS.noTrigger(ticket, actorWords(board, action.actor), columnName(board, ticket.column)) : REFUSALS.noActor(action.actor) };
   }
   if (type === "attempt" && actor.kind !== "team") return { refusal: REFUSALS.malformed(type) };
   const decision = decide(board, draft, ticket, actor ?? action.actor, action);
@@ -982,4 +1053,55 @@ export function workFor(board, state, runs = []) {
     queue.push({ kind: "idle", ticket: null, actor: actor.id, arrival: null });
   }
   return queue;
+}
+
+/** Sentences of what an open ticket waits for (`waitsOf`), read by the person in the board's window. */
+export const WAIT_TEXT = {
+  dependencies: (ticket, ids) => `${ticket.id} waits for ${list(ids, "and")}.`,
+  children: (ticket, ids) => `${ticket.id} waits for the tickets under it: ${list(ids, "and")}.`,
+  person: (ticket, column) => `${ticket.id} waits for the person in ${column}.`,
+  noTaker: (ticket, column) => `${ticket.id} waits in ${column}: no team takes ${ticket.type} tickets there.`,
+  tried: (ticket) => `${REFUSALS.triedTooOften(ticket)} Reopen it or cancel it.`,
+};
+
+/** The most ids a sentence of `waitsOf` names; the others are counted. */
+const WAIT_IDS = 8;
+const numberOf = (id) => Number(String(id).replace(/^\D+/, "")) || 0;
+const named = (ids) => (ids.length > WAIT_IDS ? [...ids.slice(0, WAIT_IDS), `${ids.length - WAIT_IDS} more`] : ids);
+
+/**
+ * What each open ticket that no team can take now waits for, in the order of its id, as `{ ticket, text }`: the tickets it
+ * depends on whose work is not in the branch yet (a cancelled or missing one named too), the tickets under it that are
+ * not finished, the person (a ticket assigned to the human), a team to take it (no trigger names it where it is), or a
+ * decision on a ticket tried too often. A ticket a team works on, holds for review, or could take now is left out:
+ * it waits for nothing. The board's window says these when no call runs, so that a board never sits idle with open
+ * tickets and says nothing.
+ */
+export function waitsOf(board, state) {
+  const human = humanOf(board);
+  const found = [];
+  for (const ticket of [...state.tickets].sort((a, b) => numberOf(a.id) - numberOf(b.id))) {
+    if (isClosed(ticket)) continue;
+    const say = (text) => found.push({ ticket: ticket.id, text });
+    const role = roleOf(ticket.column);
+    const owner = actorOf(board, ticket.assignee);
+    if (human && ticket.assignee === human.id) {
+      say(WAIT_TEXT.person(ticket, columnName(board, ticket.column)));
+      continue;
+    }
+    if (owner?.kind === "team") continue;
+    if (role === "in-progress") {
+      const open = childrenOf(state, ticket.id).filter((child) => !finished(child)).map((child) => child.id);
+      if (open.length) say(WAIT_TEXT.children(ticket, named(open)));
+      continue;
+    }
+    if (!takerOf(board, ticket)) {
+      say(WAIT_TEXT.noTaker(ticket, columnName(board, ticket.column)));
+      continue;
+    }
+    const unmet = ticket.dependsOn.filter((id) => !isReady(state, { dependsOn: [id] }));
+    if (unmet.length) say(WAIT_TEXT.dependencies(ticket, named(unmet)));
+    else if (pastLimit(ticket.attempts, board.settings.retryLimit)) say(WAIT_TEXT.tried(ticket));
+  }
+  return found;
 }

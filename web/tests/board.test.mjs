@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   ACTIONS, CLOSED, DEFAULT_ACTORS, DEFAULT_COLUMNS, DEFAULT_SETTINGS, LIMITS, REFUSALS, ROLES, SYSTEM_ACTIONS, TYPES,
-  allowedActions, apply, canAct, returnTargets, decide, defaultBoard, dependents, emptyState, isReady, normalizeBoard, workFor, wouldCycle,
+  allowedActions, apply, canAct, returnTargets, decide, defaultBoard, dependents, emptyState, isReady, normalizeBoard, waitsOf, workFor, wouldCycle,
 } from "../public/board.js";
 
 const AT = "2026-12-13T10:00:00.000Z";
@@ -315,7 +315,9 @@ test("a ticket is ready when every ticket it depends on is in the branch, and no
   const missing = structuredClone(state);
   ticket(missing, "T-3").dependsOn = ["T-99"];
   assert.equal(isReady(missing, "T-3"), false);
-  const cancelled = run(board, groomed(board), { type: "cancel", ticket: "T-2", actor: "architect" }).state;
+  // A board saved before cancelling freed dependents may still hold a dependency on a cancelled ticket.
+  const cancelled = structuredClone(groomed(board));
+  ticket(cancelled, "T-2").column = "cancelled";
   assert.equal(isReady(cancelled, "T-3"), false);
   assert.equal(isReady(state, "T-99"), false);
 });
@@ -343,10 +345,10 @@ test("taking a ticket in another column assigns it where it is", () => {
 test("a ticket can only be taken by an actor whose trigger names it, when it is ready and nobody else has it", () => {
   const board = devBoard();
   const state = groomed(board);
-  assert.equal(refusal(board, state, { type: "take", ticket: "T-2", actor: "qa" }), REFUSALS.noTrigger(ticket(state, "T-2"), "qa"));
+  assert.equal(refusal(board, state, { type: "take", ticket: "T-2", actor: "qa" }), "QA does not take development tickets in To do.");
   assert.equal(refusal(board, state, { type: "take", ticket: "T-3", actor: "qa" }), REFUSALS.notReady(ticket(state, "T-3"), ["T-2"]));
   const taken = run(board, state, { type: "take", ticket: "T-2", actor: "developer" }).state;
-  assert.equal(refusal(board, taken, { type: "take", ticket: "T-2", actor: "human" }), REFUSALS.noTrigger(ticket(taken, "T-2"), "human"));
+  assert.equal(refusal(board, taken, { type: "take", ticket: "T-2", actor: "human" }), "The person does not take development tickets in In progress.");
   assert.equal(apply(board, taken, { type: "take", ticket: "T-2", actor: "developer", at: AT }).refusal, undefined);
 });
 
@@ -370,7 +372,7 @@ test("only the assignee advances a ticket, and the refusal says what the actor m
   const board = devBoard();
   const state = run(board, groomed(board), { type: "take", ticket: "T-2", actor: "developer" }).state;
   const text = refusal(board, state, { type: "advance", ticket: "T-2", actor: "architect" });
-  assert.equal(text, "Only developer, to whom T-2 is assigned, may advance it. You may instead cancel it or add a note to it.");
+  assert.equal(text, "Only Developer, to whom T-2 is assigned, may advance it. You may instead cancel it or add a note to it.");
   assert.equal(refusal(board, state, { type: "advance", ticket: "T-3", actor: "qa" }), "Only the actor T-3 is assigned to may advance it, and it is assigned to nobody. Leave it to others and go on with your own ticket.");
 });
 
@@ -445,8 +447,8 @@ test("a rejection needs a note, and sends the ticket to Feedback assigned to its
 test("only the assignee rejects or returns a ticket", () => {
   const board = devBoard();
   const state = run(board, groomed(board), { type: "take", ticket: "T-2", actor: "developer" }).state;
-  assert.match(refusal(board, state, { type: "reject", ticket: "T-2", actor: "qa", note: "x" }), /^Only developer, to whom T-2 is assigned, may reject it\./);
-  assert.match(refusal(board, state, { type: "return", ticket: "T-2", actor: "qa", note: "x" }), /^Only developer, to whom T-2 is assigned, may return it\./);
+  assert.match(refusal(board, state, { type: "reject", ticket: "T-2", actor: "qa", note: "x" }), /^Only Developer, to whom T-2 is assigned, may reject it\./);
+  assert.match(refusal(board, state, { type: "return", ticket: "T-2", actor: "qa", note: "x" }), /^Only Developer, to whom T-2 is assigned, may return it\./);
 });
 
 /** T-2 rejected by the developer: in Feedback, assigned to the architect, its creator. */
@@ -533,9 +535,9 @@ test("a ticket that is not in Feedback or Resolved cannot be reopened", () => {
 test("only the creator reopens, approves, or cancels a ticket", () => {
   const board = devBoard();
   const state = resolvedTask(board);
-  assert.equal(refusal(board, state, { type: "approve", ticket: "T-2", actor: "developer" }), "Only architect, who created T-2, may approve it. Leave it to others and go on with your own ticket.");
-  assert.match(refusal(board, state, { type: "cancel", ticket: "T-2", actor: "developer" }), /^Only architect, who created T-2, may cancel it\./);
-  assert.match(refusal(board, state, { type: "reopen", ticket: "T-2", actor: "developer", note: "x" }), /^Only architect, who created T-2, may reopen it\./);
+  assert.equal(refusal(board, state, { type: "approve", ticket: "T-2", actor: "developer" }), "Only Architect, who created T-2, may approve it. Leave it to others and go on with your own ticket.");
+  assert.match(refusal(board, state, { type: "cancel", ticket: "T-2", actor: "developer" }), /^Only Architect, who created T-2, may cancel it\./);
+  assert.match(refusal(board, state, { type: "reopen", ticket: "T-2", actor: "developer", note: "x" }), /^Only Architect, who created T-2, may reopen it\./);
 });
 
 // Approve, Done, merges.
@@ -655,7 +657,7 @@ test("the assignee or the creator adds a note, and a worker may add one to its t
     { type: "note", ticket: "T-2", actor: "architect", note: "Fine." },
   );
   assert.deepEqual(events.map((event) => [event.ticket, event.note.kind, event.note.actor]), [["T-2", "drift", "developer"], ["T-1", "note", "developer"], ["T-2", "note", "architect"]]);
-  assert.match(refusal(board, state, { type: "note", ticket: "T-2", actor: "qa", note: "x" }), /^Only its assignee \(developer\) or its creator \(architect\) may add a note to T-2\./);
+  assert.match(refusal(board, state, { type: "note", ticket: "T-2", actor: "qa", note: "x" }), /^Only its assignee \(Developer\) or its creator \(Architect\) may add a note to T-2\./);
   assert.equal(refusal(board, state, { type: "note", ticket: "T-2", actor: "developer", note: "x", kind: "system" }), REFUSALS.noteKind("system"));
   assert.equal(refusal(board, state, { type: "note", ticket: "T-2", actor: "developer", note: " " }), REFUSALS.needsNote("note"));
 });
@@ -756,7 +758,10 @@ test("a story whose children are all cancelled does not resolve: it goes to Feed
   const { state, events } = run(board, groomed(board), { type: "cancel", ticket: "T-2", actor: "architect" }, { type: "cancel", ticket: "T-3", actor: "architect" });
   assert.equal(ticket(state, "T-1").column, "feedback");
   assert.equal(ticket(state, "T-1").assignee, "human");
-  assert.deepEqual(events.filter((event) => event.type === "note").map((event) => [event.ticket, event.note.kind, event.note.text]), [["T-1", "system", "Every ticket under T-1 was cancelled, so nothing is left to finish it. Reopen it or cancel it."]]);
+  assert.deepEqual(events.filter((event) => event.type === "note").map((event) => [event.ticket, event.note.kind, event.note.text]), [
+    ["T-3", "system", "T-3 no longer waits for T-2, which was cancelled."],
+    ["T-1", "system", "Every ticket under T-1 was cancelled, so nothing is left to finish it. Reopen it or cancel it."],
+  ]);
 });
 
 test("a ticket that waits for its peer review goes to Feedback for its creator when the review is cancelled", () => {
@@ -878,7 +883,7 @@ test("after retryLimit attempts more, the ticket goes to Feedback assigned to it
   assert.equal(ticket(state, "T-2").column, "feedback");
   assert.equal(ticket(state, "T-2").assignee, "architect");
   assert.equal(ticket(state, "T-2").attempts, 0);
-  assert.deepEqual(events.find((event) => event.type === "note").note, { at: AT, actor: "system", kind: "system", text: "developer was called 2 times on T-2 and ended without a verdict each time. Read its calls, then reopen the ticket or cancel it." });
+  assert.deepEqual(events.find((event) => event.type === "note").note, { at: AT, actor: "system", kind: "system", text: "Developer was called 2 times on T-2 and ended without a verdict each time. Read its calls, then reopen the ticket or cancel it." });
 });
 
 test("a creator whose reviews keep ending without a verdict hands the ticket to the human", () => {
@@ -1117,7 +1122,7 @@ test("decide answers the permission alone: null when allowed, a refusal otherwis
   const board = devBoard();
   const state = resolvedTask(board);
   assert.equal(decide(board, state, ticket(state, "T-2"), "architect", { type: "approve" }), null);
-  assert.deepEqual(decide(board, state, ticket(state, "T-2"), "developer", { type: "approve" }), { refusal: "Only architect, who created T-2, may approve it. Leave it to others and go on with your own ticket." });
+  assert.deepEqual(decide(board, state, ticket(state, "T-2"), "developer", { type: "approve" }), { refusal: "Only Architect, who created T-2, may approve it. Leave it to others and go on with your own ticket." });
   assert.equal(decide(board, state, null, "architect", { type: "create", ticketType: "qa", title: "x" }), null);
 });
 
@@ -1371,4 +1376,166 @@ test("a ticket is not returned to the column it is in, nor rejected to Feedback 
   assert.ok(!returnTargets(board, state, ticket(state, "T-1"), "human").includes("backlog"));
   const feedback = run(board, state, { type: "move", ticket: "T-1", actor: "human", column: "feedback" }).state;
   assert.ok(!allowedActions(board, feedback, ticket(feedback, "T-1"), "human").includes("reject"));
+});
+
+// After the first live run: a cancelled dependency frees its dependents, a reopened ticket goes back to where its work
+// is, refusals name actors as a reader knows them, and what each open ticket waits for.
+
+/** The whole story resolved: T-2 merged, T-3 (QA) done, so T-1 is in Resolved for its creator, the person. */
+function resolvedStory(board = devBoard()) {
+  return run(board, resolvedTask(board),
+    { type: "approve", ticket: "T-2", actor: "architect" },
+    { type: "merge-done", ticket: "T-2" },
+    { type: "take", ticket: "T-3", actor: "qa" },
+    { type: "advance", ticket: "T-3", actor: "qa" },
+    { type: "approve", ticket: "T-3", actor: "architect" },
+  ).state;
+}
+
+test("a cancelled ticket frees the open tickets that waited for it, each with a system note and an event of its own", () => {
+  const board = devBoard();
+  const state = run(board, groomed(board), { type: "create", actor: "architect", parent: "T-1", ticketType: "design", title: "Look", dependsOn: ["T-2", "T-3"] }).state;
+  const { state: after, events } = run(board, state, { type: "cancel", ticket: "T-3", actor: "architect" });
+  assert.deepEqual(ticket(after, "T-4").dependsOn, ["T-2"]);
+  assert.equal(isReady(after, "T-4"), false, "it still waits for T-2");
+  assert.deepEqual(events.filter((event) => event.ticket === "T-4").map((event) => [event.type, event.note?.kind ?? event.from, event.note?.text ?? event.dependsOn]), [
+    ["freed", "T-3", ["T-2"]],
+    ["note", "system", "T-4 no longer waits for T-3, which was cancelled."],
+  ]);
+  assert.equal(events.find((event) => event.type === "note" && event.ticket === "T-4").note.actor, "system");
+  const done = run(board, after, { type: "take", ticket: "T-2", actor: "developer" }, { type: "cancel", ticket: "T-2", actor: "architect" }).state;
+  assert.deepEqual(ticket(done, "T-4").dependsOn, []);
+  assert.equal(isReady(done, "T-4"), true);
+  assert.deepEqual(workFor(board, done, []).map((item) => [item.ticket, item.actor]), [["T-4", "designer"]]);
+});
+
+test("a closed dependent keeps its dependencies when what it waited for is cancelled", () => {
+  const board = devBoard();
+  const { state, events } = run(board, groomed(board), { type: "cancel", ticket: "T-3", actor: "architect" }, { type: "cancel", ticket: "T-2", actor: "architect" });
+  assert.deepEqual(ticket(state, "T-3").dependsOn, ["T-2"]);
+  assert.ok(!events.some((event) => event.type === "freed"));
+});
+
+test("cancelling a ticket cancels the tickets under it, and frees the open tickets that waited for any of them", () => {
+  const board = devBoard();
+  const state = run(board, groomed(board), story("human", { title: "After search", dependsOn: ["T-2"] })).state;
+  const { state: after, events } = run(board, state, { type: "cancel", ticket: "T-1", actor: "human", note: "Dropped." });
+  assert.deepEqual(["T-1", "T-2", "T-3"].map((id) => ticket(after, id).column), ["cancelled", "cancelled", "cancelled"]);
+  assert.deepEqual(ticket(after, "T-3").dependsOn, ["T-2"], "a ticket cancelled with it is not freed");
+  assert.deepEqual(ticket(after, "T-4").dependsOn, []);
+  assert.deepEqual(events.filter((event) => event.type === "freed").map((event) => [event.ticket, event.from]), [["T-4", "T-2"]]);
+  assert.equal(refusal(board, after, story("human", { dependsOn: ["T-2"] })), REFUSALS.dependencyCancelled("T-5", "T-2"), "a new dependency on a cancelled ticket is still refused");
+});
+
+test("a story reopened from Resolved goes to Refinement, for the team that turns it into tasks; any other ticket to To do", () => {
+  const board = devBoard();
+  const state = resolvedStory(board);
+  assert.equal(ticket(state, "T-1").column, "resolved");
+  assert.equal(ticket(state, "T-1").assignee, "human");
+  const { state: after, events } = run(board, state, { type: "reopen", ticket: "T-1", actor: "human", note: "The planets are drawn inside the star." });
+  assert.equal(ticket(after, "T-1").column, "refinement");
+  assert.equal(ticket(after, "T-1").assignee, null);
+  assert.deepEqual(events.find((event) => event.type === "note").note, { at: AT, actor: "human", kind: "reopen", text: "The planets are drawn inside the star." });
+  assert.deepEqual(workFor(board, after, []).map((item) => [item.ticket, item.actor]), [["T-1", "architect"]]);
+  const task = run(board, resolvedTask(board), { type: "reopen", ticket: "T-2", actor: "architect", note: "Again." }).state;
+  assert.equal(ticket(task, "T-2").column, "todo");
+});
+
+test("a ticket reopened from Feedback goes back to the column it was sent to Feedback from", () => {
+  const board = devBoard();
+  // The architect asks the person about the story while it designs it in Refinement.
+  const asked = run(board, emptyState(), story(), { type: "take", ticket: "T-1", actor: "viability" }, { type: "advance", ticket: "T-1", actor: "viability" }, { type: "take", ticket: "T-1", actor: "architect" }, { type: "reject", ticket: "T-1", actor: "architect", note: "Which galaxy?" }).state;
+  assert.equal(ticket(asked, "T-1").column, "feedback");
+  assert.equal(ticket(asked, "T-1").feedbackFrom, "refinement");
+  assert.equal(ticket(run(board, asked, { type: "reopen", ticket: "T-1", actor: "human", note: "Ours." }).state, "T-1").column, "refinement");
+  // Viability turned it down in Backlog: it goes back there.
+  const declined = run(board, emptyState(), story(), { type: "take", ticket: "T-1", actor: "viability" }, { type: "reject", ticket: "T-1", actor: "viability", note: "Exists elsewhere." }).state;
+  assert.equal(ticket(run(board, declined, { type: "reopen", ticket: "T-1", actor: "human", note: "Ours differs." }).state, "T-1").column, "backlog");
+  // A task its worker sent back from In progress goes to To do, where its team takes it.
+  const task = run(board, groomed(board), { type: "take", ticket: "T-2", actor: "developer" }, { type: "reject", ticket: "T-2", actor: "developer", note: "Unclear." }).state;
+  assert.equal(ticket(task, "T-2").feedbackFrom, "in-progress");
+  assert.equal(ticket(run(board, task, { type: "reopen", ticket: "T-2", actor: "architect", note: "Clear now." }).state, "T-2").column, "todo");
+  // A story the person sent back from User review goes to Refinement, as from Resolved.
+  const pmBoard = devBoard({ pm: true });
+  const held = run(pmBoard, emptyState(), story("pm"), { type: "move", ticket: "T-1", actor: "human", column: "resolved" }, { type: "approve", ticket: "T-1", actor: "pm" }, { type: "user-reject", ticket: "T-1", actor: "human", note: "Not yet." }).state;
+  assert.equal(ticket(run(pmBoard, held, { type: "reopen", ticket: "T-1", actor: "pm", note: "Do the rest." }).state, "T-1").column, "refinement");
+});
+
+test("a story that left In progress for Feedback is reopened to Refinement, for the architect, not to Backlog", () => {
+  const board = devBoard();
+  // Every task under it cancelled: nothing is left to finish it, so it goes to Feedback for its creator, the person.
+  const emptied = run(board, groomed(board), { type: "cancel", ticket: "T-2", actor: "architect" }, { type: "cancel", ticket: "T-3", actor: "architect" }).state;
+  assert.equal(ticket(emptied, "T-1").column, "feedback");
+  assert.equal(ticket(emptied, "T-1").feedbackFrom, "in-progress");
+  const reopened = run(board, emptied, { type: "reopen", ticket: "T-1", actor: "human", note: "Make the tasks again, smaller." }).state;
+  assert.equal(ticket(reopened, "T-1").column, "refinement");
+  assert.deepEqual(workFor(board, reopened, []).map((item) => [item.ticket, item.actor]), [["T-1", "architect"]]);
+});
+
+test("a ticket reopened from Feedback goes back to a column of the board's own; a remembered column the board no longer has gives the earlier rule", () => {
+  const value = defaultBoard();
+  value.id = "dev";
+  value.actors = value.actors.filter((actor) => actor.id !== "pm").map((actor) => (actor.kind === "team" ? { ...actor, workflowId: WORKFLOW(actor.id) } : actor));
+  value.columns = [...value.columns, { id: "parked", name: "Parked", role: "none" }];
+  const { board, problems } = normalizeBoard(value, KNOWN);
+  assert.deepEqual(problems, []);
+  const asked = run(board, emptyState(), story(), { type: "take", ticket: "T-1", actor: "viability" }, { type: "reject", ticket: "T-1", actor: "viability", note: "Which one?" }).state;
+  ticket(asked, "T-1").feedbackFrom = "parked";
+  assert.equal(ticket(run(board, asked, { type: "reopen", ticket: "T-1", actor: "human", note: "Park it." }).state, "T-1").column, "parked");
+  ticket(asked, "T-1").feedbackFrom = "gone";
+  assert.equal(ticket(run(board, asked, { type: "reopen", ticket: "T-1", actor: "human", note: "Again." }).state, "T-1").column, "backlog");
+});
+
+test("a ticket in Feedback that does not remember where it came from is reopened by the earlier rule", () => {
+  const board = devBoard();
+  const asked = run(board, emptyState(), story(), { type: "take", ticket: "T-1", actor: "viability" }, { type: "advance", ticket: "T-1", actor: "viability" }, { type: "take", ticket: "T-1", actor: "architect" }, { type: "reject", ticket: "T-1", actor: "architect", note: "Which galaxy?" }).state;
+  delete ticket(asked, "T-1").feedbackFrom;
+  assert.equal(ticket(run(board, asked, { type: "reopen", ticket: "T-1", actor: "human", note: "Ours." }).state, "T-1").column, "backlog");
+});
+
+test("the rules' refusals name a team by its name and the human as the person", () => {
+  const board = devBoard();
+  const taken = run(board, groomed(board), { type: "take", ticket: "T-2", actor: "developer" }).state;
+  assert.equal(refusal(board, taken, { type: "advance", ticket: "T-2", actor: "architect" }), "Only Developer, to whom T-2 is assigned, may advance it. You may instead cancel it or add a note to it.");
+  assert.equal(refusal(board, resolvedTask(board), { type: "approve", ticket: "T-2", actor: "developer" }), "Only Architect, who created T-2, may approve it. Leave it to others and go on with your own ticket.");
+  assert.match(refusal(board, taken, { type: "cancel", ticket: "T-1", actor: "architect" }), /^Only the person, who created T-1, may cancel it\./);
+  assert.match(refusal(board, taken, { type: "note", ticket: "T-2", actor: "qa", note: "x" }), /^Only its assignee \(Developer\) or its creator \(Architect\) may add a note to T-2\./);
+  assert.equal(refusal(board, taken, { type: "take", ticket: "T-2", actor: "qa" }), "QA does not take development tickets in In progress.");
+  assert.equal(refusal(board, groomed(board), { type: "take", ticket: "T-2", actor: "human" }), "The person does not take development tickets in To do.");
+  const limited = devBoard({ settings: { retryLimit: 0 } });
+  const once = run(limited, groomed(limited), { type: "take", ticket: "T-2", actor: "developer" }).state;
+  const tried = run(limited, once, { type: "attempt", ticket: "T-2", actor: "developer", arrival: ticket(once, "T-2").arrival });
+  assert.equal(tried.events.find((event) => event.type === "note").note.text, "Developer was called 1 times on T-2 and ended without a verdict each time. Read its calls, then reopen the ticket or cancel it.");
+});
+
+test("what each open ticket waits for, when no team can take it now", () => {
+  const board = devBoard();
+  const state = groomed(board);
+  assert.deepEqual(waitsOf(board, state), [
+    { ticket: "T-1", text: "T-1 waits for the tickets under it: T-2 and T-3." },
+    { ticket: "T-3", text: "T-3 waits for T-2." },
+  ]);
+  const design = run(board, state, { type: "create", actor: "architect", parent: "T-1", ticketType: "design", title: "Look", dependsOn: ["T-2", "T-3"] }).state;
+  assert.equal(waitsOf(board, design).find((entry) => entry.ticket === "T-4").text, "T-4 waits for T-2 and T-3.");
+  assert.equal(waitsOf(board, resolvedStory(board)).find((entry) => entry.ticket === "T-1").text, "T-1 waits for the person in Resolved.");
+  const lonely = devBoard({ without: ["viability"] });
+  assert.deepEqual(waitsOf(lonely, run(lonely, emptyState(), story()).state), [{ ticket: "T-1", text: "T-1 waits in Backlog: no team takes story tickets there." }]);
+  const working = run(board, state, { type: "take", ticket: "T-2", actor: "developer" }).state;
+  assert.ok(!waitsOf(board, working).some((entry) => entry.ticket === "T-2"), "a ticket a team works on waits for nothing");
+  assert.deepEqual(waitsOf(board, emptyState()), []);
+});
+
+test("a ticket tried too often waits for a decision, and a long list of ids is cut after eight", () => {
+  // Tried once under a limit of two; the person then lowers the limit to none, so it is past its limit in To do.
+  const patient = devBoard({ settings: { retryLimit: 2 } });
+  const once = run(patient, groomed(patient), { type: "take", ticket: "T-2", actor: "developer" }).state;
+  const tried = run(patient, once, { type: "attempt", ticket: "T-2", actor: "developer", arrival: ticket(once, "T-2").arrival }).state;
+  assert.equal(ticket(tried, "T-2").column, "todo");
+  const limited = devBoard({ settings: { retryLimit: 0 } });
+  assert.deepEqual(workFor(limited, tried, []).filter((item) => item.ticket === "T-2"), []);
+  assert.equal(waitsOf(limited, tried).find((entry) => entry.ticket === "T-2")?.text, "T-2 was tried 1 times without a verdict. Reopen it or cancel it.");
+  const board = devBoard();
+  let state = groomed(board);
+  for (let index = 0; index < 8; index += 1) state = run(board, state, { type: "create", actor: "architect", parent: "T-1", ticketType: "docs", title: `Page ${index}` }).state;
+  assert.equal(waitsOf(board, state).find((entry) => entry.ticket === "T-1").text, "T-1 waits for the tickets under it: T-2, T-3, T-4, T-5, T-6, T-7, T-8, T-9, and 2 more.");
 });

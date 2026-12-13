@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { allowedActions, apply, defaultBoard, emptyState, normalizeBoard } from "../public/board.js";
 import {
   actionBody, boardFromSettings, boardSummary, callView, cardOf, columnsInOrder, dropAction, gateChange, newBoard, newTicketAction,
-  noteView, pauseLabel, settingsFrom, statusLine, teamsLackingModel, ticketActions, ticketLinks, ticketsByColumn,
+  everyTeamModel, modelGate, noteView, pauseLabel, settingsFrom, statusLine, teamsLackingModel, ticketActions, ticketLinks, ticketsByColumn,
 } from "../public/board-display.js";
 
 const AT = "2026-12-13T10:00:00.000Z";
@@ -240,4 +240,74 @@ test("in User review, the person's menu offers only Approve, Reject, and a note"
   const state = play(b, emptyState(), story(), { type: "move", actor: "human", ticket: "T-1", column: "user-review" });
   const actions = new Set(ticketActions(b, state, state.tickets[0]).map((entry) => entry.action));
   assert.deepEqual([...actions].toSorted(), ["note", "user-approve", "user-reject"]);
+});
+
+test("the status line shows a work folder being set up, and each item passed over with why, one line each", () => {
+  const b = board();
+  const state = emptyState();
+  const idle = { running: null, waiting: null, paused: false, problem: null, blocked: [], setup: null };
+  assert.deepEqual(statusLine(b, state, { ...idle, setup: { ticket: "T-4", folder: "/home/boards/b1/work/T-4", since: AT } }), { kind: "running", text: "Setting up the work folder of T-4…", run: null });
+  const blocked = [
+    { ticket: "T-4", reason: "the board could not set up the work folder /w/T-4: The setup command \"npm run setup\" ended with exit code 1. Its last lines: npm ERR!\n  missing script" },
+    { ticket: null, reason: "the board could not make the place a call works in: locked" },
+  ];
+  assert.deepEqual(statusLine(b, state, { ...idle, blocked }), {
+    kind: "blocked",
+    text: "Nothing can run now: the place of each call could not be made.",
+    run: null,
+    details: [
+      "T-4 waits: the board could not set up the work folder /w/T-4: The setup command \"npm run setup\" ended with exit code 1. Its last lines: npm ERR! missing script",
+      "An idle call waits: the board could not make the place a call works in: locked",
+    ],
+  });
+  // While another call runs, what was passed over is said under it.
+  const running = statusLine(b, state, { ...idle, blocked: blocked.slice(0, 1), running: { run: "r1", ticket: "T-5", actor: "developer" } });
+  assert.equal(running.text, "Running: Developer on T-5.");
+  assert.equal(running.details.length, 1);
+});
+
+test("with nothing to run and open tickets left, the status line says what each waits for", () => {
+  const b = board();
+  const idle = { running: null, waiting: null, paused: false, problem: null, blocked: [], setup: null };
+  let state = play(b, emptyState(), story("Galaxy"), { type: "take", ticket: "T-1", actor: "viability" }, { type: "advance", ticket: "T-1", actor: "viability" }, { type: "take", ticket: "T-1", actor: "architect" });
+  state = play(b, state,
+    { type: "create", actor: "architect", working: "T-1", ticketType: "qa", title: "Play it" },
+    { type: "create", actor: "architect", working: "T-1", ticketType: "qa", title: "Play it again" },
+    { type: "create", actor: "architect", working: "T-1", ticketType: "design", title: "Look", dependsOn: ["T-2", "T-3"] },
+    { type: "advance", ticket: "T-1", actor: "architect" },
+    { type: "take", ticket: "T-2", actor: "qa" },
+  );
+  assert.deepEqual(statusLine(b, state, idle), {
+    kind: "idle", text: "Nothing can run now.", run: null,
+    details: ["T-1 waits for the tickets under it: T-2, T-3, and T-4.", "T-4 waits for T-2 and T-3."],
+  });
+  assert.deepEqual(statusLine(b, emptyState(), idle), { kind: "idle", text: "Nothing to do now.", run: null });
+});
+
+test("the model step puts one field for every team first when more than one workflow lacks a model", () => {
+  const lacking = [{ workflow: { id: "wf-a", name: "A" }, teams: ["Architect"] }, { workflow: { id: "wf-b", name: "B" }, teams: ["Developer", "QA"] }];
+  assert.deepEqual(modelGate(lacking), {
+    every: { label: "Model for every team", note: "Kept for every workflow listed below, at once: Architect, Developer, and QA. Choose a model under a workflow to give it another.", workflows: ["wf-a", "wf-b"] },
+    each: lacking,
+  });
+  assert.deepEqual(modelGate(lacking.slice(0, 1)), { every: null, each: lacking.slice(0, 1) });
+});
+
+test("the field for every team keeps its model only for the workflows that lack one when it is chosen", () => {
+  const b = board();
+  const needs = (workflow) => Boolean(workflow.needsModel) && !workflow.options?.model;
+  const teams = [...new Set(b.actors.filter((actor) => actor.kind === "team").map((actor) => actor.workflowId))];
+  const workflows = teams.map((id) => ({ id, name: id, needsModel: true, options: {} }));
+  assert.deepEqual(everyTeamModel(b, workflows, needs), teams);
+  // A model was chosen for the developer's workflow meanwhile: it is not overwritten, nor named in the field's note.
+  const chosen = workflows.map((workflow) => (workflow.id === "wf-developer" ? { ...workflow, options: { model: { modelId: "m" } } } : workflow));
+  assert.deepEqual(everyTeamModel(b, chosen, needs), teams.filter((id) => id !== "wf-developer"));
+  const { every } = modelGate(teamsLackingModel(b, chosen, needs).lacking);
+  assert.ok(!every.workflows.includes("wf-developer"));
+  assert.doesNotMatch(every.note, /Developer/);
+  assert.deepEqual(everyTeamModel(b, workflows.map((workflow) => ({ ...workflow, options: { model: { modelId: "m" } } })), needs), []);
+});
+
+test("a note a ticket was reopened with is shown as such", () => {
+  assert.equal(noteView(board(), { at: AT, actor: "human", kind: "reopen", text: "Again." }).kind, "Reopened");
 });
