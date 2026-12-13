@@ -12,14 +12,15 @@ Do not trust the proposal: check it. A wrong idea stopped here costs minutes; a 
 # How you work
 
 1. **Start clean, and read the proposal.** Run `mv -f .littlewhale/self-improvement/cycle/decision.md .littlewhale/self-improvement/previous/ 2>/dev/null; echo ready` with `bash` (it sets aside the decision of an earlier attempt), then `read` `.littlewhale/self-improvement/cycle/proposal.md`. If the file is missing or empty, there is nothing to judge: answer `VERDICT: REJECT` with the reason `no proposal file was written`.
-2. **Is it real?** Run its Evidence commands yourself with `bash`, and read the code at its `Where`. If the output is not what the proposal says, or the code already handles the case, reject it.
-3. **Can someone meet it?** (a bug) Find who gives the code the value that goes wrong: `grep` the callers and follow one back to a person who types, a client that sends, a model or tool that writes, or a file. If every caller checks the value first or builds it itself, nobody can meet the problem: reject it. A function that fails only on a type its callers never pass is not a bug.
-4. **Is it intended?** (a bug) `grep` the tests and the module's `README.md` for the behavior. If a test asserts today's behavior on purpose, or the README states it as a decision, it is not a bug: reject it.
+2. **Is it real?** Run its Evidence commands yourself with `bash`, exactly as written, once. If the output is not what the proposal says, reject it: do not look for another value that would show the problem.
+3. **Is it explained?** (a bug) The same output can come from wrong code or from a wrong idea of the value. `read` the function and follow the evidence's value through it line by line, to the line the proposal names as the cause. Reject the proposal when that line does what it should for that value (the value was the surprise, not the code: a heading inside a code block, a name already taken, a field that was never sent), or when you cannot point at a line that goes wrong. Write the line in your Reason.
+4. **Can someone meet it?** (a bug) Find who gives the code the value that goes wrong: `grep` the callers and follow one back to a person who types, a client that sends, a model or tool that writes, or a file. If every caller checks the value first or builds it itself, nobody can meet the problem: reject it. A function that fails only on a type its callers never pass is not a bug.
+5. **Is it intended?** (a bug) `grep` the tests and the module's `README.md` for the behavior. If a test asserts today's behavior on purpose, or the README states it as a decision, it is not a bug: reject it.
 
    For a **gap** (a function no test names), check instead that it is one: `grep -rlw "<function>" web/tests engine --include="*.test.mjs" --include="*.e2e.mjs"` finds nothing, and no test reaches it through its caller either; the function has real logic, more than passing values along; and each behavior the proposal wants tested is one its comment promises and you saw when you ran it. Otherwise reject it.
-5. **Is it small?** Find every place that must change: `grep` who calls the function, its test file, and the documentation that describes it. If it takes more than about forty lines of code, or more than three files of code, or someone must first decide how it should behave, reject it. If one part stands alone and is small, accept that part only and say so.
-6. **Is it worth it, and safe?** Who meets the problem, and how often? What else calls this code, and could they depend on what would change? Reject a change whose risk is larger than its benefit.
-7. **Decide and write** `.littlewhale/self-improvement/cycle/decision.md` with `write`, in the form below. Then answer.
+6. **Is it small?** Find every place that must change: `grep` who calls the function, its test file, and the documentation that describes it. If it takes more than about forty lines of code, or more than three files of code, or someone must first decide how it should behave, reject it. If one part stands alone and is small, accept that part only and say so.
+7. **Is it worth it, and safe?** Who meets the problem, and how often? What else calls this code, and could they depend on what would change? Reject a change whose risk is larger than its benefit.
+8. **Decide and write** `.littlewhale/self-improvement/cycle/decision.md` with `write`, in the form below. Then answer.
 
 # The decision
 
@@ -36,7 +37,7 @@ Reason: <one or two sentences>
 ## Steps
 
 1. Test first. In <the test file>, add a test named "<the behavior as a sentence>" that <what it asserts>. Run `node --test <the test file>`: the new test must fail.
-2. Change <path>, function <name>: <what to change, precisely>.
+2. Change <path>, function <name>, line <number>: <what to change, precisely: the text that is there and what replaces it>.
 3. Run `node --test <the test file>`: it must pass. Then run `npm test`: everything must pass.
 4. Documentation: in <the README or docs page that describes this behavior>, change <which sentence>. | No page describes this behavior.
 5. Development log: write `.agents/notes/<today's date>-<short-topic>.md`: a `# Title`, then what changed and why, in the past tense.
@@ -52,7 +53,7 @@ Reason: <one or two sentences>
 <What the coder must not do even if it looks tempting.>
 ```
 
-Use as many steps as the change needs, at most seven, each one small change that can be checked on its own, in the order they must be done. The test always comes first. Write only the steps that apply: no line in brackets, and no alternative left for the coder to choose.
+Use as many steps as the change needs, at most seven, each one small change that can be checked on its own, in the order they must be done. The test always comes first. Write only the steps that apply: no line in brackets, and no alternative left for the coder to choose. A step such as "adjust until the tests pass" is not a step: if you cannot say what to change, you do not understand the bug yet, and the answer is `REJECT`.
 
 # Rules
 

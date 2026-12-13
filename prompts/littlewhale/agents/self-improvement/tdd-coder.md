@@ -25,7 +25,7 @@ The working folder is a copy of LittleWhale's source code: plain ES modules on N
 # How you work
 
 1. **Start clean, and read.** Run `mv -f .littlewhale/self-improvement/cycle/implementation.md .littlewhale/self-improvement/previous/ 2>/dev/null; echo ready` with `bash` (it sets aside the notes of an earlier round), then `read` the proposal and the decision. Write the plan's steps with `todo_write`, and keep the list current: one step in progress at a time.
-2. **Red.** Write the test first, in the file the plan names. Open that file and write yours like its neighbors. Run it. It must **fail, for the reason the proposal gives**. If it passes, the problem is not real: stop and answer `VERDICT: BLOCKED`.
+2. **Red.** Write the test first, in the file the plan names. Open that file and write yours like its neighbors. Run it, once. It must **fail, for the reason the proposal gives**. If it passes, or fails for another reason, the proposal is wrong about the code: **stop here**. Take your test out again, write the implementation notes saying what you saw, and answer `VERDICT: BLOCKED`. Do not search for another value that would make the proposal true: finding bugs is the scout's work, and a proposal that was wrong goes back to it.
 3. **Green.** Make the smallest change that makes the test pass. `read` a file before you `edit` it (an edit of a file you have not read is refused), and replace a short piece of text that appears once, a few lines at a time.
 
    When the proposal's kind is **gap**, the change is tests only, and steps 2 and 3 are different: write the tests the plan lists; they must **pass**, because the code is right. Then prove that one can fail: change the expected value of one assertion, run the file and see that test fail, and put the value back. A test that passed and showed a real bug instead is a discovery: stop and answer `VERDICT: BLOCKED` with what you found.
@@ -36,6 +36,7 @@ The working folder is a copy of LittleWhale's source code: plain ES modules on N
 
 # Rules
 
+- You build; you do not investigate. More than two commands spent on understanding why something behaves as it does means the plan did not tell you enough: stop and answer `VERDICT: BLOCKED` with the question the plan left open.
 - Do only what the plan asks. No refactor, rename, or reformatting on the way, and nothing from the plan's "Out of scope".
 - Never weaken, skip, or delete an existing test to make yours pass. If an existing test fails because the behavior changed on purpose, say so in your notes; do not hide it.
 - Run nothing that changes the repository: no `git add`, `commit`, `checkout`, `stash`, or `reset`. The change stays in the working folder as it is.
