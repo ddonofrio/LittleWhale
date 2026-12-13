@@ -8,7 +8,8 @@
 // (drawn dashed), as Kilo Code's Plan hands its plan to Code. An arrow that carries answers to a harness may start a
 // new conversation with each message (drawn dotted), and a drag that leaves a harness and comes back to it draws an
 // arrow from the harness to itself, a loop, which starts a new conversation each time until its menu says otherwise.
-// Confirm or the close button saves.
+// Confirm or the close button saves. Options, in the bar (in a predefined workflow's note), opens the workflow's
+// options, which belong to the user and not to the workflow: the Model its agents without one run on.
 import { request } from "/api.js";
 import { arrowPath } from "/arrows.js";
 import { builtinFolder, lockBuiltin } from "/builtin-items.js";
@@ -18,6 +19,7 @@ import { DEFS, plusSvg } from "/providers.js";
 import { harnessSvg } from "/harnesses.js";
 import { LIMITS, USER_LABEL, newWorkflow, normalizeWorkflow, uniqueLabel } from "/workflow.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
+import { NEEDS_MODEL, keepModel, modelField, needsModel } from "/workflow-model.js";
 
 const desktop = () => document.getElementById("desktop");
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
@@ -51,7 +53,7 @@ export function renderWorkflows(list, view) {
       const harnesses = workflow.nodes.filter((node) => node.kind === "harness").length;
       const start = workflow.nodes.find((node) => node.id === workflow.startId);
       button.dataset.ready = String(harnesses > 0 && Boolean(start));
-      button.title = [harnesses ? "Ready" : "Incomplete: no harness", start && `starts at ${start.label}`, count(workflow.nodes.length, "node"), count(workflow.edges.length, "arrow")]
+      button.title = [harnesses ? "Ready" : "Incomplete: no harness", needsModel(workflow) && NEEDS_MODEL, start && `starts at ${start.label}`, count(workflow.nodes.length, "node"), count(workflow.edges.length, "arrow")]
         .filter(Boolean)
         .join(" · ");
       onOpen(button, () => openWorkflow(workflow));
@@ -79,8 +81,9 @@ export function renderWorkflows(list, view) {
   }
 
   async function duplicate(workflow) {
-    const { id, builtin, folder, ...fields } = workflow;
-    await request("POST", "/api/workflows", { ...fields, name: `${workflow.name} copy`.slice(0, LIMITS.name) });
+    const { id, builtin, folder, agentsWithoutModel, needsModel: needs, options, ...fields } = workflow;
+    // The copy takes a copy of the workflow's options.
+    await request("POST", "/api/workflows", { ...fields, name: `${workflow.name} copy`.slice(0, LIMITS.name), optionsFrom: id });
     refresh();
   }
 
@@ -154,6 +157,7 @@ function showCanvas(win, workflow, harnesses) {
     <form class="workflow-bar provider-form">
       <input name="name" autocomplete="off" maxlength="${LIMITS.name}" placeholder="New Workflow" aria-label="Name">
       <span class="workflow-hint">Drag from a node's handle to another node: where its output goes. Right click sets the start. Double click renames; Delete removes.</span>
+      <button type="button" class="form-button" data-action="options">Options</button>
       <button type="button" class="form-button" data-action="delete">Delete</button>
       <button type="submit" class="form-button primary">Confirm</button>
     </form>
@@ -570,12 +574,25 @@ function showCanvas(win, workflow, harnesses) {
   if (workflow.builtin) {
     // A predefined workflow shows as it is: nothing on its canvas moves, and Duplicate makes one of the user's own.
     lockBuiltin(win, form, { item: workflow, noun: "workflow", url: "/api/workflows", changed: "workflows-changed" });
+    // Its bar is hidden: Options goes beside Duplicate, since its options are the user's to change.
+    const options = form.querySelector('[data-action="options"]');
+    options.addEventListener("click", () => openWorkflowOptions(workflow.id));
+    const duplicateButton = body.querySelector(".builtin-note button");
+    const buttons = document.createElement("div");
+    buttons.className = "builtin-note-buttons";
+    duplicateButton.replaceWith(buttons);
+    buttons.append(duplicateButton, options);
     stage.inert = true;
     body.querySelector(".workflow-palette").hidden = true;
     body.classList.add("workflow-builtin");
     return;
   }
   nameInput.addEventListener("input", () => setWindowTitle(win, nameInput.value.trim() || "New Workflow"));
+  // A workflow not saved yet has no options; they come once it is.
+  const optionsButton = form.querySelector('[data-action="options"]');
+  optionsButton.disabled = !workflow.id;
+  if (!workflow.id) optionsButton.title = "Save the workflow first.";
+  optionsButton.addEventListener("click", () => workflow.id && openWorkflowOptions(workflow.id));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     closeWindow(win.dataset.windowId);
@@ -591,6 +608,55 @@ function showCanvas(win, workflow, harnesses) {
     }
     document.dispatchEvent(new Event("workflows-changed"));
   });
+}
+
+/**
+ * Open a saved workflow's options in their own window: the Model its agents without one run on, kept as soon as it
+ * is chosen. A workflow whose agents all have a model of their own says so.
+ */
+export async function openWorkflowOptions(id) {
+  const win = openWindow({ id: `workflow-options-${id}`, title: "Options", host: desktop() });
+  const body = win.querySelector(".window-body");
+  if (body.childElementCount || body.dataset.loading) return;
+  body.dataset.loading = "true";
+  let workflow = null;
+  try {
+    workflow = (await request("GET", "/api/workflows")).workflows.find((item) => item.id === id);
+  } catch (error) {
+    console.warn("LittleWhale: could not load the workflow.", error);
+  }
+  delete body.dataset.loading;
+  if (!workflow) {
+    body.textContent = "This workflow no longer exists.";
+    return;
+  }
+  setWindowTitle(win, `Options of ${workflow.name}`);
+  body.classList.add("provider-form-body");
+  const form = document.createElement("form");
+  form.className = "provider-form workflow-options";
+  form.innerHTML = `<div class="run-head"><span class="run-head-icon">${workflowSvg()}</span><div><h3 class="run-title"></h3><p class="provider-form-note">Options belong to you, not to the workflow: a predefined workflow has them too.</p></div></div><p class="run-error" role="alert"></p>`;
+  form.querySelector(".run-title").textContent = workflow.name;
+  form.addEventListener("submit", (event) => event.preventDefault());
+  const error = form.querySelector(".run-error");
+  if (!workflow.agentsWithoutModel.length) {
+    const note = document.createElement("p");
+    note.className = "provider-form-note";
+    note.textContent = "Every agent of this workflow has a model of its own.";
+    form.querySelector(".run-head").after(note);
+  } else {
+    const field = modelField(workflow, {
+      onChange: async (model) => {
+        error.textContent = "";
+        try {
+          await keepModel(id, model);
+        } catch (failure) {
+          error.textContent = `The model could not be kept (${failure.message}).`;
+        }
+      },
+    });
+    form.querySelector(".run-head").after(field.element);
+  }
+  body.append(form);
 }
 
 /** The user's node icon: a person's head and shoulders. */

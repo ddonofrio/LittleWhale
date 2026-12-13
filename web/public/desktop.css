@@ -4285,6 +4285,12 @@ details[open] > .sidebar-heading::after { transform: rotate(45deg); }
   opacity: .94;
 }
 
+.builtin-note-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .wizard-error {
   margin: 0;
   color: #ff8a8a;

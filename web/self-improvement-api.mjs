@@ -160,8 +160,9 @@ export const nodeSystem = {
 
 /**
  * The Self-Improvement API, over the runs API (`runs`). It gets what the server shares: how it reads a request body
- * and answers, the home folder, the source folder, the providers (with keys), and how the model is kept, which every
- * Self-Improvement agent then has; `system` is how it touches the machine (`nodeSystem` by default).
+ * and answers, the home folder, the source folder, the providers (with keys), and how the model is kept: the server
+ * keeps it as the Self-Improvement workflow's option, which every Self-Improvement agent, having no model of its own,
+ * runs on; `system` is how it touches the machine (`nodeSystem` by default).
  */
 export function selfImprovementApi({ json, readJson, runs, home: givenHome, source = SOURCE_ROOT.replace(/\/$/, ""), readProviders, readModel = async () => null, setModel, probe = probeModel, check = checkProvider, system = nodeSystem }) {
   // Commands run in other folders: every path they get is absolute.
@@ -193,7 +194,8 @@ export function selfImprovementApi({ json, readJson, runs, home: givenHome, sour
       environment: place ? { id: place.id } : { name: PLACES.environment, folder },
     });
     if (launched.run) return { status: 201, run: launched.run };
-    return { status: launched.status, error: launched.status === 409 ? "Self-Improvement is already running." : launched.error };
+    // A 409 is a run in progress, but when the launch asks for the model: then its own sentence says why.
+    return { status: launched.status, error: launched.status === 409 && !launched.needsModel ? "Self-Improvement is already running." : launched.error };
   }
 
   /**
@@ -262,7 +264,8 @@ export function selfImprovementApi({ json, readJson, runs, home: givenHome, sour
     if (!(await system.exists(join(source, ".git")))) return { status: 400, error: NOT_A_REPOSITORY };
     const checked = await checkModel(body.providerId, body.modelId);
     if (!checked.ok) return { status: checked.status ?? 400, error: checked.problems.join(" ") };
-    await setModel(checked.model);
+    const kept = await setModel(checked.model);
+    if (kept?.error) return { status: 400, error: kept.error };
     if (at !== generation) return { status: 409, error: "LittleWhale was reset while Self-Improvement was starting. Start it again." };
     if (await isReady()) {
       preparing = null;

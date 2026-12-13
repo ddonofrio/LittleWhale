@@ -143,7 +143,7 @@ function standInEngine({ missingSessions = new Set() } = {}) {
 }
 
 /** The runs API over a temporary home, the stand-in engine, and saved items the test gives. */
-async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow = WORKFLOW } = {}) {
+async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow = WORKFLOW, workflowOptions = {} } = {}) {
   const home = await mkdtemp(join(tmpdir(), "littlewhale-runs-"));
   let writing = Promise.resolve();
   const api = runsApi({
@@ -160,7 +160,7 @@ async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow =
     },
     serialize: (task) => (writing = writing.catch(() => {}).then(task)),
     readWorkflows: async () => [workflow],
-    runtimeContext: async () => ({ harnesses: [HARNESS], swarms: [SWARM], agents, providers: [PROVIDER], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => ({}) }),
+    runtimeContext: async () => ({ harnesses: [HARNESS], swarms: [SWARM], agents, providers: [PROVIDER], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => ({}), workflowOptions }),
     engine: async () => engine,
   });
   t.after(async () => {
@@ -329,6 +329,22 @@ test("a harness whose definition has problems says them all in the chat", async 
   assert.match(answer.text, /^This harness cannot start: its definition has \d+ problems?\./);
   assert.equal(s.engine.nodes.length, 0);
   assert.equal(cannotStart([{ path: "agents[0].models", message: "Give it a model." }]), "This harness cannot start: its definition has 1 problem.\n- `agents[0].models`: Give it a model.");
+});
+
+test("a node opened for a run gives its agents without a model the workflow's model, the one kept when it opens", async (t) => {
+  const workflowOptions = { [WORKFLOW.id]: { model: { providerId: PROVIDER.id, modelId: "first", name: "First", vendor: "Other", providerName: "Local", effort: null } } };
+  const s = await setUp(t, { agents: [{ ...AGENT, models: [] }], workflowOptions });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "One." });
+  const first = await s.nodeOpened();
+  assert.deepEqual(first.request.definition.agents[0].models.map((model) => model.modelId), ["first"]);
+  first.finish({ text: "Done." });
+  await s.until((run) => run.turn === "u");
+  // A change applies to the next conversation: the node opened afterwards gets the new model.
+  workflowOptions[WORKFLOW.id].model = { ...workflowOptions[WORKFLOW.id].model, modelId: "second" };
+  await s.api.closeAll();
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Two." });
+  await s.until(() => s.engine.nodes.length === 2);
+  assert.deepEqual(s.engine.nodes[1].request.definition.agents[0].models.map((model) => model.modelId), ["second"]);
 });
 
 test("stopping a run closes its nodes", async (t) => {

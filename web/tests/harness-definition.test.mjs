@@ -7,7 +7,7 @@ import { features } from "../../engine/features/index.mjs";
 import { families } from "../../engine/tools/index.mjs";
 import { PRESETS, presetValues } from "../../engine/definition/presets.mjs";
 import { groupOf } from "../../engine/features/index.mjs";
-import { compactionOf, compactionOptions, convertOldHarness, effortsOf, harnessDefinition, modelSettingsKey, runOptions, samplingOf } from "../harness-definition.mjs";
+import { compactionOf, compactionOptions, convertOldHarness, effortsOf, harnessDefinition, leadAgentId, modelSettingsKey, runOptions, samplingOf, workflowModelUse } from "../harness-definition.mjs";
 import { normalizeHarness } from "../public/harness.js";
 import { completeOptions, optionRegistry } from "../public/harness-options.js";
 import { normalizeSwarm } from "../public/swarm.js";
@@ -242,4 +242,39 @@ test("a harness's models for other jobs and MCP servers go into the definition, 
   assert.equal(secrets["mcp:off"], undefined, "a server turned off gets nothing");
   const checked = checkDefinition(definition, { features, families });
   assert.deepEqual(checked.problems, []);
+});
+
+test("agents without a model run on the workflow's model, agents with models keep theirs, and the lead is found", () => {
+  const bare = { ...CODER, models: [] };
+  const workflowModel = { providerId: LOCAL.id, modelId: "workflow-model", name: "Workflow Model", vendor: "Other", providerName: "Local", effort: "high" };
+  const { definition } = build({}, { agents: [bare, HELPER], workflowModel });
+  assert.deepEqual(definition.agents[0].models.map((model) => [model.modelId, model.effort]), [["workflow-model", "high"]]);
+  assert.deepEqual(definition.agents[1].models.map((model) => model.modelId), ["qwen/qwen3-8b"], "an agent with models keeps them");
+  assert.ok(definition.providers.some((provider) => provider.id === LOCAL.id), "the workflow model's provider joins the definition");
+  assert.equal(leadAgentId(definition), CODER.id);
+  assert.deepEqual(checkDefinition(definition, { features, families }).problems, []);
+  // Without a workflow model nothing changes: the agent has no model, and no lead starts.
+  const without = build({}, { agents: [bare, HELPER] }).definition;
+  assert.deepEqual(without.agents[0].models, []);
+  assert.equal(leadAgentId(without), null);
+  assert.deepEqual(build({}, { workflowModel }).definition.agents[0].models.map((model) => model.modelId), ["qwen/qwen3-8b", "local-model"]);
+});
+
+test("the workflow's model needs only a lead, and leaves to the harness's subagent model the agents it serves", () => {
+  const bareHelper = { ...HELPER, models: [] };
+  const bareCoder = { ...CODER, models: [] };
+  const workflowModel = { providerId: LOCAL.id, modelId: "workflow-model", name: "Workflow Model", vendor: "Other", providerName: "Local", effort: null };
+  // A lead with a model of its own: the harness starts without the workflow's model; the helper would run on it.
+  let use = workflowModelUse(saved({}), [SWARM], [CODER, bareHelper]);
+  assert.deepEqual([use.agents.map((agent) => agent.id), use.needed], [[HELPER.id], false]);
+  // No agent that starts on launch has a model: the harness needs the workflow's.
+  use = workflowModelUse(saved({}), [SWARM], [bareCoder, bareHelper]);
+  assert.deepEqual([use.agents.map((agent) => agent.id), use.needed], [[CODER.id, HELPER.id], true]);
+  // The harness's "Model for agents without one" serves the helper, which never starts on launch.
+  const served = { subagents: { subagentModel: `${LOCAL.id}/spare` } };
+  use = workflowModelUse(saved({ options: served }), [SWARM], [bareCoder, bareHelper]);
+  assert.deepEqual([use.agents.map((agent) => agent.id), use.needed], [[CODER.id], true]);
+  const { definition } = build({ options: served }, { agents: [bareCoder, bareHelper], workflowModel });
+  assert.deepEqual(definition.agents.map((agent) => agent.models.map((model) => model.modelId)), [["workflow-model"], []]);
+  assert.deepEqual(checkDefinition(definition, { features, families }).problems, []);
 });

@@ -60,7 +60,8 @@ export function lockBuiltin(win, form, { item, noun, url, changed }) {
   note.querySelector("button").addEventListener("click", async () => {
     const { id, builtin, folder, ...fields } = item;
     try {
-      await request("POST", url, { ...fields, name: `${item.name} copy`.slice(0, 80) });
+      // A workflow's copy takes a copy of its options (the model its agents without one run on).
+      await request("POST", url, { ...fields, name: `${item.name} copy`.slice(0, 80), ...(noun === "workflow" ? { optionsFrom: id } : {}) });
       document.dispatchEvent(new Event(changed));
       closeWindow(win.dataset.windowId);
     } catch (error) {

@@ -10,6 +10,7 @@ Click a workflow to open its **run window**:
 
 | Field | What it is |
 |---|---|
+| **Model** | Only for a workflow whose agents include some without a model of their own, under the workflow's title: the model they run on, with the help `The agents of this workflow that have no model of their own run on it:` and their names. Pick one model of an online provider; the one kept last time is already chosen. When no agent that starts on launch has a model, as in a predefined workflow, **Launch** waits until one is chosen; otherwise the field is optional. Launching keeps a model chosen here as the workflow's [Model option](workflows.md#options). While a run is in progress, **Save** keeps a change, which applies from the next conversation of each harness |
 | **Name of the run** | By default the workflow's name and the date and time, such as `Review 2026-12-09 12:00` |
 | **Log group** | Where the run logs. By default a new group named like the run; or choose a saved one. Changing the name of a saved group renames it |
 | **Environment** | The folder the agents work in. By default a new environment named like the run, in `~/.littlewhale/environments/<name>`. Type any folder or choose one with **Browse…**, or pick a saved environment. A missing folder is created |
@@ -20,7 +21,7 @@ Buttons:
 
 | Button | Effect |
 |---|---|
-| **Launch** | Starts the run |
+| **Launch** | Starts the run. Disabled, saying why, while the workflow cannot start without a **Model** and none is chosen |
 | **Save** | Applies changed settings to the run in progress. A run moved to another folder restarts its harnesses there, keeping their conversations |
 | **Pause** / **Resume** | Holds and releases the run |
 | **Restart** | Clears its messages and starts it again from the workflow as it is now |

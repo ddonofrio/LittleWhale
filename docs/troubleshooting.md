@@ -58,7 +58,7 @@ It needs at least one harness and a start. Open it, add a harness, and check tha
 
 ## A harness cannot start in a run
 
-The journal lists every problem, for example an agent without a model, a provider without a key, or an option the engine refuses. Fix the item named and send a new message, or **Restart** the run.
+The journal lists every problem, for example an agent without a model, a provider without a key, or an option the engine refuses. Fix the item named and send a new message, or **Restart** the run. For an agent without a model, as every predefined agent is, choose the model in the workflow's [Model option](workflows.md#options) (**Options** in its canvas, or **Model** in its run window) instead: a predefined agent cannot be changed.
 
 ## A tool is "left out" in a run
 

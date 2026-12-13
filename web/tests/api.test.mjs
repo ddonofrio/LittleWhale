@@ -13,17 +13,25 @@ const port = 20000 + Math.floor(Math.random() * 20000);
 const base = `http://127.0.0.1:${port}`;
 let home;
 let server;
+/** A model entry as an agent keeps one, of a provider that does not need to exist to be kept. */
+const QWEN = { providerId: "99999999-9999-4999-8999-999999999999", modelId: "qwen3", name: "Qwen3", vendor: "Qwen", providerName: "Local", effort: null };
 
-before(async () => {
-  home = await mkdtemp(join(tmpdir(), "littlewhale-test-"));
-  server = spawn(process.execPath, [fileURLToPath(new URL("../server.mjs", import.meta.url))], {
-    env: { ...process.env, PORT: String(port), HOST: "127.0.0.1", LITTLEWHALE_HOME: home },
+/** Start a server on `folder` at `at`; resolves with the child process once it listens. */
+async function startServer(folder, at) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../server.mjs", import.meta.url))], {
+    env: { ...process.env, PORT: String(at), HOST: "127.0.0.1", LITTLEWHALE_HOME: folder },
     stdio: ["ignore", "pipe", "inherit"],
   });
   await new Promise((resolve, reject) => {
-    server.stdout.once("data", resolve);
-    server.once("exit", () => reject(new Error("The server did not start.")));
+    child.stdout.once("data", resolve);
+    child.once("exit", () => reject(new Error("The server did not start.")));
   });
+  return child;
+}
+
+before(async () => {
+  home = await mkdtemp(join(tmpdir(), "littlewhale-test-"));
+  server = await startServer(home, port);
 });
 
 after(async () => {
@@ -342,7 +350,7 @@ test("a run is launched with a new log group and environment, paused, written to
       edges: [{ from: "n1", to: "n2" }],
     })
   ).body;
-  const launch = { workflowId: workflow.id, name: "Chat 2026-12-09 12:00", logGroup: { name: "Chat 2026-12-09 12:00" }, environment: { name: "Chat 2026-12-09 12:00" } };
+  const launch = { workflowId: workflow.id, name: "Chat 2026-12-09 12:00", logGroup: { name: "Chat 2026-12-09 12:00" }, environment: { name: "Chat 2026-12-09 12:00" }, model: QWEN };
   const launched = await call("POST", "/api/runs", launch);
   assert.equal(launched.status, 201);
   const run = launched.body;
@@ -461,22 +469,189 @@ test("the wizard offers LittleWhale's own folder and refuses what cannot start",
   assert.equal((await callRaw("POST", "/api/wizard/99999999-9999-4999-8999-999999999999/finish", { workflowId: "99999999-9999-4999-8999-999999999999" })).status, 404);
 });
 
-test("every Self-Improvement agent runs on the model chosen for it, and the wizard's agent on the wizard's", async () => {
-  const listed = async () => new Map((await callRaw("GET", "/api/agents")).body.agents.map((agent) => [agent.id, agent]));
-  const qwen = { providerId: "99999999-9999-4999-8999-999999999999", modelId: "qwen3", name: "Qwen3", vendor: "Qwen", providerName: "Local", effort: null };
-  const llama = { ...qwen, modelId: "llama", name: "Llama", vendor: "Meta" };
-  let agents = await listed();
-  for (const id of SELF_IMPROVEMENT.agentIds) {
-    assert.ok(agents.has(id), `the Self-Improvement agent ${id} is listed`);
-    assert.deepEqual(agents.get(id).models, [], "no model before one is chosen");
+/** A workflow from the user to one harness whose swarm runs `agents`, with the harness and the swarm. */
+async function workflowOf(name, agents) {
+  const swarm = (await call("POST", "/api/swarms", { name, agents: agents.map((agent) => ({ agentId: agent.id, startOnLaunch: true })) })).body;
+  const harness = (await call("POST", "/api/harnesses", { name, swarmIds: [swarm.id] })).body;
+  const nodes = [
+    { id: "n1", kind: "user", label: "User", x: 20, y: 20 },
+    { id: "n2", kind: "harness", harnessId: harness.id, label: name, x: 240, y: 20 },
+  ];
+  const workflow = (await call("POST", "/api/workflows", { name, startId: "n1", nodes, edges: [{ from: "n1", to: "n2" }] })).body;
+  return { swarm, harness, workflow };
+}
+const listedWorkflow = async (id) => (await callRaw("GET", "/api/workflows")).body.workflows.find((item) => item.id === id);
+const keptOptions = async () => JSON.parse(await readFile(join(home, "workflow-options.json"), "utf8").catch(() => "{}")).workflows ?? {};
+
+test("a workflow's options are kept, read back, forgotten, refused when malformed, copied, and removed with it", async () => {
+  const bare = (await call("POST", "/api/agents", { name: "Bare" })).body;
+  const own = (await call("POST", "/api/agents", { name: "Owned", models: [QWEN] })).body;
+  const { workflow } = await workflowOf("Optioned", [bare, own, bare]);
+  let listed = await listedWorkflow(workflow.id);
+  assert.deepEqual(listed.agentsWithoutModel, ["Bare"], "each agent without a model is named once");
+  assert.deepEqual(listed.options, { model: null });
+
+  const kept = await callRaw("PUT", `/api/workflows/${workflow.id}/options`, { model: { ...QWEN, name: undefined } });
+  assert.equal(kept.status, 200);
+  assert.deepEqual(kept.body, { model: { ...QWEN, name: "qwen3" } }, "a model entry is checked as an agent's is");
+  listed = await listedWorkflow(workflow.id);
+  assert.deepEqual(listed.options.model.modelId, "qwen3");
+  assert.equal((await callRaw("PUT", `/api/workflows/${workflow.id}/options`, { model: { providerId: "nope", modelId: "x" } })).status, 400);
+  assert.equal((await callRaw("PUT", `/api/workflows/${workflow.id}/options`, { model: { ...QWEN, effort: "loud" } })).status, 400);
+  assert.equal((await callRaw("PUT", `/api/workflows/${workflow.id}/options`, {})).status, 400);
+  assert.equal((await callRaw("PUT", "/api/workflows/99999999-9999-4999-8999-999999999999/options", { model: QWEN })).status, 404);
+  assert.ok(!(await readFile(join(home, "workflows.json"), "utf8")).includes("qwen3"), "options are not part of the saved workflow");
+
+  // A duplicate takes a copy of the options; a deleted workflow loses its own.
+  const { id, builtin, folder, agentsWithoutModel, needsModel, options, ...fields } = listed;
+  const copy = (await call("POST", "/api/workflows", { ...fields, name: "Optioned copy", optionsFrom: workflow.id })).body;
+  assert.equal((await listedWorkflow(copy.id)).options.model.modelId, "qwen3");
+  await call("DELETE", `/api/workflows/${workflow.id}`);
+  assert.equal((await keptOptions())[workflow.id], undefined);
+  assert.equal((await keptOptions())[copy.id].model.modelId, "qwen3");
+  const forgotten = await callRaw("PUT", `/api/workflows/${copy.id}/options`, { model: null });
+  assert.deepEqual(forgotten.body, { model: null });
+  assert.equal((await listedWorkflow(copy.id)).options.model, null);
+  await call("DELETE", `/api/workflows/${copy.id}`);
+});
+
+test("a predefined workflow keeps options without changing, and names its agents without a model", async () => {
+  const before = await listedWorkflow(SELF_IMPROVEMENT.workflowId);
+  assert.ok(before.builtin);
+  assert.deepEqual(before.agentsWithoutModel, ["Improvement Coordinator", "Idea Scout", "PR Checker", "Idea Judge", "TDD Coder", "QA Tester"]);
+  const kept = await callRaw("PUT", `/api/workflows/${SELF_IMPROVEMENT.workflowId}/options`, { model: QWEN });
+  assert.equal(kept.status, 200);
+  const after = await listedWorkflow(SELF_IMPROVEMENT.workflowId);
+  assert.deepEqual(after.options.model, QWEN);
+  const { options: beforeOptions, ...beforeFields } = before;
+  const { options: afterOptions, ...afterFields } = after;
+  assert.deepEqual(afterFields, beforeFields, "the workflow itself does not change");
+  assert.deepEqual((await callRaw("GET", "/api/self-improvement")).body.model, QWEN, "Self-Improvement reads its model from its workflow's options");
+  // No agent is listed with a model it does not have.
+  const agents = new Map((await callRaw("GET", "/api/agents")).body.agents.map((agent) => [agent.id, agent]));
+  for (const agentId of [...SELF_IMPROVEMENT.agentIds, WIZARD.agentId]) assert.deepEqual(agents.get(agentId).models, []);
+  await callRaw("PUT", `/api/workflows/${SELF_IMPROVEMENT.workflowId}/options`, { model: null });
+});
+
+test("a launch of a workflow whose agents need a model is refused without one, and keeps the one it carries", async () => {
+  const lone = (await call("POST", "/api/agents", { name: "Lone" })).body;
+  const { workflow } = await workflowOf("Needy", [lone]);
+  const [runsBefore, groupsBefore, placesBefore] = await Promise.all(["/api/runs", "/api/log-groups", "/api/environments"].map(async (path) => JSON.stringify((await call("GET", path)).body)));
+  const launch = { workflowId: workflow.id, name: "Needy run", logGroup: { name: "Needy" }, environment: { name: "Needy" } };
+  const refused = await call("POST", "/api/runs", launch);
+  assert.equal(refused.status, 409);
+  assert.deepEqual(refused.body, { error: "Needy has agents without a model (Lone). Choose the model they run on.", needsModel: true, agents: ["Lone"] });
+  const [runsAfter, groupsAfter, placesAfter] = await Promise.all(["/api/runs", "/api/log-groups", "/api/environments"].map(async (path) => JSON.stringify((await call("GET", path)).body)));
+  assert.deepEqual([runsAfter, groupsAfter, placesAfter], [runsBefore, groupsBefore, placesBefore], "a refused launch creates nothing");
+  assert.equal((await call("POST", "/api/runs", { ...launch, model: { providerId: "bad" } })).status, 400);
+
+  const launched = await call("POST", "/api/runs", { ...launch, model: QWEN });
+  assert.equal(launched.status, 201, JSON.stringify(launched.body));
+  assert.equal(launched.body.workflow.options, undefined, "a run keeps the workflow, not its options");
+  assert.deepEqual((await listedWorkflow(workflow.id)).options.model, QWEN);
+  await call("POST", `/api/runs/${launched.body.id}/stop`);
+  // Kept, the model launches the next run without being given again.
+  const again = await call("POST", "/api/runs", { ...launch, logGroup: { id: launched.body.logGroupId }, environment: { id: launched.body.environmentId } });
+  assert.equal(again.status, 201);
+  await call("POST", `/api/runs/${again.body.id}/stop`);
+});
+
+test("a workflow whose lead has a model launches without the workflow's model; its helper is still named", async () => {
+  const lead = (await call("POST", "/api/agents", { name: "Leader", models: [QWEN] })).body;
+  const helper = (await call("POST", "/api/agents", { name: "Aide" })).body;
+  const swarm = (await call("POST", "/api/swarms", { name: "Led", agents: [{ agentId: lead.id, startOnLaunch: true }, { agentId: helper.id }] })).body;
+  const harness = (await call("POST", "/api/harnesses", { name: "Led", swarmIds: [swarm.id] })).body;
+  const nodes = [
+    { id: "n1", kind: "user", label: "User", x: 20, y: 20 },
+    { id: "n2", kind: "harness", harnessId: harness.id, label: "Led", x: 240, y: 20 },
+  ];
+  const workflow = (await call("POST", "/api/workflows", { name: "Led", startId: "n1", nodes, edges: [{ from: "n1", to: "n2" }] })).body;
+  const listed = await listedWorkflow(workflow.id);
+  assert.deepEqual([listed.agentsWithoutModel, listed.needsModel], [["Aide"], false]);
+  const launched = await call("POST", "/api/runs", { workflowId: workflow.id, name: "Led run", logGroup: { name: "Led" }, environment: { name: "Led" } });
+  assert.equal(launched.status, 201, JSON.stringify(launched.body));
+  await call("POST", `/api/runs/${launched.body.id}/stop`);
+  // The harness's own model for agents without one serves the helper: the workflow's model is not for it.
+  await call("PUT", `/api/harnesses/${harness.id}`, { name: "Led", swarmIds: [swarm.id], options: { subagents: { subagentModel: `${QWEN.providerId}/spare` } } });
+  assert.deepEqual((await listedWorkflow(workflow.id)).agentsWithoutModel, []);
+  const needy = await listedWorkflow(SELF_IMPROVEMENT.workflowId);
+  assert.equal(needy.needsModel, true, "a workflow whose lead has no model needs one");
+});
+
+test("a launch that fails keeps no model, and a deleted workflow's options last while its run goes on", async () => {
+  const lone = (await call("POST", "/api/agents", { name: "Solo" })).body;
+  const { workflow } = await workflowOf("Fleeting", [lone]);
+  const launch = { workflowId: workflow.id, name: "Fleeting run", logGroup: { name: "Fleeting" }, environment: { name: "Fleeting" } };
+  assert.equal((await call("POST", "/api/runs", { ...launch, logGroup: { id: "nope" }, model: QWEN })).status, 400);
+  assert.equal((await keptOptions())[workflow.id], undefined, "a launch refused for its places keeps nothing");
+  const run = (await call("POST", "/api/runs", { ...launch, model: QWEN })).body;
+  const other = { ...QWEN, modelId: "other" };
+  assert.equal((await call("POST", "/api/runs", { ...launch, name: "Second", logGroup: { id: run.logGroupId }, environment: { id: run.environmentId }, model: other })).status, 409);
+  assert.equal((await keptOptions())[workflow.id].model.modelId, "qwen3", "a launch refused for a run in progress keeps nothing");
+
+  // Deleted during its run, the workflow keeps its options for the run's next conversations, until the run ends.
+  await call("DELETE", `/api/workflows/${workflow.id}`);
+  assert.equal((await keptOptions())[workflow.id].model.modelId, "qwen3");
+  await call("POST", `/api/runs/${run.id}/stop`);
+  const { workflow: passing } = await workflowOf("Passing", [lone]);
+  await call("DELETE", `/api/workflows/${passing.id}`);
+  assert.equal((await keptOptions())[workflow.id], undefined, "once the run has ended, the options go");
+});
+
+test("a duplicate copies options only from a workflow that has them", async () => {
+  const lone = (await call("POST", "/api/agents", { name: "Copied" })).body;
+  const { workflow } = await workflowOf("Original", [lone]);
+  const { id, builtin, folder, agentsWithoutModel, needsModel, options, ...fields } = await listedWorkflow(workflow.id);
+  for (const optionsFrom of ["constructor", "__proto__", "toString"]) {
+    const copy = await call("POST", "/api/workflows", { ...fields, name: `Copy ${optionsFrom}`, optionsFrom });
+    assert.equal(copy.status, 201, `${optionsFrom}: ${JSON.stringify(copy.body)}`);
+    assert.equal(Object.hasOwn(await keptOptions(), copy.body.id), false);
+    await call("DELETE", `/api/workflows/${copy.body.id}`);
   }
-  await writeFile(join(home, "self-improvement.json"), JSON.stringify({ model: qwen }));
-  await writeFile(join(home, "wizard.json"), JSON.stringify({ model: llama }));
-  agents = await listed();
-  for (const id of SELF_IMPROVEMENT.agentIds) assert.deepEqual(agents.get(id).models.map((model) => model.modelId), ["qwen3"]);
-  assert.deepEqual(agents.get(WIZARD.agentId).models.map((model) => model.modelId), ["llama"]);
-  await rm(join(home, "self-improvement.json"));
-  await rm(join(home, "wizard.json"));
+  await call("DELETE", `/api/workflows/${workflow.id}`);
+});
+
+test("a model kept by an earlier version is taken over once as its workflow's option, and a reset forgets the options", async () => {
+  const other = await mkdtemp(join(tmpdir(), "littlewhale-test-"));
+  const llama = { ...QWEN, modelId: "llama", name: "Llama", vendor: "Meta" };
+  await writeFile(join(other, "wizard.json"), JSON.stringify({ model: llama }));
+  const otherPort = port + 1;
+  const child = await startServer(other, otherPort);
+  try {
+    const get = async (path) => (await fetch(`http://127.0.0.1:${otherPort}${path}`)).json();
+    const kept = JSON.parse(await readFile(join(other, "workflow-options.json"), "utf8")).workflows;
+    assert.equal(kept[WIZARD.workflowId].model.modelId, "llama");
+    await assert.rejects(stat(join(other, "wizard.json")), "the old file is removed");
+    assert.equal((await get("/api/wizard")).model.modelId, "llama");
+    const agents = (await get("/api/agents")).agents;
+    assert.deepEqual(agents.find((agent) => agent.id === WIZARD.agentId).models, []);
+    await fetch(`http://127.0.0.1:${otherPort}/api/reset`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    await assert.rejects(stat(join(other, "workflow-options.json")), "a reset deletes the options");
+    assert.equal((await get("/api/wizard")).model, null);
+  } finally {
+    child.kill();
+    await rm(other, { recursive: true, force: true });
+  }
+});
+
+test("the take-over keeps a model already kept, and removes an old file it cannot read", async () => {
+  for (const [offset, options, old, expected] of [
+    [2, { workflows: { [WIZARD.workflowId]: { model: QWEN } } }, JSON.stringify({ model: { ...QWEN, modelId: "llama" } }), "qwen3"],
+    [3, { workflows: {} }, "{not json", undefined],
+  ]) {
+    const other = await mkdtemp(join(tmpdir(), "littlewhale-test-"));
+    await writeFile(join(other, "workflow-options.json"), JSON.stringify(options));
+    await writeFile(join(other, "wizard.json"), old);
+    const child = await startServer(other, port + offset);
+    try {
+      const kept = JSON.parse(await readFile(join(other, "workflow-options.json"), "utf8")).workflows;
+      assert.equal(kept[WIZARD.workflowId]?.model.modelId, expected, "a kept option is not overwritten, and a malformed file gives none");
+      await assert.rejects(stat(join(other, "wizard.json")), "the old file is removed");
+    } finally {
+      child.kill();
+      await rm(other, { recursive: true, force: true });
+    }
+  }
 });
 
 test("Self-Improvement offers its folders and refuses a model it cannot check", async () => {

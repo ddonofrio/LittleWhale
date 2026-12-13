@@ -15,7 +15,7 @@ It is not a special mode: it is a run of a predefined workflow on the same engin
 
 Click the **Self-Improvement** icon on the desktop. While its run is in progress, the icon opens that run instead.
 
-1. **Model**: choose the model. It is checked at once, as the [Workflow Wizard](workflow-wizard.md#step-1-model)'s is, and becomes the model of all six agents. It is proposed again next time.
+1. **Model**: choose the model. It is checked at once, as the [Workflow Wizard](workflow-wizard.md#step-1-model)'s is, and becomes the model of all six agents: it is kept as the Self-Improvement workflow's [Model option](workflows.md#options), so it is proposed again next time, and the workflow's **Options** in Workflows change it too.
 2. The window shows the three folders involved:
 
    | Folder | What it is |
@@ -89,7 +89,7 @@ The harness holds the **LittleWhale** preset with the changes an unattended run 
 
 ## Making it yours
 
-The six agents, the swarm, the harness, and the workflow are predefined items in the **LittleWhale** → **Self-Improvement** folder of each view, and their prompts are in the [prompt library](libraries.md#prompts) under **LittleWhale** → **agents** → **Self-Improvement**. Duplicate them to change a prompt, give one agent a larger model (the judge or the coder, for example), or point the harness's **Pull requests** options at another repository; then launch your copy from [Runs](runs.md) with the working copy as its environment.
+The six agents, the swarm, the harness, and the workflow are predefined items in the **LittleWhale** → **Self-Improvement** folder of each view, and their prompts are in the [prompt library](libraries.md#prompts) under **LittleWhale** → **agents** → **Self-Improvement**. Duplicate them to change a prompt, give one agent a larger model of its own (the judge or the coder, for example: an agent with a model keeps it, the others run on the workflow's), or point the harness's **Pull requests** options at another repository; then launch your copy from [Runs](runs.md) with the working copy as its environment.
 
 ## Limits
 

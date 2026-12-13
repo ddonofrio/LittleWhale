@@ -81,8 +81,8 @@ export const wizardRun = (runs) => {
 
 /**
  * The wizard API, over the runs API (`runs`). It gets what the server shares: how it reads a request body and
- * answers, reads the providers (with keys) and workflows, and keeps the wizard's model, which the Workflow Wizard
- * agent then has.
+ * answers, reads the providers (with keys) and workflows, and keeps the wizard's model: the server keeps it as the
+ * Workflow Wizard workflow's option, which the Workflow Wizard agent, having no model of its own, runs on.
  */
 export function wizardApi({ json, readJson, runs, readProviders, readWorkflows, readWizardModel = async () => null, setWizardModel, probe = probeModel, check = checkProvider }) {
   /** Whether a model can run the wizard, asking its provider when the listing does not say. */
@@ -101,7 +101,8 @@ export function wizardApi({ json, readJson, runs, readProviders, readWorkflows, 
     if (error) return { status: 400, error };
     const checked = await checkModel(providerId, modelId);
     if (!checked.ok) return { status: checked.status ?? 400, error: checked.problems.join(" ") };
-    await setWizardModel(checked.model);
+    const kept = await setWizardModel(checked.model);
+    if (kept?.error) return { status: 400, error: kept.error };
     // The wizard's runs share one log group and work in an environment whose folder is LittleWhale's source.
     const group = (await runs.readLogGroups()).find((item) => item.name === WIZARD_PLACES.logGroup);
     const place = (await runs.readEnvironments()).find((item) => item.folder === folder);
@@ -111,7 +112,8 @@ export function wizardApi({ json, readJson, runs, readProviders, readWorkflows, 
       logGroup: group ? { id: group.id } : { name: WIZARD_PLACES.logGroup },
       environment: place ? { id: place.id } : { name: WIZARD_PLACES.environment, folder },
     });
-    if (!launched.run) return { status: launched.status === 409 ? 409 : launched.status, error: launched.status === 409 ? "A wizard is already open." : launched.error };
+    // A 409 is a wizard in progress, but when the launch asks for the model: then its own sentence says why.
+    if (!launched.run) return { status: launched.status, error: launched.status === 409 && !launched.needsModel ? "A wizard is already open." : launched.error };
     const url = process.env.LITTLEWHALE_URL ?? "http://127.0.0.1:5173";
     const sent = await runs.message(launched.run.id, firstMessage({ goal, description }), firstContext({ id: launched.run.id, folder, url, model: checked.model }));
     return sent.run ? { status: 201, run: sent.run } : { status: sent.status, error: sent.error };

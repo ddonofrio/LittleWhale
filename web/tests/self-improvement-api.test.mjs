@@ -35,7 +35,7 @@ function later() {
  * The API over stand-ins that record what they are asked: a file system of paths, a command runner whose answers
  * the test sets per command, and the runs API.
  */
-function fakeLauncher({ model = MODEL, files = [`${SOURCE}/.git/HEAD`], runs = [], environments = [], logGroups = [], answers = {}, home = HOME, launch, overrides = {} } = {}) {
+function fakeLauncher({ model = MODEL, files = [`${SOURCE}/.git/HEAD`], runs = [], environments = [], logGroups = [], answers = {}, home = HOME, launch, keep = null, overrides = {} } = {}) {
   const paths = new Map(files.map((path) => [path, ""]));
   const commands = [];
   const launched = [];
@@ -79,7 +79,7 @@ function fakeLauncher({ model = MODEL, files = [`${SOURCE}/.git/HEAD`], runs = [
     source: SOURCE,
     readProviders: async () => [PROVIDER],
     readModel: async () => saved.model,
-    setModel: async (value) => (saved.model = value),
+    setModel: async (value) => keep ?? { options: { model: (saved.model = value) } },
     check: async () => ({ online: true, models: [model] }),
     probe: async () => ({ tools: true, contextWindow: null, reason: null }),
     system,
@@ -134,6 +134,18 @@ test("a start with a ready working copy launches at once in its log group and en
   assert.deepEqual(body.environment, { name: "LittleWhale Self-Improvement", folder: FOLDER });
   assert.equal(Object.keys(body).length, 4, "the workflow starts at its harness: nothing else is sent");
   assert.equal(PLACES.environment, "LittleWhale Self-Improvement");
+});
+
+test("a launch refused for its model says why, and a model that cannot be kept stops the start", async () => {
+  const needsModel = { status: 409, error: "Self-Improvement has agents without a model (Improvement Coordinator). Choose the model they run on.", needsModel: true, agents: ["Improvement Coordinator"] };
+  const refused = await fakeLauncher({ files: ready, launch: async () => needsModel }).call("POST", "/api/self-improvement", CHOICE);
+  assert.deepEqual([refused.status, refused.value.error], [409, needsModel.error]);
+  const busy = await fakeLauncher({ files: ready, launch: async () => ({ status: 409, error: "This workflow already has a run in progress." }) }).call("POST", "/api/self-improvement", CHOICE);
+  assert.deepEqual([busy.status, busy.value.error], [409, "Self-Improvement is already running."]);
+  const unkept = fakeLauncher({ files: ready, keep: { error: "The model is not well formed." } });
+  const answer = await unkept.call("POST", "/api/self-improvement", CHOICE);
+  assert.deepEqual([answer.status, answer.value.error], [400, "The model is not well formed."]);
+  assert.deepEqual(unkept.launched, [], "nothing is launched");
 });
 
 test("a saved log group and environment are found by name and by folder", async () => {

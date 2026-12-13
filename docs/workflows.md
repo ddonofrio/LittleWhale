@@ -2,13 +2,13 @@
 
 A workflow is a canvas of nodes joined by arrows. Each node is a [harness](harnesses.md), with its own swarms, models, and options, or a **User**, a person. One node is the **start**. An arrow says where a node's answer goes.
 
-Open **My Little Whale** → **Workflows**. The view works like every [collection view](desktop.md#collection-views): **Add Workflow**, the **LittleWhale** folder of predefined workflows (with a folder each for the Workflow Wizard's, Little Coder's, and Self-Improvement's) and the **Vendor** folder of other projects', **Duplicate** and **Delete** on right click, drag to reorder, **Sort Alphabetically** on the empty view. A **green dot** marks a workflow with at least one harness and a start: one that can be launched.
+Open **My Little Whale** → **Workflows**. The view works like every [collection view](desktop.md#collection-views): **Add Workflow**, the **LittleWhale** folder of predefined workflows (with a folder each for the Workflow Wizard's, Little Coder's, and Self-Improvement's) and the **Vendor** folder of other projects', **Duplicate** and **Delete** on right click, drag to reorder, **Sort Alphabetically** on the empty view. A **green dot** marks a workflow with at least one harness and a start: one that can be launched. A workflow that cannot start without a [Model option](#options) (no agent that starts on launch has a model of its own) and has none yet says so when you point at it: `Needs a model: choose it when you launch`.
 
 ## The canvas
 
 | Part | What it does |
 |---|---|
-| **Bar** | The workflow's **name**, **Delete**, and **Confirm**. Confirm or the close button saves |
+| **Bar** | The workflow's **name**, **Options** (its [options](#options)), **Delete**, and **Confirm**. Confirm or the close button saves |
 | **Palette** | The **ready harnesses** (those with a green dot in Harnesses) and the **User**. Click one to place it in the first free spot, or drag it onto the canvas |
 | **Canvas** | The nodes and arrows |
 
@@ -101,9 +101,19 @@ Drafter  -->  Editor (User)  -->  Finisher  -->  User (end)
 
 A User node in the middle hands the turn to a person, who reads the draft and writes what the next harness should do.
 
+## Options
+
+A workflow's **options** are yours, not the workflow's: they are kept apart from it, so a predefined workflow has them too, and changing them does not change the workflow. **Options** in the canvas's bar opens them (in a predefined workflow, **Options** sits beside **Duplicate**). A workflow not saved yet has none until it is saved.
+
+| Option | What it is |
+|---|---|
+| **Model** | The model the workflow's agents run on when they have none of their own, one model of an online provider. The help under it names those agents. Agents with models of their own keep them. Agents that only run as subagents of a harness that sets its own **Model for agents without one** (the **Subagents** option of the [Agents](harnesses.md#agents) group) run on that model instead: it is the harness's choice for them. When an agent that starts on launch has a model of its own, the workflow can run without this option, and **Launch** does not wait for it. A change is kept as soon as you choose, and applies from the next conversation of each harness: a run in progress goes on. When every agent of the workflow has a model, the options say `Every agent of this workflow has a model of its own.` |
+
+You can also choose the model in the [run window](runs.md#launching-a-run) when you launch, which is where LittleWhale asks for it the first time. **Duplicate** gives the copy a copy of the options; deleting a workflow deletes its options, once a run of it still in progress has ended.
+
 ## Predefined workflows
 
-Predefined workflows open read-only, and the server refuses to change or delete them. **Duplicate** one to make your own. The **Workflow Wizard** workflow is the user and the Workflow Wizard harness, with an arrow each way; the [Workflow Wizard](workflow-wizard.md) launches it. **Little Coder** is a chat with the Little Coder harness, and **Little Coder Plan then Code** has Little Planner hand an approved plan to Little Coder along a plan arrow ([Little Coder](agents.md#little-coder)). **Self-Improvement** is one harness with an arrow to itself that starts a new conversation each time: a loop that improves LittleWhale until you stop it ([Self-Improvement](self-improvement.md)).
+Predefined workflows open read-only, and the server refuses to change or delete them. Their agents come without a model, which is yours to choose: launch one and choose the model in its run window, and it runs as it is; the model stays chosen, and [Options](#options) changes it. **Duplicate** one only to change it. The **Workflow Wizard** workflow is the user and the Workflow Wizard harness, with an arrow each way; the [Workflow Wizard](workflow-wizard.md) launches it. **Little Coder** is a chat with the Little Coder harness, and **Little Coder Plan then Code** has Little Planner hand an approved plan to Little Coder along a plan arrow ([Little Coder](agents.md#little-coder)). **Self-Improvement** is one harness with an arrow to itself that starts a new conversation each time: a loop that improves LittleWhale until you stop it ([Self-Improvement](self-improvement.md)).
 
 **Vendor** holds a chat with each harness of another project (the user and the harness, an arrow each way), and **Kilo Plan then Code**: the user talks to Kilo Plan, and the plan the user approves for a new session goes to Kilo Code along a plan arrow, as Kilo Code hands a plan from its Plan agent to Code.
 

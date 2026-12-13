@@ -55,9 +55,9 @@ export function cannotStart(problems) {
   return [`This harness cannot start: its definition has ${problems.length} problem${problems.length === 1 ? "" : "s"}.`, ...problems.map((problem) => `- ${problem.path ? `\`${problem.path}\`: ` : ""}${problem.message}`)].join("\n");
 }
 
-/** The providers a harness's agents use, by id. */
-function providerIdsOf(harness, swarms, agents) {
-  const ids = new Set();
+/** The providers a harness's agents use, by id, with the provider of the workflow's model when there is one. */
+function providerIdsOf(harness, swarms, agents, workflowModel = null) {
+  const ids = new Set(workflowModel ? [workflowModel.providerId] : []);
   for (const swarm of swarms.filter((item) => harness.swarmIds.includes(item.id))) {
     for (const member of swarm.agents) for (const model of agents.find((agent) => agent.id === member.agentId)?.models ?? []) ids.add(model.providerId);
   }
@@ -71,7 +71,8 @@ const CLOSED_WHILE_OPENING = "The run's harnesses were closed while this one ope
  * @param {object} options
  * @param {() => Promise<object>} options.engine  the server's engine; rejects when it cannot start
  * @param {() => Promise<object>} options.context  the saved harnesses, swarms, agents, providers (with keys),
- *   environments, prompts (path → text), toolIds (path → id), modelSettings, env, and `listings(providerIds)`
+ *   environments, prompts (path → text), toolIds (path → id), modelSettings, env, `listings(providerIds)`, and
+ *   `workflowOptions` (workflow id → its options, whose `model` the agents without one run on)
  * @param {(run: object) => Promise<string>} options.logFolder  the folder a run's logs go in
  * @param {(runId: string, nodeId: string, answer: {text: string, error: boolean, stopped?: boolean, sessionId: string | null}) => Promise<void>} options.onAnswer
  * @param {(runId: string, nodeId: string, sessionId: string) => Promise<void>} [options.onSession]  a node opened on this session
@@ -124,9 +125,11 @@ export function createRunNodes({
     if (!harness) throw new Error("This node's harness no longer exists.");
     const environment = saved.environments.find((item) => item.id === run.environmentId);
     if (!environment) throw new Error("This run's environment no longer exists.");
-    const listings = await saved.listings(providerIdsOf(harness, saved.swarms, saved.agents));
+    // The workflow's model, as kept when the node opens: its agents without a model of their own run on it.
+    const workflowModel = saved.workflowOptions?.[run.workflowId]?.model ?? null;
+    const listings = await saved.listings(providerIdsOf(harness, saved.swarms, saved.agents, workflowModel));
     const runnable = new Set(engine.tools().flatMap((family) => family.tools.map((tool) => tool.id)));
-    const built = harnessDefinition({ ...saved, harness, runnable, features: engine.options(), listings, mcpSecrets: saved.mcpSecrets?.[harness.id] ?? {} });
+    const built = harnessDefinition({ ...saved, harness, runnable, features: engine.options(), listings, mcpSecrets: saved.mcpSecrets?.[harness.id] ?? {}, workflowModel });
     const checked = engine.check(built.definition);
     if (!checked.ok) throw new Error(cannotStart(checked.problems));
     return { engine, built, checked, environment };

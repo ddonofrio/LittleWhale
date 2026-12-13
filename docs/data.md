@@ -11,8 +11,7 @@ LittleWhale keeps everything you create in its home folder, `~/.littlewhale`. Se
 | `swarms.json` | Your swarms |
 | `harnesses.json` | Your harnesses |
 | `workflows.json` | Your workflows |
-| `wizard.json` | The model last chosen for the Workflow Wizard |
-| `self-improvement.json` | The model last chosen for Self-Improvement, which all its agents run on |
+| `workflow-options.json` | Each workflow's [options](workflows.md#options), predefined ones included: the model its agents without one run on, among them the Workflow Wizard's and Self-Improvement's. A version before kept the wizard's in `wizard.json`, which the server takes over once and removes |
 | `self-improvement/setup.log` | The output of the last preparation of Self-Improvement's working copy: copying the code and installing its dependencies |
 | `runs.json` | Runs |
 | `log-groups.json` | Log groups |

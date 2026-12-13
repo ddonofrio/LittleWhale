@@ -41,7 +41,7 @@ You build them in this order (agents first, workflows last) and launch the resul
 | **Context window** | How much text a model can read at once, in tokens. When an agent's conversation fills it, the harness **compacts** it (summarizes or drops older parts) according to its options |
 | **Approval** | A question the harness asks you before a tool call runs, such as a write outside the environment. Which calls ask depends on the harness's permission options |
 | **Trace** | The record of every model call, message, thought, and tool call of every agent in a run, in each harness's current conversation. It is what the statistics and the journal are drawn from; the traces of earlier conversations stay in the [logs](schedules-and-logs.md) |
-| **Predefined item** | An agent, swarm, harness, or workflow that comes with LittleWhale, such as the Workflow Wizard's, Little Coder's, or Self-Improvement's. It shows in the **LittleWhale** folder, or for another project's in **Vendor**, is read-only, and can be duplicated into one of your own |
+| **Predefined item** | An agent, swarm, harness, or workflow that comes with LittleWhale, such as the Workflow Wizard's, Little Coder's, or Self-Improvement's. It shows in the **LittleWhale** folder, or for another project's in **Vendor**, is read-only, and can be duplicated into one of your own. A predefined agent has no model: a predefined workflow runs as it is on the model you choose when you launch it, which stays chosen as the workflow's [option](workflows.md#options) |
 
 ## How a message travels
 

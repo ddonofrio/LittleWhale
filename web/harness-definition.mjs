@@ -191,6 +191,30 @@ function membersOf(harnessSwarms, agents) {
 }
 
 /**
+ * What a saved harness asks of its workflow's model (the model a workflow's agents without one run on, web/server.mjs).
+ * `agents`: the agents that run on it, those of its swarms without a model of their own, except the ones the harness's
+ * own "Model for agents without one" (Subagents, `subagents.subagentModel`) serves when it is set: agents that never
+ * start on launch, so only run as launched subagents. `needed`: whether the harness cannot start without it, because
+ * agents start on launch and none of them has a model of its own, so no agent can lead.
+ * @param {object} harness  the saved harness
+ * @param {object[]} swarms  every saved swarm
+ * @param {object[]} agents  every saved agent
+ * @returns {{ agents: object[], needed: boolean }}
+ */
+export function workflowModelUse(harness, swarms, agents) {
+  const harnessSwarms = harness.swarmIds.map((id) => swarms.find((swarm) => swarm.id === id)).filter(Boolean);
+  const members = membersOf(harnessSwarms, agents);
+  const starts = (agent) => harnessSwarms.some((swarm) => swarm.agents.some((member) => member.agentId === agent.id && member.startOnLaunch === true));
+  const subagentModel = harness.options?.subagents?.subagentModel;
+  const served = typeof subagentModel === "string" && subagentModel.trim() !== "";
+  const starting = members.filter(starts);
+  return {
+    agents: members.filter((agent) => !agent.models.length && !(served && !starts(agent))),
+    needed: starting.length > 0 && !starting.some((agent) => agent.models.length),
+  };
+}
+
+/**
  * Build the engine definition of a saved harness.
  * @param {object} input
  * @param {object} input.harness  the saved harness (web/public/harness.js)
@@ -208,9 +232,12 @@ function membersOf(harnessSwarms, agents) {
  * @param {Record<string, string | undefined>} [input.env]  where a provider's key comes from when none is saved
  * @param {Record<string, { env?: Record<string, string>, headers?: Record<string, string> }>} [input.mcpSecrets]  this
  *   harness's MCP servers' secrets, by server name; they go to the engine under `mcp:<name>`
+ * @param {object | null} [input.workflowModel]  the model of the run's workflow (its options, web/server.mjs): every
+ *   agent with no model of its own runs on it, but those the harness's own subagent model serves
+ *   (`workflowModelUse`); an agent with models keeps them. Null leaves such an agent without one
  * @returns {{ definition: object, secrets: Record<string, unknown>, notes: string[] }}
  */
-export function harnessDefinition({ harness, swarms, agents, providers, prompts, toolIds, runnable = null, features = null, listings = {}, modelSettings = {}, env = {}, mcpSecrets = {} }) {
+export function harnessDefinition({ harness, swarms, agents, providers, prompts, toolIds, runnable = null, features = null, listings = {}, modelSettings = {}, env = {}, mcpSecrets = {}, workflowModel = null }) {
   const notes = [];
   const harnessSwarms = harness.swarmIds.map((id) => swarms.find((swarm) => swarm.id === id)).filter(Boolean);
   const members = membersOf(harnessSwarms, agents);
@@ -229,9 +256,11 @@ export function harnessDefinition({ harness, swarms, agents, providers, prompts,
     services[id] = { providerId: provider.id, modelId: service.modelId, ...(Number.isInteger(service.dimensions) ? { dimensions: service.dimensions } : {}) };
   }
 
+  const reached = new Set(workflowModel ? workflowModelUse(harness, swarms, agents).agents : []);
   const definitionAgents = members.map((agent) => {
     const models = [];
-    for (const model of agent.models) {
+    const own = agent.models.length ? agent.models : reached.has(agent) ? [workflowModel] : [];
+    for (const model of own) {
       const provider = providers.find((item) => item.id === model.providerId);
       if (!provider) {
         notes.push(`${agent.name}: the provider of ${model.name || model.modelId} no longer exists, so that model is left out.`);

@@ -41,7 +41,11 @@ Open **Models** in the sidebar to check that the provider's models are listed. M
 
 The wizard's run opens. Answer its questions in the journal on the left; it builds the prompts, tools, agents, swarms, harnesses, and the workflow, and opens the finished workflow on its canvas. Go to step 5. More in [Workflow Wizard](workflow-wizard.md).
 
-## 3b. The hands-on way: build it yourself
+## 3b. The quickest way: run a predefined workflow
+
+Predefined workflows run as they are: their agents come without a model, and you choose it when you launch. Open **Runs**, click **Little Coder** (a coding agent for small models), and go to step 4.
+
+## 3c. The hands-on way: build it yourself
 
 Build from the bottom up; each item uses the one before it. All of these are in the My Little Whale sidebar.
 
@@ -53,8 +57,9 @@ Build from the bottom up; each item uses the one before it. All of these are in 
 ## 4. Launch a run
 
 1. Open **Runs** in the sidebar and click your workflow.
-2. The run window proposes a name, a new log group, and a new environment folder in `~/.littlewhale/environments/<name>`. The environment is the only folder the agents may write in. Change it with **Browse…** to let them work on an existing project.
-3. Click **Launch**, then **View**.
+2. When the workflow's agents include some without a model, as a predefined workflow's do, choose the model they run on in **Model**, under the workflow's title; it stays chosen for the next runs. See [Runs](runs.md#launching-a-run).
+3. The run window proposes a name, a new log group, and a new environment folder in `~/.littlewhale/environments/<name>`. The environment is the only folder the agents may write in. Change it with **Browse…** to let them work on an existing project.
+4. Click **Launch**, then **View**.
 
 ## 5. Talk to it and follow it
 
@@ -69,5 +74,5 @@ Press Escape or the stop button to interrupt the agents; the turn comes back to 
 ## Next steps
 
 - Read [Concepts](concepts.md) to understand how agents, swarms, harnesses, and workflows relate.
-- Open a predefined item (the **LittleWhale** and **Vendor** folders in Agents, Swarms, Harnesses, or Workflows) and **Duplicate** it to start from a working example. **Vendor** holds the coding agents of DeepSeek Harness, Kilo, and Unsloth Studio as LittleWhale models them.
+- Open a predefined item (the **LittleWhale** and **Vendor** folders in Agents, Swarms, Harnesses, or Workflows) and **Duplicate** it to start from a working example; launch a predefined workflow as it is to try it first. **Vendor** holds the coding agents of DeepSeek Harness, Kilo, and Unsloth Studio as LittleWhale models them.
 - Browse the [Tools](libraries.md#tools) library to see what agents can do.

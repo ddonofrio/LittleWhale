@@ -4,12 +4,13 @@
 // turn; and a restarted server continues the same conversation.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { call, lastUserText, say, startScriptedModel, systemText } from "../../../engine/testing/scripted-model/index.mjs";
+import { WIZARD } from "../../builtins.mjs";
 
 const SERVER = fileURLToPath(new URL("../../server.mjs", import.meta.url));
 const WRITE = "vendor/deepseek-harness/files/write.json";
@@ -178,5 +179,108 @@ test("a run's harness works on the engine: files, answer, steering, approval, tr
   // A preset may add its own context around a message (Kilo's environment details): the message is there.
   assert.ok(lastUserText(fourth).includes("Are you there?"), "the message after the restart reached the model");
   assert.ok(JSON.stringify(fourth.body.messages).includes("Write a.txt."), "the conversation before the restart is still there");
+  model.assertDone();
+});
+
+test("a workflow whose agent has no model is refused without one, launched with one, and answers", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "littlewhale-e2e-"));
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }));
+  const model = await startScriptedModel({
+    models: { chosen: { contextWindow: 32_000, maxOutput: 4096, script: [say("Hello from the workflow's model.")] } },
+    routes: [{ match: isTitle, respond: say("Greeting") }],
+  });
+  t.after(() => model.close());
+  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  const base = `http://127.0.0.1:${port}`;
+  const send = async (method, path, body) => {
+    const response = await fetch(base + path, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    return { status: response.status, body: await response.json() };
+  };
+  const api = async (method, path, body) => {
+    const answer = await send(method, path, body);
+    assert.ok(answer.status < 300, `${method} ${path}: ${answer.status} ${JSON.stringify(answer.body)}`);
+    return answer.body;
+  };
+  const stop = await startServer(home, port);
+  t.after(() => stop());
+
+  // An agent with no model of its own, as a predefined one comes.
+  const provider = await api("POST", "/api/providers", { kind: "custom", name: "Scripted", baseURL: model.baseURL, api: "openai" });
+  const agent = await api("POST", "/api/agents", { name: "Greeter", prompts: [{ text: "You greet." }] });
+  const swarm = await api("POST", "/api/swarms", { name: "Solo", agents: [{ agentId: agent.id, startOnLaunch: true }] });
+  const harness = await api("POST", "/api/harnesses", { name: "Greeting", swarmIds: [swarm.id] });
+  const workflow = await api("POST", "/api/workflows", {
+    name: "Greet",
+    startId: "u",
+    nodes: [
+      { id: "u", kind: "user", label: "User", x: 0, y: 0 },
+      { id: "h", kind: "harness", harnessId: harness.id, label: "Greeting", x: 200, y: 0 },
+    ],
+    edges: [
+      { from: "u", to: "h" },
+      { from: "h", to: "u" },
+    ],
+  });
+  const launch = { workflowId: workflow.id, name: "Greet", logGroup: { name: "Greet" }, environment: { name: "Greet" } };
+  const refused = await send("POST", "/api/runs", launch);
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.needsModel, true);
+  assert.deepEqual(refused.body.agents, ["Greeter"]);
+
+  const chosen = { providerId: provider.id, modelId: "chosen", name: "Chosen", vendor: "Other", providerName: "Scripted", effort: null };
+  const run = await api("POST", "/api/runs", { ...launch, model: chosen });
+  await api("POST", `/api/runs/${run.id}/messages`, { text: "Hi." });
+  const answered = await until(async () => {
+    const current = (await api("GET", "/api/runs")).runs.find((item) => item.id === run.id);
+    const last = current.messages.at(-1);
+    if (last.from === "h" && last.error) throw new Error(`The harness could not start: ${last.text}`);
+    return current.turn === "u" && last.from === "h" ? current : null;
+  }, "the answer", undefined, () => stop.errors());
+  assert.equal(answered.messages.at(-1).text, "Hello from the workflow's model.");
+  assert.deepEqual((await api("GET", "/api/workflows")).workflows.find((item) => item.id === workflow.id).options.model.modelId, "chosen");
+  await api("POST", `/api/runs/${run.id}/stop`);
+  model.assertDone();
+});
+
+test("a wizard start keeps its model as the Workflow Wizard workflow's option, and the wizard answers on it", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "littlewhale-e2e-"));
+  // The wizard works in a folder that holds LittleWhale's source; this one only looks like it.
+  const source = await realpath(await mkdtemp(join(tmpdir(), "littlewhale-source-")));
+  await mkdir(join(source, "web"));
+  await writeFile(join(source, "AGENTS.md"), "# AGENTS.md\n");
+  await writeFile(join(source, "web", "server.mjs"), "\n");
+  t.after(() => Promise.all([rm(home, { recursive: true, force: true, maxRetries: 5 }), rm(source, { recursive: true, force: true, maxRetries: 5 })]));
+  const model = await startScriptedModel({
+    models: { wizardly: { contextWindow: 131_072, maxOutput: 4096, script: [say("What should the workflow do?")] } },
+    routes: [
+      { match: isTitle, respond: say("Wizard") },
+      // The model check asks whether the model calls tools.
+      { match: (request) => lastUserText(request) === "Call the ping tool.", respond: say("pong") },
+    ],
+  });
+  t.after(() => model.close());
+  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  const api = async (method, path, body) => {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    const answer = await response.json();
+    assert.ok(response.status < 300, `${method} ${path}: ${response.status} ${JSON.stringify(answer)}`);
+    return answer;
+  };
+  const stop = await startServer(home, port);
+  t.after(() => stop());
+
+  const provider = await api("POST", "/api/providers", { kind: "custom", name: "Scripted", baseURL: model.baseURL, api: "openai" });
+  const { run } = await api("POST", "/api/wizard", { providerId: provider.id, modelId: "wizardly", folder: source, goal: "Compare agents" });
+  const kept = (await api("GET", "/api/workflows")).workflows.find((item) => item.id === WIZARD.workflowId).options.model;
+  assert.deepEqual([kept.providerId, kept.modelId], [provider.id, "wizardly"]);
+  assert.equal((await api("GET", "/api/wizard")).model.modelId, "wizardly");
+  const answered = await until(async () => {
+    const current = (await api("GET", "/api/runs")).runs.find((item) => item.id === run.id);
+    const last = current.messages.at(-1);
+    if (last.from === WIZARD.wizardNode && last.error) throw new Error(`The wizard could not start: ${last.text}`);
+    return current.turn === "user" && last.from === WIZARD.wizardNode && !last.notice ? current : null;
+  }, "the wizard's answer", undefined, () => stop.errors());
+  assert.equal(answered.messages.at(-1).text, "What should the workflow do?");
+  await api("POST", `/api/runs/${run.id}/stop`);
   model.assertDone();
 });
