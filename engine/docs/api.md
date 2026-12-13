@@ -17,7 +17,7 @@ await engine.close();
 
 | Option | Meaning |
 |---|---|
-| `home` | Folder the engine keeps its state in: sessions, node folders, the swarm memories. Required |
+| `home` | Folder the engine keeps its state in: sessions, node folders, the swarm memories, the [pull requests](#pull-requests)' records by default. Required |
 | `vendor` | Folder of the built DeepSeek Harness. Default: `vendor/deepseek` next to `engine/` |
 | `log` | `(level, message, detail) => void` for the engine's own diagnostics. Default: none |
 | `clock` | `{ now, setTimeout, clearTimeout }` that times the [schedules](#schedules). Default: the system's |
@@ -273,6 +273,10 @@ When a task comes due and an open node holds its session, the engine delivers it
 |---|---|---|
 | `schedule-due` | `schedule`, `node`, `session`, `scheduledAt`, `text` | An occurrence is due and no open node holds its session (`session` is the one to open), or the task targets a new session (`session: null`: the client opens one and sends `text`) |
 | `schedule-run` | `schedule` (its id), `session`, `scheduledAt`, `deliveredAt`, `status` | A delivered run ended, was stopped at its time limit (`timeout`), or could not be delivered (`failed`) |
+
+## Pull requests
+
+The internal pull requests agents make with the pull-requests tools belong to the engine's host, which keeps their records as files a client may read; the engine has no member for them. Where they are is the `pull-requests` feature's `pullRequestsFolder` (`<home>/pull-requests` by default): one folder per repository, named after the repository's folder (`LittleWhale`, then `LittleWhale-2` for another repository of the same name), with a `repository.json` (`{ path, lastNumber }`). Each pull request is two files: `<NNNN>-<slug>.md`, whose front matter holds `number`, `title`, `state` (`open`, `merged`, or `closed`), `branch`, `base`, `baseCommit`, `commit`, `repository`, `author`, `createdAt`, `updatedAt`, `files`, `additions`, and `deletions`, each value written as JSON, then `# <title>`, the description, and `## Files`; and `<NNNN>-<slug>.diff`, the commit's patch, cut at 2 MiB. A record is never overwritten; only its `state` and `updatedAt` change, when the tools list, read, or start pull requests, or create one under the feature's `maxOpen`, and git says it was merged or its branch is gone. The records in state `open` are what `maxOpen` counts: with that many, the host refuses a new number (`TOO_MANY_OPEN`). A record that lacks one of these fields, or holds one of the wrong type, is not listed. Numbers and the lock are kept by one engine's host: two engines sharing a records folder could give a number twice. The branch itself is in the repository: the `upstream` the feature names, or the working folder's own. [docs/pull-requests.md](../../docs/pull-requests.md) says how a person reviews and merges one.
 
 ## Sessions
 

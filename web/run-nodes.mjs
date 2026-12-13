@@ -3,14 +3,15 @@
 // the saved harness turned into a definition (harness-definition.mjs), in the run's environment folder, and
 // continues the session the run saved. It stays open while the run is in progress, so an interrupt stops the work
 // and keeps the runtime. What the node's events say goes to the run's logs (trace-log.mjs) and to the callbacks:
-// each answer, the session to save, each interaction and its end, and each note or notice for the user. This module
-// knows nothing of whose turn it is: runs-api.mjs decides what each node is sent. See web/README.md, "Runs".
+// each answer, the session to save, each interaction and its end, and each note or notice for the user. A message sent
+// `fresh` starts a new conversation: the node closes, its trace is set aside, and it opens on a new session. This
+// module knows nothing of whose turn it is: runs-api.mjs decides what each node is sent. See web/README.md, "Runs".
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { compactionOf, harnessDefinition, leadAgentId } from "./harness-definition.mjs";
 import { planTargetsOf } from "./public/run.js";
-import { UNTRACED, activityOfEvent, agentLine, traceFile, traceLine } from "./trace-log.mjs";
+import { CONVERSATIONS, UNTRACED, activityOfEvent, agentLine, setTraceAside, traceFile, traceLine } from "./trace-log.mjs";
 
 /**
  * What the Web interface does for its nodes: it answers approvals and questions, both shown in the run's journal,
@@ -54,20 +55,24 @@ export function cannotStart(problems) {
   return [`This harness cannot start: its definition has ${problems.length} problem${problems.length === 1 ? "" : "s"}.`, ...problems.map((problem) => `- ${problem.path ? `\`${problem.path}\`: ` : ""}${problem.message}`)].join("\n");
 }
 
-/** The providers a harness's agents use, by id. */
-function providerIdsOf(harness, swarms, agents) {
-  const ids = new Set();
+/** The providers a harness's agents use, by id, with the provider of the workflow's model when there is one. */
+function providerIdsOf(harness, swarms, agents, workflowModel = null) {
+  const ids = new Set(workflowModel ? [workflowModel.providerId] : []);
   for (const swarm of swarms.filter((item) => harness.swarmIds.includes(item.id))) {
     for (const member of swarm.agents) for (const model of agents.find((agent) => agent.id === member.agentId)?.models ?? []) ids.add(model.providerId);
   }
   return [...ids];
 }
 
+/** Why an opening fails when its run's nodes were closed meanwhile. */
+const CLOSED_WHILE_OPENING = "The run's harnesses were closed while this one opened.";
+
 /**
  * @param {object} options
  * @param {() => Promise<object>} options.engine  the server's engine; rejects when it cannot start
  * @param {() => Promise<object>} options.context  the saved harnesses, swarms, agents, providers (with keys),
- *   environments, prompts (path → text), toolIds (path → id), modelSettings, env, and `listings(providerIds)`
+ *   environments, prompts (path → text), toolIds (path → id), modelSettings, env, `listings(providerIds)`, and
+ *   `workflowOptions` (workflow id → its options, whose `model` the agents without one run on)
  * @param {(run: object) => Promise<string>} options.logFolder  the folder a run's logs go in
  * @param {(runId: string, nodeId: string, answer: {text: string, error: boolean, stopped?: boolean, sessionId: string | null}) => Promise<void>} options.onAnswer
  * @param {(runId: string, nodeId: string, sessionId: string) => Promise<void>} [options.onSession]  a node opened on this session
@@ -80,6 +85,8 @@ function providerIdsOf(harness, swarms, agents) {
  *   the node's own agent started a turn nobody in the run asked for, a scheduled task's when `schedule` is given
  * @param {(runId: string, nodeId: string, answer: {text: string, error: boolean, schedule: object | null}) => Promise<void>} [options.onUnaskedAnswer]
  * @param {(runId: string, nodeId: string, data: object) => Promise<void>} [options.onResearch]  a research run's progress
+ * @param {(runId: string, nodeId: string, file: string) => void} [options.onTraceSetAside]  a node started a new
+ *   conversation, and the trace of its earlier one moved away from `file`
  * @param {(run: object, attachment: object) => Promise<{data?: string, text?: string} | null>} [options.readAttachment]
  *   the content of a message's attachment: an image's base64 data, a file's text
  * @param {(scheduleId: string) => {id: string, title: string} | null} [options.scheduleOf]  a schedule's title, by id
@@ -97,6 +104,7 @@ export function createRunNodes({
   onUnaskedStart = async () => {},
   onUnaskedAnswer = async () => {},
   onResearch = async () => {},
+  onTraceSetAside = () => {},
   readAttachment = async () => null,
   scheduleOf = () => null,
 }) {
@@ -117,15 +125,21 @@ export function createRunNodes({
     if (!harness) throw new Error("This node's harness no longer exists.");
     const environment = saved.environments.find((item) => item.id === run.environmentId);
     if (!environment) throw new Error("This run's environment no longer exists.");
-    const listings = await saved.listings(providerIdsOf(harness, saved.swarms, saved.agents));
+    // The workflow's model, as kept when the node opens: its agents without a model of their own run on it.
+    const workflowModel = saved.workflowOptions?.[run.workflowId]?.model ?? null;
+    const listings = await saved.listings(providerIdsOf(harness, saved.swarms, saved.agents, workflowModel));
     const runnable = new Set(engine.tools().flatMap((family) => family.tools.map((tool) => tool.id)));
-    const built = harnessDefinition({ ...saved, harness, runnable, features: engine.options(), listings, mcpSecrets: saved.mcpSecrets?.[harness.id] ?? {} });
+    const built = harnessDefinition({ ...saved, harness, runnable, features: engine.options(), listings, mcpSecrets: saved.mcpSecrets?.[harness.id] ?? {}, workflowModel });
     const checked = engine.check(built.definition);
     if (!checked.ok) throw new Error(cannotStart(checked.problems));
     return { engine, built, checked, environment };
   }
 
-  async function openEntry(run, workflowNode, { fresh = false } = {}) {
+  /**
+   * Open a run's harness node on the engine. `generation` is the run's when the open was asked for: when the run's
+   * nodes were closed since (a stop, a restart, a deletion), the node just opened closes again and this rejects.
+   */
+  async function openEntry(run, workflowNode, { fresh = false, generation }) {
     const { engine, built, checked, environment } = await prepare(run, workflowNode);
     const notes = [...built.notes];
     const request = { definition: built.definition, environment: { folder: environment.folder }, secrets: built.secrets, id: engineNodeId(run.id, workflowNode.id), client: CLIENT };
@@ -264,34 +278,54 @@ export function createRunNodes({
     node.on("closed", () => {
       if (entries.get(id) === entry) entries.delete(id);
     });
+    if ((generations.get(run.id) ?? 0) !== generation) {
+      await node.close().catch(() => {});
+      throw new Error(CLOSED_WHILE_OPENING);
+    }
     for (const text of notes) notice(text);
     if (heldRuns.has(run.id)) node.holdSchedules?.(true);
     await onSession(run.id, workflowNode.id, node.session);
     return entry;
   }
 
+  /**
+   * Keep `opened`, the promise of a node's entry, as the one every other open of the node waits for, until it
+   * settles. Returns it.
+   */
+  function registerOpening(id, opened) {
+    opening.set(id, opened);
+    const done = () => {
+      if (opening.get(id) === opened) opening.delete(id);
+    };
+    opened.then(done, done);
+    return opened;
+  }
+
   /** The open node of a run's harness node, opening it when it is not; `fresh` opens it on a new session. */
   async function open(run, workflowNode, { fresh = false } = {}) {
     const id = key(run.id, workflowNode.id);
     if (entries.has(id)) return entries.get(id);
-    if (!opening.has(id)) {
-      const generation = generations.get(run.id) ?? 0;
-      const opened = (async () => {
-        const entry = await openEntry(run, workflowNode, { fresh });
-        if ((generations.get(run.id) ?? 0) !== generation) {
-          await entry.node.close().catch(() => {});
-          throw new Error("The run's harnesses were closed while this one opened.");
-        }
-        entries.set(id, entry);
-        return entry;
-      })();
-      opening.set(id, opened);
-      opened.then(
-        () => opening.delete(id),
-        () => opening.delete(id),
-      );
+    if (opening.has(id)) return opening.get(id);
+    const generation = generations.get(run.id) ?? 0;
+    return registerOpening(
+      id,
+      (async () => keepUnlessClosed(run, id, generation, await openEntry(run, workflowNode, { fresh, generation })))(),
+    );
+  }
+
+  /**
+   * Keep a node that has just opened as its run's open node, unless the run's nodes were closed while it opened
+   * (a restart, a stop, a move): `openEntry` checks that before it saves the session, but a close may still fall
+   * between that check and here, and a node kept then would outlive the close and take the restarted run's work
+   * into the conversation the restart was meant to end. Such a node is closed, and the opening fails.
+   */
+  async function keepUnlessClosed(run, id, generation, entry) {
+    if ((generations.get(run.id) ?? 0) !== generation) {
+      await entry.node.close().catch(() => {});
+      throw new Error(CLOSED_WHILE_OPENING);
     }
-    return opening.get(id);
+    entries.set(id, entry);
+    return entry;
   }
 
   /** A message's attachments as `node.send` takes them: images and files' texts. */
@@ -308,27 +342,63 @@ export function createRunNodes({
   }
 
   /**
-   * Send a harness node of a run what it works on, `{text, attachments}` (or a text); its answer arrives through
-   * `onAnswer`.
+   * Start a new conversation on a node: the open node, or the one opening, closes once its trace is written, its
+   * trace is set aside, and the node opens on a new session, which the run saves (`onSession`). The whole reopen is
+   * the node's opening from the start, so any other open of the node waits for the new conversation, and a close of
+   * the run meanwhile closes it too.
+   */
+  function reopenFresh(run, workflowNode) {
+    const id = key(run.id, workflowNode.id);
+    const generation = generations.get(run.id) ?? 0;
+    const previous = entries.get(id) ?? null;
+    const pending = previous ? null : opening.get(id) ?? null;
+    if (previous) entries.delete(id);
+    return registerOpening(
+      id,
+      (async () => {
+        const had = previous ?? (pending ? await pending.catch(() => null) : null);
+        if (had) {
+          if (entries.get(id) === had) entries.delete(id);
+          await had.writing;
+          await had.node.close().catch(() => {});
+        }
+        const folder = await logFolder(run);
+        const moved = await setTraceAside(folder, workflowNode.id).catch((error) => {
+          console.error("LittleWhale: could not set a trace aside.", error);
+          return null;
+        });
+        if (moved) onTraceSetAside(run.id, workflowNode.id, traceFile(folder, workflowNode.id));
+        if ((generations.get(run.id) ?? 0) !== generation) throw new Error(CLOSED_WHILE_OPENING);
+        return keepUnlessClosed(run, id, generation, await openEntry(run, workflowNode, { fresh: true, generation }));
+      })(),
+    );
+  }
+
+  /**
+   * Send a harness node of a run what it works on, `{text, attachments, fresh}` (or a text); its answer arrives
+   * through `onAnswer`. With `fresh`, the node starts a new conversation with it.
    */
   function send(run, nodeId, input) {
-    const { text, attachments = [] } = typeof input === "string" ? { text: input } : input;
+    const { text, attachments = [], fresh = false } = typeof input === "string" ? { text: input } : input;
     const id = key(run.id, nodeId);
     if (activity.has(id)) return;
     const workflowNode = run.workflow.nodes.find((item) => item.id === nodeId);
     // This piece of work: an interrupt or a close drops its answer, and only its own activity is cleared.
-    const work = { detail: "Starting", interrupted: false, stopped: false };
+    const work = { detail: "Starting", interrupted: false, stopped: false, steers: [], sending: false };
     activity.set(id, work);
     (async () => {
       let answer;
       let entry = null;
       try {
-        entry = await open(run, workflowNode);
+        entry = fresh ? await reopenFresh(run, workflowNode) : await open(run, workflowNode);
         if (work.interrupted) return;
         entry.folder = logFolder(run);
         entry.work = work;
         const extra = await attachmentsOf(run, attachments);
-        let result = await entry.node.send({ text: text || (extra.files.length || extra.images.length ? "See the attached files." : text), ...(extra.images.length ? { images: extra.images } : {}), ...(extra.files.length ? { files: extra.files } : {}) });
+        // What the user steered while the node was not working yet goes out with its message.
+        const said = [text, ...work.steers.splice(0)].filter(Boolean).join("\n\n");
+        work.sending = true;
+        let result = await entry.node.send({ text: said || (extra.files.length || extra.images.length ? "See the attached files." : said), ...(extra.images.length ? { images: extra.images } : {}), ...(extra.files.length ? { files: extra.files } : {}) });
         // The plan's review handed the plan to a new session. A node with plan arrows hands it along them, as its
         // answer (run.js, `harnessAnswer` with `handover`); otherwise the node goes on in a new conversation from it.
         const handsOver = planTargetsOf(run.workflow, nodeId).length > 0;
@@ -467,10 +537,19 @@ export function createRunNodes({
     return stopped;
   }
 
-  /** Give a working node's own agent a message it reads at its next step. False when the node is not at work. */
+  /**
+   * Give a working node's own agent a message it reads at its next step; a node whose message has not gone out yet
+   * (it is opening, or starting a new conversation) gets it with that message. False when the node is not at work.
+   */
   async function steer(runId, nodeId, text) {
+    const work = activity.get(key(runId, nodeId));
+    if (!work) return false;
+    if (work.steers && !work.sending) {
+      work.steers.push(text);
+      return true;
+    }
     const entry = entries.get(key(runId, nodeId));
-    if (!entry || !activity.has(key(runId, nodeId))) return false;
+    if (!entry) return false;
     return entry.node.steer("lead", text).catch(() => false);
   }
 
@@ -519,6 +598,8 @@ export function createRunNodes({
   async function close(runId) {
     generations.set(runId, (generations.get(runId) ?? 0) + 1);
     for (const id of [...deferred.keys()]) if (id.startsWith(`${runId}:`)) deferred.delete(id);
+    // An opening in flight closes its own node when it sees the run was closed; the run's next open must not wait for it.
+    for (const id of [...opening.keys()]) if (id.startsWith(`${runId}:`)) opening.delete(id);
     for (const [id, work] of activity) {
       if (!id.startsWith(`${runId}:`)) continue;
       work.interrupted = true;
@@ -543,15 +624,21 @@ export function createRunNodes({
   /** Whether a node of a run is working now. */
   const busy = (runId, nodeId) => activity.has(key(runId, nodeId));
 
-  /** Forget what a run's harnesses did, as a restart does. */
+  /** Forget what a run's harnesses did, as a restart does: their traces, and those of their earlier conversations. */
   async function clearTraces(run) {
     const folder = await logFolder(run);
     const names = await readdir(folder).catch(() => []);
     await Promise.all(names.filter((item) => item.endsWith(".trace.jsonl")).map((item) => rm(join(folder, item), { force: true })));
+    await forgetConversations(run);
+  }
+
+  /** Remove the traces of a run's earlier conversations, as deleting the run does; its other logs stay. */
+  async function forgetConversations(run) {
+    await rm(join(await logFolder(run), CONVERSATIONS), { recursive: true, force: true });
   }
 
   /** Close every node of every run. */
   const closeAll = () => Promise.all([...new Set([...entries.keys(), ...activity.keys()].map((id) => id.split(":")[0]))].map(close));
 
-  return { send, steer, command, answer, live, sessionOf, interrupt, close, activityOf, busy, clearTraces, closeAll, deliver, ensureOpen, nodeCommand, definitionOf, importTranscript, holdSchedules };
+  return { send, steer, command, answer, live, sessionOf, interrupt, close, activityOf, busy, clearTraces, forgetConversations, closeAll, deliver, ensureOpen, nodeCommand, definitionOf, importTranscript, holdSchedules };
 }

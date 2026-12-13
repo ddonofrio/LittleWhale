@@ -12,6 +12,7 @@ const LABELS = {
   "deepseek-harness": "DeepSeek Harness",
   "unsloth-studio": "Unsloth Studio",
   littlewhale: "LittleWhale",
+  "self-improvement": "Self-Improvement",
   mcp: "MCP",
   lsp: "LSP",
   ui: "UI",

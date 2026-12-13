@@ -40,7 +40,7 @@ test("the wizard's run is the one in progress, else the latest", () => {
 });
 
 /** The wizard API over a fake provider and a stand-in for the runs API that records what it is asked. */
-function fakeWizard({ model }) {
+function fakeWizard({ model, refuse = null, keep = null }) {
   const saved = { model: null, workflows: [{ id: "22222222-2222-4222-8222-222222222222" }] };
   const runs = [];
   const asked = [];
@@ -51,6 +51,7 @@ function fakeWizard({ model }) {
     activityOf: () => ({}),
     launch: async (body) => {
       asked.push(["launch", body]);
+      if (refuse) return refuse;
       if (runs.some((run) => run.workflowId === body.workflowId && run.status === "running")) return { status: 409, error: "busy" };
       const run = { id: "44444444-4444-4444-8444-444444444444", workflowId: body.workflowId, status: "running", messages: [], outcome: null };
       runs.push(run);
@@ -72,7 +73,7 @@ function fakeWizard({ model }) {
     runs: runsApi,
     readProviders: async () => [PROVIDER],
     readWorkflows: async () => saved.workflows,
-    setWizardModel: async (value) => (saved.model = value),
+    setWizardModel: async (value) => keep ?? { options: { model: (saved.model = value) } },
     check: async () => ({ online: true, models: [model] }),
     probe: async () => ({ tools: true, contextWindow: null, reason: null }),
   });
@@ -105,6 +106,18 @@ test("a wizard launches the Workflow Wizard workflow as a run, and finishes on a
   assert.equal((await wizard.call("POST", `/api/wizard/${runId}/finish`, { workflowId: "33333333-3333-4333-8333-333333333333" })).status, 404);
   assert.equal((await wizard.call("POST", `/api/wizard/${runId}/finish`, { workflowId: "22222222-2222-4222-8222-222222222222" })).status, 200);
   assert.deepEqual(wizard.runs[0].outcome, { workflowId: "22222222-2222-4222-8222-222222222222" });
+});
+
+test("a launch refused for its model says why, and a model that cannot be kept stops the start", async () => {
+  const model = { id: "qwen3", name: "Qwen3", vendor: "Qwen", contextWindow: 131072, tools: true };
+  const start = { providerId: PROVIDER.id, modelId: "qwen3", folder: SOURCE, goal: "Compare agents" };
+  const needsModel = { status: 409, error: "Workflow Wizard has agents without a model (Workflow Wizard). Choose the model they run on.", needsModel: true, agents: ["Workflow Wizard"] };
+  const refused = await fakeWizard({ model, refuse: needsModel }).call("POST", "/api/wizard", start);
+  assert.deepEqual([refused.status, refused.value.error], [409, needsModel.error]);
+  const unkept = fakeWizard({ model, keep: { error: "The model is not well formed." } });
+  const answer = await unkept.call("POST", "/api/wizard", start);
+  assert.deepEqual([answer.status, answer.value.error], [400, "The model is not well formed."]);
+  assert.deepEqual(unkept.asked, [], "nothing is launched");
 });
 
 test("a model with a small window does not start a wizard", async () => {

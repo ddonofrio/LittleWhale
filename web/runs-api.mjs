@@ -1,8 +1,10 @@
 // Runs of workflows, their log groups, and their environments, kept in runs.json, log-groups.json, and
 // environments.json in the LittleWhale home folder. web/public/run.js holds the rules of a run.
 // What a run puts out goes in its log group's folder, <home>/logs/<log group>/<run id>/: run.json (the run as it is
-// now, its chat included), events.jsonl (what happened to it, one line each), and <node>.trace.jsonl (the session
-// events of each harness node's agents). Logs will grow; for now they hold what the run's views need.
+// now, its chat included), events.jsonl (what happened to it, one line each), <node>.trace.jsonl (the session
+// events of each harness node's agents in its current conversation), and conversations/<node>/<n>.trace.jsonl (those
+// of the node's earlier conversations, set aside when an arrow started a new one). Logs will grow; for now they hold
+// what the run's views need.
 // The harnesses of a run work on the engine through run-nodes.mjs: whenever a run is running and waits on harnesses
 // that are not working yet, they are sent what they have to work on. A run holds the approvals and questions its
 // harnesses ask, open until answered, and the notes and notices the engine gives about them, as messages.
@@ -10,7 +12,11 @@
 //                                          harnesses are doing
 //   POST   /api/runs                       launch one from {workflowId, name, logGroup, environment}; logGroup is
 //                                          {id} of a saved one or {name} of a new one; environment is {id} or
-//                                          {name, folder}, with the folder <home>/environments/<name> by default
+//                                          {name, folder}, with the folder <home>/environments/<name> by default;
+//                                          an optional model is kept as the workflow's option once the run is
+//                                          created, and a workflow none of whose agents that start on launch has a
+//                                          model, with none kept or given, is refused with 409
+//                                          {error, needsModel: true, agents: [names]}
 //   POST   /api/runs/<id>/pause|resume|restart|stop
 //   POST   /api/runs/<id>/messages        the user whose turn it is writes {text, images?, files?}; while harnesses
 //                                          work, it is queued. images: [{data (base64), mimeType, name}]; files:
@@ -85,7 +91,7 @@ import {
 } from "./public/run.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { createRunNodes, engineNodeId } from "./run-nodes.mjs";
-import { readTrace } from "./trace-log.mjs";
+import { readTrace, traceFile } from "./trace-log.mjs";
 import { agentTree, contextTotals, emptyStats, sumContexts, traceStats } from "./public/trace-stats.js";
 
 const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|interrupt|messages|trace|files|file|insight|live|interactions|attachment|page))?$/;
@@ -111,6 +117,8 @@ const TYPES = { ".txt": "text/plain", ".md": "text/plain", ".json": "application
 const WRITING_TOOLS = new Set(["write", "edit", "apply_patch", "str_replace_editor", "write_file", "edit_file"]);
 const UUID = /^[a-f0-9-]{36}$/;
 const MAX_RUN_BODY = 64 * 1024;
+/** A workflow as a run keeps it: without what the server adds when it lists it (its options, what it asks of a model). */
+const definitionOf = ({ agentsWithoutModel, needsModel, options, ...workflow }) => workflow;
 const RUN_SHAPE =
   'Expected {"workflowId": "...", "name": "Review 2026-12-09 12:00", "logGroup": {"id": "..."} or {"name": "..."}, "environment": {"id": "..."} or {"name": "...", "folder": "/absolute/path"}}.';
 
@@ -163,9 +171,13 @@ function inside(folder, path) {
  * The runs API. It gets what the server shares: its home folder, how it reads a request body and answers, writes a
  * state file, serializes updates (`serialize`), reads the saved workflows, its engine (`engine`, a function that
  * resolves with it), and gathers what a harness's definition needs (`runtimeContext`: harnesses, swarms, agents,
- * providers with their keys, prompts, tool ids, saved model settings, the environment, and the providers' listings).
+ * providers with their keys, prompts, tool ids, saved model settings, the environment, the providers' listings, and
+ * the workflows' options). A workflow as `readWorkflows` gives it may name the agents that run on its model
+ * (`agentsWithoutModel`), say whether it cannot start without one (`needsModel`), and carry its options
+ * (`options.model`). `checkWorkflowModel(model)` gives a launch's model as it would be kept, or null when it is
+ * malformed; `keepWorkflowModel(workflowId, model)` keeps it as the workflow's option.
  */
-export function runsApi({ home, readJson, json, writeState, serialize, readWorkflows, runtimeContext, engine }) {
+export function runsApi({ home, readJson, json, writeState, serialize, readWorkflows, runtimeContext, engine, checkWorkflowModel = () => null, keepWorkflowModel = async () => ({ error: "Models cannot be kept here." }) }) {
   const files = { runs: join(home, "runs.json"), logGroups: join(home, "log-groups.json"), environments: join(home, "environments.json") };
   const environmentsRoot = join(home, "environments");
   const logsRoot = join(home, "logs");
@@ -206,7 +218,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
   // Traces grow while harnesses work; each is read again only when its file has changed, with what it says.
   const traces = new Map(); // folder/node -> {size, mtime, events, insight}
   async function cachedTrace(folder, nodeId) {
-    const path = join(folder, `${nodeId}.trace.jsonl`);
+    const path = traceFile(folder, nodeId);
     const info = await stat(path).catch(() => null);
     if (!info) return { events: [], insight: null };
     const kept = traces.get(path);
@@ -300,7 +312,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
         const sessions = answer.sessionId ? { ...run.sessions, [nodeId]: answer.sessionId } : run.sessions;
         return { run: { ...answered.run, sessions } };
       });
-      if (result.run) await settle(result.run);
+      if (result.run) await afterAnswer(result.run);
     },
     // The session a node opened on is saved at once, so a restarted server continues it.
     onSession: (runId, nodeId, sessionId) =>
@@ -321,8 +333,10 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     onUnaskedStart: (runId, nodeId, { schedule, text }) => changeRun(runId, `scheduled task for ${nodeId}`, (run) => scheduledMessage(run, nodeId, { schedule, text })),
     onUnaskedAnswer: async (runId, nodeId, answer) => {
       const result = await changeRun(runId, `answer from ${nodeId}, unasked${answer.error ? " (error)" : ""}`, (run) => unaskedAnswer(run, nodeId, answer.text, new Date().toISOString(), { error: answer.error, scheduled: answer.schedule }));
-      if (result.run) await settle(result.run);
+      if (result.run) await afterAnswer(result.run);
     },
+    // A node started a new conversation: what was read of its trace is forgotten, so the views show the new one.
+    onTraceSetAside: (runId, nodeId, file) => traces.delete(file),
     onResearch: (runId, nodeId, data) => {
       const said = researchText(data);
       return said ? changeRun(runId, `research of ${nodeId}`, (run) => harnessNotice(run, nodeId, said, { level: data.phase === "finished" && data.status === "failed" ? "warn" : "info" })) : Promise.resolve();
@@ -415,6 +429,12 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       await Promise.all(writes.map(([id, data]) => writeFile(join(folder, id), data, { mode: 0o600 })));
     }
     return { attachments: kept };
+  }
+
+  /** After an answer: a run the answer paused (errors in a row) takes no scheduled task; any other goes on. */
+  async function afterAnswer(run) {
+    if (run.status === "paused") nodes.holdSchedules(run.id, true);
+    await settle(run);
   }
 
   /** Set every harness the run waits on to work, unless it already does; close the nodes of a run that ended. */
@@ -528,6 +548,11 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     return isAbsolute(folder) ? normalize(folder) : null;
   }
 
+  /**
+   * Launch a run of a workflow. A workflow that cannot start without its model (`needsModel`), with none kept and
+   * none given, is refused with `needsModel`. A launch carrying `model` keeps it as the workflow's option once the
+   * run is created; a refused launch creates and keeps nothing.
+   */
   async function launch(body) {
     const { workflowId, name, logGroup, environment } = body ?? {};
     const workflow = (await readWorkflows()).find((item) => item.id === workflowId);
@@ -535,6 +560,15 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     if (!workflow.startId) return { status: 400, error: "The workflow has no start." };
     if (typeof name !== "string" || !name.trim() || name.length > LIMITS.name) return { status: 400, error: RUN_SHAPE };
     if (!logGroup || typeof logGroup !== "object" || !environment || typeof environment !== "object") return { status: 400, error: RUN_SHAPE };
+    const given = body.model === undefined || body.model === null ? null : checkWorkflowModel(body.model);
+    if (body.model !== undefined && body.model !== null && !given) {
+      const kept = await keepWorkflowModel(workflowId, body.model);
+      return { status: 400, error: kept.error ?? "The model is not well formed." };
+    }
+    if (workflow.needsModel && !given && !workflow.options?.model) {
+      const missing = workflow.agentsWithoutModel ?? [];
+      return { status: 409, error: `${workflow.name} has agents without a model (${missing.join(", ")}). Choose the model they run on.`, needsModel: true, agents: missing };
+    }
 
     let result = null;
     await serialize(async () => {
@@ -560,7 +594,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
         environmentId: place.id,
         status: "running",
         startedAt: new Date().toISOString(),
-        workflow,
+        workflow: definitionOf(workflow),
         ...startState(workflow),
         messages: [],
         sessions: {},
@@ -574,6 +608,8 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       result = { status: 201, run };
     });
     if (result.run) {
+      // The model comes with the run: its harnesses' first conversations run on it.
+      if (given) await keepWorkflowModel(workflowId, given);
       await writeRunLog(result.run, "launched");
       await settle(result.run);
     }
@@ -620,7 +656,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       if (!workflow?.startId) return { error: "The workflow is gone or has no start." };
       const place = (await readEnvironments()).find((item) => item.id === run.environmentId);
       if (place) await mkdir(place.folder, { recursive: true });
-      return { run: restartRun(run, workflow) };
+      return { run: restartRun(run, definitionOf(workflow)) };
     },
   };
 
@@ -1004,12 +1040,15 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
     if (path === "/api/runs" && req.method === "POST") {
       const result = await launch(await readJson(req, MAX_RUN_BODY));
-      json(res, result.status, result.run ?? { error: result.error });
+      json(res, result.status, result.run ?? { error: result.error, ...(result.needsModel ? { needsModel: true, agents: result.agents } : {}) });
       return true;
     }
     const route = RUN_ROUTE.exec(path);
     if (route && req.method === "DELETE" && !route[2]) {
+      const deleted = (await readRuns()).find((run) => run.id === route[1]);
       await nodes.close(route[1]);
+      // The traces of the nodes' earlier conversations go with the run; its other logs stay.
+      if (deleted) await nodes.forgetConversations(deleted).catch((error) => console.error("LittleWhale: could not remove a run's earlier conversations.", error));
       await serialize(async () => {
         const runs = await readRuns();
         await writeState(files.runs, { runs: runs.filter((run) => run.id !== route[1]) });

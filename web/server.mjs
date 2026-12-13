@@ -1,7 +1,8 @@
 // Server for the LittleWhale Web interface: serves web/public at /, keeps the desktop
 // layout (icon positions and favorite locations) on disk behind /api/desktop, the inference providers behind /api/providers, and the
 // models those providers serve behind /api/models, the agents behind /api/agents, the swarms behind /api/swarms,
-// the harnesses behind /api/harnesses, the workflows behind /api/workflows, their runs behind /api/runs (runs-api.mjs), and the prompt and tool libraries behind /api/prompts and /api/tools.
+// the harnesses behind /api/harnesses, the workflows behind /api/workflows with each one's options (the model its
+// agents without one run on, kept in workflow-options.json), their runs behind /api/runs (runs-api.mjs), and the prompt and tool libraries behind /api/prompts and /api/tools.
 // The server starts one engine (engine/index.mjs) on the LittleWhale home folder, which runs the harnesses of every
 // run, and closes it when it stops.
 // POST /api/reset deletes all of it but the providers, which {"providers": true} deletes too.
@@ -21,15 +22,17 @@ import { migrateToolPaths } from "./tool-consolidation.mjs";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 import { CUSTOM, CUSTOM_APIS, catalogEntry } from "./public/provider-catalog.js";
 import { isFavoriteLocation, placeFavorite, readFavorites } from "./public/favorites.js";
-import { convertOldHarness, definitionServer } from "./harness-definition.mjs";
+import { convertOldHarness, definitionServer, workflowModelUse } from "./harness-definition.mjs";
 import { isOldHarness, normalizeHarness } from "./public/harness.js";
 import { completeAgentOptions, completeOptions, optionRegistry } from "./public/harness-options.js";
 import { normalizeSwarm } from "./public/swarm.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { runsApi } from "./runs-api.mjs";
-import { WIZARD, readBuiltins } from "./builtins.mjs";
+import { SELF_IMPROVEMENT, WIZARD, readBuiltins } from "./builtins.mjs";
 import { promptKey } from "./public/agent.js";
+import { isActive } from "./public/run.js";
 import { wizardApi } from "./wizard-api.mjs";
+import { selfImprovementApi } from "./self-improvement-api.mjs";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
 // The LittleWhale home folder and its state files, set by `startWebServer`.
@@ -41,7 +44,7 @@ let agentsFile;
 let swarmsFile;
 let harnessesFile;
 let workflowsFile;
-let wizardFile;
+let workflowOptionsFile;
 let mcpSecretsFile;
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -57,6 +60,7 @@ const AGENT_ROUTE = /^\/api\/agents\/([a-f0-9-]{36})$/;
 const SWARM_ROUTE = /^\/api\/swarms\/([a-f0-9-]{36})$/;
 const HARNESS_ROUTE = /^\/api\/harnesses\/([a-f0-9-]{36})$/;
 const WORKFLOW_ROUTE = /^\/api\/workflows\/([a-f0-9-]{36})$/;
+const WORKFLOW_OPTIONS_ROUTE = /^\/api\/workflows\/([a-f0-9-]{36})\/options$/;
 const UUID = /^[a-f0-9-]{36}$/;
 const MAX_BODY = 16 * 1024;
 const MAX_AGENT_BODY = 256 * 1024; // an agent may carry prompt text of its own
@@ -82,6 +86,7 @@ const startedEngine = () => engine.catch(() => null);
 let harnessRegistry;
 let handleRuns;
 let handleWizard;
+let handleSelfImprovement;
 
 /**
  * Start the server: the engine on the LittleWhale home folder, then HTTP on `host` and `port`. `clock` times the
@@ -100,22 +105,46 @@ export async function startWebServer(options = {}) {
   swarmsFile = join(home, "swarms.json");
   harnessesFile = join(home, "harnesses.json");
   workflowsFile = join(home, "workflows.json");
-  wizardFile = join(home, "wizard.json");
+  workflowOptionsFile = join(home, "workflow-options.json");
   mcpSecretsFile = join(home, "mcp-secrets.json");
   engine = import("../engine/index.mjs").then(({ createEngine }) =>
     createEngine({ home, log: (level, message) => level !== "debug" && console.error(`LittleWhale engine (${level}): ${message}`), ...(options.clock ? { clock: options.clock } : {}) }),
   );
   engine.catch((error) => console.error(`LittleWhale: the engine could not start. ${error?.message ?? error}`));
   harnessRegistry = engine.then((started) => ({ ...optionRegistry(started.options(), started.presets()), services: serviceList(started) }), () => null);
-  handleRuns = runsApi({ home, readJson, json, writeState, serialize, readWorkflows: () => listWorkflows(), runtimeContext: () => runtimeContext(), engine: () => engine });
+  await takeOverChosenModels().catch((error) => console.error("LittleWhale: could not take over the model the Workflow Wizard kept in an earlier version.", error));
+  handleRuns = runsApi({
+    home,
+    readJson,
+    json,
+    writeState,
+    serialize,
+    readWorkflows: () => listWorkflows(),
+    runtimeContext: () => runtimeContext(),
+    engine: () => engine,
+    checkWorkflowModel: (model) => toModelEntry(model),
+    keepWorkflowModel: (workflowId, model) => keepWorkflowModel(workflowId, model),
+  });
+  // Options left by a workflow deleted while its run went on go once the run has ended.
+  await pruneWorkflowOptions().catch((error) => console.error("LittleWhale: could not forget the options of deleted workflows.", error));
   handleWizard = wizardApi({
     json,
     readJson,
     runs: handleRuns,
     readProviders: () => readProviders(),
     readWorkflows: () => listWorkflows(),
-    readWizardModel: async () => (await readWizardState()).model ?? null,
-    setWizardModel: (model) => serialize(() => writeState(wizardFile, { model })),
+    // The wizard's model is its workflow's option, as any workflow's.
+    readWizardModel: async () => (await readWorkflowOptions())[WIZARD.workflowId]?.model ?? null,
+    setWizardModel: (model) => keepWorkflowModel(WIZARD.workflowId, model),
+  });
+  handleSelfImprovement = selfImprovementApi({
+    json,
+    readJson,
+    runs: handleRuns,
+    home,
+    readProviders: () => readProviders(),
+    readModel: async () => (await readWorkflowOptions())[SELF_IMPROVEMENT.workflowId]?.model ?? null,
+    setModel: (model) => keepWorkflowModel(SELF_IMPROVEMENT.workflowId, model),
   });
   const server = createServer(serve);
   await new Promise((resolve, reject) => {
@@ -182,11 +211,11 @@ async function providerListings(ids) {
 
 /**
  * What a harness's definition is built from: the saved harnesses, swarms, agents, and providers (with keys), the
- * prompt texts and tool ids, the saved sampling settings, the environment (for keys no provider saved), and the
- * providers' model listings.
+ * prompt texts and tool ids, the saved sampling settings, the environment (for keys no provider saved), the
+ * providers' model listings, and the workflows' options (the model a workflow's agents without one run on).
  */
 async function runtimeContext() {
-  const [harnesses, swarms, agents, providers, modelSettings] = await Promise.all([listHarnesses(), listSwarms(), listAgents(), readProviders(), readModelSettings()]);
+  const [harnesses, swarms, agents, providers, modelSettings, workflowOptions] = await Promise.all([listHarnesses(), listSwarms(), listAgents(), readProviders(), readModelSettings(), readWorkflowOptions()]);
   const prompts = new Map();
   const toolIds = new Map();
   for (const agent of agents) {
@@ -197,7 +226,7 @@ async function runtimeContext() {
       if (!toolIds.has(path)) toolIds.set(path, (await readTool(path))?.id ?? path);
     }
   }
-  return { harnesses, swarms, agents, providers, prompts, toolIds, modelSettings, env: process.env, listings: providerListings, mcpSecrets: await readMcpSecrets() };
+  return { harnesses, swarms, agents, providers, prompts, toolIds, modelSettings, env: process.env, listings: providerListings, mcpSecrets: await readMcpSecrets(), workflowOptions };
 }
 
 async function serve(req, res) {
@@ -276,6 +305,7 @@ async function api(req, res, path) {
     return;
   }
   if (await handleWizard(req, res, path)) return;
+  if (await handleSelfImprovement(req, res, path)) return;
   if (await handleRuns(req, res, path)) return;
   if (path.startsWith("/api/providers")) {
     await providersApi(req, res, path);
@@ -390,6 +420,8 @@ async function writeDesktop(desktop) {
  * Folders outside the home folder, such as a run environment the user chose, are left alone.
  */
 async function resetHome({ providers }) {
+  // Self-Improvement's preparation runs git or npm in the home folder: stop it and forget it first.
+  await handleSelfImprovement.reset();
   await handleRuns.reset();
   const entries = await readdir(home).catch((error) => {
     if (error.code === "ENOENT") return [];
@@ -828,33 +860,14 @@ function withToolChanges(saved, made) {
   return changes.length ? { toolChanges: changes } : {};
 }
 
-/**
- * The predefined agents (web/builtins.mjs), marked `builtin`, then the user's own. The Workflow Wizard's agent
- * comes without a model: it has the one last chosen in the wizard, kept in wizard.json.
- */
+/** The predefined agents (web/builtins.mjs), marked `builtin`, then the user's own. A predefined agent has no model. */
 async function listAgents() {
   const builtins = [];
   for (const value of await readBuiltins("agents")) {
     const fields = toAgentFields(value, { stored: true });
-    if (!fields) continue;
-    if (value.id === WIZARD.agentId) {
-      const model = toAgentFields({ models: [(await readWizardState()).model].filter(Boolean) })?.models ?? [];
-      fields.models = model;
-    }
-    builtins.push({ id: value.id, ...fields, builtin: true, folder: value.folder });
+    if (fields) builtins.push({ id: value.id, ...fields, builtin: true, folder: value.folder });
   }
   return [...builtins, ...(await readAgents())];
-}
-
-/** What the wizard remembers: the model last chosen in it. */
-async function readWizardState() {
-  try {
-    const stored = JSON.parse(await readFile(wizardFile, "utf8"));
-    return { model: stored?.model && typeof stored.model === "object" ? stored.model : null };
-  } catch (error) {
-    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
-    return { model: null };
-  }
 }
 
 /** Whether an id is a predefined item's: "agent", "swarm", or "harness". */
@@ -1254,12 +1267,33 @@ async function updateHarnesses(change) {
  *   GET    /api/workflows           {workflows: [...]}
  *   POST   /api/workflows           add one from {name, startId, nodes, edges}
  *   PUT    /api/workflows/<id>      replace one's fields
- *   DELETE /api/workflows/<id>      remove one
+ *   DELETE /api/workflows/<id>      remove one, with its options
  *   PUT    /api/workflows/order     reorder from {ids: [...]}
+ *   PUT    /api/workflows/<id>/options  keep its options from {model}: a model entry as an agent's, or null to forget
+ *                                   it; answers the options. A predefined workflow has options too
+ * Each listed workflow also says `agentsWithoutModel` (the names of its agents that have no model, each once) and
+ * `options` ({model}: the model they run on, or null). A POST may name `optionsFrom`, a workflow whose options the
+ * new one takes a copy of, as a duplicate does. Options belong to the user, never to the workflow's definition.
  */
 async function workflowsApi(req, res, path) {
   if (path === "/api/workflows" && req.method === "GET") {
     json(res, 200, { workflows: await listWorkflows() });
+    return;
+  }
+  const optionsRoute = WORKFLOW_OPTIONS_ROUTE.exec(path);
+  if (optionsRoute && req.method === "PUT") {
+    const body = await readJson(req);
+    if (!body || typeof body !== "object" || Array.isArray(body) || body.model === undefined) {
+      json(res, 400, { error: MODEL_SHAPE });
+      return;
+    }
+    if (!(await listWorkflows()).some((workflow) => workflow.id === optionsRoute[1])) {
+      json(res, 404, { error: "No such workflow." });
+      return;
+    }
+    const kept = await keepWorkflowModel(optionsRoute[1], body.model);
+    if (kept.error) json(res, 400, { error: kept.error });
+    else json(res, 200, kept.options);
     return;
   }
   if (path === "/api/workflows/order" && req.method === "PUT") {
@@ -1279,7 +1313,8 @@ async function workflowsApi(req, res, path) {
   }
   const adds = path === "/api/workflows" && req.method === "POST";
   if (adds || (route && req.method === "PUT")) {
-    const fields = normalizeWorkflow(await readJson(req, MAX_WORKFLOW_BODY), await knownForWorkflows());
+    const body = await readJson(req, MAX_WORKFLOW_BODY);
+    const fields = normalizeWorkflow(body, await knownForWorkflows());
     if (!fields) {
       json(res, 400, { error: WORKFLOW_SHAPE });
       return;
@@ -1296,12 +1331,19 @@ async function workflowsApi(req, res, path) {
         return saved;
       });
     });
+    // A duplicate takes a copy of its original's options, when it names a workflow that has some.
+    if (saved && adds && typeof body.optionsFrom === "string" && UUID.test(body.optionsFrom)) {
+      await updateWorkflowOptions((all) => {
+        if (Object.hasOwn(all, body.optionsFrom)) all[saved.id] = structuredClone(all[body.optionsFrom]);
+      });
+    }
     if (saved) json(res, adds ? 201 : 200, saved);
     else json(res, 404, { error: "No such workflow." });
     return;
   }
   if (route && req.method === "DELETE") {
     await updateWorkflows((workflows) => workflows.filter((workflow) => workflow.id !== route[1]));
+    await pruneWorkflowOptions();
     json(res, 200, { deleted: route[1] });
     return;
   }
@@ -1315,25 +1357,133 @@ async function knownForWorkflows() {
   return { harnessIds: new Set((await listHarnesses()).map((harness) => harness.id)) };
 }
 
-/** The predefined workflows, marked `builtin`, then the user's own. */
+/**
+ * The predefined workflows, marked `builtin`, then the user's own, each with the names of its agents without a model
+ * (`agentsWithoutModel`) and its options (`options`: {model}).
+ */
 async function listWorkflows() {
-  const known = await knownForWorkflows();
+  const [harnesses, swarms, agents, options] = await Promise.all([listHarnesses(), listSwarms(), listAgents(), readWorkflowOptions()]);
+  const known = { harnessIds: new Set(harnesses.map((harness) => harness.id)) };
   const builtins = (await readBuiltins("workflows")).flatMap((value) => {
     const fields = normalizeWorkflow(value, known);
     return fields ? [{ id: value.id, ...fields, builtin: true, folder: value.folder }] : [];
   });
-  return [...builtins, ...(await readWorkflows())];
+  return [...builtins, ...(await readWorkflows(known))].map((workflow) => {
+    const needs = workflowModelNeeds(workflow, harnesses, swarms, agents);
+    return { ...workflow, agentsWithoutModel: needs.agents, needsModel: needs.needed, options: { model: options[workflow.id]?.model ?? null } };
+  });
 }
 
-/** The user's own workflows, as stored. */
-async function readWorkflows() {
+/**
+ * What a workflow asks of its model (harness-definition.mjs, `workflowModelUse`): the names of the agents of its
+ * harness nodes that run on it, each once, in the order their swarms list them (`agents`), and whether a harness of
+ * it cannot start without it, because no agent that starts on launch has a model of its own (`needed`).
+ */
+function workflowModelNeeds(workflow, harnesses, swarms, agents) {
+  const names = [];
+  let needed = false;
+  for (const node of workflow.nodes.filter((item) => item.kind === "harness")) {
+    const harness = harnesses.find((item) => item.id === node.harnessId);
+    if (!harness) continue;
+    const use = workflowModelUse(harness, swarms, agents);
+    needed ||= use.needed;
+    for (const agent of use.agents) if (!names.includes(agent.name)) names.push(agent.name);
+  }
+  return { agents: names, needed };
+}
+
+const MODEL_SHAPE =
+  'Expected {"model": {"providerId", "modelId", "name", "vendor", "providerName", "effort"}}, a model as an agent keeps one, or {"model": null} to forget it.';
+
+/** A model entry checked as an agent's is (`toAgentFields`); null when it is not well formed. */
+function toModelEntry(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return toAgentFields({ models: [value] })?.models[0] ?? null;
+}
+
+/**
+ * Every workflow's options, by workflow id, from workflow-options.json: `{model}`, the model its agents without one
+ * run on. Options belong to the user, not to the workflow, so predefined workflows have them too.
+ * @returns {Promise<Record<string, { model: object }>>}
+ */
+async function readWorkflowOptions() {
+  let stored;
+  try {
+    stored = JSON.parse(await readFile(workflowOptionsFile, "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+  }
+  const options = {};
+  for (const [id, value] of Object.entries(stored?.workflows && typeof stored.workflows === "object" ? stored.workflows : {})) {
+    const model = toModelEntry(value?.model);
+    if (UUID.test(id) && model) options[id] = { model };
+  }
+  return options;
+}
+
+/** Change the workflows' options, one change at a time; `change` edits them in place and returns the result. */
+async function updateWorkflowOptions(change) {
+  let result;
+  await serialize(async () => {
+    const all = await readWorkflowOptions();
+    result = change(all);
+    await writeState(workflowOptionsFile, { workflows: all });
+  });
+  return result;
+}
+
+/**
+ * Keep `value` as the model of a workflow's agents without one, or forget it with null. Resolves with `{options}`, or
+ * `{error}` when the model is not well formed. The Workflow Wizard's and Self-Improvement's dialogs keep theirs here.
+ */
+async function keepWorkflowModel(workflowId, value) {
+  const model = value === null ? null : toModelEntry(value);
+  if (value !== null && !model) return { error: MODEL_SHAPE };
+  await updateWorkflowOptions((all) => {
+    if (model) all[workflowId] = { ...all[workflowId], model };
+    else delete all[workflowId];
+  });
+  return { options: { model } };
+}
+
+/**
+ * Forget the options of workflows that no longer exist, but while a run of one is in progress: a run goes on after
+ * its workflow is deleted, and its harnesses' next conversations still run on the workflow's model.
+ */
+async function pruneWorkflowOptions() {
+  const [workflows, runs] = await Promise.all([listWorkflows(), handleRuns.readRuns()]);
+  const kept = new Set([...workflows.map((workflow) => workflow.id), ...runs.filter(isActive).map((run) => run.workflowId)]);
+  const stale = Object.keys(await readWorkflowOptions()).filter((id) => !kept.has(id));
+  if (stale.length) await updateWorkflowOptions((all) => stale.forEach((id) => delete all[id]));
+}
+
+/**
+ * Take over the model an earlier version kept for the Workflow Wizard in wizard.json: it becomes the wizard's
+ * workflow's option when that has none, and the file is removed.
+ */
+async function takeOverChosenModels() {
+  const file = join(home, "wizard.json");
+  let stored;
+  try {
+    stored = JSON.parse(await readFile(file, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  const model = toModelEntry(stored?.model);
+  if (model && !(await readWorkflowOptions())[WIZARD.workflowId]) await keepWorkflowModel(WIZARD.workflowId, model);
+  await rm(file, { force: true });
+}
+
+/** The user's own workflows, as stored; `known` gives the harnesses that exist, when the caller has them. */
+async function readWorkflows(known) {
   let stored;
   try {
     stored = JSON.parse(await readFile(workflowsFile, "utf8"));
   } catch (error) {
     if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
   }
-  const known = await knownForWorkflows();
+  known ??= await knownForWorkflows();
   const workflows = [];
   for (const value of Array.isArray(stored?.workflows) ? stored.workflows : []) {
     const fields = normalizeWorkflow(value, known);

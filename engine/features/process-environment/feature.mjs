@@ -33,7 +33,7 @@ export default {
       help: "What a command's environment starts from. Credential-shaped variables (names with TOKEN, KEY, SECRET, PASSWORD…, values with a password) never pass, under either choice.",
       choices: [
         { id: "scrubbed-parent", label: "The engine's, scrubbed", help: "The engine's own variables, less credentials; HOME stays the user's home." },
-        { id: "allowlist", label: "A short list", help: "Only PATH, the locale, a few terminal settings, HOME (the environment folder), and TMPDIR (inside it)." },
+        { id: "allowlist", label: "A short list, with a home of its own", help: "Only PATH, the locale, a few terminal settings, HOME, and TMPDIR. HOME is .littlewhale/home in the environment, beside TMPDIR's .littlewhale/tmp, so the files programs keep in a home folder (npm's cache, macOS's Library, git's .gitconfig) stay out of the project." },
       ],
       presets: { littlewhale: "allowlist", deepseek: "scrubbed-parent", kilo: "scrubbed-parent", unsloth: "allowlist" },
       from: { deepseek: "scrubbedParentEnv", kilo: "process env scrub", unsloth: "_build_safe_env" },
@@ -64,7 +64,7 @@ export default {
   ],
   behaviors: [
     { id: "no-credentials", text: "With GITHUB_TOKEN and DATABASE_URL=postgres://u:p@h/db in the engine's environment, printenv in a shell call shows neither, under either choice and with the sandbox off.", on: "scripted" },
-    { id: "allowlist-home", text: "Under allowlist, HOME is the environment folder and TMPDIR is inside it.", on: "scripted" },
+    { id: "allowlist-home", text: "Under allowlist, HOME is the environment's .littlewhale/home (made with mode 0700) and TMPDIR its .littlewhale/tmp: a file a program writes to ~ lands there, the environment's root gets nothing but .littlewhale, and git works there under OS isolation.", on: "scripted" },
     { id: "dotenv-ignored", text: "A .env file in the environment that sets HTTPS_PROXY changes neither the engine's proxy nor a command's.", on: "scripted" },
     { id: "file-size-limit", text: "With fileSizeLimitMb 1, writing 2 MB to a file fails with File size limit exceeded.", on: "scripted" },
     { id: "cpu-limit", text: "With cpuSeconds 1, a busy loop is stopped with SIGXCPU and the result says so.", on: "scripted" },

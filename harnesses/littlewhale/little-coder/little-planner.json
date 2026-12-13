@@ -15,7 +15,8 @@
     "step-limit": {
       "maxSteps": 40,
       "stepCounting": "tool-rounds",
-      "stepLimitAction": "final-pass"
+      "stepLimitAction": "final-pass",
+      "stepsLeftNotice": 5
     },
     "tool-call-caps": {
       "toolCaps": [
@@ -552,6 +553,15 @@
     "cost-accounting": {
       "costAccounting": "tokens-and-price",
       "childCostToParent": true
+    },
+    "pull-requests": {
+      "pullRequestsFolder": "<home>/pull-requests",
+      "upstream": "",
+      "baseBranch": "",
+      "branchPrefix": "",
+      "authorName": "LittleWhale",
+      "authorEmail": "agent@littlewhale.invalid",
+      "maxOpen": null
     }
   },
   "agentOptions": {

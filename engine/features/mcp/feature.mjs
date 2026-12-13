@@ -96,7 +96,7 @@ export default {
     { id: "binary-resource", text: "A binary resource is shown to the model as [binary <mime type>, not shown].", on: "scripted" },
     { id: "server-instructions", text: "A server's instructions join the system prompt of the agents given the server.", on: "scripted" },
     { id: "secrets-over-bridge", text: "A server's environment values and headers given to engine.open reach the server, and neither the patch file nor the runtime's environment.", on: "scripted" },
-    { id: "process-environment", text: "A local server runs with the environment the process-environment feature gives the agent's processes: under allowlist its HOME is the environment, and no credential of the engine reaches it.", on: "scripted" },
+    { id: "process-environment", text: "A local server runs with the environment the process-environment feature gives the agent's processes: under allowlist its HOME is the environment's .littlewhale/home, and no credential of the engine reaches it.", on: "scripted" },
     { id: "ptc-programs", text: "Under tool-presentation's programs, a program calls an MCP tool, and the call is asked about as a direct call would be.", on: "scripted" },
   ],
   /**

@@ -18,6 +18,7 @@ Clients use it through [`engine/index.mjs`](../index.mjs); nothing here is a pub
 | [`answer.mjs`](answer.mjs) | The answer of one send, from the lead's session events; error sentences |
 | [`events.mjs`](events.mjs) | Event listeners and iterators |
 | [`exchanges.mjs`](exchanges.mjs) | The gateway's reports of a node's requests, by the id the `usageId` request field gave each (the cost-accounting feature sets it); answers the runtime's bridge request `usage`, waiting up to `USAGE_WAIT_MS` for a report not yet in |
+| [`pull-requests.mjs`](pull-requests.mjs) | The internal pull requests' store (the pull-requests feature): records in the feature's `pullRequestsFolder`, one folder per repository, numbered one at a time per repository under a lock (`begin`, then `finish` or `abort`, let go after `LOCK_TIMEOUT_MS` or when the node closes), never overwritten, with states rewritten on request; delivers a branch to an upstream with the one git command it runs unconfined. Answers the pull-requests tools' bridge request `pull-requests` |
 | [`schedules.mjs`](schedules.mjs) | The engine's schedules (the scheduling feature): kept in `<home>/schedules.json`, timed with the engine's clock, delivered to the open node that holds their session through the command `scheduling-fire`, announced with the engine event `schedule-due` otherwise; answers the schedule tools' bridge request `schedule` and the runtime's notification `schedule-done`, and stops a run past its limit |
 
 ## How it works
@@ -34,7 +35,7 @@ Clients use it through [`engine/index.mjs`](../index.mjs); nothing here is a pub
 
 **The lead's session.** The bridge request `lead-session` (`{ session, previous }`) moves the lead to another session of the runtime, such as the branch a revert made (the file-history-revert feature): when `previous` is the lead's session and no send is pending, the node resumes `session` through the SDK, starts a new send ledger (turn numbers continue in the new session), sends there from then on, and emits `lead-session`. While a send is pending it is refused with `BUSY`.
 
-**Requests the engine answers.** `wireNode` takes `hostRequests` and `hostNotifications`, bridge methods the engine itself answers before the node's own (`schedule`, `schedule-done`, from [`index.mjs`](../index.mjs)).
+**Requests the engine answers.** `wireNode` takes `hostRequests` and `hostNotifications`, bridge methods the engine itself answers before the node's own (`schedule`, `schedule-done`, `pull-requests`, from [`index.mjs`](../index.mjs)).
 
 **Events.** `session` carries every session's log entries unchanged; `stream`, `agent`, `notice`, `show`, and `feature` come from the bridge; `status`, `interaction`, `interaction-closed`, and `closed` from the host. Compile's notes are emitted as `notice` events right after the node opens.
 

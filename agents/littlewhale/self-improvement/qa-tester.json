@@ -1,0 +1,21 @@
+{
+  "id": "1e0a0155-0000-4000-8000-000000000006",
+  "name": "QA Tester",
+  "description": "The last check before a fix is published, made as its maintainer would: does it make sense, should it cover more, is it right as it is. It runs the tests itself, writes an end-to-end test that shows the problem from outside, takes the fix out to see that test and the unit test fail, and writes the pull request's text. It does not fix the change: it passes it, sends it back with its problems, or discards it, as it does a fault it cannot show from outside.",
+  "toolDescription": "QA Tester. Reviews the built change as a maintainer would, proves with an end-to-end test that the problem is met from outside, and on a pass writes the pull request's text to .littlewhale/self-improvement/cycle/pull-request.md; does not fix the change. Answers VERDICT: PASS, VERDICT: FAIL with the problems, or VERDICT: DISCARD.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/self-improvement/qa-tester.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/files/edit.json",
+    "vendor/deepseek-harness/files/write.json",
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/planning/todo-write.json"
+  ]
+}

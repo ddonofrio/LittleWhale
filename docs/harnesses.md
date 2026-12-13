@@ -97,7 +97,7 @@ What each group controls, feature by feature. The [option reference](../engine/d
 | Feature | Controls |
 |---|---|
 | Turns | How a turn ends; what a message sent during a turn does (join the turn, wait for the next, or replace it); what stopping keeps |
-| Step limit | How many steps a turn may take, and how the model is brought to answer when they run out |
+| Step limit | How many steps a turn may take, whether the model is warned a few steps before they run out (LittleWhale warns at 5 left), and how it is brought to answer when they do. The number of steps and the warning may differ per agent, so a coordinator can stop after ten while a coder takes a hundred; each agent, a subagent too, counts its own |
 | Tool call caps | How many times a tool may run in one turn |
 | Parallel tool calls | How many of a step's tool calls run at once |
 | Tool call time limit | How long one tool call may run |
@@ -208,6 +208,10 @@ In every mode, the environment feature decides first: writes outside the run's f
 | Secret redaction | Credentials in tool results reach the model as `[redacted]` |
 | Read before edit | A file must be read before it is changed, and read again if it changed since |
 
+Under OS isolation, shell commands may write only inside the run's environment folder and in a short private folder for sockets that the sandbox makes for that environment in `/tmp` and names to them as `XDG_RUNTIME_DIR` (so they can run programs, such as a project's tests, that open a local socket); the rest of `/tmp` stays closed to them.
+
+When **Environment variables** is **A short list, with a home of its own**, a command's home folder (`HOME`) is `.littlewhale/home` inside the environment, beside its temporary folder `.littlewhale/tmp`, so the files programs keep in a home folder (npm's cache, macOS's `Library`, git's `.gitconfig`) stay out of your project; with **The engine's, scrubbed**, it is your own home folder.
+
 ### Files
 
 | Feature | Controls |
@@ -239,6 +243,7 @@ In every mode, the environment feature decides first: writes outside the run's f
 | Scheduled tasks | Tasks an agent schedules for later ([Schedules](schedules-and-logs.md#schedules)) |
 | Background jobs | Commands run in the background, and whether a finished one wakes its agent |
 | Web search | Where `web_search` and research search: a public results page, the encyclopedia, or your own search server |
+| Pull requests | Where internal pull requests are recorded, which repository they start from and are delivered to, the base branch, branch names, and the commits' author ([Pull requests](pull-requests.md)) |
 | Computer use | Whether agents may see and control this computer's desktop (macOS only) |
 | Browser agent | Whether agents drive a browser, shown or not, and what they may do on each site |
 | Deep research | Research runs that plan, search, read, and write a cited report |

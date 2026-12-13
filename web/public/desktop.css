@@ -2477,6 +2477,12 @@ details[open] > .sidebar-heading::after { transform: rotate(45deg); }
   stroke-dasharray: 8 4;
 }
 
+/* An arrow whose harness starts a new conversation with each message it carries. */
+.workflow-edge.fresh {
+  stroke-dasharray: 2 4;
+  stroke-linecap: round;
+}
+
 .workflow-edge-hit {
   fill: none;
   stroke: transparent;
@@ -4279,6 +4285,12 @@ details[open] > .sidebar-heading::after { transform: rotate(45deg); }
   opacity: .94;
 }
 
+.builtin-note-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .wizard-error {
   margin: 0;
   color: #ff8a8a;
@@ -4288,6 +4300,40 @@ details[open] > .sidebar-heading::after { transform: rotate(45deg); }
 
 .wizard-error[hidden] {
   display: none;
+}
+
+/* Self-Improvement's window: the wizard's model step, then the folders it uses, each with what it is for. */
+.self-improvement-places {
+  display: grid;
+  gap: 4px 0;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.self-improvement-places dt {
+  margin-top: 6px;
+  font-weight: 650;
+}
+
+.self-improvement-places dd {
+  margin: 0;
+  color: var(--lw-muted);
+}
+
+.self-improvement-places code {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--lw-lilac);
+}
+
+.self-improvement-body .wizard-error {
+  white-space: pre-wrap;
+}
+
+/* One child, the form, which fills the window so its buttons stay at the bottom. */
+.window-body.self-improvement-body {
+  grid-template-rows: minmax(0, 1fr);
 }
 
 /* A predefined workflow's canvas shows without its palette, read-only. */

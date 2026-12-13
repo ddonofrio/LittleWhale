@@ -1,0 +1,19 @@
+{
+  "id": "pull_request_read",
+  "name": "Pull Request Read",
+  "summary": "Reads one internal pull request: its record, description, files, and diff, cut when long.",
+  "category": "other",
+  "source": "engine/tools/pull-requests/plugin.mjs",
+  "availability": "Offered by the engine's pull-requests family when git is on the PATH; the pull-requests feature's options say where records are kept and which repository a pull request belongs to.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/pull-request-read.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "number",
+      "type": "integer",
+      "required": true,
+      "description": "The pull request's number, as pull_request_list shows it after #."
+    }
+  ]
+}

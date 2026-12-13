@@ -40,15 +40,15 @@ You build them in this order (agents first, workflows last) and launch the resul
 | **Session** | An agent's conversation. Sessions are kept, so a run continues where it left off even after the server restarts |
 | **Context window** | How much text a model can read at once, in tokens. When an agent's conversation fills it, the harness **compacts** it (summarizes or drops older parts) according to its options |
 | **Approval** | A question the harness asks you before a tool call runs, such as a write outside the environment. Which calls ask depends on the harness's permission options |
-| **Trace** | The record of every model call, message, thought, and tool call of every agent in a run. It is what the statistics and the journal are drawn from |
-| **Predefined item** | An agent, swarm, harness, or workflow that comes with LittleWhale, such as the Workflow Wizard's or Little Coder's. It shows in the **LittleWhale** folder, or for another project's in **Vendor**, is read-only, and can be duplicated into one of your own |
+| **Trace** | The record of every model call, message, thought, and tool call of every agent in a run, in each harness's current conversation. It is what the statistics and the journal are drawn from; the traces of earlier conversations stay in the [logs](schedules-and-logs.md) |
+| **Predefined item** | An agent, swarm, harness, or workflow that comes with LittleWhale, such as the Workflow Wizard's, Little Coder's, or Self-Improvement's. It shows in the **LittleWhale** folder, or for another project's in **Vendor**, is read-only, and can be duplicated into one of your own. A predefined agent has no model: a predefined workflow runs as it is on the model you choose when you launch it, which stays chosen as the workflow's [option](workflows.md#options) |
 
 ## How a message travels
 
 1. You write in a run's journal. The message goes to every node your user node's arrows reach.
 2. Each harness that receives it gives it to its **lead agent**: the first agent of its swarms that starts on launch. The lead works in steps, calling tools and, if its swarm allows, launching subagents.
 3. When a harness answers, the answer follows that harness's arrows: to other harnesses, which work on it, or to a user node, whose turn it becomes.
-4. The run **finishes** when an answer reaches an end user (a user node with no outgoing arrows), or when no harness is working and no user has the turn.
+4. The run **finishes** when an answer reaches an end user (a user node with no outgoing arrows), unless the answering harness has an arrow to itself, or when no harness is working and no user has the turn.
 
 A workflow that starts at a user node is a conversation. One that starts at a harness runs on its own when launched, like a batch job, and usually ends at an end user.
 

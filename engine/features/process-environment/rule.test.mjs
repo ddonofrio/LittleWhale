@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import feature, { NO_LAUNCHER_NOTE } from "./feature.mjs";
-import { childEnvironment, isSecretName, isSecretValue, isWithheld, limitNote, limitPrelude, parseExtra, unenforcedLimits } from "./rule.mjs";
+import { childEnvironment, isSecretName, isSecretValue, isWithheld, limitNote, limitPrelude, needsPrivateHome, parseExtra, PRIVATE_HOME, privateHomeOf, unenforcedLimits } from "./rule.mjs";
 
 test("credential-shaped names and values are recognized, and hardening flags kept", () => {
   for (const name of ["GITHUB_TOKEN", "OPENAI_API_KEY", "AWS_PROFILE", "MY_SECRET", "db_password", "NPM_CONFIG__AUTH", "DYLD_INSERT_LIBRARIES", "SSH_AUTH_SOCK"]) assert.equal(isSecretName(name), true, name);
@@ -17,7 +17,7 @@ test("the allowlist starts from nothing, and the scrubbed parent removes credent
   const allow = childEnvironment({ mode: "allowlist", parent, environment: "/w", tmp: "/w/.littlewhale/tmp", extraEnv: ["FOO=bar", "API_TOKEN=x", "not an entry"], facts: { DSH_SESSION_ID: "s" }, network: { HTTPS_PROXY: "http://127.0.0.1:1" } });
   assert.equal(allow.clear, true);
   assert.deepEqual(allow.unset, []);
-  assert.equal(allow.set.HOME, "/w");
+  assert.equal(allow.set.HOME, "/w/.littlewhale/home");
   assert.equal(allow.set.TMPDIR, "/w/.littlewhale/tmp");
   assert.equal(allow.set.FOO, "bar");
   assert.equal(allow.set.DSH_SESSION_ID, "s");
@@ -29,6 +29,31 @@ test("the allowlist starts from nothing, and the scrubbed parent removes credent
   assert.deepEqual(scrubbed.set, { TMPDIR: "/t" });
   assert.deepEqual(parseExtra("A=b=c"), { name: "A", value: "b=c" });
   assert.equal(parseExtra("=x"), null);
+});
+
+test("under the allowlist HOME is a folder of its own in the engine's folder of the environment, and the scrubbed parent keeps the parent's", () => {
+  assert.equal(PRIVATE_HOME, ".littlewhale/home");
+  assert.equal(privateHomeOf("/w"), "/w/.littlewhale/home");
+  const parent = { PATH: "/usr/bin", HOME: "/Users/someone" };
+  assert.equal(childEnvironment({ mode: "allowlist", parent, environment: "/w", tmp: "/t" }).set.HOME, "/w/.littlewhale/home");
+  const scrubbed = childEnvironment({ mode: "scrubbed-parent", parent, environment: "/w", tmp: "/t" });
+  assert.equal("HOME" in scrubbed.set || scrubbed.unset.includes("HOME"), false);
+  assert.equal(needsPrivateHome("allowlist"), true);
+  assert.equal(needsPrivateHome("scrubbed-parent"), false);
+});
+
+test("the runtime folder is XDG_RUNTIME_DIR under both choices, and a parent's own never passes", () => {
+  const parent = { PATH: "/usr/bin", XDG_RUNTIME_DIR: "/run/user/501" };
+  const runtime = "/private/tmp/lw-run-0123456789";
+  assert.equal(childEnvironment({ mode: "allowlist", parent, environment: "/w", tmp: "/t", runtime }).set.XDG_RUNTIME_DIR, runtime);
+  const scrubbed = childEnvironment({ mode: "scrubbed-parent", parent, environment: "/w", tmp: "/t", runtime });
+  assert.equal(scrubbed.set.XDG_RUNTIME_DIR, runtime);
+  assert.equal(scrubbed.unset.includes("XDG_RUNTIME_DIR"), false);
+  assert.equal(childEnvironment({ mode: "scrubbed-parent", parent, environment: "/w", tmp: "/t", runtime, extraEnv: ["XDG_RUNTIME_DIR=/elsewhere"] }).set.XDG_RUNTIME_DIR, runtime);
+  assert.equal("XDG_RUNTIME_DIR" in childEnvironment({ mode: "allowlist", parent, environment: "/w", tmp: "/t" }).set, false);
+  const without = childEnvironment({ mode: "scrubbed-parent", parent, environment: "/w", tmp: "/t" });
+  assert.equal("XDG_RUNTIME_DIR" in without.set, false);
+  assert.deepEqual(without.unset, ["XDG_RUNTIME_DIR"]);
 });
 
 test("the prelude sets each limit in bash's units, the address space on Linux only, the process count last", () => {

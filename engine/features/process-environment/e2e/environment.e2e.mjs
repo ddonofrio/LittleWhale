@@ -1,9 +1,10 @@
 // The process-environment feature through the public API: what a shell command's environment holds under each
-// choice, credentials kept out under every one, extra variables, and the resource limits. It names the os-sandbox
+// choice, credentials kept out under every one, the runtime folder's variable, extra variables, and the resource limits. It names the os-sandbox
 // feature too, whose launcher applies it. Credentials are put in this process's environment before a node opens,
 // which the runtime inherits.
 import assert from "node:assert/strict";
-import { realpath } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { call, covers, harness, say, test, toolResults } from "../../../testing/index.mjs";
 
 const FEATURES = ["os-sandbox", "process-environment"];
@@ -19,7 +20,7 @@ const resultsOf = (h) => h.requests().slice(1).map((request) => toolResults(requ
 
 /** Open a node with credentials in the engine's environment, removed again once it is open. */
 async function withCredentials(open) {
-  const names = { GITHUB_TOKEN: "ghp_secretvalue", DATABASE_URL: "postgres://u:p@h/db", AWS_PROFILE: "work", LW_PLAIN_VARIABLE: "visible" };
+  const names = { GITHUB_TOKEN: "ghp_secretvalue", DATABASE_URL: "postgres://u:p@h/db", AWS_PROFILE: "work", LW_PLAIN_VARIABLE: "visible", XDG_RUNTIME_DIR: "/lw-parent-runtime" };
   Object.assign(process.env, names);
   try {
     return await open();
@@ -42,15 +43,42 @@ for (const [choice, sandbox] of [["allowlist", "os-required"], ["scrubbed-parent
     assert.match(text, /^PATH=/m);
     if (choice === "scrubbed-parent") assert.match(text, /^LW_PLAIN_VARIABLE=visible$/m);
     else assert.doesNotMatch(text, /LW_PLAIN_VARIABLE/);
+    // The launcher's runtime folder, never the engine's own.
+    assert.match(text, /^XDG_RUNTIME_DIR=\/(private\/)?tmp\/lw-run-[0-9a-f]{10}$/m);
+    assert.doesNotMatch(text, /lw-parent-runtime/);
   });
 }
 
-test("under allowlist, HOME is the environment folder and TMPDIR is inside it", { skip }, async (t) => {
+/** A command that writes what programs keep in a home folder: a file in `~`, npm's cache, and macOS's per-user folders. */
+const HOME_WRITES = 'echo kept > ~/note.txt && mkdir -p ~/.npm/_cacache ~/Library/Caches && echo wrote';
+
+test("under allowlist, HOME is a folder of the engine's in the environment, TMPDIR is beside it, and the environment's root gets nothing else", { skip }, async (t) => {
   covers(t, "process-environment.childEnvironment:allowlist", "process-environment#allowlist-home", "preset:unsloth");
-  const h = await run(t, ['echo "home=$HOME"; echo "tmp=$TMPDIR"; echo "term=$TERM"'], { preset: "unsloth" });
+  const h = await run(t, ['echo "home=$HOME"; echo "tmp=$TMPDIR"; echo "term=$TERM"', HOME_WRITES], { preset: "unsloth" });
   await h.send("Show them.");
   const folder = await realpath(h.folder);
-  assert.equal(resultsOf(h)[0], `home=${folder}\ntmp=${folder}/.littlewhale/tmp\nterm=dumb\n`);
+  const [shown, wrote] = resultsOf(h);
+  assert.equal(shown, `home=${folder}/.littlewhale/home\ntmp=${folder}/.littlewhale/tmp\nterm=dumb\n`);
+  assert.match(wrote, /^wrote$/m);
+  assert.equal((await h.files())[".littlewhale/home/note.txt"], "kept\n");
+  assert.equal((await stat(join(folder, ".littlewhale/home"))).mode & 0o777, 0o700);
+  assert.deepEqual(await readdir(folder), [".littlewhale"]);
+});
+
+test("under allowlist and OS isolation, git works in the environment and sees nothing new but the engine's folder", { skip: process.platform !== "darwin" && "the OS sandbox is tested on macOS" }, async (t) => {
+  covers(t, "process-environment#allowlist-home");
+  const h = await run(t, [
+    "git init -q . && git -c user.email=a@b -c user.name=a commit -q --allow-empty -m one && echo committed",
+    `${HOME_WRITES} && git config --global core.pager cat && git status --short`,
+  ], {
+    options: { "os-sandbox": { sandbox: "os-required", sandboxReadScope: "environment-and-system", gitReadOnly: false }, "process-environment": { childEnvironment: "allowlist" } },
+  });
+  await h.send("Make a repository.");
+  const [committed, status] = resultsOf(h);
+  assert.match(committed, /^committed$/m);
+  // git read and wrote its global configuration in HOME, and the project's status shows only the engine's folder.
+  assert.equal(status, "wrote\n?? .littlewhale/\n");
+  assert.match((await h.files())[".littlewhale/home/.gitconfig"], /pager = cat/);
 });
 
 test("a .env file in the environment sets no proxy for a command", { skip }, async (t) => {
@@ -90,7 +118,7 @@ test("an agent's own environment choice and extra variables replace the harness'
     agentOptions: { lead: { "process-environment": { childEnvironment: "allowlist", extraEnv: ["FOO=mine"] } } },
   });
   await h.send("Show it.");
-  assert.equal(resultsOf(h)[0], `foo=mine home=${await realpath(h.folder)}\n`);
+  assert.equal(resultsOf(h)[0], `foo=mine home=${await realpath(h.folder)}/.littlewhale/home\n`);
 });
 
 test("with fileSizeLimitMb 1, writing 2 MB fails with File size limit exceeded and the result says so", { skip }, async (t) => {

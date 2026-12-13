@@ -6,6 +6,7 @@ Workflows that come with LittleWhale, shown in the **Workflows** view of the My 
 workflows/
   littlewhale/              LittleWhale's own workflows, one subfolder per group
     little-coder/           Little Coder
+    self-improvement/       Self-Improvement
     workflow-wizard/        the Workflow Wizard
       <name>.json
   vendor/                   other projects' workflows, as each project defines them by default
@@ -25,6 +26,7 @@ The **Workflow Wizard** workflow is the one the Workflow Creator Wizard launches
 
 - **Workflow Wizard**: the agent, swarm, harness, and workflow the Workflow Creator Wizard runs.
 - **Little Coder**: a coding agent for models with small context windows, with its helpers Little Scout, Little Builder, Little Checker, and Little Planner; the swarms **Little Coder** and **Little Planner**, the harnesses of the same names, and the workflows **Little Coder** and **Little Coder Plan then Code**. The user guide's [Little Coder](../docs/agents.md#little-coder) explains how they work together; `web/tests/catalog.test.mjs` checks what each harness changes from the LittleWhale preset.
+- **Self-Improvement**: the workflow that improves LittleWhale itself, one small change at a time and without end: the agents Improvement Coordinator, Idea Scout, PR Checker, Idea Judge, TDD Coder, and QA Tester, and the swarm, harness, and workflow **Self-Improvement**. The user guide's [Self-Improvement](../docs/self-improvement.md) explains a cycle; `web/tests/catalog.test.mjs` checks what the harness changes from the LittleWhale preset.
 
 ## Other projects' workflows
 

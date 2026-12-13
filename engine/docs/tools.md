@@ -2,7 +2,7 @@
 
 # Tools
 
-The engine runs 112 tools in 30 tool families. A family is a set of tools that share an implementation; an agent is given tools by naming their ids in its `tools` ([concepts.md](concepts.md#tools)). This page lists them as `engine.tools()` gives them, with each tool's file in the [tool library](../../tools/README.md).
+The engine runs 116 tools in 31 tool families. A family is a set of tools that share an implementation; an agent is given tools by naming their ids in its `tools` ([concepts.md](concepts.md#tools)). This page lists them as `engine.tools()` gives them, with each tool's file in the [tool library](../../tools/README.md).
 
 | Column | Meaning |
 |---|---|
@@ -43,6 +43,7 @@ The engine runs 112 tools in 30 tool families. A family is a set of tools that s
 - [Context](#context-context): `get_context_info`, `compact`
 - [Worktrees](#worktrees-worktrees): `enter_worktree`, `exit_worktree`
 - [Unreal Editor](#unreal-editor-unreal): `unsloth_game_tools.GameTemplateTools`, `unsloth_level_tools.LevelSaveTools`
+- [Pull requests](#pull-requests-pull-requests): `pull_request_start`, `pull_request_list`, `pull_request_read`, `pull_request_create`
 
 ## Files (`files`)
 
@@ -365,3 +366,14 @@ The engine runs 112 tools in 30 tool families. A family is a set of tools that s
 |---|---|---|---|---|
 | [`unsloth_game_tools.GameTemplateTools`](../../tools/vendor/unsloth-studio/other/unsloth-game-tools-game-template-tools.json) | Unsloth Studio |  |  |  |
 | [`unsloth_level_tools.LevelSaveTools`](../../tools/vendor/unsloth-studio/other/unsloth-level-tools-level-save-tools.json) | Unsloth Studio |  |  |  |
+
+## Pull requests (`pull-requests`)
+
+4 tools. [README](../tools/pull-requests/README.md)
+
+| Tool | From | Replaces | Needs | Only reads |
+|---|---|---|---|---|
+| [`pull_request_start`](../../tools/littlewhale/other/pull-request-start.json) | LittleWhale |  | the program `git` |  |
+| [`pull_request_list`](../../tools/littlewhale/other/pull-request-list.json) | LittleWhale |  | the program `git` | yes |
+| [`pull_request_read`](../../tools/littlewhale/other/pull-request-read.json) | LittleWhale |  | the program `git` | yes |
+| [`pull_request_create`](../../tools/littlewhale/other/pull-request-create.json) | LittleWhale |  | the program `git` |  |

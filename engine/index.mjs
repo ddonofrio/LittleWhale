@@ -11,6 +11,7 @@ import { PRESETS, presetValues } from "./definition/presets.mjs";
 import { SERVICES } from "./definition/services.mjs";
 import { EngineError } from "./errors.mjs";
 import { features as registeredFeatures, groupOf } from "./features/index.mjs";
+import { pullRequestSettings } from "./features/pull-requests/settings.mjs";
 import { startGateway } from "./gateway/index.mjs";
 import { startBridgeServer } from "./host/bridge-server.mjs";
 import { createEventHub } from "./host/events.mjs";
@@ -20,6 +21,7 @@ import { sessionApi } from "./host/session-api.mjs";
 import { wireNode } from "./host/node.mjs";
 import { prepareChild } from "./host/process.mjs";
 import { onPath } from "./host/programs.mjs";
+import { createPullRequests } from "./host/pull-requests.mjs";
 import { createScheduler, systemClock } from "./host/schedules.mjs";
 import { BUILD_COMMAND, catalogChatModels, DEFAULT_VENDOR, importDsh, isBuilt } from "./runtime/dsh.mjs";
 import { families as registeredFamilies } from "./tools/index.mjs";
@@ -71,6 +73,9 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
   const engineEvents = createEventHub();
   const { RRule } = await importDsh("util/time/lib/index.js", vendorRoot);
   const scheduler = createScheduler({ file: join(root, "schedules.json"), clock, parseRule: (expression) => RRule.parse(expression), emit: (type, data) => engineEvents.emit(type, data), log });
+  // The internal pull requests' records and deliveries (host/pull-requests.mjs), one store for every node, so the
+  // pull requests of one repository are made one at a time whichever node makes them.
+  const pullRequests = createPullRequests({ log });
   const nodes = new Map();
   let closing = null;
   const catalog = (kind) => catalogChatModels(kind, vendorRoot);
@@ -129,6 +134,7 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
     const release = async () => {
       nodes.delete(id);
       detachSchedules();
+      pullRequests.release(id);
       exchanges.close();
       bridgeEntry?.close();
       await access?.close();
@@ -181,7 +187,14 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
         context: typeof request.context === "string" && request.context.trim() ? request.context : undefined,
         models,
         release,
-        hostRequests: { schedule: (params) => scheduler.request(id, params), usage: (params) => exchanges.take(params), "mcp-secrets": (params) => mcpSecrets(secrets, definition, params?.server) },
+        hostRequests: {
+          schedule: (params) => scheduler.request(id, params),
+          usage: (params) => exchanges.take(params),
+          "mcp-secrets": (params) => mcpSecrets(secrets, definition, params?.server),
+          // The pull-requests family's requests: the repository and the folder come from the definition's options and
+          // the node's environment, never from the runtime.
+          "pull-requests": (params) => pullRequests.request({ node: id, environment, settings: pullRequestSettings(definition.options["pull-requests"], { home: root, environment }) }, params),
+        },
         hostNotifications: { "schedule-done": (params) => scheduler.done(params) },
       });
       detachSchedules = scheduler.attach(id, {

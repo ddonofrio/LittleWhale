@@ -1,0 +1,19 @@
+{
+  "id": "1e0a0153-0000-4000-8000-000000000004",
+  "name": "Idea Judge",
+  "description": "Decides, as the maintainer who will read the pull request, whether a proposed bug fix is worth building: it runs the evidence again, follows the value to the line named as the cause, checks what stands before the function so that the value really arrives, that a person would notice, that the behavior is not intended, and that the fix is right and covers every place with the fault. When in doubt it rejects. An accepted proposal gets a plan of small steps, test first. It changes no project file.",
+  "toolDescription": "Idea Judge. Checks the proposal against the code, weighs its effort and benefit, and writes its decision and, when it accepts, the plan of steps to .littlewhale/self-improvement/cycle/decision.md; changes no project file. Answers VERDICT: ACCEPT or VERDICT: REJECT with the reason.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/self-improvement/idea-judge.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/files/write.json"
+  ]
+}

@@ -8,6 +8,7 @@
 // on a node, an agent, or the canvas offers what can be done to it now.
 // See web/README.md, "Runs".
 import { AGENT, freeSpot, layoutTree } from "/agent-tree.js";
+import { arrowPath } from "/arrows.js";
 import { agentSvg } from "/agents.js";
 import { request } from "/api.js";
 import { harnessSvg } from "/harnesses.js";
@@ -436,9 +437,12 @@ export function openRunView(runId, initial = null) {
     const keys = new Set(workflow.edges.map((edge) => `${edge.from}>${edge.to}`));
     edgeLayer.replaceChildren(
       ...workflow.edges.map((edge) => {
-        const group = arrowGroup(byId.get(edge.from), byId.get(edge.to), keys.has(`${edge.to}>${edge.from}`) || (edge.on === "plan" && keys.has(`${edge.from}>${edge.to}`)));
-        // An arrow that carries the approved plan is drawn dashed, as on the workflow's canvas.
+        const twoWay = edge.from !== edge.to && (keys.has(`${edge.to}>${edge.from}`) || (edge.on === "plan" && keys.has(`${edge.from}>${edge.to}`)));
+        const group = arrowGroup(byId.get(edge.from), byId.get(edge.to), twoWay);
+        // An arrow that carries the approved plan is drawn dashed, and one that starts a new conversation dotted, as on
+        // the workflow's canvas.
         if (edge.on === "plan") group.querySelector(".workflow-edge").classList.add("plan");
+        else if (edge.fresh) group.querySelector(".workflow-edge").classList.add("fresh");
         group.addEventListener("click", (event) => {
           event.stopPropagation();
           select({ kind: "edge", from: edge.from, to: edge.to });
@@ -449,19 +453,12 @@ export function openRunView(runId, initial = null) {
     );
   }
 
-  /** An arrow from one box to another, shifted aside when one goes back the other way. */
+  /** An arrow from one box to another, shifted aside when one goes back the other way; a loop from a box to itself. */
   function arrowGroup(a, b, twoWay, className = "run-edge") {
-    let start = border(a, center(b));
-    let end = border(b, center(a));
-    if (twoWay) {
-      const length = Math.hypot(end.x - start.x, end.y - start.y) || 1;
-      const shift = { x: (-(end.y - start.y) / length) * 6, y: ((end.x - start.x) / length) * 6 };
-      start = { x: start.x + shift.x, y: start.y + shift.y };
-      end = { x: end.x + shift.x, y: end.y + shift.y };
-    }
     const group = document.createElementNS(SVG_NS, "g");
     group.setAttribute("class", className);
-    const d = `M${start.x} ${start.y}L${end.x} ${end.y}`;
+    const boxOf = (box) => ({ x: box.x, y: box.y, ...sizeOf(box) });
+    const d = arrowPath(boxOf(a), boxOf(b), { self: a === b, shift: twoWay ? 6 : 0 });
     // A wide, invisible line under the arrow makes it easy to click.
     const hit = document.createElementNS(SVG_NS, "path");
     hit.setAttribute("class", "run-edge-hit");
@@ -971,7 +968,7 @@ export function openRunView(runId, initial = null) {
     const sessions = selectedSessions();
     const traced = Object.fromEntries(Object.entries(traces).map(([id, events]) => [id, events.length]));
     const active = sessions.map(({ node, session }) => agentOf(node, session)?.active ?? null);
-    const key = JSON.stringify([run.status, run.waitingOn, run.messages.length, run.queue ?? [], run.interactions ?? [], run.activity ?? {}, selection, traced, live, active]);
+    const key = JSON.stringify([run.status, run.waitingOn, run.messages.at(-1)?.id ?? null, run.queue ?? [], run.interactions ?? [], run.activity ?? {}, selection, traced, live, active]);
     if (key === drawnThread) return;
     drawnThread = key;
     const atTop = log.scrollTop < 40;
@@ -1110,7 +1107,7 @@ export function openRunView(runId, initial = null) {
   function drawPanel(force = false) {
     if (!run || !panelOpen("properties")) return;
     const traced = Object.fromEntries(Object.entries(traces).map(([id, events]) => [id, events.length]));
-    const key = JSON.stringify([selection, run.status, run.turn, run.waitingOn, run.activity ?? {}, run.messages.length, run.name, run.environmentId, run.logGroupId, files, traced, insight, harnesses.length]);
+    const key = JSON.stringify([selection, run.status, run.turn, run.waitingOn, run.activity ?? {}, run.messages.at(-1)?.id ?? null, run.name, run.environmentId, run.logGroupId, files, traced, insight, harnesses.length]);
     // A control being used is not drawn over.
     if (!force && panel.contains(document.activeElement) && document.activeElement.closest(".run-controls, .run-changes")) return;
     if (key === drawnPanel && !force) return;
@@ -1359,19 +1356,3 @@ function formatSize(bytes) {
 }
 
 const sizeOf = (box) => ({ width: box.width ?? NODE.width, height: box.height ?? NODE.height });
-
-function center(box) {
-  const { width, height } = sizeOf(box);
-  return { x: box.x + width / 2, y: box.y + height / 2 };
-}
-
-/** Where the line from a box's center toward a point leaves the box. */
-function border(box, toward) {
-  const { width, height } = sizeOf(box);
-  const c = center(box);
-  const dx = toward.x - c.x;
-  const dy = toward.y - c.y;
-  if (!dx && !dy) return c;
-  const scale = Math.min(dx ? width / 2 / Math.abs(dx) : Infinity, dy ? height / 2 / Math.abs(dy) : Infinity);
-  return { x: c.x + dx * scale, y: c.y + dy * scale };
-}

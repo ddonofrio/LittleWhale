@@ -17,7 +17,7 @@ When you choose a model, the wizard checks at once that it has:
 
 Both come from the provider's listing. When the listing does not say whether the model calls tools, LittleWhale sends it the smallest request that offers a tool and sees whether it is accepted. A model that fails the check, or whose answer cannot be confirmed, is refused with the provider's reply; **Check Again** asks again.
 
-The model you choose becomes the Workflow Wizard agent's model, and is proposed next time.
+The model you choose becomes the Workflow Wizard agent's model: it is kept as the Workflow Wizard workflow's [Model option](workflows.md#options), so it is proposed next time, and the workflow's **Options** in Workflows change it too.
 
 ## Step 2: Workflow
 

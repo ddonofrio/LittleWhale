@@ -1,7 +1,8 @@
 // The desktop: shortcuts that open with a click and move by dragging.
 // Icon positions are stored by the server (see server.mjs), so they follow the user across browsers. Each run in
 // progress adds an icon of its own in the next free place of the icon grid, filling down from the top left and
-// then right, that shows its state and opens its run window, the Workflow Wizard's runs included. A run that comes to need
+// then right, that shows its state and opens its run window, the Workflow Wizard's and Self-Improvement's runs
+// included; their own icons open their dialog, or their run's canvas while it is in progress. A run that comes to need
 // the user, or finishes with results, opens its canvas by itself; a wizard's run that built a workflow opens it.
 // A right click on an icon opens a menu with what the icon can do now: a run's icon offers its run window's buttons
 // that are on; My Little Whale's also offers Reset to Factory Defaults.
@@ -11,6 +12,7 @@ import { openMenu } from "/menu.js";
 import { renderMyLittleWhale } from "/my-little-whale.js";
 import { isActive } from "/run.js";
 import { elapsed, openRun, openRunView, playSvg, runStatus, watchRuns } from "/runs.js";
+import { openSelfImprovement, selfImprovementSvg } from "/self-improvement.js";
 import { openWindow } from "/window.js";
 import { WIZARD_WORKFLOW, openWizard, wizardSvg } from "/wizard.js";
 import { openWorkflowById } from "/workflows.js";
@@ -29,6 +31,13 @@ const ICONS = [
     svg: wizardSvg(),
     detail: "Create a workflow",
     open: () => openWizard(),
+  },
+  {
+    id: "self-improvement",
+    label: "Self-Improvement",
+    svg: selfImprovementSvg(),
+    detail: "Improve LittleWhale",
+    open: () => openSelfImprovement(),
   },
 ];
 const DRAG_THRESHOLD = 4; // pixels the pointer must travel before a press becomes a drag

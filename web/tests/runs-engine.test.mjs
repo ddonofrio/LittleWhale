@@ -143,21 +143,24 @@ function standInEngine({ missingSessions = new Set() } = {}) {
 }
 
 /** The runs API over a temporary home, the stand-in engine, and saved items the test gives. */
-async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow = WORKFLOW } = {}) {
+async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow = WORKFLOW, workflowOptions = {} } = {}) {
   const home = await mkdtemp(join(tmpdir(), "littlewhale-runs-"));
   let writing = Promise.resolve();
   const api = runsApi({
     home,
     readJson: async (req) => req.body ?? null,
     json: (res, status, value) => Object.assign(res, { status, value }),
+    // As the server writes its state: a whole file or none. The runs API reads the list outside its queue of
+    // writes, so a file written in place could be read empty, and the run it holds taken for gone.
     writeState: async (file, value) => {
-      const { mkdir, writeFile } = await import("node:fs/promises");
+      const { mkdir, rename, writeFile } = await import("node:fs/promises");
       await mkdir(join(file, ".."), { recursive: true });
-      await writeFile(file, JSON.stringify(value));
+      await writeFile(`${file}.tmp`, JSON.stringify(value));
+      await rename(`${file}.tmp`, file);
     },
     serialize: (task) => (writing = writing.catch(() => {}).then(task)),
     readWorkflows: async () => [workflow],
-    runtimeContext: async () => ({ harnesses: [HARNESS], swarms: [SWARM], agents, providers: [PROVIDER], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => ({}) }),
+    runtimeContext: async () => ({ harnesses: [HARNESS], swarms: [SWARM], agents, providers: [PROVIDER], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => ({}), workflowOptions }),
     engine: async () => engine,
   });
   t.after(async () => {
@@ -326,6 +329,22 @@ test("a harness whose definition has problems says them all in the chat", async 
   assert.match(answer.text, /^This harness cannot start: its definition has \d+ problems?\./);
   assert.equal(s.engine.nodes.length, 0);
   assert.equal(cannotStart([{ path: "agents[0].models", message: "Give it a model." }]), "This harness cannot start: its definition has 1 problem.\n- `agents[0].models`: Give it a model.");
+});
+
+test("a node opened for a run gives its agents without a model the workflow's model, the one kept when it opens", async (t) => {
+  const workflowOptions = { [WORKFLOW.id]: { model: { providerId: PROVIDER.id, modelId: "first", name: "First", vendor: "Other", providerName: "Local", effort: null } } };
+  const s = await setUp(t, { agents: [{ ...AGENT, models: [] }], workflowOptions });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "One." });
+  const first = await s.nodeOpened();
+  assert.deepEqual(first.request.definition.agents[0].models.map((model) => model.modelId), ["first"]);
+  first.finish({ text: "Done." });
+  await s.until((run) => run.turn === "u");
+  // A change applies to the next conversation: the node opened afterwards gets the new model.
+  workflowOptions[WORKFLOW.id].model = { ...workflowOptions[WORKFLOW.id].model, modelId: "second" };
+  await s.api.closeAll();
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Two." });
+  await s.until(() => s.engine.nodes.length === 2);
+  assert.deepEqual(s.engine.nodes[1].request.definition.agents[0].models.map((model) => model.modelId), ["second"]);
 });
 
 test("stopping a run closes its nodes", async (t) => {
@@ -540,4 +559,141 @@ test("a paused run holds its nodes' scheduled tasks; resumed, a task's turn runs
   unaskedTurn(s.engine.nodes[1], { source: { kind: "littlewhale-scheduling", summary: "Scheduled task sched-9" }, text: "Done after resume." });
   const run = await s.until((current) => current.messages.at(-1).text === "Done after resume.");
   assert.equal(run.messages.at(-1).unasked, true);
+});
+
+test("an arrow that starts a new conversation closes the node, sets its trace aside, and opens it on a new session", async (t) => {
+  const { readdir } = await import("node:fs/promises");
+  const loop = { id: WORKFLOW.id, ...normalizeWorkflow({ name: "Loop", startId: "h", nodes: [{ id: "h", kind: "harness", harnessId: HARNESS.id, label: "Doer", x: 0, y: 0 }], edges: [{ from: "h", to: "h", fresh: true }] }) };
+  const engine = standInEngine();
+  const open = engine.open;
+  let opened = 0;
+  engine.open = async (request) => {
+    const node = await open(request);
+    node.session = request.session ?? `fresh-${++opened}`;
+    return node;
+  };
+  const s = await setUp(t, { engine, workflow: loop });
+  const first = await s.nodeOpened();
+  first.emit("session", { session: first.session, event: { type: "turn/start", seq: 1, time: 1, data: { turn: 1 } } });
+  first.finish({ text: "Cycle 1 done." });
+  await s.until((run) => run.sessions.h === "fresh-2");
+  const second = await s.nodeOpened();
+  assert.equal(first.closed, true);
+  assert.equal(second.request.session, undefined, "the new conversation continues no session");
+  assert.deepEqual(second.sent, ["Cycle 1 done."]);
+  const folder = join(s.home, "logs", "Chat", s.runId);
+  assert.deepEqual(await readdir(join(folder, "conversations", "h")), ["1.trace.jsonl"]);
+  assert.deepEqual((await s.call("GET", `/api/runs/${s.runId}/trace?node=h`)).value.events, [], "the trace holds the new conversation only");
+  // Three errors in a row pause the loop, and hold its scheduled tasks.
+  second.finish({ text: "No credit.", error: true });
+  const third = await (async () => {
+    await s.until((run) => run.sessions.h === "fresh-3");
+    return s.nodeOpened();
+  })();
+  third.finish({ text: "No credit.", error: true });
+  await s.until((run) => run.sessions.h === "fresh-4");
+  const fourth = await s.nodeOpened();
+  fourth.finish({ text: "No credit.", error: true });
+  const paused = await s.until((run) => run.status === "paused");
+  assert.equal(paused.messages.at(-1).text, "Paused: three answers in a row were errors. Resume the run to try again.");
+  assert.deepEqual(paused.waitingOn, ["h"]);
+  assert.deepEqual(fourth.held, [true]);
+  // Resumed, the harness tries again in a new conversation.
+  await s.call("POST", `/api/runs/${s.runId}/resume`);
+  await s.until((run) => run.sessions.h === "fresh-5");
+  assert.deepEqual((await s.nodeOpened()).sent, ["No credit."]);
+  await s.call("POST", `/api/runs/${s.runId}/stop`);
+});
+
+/** A one-harness loop of fresh arrows over a stand-in engine whose first node's close waits for `release`. */
+async function gatedLoop(t, { user = false } = {}) {
+  const harness = { id: "h", kind: "harness", harnessId: HARNESS.id, label: "Doer", x: 200, y: 0 };
+  const shape = user
+    ? { startId: "u", nodes: [{ id: "u", kind: "user", label: "User", x: 0, y: 0 }, harness], edges: [{ from: "u", to: "h" }, { from: "h", to: "h", fresh: true }, { from: "h", to: "u" }] }
+    : { startId: "h", nodes: [harness], edges: [{ from: "h", to: "h", fresh: true }] };
+  const loop = { id: WORKFLOW.id, ...normalizeWorkflow({ name: "Loop", ...shape }) };
+  const engine = standInEngine();
+  const open = engine.open;
+  let opened = 0;
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  let closing;
+  const closingStarted = new Promise((resolve) => (closing = resolve));
+  engine.open = async (request) => {
+    const node = await open(request);
+    node.session = request.session ?? `fresh-${++opened}`;
+    if (opened === 1) {
+      const close = node.close;
+      node.close = async () => {
+        closing();
+        await gate;
+        return close();
+      };
+    }
+    return node;
+  };
+  const s = await setUp(t, { engine, workflow: loop });
+  if (user) await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Write a.txt." });
+  const first = await s.nodeOpened();
+  first.finish({ text: "Cycle 1 done." });
+  await closingStarted;
+  return { ...s, first, release };
+}
+
+test("a run stopped while a looping harness starts its new conversation leaves no node open", async (t) => {
+  const s = await gatedLoop(t);
+  assert.equal((await s.call("POST", `/api/runs/${s.runId}/stop`)).status, 200);
+  s.release();
+  await s.until((run) => run.status === "stopped");
+  for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(s.engine.nodes.map((node) => node.closed), s.engine.nodes.map(() => true));
+});
+
+test("a node opened for a command while a looping harness starts its new conversation is the new one", async (t) => {
+  const s = await gatedLoop(t);
+  const commanding = s.call("POST", `/api/runs/${s.runId}/nodes/h/command`, { name: "commands" });
+  s.release();
+  await commanding;
+  const second = await s.nodeOpened();
+  assert.equal(s.engine.nodes.length, 2);
+  assert.equal(second.request.session, undefined, "the cycle continues no earlier session");
+  assert.deepEqual(second.sent, ["Cycle 1 done."]);
+  await s.call("POST", `/api/runs/${s.runId}/stop`);
+});
+
+test("a steer sent while a looping harness starts its new conversation reaches the new conversation", async (t) => {
+  const s = await gatedLoop(t, { user: true });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Also b.txt." });
+  const queued = (await s.run()).queue?.at(-1);
+  assert.ok(queued, "the message waits in the queue");
+  const steered = await s.call("POST", `/api/runs/${s.runId}/queue/${queued.id}/steer`);
+  assert.equal(steered.status, 200);
+  s.release();
+  await s.until(() => s.engine.nodes.length === 2 && s.engine.nodes[1].sent.length);
+  const second = s.engine.nodes[1];
+  assert.equal(second.sent.length, 1);
+  assert.match(second.sent[0], /Cycle 1 done\./);
+  assert.match(second.sent[0], /Also b\.txt\./);
+  await s.call("POST", `/api/runs/${s.runId}/stop`);
+});
+
+test("restarting or deleting a run removes the traces of its nodes' earlier conversations", async (t) => {
+  const { readdir } = await import("node:fs/promises");
+  const s = await gatedLoop(t);
+  s.first.emit("session", { session: s.first.session, event: { type: "turn/start", seq: 1, time: 1, data: { turn: 1 } } });
+  s.release();
+  await s.until((run) => run.sessions.h === "fresh-2");
+  const folder = join(s.home, "logs", "Chat", s.runId);
+  assert.deepEqual(await readdir(join(folder, "conversations", "h")), ["1.trace.jsonl"]);
+  assert.equal((await s.call("POST", `/api/runs/${s.runId}/restart`)).status, 200);
+  await assert.rejects(readdir(join(folder, "conversations")), { code: "ENOENT" });
+  // A cycle of the restarted run sets a trace aside again; deleting the run removes it.
+  await s.until(() => s.engine.nodes.length >= 3 && s.engine.nodes.at(-1).sent.length);
+  const node = s.engine.nodes.at(-1);
+  node.emit("session", { session: node.session, event: { type: "turn/start", seq: 1, time: 1, data: { turn: 1 } } });
+  node.finish({ text: "Again." });
+  await s.until(() => s.engine.nodes.at(-1) !== node && s.engine.nodes.at(-1).sent.length);
+  assert.deepEqual(await readdir(join(folder, "conversations", "h")), ["1.trace.jsonl"]);
+  await s.call("DELETE", `/api/runs/${s.runId}`);
+  await assert.rejects(readdir(join(folder, "conversations")), { code: "ENOENT" });
 });

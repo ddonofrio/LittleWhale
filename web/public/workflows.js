@@ -5,8 +5,13 @@
 // that node's output goes. One node is the start; the first node placed is, until another is set as the start.
 // A double click renames a node; Delete removes the selected node or arrow. An arrow from a harness carries its
 // answers; its right-click menu can make it carry instead the plan the harness hands over once the user approves it
-// (drawn dashed), as Kilo Code's Plan hands its plan to Code. Confirm or the close button saves.
+// (drawn dashed), as Kilo Code's Plan hands its plan to Code. An arrow that carries answers to a harness may start a
+// new conversation with each message (drawn dotted), and a drag that leaves a harness and comes back to it draws an
+// arrow from the harness to itself, a loop, which starts a new conversation each time until its menu says otherwise.
+// Confirm or the close button saves. Options, in the bar (in a predefined workflow's note), opens the workflow's
+// options, which belong to the user and not to the workflow: the Model its agents without one run on.
 import { request } from "/api.js";
+import { arrowPath } from "/arrows.js";
 import { builtinFolder, lockBuiltin } from "/builtin-items.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
@@ -14,6 +19,7 @@ import { DEFS, plusSvg } from "/providers.js";
 import { harnessSvg } from "/harnesses.js";
 import { LIMITS, USER_LABEL, newWorkflow, normalizeWorkflow, uniqueLabel } from "/workflow.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
+import { NEEDS_MODEL, keepModel, modelField, needsModel } from "/workflow-model.js";
 
 const desktop = () => document.getElementById("desktop");
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
@@ -47,7 +53,7 @@ export function renderWorkflows(list, view) {
       const harnesses = workflow.nodes.filter((node) => node.kind === "harness").length;
       const start = workflow.nodes.find((node) => node.id === workflow.startId);
       button.dataset.ready = String(harnesses > 0 && Boolean(start));
-      button.title = [harnesses ? "Ready" : "Incomplete: no harness", start && `starts at ${start.label}`, count(workflow.nodes.length, "node"), count(workflow.edges.length, "arrow")]
+      button.title = [harnesses ? "Ready" : "Incomplete: no harness", needsModel(workflow) && NEEDS_MODEL, start && `starts at ${start.label}`, count(workflow.nodes.length, "node"), count(workflow.edges.length, "arrow")]
         .filter(Boolean)
         .join(" · ");
       onOpen(button, () => openWorkflow(workflow));
@@ -75,8 +81,9 @@ export function renderWorkflows(list, view) {
   }
 
   async function duplicate(workflow) {
-    const { id, builtin, folder, ...fields } = workflow;
-    await request("POST", "/api/workflows", { ...fields, name: `${workflow.name} copy`.slice(0, LIMITS.name) });
+    const { id, builtin, folder, agentsWithoutModel, needsModel: needs, options, ...fields } = workflow;
+    // The copy takes a copy of the workflow's options.
+    await request("POST", "/api/workflows", { ...fields, name: `${workflow.name} copy`.slice(0, LIMITS.name), optionsFrom: id });
     refresh();
   }
 
@@ -150,6 +157,7 @@ function showCanvas(win, workflow, harnesses) {
     <form class="workflow-bar provider-form">
       <input name="name" autocomplete="off" maxlength="${LIMITS.name}" placeholder="New Workflow" aria-label="Name">
       <span class="workflow-hint">Drag from a node's handle to another node: where its output goes. Right click sets the start. Double click renames; Delete removes.</span>
+      <button type="button" class="form-button" data-action="options">Options</button>
       <button type="button" class="form-button" data-action="delete">Delete</button>
       <button type="submit" class="form-button primary">Confirm</button>
     </form>
@@ -351,14 +359,19 @@ function showCanvas(win, workflow, harnesses) {
     stage.classList.add("connecting");
     const targetAt = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest(".workflow-node");
     let hovered = null;
+    // A harness may have an arrow to itself: the drag has to leave it and come back, so a click on the handle draws none.
+    let left = false;
+    const own = (target) => target?.dataset.node === node.id;
     const move = (e) => {
       const point = stagePoint(e);
       draft.removeAttribute("hidden");
       draft.setAttribute("d", `M${from.x} ${from.y}L${point.x} ${point.y}`);
       const target = targetAt(e);
+      if (!own(target)) left = true;
+      const reachable = target && (!own(target) || (left && node.kind === "harness"));
       if (hovered !== target) {
         hovered?.classList.remove("target");
-        hovered = target && target.dataset.node !== node.id ? target : null;
+        hovered = reachable ? target : null;
         hovered?.classList.add("target");
       }
     };
@@ -370,7 +383,7 @@ function showCanvas(win, workflow, harnesses) {
       stage.classList.remove("connecting");
       hovered?.classList.remove("target");
       const target = e.type === "pointerup" ? targetAt(e) : null;
-      if (target) connect(node.id, target.dataset.node);
+      if (target && (!own(target) || left)) connect(node.id, target.dataset.node);
     };
     port.addEventListener("pointermove", move);
     port.addEventListener("pointerup", end);
@@ -378,9 +391,11 @@ function showCanvas(win, workflow, harnesses) {
   }
 
   function connect(from, to) {
-    if (from === to || edges.length >= LIMITS.edges) return;
+    if (edges.length >= LIMITS.edges) return;
+    if (from === to && nodes.find((node) => node.id === from)?.kind !== "harness") return;
     if (edges.some((edge) => edge.from === from && edge.to === to)) return;
-    edges.push({ from, to });
+    // A loop that kept one conversation would grow it without end: it starts a new one each time, until told otherwise.
+    edges.push({ from, to, ...(from === to ? { fresh: true } : {}) });
     drawEdges();
     select({ type: "edge", id: `${from}>${to}` });
   }
@@ -432,6 +447,15 @@ function showCanvas(win, workflow, harnesses) {
     drawEdges();
   }
 
+  /** Make an arrow that carries answers start a new conversation with each message, or continue the conversation. */
+  function toggleFresh(key) {
+    const edge = edges.find((item) => edgeKey(item) === key);
+    const turned = { from: edge.from, to: edge.to, ...(edge.fresh ? {} : { fresh: true }) };
+    edges = edges.map((item) => (item === edge ? turned : item));
+    drawEdges();
+    select({ type: "edge", id: key });
+  }
+
   /** Make an arrow carry the approved plan instead of answers, or the other way, unless such an arrow is there. */
   function toggleKind(key) {
     const edge = edges.find((item) => edgeKey(item) === key);
@@ -462,15 +486,8 @@ function showCanvas(win, workflow, harnesses) {
     return { x: node.x + NODE.width / 2, y: node.y + NODE.height / 2 };
   }
 
-  /** Where the line from a node's center toward a point leaves the node's box. */
-  function border(node, toward) {
-    const c = center(node);
-    const dx = toward.x - c.x;
-    const dy = toward.y - c.y;
-    if (!dx && !dy) return c;
-    const scale = Math.min(dx ? NODE.width / 2 / Math.abs(dx) : Infinity, dy ? NODE.height / 2 / Math.abs(dy) : Infinity);
-    return { x: c.x + dx * scale, y: c.y + dy * scale };
-  }
+  /** A node's box on the canvas, as arrows.js takes it. */
+  const boxOf = (node) => ({ x: node.x, y: node.y, width: NODE.width, height: NODE.height });
 
   function drawEdges() {
     const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -480,28 +497,23 @@ function showCanvas(win, workflow, harnesses) {
         const a = byId.get(edge.from);
         const b = byId.get(edge.to);
         if (!a || !b) return [];
-        let start = border(a, center(b));
-        let end = border(b, center(a));
-        // Two arrows between the same nodes, one each way, run side by side.
-        if (keys.has(`${edge.to}>${edge.from}`) || (edge.on !== "plan" && keys.has(`${edge.from}>${edge.to}>plan`))) {
-          const length = Math.hypot(end.x - start.x, end.y - start.y) || 1;
-          const shift = { x: (-(end.y - start.y) / length) * 7, y: ((end.x - start.x) / length) * 7 };
-          start = { x: start.x + shift.x, y: start.y + shift.y };
-          end = { x: end.x + shift.x, y: end.y + shift.y };
-        }
-        const d = `M${start.x} ${start.y}L${end.x} ${end.y}`;
+        // Two arrows between the same nodes, one each way, run side by side; an arrow from a node to itself is a loop.
+        const self = edge.from === edge.to;
+        const twoWay = !self && (keys.has(`${edge.to}>${edge.from}`) || (edge.on !== "plan" && keys.has(`${edge.from}>${edge.to}>plan`)));
+        const d = arrowPath(boxOf(a), boxOf(b), { self, shift: twoWay ? 7 : 0 });
         const key = edgeKey(edge);
+        const fresh = edge.on !== "plan" && edge.fresh === true;
         const hit = document.createElementNS(SVG_NS, "path");
         hit.setAttribute("class", "workflow-edge-hit");
         hit.setAttribute("d", d);
         hit.dataset.edge = key;
         const line = document.createElementNS(SVG_NS, "path");
-        line.setAttribute("class", edge.on === "plan" ? "workflow-edge plan" : "workflow-edge");
+        line.setAttribute("class", edge.on === "plan" ? "workflow-edge plan" : fresh ? "workflow-edge fresh" : "workflow-edge");
         line.setAttribute("d", d);
         line.dataset.edge = key;
-        if (edge.on === "plan") {
+        if (edge.on === "plan" || fresh) {
           const title = document.createElementNS(SVG_NS, "title");
-          title.textContent = "Carries the plan the user approves for a new session";
+          title.textContent = edge.on === "plan" ? "Carries the plan the user approves for a new session" : "Starts a new conversation with each message it carries";
           hit.append(title);
         }
         hit.addEventListener("pointerdown", (event) => {
@@ -515,8 +527,10 @@ function showCanvas(win, workflow, harnesses) {
           event.stopPropagation();
           select({ type: "edge", id: key });
           const fromHarness = a.kind === "harness";
+          const startsAnew = edge.on !== "plan" && b.kind === "harness";
           const items = [
-            ...(fromHarness ? [{ label: edge.on === "plan" ? "Carry Answers" : "Carry the Approved Plan", action: () => toggleKind(key) }] : []),
+            ...(fromHarness && !self ? [{ label: edge.on === "plan" ? "Carry Answers" : "Carry the Approved Plan", action: () => toggleKind(key) }] : []),
+            ...(startsAnew ? [{ label: fresh ? "Continue the Conversation" : "Start a New Conversation Each Time", action: () => toggleFresh(key) }] : []),
             { label: "Delete Arrow", action: () => removeEdge(key) },
           ];
           openMenu({ host: desktop(), at: { x: event.clientX, y: event.clientY }, items });
@@ -560,12 +574,25 @@ function showCanvas(win, workflow, harnesses) {
   if (workflow.builtin) {
     // A predefined workflow shows as it is: nothing on its canvas moves, and Duplicate makes one of the user's own.
     lockBuiltin(win, form, { item: workflow, noun: "workflow", url: "/api/workflows", changed: "workflows-changed" });
+    // Its bar is hidden: Options goes beside Duplicate, since its options are the user's to change.
+    const options = form.querySelector('[data-action="options"]');
+    options.addEventListener("click", () => openWorkflowOptions(workflow.id));
+    const duplicateButton = body.querySelector(".builtin-note button");
+    const buttons = document.createElement("div");
+    buttons.className = "builtin-note-buttons";
+    duplicateButton.replaceWith(buttons);
+    buttons.append(duplicateButton, options);
     stage.inert = true;
     body.querySelector(".workflow-palette").hidden = true;
     body.classList.add("workflow-builtin");
     return;
   }
   nameInput.addEventListener("input", () => setWindowTitle(win, nameInput.value.trim() || "New Workflow"));
+  // A workflow not saved yet has no options; they come once it is.
+  const optionsButton = form.querySelector('[data-action="options"]');
+  optionsButton.disabled = !workflow.id;
+  if (!workflow.id) optionsButton.title = "Save the workflow first.";
+  optionsButton.addEventListener("click", () => workflow.id && openWorkflowOptions(workflow.id));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     closeWindow(win.dataset.windowId);
@@ -581,6 +608,55 @@ function showCanvas(win, workflow, harnesses) {
     }
     document.dispatchEvent(new Event("workflows-changed"));
   });
+}
+
+/**
+ * Open a saved workflow's options in their own window: the Model its agents without one run on, kept as soon as it
+ * is chosen. A workflow whose agents all have a model of their own says so.
+ */
+export async function openWorkflowOptions(id) {
+  const win = openWindow({ id: `workflow-options-${id}`, title: "Options", host: desktop() });
+  const body = win.querySelector(".window-body");
+  if (body.childElementCount || body.dataset.loading) return;
+  body.dataset.loading = "true";
+  let workflow = null;
+  try {
+    workflow = (await request("GET", "/api/workflows")).workflows.find((item) => item.id === id);
+  } catch (error) {
+    console.warn("LittleWhale: could not load the workflow.", error);
+  }
+  delete body.dataset.loading;
+  if (!workflow) {
+    body.textContent = "This workflow no longer exists.";
+    return;
+  }
+  setWindowTitle(win, `Options of ${workflow.name}`);
+  body.classList.add("provider-form-body");
+  const form = document.createElement("form");
+  form.className = "provider-form workflow-options";
+  form.innerHTML = `<div class="run-head"><span class="run-head-icon">${workflowSvg()}</span><div><h3 class="run-title"></h3><p class="provider-form-note">Options belong to you, not to the workflow: a predefined workflow has them too.</p></div></div><p class="run-error" role="alert"></p>`;
+  form.querySelector(".run-title").textContent = workflow.name;
+  form.addEventListener("submit", (event) => event.preventDefault());
+  const error = form.querySelector(".run-error");
+  if (!workflow.agentsWithoutModel.length) {
+    const note = document.createElement("p");
+    note.className = "provider-form-note";
+    note.textContent = "Every agent of this workflow has a model of its own.";
+    form.querySelector(".run-head").after(note);
+  } else {
+    const field = modelField(workflow, {
+      onChange: async (model) => {
+        error.textContent = "";
+        try {
+          await keepModel(id, model);
+        } catch (failure) {
+          error.textContent = `The model could not be kept (${failure.message}).`;
+        }
+      },
+    });
+    form.querySelector(".run-head").after(field.element);
+  }
+  body.append(form);
 }
 
 /** The user's node icon: a person's head and shoulders. */

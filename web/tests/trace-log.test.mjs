@@ -1,10 +1,10 @@
 // A run's trace: each session event as a line, cut for size, and what an event says an agent is doing.
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { activityOfEvent, agentLine, readTrace, traceLine } from "../trace-log.mjs";
+import { activityOfEvent, agentLine, readTrace, setTraceAside, traceFile, traceLine } from "../trace-log.mjs";
 
 test("a trace keeps a request's tools by name and price, and each message's place and price", () => {
   const header = traceLine("s", { type: "request/header", seq: 3, time: 1, data: { reason: "initial", header: { config: {}, tools: [{ name: "read", description: "d".repeat(400), parameters: {} }] } } });
@@ -31,4 +31,17 @@ test("a session event says in a few words what its agent is doing", () => {
   assert.equal(activityOfEvent({ type: "subagent/catalog", data: {} }), "Working with subagents");
   assert.equal(activityOfEvent({ type: "compaction/start", data: {} }), "Compacting its context");
   assert.equal(activityOfEvent({ type: "user/message", data: {} }), null);
+});
+
+test("a node's trace is set aside, numbered, when it starts a new conversation", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "littlewhale-trace-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  assert.equal(await setTraceAside(folder, "h"), null);
+  await writeFile(traceFile(folder, "h"), "first\n");
+  assert.equal(await setTraceAside(folder, "h"), join(folder, "conversations", "h", "1.trace.jsonl"));
+  await writeFile(traceFile(folder, "h"), "second\n");
+  await setTraceAside(folder, "h");
+  assert.deepEqual((await readdir(join(folder, "conversations", "h"))).sort(), ["1.trace.jsonl", "2.trace.jsonl"]);
+  assert.equal(await readFile(join(folder, "conversations", "h", "2.trace.jsonl"), "utf8"), "second\n");
+  assert.deepEqual(await readTrace(folder, "h"), []);
 });

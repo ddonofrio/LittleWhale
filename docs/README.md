@@ -19,6 +19,8 @@ This guide explains how to use LittleWhale from its Web interface: how to start 
 | [Harnesses](harnesses.md) | How a swarm runs: presets, every option group, models for other jobs, and MCP servers |
 | [Workflows](workflows.md) | The canvas: harness and user nodes, the start, arrows, and end users |
 | [Workflow Wizard](workflow-wizard.md) | Building a complete workflow from a goal with an agent |
+| [Self-Improvement](self-improvement.md) | Letting LittleWhale improve its own code, one internal pull request at a time, until you stop it |
+| [Pull requests](pull-requests.md) | Changes agents publish for your review: where their branches and records are, how to review and merge them with git, how their states follow, and their options |
 | [Runs](runs.md) | Launching a run, its environment and log group, and the run canvas: journal, workflow, properties, approvals, questions, file changes |
 | [Schedules and logs](schedules-and-logs.md) | Tasks your agents schedule, and what each run writes to disk |
 
@@ -47,6 +49,8 @@ This guide describes the present: what a user sees and does now. A change to the
 | The harness form, a preset, an option group, a feature (added, removed, or renamed), permission modes, compaction strategies | [harnesses.md](harnesses.md) |
 | The workflow canvas, how a run follows arrows | [workflows.md](workflows.md) |
 | The Workflow Wizard | [workflow-wizard.md](workflow-wizard.md) |
+| Self-Improvement: its window, its working copy, its workflow | [self-improvement.md](self-improvement.md) |
+| Internal pull requests: the pull request tools, their records and branches, the Pull requests feature's options | [pull-requests.md](pull-requests.md) |
 | The run window, the run canvas, the journal, properties, approvals, questions, what tools show | [runs.md](runs.md) |
 | Scheduled tasks, the Schedules view, log files | [schedules-and-logs.md](schedules-and-logs.md) |
 | A file in the home folder, a reset | [data.md](data.md) |

@@ -1,9 +1,11 @@
 // The trace of a harness node of a run: `<node>.trace.jsonl` in the run's log folder, one line per session event of
 // the node's agents, as DeepSeek Harness writes them, cut for size, plus a `littlewhale/agent` line naming the
 // LittleWhale agent behind each session and how it compacts. Runs logged by the runtime LittleWhale used before
-// its engine also hold a `littlewhale/presets` line; web/public/trace-stats.js reads both. This module reads and
-// shapes trace lines; it does not decide when they are written.
-import { readFile } from "node:fs/promises";
+// its engine also hold a `littlewhale/presets` line; web/public/trace-stats.js reads both. The trace holds the node's
+// current conversation: when the node starts a new one, the trace it had is set aside in the log folder's
+// `conversations/<node>/<n>.trace.jsonl`, numbered from 1. This module reads, shapes, and sets aside trace lines; it
+// does not decide when they are written.
+import { mkdir, readFile, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { headerTools, messageTokens } from "./public/trace-stats.js";
 
@@ -14,6 +16,31 @@ const TRACE_TEXT = 20000;
 
 /** The trace file of a harness node, in a run's log folder. */
 export const traceFile = (folder, nodeId) => join(folder, `${nodeId}.trace.jsonl`);
+
+/** The folder of a run's log folder that holds the traces of its nodes' earlier conversations. */
+export const CONVERSATIONS = "conversations";
+
+/**
+ * Set a harness node's trace aside when the node starts a new conversation: it moves to
+ * `conversations/<node>/<n>.trace.jsonl`, n one more than the conversations set aside before. Resolves with the path
+ * it moved to, or null when the node had no trace.
+ * @param {string} folder  the run's log folder
+ * @param {string} nodeId
+ * @returns {Promise<string | null>}
+ */
+export async function setTraceAside(folder, nodeId) {
+  const kept = join(folder, CONVERSATIONS, nodeId);
+  await mkdir(kept, { recursive: true });
+  const numbers = (await readdir(kept).catch(() => [])).map((name) => Number(/^(\d+)\.trace\.jsonl$/.exec(name)?.[1] ?? 0));
+  const to = join(kept, `${Math.max(0, ...numbers) + 1}.trace.jsonl`);
+  try {
+    await rename(traceFile(folder, nodeId), to);
+    return to;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
 
 /** Long strings of an event cut to `TRACE_TEXT` characters. */
 function shorten(value) {

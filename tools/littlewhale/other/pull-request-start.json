@@ -1,0 +1,12 @@
+{
+  "id": "pull_request_start",
+  "name": "Pull Request Start",
+  "summary": "Puts the working folder on the latest commit of the branch changes start from, stashing uncommitted changes, so a new change starts on current code.",
+  "category": "other",
+  "source": "engine/tools/pull-requests/plugin.mjs",
+  "availability": "Offered by the engine's pull-requests family when git is on the PATH; the pull-requests feature's options say where records are kept and which repository a pull request belongs to.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/pull-request-start.md",
+  "guidance": [],
+  "parameters": []
+}

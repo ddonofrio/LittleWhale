@@ -62,12 +62,13 @@ What this window shows of the description and parameters is exactly what the eng
 
 ### Tool families
 
-The engine runs more than 110 tools in 30 families: files, shell, background jobs, terminals, code, notebooks, web (search and fetch), browser, computer (desktop control), agents (subagents and messages), a team task board, workflows, research, planning, goals, asking the user, shared memory, schedules, language servers, knowledge (search by meaning), past sessions, repositories, MCP, media (images, audio, video), rendering (charts and pages), office documents, skills, context, worktrees, and Unreal Editor. The [tool reference](../engine/docs/tools.md) lists every tool and what it needs.
+The engine runs more than 110 tools in 31 families: files, shell, background jobs, terminals, code, notebooks, web (search and fetch), browser, computer (desktop control), agents (subagents and messages), a team task board, workflows, research, planning, goals, asking the user, shared memory, schedules, language servers, knowledge (search by meaning), past sessions, repositories, MCP, media (images, audio, video), rendering (charts and pages), office documents, skills, context, worktrees, Unreal Editor, and [pull requests](pull-requests.md). The [tool reference](../engine/docs/tools.md) lists every tool and what it needs.
 
 Some tools need more than being listed in an agent:
 
 - tools that act on other agents (`subagent`, `send_message`, `memory_read`…) are given as the agent's [swarm](swarms.md) allows;
 - tools that need a non-chat model (embeddings, images, video, speech, transcription) need that model set in the [harness's models for other jobs](harnesses.md#models-for-other-jobs);
 - some are offered only when a harness option turns their feature on, such as scheduled tasks or web search.
+- the pull request tools need `git` on this machine and a run environment that is a git repository; the harness's **Pull requests** options say where their records and branches go ([Pull requests](pull-requests.md)).
 
 A tool that cannot be offered in a run is left out, and the run's journal says which and why.

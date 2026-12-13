@@ -1,0 +1,19 @@
+{
+  "id": "pull_request_list",
+  "name": "Pull Request List",
+  "summary": "Lists the repository's internal pull requests of a state, newest first, with their branches, files, and the start of their descriptions.",
+  "category": "other",
+  "source": "engine/tools/pull-requests/plugin.mjs",
+  "availability": "Offered by the engine's pull-requests family when git is on the PATH; the pull-requests feature's options say where records are kept and which repository a pull request belongs to.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/pull-request-list.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "state",
+      "type": "\"open\" | \"merged\" | \"closed\" | \"all\"",
+      "required": false,
+      "description": "Which pull requests to list: open (waiting for review), merged, closed, or all. Defaults to open."
+    }
+  ]
+}

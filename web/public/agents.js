@@ -360,7 +360,7 @@ function showForm(win, agent) {
 }
 
 /** Every model an online provider serves, once per provider that serves it, grouped by vendor. */
-async function loadModels() {
+export async function loadModels() {
   const answer = await request("GET", "/api/models");
   return answer.vendors.flatMap(({ vendor, models }) =>
     models.flatMap((model) =>
@@ -371,7 +371,8 @@ async function loadModels() {
   );
 }
 
-function modelOption(model) {
+/** A model as the model selectors list it; its `value` is the model entry an agent keeps, with what effort it takes. */
+export function modelOption(model) {
   return {
     id: `${model.providerId}\n${model.modelId}`,
     label: model.name,

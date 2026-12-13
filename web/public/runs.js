@@ -1,11 +1,14 @@
 // Runs: the Runs view of My Little Whale lists the workflows that can run, each with a play arrow. Opening one shows
 // its run window: the log group and the environment of the next run, and Launch, Pause, Restart, View, and Stop.
 // View opens the run's canvas (run-view.js). A run in progress also has an icon on the desktop (desktop.js), which
-// opens the same run window. web/public/run.js holds the rules of a run.
+// opens the same run window. A workflow whose agents include some without a model shows its Model option there
+// (workflow-model.js): when no agent that starts on launch has a model, Launch waits until one is chosen; launching
+// keeps a model chosen in the window. web/public/run.js holds the rules of a run.
 import { request } from "/api.js";
 import { iconItem, onOpen } from "/finder-items.js";
 import { LIMITS, defaultRunName, folderName, isActive } from "/run.js";
 import { openRunView } from "/run-view.js";
+import { NEEDS_MODEL, keepModel, modelField, needsModel } from "/workflow-model.js";
 import { workflowSvg } from "/workflows.js";
 import { openWindow, setWindowCloseHandler } from "/window.js";
 
@@ -106,7 +109,7 @@ export function renderRuns(list, view) {
         const run = current.find((item) => item.workflowId === workflow.id && isActive(item));
         button.dataset.run = run?.status ?? "idle";
         button.dataset.ready = String(Boolean(workflow.startId));
-        button.title = run ? `${run.name} · ${runStatus(run)}` : workflow.startId ? "Ready to run" : "Cannot run: the workflow has no nodes";
+        button.title = run ? `${run.name} · ${runStatus(run)}` : !workflow.startId ? "Cannot run: the workflow has no nodes" : needsModel(workflow) ? NEEDS_MODEL : "Ready to run";
         onOpen(button, () => openRun(workflow.id));
         return li;
       }),
@@ -194,6 +197,22 @@ export async function openRun(workflowId) {
   const button = (action) => form.querySelector(`[data-action="${action}"]`);
   const error = form.querySelector(".run-error");
   form.querySelector(".run-title").textContent = workflow.name;
+  // The model the workflow's agents without one run on, under its title, when it has such agents.
+  // Only a model chosen in this window is sent: one kept meanwhile from the workflow's Options is not taken back.
+  let modelChosen = false;
+  const model = workflow.agentsWithoutModel?.length
+    ? modelField(workflow, {
+        onChange: () => {
+          modelChosen = true;
+          dirty = true;
+          showButtons();
+        },
+      })
+    : null;
+  if (model) {
+    form.querySelector(".run-head").after(model.element);
+    model.note.textContent = "It applies from the next conversation of each harness.";
+  }
 
   const fill = (select, items, newLabel) => {
     const value = select.value;
@@ -302,7 +321,10 @@ export async function openRun(workflowId) {
   let run = null; // the run in progress, or the latest one
   let active = false;
   function showButtons() {
-    button("launch").disabled = active || !workflow.startId;
+    const modelMissing = Boolean(model && workflow.needsModel && !model.value);
+    button("launch").disabled = active || !workflow.startId || modelMissing;
+    button("launch").title = modelMissing && !active ? "First choose the model this workflow's agents run on." : "";
+    if (model) model.note.hidden = !active;
     button("save").disabled = !active || !dirty;
     button("pause").disabled = !active;
     button("pause").textContent = run?.status === "paused" ? "Resume" : "Pause";
@@ -380,8 +402,13 @@ export async function openRun(workflowId) {
 
   button("launch").addEventListener("click", async () => {
     if (!(await saveNamed())) return;
-    const answer = await act("POST", "/api/runs", { workflowId, ...chosen() });
+    const sent = modelChosen && model.value ? model.value : null;
+    const answer = await act("POST", "/api/runs", { workflowId, ...chosen(), ...(sent ? { model: sent } : {}) });
     if (!answer.ok) return;
+    if (sent) {
+      modelChosen = false;
+      document.dispatchEvent(new Event("workflows-changed"));
+    }
     await reloadPlaces();
     dirty = false;
     show([answer.body, ...runs.filter((item) => item.id !== answer.body.id)]);
@@ -389,6 +416,16 @@ export async function openRun(workflowId) {
   });
   button("save").addEventListener("click", async () => {
     if (!run || !(await saveNamed())) return;
+    // A changed model is kept for the harnesses' next conversations; the run goes on.
+    if (modelChosen && model.value) {
+      try {
+        await keepModel(workflowId, model.value);
+        modelChosen = false;
+      } catch (failure) {
+        error.textContent = failure.message ?? "The model could not be kept.";
+        return;
+      }
+    }
     const answer = await act("PATCH", `/api/runs/${run.id}`, chosen());
     await reloadPlaces();
     if (!answer.ok) return;
