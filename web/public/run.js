@@ -7,8 +7,10 @@
 // the engine (web/run-nodes.mjs), and when the last one has answered, the turn comes back to the user who wrote.
 // While harnesses work, the user may queue messages, which go out when the turn comes back, steer a queued one
 // into the harnesses' work, or stop them. A user node with no arrow out is where a workflow ends: an answer that
-// reaches it finishes the run, and shows there as its result.
-import { uniqueLabel } from "./workflow.js";
+// reaches it finishes the run, and shows there as its result. A harness with an arrow to itself works on its own
+// answers again and again: such a run ends only when the user stops it. A run keeps its newest `LIMITS.messages`
+// messages, and pauses when harness answers keep failing (`ERRORS_BEFORE_PAUSE`).
+import { isLoop, uniqueLabel } from "./workflow.js";
 
 export const LIMITS = { name: 120, text: 16000, messages: 1000, folder: 1024, queue: 20, context: 4000, interactions: 200, feedback: 4000, attachments: 10, imageBytes: 5 * 1024 * 1024, fileChars: 1024 * 1024, attachmentName: 200 };
 /** The images a message may carry, by type; any other file goes as text, or not at all. */
@@ -29,6 +31,73 @@ export function normalizeAttachments(value) {
     kept.push({ id: item.id, name: item.name, kind: item.kind, ...(item.kind === "image" ? { mimeType: item.mimeType } : {}), size: Number.isInteger(item.size) && item.size >= 0 ? item.size : 0 });
   }
   return kept;
+}
+
+/** How many harness answers in a row may be errors that go on to a harness before the run pauses. */
+export const ERRORS_BEFORE_PAUSE = 3;
+/** What the journal says when a run pauses after `ERRORS_BEFORE_PAUSE` errors in a row. */
+export const PAUSED_AFTER_ERRORS = "Paused: three answers in a row were errors. Resume the run to try again.";
+
+/** What the journal says when a run pauses because the user stopped the own agent of a harness that loops. */
+export const pausedAfterStop = (label) => `Paused: ${label} was stopped. Resume the run to start its next cycle.`;
+
+/** The number of a message's id, `m<n>`, or 0. */
+const numberOf = (id) => Number(/^m(\d+)$/.exec(id ?? "")?.[1] ?? 0);
+
+/**
+ * The run's messages with `added` after them, each given the next id, the oldest dropped beyond `LIMITS.messages`.
+ * Ids keep increasing when old messages are gone: the next is one more than the last message's number.
+ */
+export function withMessages(messages, ...added) {
+  let next = Math.max(numberOf(messages.at(-1)?.id), messages.length) + 1;
+  const all = [...messages, ...added.map((message) => ({ id: `m${next++}`, ...message }))];
+  return all.length > LIMITS.messages ? all.slice(all.length - LIMITS.messages) : all;
+}
+
+/** Whether a message is a harness's answer: what it said when its work ended, asked for or not. */
+const isAnswer = (message, kinds) => kinds.get(message.from) === "harness" && !message.notice && !message.note && !message.show && !message.steer && !(message.scheduled && !message.unasked);
+
+/**
+ * How many harness answers in a row, counting back from the run's newest message, are errors. Notices, notes, shows,
+ * and the users' messages do not break the row; an answer that is not an error does, and so does the notice of a
+ * pause the row caused.
+ */
+export function errorsInARow(run) {
+  const kinds = new Map(run.workflow.nodes.map((node) => [node.id, node.kind]));
+  let count = 0;
+  for (let index = run.messages.length - 1; index >= 0; index--) {
+    const message = run.messages[index];
+    if (message.pausedAfterErrors) break;
+    if (!isAnswer(message, kinds)) continue;
+    if (!message.error) break;
+    count++;
+  }
+  return count;
+}
+
+/**
+ * A run whose newest answer, an error going on to a harness, is the `ERRORS_BEFORE_PAUSE`th error in a row pauses,
+ * and the journal says so; Resume sends the waiting harnesses their input again. Other runs are returned as they are.
+ */
+function pauseAfterErrors(run, nodeId, at) {
+  const kinds = new Map(run.workflow.nodes.map((node) => [node.id, node.kind]));
+  const answer = run.messages.at(-1);
+  if (run.status !== "running" || !answer?.error || !answer.to.some((id) => kinds.get(id) === "harness")) return run;
+  if (errorsInARow(run) < ERRORS_BEFORE_PAUSE) return run;
+  const notice = { from: nodeId, to: usersOf(run, nodeId), text: PAUSED_AFTER_ERRORS, at, notice: "warn", pausedAfterErrors: true };
+  return { ...run, status: "paused", messages: withMessages(run.messages, notice) };
+}
+
+/**
+ * A run whose newest answer says the user stopped a harness, and goes back to that harness along its arrow to itself,
+ * pauses, and the journal says so: the stop is not undone by the next cycle at once. Resume starts that cycle.
+ */
+function pauseAfterStop(run, nodeId, at) {
+  const answer = run.messages.at(-1);
+  if (run.status !== "running" || !answer?.stopped || !answer.to.includes(nodeId)) return run;
+  const label = run.workflow.nodes.find((node) => node.id === nodeId)?.label || nodeId;
+  const notice = { from: nodeId, to: usersOf(run, nodeId), text: pausedAfterStop(label), at, notice: "warn" };
+  return { ...run, status: "paused", messages: withMessages(run.messages, notice) };
 }
 
 /** A message's text, or what stands for it when only attachments carry it. */
@@ -153,8 +222,8 @@ export function steerMessage(run, id, at = new Date().toISOString()) {
   if (run.status !== "running" || !run.waitingOn.length) return { error: "No harness is working to steer." };
   if (item.attachments?.length) return { error: "A message with attachments goes when the turn comes back; it cannot be steered." };
   const from = speakerOf(run);
-  const sent = { id: `m${run.messages.length + 1}`, from, to: [...run.waitingOn], text: item.text, at, steer: true };
-  return { run: { ...run, queue: run.queue.filter((entry) => entry.id !== id), messages: [...run.messages, sent] }, nodes: [...run.waitingOn] };
+  const sent = { from, to: [...run.waitingOn], text: item.text, at, steer: true };
+  return { run: { ...run, queue: run.queue.filter((entry) => entry.id !== id), messages: withMessages(run.messages, sent) }, nodes: [...run.waitingOn] };
 }
 
 /**
@@ -165,9 +234,8 @@ export function nodeMessage(run, nodeId, text, at = new Date().toISOString()) {
   const message = typeof text === "string" ? text.trim() : "";
   if (!message || message.length > LIMITS.text) return { error: `Write a message of 1 to ${LIMITS.text} characters.` };
   if (run.status !== "running" || !run.waitingOn.includes(nodeId)) return { error: "This harness is not working now." };
-  if (run.messages.length >= LIMITS.messages) return { error: "The run holds as many messages as it can." };
   const from = speakerOf(run) ?? nodeId;
-  return { run: { ...run, messages: [...run.messages, { id: `m${run.messages.length + 1}`, from, to: [nodeId], text: message, at, steer: true }] } };
+  return { run: { ...run, messages: withMessages(run.messages, { from, to: [nodeId], text: message, at, steer: true }) } };
 }
 
 /**
@@ -178,8 +246,7 @@ export function harnessNote(run, nodeId, text, at = new Date().toISOString()) {
   const note = typeof text === "string" ? text.trim() : "";
   if (!note || note.length > LIMITS.text) return { error: `Write a note of 1 to ${LIMITS.text} characters.` };
   if (run.status !== "running" || !run.waitingOn.includes(nodeId)) return { error: "This harness is not working now." };
-  if (run.messages.length >= LIMITS.messages) return { error: "The run holds as many messages as it can." };
-  return { run: { ...run, messages: [...run.messages, { id: `m${run.messages.length + 1}`, from: nodeId, to: usersOf(run, nodeId), text: note, at, note: true }] } };
+  return { run: { ...run, messages: withMessages(run.messages, { from: nodeId, to: usersOf(run, nodeId), text: note, at, note: true }) } };
 }
 
 /** The users a harness's arrows reach, else every user of the run: who hears what the harness says on its own. */
@@ -196,19 +263,24 @@ function usersOf(run, nodeId) {
 export function harnessNotice(run, nodeId, text, { level = "info", at = new Date().toISOString() } = {}) {
   const notice = typeof text === "string" ? text.trim().slice(0, LIMITS.text) : "";
   if (!notice) return { error: "A notice needs text." };
-  if (run.messages.length >= LIMITS.messages) return { error: "The run holds as many messages as it can." };
   if (run.messages.some((m) => m.from === nodeId && m.notice && m.text === notice)) return { run };
-  return { run: { ...run, messages: [...run.messages, { id: `m${run.messages.length + 1}`, from: nodeId, to: usersOf(run, nodeId), text: notice, at, notice: level === "warn" || level === "error" ? level : "info" }] } };
+  return { run: { ...run, messages: withMessages(run.messages, { from: nodeId, to: usersOf(run, nodeId), text: notice, at, notice: level === "warn" || level === "error" ? level : "info" }) } };
 }
 
 /**
  * A harness asks the user something: an approval of a tool call or questions. The run holds it, open, until it is
- * answered or closed. `request` is the engine's interaction event.
+ * answered or closed. `request` is the engine's interaction event. A run holds at most `LIMITS.interactions`: the
+ * oldest closed one makes room for a new one, and ids keep increasing.
  */
 export function openInteraction(run, nodeId, request, at = new Date().toISOString()) {
-  const interactions = run.interactions ?? [];
-  if (interactions.length >= LIMITS.interactions) return { error: "The run holds as many questions as it can." };
-  const id = `x${interactions.length + 1}`;
+  let interactions = run.interactions ?? [];
+  if (interactions.length >= LIMITS.interactions) {
+    const oldest = interactions.findIndex((item) => item.outcome);
+    if (oldest < 0) return { error: "The run holds as many questions as it can." };
+    interactions = interactions.filter((_, index) => index !== oldest);
+  }
+  const last = Math.max(0, ...(run.interactions ?? []).map((item) => Number(/^x(\d+)$/.exec(item.id)?.[1] ?? 0)));
+  const id = `x${Math.max(last, (run.interactions ?? []).length) + 1}`;
   const asked = {
     id,
     node: nodeId,
@@ -271,14 +343,15 @@ export function flushQueue(run) {
 
 /**
  * The user stops the harnesses at work. Each says it was stopped, and the turn goes to the speaker; a workflow
- * without users pauses instead, and Resume sets the harnesses to work again. Queued messages then go out.
+ * without users, or whose speaker is an end (a user with no arrow out, who could not write), pauses instead, and
+ * Resume sets the harnesses to work again. Queued messages then go out.
  */
 export function interruptRun(run, at = new Date().toISOString()) {
   if (run.status !== "running" || !run.waitingOn.length) return { error: "No harness is working." };
   const speaker = speakerOf(run);
-  if (!speaker) return { run: { ...run, status: "paused" } };
-  const stopped = run.waitingOn.map((nodeId, index) => ({ id: `m${run.messages.length + 1 + index}`, from: nodeId, to: [speaker], text: "Stopped by the user.", at, stopped: true }));
-  return { run: flushQueue({ ...run, waitingOn: [], turn: speaker, replyTo: null, messages: [...run.messages, ...stopped] }) };
+  if (!speaker || isEnd(run.workflow, speaker)) return { run: { ...run, status: "paused" } };
+  const stopped = run.waitingOn.map((nodeId) => ({ from: nodeId, to: [speaker], text: "Stopped by the user.", at, stopped: true }));
+  return { run: flushQueue({ ...run, waitingOn: [], turn: speaker, replyTo: null, messages: withMessages(run.messages, ...stopped) }) };
 }
 
 /**
@@ -291,17 +364,16 @@ export function sendFromUser(run, text, at = new Date().toISOString(), { context
   if (run.status !== "running") return { error: "The run is not running." };
   if (!run.turn) return { error: "It is not the user's turn." };
   if (!message || message.length > LIMITS.text) return { error: `Write a message of 1 to ${LIMITS.text} characters.` };
-  if (run.messages.length >= LIMITS.messages) return { error: "The run holds as many messages as it can." };
   const workflow = run.workflow;
   const to = targetsOf(workflow, run.turn);
   if (!to.length) return { error: "No arrow leaves this user, so the message has nowhere to go." };
   const kinds = new Map(workflow.nodes.map((node) => [node.id, node.kind]));
   const harnesses = to.filter((id) => kinds.get(id) === "harness");
-  const sent = { id: `m${run.messages.length + 1}`, from: run.turn, to, text: message, at, ...(context ? { context: context.slice(0, LIMITS.context) } : {}), ...(attachments.length ? { attachments } : {}) };
+  const sent = { from: run.turn, to, text: message, at, ...(context ? { context: context.slice(0, LIMITS.context) } : {}), ...(attachments.length ? { attachments } : {}) };
   const next = harnesses.length
     ? { turn: null, waitingOn: harnesses, replyTo: run.turn }
     : { turn: to.find((id) => kinds.get(id) === "user") ?? null, waitingOn: [], replyTo: null };
-  return { run: { ...run, ...next, messages: [...run.messages, sent] } };
+  return { run: { ...run, ...next, messages: withMessages(run.messages, sent) } };
 }
 
 /**
@@ -312,8 +384,10 @@ export function sendFromUser(run, text, at = new Date().toISOString(), { context
  * run has finished; so has a run whose answer reached an end (a user with no arrow out), and a run whose outcome
  * was set (the Workflow Wizard's, when it has built the workflow). `error` marks an answer that says why the
  * harness could not work. With `handover`, the text is the plan the user approved for a new session, and it follows
- * the harness's plan arrows instead, whoever asked. Queued messages go out when a user's turn comes. Returns the new run, or an error
- * message. Only the runtime calls this.
+ * the harness's plan arrows instead, whoever asked. A harness with an arrow to itself is waited on again, and works on
+ * its own answer, even when the answer also goes back to a user. An error that goes on to a harness may pause the run
+ * (`ERRORS_BEFORE_PAUSE`). Queued messages go out when a user's turn comes. Returns the new run, or an error message.
+ * Only the runtime calls this.
  */
 export function harnessAnswer(run, nodeId, text, at = new Date().toISOString(), { error = false, stopped = false, handover = false } = {}) {
   if (!run.waitingOn.includes(nodeId)) return { error: "The run is not waiting on this node." };
@@ -322,15 +396,18 @@ export function harnessAnswer(run, nodeId, text, at = new Date().toISOString(), 
   let waitingOn = run.waitingOn.filter((id) => id !== nodeId);
   let replyTo = run.replyTo;
   let to;
-  if (!handover && run.replyTo && kinds.get(run.replyTo) === "user" && run.messages.some((m) => m.from === run.replyTo && m.to.includes(nodeId))) {
-    to = [run.replyTo];
+  // The answer goes back to the user whose message the harness works on: the newest input it was sent.
+  if (!handover && run.replyTo && kinds.get(run.replyTo) === "user" && inputMessage(run, nodeId)?.from === run.replyTo) {
+    const loops = run.workflow.edges.some((edge) => edge.from === nodeId && isLoop(edge, kinds));
+    to = loops ? [run.replyTo, nodeId] : [run.replyTo];
+    if (loops) waitingOn = [...waitingOn, nodeId];
   } else {
     to = handover ? planTargetsOf(run.workflow, nodeId) : targetsOf(run.workflow, nodeId);
     const harnesses = to.filter((id) => kinds.get(id) === "harness" && !waitingOn.includes(id));
     waitingOn = [...waitingOn, ...harnesses];
     replyTo = replyTo ?? to.find((id) => kinds.get(id) === "user") ?? null;
   }
-  const answer = { id: `m${run.messages.length + 1}`, from: nodeId, to, text: message, at, ...(error ? { error: true } : {}), ...(stopped ? { stopped: true } : {}), ...(handover ? { handover: true } : {}) };
+  const answer = { from: nodeId, to, text: message, at, ...(error ? { error: true } : {}), ...(stopped ? { stopped: true } : {}), ...(handover ? { handover: true } : {}) };
   const done = !waitingOn.length;
   const ended = done && (!replyTo || isEnd(run.workflow, replyTo) || Boolean(run.outcome));
   const turn = done && !ended ? replyTo : done ? null : run.turn;
@@ -340,9 +417,9 @@ export function harnessAnswer(run, nodeId, text, at = new Date().toISOString(), 
     turn,
     replyTo: done ? null : replyTo,
     status: ended && run.status !== "stopped" ? "finished" : run.status,
-    messages: [...run.messages, answer],
+    messages: withMessages(run.messages, answer),
   };
-  return { run: flushQueue(next) };
+  return { run: flushQueue(pauseAfterStop(pauseAfterErrors(next, nodeId, at), nodeId, at)) };
 }
 
 /**
@@ -353,16 +430,23 @@ export function inputFor(run, nodeId) {
   return inputMessageFor(run, nodeId).text;
 }
 
+/** The newest message a node was sent to work on, or null: steers, notes, notices, shows, and schedules are not. */
+function inputMessage(run, nodeId) {
+  return run.messages.findLast((m) => m.to.includes(nodeId) && !m.steer && !m.scheduled && !m.show && !m.notice && !m.note) ?? null;
+}
+
 /**
- * What a harness the run waits on is working on, with the attachments it carries: `{ text, attachments }`. A
- * message that only stands for its attachments gives them with no text of its own.
+ * What a harness the run waits on is working on, with the attachments it carries: `{ text, attachments, fresh }`. A
+ * message that only stands for its attachments gives them with no text of its own. `fresh` says the message came
+ * along an arrow that starts a new conversation; the run's opening words never do.
  */
 export function inputMessageFor(run, nodeId) {
-  const message = [...run.messages].reverse().find((m) => m.to.includes(nodeId) && !m.steer && !m.scheduled && !m.show && !m.notice && !m.note);
-  if (!message) return { text: START_TEXT, attachments: [] };
+  const message = inputMessage(run, nodeId);
+  if (!message) return { text: START_TEXT, attachments: [], fresh: false };
   const attachments = message.attachments ?? [];
   const own = attachments.length && message.text === bodyOf("", attachments) ? "" : message.text;
-  return { text: message.context ? `${own}\n\n${message.context}`.trim() : own, attachments };
+  const fresh = !message.handover && run.workflow.edges.some((edge) => edge.from === message.from && edge.to === nodeId && edge.on !== "plan" && edge.fresh === true);
+  return { text: message.context ? `${own}\n\n${message.context}`.trim() : own, attachments, fresh };
 }
 
 /**
@@ -371,9 +455,8 @@ export function inputMessageFor(run, nodeId) {
  * message is nobody's input.
  */
 export function scheduledMessage(run, nodeId, { schedule, text }, at = new Date().toISOString()) {
-  if (run.messages.length >= LIMITS.messages) return { error: "The run holds as many messages as it can." };
   const said = String(text ?? "").trim().slice(0, LIMITS.text) || "(no text)";
-  return { run: { ...run, messages: [...run.messages, { id: `m${run.messages.length + 1}`, from: nodeId, to: [nodeId], text: said, at, scheduled: { id: String(schedule?.id ?? ""), title: String(schedule?.title ?? "").slice(0, 200) } }] } };
+  return { run: { ...run, messages: withMessages(run.messages, { from: nodeId, to: [nodeId], text: said, at, scheduled: { id: String(schedule?.id ?? ""), title: String(schedule?.title ?? "").slice(0, 200) } }) } };
 }
 
 /**
@@ -383,10 +466,9 @@ export function scheduledMessage(run, nodeId, { schedule, text }, at = new Date(
  */
 export function unaskedAnswer(run, nodeId, text, at = new Date().toISOString(), { error = false, scheduled = null } = {}) {
   if (run.status === "stopped" || run.status === "finished") return { error: "The run has ended." };
-  if (run.messages.length >= LIMITS.messages) return { error: "The run holds as many messages as it can." };
   const kinds = new Map(run.workflow.nodes.map((node) => [node.id, node.kind]));
   const to = targetsOf(run.workflow, nodeId);
-  const answer = { id: `m${run.messages.length + 1}`, from: nodeId, to, text: (typeof text === "string" ? text.trim() : "").slice(0, LIMITS.text) || "(no answer)", at, unasked: true, ...(error ? { error: true } : {}), ...(scheduled ? { scheduled } : {}) };
+  const answer = { from: nodeId, to, text: (typeof text === "string" ? text.trim() : "").slice(0, LIMITS.text) || "(no answer)", at, unasked: true, ...(error ? { error: true } : {}), ...(scheduled ? { scheduled } : {}) };
   const harnesses = to.filter((id) => kinds.get(id) === "harness" && !run.waitingOn.includes(id));
   const user = to.find((id) => kinds.get(id) === "user") ?? null;
   const waitingOn = [...run.waitingOn, ...harnesses];
@@ -397,7 +479,7 @@ export function unaskedAnswer(run, nodeId, text, at = new Date().toISOString(), 
     const ended = !turn || isEnd(run.workflow, turn);
     next = { waitingOn, turn: ended ? null : turn, replyTo: null, status: ended ? "finished" : run.status };
   }
-  return { run: flushQueue({ ...run, ...next, messages: [...run.messages, answer] }) };
+  return { run: flushQueue(pauseAfterErrors({ ...run, ...next, messages: withMessages(run.messages, answer) }, nodeId, at)) };
 }
 
 /**
@@ -430,8 +512,7 @@ export function harnessShow(run, nodeId, show, at = new Date().toISOString()) {
     kept = { kind: "html", title, htmlId: show.htmlId, network: show.network === true, bytes: Number.isInteger(show.bytes) ? show.bytes : 0 };
     text = `Page: ${title ?? "untitled"}`;
   } else return { error: "Nothing to show." };
-  if (run.messages.length >= LIMITS.messages) return { error: "The run holds as many messages as it can." };
-  return { run: { ...run, messages: [...run.messages, { id: `m${run.messages.length + 1}`, from: nodeId, to: usersOf(run, nodeId), text, at, show: kept }] } };
+  return { run: { ...run, messages: withMessages(run.messages, { from: nodeId, to: usersOf(run, nodeId), text, at, show: kept }) } };
 }
 
 /** What a workflow that starts at a harness tells that harness. */

@@ -6,6 +6,7 @@ LittleWhale builds and runs agentic workflows whose nodes are whole agent harnes
 
 - **Log every development** in the [development log](.agents/notes/README.md): one entry per change that alters behavior, structure, or tooling, in the same commit.
 - **Keep the user guide current.** A change that alters what a user sees or does (a view, a form field, a button, a default, a preset, an option group, a tool family, a file LittleWhale writes) updates the matching page of the [user guide](docs/README.md) in the same commit. [Maintaining this guide](docs/README.md#maintaining-this-guide) says which page covers what.
+- **One change per pull request, made as [DEVELOPMENT.md](DEVELOPMENT.md) says:** test first, with its documentation and log entry, under a title that says what the change does and a description with Problem, Change, Tests, and Notes.
 - **Version frozen at `1.0.0`:** no version bumps, release tags, or upgrade guides until the maintainer starts SemVer releases.
 - **English only** for code, comments, documentation, records, and UI copy.
 - **Licenses stay with their code.** LittleWhale's own code is AGPL-3.0 ([LICENSE](LICENSE)). Each vendored tree keeps its own license file and notices; never relicense or strip them.
@@ -22,6 +23,7 @@ A commit is authored by the person who asked for the change, and every agent tha
 | GitHub Copilot | `Copilot <198982749+Copilot@users.noreply.github.com>` | `Co-authored-by: Copilot <198982749+Copilot@users.noreply.github.com>` |
 | Cursor | `Cursor Agent <cursoragent@cursor.com>` | `Co-authored-by: Cursor <cursoragent@cursor.com>` |
 | DeepSeek Harness | `DeepSeek Harness <288162816+deepseek-harness@users.noreply.github.com>` | `Co-authored-by: DeepSeek Harness <288162816+deepseek-harness@users.noreply.github.com>` |
+| LittleWhale's own agents, such as the [Self-Improvement](docs/self-improvement.md) workflow's | `LittleWhale <agent@littlewhale.invalid>` | `Co-authored-by: LittleWhale <agent@littlewhale.invalid>` |
 
 
 Place the trailers after a blank line at the end of the commit message. Preserve the trailers when preparing a squash commit.
@@ -37,10 +39,11 @@ prompts/       prompt library shown in the Web interface; prompts/vendor holds v
 agents/        predefined agents shown in the Web interface; agents/littlewhale holds LittleWhale's own, one subfolder per group, such as the Workflow Wizard and Little Coder
 swarms/        predefined swarms, in swarms/littlewhale
 harnesses/     predefined harnesses, in harnesses/littlewhale
-workflows/     predefined workflows, in workflows/littlewhale, such as the Workflow Wizard's and Little Coder's
+workflows/     predefined workflows, in workflows/littlewhale, such as the Workflow Wizard's, Little Coder's, and Self-Improvement's
 tools/         tool library shown in the Web interface, one tool per job; tools/vendor holds the tools kept as other projects define them, by category, each folder with its license; tools/littlewhale holds LittleWhale's own and merged ones; tools/consolidation.json records what became of the others
 engine/        Little Whale Harness, the engine that runs a harness; start at engine/README.md, follow engine/docs/contributing.md when changing it, and run `npm run docs` after changing a feature or a tool (it writes engine/docs/options.md and tools.md)
 docs/          the user guide: how to use LittleWhale from the Web interface (see the standing order above)
+DEVELOPMENT.md how a change and its pull request are made, for people and agents alike
 web/           the Web interface, whose runs work on the engine; `npm test` at the root runs its tests and the engine's unit tests, `npm run test:e2e` the engine's end-to-end tests and the Web's, in web/tests/e2e
 .agents/
   notes/       development log of LittleWhale

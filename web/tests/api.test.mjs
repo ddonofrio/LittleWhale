@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createEngine } from "../../engine/index.mjs";
+import { SELF_IMPROVEMENT, WIZARD } from "../builtins.mjs";
 
 const port = 20000 + Math.floor(Math.random() * 20000);
 const base = `http://127.0.0.1:${port}`;
@@ -90,7 +91,7 @@ test("predefined items show in LittleWhale's folder, then in each project's unde
   for (const kind of ["agents", "swarms", "harnesses", "workflows"]) {
     const items = (await callRaw("GET", `/api/${kind}`)).body[kind].filter((item) => item.builtin);
     assert.equal(items[0].folder[0], "LittleWhale", `${kind}: LittleWhale's own come first`);
-    assert.deepEqual([...new Set(items.filter((item) => item.folder[0] === "LittleWhale").map((item) => item.folder[1]))], ["Little Coder", "Workflow Wizard"], `${kind}: one folder per group`);
+    assert.deepEqual([...new Set(items.filter((item) => item.folder[0] === "LittleWhale").map((item) => item.folder[1]))], ["Little Coder", "Self-Improvement", "Workflow Wizard"], `${kind}: one folder per group`);
     const projects = [...new Set(items.filter((item) => item.folder[0] === "Vendor").map((item) => item.folder[1]))];
     assert.deepEqual(projects, ["DeepSeek Harness", "Kilo", "Unsloth Studio"], `${kind}: one folder per project`);
   }
@@ -298,7 +299,7 @@ test("workflows are added, listed, changed, reordered, and removed, and forget d
   const swarm = (await call("POST", "/api/swarms", { name: "Flowing", agents: [{ agentId: coder.id }] })).body;
   const harness = (await call("POST", "/api/harnesses", { name: "Runner", swarmIds: [swarm.id] })).body;
   const predefined = (await callRaw("GET", "/api/workflows")).body.workflows.filter((workflow) => workflow.builtin);
-  assert.deepEqual(predefined.filter((workflow) => workflow.folder[0] === "LittleWhale").map((workflow) => [workflow.name, workflow.builtin]), [["Little Coder Plan then Code", true], ["Little Coder", true], ["Workflow Wizard", true]]);
+  assert.deepEqual(predefined.filter((workflow) => workflow.folder[0] === "LittleWhale").map((workflow) => [workflow.name, workflow.builtin]), [["Little Coder Plan then Code", true], ["Little Coder", true], ["Self-Improvement", true], ["Workflow Wizard", true]]);
   assert.equal((await call("PUT", `/api/workflows/${predefined[0].id}`, { name: "Mine" })).status, 403);
   assert.equal((await call("DELETE", `/api/workflows/${predefined[0].id}`)).status, 403);
   const nodes = [
@@ -458,6 +459,37 @@ test("the wizard offers LittleWhale's own folder and refuses what cannot start",
   const unknown = await callRaw("POST", "/api/wizard", { providerId: "99999999-9999-4999-8999-999999999999", modelId: "m", folder: wizard.folder, goal: "Compare agents" });
   assert.equal(unknown.status, 404);
   assert.equal((await callRaw("POST", "/api/wizard/99999999-9999-4999-8999-999999999999/finish", { workflowId: "99999999-9999-4999-8999-999999999999" })).status, 404);
+});
+
+test("every Self-Improvement agent runs on the model chosen for it, and the wizard's agent on the wizard's", async () => {
+  const listed = async () => new Map((await callRaw("GET", "/api/agents")).body.agents.map((agent) => [agent.id, agent]));
+  const qwen = { providerId: "99999999-9999-4999-8999-999999999999", modelId: "qwen3", name: "Qwen3", vendor: "Qwen", providerName: "Local", effort: null };
+  const llama = { ...qwen, modelId: "llama", name: "Llama", vendor: "Meta" };
+  let agents = await listed();
+  for (const id of SELF_IMPROVEMENT.agentIds) {
+    assert.ok(agents.has(id), `the Self-Improvement agent ${id} is listed`);
+    assert.deepEqual(agents.get(id).models, [], "no model before one is chosen");
+  }
+  await writeFile(join(home, "self-improvement.json"), JSON.stringify({ model: qwen }));
+  await writeFile(join(home, "wizard.json"), JSON.stringify({ model: llama }));
+  agents = await listed();
+  for (const id of SELF_IMPROVEMENT.agentIds) assert.deepEqual(agents.get(id).models.map((model) => model.modelId), ["qwen3"]);
+  assert.deepEqual(agents.get(WIZARD.agentId).models.map((model) => model.modelId), ["llama"]);
+  await rm(join(home, "self-improvement.json"));
+  await rm(join(home, "wizard.json"));
+});
+
+test("Self-Improvement offers its folders and refuses a model it cannot check", async () => {
+  const state = (await callRaw("GET", "/api/self-improvement")).body;
+  assert.equal(state.run, null);
+  assert.equal(state.minContext, 32000);
+  assert.equal(state.source, fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, ""));
+  assert.deepEqual(state.workingCopy, { folder: join(home, "environments", "littlewhale-self-improvement"), ready: false });
+  assert.equal(state.pullRequests, join(home, "pull-requests"));
+  assert.equal(state.preparing, null);
+  assert.equal((await callRaw("POST", "/api/self-improvement", { providerId: 1 })).status, 400);
+  assert.equal((await callRaw("POST", "/api/self-improvement", { providerId: "99999999-9999-4999-8999-999999999999", modelId: "m" })).status, 404);
+  assert.equal((await callRaw("GET", "/api/self-improvement")).body.preparing, null, "nothing is prepared for a model that cannot run it");
 });
 
 test("a harness keeps its MCP servers and models for other jobs, and its servers' secrets apart, saying only which are set", async () => {

@@ -12,14 +12,18 @@ LittleWhale keeps everything you create in its home folder, `~/.littlewhale`. Se
 | `harnesses.json` | Your harnesses |
 | `workflows.json` | Your workflows |
 | `wizard.json` | The model last chosen for the Workflow Wizard |
+| `self-improvement.json` | The model last chosen for Self-Improvement, which all its agents run on |
+| `self-improvement/setup.log` | The output of the last preparation of Self-Improvement's working copy: copying the code and installing its dependencies |
 | `runs.json` | Runs |
 | `log-groups.json` | Log groups |
 | `environments.json` | Saved environments |
 | `environments/<name>/` | The default folders of new environments |
+| `environments/littlewhale-self-improvement/` | Self-Improvement's working copy: a copy (git clone) of LittleWhale's code, with its dependencies installed, where its agents work. `.git/littlewhale-cloned` in it says the copy completed and `.littlewhale/self-improvement-ready` that it is ready; delete the folder to have it copied again at the next start |
 | `logs/<log group>/<run id>/` | Each run's logs ([Schedules and logs](schedules-and-logs.md#logs)) |
 | `desktop.json` | Icon positions and Favorites |
 | `dsh/` | The agents' sessions (conversations) |
 | `schedules.json` | Tasks agents scheduled |
+| `pull-requests/<repository>/` | Internal pull requests' records, one `.md` and one `.diff` each, with `repository.json` naming the repository ([Pull requests](pull-requests.md)); the harness's **Pull requests folder** may put them elsewhere |
 | `swarm-memory/` | Swarms' episodic memory |
 | `file-history/` | What each turn changed, for **Changes by turn** and revert |
 | `nodes/`, `engine/` | The engine's working files |

@@ -1,0 +1,88 @@
+{
+  "id": "1e0a0160-0000-4000-8000-000000000001",
+  "name": "Self-Improvement",
+  "agents": [
+    {
+      "agentId": "1e0a0150-0000-4000-8000-000000000001",
+      "startOnLaunch": true,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "write"
+      }
+    },
+    {
+      "agentId": "1e0a0151-0000-4000-8000-000000000002",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "write"
+      }
+    },
+    {
+      "agentId": "1e0a0152-0000-4000-8000-000000000003",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "none"
+      }
+    },
+    {
+      "agentId": "1e0a0153-0000-4000-8000-000000000004",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "none"
+      }
+    },
+    {
+      "agentId": "1e0a0154-0000-4000-8000-000000000005",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "write"
+      }
+    },
+    {
+      "agentId": "1e0a0155-0000-4000-8000-000000000006",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "none",
+        "plans": "write"
+      }
+    }
+  ],
+  "switchModel": false,
+  "switchEffort": false,
+  "subagents": {
+    "enabled": true,
+    "agentIds": [
+      "1e0a0151-0000-4000-8000-000000000002",
+      "1e0a0152-0000-4000-8000-000000000003",
+      "1e0a0153-0000-4000-8000-000000000004",
+      "1e0a0154-0000-4000-8000-000000000005",
+      "1e0a0155-0000-4000-8000-000000000006"
+    ],
+    "parallel": 1,
+    "serial": 30,
+    "stopOthers": false
+  },
+  "messaging": false
+}

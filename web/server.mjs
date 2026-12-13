@@ -27,9 +27,10 @@ import { completeAgentOptions, completeOptions, optionRegistry } from "./public/
 import { normalizeSwarm } from "./public/swarm.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { runsApi } from "./runs-api.mjs";
-import { WIZARD, readBuiltins } from "./builtins.mjs";
+import { SELF_IMPROVEMENT, WIZARD, readBuiltins } from "./builtins.mjs";
 import { promptKey } from "./public/agent.js";
 import { wizardApi } from "./wizard-api.mjs";
+import { selfImprovementApi } from "./self-improvement-api.mjs";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
 // The LittleWhale home folder and its state files, set by `startWebServer`.
@@ -42,6 +43,7 @@ let swarmsFile;
 let harnessesFile;
 let workflowsFile;
 let wizardFile;
+let selfImprovementFile;
 let mcpSecretsFile;
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -82,6 +84,7 @@ const startedEngine = () => engine.catch(() => null);
 let harnessRegistry;
 let handleRuns;
 let handleWizard;
+let handleSelfImprovement;
 
 /**
  * Start the server: the engine on the LittleWhale home folder, then HTTP on `host` and `port`. `clock` times the
@@ -101,6 +104,7 @@ export async function startWebServer(options = {}) {
   harnessesFile = join(home, "harnesses.json");
   workflowsFile = join(home, "workflows.json");
   wizardFile = join(home, "wizard.json");
+  selfImprovementFile = join(home, "self-improvement.json");
   mcpSecretsFile = join(home, "mcp-secrets.json");
   engine = import("../engine/index.mjs").then(({ createEngine }) =>
     createEngine({ home, log: (level, message) => level !== "debug" && console.error(`LittleWhale engine (${level}): ${message}`), ...(options.clock ? { clock: options.clock } : {}) }),
@@ -114,8 +118,17 @@ export async function startWebServer(options = {}) {
     runs: handleRuns,
     readProviders: () => readProviders(),
     readWorkflows: () => listWorkflows(),
-    readWizardModel: async () => (await readWizardState()).model ?? null,
+    readWizardModel: () => readChosenModel(wizardFile),
     setWizardModel: (model) => serialize(() => writeState(wizardFile, { model })),
+  });
+  handleSelfImprovement = selfImprovementApi({
+    json,
+    readJson,
+    runs: handleRuns,
+    home,
+    readProviders: () => readProviders(),
+    readModel: () => readChosenModel(selfImprovementFile),
+    setModel: (model) => serialize(() => writeState(selfImprovementFile, { model })),
   });
   const server = createServer(serve);
   await new Promise((resolve, reject) => {
@@ -276,6 +289,7 @@ async function api(req, res, path) {
     return;
   }
   if (await handleWizard(req, res, path)) return;
+  if (await handleSelfImprovement(req, res, path)) return;
   if (await handleRuns(req, res, path)) return;
   if (path.startsWith("/api/providers")) {
     await providersApi(req, res, path);
@@ -390,6 +404,8 @@ async function writeDesktop(desktop) {
  * Folders outside the home folder, such as a run environment the user chose, are left alone.
  */
 async function resetHome({ providers }) {
+  // Self-Improvement's preparation runs git or npm in the home folder: stop it and forget it first.
+  await handleSelfImprovement.reset();
   await handleRuns.reset();
   const entries = await readdir(home).catch((error) => {
     if (error.code === "ENOENT") return [];
@@ -829,31 +845,48 @@ function withToolChanges(saved, made) {
 }
 
 /**
- * The predefined agents (web/builtins.mjs), marked `builtin`, then the user's own. The Workflow Wizard's agent
- * comes without a model: it has the one last chosen in the wizard, kept in wizard.json.
+ * The predefined agents (web/builtins.mjs), marked `builtin`, then the user's own. The agents a dialog launches come
+ * without a model: each has the one last chosen in its dialog (`chosenModels`), or none before one is chosen.
  */
 async function listAgents() {
+  const chosen = await chosenModels();
   const builtins = [];
   for (const value of await readBuiltins("agents")) {
     const fields = toAgentFields(value, { stored: true });
     if (!fields) continue;
-    if (value.id === WIZARD.agentId) {
-      const model = toAgentFields({ models: [(await readWizardState()).model].filter(Boolean) })?.models ?? [];
-      fields.models = model;
-    }
+    if (chosen.has(value.id)) fields.models = toAgentFields({ models: [chosen.get(value.id)].filter(Boolean) })?.models ?? [];
     builtins.push({ id: value.id, ...fields, builtin: true, folder: value.folder });
   }
   return [...builtins, ...(await readAgents())];
 }
 
-/** What the wizard remembers: the model last chosen in it. */
-async function readWizardState() {
+/**
+ * The model of each predefined agent that runs on the model chosen in a dialog, by agent id: the Workflow Wizard's
+ * agent on the wizard's (wizard.json), every Self-Improvement agent on Self-Improvement's (self-improvement.json).
+ * An agent maps to null until its dialog has kept a model.
+ * @returns {Promise<Map<string, object | null>>}
+ */
+async function chosenModels() {
+  const kept = [
+    [wizardFile, [WIZARD.agentId]],
+    [selfImprovementFile, SELF_IMPROVEMENT.agentIds],
+  ];
+  const models = new Map();
+  for (const [file, agentIds] of kept) {
+    const model = await readChosenModel(file);
+    for (const id of agentIds) models.set(id, model);
+  }
+  return models;
+}
+
+/** The model a dialog kept in its file (`{model}`), or null. */
+async function readChosenModel(file) {
   try {
-    const stored = JSON.parse(await readFile(wizardFile, "utf8"));
-    return { model: stored?.model && typeof stored.model === "object" ? stored.model : null };
+    const stored = JSON.parse(await readFile(file, "utf8"));
+    return stored?.model && typeof stored.model === "object" ? stored.model : null;
   } catch (error) {
     if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
-    return { model: null };
+    return null;
   }
 }
 

@@ -26,7 +26,7 @@ test("a workflow keeps its nodes and arrows, and numbers repeated labels", () =>
       { from: "n3", to: "n1" },
       { from: "n1", to: "n2" },
       { from: "n1", to: "n2" },
-      { from: "n2", to: "n2" },
+      { from: "n3", to: "n3" },
     ],
   });
   assert.equal(workflow.name, "Review");
@@ -110,4 +110,68 @@ test("an arrow carries a harness's answers, or with `on: \"plan\"` the plan it h
     { from: "p", to: "c" },
   ]);
   assert.equal(normalizeWorkflow({ nodes: [{ id: "u", kind: "user" }, { id: "p", kind: "harness", harnessId: HARNESS }], edges: [{ from: "p", to: "u", on: "maybe" }] }), null);
+});
+
+test("a harness may have an arrow to itself, for its answers only; a user may not", () => {
+  const workflow = normalizeWorkflow({
+    name: "Loop",
+    startId: "h",
+    nodes: [
+      { id: "h", kind: "harness", harnessId: HARNESS, label: "Worker" },
+      { id: "u", kind: "user", label: "User" },
+    ],
+    edges: [
+      { from: "h", to: "h", fresh: true },
+      { from: "h", to: "h" },
+      { from: "h", to: "h", on: "plan" },
+      { from: "u", to: "u" },
+      { from: "u", to: "h" },
+    ],
+  });
+  assert.deepEqual(workflow.edges, [
+    { from: "h", to: "h", fresh: true },
+    { from: "u", to: "h" },
+  ]);
+});
+
+test("an arrow that starts a new conversation says `fresh`, only when it carries answers to a harness", () => {
+  const workflow = normalizeWorkflow({
+    name: "Fresh",
+    nodes: [
+      { id: "u", kind: "user" },
+      { id: "a", kind: "harness", harnessId: HARNESS, label: "A" },
+      { id: "b", kind: "harness", harnessId: HARNESS, label: "B" },
+    ],
+    edges: [
+      { from: "u", to: "a", fresh: true },
+      { from: "a", to: "b", fresh: false },
+      { from: "a", to: "b", on: "plan", fresh: true },
+      { from: "b", to: "u", fresh: true },
+      { from: "b", to: "a", fresh: "yes" },
+    ],
+  });
+  assert.deepEqual(workflow.edges, [
+    { from: "u", to: "a", fresh: true },
+    { from: "a", to: "b" },
+    { from: "a", to: "b", on: "plan" },
+    { from: "b", to: "u" },
+    { from: "b", to: "a" },
+  ]);
+  // `fresh` is not part of an arrow's identity: two answer arrows between the same nodes are still one.
+  const twice = normalizeWorkflow({ nodes: [{ id: "a", kind: "harness", harnessId: HARNESS }, { id: "b", kind: "harness", harnessId: HARNESS }], edges: [{ from: "a", to: "b" }, { from: "a", to: "b", fresh: true }] });
+  assert.deepEqual(twice.edges, [{ from: "a", to: "b" }]);
+});
+
+test("an arrow's path runs border to border, shifts aside beside another, and loops from a box's right edge to its top", async () => {
+  const { arrowPath, border } = await import("../public/arrows.js");
+  const a = { x: 0, y: 0, width: 100, height: 40 };
+  const b = { x: 200, y: 0, width: 100, height: 40 };
+  assert.equal(arrowPath(a, b), "M100 20L200 20");
+  assert.deepEqual(border(a, { x: 50, y: 20 }), { x: 50, y: 20 });
+  // Shifted to one side; the arrow back between the same boxes runs on the other.
+  assert.equal(arrowPath(a, b, { shift: 6 }), "M100 26L200 26");
+  assert.equal(arrowPath(b, a, { shift: 6 }), "M200 14L100 14", "the arrow back runs on the other side");
+  const loop = arrowPath(a, a, { self: true });
+  assert.match(loop, /^M100 20C/, "it leaves the right edge at mid-height");
+  assert.match(loop, / 72 0$/, "it comes back in at the top, inside the right edge");
 });

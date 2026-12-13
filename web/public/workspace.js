@@ -1,7 +1,8 @@
-// The workspace brings the wizard, workflows, recent runs, and scheduled tasks together.
+// The workspace brings the wizard, Self-Improvement, workflows, recent runs, and scheduled tasks together.
 import { request } from "/api.js";
 import { openRunView, runStatus, watchRuns } from "/runs.js";
 import { nextDue, scheduleStatus, scheduleTime, watchSchedules } from "/schedules.js";
+import { openSelfImprovement, selfImprovementSvg } from "/self-improvement.js";
 import { openWizard, wizardSvg } from "/wizard.js";
 import { openWorkflowById } from "/workflows.js";
 
@@ -14,9 +15,17 @@ export function renderWorkspace(items, view) {
       <div>
         <h4>Workflow Wizard</h4>
         <p>Describe what you want to build. The wizard puts together the agents, tools, and connections.</p>
-        <button type="button" class="feature-launch">Create a workflow <span aria-hidden="true">↗</span></button>
+        <button type="button" class="feature-launch" data-launch="wizard">Create a workflow <span aria-hidden="true">↗</span></button>
       </div>
       <div class="feature-art" aria-hidden="true">${wizardSvg()}</div>
+    </section>
+    <section class="wizard-feature">
+      <div>
+        <h4>Self-Improvement</h4>
+        <p>Let LittleWhale improve itself, one pull request at a time, until you stop it.</p>
+        <button type="button" class="feature-launch" data-launch="self-improvement">Start Self-Improvement <span aria-hidden="true">↗</span></button>
+      </div>
+      <div class="feature-art" aria-hidden="true">${selfImprovementSvg()}</div>
     </section>
     <div class="overview-lists">
       <section><header><h4>Workflows</h4><button type="button" data-go="workflows" aria-label="View all workflows">View all</button></header>
@@ -27,7 +36,8 @@ export function renderWorkspace(items, view) {
         <div class="overview-rows" data-list="schedules">Loading schedules…</div></section>
     </div>`;
   items.replaceWith(overview);
-  overview.querySelector(".feature-launch").onclick = openWizard;
+  overview.querySelector('[data-launch="wizard"]').onclick = openWizard;
+  overview.querySelector('[data-launch="self-improvement"]').onclick = openSelfImprovement;
   for (const button of overview.querySelectorAll("[data-go]")) {
     button.onclick = () => finder.showLocation(button.dataset.go);
   }

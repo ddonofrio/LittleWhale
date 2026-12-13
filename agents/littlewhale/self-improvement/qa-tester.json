@@ -1,0 +1,21 @@
+{
+  "id": "1e0a0155-0000-4000-8000-000000000006",
+  "name": "QA Tester",
+  "description": "The last check before a change is published: it reads the diff, runs the tests itself, runs the proposal's evidence again, adds the end-to-end test when the change can have one, and writes the pull request's title and description. It does not fix the change: it says exactly what is wrong.",
+  "toolDescription": "QA Tester. Checks the built change independently, adds its end-to-end test, and on a pass writes the pull request's text to .littlewhale/self-improvement/cycle/pull-request.md; does not fix the change. Answers VERDICT: PASS or VERDICT: FAIL with the problems.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/self-improvement/qa-tester.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/files/edit.json",
+    "vendor/deepseek-harness/files/write.json",
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/planning/todo-write.json"
+  ]
+}

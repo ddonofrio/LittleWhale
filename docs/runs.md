@@ -37,7 +37,7 @@ A run in progress has an **icon on the desktop** with its state and how long it 
 
 ### Left: the journal
 
-The journal is the conversation, newest first.
+The journal is the conversation, newest first. It keeps the run's newest 1000 messages: in a run that goes on and on, such as a [loop](workflows.md#an-arrow-from-a-harness-to-itself), the oldest give way to new ones.
 
 - **At the top, what is happening now**: what each model is writing as it writes it (its thinking, its text, and the tool calls it is writing), or what a harness at work is doing.
 - **Then the queue and the messages**: yours in bubbles on the right, the harnesses' answers on the left, rendered as Markdown. An answer that says why a harness could not work shows in red.
@@ -47,7 +47,7 @@ The journal is the conversation, newest first.
 - **Enter** sends; **Shift+Enter** starts a new line.
 - The **paperclip**, or dropping files on the composer, attaches images (PNG, JPEG, GIF, WebP) and text files, up to ten. Attachments show under the message and open as they were attached.
 - Type **`/`** for the commands that work in the harnesses your message would reach: control commands, the harness's command files, and its skills. Pick one with the arrows and Enter or Tab, or a click.
-- While harnesses work, the send button becomes a **stop button**, and **Escape** does the same: it interrupts their work, the turn comes back to you, and the conversations are kept.
+- While harnesses work, the send button becomes a **stop button**, and **Escape** does the same: it interrupts their work, the turn comes back to you, and the conversations are kept. When the user who would get the turn is an end (no arrow leaves it), the run pauses instead, and **Resume** sets the harnesses to work again.
 
 #### The queue
 
@@ -55,7 +55,8 @@ A message you write while harnesses work waits in a queue (up to 20):
 
 - **Steer** sends it to the working harnesses now; they read it at their next step, within the same turn. A message with attachments cannot be steered.
 - **Delete** drops it.
-- When the turn comes back to you, the first queued message goes out.
+- When the turn comes back to you, the first queued message goes out. In a loop (a harness with an arrow to itself) the turn does not come back while it runs: **Steer** the message, or stop the harnesses, to have it go out.
+- A message steered while a harness is starting a new conversation goes out with that conversation's first message.
 
 #### Whose journal
 
@@ -176,6 +177,14 @@ Notes from the engine about a harness, such as an option it ignored or a tool it
 
 A harness may start a turn on its own: a [scheduled task](schedules-and-logs.md#schedules) came due, a background job finished and woke its agent, or a goal went into its next round. The journal shows a scheduled task's message under its schedule's name, and the answer follows the harness's arrows like any answer no user asked for.
 
+## When answers keep failing
+
+When a harness's answer is an error (no credit, a provider down) that would go on to a harness, and it is the third harness answer in a row that is an error, the run **pauses** instead of trying again at once, and the journal says: *Paused: three answers in a row were errors. Resume the run to try again.* Notices, notes, and what agents show do not break the row; an answer that is not an error does. **Resume** sends the waiting harnesses their input again, and the count starts over. Errors that go back to a user never pause the run: the turn is yours.
+
+Stopping the own agent of a harness that has an arrow to itself (the stop button with that harness selected) pauses the run too, so the stop is not undone by the next cycle at once. The journal says so, for a harness named Worker: *Paused: Worker was stopped. Resume the run to start its next cycle.* **Resume** starts it, with the stopped answer as its message.
+
 ## Continuity
 
 Each harness keeps its conversation in a session saved with the run, so a harness remembers the conversation, and a run continues after the server restarts. Restart, Stop, and moving a run to another folder close its harnesses; the next message opens them again. Approvals left open when the server stops close as withdrawn.
+
+A message that comes along an arrow that [starts a new conversation](workflows.md#arrows-that-start-a-new-conversation) closes the harness and opens it on a new session, which the run saves in place of the old one. From then on the canvas shows the agents of the new conversation only, and the harness's statistics and trace count it alone: the trace of the earlier conversation is [set aside in the run's logs](schedules-and-logs.md#logs), where it stays with the run's other logs until a restart clears the traces.

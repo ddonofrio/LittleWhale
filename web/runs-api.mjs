@@ -1,8 +1,10 @@
 // Runs of workflows, their log groups, and their environments, kept in runs.json, log-groups.json, and
 // environments.json in the LittleWhale home folder. web/public/run.js holds the rules of a run.
 // What a run puts out goes in its log group's folder, <home>/logs/<log group>/<run id>/: run.json (the run as it is
-// now, its chat included), events.jsonl (what happened to it, one line each), and <node>.trace.jsonl (the session
-// events of each harness node's agents). Logs will grow; for now they hold what the run's views need.
+// now, its chat included), events.jsonl (what happened to it, one line each), <node>.trace.jsonl (the session
+// events of each harness node's agents in its current conversation), and conversations/<node>/<n>.trace.jsonl (those
+// of the node's earlier conversations, set aside when an arrow started a new one). Logs will grow; for now they hold
+// what the run's views need.
 // The harnesses of a run work on the engine through run-nodes.mjs: whenever a run is running and waits on harnesses
 // that are not working yet, they are sent what they have to work on. A run holds the approvals and questions its
 // harnesses ask, open until answered, and the notes and notices the engine gives about them, as messages.
@@ -85,7 +87,7 @@ import {
 } from "./public/run.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { createRunNodes, engineNodeId } from "./run-nodes.mjs";
-import { readTrace } from "./trace-log.mjs";
+import { readTrace, traceFile } from "./trace-log.mjs";
 import { agentTree, contextTotals, emptyStats, sumContexts, traceStats } from "./public/trace-stats.js";
 
 const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|interrupt|messages|trace|files|file|insight|live|interactions|attachment|page))?$/;
@@ -206,7 +208,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
   // Traces grow while harnesses work; each is read again only when its file has changed, with what it says.
   const traces = new Map(); // folder/node -> {size, mtime, events, insight}
   async function cachedTrace(folder, nodeId) {
-    const path = join(folder, `${nodeId}.trace.jsonl`);
+    const path = traceFile(folder, nodeId);
     const info = await stat(path).catch(() => null);
     if (!info) return { events: [], insight: null };
     const kept = traces.get(path);
@@ -300,7 +302,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
         const sessions = answer.sessionId ? { ...run.sessions, [nodeId]: answer.sessionId } : run.sessions;
         return { run: { ...answered.run, sessions } };
       });
-      if (result.run) await settle(result.run);
+      if (result.run) await afterAnswer(result.run);
     },
     // The session a node opened on is saved at once, so a restarted server continues it.
     onSession: (runId, nodeId, sessionId) =>
@@ -321,8 +323,10 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     onUnaskedStart: (runId, nodeId, { schedule, text }) => changeRun(runId, `scheduled task for ${nodeId}`, (run) => scheduledMessage(run, nodeId, { schedule, text })),
     onUnaskedAnswer: async (runId, nodeId, answer) => {
       const result = await changeRun(runId, `answer from ${nodeId}, unasked${answer.error ? " (error)" : ""}`, (run) => unaskedAnswer(run, nodeId, answer.text, new Date().toISOString(), { error: answer.error, scheduled: answer.schedule }));
-      if (result.run) await settle(result.run);
+      if (result.run) await afterAnswer(result.run);
     },
+    // A node started a new conversation: what was read of its trace is forgotten, so the views show the new one.
+    onTraceSetAside: (runId, nodeId, file) => traces.delete(file),
     onResearch: (runId, nodeId, data) => {
       const said = researchText(data);
       return said ? changeRun(runId, `research of ${nodeId}`, (run) => harnessNotice(run, nodeId, said, { level: data.phase === "finished" && data.status === "failed" ? "warn" : "info" })) : Promise.resolve();
@@ -415,6 +419,12 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       await Promise.all(writes.map(([id, data]) => writeFile(join(folder, id), data, { mode: 0o600 })));
     }
     return { attachments: kept };
+  }
+
+  /** After an answer: a run the answer paused (errors in a row) takes no scheduled task; any other goes on. */
+  async function afterAnswer(run) {
+    if (run.status === "paused") nodes.holdSchedules(run.id, true);
+    await settle(run);
   }
 
   /** Set every harness the run waits on to work, unless it already does; close the nodes of a run that ended. */
@@ -1009,7 +1019,10 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
     const route = RUN_ROUTE.exec(path);
     if (route && req.method === "DELETE" && !route[2]) {
+      const deleted = (await readRuns()).find((run) => run.id === route[1]);
       await nodes.close(route[1]);
+      // The traces of the nodes' earlier conversations go with the run; its other logs stay.
+      if (deleted) await nodes.forgetConversations(deleted).catch((error) => console.error("LittleWhale: could not remove a run's earlier conversations.", error));
       await serialize(async () => {
         const runs = await readRuns();
         await writeState(files.runs, { runs: runs.filter((run) => run.id !== route[1]) });

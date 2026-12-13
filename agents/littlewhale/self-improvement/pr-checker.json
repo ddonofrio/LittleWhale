@@ -1,0 +1,17 @@
+{
+  "id": "1e0a0152-0000-4000-8000-000000000003",
+  "name": "PR Checker",
+  "description": "Says whether an open pull request already covers a proposal: it reads the proposal, lists the open pull requests, reads the ones that might overlap, and answers CLEAR or COVERED. It has no tool that changes anything.",
+  "toolDescription": "PR Checker. Compares the proposal in .littlewhale/self-improvement/cycle/proposal.md with the open pull requests; changes nothing. Answers VERDICT: CLEAR or VERDICT: COVERED with the pull request's number.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/self-improvement/pr-checker.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "littlewhale/other/pull-request-list.json",
+    "littlewhale/other/pull-request-read.json"
+  ]
+}

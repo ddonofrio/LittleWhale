@@ -10,6 +10,7 @@ LittleWhale opens in the browser as a desktop: an animated ASCII whale on a dark
 |---|---|
 | **My Little Whale** | The main window, where you manage providers, models, libraries, agents, swarms, harnesses, workflows, runs, and schedules |
 | **Workflow Wizard** | The wizard that builds a workflow from a goal ([Workflow Wizard](workflow-wizard.md)). While a wizard run is in progress, it opens that run instead |
+| **Self-Improvement** | The window that starts Self-Improvement, which improves LittleWhale itself until you stop it ([Self-Improvement](self-improvement.md)). While its run is in progress, it opens that run instead |
 | One icon per **run in progress** | That run's window. The icon shows the run's state and how long it has run. Runs' icons appear under My Little Whale |
 
 - **Open** an icon with a click, a tap, Enter, or Space.
@@ -61,6 +62,7 @@ Favorites are saved on the server with the desktop layout.
 The Workspace overview gathers what you use most:
 
 - **Workflow Wizard**: **Create a workflow** opens the wizard.
+- **Self-Improvement**: **Start Self-Improvement** opens its window, or its run while it is in progress.
 - **Workflows**: your latest workflows; a click opens one on its canvas. **View all** goes to Workflows.
 - **Recent runs**: the latest runs with their state; a click opens a run's canvas. **Open Runs** goes to Runs.
 - **Schedules**: the tasks your agents scheduled and when each is due; a click opens its details. **Open Schedules** goes to Schedules.

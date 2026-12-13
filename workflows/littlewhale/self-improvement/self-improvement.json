@@ -1,0 +1,22 @@
+{
+  "id": "1e0a0180-0000-4000-8000-000000000001",
+  "name": "Self-Improvement",
+  "startId": "improver",
+  "nodes": [
+    {
+      "id": "improver",
+      "kind": "harness",
+      "harnessId": "1e0a0170-0000-4000-8000-000000000001",
+      "label": "Self-Improvement",
+      "x": 200,
+      "y": 120
+    }
+  ],
+  "edges": [
+    {
+      "from": "improver",
+      "to": "improver",
+      "fresh": true
+    }
+  ]
+}

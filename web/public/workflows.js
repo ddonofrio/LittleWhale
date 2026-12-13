@@ -5,8 +5,12 @@
 // that node's output goes. One node is the start; the first node placed is, until another is set as the start.
 // A double click renames a node; Delete removes the selected node or arrow. An arrow from a harness carries its
 // answers; its right-click menu can make it carry instead the plan the harness hands over once the user approves it
-// (drawn dashed), as Kilo Code's Plan hands its plan to Code. Confirm or the close button saves.
+// (drawn dashed), as Kilo Code's Plan hands its plan to Code. An arrow that carries answers to a harness may start a
+// new conversation with each message (drawn dotted), and a drag that leaves a harness and comes back to it draws an
+// arrow from the harness to itself, a loop, which starts a new conversation each time until its menu says otherwise.
+// Confirm or the close button saves.
 import { request } from "/api.js";
+import { arrowPath } from "/arrows.js";
 import { builtinFolder, lockBuiltin } from "/builtin-items.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
@@ -351,14 +355,19 @@ function showCanvas(win, workflow, harnesses) {
     stage.classList.add("connecting");
     const targetAt = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest(".workflow-node");
     let hovered = null;
+    // A harness may have an arrow to itself: the drag has to leave it and come back, so a click on the handle draws none.
+    let left = false;
+    const own = (target) => target?.dataset.node === node.id;
     const move = (e) => {
       const point = stagePoint(e);
       draft.removeAttribute("hidden");
       draft.setAttribute("d", `M${from.x} ${from.y}L${point.x} ${point.y}`);
       const target = targetAt(e);
+      if (!own(target)) left = true;
+      const reachable = target && (!own(target) || (left && node.kind === "harness"));
       if (hovered !== target) {
         hovered?.classList.remove("target");
-        hovered = target && target.dataset.node !== node.id ? target : null;
+        hovered = reachable ? target : null;
         hovered?.classList.add("target");
       }
     };
@@ -370,7 +379,7 @@ function showCanvas(win, workflow, harnesses) {
       stage.classList.remove("connecting");
       hovered?.classList.remove("target");
       const target = e.type === "pointerup" ? targetAt(e) : null;
-      if (target) connect(node.id, target.dataset.node);
+      if (target && (!own(target) || left)) connect(node.id, target.dataset.node);
     };
     port.addEventListener("pointermove", move);
     port.addEventListener("pointerup", end);
@@ -378,9 +387,11 @@ function showCanvas(win, workflow, harnesses) {
   }
 
   function connect(from, to) {
-    if (from === to || edges.length >= LIMITS.edges) return;
+    if (edges.length >= LIMITS.edges) return;
+    if (from === to && nodes.find((node) => node.id === from)?.kind !== "harness") return;
     if (edges.some((edge) => edge.from === from && edge.to === to)) return;
-    edges.push({ from, to });
+    // A loop that kept one conversation would grow it without end: it starts a new one each time, until told otherwise.
+    edges.push({ from, to, ...(from === to ? { fresh: true } : {}) });
     drawEdges();
     select({ type: "edge", id: `${from}>${to}` });
   }
@@ -432,6 +443,15 @@ function showCanvas(win, workflow, harnesses) {
     drawEdges();
   }
 
+  /** Make an arrow that carries answers start a new conversation with each message, or continue the conversation. */
+  function toggleFresh(key) {
+    const edge = edges.find((item) => edgeKey(item) === key);
+    const turned = { from: edge.from, to: edge.to, ...(edge.fresh ? {} : { fresh: true }) };
+    edges = edges.map((item) => (item === edge ? turned : item));
+    drawEdges();
+    select({ type: "edge", id: key });
+  }
+
   /** Make an arrow carry the approved plan instead of answers, or the other way, unless such an arrow is there. */
   function toggleKind(key) {
     const edge = edges.find((item) => edgeKey(item) === key);
@@ -462,15 +482,8 @@ function showCanvas(win, workflow, harnesses) {
     return { x: node.x + NODE.width / 2, y: node.y + NODE.height / 2 };
   }
 
-  /** Where the line from a node's center toward a point leaves the node's box. */
-  function border(node, toward) {
-    const c = center(node);
-    const dx = toward.x - c.x;
-    const dy = toward.y - c.y;
-    if (!dx && !dy) return c;
-    const scale = Math.min(dx ? NODE.width / 2 / Math.abs(dx) : Infinity, dy ? NODE.height / 2 / Math.abs(dy) : Infinity);
-    return { x: c.x + dx * scale, y: c.y + dy * scale };
-  }
+  /** A node's box on the canvas, as arrows.js takes it. */
+  const boxOf = (node) => ({ x: node.x, y: node.y, width: NODE.width, height: NODE.height });
 
   function drawEdges() {
     const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -480,28 +493,23 @@ function showCanvas(win, workflow, harnesses) {
         const a = byId.get(edge.from);
         const b = byId.get(edge.to);
         if (!a || !b) return [];
-        let start = border(a, center(b));
-        let end = border(b, center(a));
-        // Two arrows between the same nodes, one each way, run side by side.
-        if (keys.has(`${edge.to}>${edge.from}`) || (edge.on !== "plan" && keys.has(`${edge.from}>${edge.to}>plan`))) {
-          const length = Math.hypot(end.x - start.x, end.y - start.y) || 1;
-          const shift = { x: (-(end.y - start.y) / length) * 7, y: ((end.x - start.x) / length) * 7 };
-          start = { x: start.x + shift.x, y: start.y + shift.y };
-          end = { x: end.x + shift.x, y: end.y + shift.y };
-        }
-        const d = `M${start.x} ${start.y}L${end.x} ${end.y}`;
+        // Two arrows between the same nodes, one each way, run side by side; an arrow from a node to itself is a loop.
+        const self = edge.from === edge.to;
+        const twoWay = !self && (keys.has(`${edge.to}>${edge.from}`) || (edge.on !== "plan" && keys.has(`${edge.from}>${edge.to}>plan`)));
+        const d = arrowPath(boxOf(a), boxOf(b), { self, shift: twoWay ? 7 : 0 });
         const key = edgeKey(edge);
+        const fresh = edge.on !== "plan" && edge.fresh === true;
         const hit = document.createElementNS(SVG_NS, "path");
         hit.setAttribute("class", "workflow-edge-hit");
         hit.setAttribute("d", d);
         hit.dataset.edge = key;
         const line = document.createElementNS(SVG_NS, "path");
-        line.setAttribute("class", edge.on === "plan" ? "workflow-edge plan" : "workflow-edge");
+        line.setAttribute("class", edge.on === "plan" ? "workflow-edge plan" : fresh ? "workflow-edge fresh" : "workflow-edge");
         line.setAttribute("d", d);
         line.dataset.edge = key;
-        if (edge.on === "plan") {
+        if (edge.on === "plan" || fresh) {
           const title = document.createElementNS(SVG_NS, "title");
-          title.textContent = "Carries the plan the user approves for a new session";
+          title.textContent = edge.on === "plan" ? "Carries the plan the user approves for a new session" : "Starts a new conversation with each message it carries";
           hit.append(title);
         }
         hit.addEventListener("pointerdown", (event) => {
@@ -515,8 +523,10 @@ function showCanvas(win, workflow, harnesses) {
           event.stopPropagation();
           select({ type: "edge", id: key });
           const fromHarness = a.kind === "harness";
+          const startsAnew = edge.on !== "plan" && b.kind === "harness";
           const items = [
-            ...(fromHarness ? [{ label: edge.on === "plan" ? "Carry Answers" : "Carry the Approved Plan", action: () => toggleKind(key) }] : []),
+            ...(fromHarness && !self ? [{ label: edge.on === "plan" ? "Carry Answers" : "Carry the Approved Plan", action: () => toggleKind(key) }] : []),
+            ...(startsAnew ? [{ label: fresh ? "Continue the Conversation" : "Start a New Conversation Each Time", action: () => toggleFresh(key) }] : []),
             { label: "Delete Arrow", action: () => removeEdge(key) },
           ];
           openMenu({ host: desktop(), at: { x: event.clientX, y: event.clientY }, items });

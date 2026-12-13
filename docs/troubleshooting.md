@@ -38,6 +38,16 @@ Only models of **online** providers are offered. Check the provider in Providers
 
 The wizard needs a context window of at least 100,000 tokens and tool calling. Choose a model that has both, or load a local model with a larger context length. When the provider's answer could not be confirmed, click **Check Again**.
 
+## Self-Improvement's working copy could not be prepared
+
+The first start of Self-Improvement copies LittleWhale's code into its working copy and installs its dependencies there; the window says which step failed, with the last lines of its output. The whole output is in `self-improvement/setup.log` in the home folder ([Data and settings on disk](data.md)).
+
+- **LittleWhale's source folder is not a git repository**: Self-Improvement starts each change from the source folder's git history and delivers each pull request's branch there. Run LittleWhale from a clone of its repository, not from a downloaded archive.
+- **The folder already holds other files**: `environments/littlewhale-self-improvement` in the home folder holds something that is not a copy of LittleWhale's code. LittleWhale never empties it: move or delete what it holds yourself, then start again. When it is a file rather than a folder, move or delete the file.
+- **The folder holds an incomplete copy**: copying the code was interrupted (LittleWhale stopped, the computer shut down, or the disk filled), so the folder has a `.git` but not the whole code. LittleWhale never deletes it: delete `environments/littlewhale-self-improvement` in the home folder yourself, then start again.
+- **`pnpm` is missing** (`pnpm: command not found` in the output): installing the dependencies runs `npm run setup`, which needs `pnpm`. Install it (`npm install -g pnpm`), then click **Try Again**.
+- **Setup failed** for another reason, or did not finish in 20 minutes: read the log, fix what it names (often the network, or a Node.js version older than the one `package.json` asks for), then click **Try Again**. A complete copy is not copied again; only the setup runs again. A setup that runs out of time is stopped with everything it started.
+
 ## A harness does not appear in the workflow palette
 
 Only ready harnesses (green dot) appear: the harness must run at least one swarm. Open it in Harnesses and add a swarm.
@@ -58,6 +68,10 @@ The journal says why. Common causes:
 - the tool needs a program that is not installed, or another platform (desktop control works on macOS only);
 - the tool is offered only when a harness option turns its feature on;
 - the engine does not run that tool yet (see its window in [Tools](libraries.md#tools)).
+
+## A pull request tool fails
+
+The pull request tools need `git` and a run environment that is a git repository: `The working folder is not a git repository` means the environment's folder has no `.git` of its own. An error about the upstream means the harness's **Upstream repository** is missing, is not a repository, or cannot be read under the OS sandbox (set **What commands may read** to **Everything**). An error about the base branch names the branches there are: set **Base branch** to one of them. [Pull requests](pull-requests.md) explains the options.
 
 ## An agent keeps asking for approval
 

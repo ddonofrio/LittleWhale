@@ -262,7 +262,7 @@ test("a message may carry attachments; one with only attachments stands for them
   assert.equal(normalizeAttachments([{ id: "a1", name: "x.pdf", kind: "image", mimeType: "application/pdf" }]), null);
   const sent = send(run, "", "2026-12-09T12:01:00Z", { attachments }).run;
   assert.equal(sent.messages[0].text, "(notes.txt)");
-  assert.deepEqual(inputMessageFor(sent, "a"), { text: "", attachments });
+  assert.deepEqual(inputMessageFor(sent, "a"), { text: "", attachments, fresh: false });
   const queued = queue({ ...sent }, "More.", "2026-12-09T12:02:00Z", { attachments }).run;
   assert.deepEqual(queued.queue[0].attachments, attachments);
   // A turn nobody asked for: the schedule's message is nobody's input, and its answer follows the arrows.
@@ -303,4 +303,157 @@ test("a plan the user approves for a new session follows the harness's plan arro
   assert.equal(inputFor(handed, "c"), "Plan file: .littlewhale/plans/x.md");
   const coded = harnessAnswer(handed, "c", "Done", "t3").run;
   assert.deepEqual([coded.waitingOn, coded.turn], [[], "u"]);
+});
+
+const loop = normalizeWorkflow({
+  name: "Loop",
+  startId: "h",
+  nodes: [{ id: "h", kind: "harness", harnessId: H, label: "Worker" }],
+  edges: [{ from: "h", to: "h", fresh: true }],
+});
+const looping = { ...run, workflow: loop, ...startState(loop) };
+
+test("a harness with an arrow to itself works on its own answer again, in a new conversation, and never finishes", async () => {
+  const { inputMessageFor } = await import("../public/run.js");
+  assert.deepEqual(inputMessageFor(looping, "h"), { text: START_TEXT, attachments: [], fresh: false });
+  let current = looping;
+  for (let cycle = 1; cycle <= 5; cycle++) {
+    current = harnessAnswer(current, "h", `Cycle ${cycle} done.`, `t${cycle}`).run;
+    assert.deepEqual([current.status, current.waitingOn, current.turn], ["running", ["h"], null]);
+    assert.deepEqual(current.messages.at(-1).to, ["h"]);
+    assert.deepEqual(inputMessageFor(current, "h"), { text: `Cycle ${cycle} done.`, attachments: [], fresh: true });
+  }
+  // An arrow without `fresh` continues the conversation.
+  const kept = { ...current, workflow: { ...loop, edges: [{ from: "h", to: "h" }] } };
+  assert.equal(inputMessageFor(kept, "h").fresh, false);
+  // A user who writes to a looping harness hears each answer, and the harness goes on.
+  const talking = normalizeWorkflow({ name: "Talk", startId: "u", nodes: [{ id: "u", kind: "user" }, { id: "h", kind: "harness", harnessId: H, label: "Worker" }], edges: [{ from: "u", to: "h" }, { from: "h", to: "h", fresh: true }, { from: "h", to: "u" }] });
+  const asked = sendFromUser({ ...run, workflow: talking, ...startState(talking) }, "Improve it", "t0").run;
+  assert.equal(inputMessageFor(asked, "h").fresh, false);
+  const answered = harnessAnswer(asked, "h", "Improved", "t1").run;
+  assert.deepEqual([answered.messages.at(-1).to, answered.waitingOn, answered.turn, answered.status], [["u", "h"], ["h"], null, "running"]);
+  const again = harnessAnswer(answered, "h", "Improved again", "t2").run;
+  assert.deepEqual([again.messages.at(-1).to.sort(), again.waitingOn, again.status], [["h", "u"], ["h"], "running"]);
+  // An answer nobody asked for follows the loop too.
+  const { unaskedAnswer } = await import("../public/run.js");
+  const woke = unaskedAnswer({ ...looping, waitingOn: [] }, "h", "Woke up", "t3").run;
+  assert.deepEqual([woke.waitingOn, woke.status], [["h"], "running"]);
+});
+
+test("a run keeps its newest messages, with ids unique and increasing, whatever adds one", async () => {
+  const { harnessShow, scheduledMessage, unaskedAnswer, LIMITS } = await import("../public/run.js");
+  const linked = { ...workflow, edges: [...workflow.edges, { from: "a", to: "u" }] };
+  const filler = Array.from({ length: LIMITS.messages }, (_, index) => ({ id: `m${index + 1}`, from: "a", to: ["u"], text: `note ${index + 1}`, at: "t0", note: true }));
+  let current = { ...run, workflow: linked, messages: filler };
+  const steps = [
+    (r) => sendFromUser(r, "Go", "t1"),
+    (r) => harnessNote(r, "a", "Working", "t2"),
+    (r) => harnessNotice(r, "a", "A notice", { at: "t3" }),
+    (r) => harnessShow(r, "a", { kind: "chart", title: "C", description: null, spec: null }, "t4"),
+    (r) => nodeMessage(r, "a", "Steer", "t5"),
+    (r) => steerMessage(queueMessage(r, "Queued", "t6").run, "q1", "t7"),
+    (r) => scheduledMessage(r, "b", { schedule: { id: "s", title: "S" }, text: "Due" }, "t8"),
+    (r) => harnessAnswer(r, "a", "A done", "t9"),
+    (r) => interruptRun(r, "t10"),
+    (r) => unaskedAnswer(r, "b", "Unasked", "t11"),
+  ];
+  let last = LIMITS.messages;
+  for (const step of steps) {
+    const result = step(current);
+    assert.ok(result.run, `${step}: ${result.error}`);
+    current = result.run;
+    const numbers = current.messages.map((message) => Number(message.id.slice(1)));
+    assert.ok(current.messages.length <= LIMITS.messages, `${step} keeps at most the limit`);
+    assert.ok(numbers.every((n, index) => index === 0 || n === numbers[index - 1] + 1), `${step} keeps ids increasing`);
+    assert.ok(numbers.at(-1) > last, `${step} adds a newer id`);
+    last = numbers.at(-1);
+  }
+  assert.equal(current.messages.length, LIMITS.messages);
+  assert.ok(normalizeRun(current, normalizeWorkflow), "a full run is still read back");
+  assert.equal(normalizeRun({ ...current, messages: [...current.messages, { ...current.messages.at(-1), id: "m99999" }] }, normalizeWorkflow), null);
+});
+
+test("an answer goes back to the user whose message the harness is working on, even when old messages are gone", () => {
+  const linked = { ...workflow, edges: [{ from: "u", to: "a" }, { from: "a", to: "b" }, { from: "a", to: "u" }, { from: "b", to: "u" }] };
+  const filler = Array.from({ length: 999 }, (_, index) => ({ id: `m${index + 5}`, from: "b", to: ["u"], text: "x", at: "t0", note: true }));
+  const asked = sendFromUser({ ...run, workflow: linked, messages: filler }, "Do it", "t1").run;
+  const answered = harnessAnswer(asked, "a", "Done", "t2").run;
+  assert.deepEqual([answered.messages.at(-1).to, answered.turn], [["u"], "u"]);
+  assert.ok(!answered.messages.some((message) => message.id === "m5"), "the oldest message was dropped");
+});
+
+test("three errors in a row that would go to a harness pause the run, and a resume starts the count again", async () => {
+  const { ERRORS_BEFORE_PAUSE, PAUSED_AFTER_ERRORS, errorsInARow } = await import("../public/run.js");
+  assert.equal(ERRORS_BEFORE_PAUSE, 3);
+  const once = harnessAnswer(looping, "h", "No credit.", "t1", { error: true }).run;
+  // Notices, notes, and shows do not break the row.
+  const noticed = harnessNotice(once, "h", "A notice", { at: "t2" }).run;
+  const twice = harnessAnswer(noticed, "h", "No credit.", "t3", { error: true }).run;
+  assert.equal(errorsInARow(twice), 2);
+  assert.equal(twice.status, "running");
+  const thrice = harnessAnswer(twice, "h", "No credit.", "t4", { error: true }).run;
+  assert.deepEqual([thrice.status, thrice.waitingOn], ["paused", ["h"]]);
+  assert.equal(thrice.messages.at(-1).text, PAUSED_AFTER_ERRORS);
+  assert.equal(PAUSED_AFTER_ERRORS, "Paused: three answers in a row were errors. Resume the run to try again.");
+  assert.equal(thrice.messages.at(-1).notice, "warn");
+  assert.equal(errorsInARow(thrice), 0);
+  // Resumed, the harness tries again: two more errors do not pause it, a third does.
+  const resumed = { ...thrice, status: "running" };
+  const first = harnessAnswer(resumed, "h", "No credit.", "t5", { error: true }).run;
+  const second = harnessAnswer(first, "h", "No credit.", "t6", { error: true }).run;
+  assert.equal(second.status, "running");
+  assert.equal(harnessAnswer(second, "h", "No credit.", "t7", { error: true }).run.status, "paused");
+  // An answer that is not an error ends the row.
+  const good = harnessAnswer(second, "h", "Fine now.", "t7").run;
+  assert.equal(harnessAnswer(good, "h", "No credit.", "t8", { error: true }).run.status, "running");
+  // Errors that go back to a user do not pause: the user has the turn.
+  const chat = { ...run, workflow: { ...workflow, edges: [...workflow.edges, { from: "a", to: "u" }] } };
+  let talking = chat;
+  for (let n = 0; n < 3; n++) talking = harnessAnswer(harnessAnswer(sendFromUser(talking, "Try", "t").run, "a", "Failed", "t", { error: true }).run, "b", "Failed", "t", { error: true }).run;
+  assert.deepEqual([talking.status, talking.turn], ["running", "u"]);
+});
+
+test("a run that has asked as many questions as it holds lets the oldest answered one go", async () => {
+  const { LIMITS } = await import("../public/run.js");
+  let current = run;
+  for (let n = 0; n < LIMITS.interactions; n++) {
+    current = openInteraction(current, "a", { id: `i${n}`, kind: "approval", session: "s" }, "t").run;
+    if (n === 0) current = closeInteraction(current, "x1", "allowed").run;
+  }
+  const more = openInteraction(current, "a", { id: "late", kind: "approval", session: "s" }, "t").run;
+  assert.equal(more.interactions.length, LIMITS.interactions);
+  assert.equal(more.interactions[0].id, "x2");
+  assert.equal(more.interactions.at(-1).id, `x${LIMITS.interactions + 1}`);
+  assert.ok(openInteraction(more, "a", { id: "full", kind: "approval", session: "s" }, "t").error, "open ones are never dropped");
+});
+
+test("three error answers nobody asked for, going round a loop, pause the run too", async () => {
+  const { PAUSED_AFTER_ERRORS, unaskedAnswer } = await import("../public/run.js");
+  let current = { ...looping, waitingOn: [] };
+  for (let n = 1; n <= 3; n++) {
+    current = unaskedAnswer({ ...current, waitingOn: [] }, "h", "Provider down.", `t${n}`, { error: true }).run;
+  }
+  assert.deepEqual([current.status, current.waitingOn], ["paused", ["h"]]);
+  assert.equal(current.messages.at(-1).text, PAUSED_AFTER_ERRORS);
+});
+
+test("a looping harness its user stopped does not start its next cycle until the run is resumed", async () => {
+  const { pausedAfterStop } = await import("../public/run.js");
+  const stopped = harnessAnswer(looping, "h", "Half\n\n(Stopped by the user.)", "t1", { stopped: true }).run;
+  assert.deepEqual([stopped.status, stopped.waitingOn], ["paused", ["h"]]);
+  assert.equal(stopped.messages.at(-1).text, pausedAfterStop("Worker"));
+  assert.equal(pausedAfterStop("Worker"), "Paused: Worker was stopped. Resume the run to start its next cycle.");
+  // A stopped answer that reaches no loop goes on as before.
+  const chat = { ...run, workflow: { ...workflow, edges: [...workflow.edges, { from: "a", to: "u" }, { from: "b", to: "u" }] } };
+  const asked = sendFromUser(chat, "Go", "t0").run;
+  assert.equal(harnessAnswer(asked, "a", "Stopped by the user.", "t1", { stopped: true }).run.status, "running");
+});
+
+test("interrupting a loop that reports to an end user pauses the run, and keeps its harnesses waited on", () => {
+  const reporting = normalizeWorkflow({ name: "Report", startId: "h", nodes: [{ id: "u", kind: "user" }, { id: "h", kind: "harness", harnessId: H, label: "Worker" }], edges: [{ from: "h", to: "h", fresh: true }, { from: "h", to: "u" }] });
+  const started = { ...run, workflow: reporting, ...startState(reporting) };
+  const answered = harnessAnswer(started, "h", "Cycle 1 done.", "t1").run;
+  assert.deepEqual([answered.status, answered.waitingOn, answered.replyTo], ["running", ["h"], "u"]);
+  const interrupted = interruptRun(answered, "t2").run;
+  assert.deepEqual([interrupted.status, interrupted.waitingOn], ["paused", ["h"]]);
 });

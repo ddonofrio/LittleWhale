@@ -18,6 +18,7 @@ import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
 import { WIZARD, SOURCE_ROOT } from "./builtins.mjs";
+import { modelChecker, modelProblems as problemsOf } from "./model-check.mjs";
 import { checkProvider, probeModel } from "./model-listing.mjs";
 import { isActive } from "./public/run.js";
 
@@ -28,21 +29,14 @@ export const WIZARD_LIMITS = { goal: 200, description: 12_000, folder: 1000 };
 export const WIZARD_PLACES = { logGroup: "Workflow Wizard", environment: "LittleWhale source" };
 
 const FINISH_ROUTE = /^\/api\/wizard\/([a-f0-9-]{36})\/(finish|note)$/;
-/** How long a model's check is remembered, so launching right after checking does not ask the provider again. */
-const CHECK_TTL = 10 * 60 * 1000;
+/** What the wizard asks of a model, in the sentences that say what it lacks. */
+const REQUIREMENTS = { minContext: MIN_CONTEXT, who: "the wizard", why: "the wizard is an agent that works through tools" };
 
 /**
  * Whether a model can run the wizard, from what is known of it: its context window and whether it calls tools.
  * @returns {string[]} what keeps it from running the wizard; empty when it can
  */
-export function modelProblems({ contextWindow, tools, reason = null }) {
-  const problems = [];
-  if (contextWindow === null || contextWindow === undefined) problems.push(`Its context window is unknown; the wizard needs at least ${MIN_CONTEXT.toLocaleString("en")} tokens.`);
-  else if (contextWindow < MIN_CONTEXT) problems.push(`Its context window is ${contextWindow.toLocaleString("en")} tokens; the wizard needs at least ${MIN_CONTEXT.toLocaleString("en")}.`);
-  if (tools === false) problems.push(`It does not call tools, and the wizard is an agent that works through tools.${reason ? ` ${reason}` : ""}`);
-  else if (tools !== true) problems.push(`Whether it calls tools could not be confirmed.${reason ? ` ${reason}` : ""}`);
-  return problems;
-}
+export const modelProblems = (known) => problemsOf(known, REQUIREMENTS);
 
 /** What the user asked, as the chat shows it: the goal, then the description. */
 export function firstMessage({ goal, description }) {
@@ -91,34 +85,8 @@ export const wizardRun = (runs) => {
  * agent then has.
  */
 export function wizardApi({ json, readJson, runs, readProviders, readWorkflows, readWizardModel = async () => null, setWizardModel, probe = probeModel, check = checkProvider }) {
-  const checks = new Map(); // `${providerId}\n${modelId}` -> {at, result}
-
   /** Whether a model can run the wizard, asking its provider when the listing does not say. */
-  async function checkModel(providerId, modelId) {
-    const key = `${providerId}\n${modelId}`;
-    const known = checks.get(key);
-    if (known && Date.now() - known.at < CHECK_TTL) return known.result;
-    const provider = (await readProviders()).find((item) => item.id === providerId);
-    if (!provider) return { ok: false, status: 404, problems: ["No such provider."] };
-    const listing = await check(provider);
-    if (!listing.online) return { ok: false, status: 409, problems: ["The provider is not online."] };
-    const model = listing.models?.find((item) => item.id === modelId);
-    if (!model) return { ok: false, status: 404, problems: ["The provider does not list this model."] };
-    let contextWindow = model.contextWindow;
-    let tools = model.tools ?? null;
-    let reason = null;
-    if (tools === null || contextWindow === null) {
-      const probed = await probe(provider, modelId);
-      contextWindow ??= probed.contextWindow;
-      tools ??= probed.tools;
-      reason = probed.reason;
-    }
-    const problems = modelProblems({ contextWindow, tools, reason });
-    const result = { ok: !problems.length, contextWindow, tools, problems, model: { providerId, modelId, name: model.name, vendor: model.vendor, providerName: provider.name, effort: null } };
-    // Only a definite answer is remembered; a provider that did not answer is asked again.
-    if (tools !== null) checks.set(key, { at: Date.now(), result });
-    return result;
-  }
+  const checkModel = modelChecker({ readProviders, requirements: REQUIREMENTS, probe, check });
 
   const text = (value, max) => typeof value === "string" && value.length <= max;
 

@@ -17,7 +17,7 @@ const STEPS = [
 ];
 const tokens = (n) => (n === null || n === undefined ? "unknown" : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
 
-async function call(method, url, body) {
+export async function call(method, url, body) {
   const response = await fetch(url, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
   return { ok: response.ok, body: await response.json().catch(() => ({})) };
 }
@@ -66,39 +66,35 @@ function markStep(wizard, current) {
   );
 }
 
-/** Step 1: the model the agent runs on, checked as soon as it is chosen. */
-async function showModel(wizard) {
-  markStep(wizard, "model");
-  wizard.page.innerHTML = `
-    <form class="provider-form wizard-form">
-      <div class="wizard-fields">
-        <h3 class="finder-title">Choose a model</h3>
-        <p class="wizard-intro">Pick the model that will build your workflow. It needs tool calling and a context window of at least ${wizard.minContext.toLocaleString("en")} tokens.</p>
+/**
+ * The model fields both the wizard and Self-Improvement (self-improvement.js) show: the model's selector, the lines
+ * its check writes, and the notice shown when no model is available. `pickModel` brings them to life.
+ */
+export const MODEL_FIELDS = `
         <label><span>Model</span><select name="model" disabled><option>Loading the models…</option></select></label>
         <ul class="wizard-checks" aria-live="polite"></ul>
         <div class="wizard-missing" hidden>
           <p>No models are available. Connect an inference provider to continue.</p>
           <button type="button" class="form-button" data-action="providers">Open Inference Providers</button>
-        </div>
-      </div>
-      <div class="provider-form-buttons">
-        <button type="button" class="form-button" data-action="recheck" hidden>Check Again</button>
-        <button type="submit" class="form-button primary" disabled>Next</button>
-      </div>
-    </form>`;
-  const form = wizard.page.querySelector("form");
+        </div>`;
+
+/**
+ * Fill a form's model selector (from `MODEL_FIELDS`) with the online providers' models, propose `model`, and check
+ * a chosen model at once at `checkUrl`, with the form's **Check Again** button (`[data-action="recheck"]`) shown
+ * when it fails. `onCheck` gets the checked model when it can run, else null; `reload` lists the models again.
+ */
+export async function pickModel(form, { checkUrl, minContext, model, onCheck, reload }) {
   const select = form.elements.model;
   const checks = form.querySelector(".wizard-checks");
-  const next = form.querySelector('[type="submit"]');
   const recheck = form.querySelector('[data-action="recheck"]');
   form.querySelector('[data-action="providers"]').addEventListener("click", () => document.dispatchEvent(new CustomEvent("show-location", { detail: "providers" })));
 
   const listing = await call("GET", "/api/models");
   const options = [];
   for (const group of listing.body.vendors ?? []) {
-    for (const model of group.models) {
-      for (const provider of model.providers) {
-        options.push({ vendor: group.vendor, providerId: provider.id, modelId: provider.modelId, label: `${model.name} · ${provider.name} · ${tokens(model.contextWindow)}`, model });
+    for (const item of group.models) {
+      for (const provider of item.providers) {
+        options.push({ vendor: group.vendor, providerId: provider.id, modelId: provider.modelId, label: `${item.name} · ${provider.name} · ${tokens(item.contextWindow)}`, model: item });
       }
     }
   }
@@ -107,7 +103,7 @@ async function showModel(wizard) {
     form.querySelector(".wizard-missing").hidden = false;
     recheck.textContent = "Refresh models";
     recheck.hidden = false;
-    recheck.onclick = () => showModel(wizard);
+    recheck.onclick = reload;
     return;
   }
   select.replaceChildren(new Option("Choose a model…", ""));
@@ -122,13 +118,13 @@ async function showModel(wizard) {
     groups.get(option.vendor).append(new Option(option.label, String(index)));
   });
   select.disabled = false;
-  const last = options.findIndex((option) => option.providerId === wizard.model?.providerId && option.modelId === wizard.model?.modelId);
+  const last = options.findIndex((option) => option.providerId === model?.providerId && option.modelId === model?.modelId);
   if (last >= 0) select.value = String(last);
 
   let checking = 0;
   async function check() {
     const option = options[Number(select.value)];
-    next.disabled = true;
+    onCheck(null);
     recheck.hidden = true;
     if (!select.value || !option) {
       checks.replaceChildren();
@@ -136,14 +132,14 @@ async function showModel(wizard) {
     }
     const run = ++checking;
     checks.innerHTML = `<li class="pending">Checking the model…</li>`;
-    const answer = await call("POST", "/api/wizard/check", { providerId: option.providerId, modelId: option.modelId });
+    const answer = await call("POST", checkUrl, { providerId: option.providerId, modelId: option.modelId });
     if (run !== checking) return;
     const result = answer.body;
     const lines = [];
     if (!answer.ok) lines.push(["bad", result.error ?? "The server did not answer."]);
     else {
-      const enough = result.contextWindow !== null && result.contextWindow >= wizard.minContext;
-      lines.push([enough ? "good" : "bad", `Context window: ${result.contextWindow === null ? "unknown" : `${result.contextWindow.toLocaleString("en")} tokens`} (at least ${wizard.minContext.toLocaleString("en")} needed)`]);
+      const enough = result.contextWindow !== null && result.contextWindow >= minContext;
+      lines.push([enough ? "good" : "bad", `Context window: ${result.contextWindow === null ? "unknown" : `${result.contextWindow.toLocaleString("en")} tokens`} (at least ${minContext.toLocaleString("en")} needed)`]);
       lines.push([result.tools === true ? "good" : "bad", result.tools === true ? "Calls tools" : result.tools === false ? "Does not call tools" : "Whether it calls tools could not be confirmed"]);
       for (const problem of result.problems ?? []) lines.push(["note", problem]);
     }
@@ -155,21 +151,46 @@ async function showModel(wizard) {
         return li;
       }),
     );
-    if (answer.ok && result.ok) {
-      wizard.model = result.model;
-      next.disabled = false;
-    } else {
-      recheck.hidden = false;
-    }
+    if (answer.ok && result.ok) onCheck(result.model);
+    else recheck.hidden = false;
   }
   select.addEventListener("change", check);
   recheck.addEventListener("click", check);
+  if (select.value) check();
+  else select.focus();
+}
+
+/** Step 1: the model the agent runs on, checked as soon as it is chosen. */
+function showModel(wizard) {
+  markStep(wizard, "model");
+  wizard.page.innerHTML = `
+    <form class="provider-form wizard-form">
+      <div class="wizard-fields">
+        <h3 class="finder-title">Choose a model</h3>
+        <p class="wizard-intro">Pick the model that will build your workflow. It needs tool calling and a context window of at least ${wizard.minContext.toLocaleString("en")} tokens.</p>
+        ${MODEL_FIELDS}
+      </div>
+      <div class="provider-form-buttons">
+        <button type="button" class="form-button" data-action="recheck" hidden>Check Again</button>
+        <button type="submit" class="form-button primary" disabled>Next</button>
+      </div>
+    </form>`;
+  const form = wizard.page.querySelector("form");
+  const next = form.querySelector('[type="submit"]');
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (!next.disabled) showWorkflow(wizard);
   });
-  if (select.value) check();
-  else select.focus();
+  return pickModel(form, {
+    checkUrl: "/api/wizard/check",
+    minContext: wizard.minContext,
+    model: wizard.model,
+    reload: () => showModel(wizard),
+    onCheck: (model) => {
+      if (model) wizard.model = model;
+      next.disabled = !model;
+    },
+  });
 }
 
 /** Step 2: what the workflow is for, and where LittleWhale's source code is. */

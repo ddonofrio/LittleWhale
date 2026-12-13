@@ -1,0 +1,19 @@
+{
+  "id": "1e0a0153-0000-4000-8000-000000000004",
+  "name": "Idea Judge",
+  "description": "Decides whether a proposal is worth building now: it runs the proposal's evidence again, checks that the behavior is not intended, finds every place that must change, and weighs effort against benefit and risk. An accepted proposal gets a plan of small steps, test first, for the coder. It changes no project file.",
+  "toolDescription": "Idea Judge. Checks the proposal against the code, weighs its effort and benefit, and writes its decision and, when it accepts, the plan of steps to .littlewhale/self-improvement/cycle/decision.md; changes no project file. Answers VERDICT: ACCEPT or VERDICT: REJECT with the reason.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/self-improvement/idea-judge.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/files/write.json"
+  ]
+}

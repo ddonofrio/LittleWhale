@@ -1,0 +1,21 @@
+{
+  "id": "1e0a0154-0000-4000-8000-000000000005",
+  "name": "TDD Coder",
+  "description": "Builds one accepted proposal test-first, by the judge's plan: the failing test, the smallest change that passes it, the unit tests, the documentation, and the development-log entry. It does not commit or publish.",
+  "toolDescription": "TDD Coder. Builds the accepted proposal test-first from the plan in .littlewhale/self-improvement/cycle/decision.md, or fixes the problems in qa.md when told QA found some; does not commit. Answers VERDICT: DONE or VERDICT: BLOCKED with what stopped it.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/self-improvement/tdd-coder.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/files/edit.json",
+    "vendor/deepseek-harness/files/write.json",
+    "vendor/deepseek-harness/shell/bash.json",
+    "vendor/deepseek-harness/planning/todo-write.json"
+  ]
+}
