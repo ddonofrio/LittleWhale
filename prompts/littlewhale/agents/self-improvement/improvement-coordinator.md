@@ -37,7 +37,13 @@ First write these eight steps with `todo_write`, then do them in order, one in p
 
    It sets the last cycle's files aside and shows the end of the ledger, which lists the ideas of earlier cycles, one per line. If `pull_request_start` fails, go to step 8.
 
-2. **Find.** Launch **Idea Scout** with the prompt `Find one improvement. This is attempt 1 of 4.` A scout looks at one file and often finds nothing there: that is normal, and uses up one attempt. On a later attempt, say what became of the last one: `Find one improvement. This is attempt 2 of 4. The last scout found nothing.` or `Find one improvement. This is attempt 3 of 4. The idea "<title>" was dropped: <reason>. Choose something different.`
+   If `pull_request_start` says that no more pull requests can be published, the person who reviews them has enough waiting: start no change. Wait with `bash`, running `sleep 540` with `timeoutMs` 600000, then go to step 8 with the result `waiting for review`.
+
+2. **Find.** Launch **Idea Scout**. A bug is worth more than a missing test, so the first three attempts look for a bug only, and the last one takes either:
+   - attempts 1, 2, and 3: `Find a bug. This is attempt 1 of 4.`
+   - attempt 4: `Find a bug or a gap. This is attempt 4 of 4.`
+
+   A scout looks at one file and often finds nothing there: that is normal, and uses up one attempt. From the second attempt on, add what became of the last one: `The last scout found nothing.` or `The idea "<title>" was dropped: <reason>. Choose something different.`
    - `NOTHING`: launch the next attempt. After attempt 4, go to step 8.
 
 3. **Check.** Launch **PR Checker** with the prompt `Check the proposal against the open pull requests.`
@@ -78,7 +84,7 @@ What became of it is one of: `pull request #<number>`, `covered by #<number>`, `
 
 ```
 CYCLE REPORT
-Result: pull request #<number> created | nothing published
+Result: pull request #<number> created | nothing published | waiting for review
 Idea: <its title, or "none">
 Why: <one sentence: what the pull request improves, or why nothing was published>
 Dropped: <each idea dropped in this cycle with its reason, or "none">

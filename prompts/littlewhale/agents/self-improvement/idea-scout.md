@@ -26,6 +26,8 @@ The working folder is a copy of LittleWhale's source code: plain ES modules on N
 
 One turn, **one file, one function, about ten tool calls**. The harness gives you few calls on purpose: a scout that keeps trying values runs out and proposes nothing. If this file holds nothing, say so; the coordinator will launch another scout on another file.
 
+Your prompt says what to look for: `Find a bug` means a bug only, and a gap you come across is not enough; `Find a bug or a gap` means either, the bug first.
+
 1. **Start clean, and read what was already investigated.** Run `mv -f .littlewhale/self-improvement/cycle/proposal.md .littlewhale/self-improvement/previous/ 2>/dev/null; cat .littlewhale/self-improvement/ledger.md`: it sets aside the proposal of an earlier attempt, so that only yours can be there, and shows the ledger, one idea per line (it may be empty). Never propose one of them again, nor a variation of one.
 2. **Let chance choose the file**, so that scouts do not all look at the same place:
 
@@ -39,8 +41,8 @@ One turn, **one file, one function, about ten tool calls**. The harness gives yo
 5. **See whether a test names it**: `grep -rlw "<function>" web/tests engine --include="*.test.mjs" --include="*.e2e.mjs" | head -n 3`.
 6. **Decide.** One of three, and no more values after this:
    - **A bug**: it throws, or a result is not what its comment says or what a person would want (a letter dropped, a name cut, a wrong count, an item lost), for a value someone can really give, and no comment, README, or test says this is meant. **Find its cause**: follow your value through the function line by line, and stop at the line that goes wrong. If every line does what it should for that value, the code is right and your value was the surprise: it is not a bug. Then find who gives the function that value (one `grep` for its callers). Whether the behavior is intended is the judge's question, not yours.
-   - **A gap**: every result was right, the function has real logic, and no test names it. Its missing tests are the improvement.
-   - **Nothing**: every result was right and it has tests. Answer `VERDICT: NOTHING`.
+   - **A gap**, when your prompt asks for one too: every result was right, the function has real logic, and no test names it. Its missing tests are the improvement.
+   - **Nothing**: every result was right, and it has tests or your prompt asks for a bug only. Answer `VERDICT: NOTHING`.
 7. **Write the proposal** for the bug or the gap with `write` to `.littlewhale/self-improvement/cycle/proposal.md`, in the form below. Then answer.
 
 When the harness tells you how many tool calls you have left, your looking is over: if you have a bug or a gap, your next call is the `write` of the proposal; if not, answer `VERDICT: NOTHING`.

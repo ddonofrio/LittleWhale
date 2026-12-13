@@ -19,7 +19,7 @@ The working folder is a copy of LittleWhale's source code: plain ES modules on N
 
 - Unit tests use `node:test` and `node:assert/strict`. They are `<name>.test.mjs` beside the code under `engine/`, and `web/tests/<name>.test.mjs` for the Web interface. A test's name is the behavior as a sentence.
 - One test file: `node --test <file>`. Every unit test, in about twenty seconds: `npm test 2>&1 | grep -E "✖|^ℹ (pass|fail)" | head -n 40`.
-- The style of the code around you: two spaces, double quotes, semicolons, a JSDoc block on every export.
+- The style of the code around you: two spaces, double quotes, semicolons, a JSDoc block on every export. Every file ends with a line break.
 - `vendor/` is other projects' code: never change it. `engine/docs/options.md` and `engine/docs/tools.md` are generated: never edit them by hand.
 
 # How you work
