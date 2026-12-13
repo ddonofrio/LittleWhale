@@ -210,6 +210,8 @@ In every mode, the environment feature decides first: writes outside the run's f
 
 Under OS isolation, shell commands may write only inside the run's environment folder and in a short private folder for sockets that the sandbox makes for that environment in `/tmp` and names to them as `XDG_RUNTIME_DIR` (so they can run programs, such as a project's tests, that open a local socket); the rest of `/tmp` stays closed to them.
 
+When the run's folder is a linked git worktree (a folder `git worktree add` made, whose git data lives in the main repository's `.git` folder), commits from it fail under OS isolation, since that folder is outside the run's. **Commits from a git worktree**, off in every preset and set per agent, lets such an agent's commands write what a commit needs there: the worktree's own index, new objects, and the one branch the worktree has checked out when the agent's first command runs. Hooks, the repository's configuration, the main checkout, the worktree's own HEAD, and every other branch stay closed, so the agent cannot switch the worktree to another branch, and `git checkout <other branch>`, `git rebase`, `git tag`, `git branch`, `git stash`, and `git gc` are refused. **.git read-only**, when on, wins; in a folder that is not a linked worktree the option changes nothing. It works on macOS only: under Linux's sandbox (bubblewrap) a commit could not move its branch, so nothing is granted there, and you are told so once per run. The agents of every [Kanban board](boards.md) team that works in a folder of its own (all but Viability, the Architect, and the Product manager) have it on, since that folder is a git worktree of the board's directory.
+
 When **Environment variables** is **A short list, with a home of its own**, a command's home folder (`HOME`) is `.littlewhale/home` inside the environment, beside its temporary folder `.littlewhale/tmp`, so the files programs keep in a home folder (npm's cache, macOS's `Library`, git's `.gitconfig`) stay out of your project; with **The engine's, scrubbed**, it is your own home folder.
 
 ### Files
@@ -247,6 +249,8 @@ When **Environment variables** is **A short list, with a home of its own**, a co
 | Computer use | Whether agents may see and control this computer's desktop (macOS only) |
 | Browser agent | Whether agents drive a browser, shown or not, and what they may do on each site |
 | Deep research | Research runs that plan, search, read, and write a cited report |
+
+An agent's browser opens files of the run's folder as pages, such as a page the agent wrote and wants to check. **Scripts in its own pages**, **Block** in every preset and set per agent, decides whether `browser_evaluate` may run in such a page: on **Allow** it runs without asking, so a model that cannot see images can still read a canvas's colours, measure an element, or read a value twice a moment apart; on **Block** it is refused, and the agent reads the page as text instead. Nobody sees the script before it runs. It reaches the folder's other files, read only, and the addresses the browser may open: any public site, the **Local addresses** named, and, when the website access policy is set, only the sites that policy allows. It opens no WebSocket. A site's page, even one the agent reached from its own page, keeps the site permissions.
 
 ### Sessions
 

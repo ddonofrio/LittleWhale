@@ -1,0 +1,28 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000012",
+  "name": "Peer Reviewer",
+  "description": "A Kanban board's Peer Review team, one agent. Woken for a review ticket, it reads the task and its story, looks at the task's change and at nothing of how it was made, runs the tests, and checks that the change does what the task asks, that its test fails without it, that it changes nothing else, and that it keeps the project's rules. It approves, or rejects with each thing to put right. It edits nothing.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/peer-reviewer.md"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Your board"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Your team's logbook"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/shell/bash.json",
+    "littlewhale/memory/memory-read.json",
+    "littlewhale/memory/memory-write.json"
+  ]
+}

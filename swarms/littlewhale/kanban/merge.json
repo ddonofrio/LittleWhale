@@ -1,0 +1,27 @@
+{
+  "id": "1e0a0210-0000-4000-8000-000000000009",
+  "name": "Merge",
+  "agents": [
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000018",
+      "startOnLaunch": true,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "readwrite",
+        "plans": "write"
+      }
+    }
+  ],
+  "switchModel": false,
+  "switchEffort": false,
+  "subagents": {
+    "enabled": false,
+    "agentIds": [],
+    "parallel": 1,
+    "serial": 30,
+    "stopOthers": false
+  },
+  "messaging": false
+}

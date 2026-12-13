@@ -14,7 +14,7 @@
 // proxied frame. Studio's file tabs are the environment's files, served to the agent's browser under WORKSPACE_ORIGIN.
 import { randomUUID } from "node:crypto";
 import {
-  blockedText, declinedText, gateElement, gateHistory, gateNavigation, gateScript, gateUnlabelled, HISTORY_DECLINED, hostOfUrl, navigationBlocks, siteOfUrl,
+  blockedText, declinedText, gateElement, gateFileScript, gateHistory, gateNavigation, gateScript, gateUnlabelled, HISTORY_DECLINED, hostOfUrl, navigationBlocks, siteOfUrl,
   unansweredText,
 } from "../../features/browser-agent-policy/rules.mjs";
 import { checkedAnswer } from "./answers.mjs";
@@ -219,9 +219,31 @@ export function router(session, serveWorkspace) {
         if (tab) tab.refused = { url: request.url(), error };
         return route.abort("blockedbyclient");
       }
+    } else if (fromFilePage(session, request) && withheld(request.url(), session.settings)) {
+      // A file's page is the agent's own work, its scripts maybe the agent's: what it sends goes only where the
+      // browser may open a page, the website access policy included, which the proxy does not know.
+      return route.abort("blockedbyclient");
     }
     return route.continue();
   };
+}
+
+/**
+ * Whether a request comes from a page opened from a file of the workspace: its frame's page shows one. A request
+ * whose frame is not known, such as a worker's, counts as one when any page of the agent's browser shows a file.
+ * @param {object} session
+ * @param {any} request
+ * @returns {boolean}
+ */
+export function fromFilePage(session, request) {
+  let page = null;
+  try {
+    page = request.frame()?.page() ?? null;
+  } catch {
+    page = null;
+  }
+  if (page) return isWorkspaceUrl(page.mainFrame().url());
+  return session.context.pages().some((item) => isWorkspaceUrl(item.mainFrame().url()));
 }
 
 /**
@@ -715,28 +737,46 @@ export function scriptExpression(id, doc, script) {
   return `(() => { const agent = window[Symbol.for("unsloth.agent")]; if (!agent) return { installed: false }; return { installed: true, result: agent.evaluate(${JSON.stringify(id)}, ${JSON.stringify(doc)}, async () => {\n${script}\n}) }; })()`;
 }
 
-/** browser_evaluate: shown to the user verbatim and asked about unless the site's rule allows scripts (`runScript`). */
+/**
+ * What the model reads when browser_evaluate's page changed before the script ran: the user is named only when the
+ * user was asked, since a script that runs without asking was waited on by nobody.
+ * @param {boolean} asked  whether the user was asked about the script
+ * @param {boolean} [unclear]  whether the script may instead have a syntax error
+ * @returns {string}
+ */
+export function scriptChangedText(asked, unclear = false) {
+  const when = asked ? "while the user was asked" : "before it ran";
+  if (unclear) return `the script did not run: the page changed ${when}, or it has a syntax error.`;
+  return asked ? "the page changed while the user was asked, so the script did not run; take a snapshot." : "the page changed before the script ran, so it did not run; take a snapshot.";
+}
+
+/**
+ * browser_evaluate (`runScript`): on a site's page, shown to the user verbatim and asked about unless the site's rule
+ * allows scripts; in a page opened from a file of the workspace, the agent's own work, run without asking when
+ * `browserFileScripts` allows it and refused otherwise.
+ */
 async function runScript(session, tab, action, run, before) {
   const { signal } = run;
   const script = action.script ?? "";
   if (!script.trim()) return { ok: false, error: "the script is empty." };
-  if (isWorkspaceUrl(before)) return { ok: false, error: "scripts don't run in a file's preview; change the file with browser_edit_file instead." };
+  const inFile = isWorkspaceUrl(before);
+  const gate = inFile ? gateFileScript(session.settings.fileScripts) : gateScript(before, session.settings.permissions, script);
+  if (gate.kind === "block") return { ok: false, error: gate.reason };
   // The document the user sees as they approve: a reload or a page at the same address is another one.
   const doc = (await pageCall(session, tab, { op: "status" })).doc;
   if (!doc) return { ok: false, error: "the page is not answering; take a snapshot." };
-  const gate = gateScript(before, session.settings.permissions, script);
-  if (gate.kind === "block") return { ok: false, error: gate.reason };
   // A script answer is never kept for the site: each script is asked about.
   const refused = await pass(gate, run, false);
   if (refused) return { ok: false, error: refused };
   if (signal?.aborted) return { ok: false, error: STOPPED };
-  if (tab.closed || tab.loading || tabUrl(tab) !== before) return { ok: false, error: "the page changed while the user was asked, so the script did not run; take a snapshot." };
+  const asked = gate.kind === "ask";
+  if (tab.closed || tab.loading || tabUrl(tab) !== before) return { ok: false, error: scriptChangedText(asked) };
   const since = Date.now();
   const id = `s${randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const reply = await tab.page.evaluate(scriptExpression(id, doc, script)).catch(() => null);
-  if (reply && !reply.installed) return { ok: false, error: "the page changed while the user was asked, so the script did not run; take a snapshot." };
+  if (reply && !reply.installed) return { ok: false, error: scriptChangedText(asked) };
   const started = reply ? checkedAnswer(reply.result) : null;
-  if (!started) return { ok: false, error: "the script did not run: the page changed while the user was asked, or it has a syntax error." };
+  if (!started) return { ok: false, error: scriptChangedText(asked, true) };
   if (!started.ok) return { ok: false, error: started.error };
   let outcome = `Still running after ${SCRIPT_WAIT_MS / 1000} s; its result is lost.`;
   const until = Date.now() + SCRIPT_WAIT_MS;
@@ -758,6 +798,7 @@ async function runScript(session, tab, action, run, before) {
   if (!after) return { ok: false, error: CLOSED };
   const now = tabUrl(after);
   if (now && now !== before) return arrive(session, after, before, action.op, run, since, outcome.slice(0, 900));
+  if (isWorkspaceUrl(now)) return { ok: true, file: workspacePathOfUrl(now), text: outcome };
   return { ok: true, url: now, title: await title(after), text: outcome };
 }
 

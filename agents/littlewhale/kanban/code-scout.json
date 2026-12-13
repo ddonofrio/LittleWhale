@@ -1,0 +1,17 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000010",
+  "name": "Code Scout",
+  "description": "Finds where a change goes in the project: the files, functions, and tests that bear on it, by file and line. It changes nothing.",
+  "toolDescription": "Code Scout. Finds where a change goes: the files, functions, and tests that bear on it, by file and line. Give it the change and how long the answer may be. Changes nothing.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/code-scout.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json"
+  ]
+}

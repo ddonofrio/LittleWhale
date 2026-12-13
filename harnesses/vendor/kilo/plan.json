@@ -524,6 +524,7 @@
       "sandbox": "off",
       "sandboxReadScope": "all",
       "gitReadOnly": true,
+      "gitWorktreeCommits": false,
       "outsideHardLinks": "ignore",
       "escalation": "ask"
     },
@@ -677,7 +678,8 @@
         }
       ],
       "browserHistory": "allow",
-      "browserLocalOrigins": []
+      "browserLocalOrigins": [],
+      "browserFileScripts": "block"
     },
     "deep-research-mode": {
       "deepResearch": false,

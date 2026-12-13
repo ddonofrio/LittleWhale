@@ -10,8 +10,8 @@ LittleWhale opens in the browser as a desktop: an animated ASCII whale on a dark
 |---|---|
 | **My Little Whale** | The main window, where you manage providers, models, libraries, agents, swarms, harnesses, workflows, runs, and schedules |
 | **Workflow Wizard** | The wizard that builds a workflow from a goal ([Workflow Wizard](workflow-wizard.md)). While a wizard run is in progress, it opens that run instead |
-| **Self-Improvement** | The window that starts Self-Improvement, which improves LittleWhale itself until you stop it ([Self-Improvement](self-improvement.md)). While its run is in progress, it opens that run instead |
-| One icon per **run in progress** | That run's window. The icon shows the run's state and how long it has run. Runs' icons appear under My Little Whale |
+| **Self-Improvement** | The Self-Improvement board's window, the board on which LittleWhale's own teams improve its code ([Self-Improvement](self-improvement.md)). While one of its teams is at work, the icon says **At work** |
+| One icon per **run in progress** | That run's window. The icon shows the run's state and how long it has run. Runs' icons appear under My Little Whale. The runs a [Kanban board](boards.md) launches for its teams have none: they open from their ticket |
 
 - **Open** an icon with a click, a tap, Enter, or Space.
 - **Move** an icon by dragging it. Its position is saved on the server, so it follows you to another browser.
@@ -43,7 +43,7 @@ My Little Whale is a window with a sidebar of locations on the left, like a file
 |---|---|---|
 | **Workspace** | The overview (below) | Always at the top |
 | **Favorites** | Your shortcuts. By default: Providers, Models, Prompts, Tools, Agents, Swarms, Harnesses, Workflows, Runs, Logs | Expanded |
-| **Build** | Workflows, Agents, Swarms, Harnesses | Collapsed |
+| **Build** | Workflows, Kanban, Agents, Swarms, Harnesses | Collapsed |
 | **Library** | Prompts, Tools | Collapsed |
 | **Connections** | Providers, Models | Collapsed |
 | **Activity** | Runs, Schedules, Logs | Collapsed |
@@ -62,7 +62,7 @@ Favorites are saved on the server with the desktop layout.
 The Workspace overview gathers what you use most:
 
 - **Workflow Wizard**: **Create a workflow** opens the wizard.
-- **Self-Improvement**: **Start Self-Improvement** opens its window, or its run while it is in progress.
+- **Self-Improvement**: **Open the board** opens the Self-Improvement board's window.
 - **Workflows**: your latest workflows; a click opens one on its canvas. **View all** goes to Workflows.
 - **Recent runs**: the latest runs with their state; a click opens a run's canvas. **Open Runs** goes to Runs.
 - **Schedules**: the tasks your agents scheduled and when each is due; a click opens its details. **Open Schedules** goes to Schedules.
@@ -79,13 +79,14 @@ The Workspace overview gathers what you use most:
 | **Swarms** | Group agents and define how they work together | [Swarms](swarms.md) |
 | **Harnesses** | Configure how swarms run | [Harnesses](harnesses.md) |
 | **Workflows** | Connect harnesses and users on a canvas | [Workflows](workflows.md) |
+| **Kanban** | Open a board, start it, create stories, and approve what its teams built | [Kanban boards](boards.md) |
 | **Runs** | Launch a workflow or follow a run in progress | [Runs](runs.md) |
 | **Schedules** | Review tasks your agents scheduled | [Schedules and logs](schedules-and-logs.md#schedules) |
 | **Logs** | Points you to Runs, where each run's journal and trace are read | [Schedules and logs](schedules-and-logs.md#logs) |
 
 ## Collection views
 
-Providers, Agents, Swarms, Harnesses, and Workflows share the same layout and gestures:
+Providers, Agents, Swarms, Harnesses, and Workflows share the same layout and gestures (Kanban has the same **Add** tile and folders, and its own right-click menu: [Kanban boards](boards.md#the-kanban-view)):
 
 - An **Add** tile comes first (**Add Provider**, **Add Agent**, and so on).
 - Predefined items, for agents, swarms, harnesses, and workflows, are in folders right after it: **LittleWhale** for LittleWhale's own, **Vendor** for other projects', with one folder per project inside. Open a folder to see what it holds; the path bar above the icons goes back.

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { problemsOfFeature } from "../../definition/options.mjs";
 import feature from "./feature.mjs";
 import {
-  blockedText, browserOptions, browserRefusal, declinedText, DEFAULT_RULE, gateElement, gateHistory, gateNavigation, gateScript, gateUnlabelled, hostOfUrl, mentioned,
+  blockedText, browserOptions, browserRefusal, declinedText, DEFAULT_OPTIONS, DEFAULT_RULE, FILE_SCRIPTS_OFF, gateElement, gateFileScript, gateHistory, gateNavigation, gateScript, gateUnlabelled, hostOfUrl, mentioned,
   namedOrigin, navigationBlocks, normalizeOrigin, normalizeSitePattern, patternMatches, permissionsOf, ruleFor, SCRIPTS_OFF, SECRET_REASON, siteOfUrl, unansweredText,
   UPLOAD_REASON,
 } from "./rules.mjs";
@@ -122,6 +122,28 @@ test("a script asks with its text unless its site allows scripts; blocked, Studi
   assert.deepEqual(gateScript("https://x.org/", block, "return 1;"), { kind: "block", reason: SCRIPTS_OFF });
 });
 
+test("a script in a page opened from a file of the workspace is refused unless browserFileScripts allows it", () => {
+  assert.deepEqual(gateFileScript("block"), { kind: "block", reason: FILE_SCRIPTS_OFF });
+  assert.deepEqual(gateFileScript(undefined), { kind: "block", reason: FILE_SCRIPTS_OFF });
+  assert.deepEqual(gateFileScript("allow"), { kind: "allow" });
+  assert.equal(FILE_SCRIPTS_OFF, "Not done: scripts don't run in a page opened from a file of the workspace in this harness; read it with browser_snapshot or browser_find, act on it with browser_click or browser_type, or put the script in the file itself and open the file again.");
+});
+
+test("browserFileScripts is block where the feature is not mounted, and an agent's own value wins", () => {
+  assert.equal(DEFAULT_OPTIONS.browserFileScripts, "block");
+  assert.equal(browserOptions({}, { id: "a" }, {}).fileScripts, "block");
+  const definition = { agentOptions: { qa: { "browser-agent-policy": { browserFileScripts: "allow" } } } };
+  assert.equal(browserOptions(definition, { id: "qa" }, {}).fileScripts, "allow");
+  assert.equal(browserOptions(definition, { id: "dev" }, {}).fileScripts, "block");
+});
+
+test("every preset blocks scripts in a file's page, and the option is set per agent", () => {
+  const option = feature.options.find((item) => item.id === "browserFileScripts");
+  assert.deepEqual(option.choices.map((choice) => choice.id), ["block", "allow"]);
+  assert.equal(option.perAgent, true);
+  assert.deepEqual(option.presets, { littlewhale: "block", deepseek: "block", kilo: "block", unsloth: "block" });
+});
+
 test("reading the history follows browserHistory", () => {
   assert.deepEqual(gateHistory("allow", "whales"), { kind: "allow" });
   assert.equal(gateHistory("block", "").kind, "block");
@@ -147,7 +169,7 @@ test("an agent's options take the feature's, the agent's own over them, and netw
   const definition = { agentOptions: { b: { "browser-agent-policy": { browserAgent: "off" } } } };
   const options = { "browser-agent-policy": { browserAgent: "visible", browserPermissions: [], browserHistory: "allow", browserLocalOrigins: ["localhost:3000"] }, "network-egress": { websiteBlockedDomains: ["Bad.COM"], shellNetwork: "deny" } };
   const own = browserOptions(definition, { id: "a" }, options);
-  assert.deepEqual(own, { mode: "visible", rules: [], history: "allow", localOrigins: ["http://localhost:3000"], policy: { allowedDomains: [], blockedDomains: ["bad.com"] }, networkDenied: true });
+  assert.deepEqual(own, { mode: "visible", rules: [], history: "allow", localOrigins: ["http://localhost:3000"], fileScripts: "block", policy: { allowedDomains: [], blockedDomains: ["bad.com"] }, networkDenied: true });
   assert.equal(browserOptions(definition, { id: "b" }, options).mode, "off");
   assert.equal(browserOptions({}, { id: "a" }, {}).mode, "headless");
   assert.equal(browserRefusal({ mode: "off", networkDenied: false }), "the harness gives it no browser (browserAgent is off)");

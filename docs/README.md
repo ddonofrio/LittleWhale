@@ -1,11 +1,11 @@
 # LittleWhale user guide
 
-This guide explains how to use LittleWhale from its Web interface: how to start it, connect a model, build a workflow (by hand or with the Workflow Wizard), run it, and read what happened. It is written for people who use LittleWhale. Developers who embed the engine or change the code should read [`engine/README.md`](../engine/README.md) and [`web/README.md`](../web/README.md) instead.
+This guide explains how to use LittleWhale from its Web interface: how to start it, connect a model, build a workflow (by hand or with the Workflow Wizard), run it, read what happened, and have teams of agents work a Kanban board. It is written for people who use LittleWhale. Developers who embed the engine or change the code should read [`engine/README.md`](../engine/README.md) and [`web/README.md`](../web/README.md) instead.
 
 ## Start here
 
 1. [Quick start](quick-start.md): install, open the desktop, connect a provider, and run your first workflow in a few minutes.
-2. [Concepts](concepts.md): the words LittleWhale uses (prompt, tool, agent, swarm, harness, workflow, run, environment) and how they fit together.
+2. [Concepts](concepts.md): the words LittleWhale uses (prompt, tool, agent, swarm, harness, workflow, run, environment, board, ticket) and how they fit together.
 
 ## The interface, element by element
 
@@ -19,8 +19,9 @@ This guide explains how to use LittleWhale from its Web interface: how to start 
 | [Harnesses](harnesses.md) | How a swarm runs: presets, every option group, models for other jobs, and MCP servers |
 | [Workflows](workflows.md) | The canvas: harness and user nodes, the start, arrows, and end users |
 | [Workflow Wizard](workflow-wizard.md) | Building a complete workflow from a goal with an agent |
-| [Self-Improvement](self-improvement.md) | Letting LittleWhale improve its own code, one internal pull request at a time, until you stop it |
-| [Pull requests](pull-requests.md) | Changes agents publish for your review: where their branches and records are, how to review and merge them with git, how their states follow, and their options |
+| [Kanban boards](boards.md) | Boards whose teams take stories column by column: the Kanban view, the board's window, tickets, the teams, the human in the loop, settings, and what a board writes |
+| [Self-Improvement](self-improvement.md) | The predefined board on which LittleWhale's own teams improve its code, each story waiting for your approval |
+| [Pull requests](pull-requests.md) | Changes agents given the pull request tools publish for your review: where their branches and records are, how to review and merge them with git, how their states follow, and their options |
 | [Runs](runs.md) | Launching a run, its environment and log group, and the run canvas: journal, workflow, properties, approvals, questions, file changes |
 | [Schedules and logs](schedules-and-logs.md) | Tasks your agents schedule, and what each run writes to disk |
 
@@ -49,7 +50,8 @@ This guide describes the present: what a user sees and does now. A change to the
 | The harness form, a preset, an option group, a feature (added, removed, or renamed), permission modes, compaction strategies | [harnesses.md](harnesses.md) |
 | The workflow canvas, how a run follows arrows | [workflows.md](workflows.md) |
 | The Workflow Wizard | [workflow-wizard.md](workflow-wizard.md) |
-| Self-Improvement: its window, its working copy, its workflow | [self-improvement.md](self-improvement.md) |
+| The Kanban view, a board's window, its settings, a ticket's window, the predefined boards and their teams, what a board writes | [boards.md](boards.md) |
+| Self-Improvement: its board, its Product manager team, its desktop icon | [self-improvement.md](self-improvement.md) |
 | Internal pull requests: the pull request tools, their records and branches, the Pull requests feature's options | [pull-requests.md](pull-requests.md) |
 | The run window, the run canvas, the journal, properties, approvals, questions, what tools show | [runs.md](runs.md) |
 | Scheduled tasks, the Schedules view, log files | [schedules-and-logs.md](schedules-and-logs.md) |

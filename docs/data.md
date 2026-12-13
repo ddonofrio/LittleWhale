@@ -11,23 +11,24 @@ LittleWhale keeps everything you create in its home folder, `~/.littlewhale`. Se
 | `swarms.json` | Your swarms |
 | `harnesses.json` | Your harnesses |
 | `workflows.json` | Your workflows |
-| `workflow-options.json` | Each workflow's [options](workflows.md#options), predefined ones included: the model its agents without one run on, among them the Workflow Wizard's and Self-Improvement's. A version before kept the wizard's in `wizard.json`, which the server takes over once and removes |
-| `self-improvement/setup.log` | The output of the last preparation of Self-Improvement's working copy: copying the code and installing its dependencies |
-| `runs.json` | Runs |
+| `workflow-options.json` | Each workflow's [options](workflows.md#options), predefined ones included: the model its agents without one run on, among them the Workflow Wizard's and those of the Kanban boards' teams. A version before kept the wizard's in `wizard.json`, which the server takes over once and removes |
+| `runs.json` | Runs, but for those a board launched once they have ended, which go to their board's `runs/` |
 | `log-groups.json` | Log groups |
-| `environments.json` | Saved environments |
+| `environments.json` | Saved environments. The environments a board makes for its teams' runs are not listed in the interface, and their records are removed once no run uses them |
 | `environments/<name>/` | The default folders of new environments |
-| `environments/littlewhale-self-improvement/` | Self-Improvement's working copy: a copy (git clone) of LittleWhale's code, with its dependencies installed, where its agents work. `.git/littlewhale-cloned` in it says the copy completed and `.littlewhale/self-improvement-ready` that it is ready; delete the folder to have it copied again at the next start |
 | `logs/<log group>/<run id>/` | Each run's logs ([Schedules and logs](schedules-and-logs.md#logs)) |
+| `boards.json` | Your [Kanban boards](boards.md) |
+| `board-options.json` | Your settings of the predefined boards: directory, human in the loop, limits, and each team's workflow |
+| `boards/<board id>/` | One board's tickets (`state.json`), their text, notes, and calls (`tickets/`), its history (`events.jsonl`), what it is doing (`pump.json`), its teams' ended runs (`runs/`), and each ticket's work folder (`work/<ticket>/`, a git worktree of the board's directory) ([What a board writes](boards.md#what-a-board-writes-and-where)) |
 | `desktop.json` | Icon positions and Favorites |
 | `dsh/` | The agents' sessions (conversations) |
 | `schedules.json` | Tasks agents scheduled |
 | `pull-requests/<repository>/` | Internal pull requests' records, one `.md` and one `.diff` each, with `repository.json` naming the repository ([Pull requests](pull-requests.md)); the harness's **Pull requests folder** may put them elsewhere |
-| `swarm-memory/` | Swarms' episodic memory |
+| `swarm-memory/` | Swarms' episodic memory; a board's team keeps one of its own on each board |
 | `file-history/` | What each turn changed, for **Changes by turn** and revert |
 | `nodes/`, `engine/` | The engine's working files |
 
-Predefined agents, swarms, harnesses, and workflows are not in the home folder: they are in the repository's `agents/`, `swarms/`, `harnesses/`, and `workflows/` folders. The prompt and tool libraries are the repository's `prompts/` and `tools/` folders.
+Predefined agents, swarms, harnesses, workflows, and boards are not in the home folder: they are in the repository's `agents/`, `swarms/`, `harnesses/`, `workflows/`, and `boards/` folders. The prompt and tool libraries are the repository's `prompts/` and `tools/` folders.
 
 ## Backing up
 
@@ -35,6 +36,6 @@ Copy the home folder while the server is stopped. Because `providers.json` and `
 
 ## Resetting
 
-Right-click **My Little Whale** on the desktop and choose **Reset to Factory Defaults**. After you confirm, the server stops every run and deletes everything in the home folder except `providers.json`; tick **Delete providers also** to delete that too. Environments you pointed at your own folders elsewhere are not touched, only LittleWhale's home folder.
+Right-click **My Little Whale** on the desktop and choose **Reset to Factory Defaults**. After you confirm, the server stops every run and deletes everything in the home folder except `providers.json`; tick **Delete providers also** to delete that too. Environments you pointed at your own folders elsewhere, and the directories of your boards, are not touched, only LittleWhale's home folder: the branches a board made there stay. Before it deletes them, the reset closes each board's work folders through git, as a board does when a ticket is merged, so a board's directory keeps no record of them and its tickets' branches can be checked out at once; what a team left uncommitted in a work folder is discarded.
 
 To reset only the desktop layout, right-click the empty desktop and choose **Arrange Icons**.

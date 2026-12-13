@@ -73,7 +73,7 @@ export default {
       preset: [{
         id: "littlewhale-browser",
         name: PLUGIN,
-        config: { tools, executable, headless: own.mode !== "visible", rules: own.rules, history: own.history, localOrigins: own.localOrigins, policy: own.policy },
+        config: { tools, executable, headless: own.mode !== "visible", rules: own.rules, history: own.history, localOrigins: own.localOrigins, fileScripts: own.fileScripts, policy: own.policy },
       }],
       surface: Object.fromEntries(tools.map((id) => [id, { from: id }])),
     };

@@ -38,15 +38,38 @@ Only models of **online** providers are offered. Check the provider in Providers
 
 The wizard needs a context window of at least 100,000 tokens and tool calling. Choose a model that has both, or load a local model with a larger context length. When the provider's answer could not be confirmed, click **Check Again**.
 
-## Self-Improvement's working copy could not be prepared
+## A Kanban board does nothing
 
-The first start of Self-Improvement copies LittleWhale's code into its working copy and installs its dependencies there; the window says which step failed, with the last lines of its output. The whole output is in `self-improvement/setup.log` in the home folder ([Data and settings on disk](data.md)).
+Read its status line, at the top of the board's window ([Kanban boards](boards.md#the-status-line)):
 
-- **LittleWhale's source folder is not a git repository**: Self-Improvement starts each change from the source folder's git history and delivers each pull request's branch there. Run LittleWhale from a clone of its repository, not from a downloaded archive.
-- **The folder already holds other files**: `environments/littlewhale-self-improvement` in the home folder holds something that is not a copy of LittleWhale's code. LittleWhale never empties it: move or delete what it holds yourself, then start again. When it is a file rather than a folder, move or delete the file.
-- **The folder holds an incomplete copy**: copying the code was interrupted (LittleWhale stopped, the computer shut down, or the disk filled), so the folder has a `.git` but not the whole code. LittleWhale never deletes it: delete `environments/littlewhale-self-improvement` in the home folder yourself, then start again.
-- **`pnpm` is missing** (`pnpm: command not found` in the output): installing the dependencies runs `npm run setup`, which needs `pnpm`. Install it (`npm install -g pnpm`), then click **Try Again**.
-- **Setup failed** for another reason, or did not finish in 20 minutes: read the log, fix what it names (often the network, or a Node.js version older than the one `package.json` asks for), then click **Try Again**. A complete copy is not copied again; only the setup runs again. A setup that runs out of time is stopped with everything it started.
+- **`Not started`**: click **Start**. A board never calls a team before you do.
+- **`Paused`**: click **Resume**. A board pauses by itself when it cannot go on; the sentence it showed says why.
+- **`The board has no directory to work in`**: choose one in its **Settings**. The Self-Improvement board works in LittleWhale's own source folder, which must be a clone of its repository, not a downloaded archive.
+- **The directory holds files and is not a git repository**: the board does not make a repository over your files. Choose an empty folder, or run `git init` there yourself and commit what it holds. A folder inside another repository, or whose HEAD is detached, is refused too: check out a branch.
+- **`Waiting: the team's last answer was an error`**: the team's provider or model failed. Check the provider in Providers and the teams' models in **Workflows** → each team's **Options**; the board tries again by itself.
+- **`Nothing can run now.`**: the lines under it say what each open ticket waits for: you (look for **Waits for you** in Resolved, User review, and Feedback), the tickets it depends on, or the tickets under it. With `the place of each call could not be made`, each line gives the reason a ticket is blocked ([Failures](boards.md#failures)).
+- **`Setting up the work folder of T-4…`** for a long time: the board's setup command runs there, and may take up to fifteen minutes before it is stopped.
+- **The board's window asks for models**: a team's workflow has none. Choose one for each workflow, or, when several lack one, one **Model for every team**.
+
+## A board's setup command fails
+
+A line under a board's status line says `T-4 waits: the board could not set up the work folder …: The setup command "npm run setup" ended with exit code 1. Its last lines: …`, and the ticket is not worked on. The board runs its setup command once in each new work folder of a ticket ([Kanban boards](boards.md#before-the-first-start)); the output of each run is in the server's log, in the terminal where LittleWhale runs.
+
+- **`pnpm` is missing** (`pnpm: command not found` in the last lines): the Self-Improvement board's `npm run setup` needs `pnpm`. Install it (`npm install -g pnpm`) where the server's `PATH` finds it.
+- **The network**: installing dependencies downloads packages. Check the connection; the board runs the command again at its next look.
+- **It ran out of its time limit (15 minutes)**: it was stopped with everything it started. A slow first install is often the cause; the next try starts again.
+- **It left changes that git lists** (`left changes that git lists in the work folder`, with the files): the command must change no file of the project. List what it makes in the project's `.gitignore`, or have it write outside the project.
+- **Another reason**: read the last lines and the log, and put right what they name, often a Node.js version older than the one the project's `package.json` asks for. The command itself is the board's **Setup command**, in its settings; empty it to run nothing.
+
+The board tries again by itself every thirty seconds and at every change; nothing else is needed once the cause is put right.
+
+## A board's merge waits
+
+`T-4 waits to be merged: …` in a board's status line means that your uncommitted changes in the board's directory touch files the merge would change. Commit them, or put them aside with `git stash`; the board merges within a minute and goes on. It never merges over your changes and never commits them.
+
+## A board's ticket keeps coming back
+
+A team called on a ticket ended without its verdict, and the board called it again. Open the ticket and read its **Calls**: each opens its run, whose journal shows where the team stopped. A model too small for the team's work often fails the same way each time; give that team's workflow a larger model, or set **Tries of a ticket without a verdict** in the board's settings so that such a ticket goes to Feedback after that many tries.
 
 ## A harness does not appear in the workflow palette
 

@@ -1,7 +1,8 @@
 // A small website on the loopback interface for the browser's end-to-end tests: links, forms (a search, a post, a
 // sign-in, a password field, an upload), a dialog, a canvas, a hover menu, a drag and drop, a long page, a page that
-// writes the fence's name, a popup, redirects, and a download. Two origins: the main one and an `other` one, so a
+// writes the fence's name, a popup, redirects, a download, a text any origin may read, and a WebSocket handshake. Two origins: the main one and an `other` one, so a
 // test can name one and not the other. Both close when the test ends. And the step helpers the tests share.
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { harness, toolResults } from "../../../testing/index.mjs";
 
@@ -67,13 +68,18 @@ function pages(other) {
     "/to-other": () => ({ status: 302, headers: { location: `${other}/away` } }),
     "/download": () => ({ status: 200, headers: { "content-type": "application/octet-stream", "content-disposition": "attachment; filename=whales.bin" }, text: "binary" }),
     "/script": () => ({ html: page("Script", "<p>Script page</p>", `window.big = ${JSON.stringify("w".repeat(25_000))};`) }),
+    "/shared": () => SHARED,
   };
 }
 
 /** The pages of the other origin. */
 const OTHER = {
   "/away": () => ({ html: page("Away", "<p>The other site.</p>") }),
+  "/shared": () => SHARED,
 };
+
+/** A text any origin's script may read (CORS), so a script can tell an address it reached from one refused. */
+const SHARED = { headers: { "content-type": "text/plain", "access-control-allow-origin": "*" }, text: "shared" };
 
 async function serve(t, routes) {
   const server = createServer((request, response) => {
@@ -91,8 +97,20 @@ async function serve(t, routes) {
       response.end(out.html ?? out.text ?? "");
     });
   });
+  // A WebSocket handshake is accepted on any path, so a script can tell a WebSocket that opened from one refused.
+  const sockets = new Set();
+  server.on("upgrade", (request, socket) => {
+    sockets.add(socket);
+    socket.on("error", () => {});
+    socket.on("close", () => sockets.delete(socket));
+    const accept = createHash("sha1").update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => server.close(resolve)));
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    return new Promise((resolve) => server.close(resolve));
+  });
   return `http://127.0.0.1:${server.address().port}`;
 }
 

@@ -7,7 +7,7 @@ import { features } from "../../engine/features/index.mjs";
 import { families } from "../../engine/tools/index.mjs";
 import { PRESETS, presetValues } from "../../engine/definition/presets.mjs";
 import { groupOf } from "../../engine/features/index.mjs";
-import { compactionOf, compactionOptions, convertOldHarness, effortsOf, harnessDefinition, leadAgentId, modelSettingsKey, runOptions, samplingOf, workflowModelUse } from "../harness-definition.mjs";
+import { compactionOf, compactionOptions, convertOldHarness, effortsOf, harnessDefinition, leadAgentId, modelSettingsKey, runOptions, samplingOf, scopedSwarmId, workflowModelUse } from "../harness-definition.mjs";
 import { normalizeHarness } from "../public/harness.js";
 import { completeOptions, optionRegistry } from "../public/harness-options.js";
 import { normalizeSwarm } from "../public/swarm.js";
@@ -277,4 +277,41 @@ test("the workflow's model needs only a lead, and leaves to the harness's subage
   const { definition } = build({ options: served }, { agents: [bareCoder, bareHelper], workflowModel });
   assert.deepEqual(definition.agents.map((agent) => agent.models.map((model) => model.modelId)), [["workflow-model"], []]);
   assert.deepEqual(checkDefinition(definition, { features, families }).problems, []);
+});
+
+test("a memory scope gives the harness's swarms a memory of their own; without one, the swarm's memory is today's", async () => {
+  const { default: memory } = await import("../../engine/features/memory/feature.mjs");
+  const { memoryFileName } = await import("../../engine/features/swarm-shared-state/memory.mjs");
+  /** The file of the swarm memory the harness's lead reads, as the engine's memory feature chooses it. */
+  const memoryFile = (more) => {
+    const checked = checkDefinition(build({}, more).definition, { features, families });
+    assert.deepEqual(checked.problems, []);
+    const compiled = memory.compile({ definition: checked.definition, options: checked.definition.options, optionsFor: () => ({}), paths: { swarmMemory: "/memory" } });
+    return memoryFileName(compiled.preset(checked.definition.agents[0])[0].config.swarmId);
+  };
+  const boardA = memoryFile({ memoryScope: "66666666-6666-4666-8666-666666666666" });
+  const boardB = memoryFile({ memoryScope: "77777777-7777-4777-8777-777777777777" });
+  assert.equal(memoryFile({}), `${SWARM.id}.json`);
+  assert.equal(memoryFile({ memoryScope: null }), `${SWARM.id}.json`);
+  assert.notEqual(boardA, boardB);
+  assert.notEqual(boardA, `${SWARM.id}.json`);
+  assert.equal(memoryFile({ memoryScope: "66666666-6666-4666-8666-666666666666" }), boardA, "the same scope is the same memory every run");
+  // A scope that would make the id too long or unsafe still gives a memory of its own, as a valid id.
+  const long = memoryFile({ memoryScope: "x".repeat(200) });
+  assert.notEqual(long, `${SWARM.id}.json`);
+  assert.notEqual(memoryFile({ memoryScope: "../etc" }), `${SWARM.id}.json`);
+});
+
+test("a scoped swarm id stays a valid id of its own when the swarm's id is long", () => {
+  const ENTITY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+  const long = `s${"w".repeat(119)}`;
+  const a = scopedSwarmId(long, "66666666-6666-4666-8666-666666666666");
+  const b = scopedSwarmId(long, "77777777-7777-4777-8777-777777777777");
+  for (const id of [a, b]) assert.match(id, ENTITY_ID);
+  assert.notEqual(a, b);
+  assert.notEqual(a, long);
+  assert.equal(scopedSwarmId(long, "66666666-6666-4666-8666-666666666666"), a, "the same scope is the same id every time");
+  // Two long swarm ids that share their beginning still remember apart on one board.
+  assert.notEqual(scopedSwarmId(`${long}x`, "b1"), scopedSwarmId(`${long}y`, "b1"));
+  assert.equal(scopedSwarmId(long, null), long);
 });

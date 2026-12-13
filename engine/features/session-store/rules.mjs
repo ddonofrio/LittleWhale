@@ -3,6 +3,12 @@
 // (`src/kilocode/session/retention.ts`, commit 7c44bcc, MIT).
 import { foldCosts } from "../cost-accounting/rules.mjs";
 
+/**
+ * The record a branch's log holds right after its inherited prefix (runtime/fork.mjs): `{ from, endSeq }`, the session
+ * it was branched from and the length of the prefix it copied.
+ */
+export const FORK_RECORD = "plugin:littlewhale/fork";
+
 /** A day, in milliseconds. Kilo Code's `DAY_MS`. */
 export const DAY_MS = 86_400_000;
 
@@ -96,27 +102,43 @@ export function treeOf(id, rows) {
 }
 
 /**
+ * Where a session's own events start: after the last `session/end-seed` marker of an inherited prefix (a branch's,
+ * whether made by `engine.open` with `fork` or by a revert), or at the start. A restored log's marker is not inherited.
+ * @param {{ type: string, data?: any }[]} events
+ * @returns {number}  an index into `events`
+ */
+export function ownStart(events) {
+  const index = events.findLastIndex((event) => event.type === "session/end-seed" && event.data?.inherited === true);
+  return index + 1;
+}
+
+/**
  * What a client is told of a session from its header and its log: its title (the latest `session/title`), how many
- * turns it ran, and its cost (the cost-accounting feature's records, its own and its children's carried into it),
- * null when it has none.
+ * turns it ran, its cost (the cost-accounting feature's records, its own and its children's carried into it), null
+ * when it has none, and the session it was branched from (the fork record), null when it is no branch. The turns and
+ * the cost are the session's own: a branch's inherited prefix is not counted.
  * @param {{ id: string, cwd?: string, parentSession?: string, origin?: string, createdAt: number, agentPreset?: string }} header
  * @param {{ type: string, data: any }[]} events
- * @returns {{ id: string, folder: string | null, parent: string | null, subagent: boolean, createdAt: number, title: string | null, turns: number, cost: object | null }}
+ * @returns {{ id: string, folder: string | null, parent: string | null, subagent: boolean, createdAt: number, title: string | null, turns: number, cost: object | null, forkedFrom: string | null }}
  */
 export function describeSession(header, events) {
   let title = null;
   let turns = 0;
   let records = false;
   let priced = false;
-  for (const event of events) {
+  let forkedFrom = null;
+  const start = ownStart(events);
+  for (const [index, event] of events.entries()) {
     if (event.type === "session/title" && typeof event.data?.title === "string") title = event.data.title;
+    else if (index < start) continue;
+    else if (event.type === FORK_RECORD && typeof event.data?.from === "string") forkedFrom = event.data.from;
     else if (event.type === "turn/start") turns += 1;
     else if (event.type === "plugin:littlewhale/cost-accounting") {
       records = true;
       if (event.data?.kind === "request" ? event.data.cost !== null : event.data?.added?.cost !== null) priced = true;
     }
   }
-  const cost = records ? foldCosts(events, priced) : null;
+  const cost = records ? foldCosts(events.slice(start), priced) : null;
   return {
     id: header.id,
     folder: header.cwd ?? null,
@@ -126,5 +148,6 @@ export function describeSession(header, events) {
     title,
     turns,
     cost: cost ? { ...cost.total, own: cost.own, all: cost.all } : null,
+    forkedFrom,
   };
 }

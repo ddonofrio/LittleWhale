@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { downloadNote, isWorkspaceUrl, scriptExpression, WORKSPACE_ORIGIN, workspacePathOfUrl } from "./executor.mjs";
+import { downloadNote, isWorkspaceUrl, scriptChangedText, scriptExpression, WORKSPACE_ORIGIN, workspacePathOfUrl } from "./executor.mjs";
 import { approvalSubject, lastUserText } from "./plugin.mjs";
 import { directKeys } from "./proxy.mjs";
 import { BrowserArgumentError } from "./request.mjs";
-import { contentTypeOf, MAX_WORKSPACE_FILE_BYTES, readWorkspaceFile, workspaceFile } from "./workspace.mjs";
+import { contentTypeOf, FILE_HEADERS, MAX_WORKSPACE_FILE_BYTES, readWorkspaceFile, workspaceFile } from "./workspace.mjs";
 
 function folder(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lw-browser-")));
@@ -60,4 +60,18 @@ test("the user's last own message is what names sites, and an approval is kept p
 
 test("the browser's proxy knows the named origins by host and port", () => {
   assert.deepEqual([...directKeys(["http://localhost:3000", "https://127.0.0.1", "http://[::1]:8080"])], ["localhost:3000", "127.0.0.1:443", "::1:8080"]);
+});
+
+test("a file of the workspace is served with a policy that lets its page fetch over http and https but open no WebSocket", () => {
+  const policy = FILE_HEADERS["content-security-policy"];
+  const sources = /^connect-src (.*)$/.exec(policy)?.[1].split(" ") ?? [];
+  assert.ok(sources.includes("http:") && sources.includes("https:"));
+  assert.ok(!sources.some((source) => /^(ws|wss):|^\*$|^'self'$/.test(source)));
+});
+
+test("a script that did not run because its page changed is told about the user only when the user was asked", () => {
+  assert.equal(scriptChangedText(true), "the page changed while the user was asked, so the script did not run; take a snapshot.");
+  assert.equal(scriptChangedText(false), "the page changed before the script ran, so it did not run; take a snapshot.");
+  assert.equal(scriptChangedText(true, true), "the script did not run: the page changed while the user was asked, or it has a syntax error.");
+  assert.equal(scriptChangedText(false, true), "the script did not run: the page changed before it ran, or it has a syntax error.");
 });

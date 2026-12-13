@@ -24,6 +24,7 @@ prompt  ->  agent  <-  tool
 - **The harness as configuration.** More than 80 features with more than 270 options ([reference](engine/docs/options.md)), in eleven groups: turns, tool calls, the model, context, the prompt, permissions, safety, files, agents, integrations, and sessions. A harness is a plain JSON definition, and an option can differ for one agent. Four presets set them all at once: LittleWhale's, tuned for small models, and three that reproduce how DeepSeek Harness, Kilo Code, and Unsloth Studio behave.
 - **Tools.** More than 110 tools, one per job, in 30 families ([reference](engine/docs/tools.md)): files, a shell, Python and notebooks, web search and fetch, a browser, the desktop, search by words and by meaning over files and past conversation, images, audio, and video, MCP servers, schedules, subagents, and messages between agents. The library shows the description and parameters a model receives, and a test fails when the two differ.
 - **The Workflow Wizard.** An agent that builds a workflow from a goal: it writes the prompts and tools that are missing, defines the agents and their models, groups them into swarms, sets each harness's options, and draws the workflow. It is not a special mode. It is a run of a predefined workflow on the same engine, so what it thinks and does is in a trace, like any other run's.
+- **Kanban boards.** Teams of agents that work a board of tickets: you write a story, and one team decides whether it is worth doing, one designs it and breaks it into tasks, others build each task test-first, review it, test it in a browser, and document it, one team at a time, each task on its own git branch and folder. A story is merged into your repository once you approve it. Two boards come with it: Software development, and Self-Improvement, on which LittleWhale's own teams propose and build improvements to its code ([guide](docs/boards.md)).
 - **What a run shows.** Every model call of every agent is in the run's trace. From it come tokens per second, time to first token, output split into thinking, messages, and tool calls, what fills each agent's context window, and the cost per run, harness, and agent. A turn's file changes are listed, shown as a diff, and can be reverted. An agent that needs an approval or has a question asks in the run's journal.
 
 ## Small models first
@@ -85,9 +86,9 @@ It serves a desktop in the browser at `http://127.0.0.1:5173`. Add an inference 
 |---|---|
 | [`docs/`](docs/README.md) | The user guide: a quick start and every part of the Web interface |
 | [`engine/`](engine/README.md) | Little Whale Harness, the engine that runs a harness; start at its README |
-| [`web/`](web/README.md) | The Web interface: libraries, agents, swarms, harnesses, workflows, the Wizard, and runs |
+| [`web/`](web/README.md) | The Web interface: libraries, agents, swarms, harnesses, workflows, the Wizard, Kanban boards, and runs |
 | [`tools/`](tools/README.md), [`prompts/`](prompts/README.md) | The tool and prompt libraries agents are built from |
-| `agents/`, `swarms/`, `harnesses/`, `workflows/` | The predefined ones, such as the Workflow Wizard's |
+| `agents/`, `swarms/`, `harnesses/`, `workflows/`, `boards/` | The predefined ones, such as the Workflow Wizard's and the Kanban boards' teams |
 | [`vendor/deepseek/`](vendor/deepseek/README.md) | DeepSeek Harness, the runtime underneath, as a self-contained pnpm workspace |
 | [`vendor/kilo/`](vendor/kilo/VENDORED.md), [`vendor/unsloth/`](vendor/unsloth/VENDORED.md) | Kilo Code's and Unsloth Studio's sources, kept for reference |
 | [`.agents/notes/`](.agents/notes/README.md) | Development log |

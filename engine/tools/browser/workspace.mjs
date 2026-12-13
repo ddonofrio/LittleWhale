@@ -21,6 +21,14 @@ const TYPES = {
 };
 
 /**
+ * The headers every answer under the workspace's origin carries. A page opened from a file may fetch over http and
+ * https, which the browser's route holds to the addresses it may open, the website access policy included; it opens
+ * no WebSocket, which that route does not see (`http:` and `https:` do not match `ws:` and `wss:`). The policy binds
+ * the page's frames and the workers it starts from a blob or from a file, and a page cannot loosen it.
+ */
+export const FILE_HEADERS = Object.freeze({ "content-security-policy": "connect-src http: https: blob: data:" });
+
+/**
  * The type a file is served with.
  * @param {string} name
  * @returns {string}

@@ -1,5 +1,6 @@
-// The workspace brings the wizard, Self-Improvement, workflows, recent runs, and scheduled tasks together.
+// The workspace brings the wizard, the Self-Improvement board, workflows, recent runs, and scheduled tasks together.
 import { request } from "/api.js";
+import { userRuns } from "/run.js";
 import { openRunView, runStatus, watchRuns } from "/runs.js";
 import { nextDue, scheduleStatus, scheduleTime, watchSchedules } from "/schedules.js";
 import { openSelfImprovement, selfImprovementSvg } from "/self-improvement.js";
@@ -22,8 +23,8 @@ export function renderWorkspace(items, view) {
     <section class="wizard-feature">
       <div>
         <h4>Self-Improvement</h4>
-        <p>Let LittleWhale improve itself, one pull request at a time, until you stop it.</p>
-        <button type="button" class="feature-launch" data-launch="self-improvement">Start Self-Improvement <span aria-hidden="true">↗</span></button>
+        <p>A Kanban board on which LittleWhale's own teams propose fixes and features for its code and build them, each waiting for your approval.</p>
+        <button type="button" class="feature-launch" data-launch="self-improvement">Open the board <span aria-hidden="true">↗</span></button>
       </div>
       <div class="feature-art" aria-hidden="true">${selfImprovementSvg()}</div>
     </section>
@@ -37,7 +38,7 @@ export function renderWorkspace(items, view) {
     </div>`;
   items.replaceWith(overview);
   overview.querySelector('[data-launch="wizard"]').onclick = openWizard;
-  overview.querySelector('[data-launch="self-improvement"]').onclick = openSelfImprovement;
+  overview.querySelector('[data-launch="self-improvement"]').onclick = () => openSelfImprovement();
   for (const button of overview.querySelectorAll("[data-go]")) {
     button.onclick = () => finder.showLocation(button.dataset.go);
   }
@@ -62,7 +63,8 @@ export function renderWorkspace(items, view) {
 
   let previous;
   const stopRuns = watchRuns((runs) => {
-    const latest = [...runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 4);
+    // A board's runs are listed with their board, not here.
+    const latest = userRuns(runs).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 4);
     const entries = latest.map((run) => [run.id, run.name, runStatus(run)]);
     const signature = JSON.stringify(entries);
     if (signature === previous) return;

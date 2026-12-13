@@ -28,7 +28,7 @@ Buttons:
 | **View** | Opens the run's canvas |
 | **Stop** | Ends the run |
 
-A workflow has one run in progress at a time. Its settings stay editable while it runs.
+A workflow has one run in progress at a time; the runs a [Kanban board](boards.md) launches for its teams are not counted, and are not listed here. Its settings stay editable while it runs.
 
 A run in progress has an **icon on the desktop** with its state and how long it has run; a click opens its run window, and a right click offers its controls. The desktop opens a run's window by itself when the turn comes to you, a harness asks something, or the run finishes.
 

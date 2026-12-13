@@ -7,7 +7,13 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createEngine } from "../../engine/index.mjs";
-import { SELF_IMPROVEMENT, WIZARD } from "../builtins.mjs";
+import { WIZARD } from "../builtins.mjs";
+
+/** The predefined Product workflow, the Self-Improvement board's Product team, and its three agents. */
+const PRODUCT = {
+  workflowId: "1e0a0230-0000-4000-8000-000000000010",
+  agentIds: ["1e0a0200-0000-4000-8000-000000000019", "1e0a0200-0000-4000-8000-000000000020", "1e0a0200-0000-4000-8000-000000000021"],
+};
 
 const port = 20000 + Math.floor(Math.random() * 20000);
 const base = `http://127.0.0.1:${port}`;
@@ -99,7 +105,7 @@ test("predefined items show in LittleWhale's folder, then in each project's unde
   for (const kind of ["agents", "swarms", "harnesses", "workflows"]) {
     const items = (await callRaw("GET", `/api/${kind}`)).body[kind].filter((item) => item.builtin);
     assert.equal(items[0].folder[0], "LittleWhale", `${kind}: LittleWhale's own come first`);
-    assert.deepEqual([...new Set(items.filter((item) => item.folder[0] === "LittleWhale").map((item) => item.folder[1]))], ["Little Coder", "Self-Improvement", "Workflow Wizard"], `${kind}: one folder per group`);
+    assert.deepEqual([...new Set(items.filter((item) => item.folder[0] === "LittleWhale").map((item) => item.folder[1]))], ["Kanban", "Little Coder", "Self-Improvement", "Workflow Wizard"], `${kind}: one folder per group`);
     const projects = [...new Set(items.filter((item) => item.folder[0] === "Vendor").map((item) => item.folder[1]))];
     assert.deepEqual(projects, ["DeepSeek Harness", "Kilo", "Unsloth Studio"], `${kind}: one folder per project`);
   }
@@ -307,7 +313,7 @@ test("workflows are added, listed, changed, reordered, and removed, and forget d
   const swarm = (await call("POST", "/api/swarms", { name: "Flowing", agents: [{ agentId: coder.id }] })).body;
   const harness = (await call("POST", "/api/harnesses", { name: "Runner", swarmIds: [swarm.id] })).body;
   const predefined = (await callRaw("GET", "/api/workflows")).body.workflows.filter((workflow) => workflow.builtin);
-  assert.deepEqual(predefined.filter((workflow) => workflow.folder[0] === "LittleWhale").map((workflow) => [workflow.name, workflow.builtin]), [["Little Coder Plan then Code", true], ["Little Coder", true], ["Self-Improvement", true], ["Workflow Wizard", true]]);
+  assert.deepEqual(predefined.filter((workflow) => workflow.folder[0] === "LittleWhale").map((workflow) => [workflow.name, workflow.builtin]), [["Architect", true], ["Design Review", true], ["Developer", true], ["Documentation", true], ["Merge", true], ["Peer Review", true], ["QA", true], ["Security Review", true], ["Viability", true], ["Little Coder Plan then Code", true], ["Little Coder", true], ["Product", true], ["Workflow Wizard", true]]);
   assert.equal((await call("PUT", `/api/workflows/${predefined[0].id}`, { name: "Mine" })).status, 403);
   assert.equal((await call("DELETE", `/api/workflows/${predefined[0].id}`)).status, 403);
   const nodes = [
@@ -516,21 +522,20 @@ test("a workflow's options are kept, read back, forgotten, refused when malforme
 });
 
 test("a predefined workflow keeps options without changing, and names its agents without a model", async () => {
-  const before = await listedWorkflow(SELF_IMPROVEMENT.workflowId);
+  const before = await listedWorkflow(PRODUCT.workflowId);
   assert.ok(before.builtin);
-  assert.deepEqual(before.agentsWithoutModel, ["Improvement Coordinator", "Idea Scout", "PR Checker", "Idea Judge", "TDD Coder", "QA Tester"]);
-  const kept = await callRaw("PUT", `/api/workflows/${SELF_IMPROVEMENT.workflowId}/options`, { model: QWEN });
+  assert.deepEqual(before.agentsWithoutModel, ["Product Manager", "Junior Product Manager", "Technical Product Manager"]);
+  const kept = await callRaw("PUT", `/api/workflows/${PRODUCT.workflowId}/options`, { model: QWEN });
   assert.equal(kept.status, 200);
-  const after = await listedWorkflow(SELF_IMPROVEMENT.workflowId);
+  const after = await listedWorkflow(PRODUCT.workflowId);
   assert.deepEqual(after.options.model, QWEN);
   const { options: beforeOptions, ...beforeFields } = before;
   const { options: afterOptions, ...afterFields } = after;
   assert.deepEqual(afterFields, beforeFields, "the workflow itself does not change");
-  assert.deepEqual((await callRaw("GET", "/api/self-improvement")).body.model, QWEN, "Self-Improvement reads its model from its workflow's options");
   // No agent is listed with a model it does not have.
   const agents = new Map((await callRaw("GET", "/api/agents")).body.agents.map((agent) => [agent.id, agent]));
-  for (const agentId of [...SELF_IMPROVEMENT.agentIds, WIZARD.agentId]) assert.deepEqual(agents.get(agentId).models, []);
-  await callRaw("PUT", `/api/workflows/${SELF_IMPROVEMENT.workflowId}/options`, { model: null });
+  for (const agentId of [...PRODUCT.agentIds, WIZARD.agentId]) assert.deepEqual(agents.get(agentId).models, []);
+  await callRaw("PUT", `/api/workflows/${PRODUCT.workflowId}/options`, { model: null });
 });
 
 test("a launch of a workflow whose agents need a model is refused without one, and keeps the one it carries", async () => {
@@ -574,7 +579,7 @@ test("a workflow whose lead has a model launches without the workflow's model; i
   // The harness's own model for agents without one serves the helper: the workflow's model is not for it.
   await call("PUT", `/api/harnesses/${harness.id}`, { name: "Led", swarmIds: [swarm.id], options: { subagents: { subagentModel: `${QWEN.providerId}/spare` } } });
   assert.deepEqual((await listedWorkflow(workflow.id)).agentsWithoutModel, []);
-  const needy = await listedWorkflow(SELF_IMPROVEMENT.workflowId);
+  const needy = await listedWorkflow(PRODUCT.workflowId);
   assert.equal(needy.needsModel, true, "a workflow whose lead has no model needs one");
 });
 
@@ -654,17 +659,91 @@ test("the take-over keeps a model already kept, and removes an old file it canno
   }
 });
 
-test("Self-Improvement offers its folders and refuses a model it cannot check", async () => {
-  const state = (await callRaw("GET", "/api/self-improvement")).body;
-  assert.equal(state.run, null);
-  assert.equal(state.minContext, 32000);
-  assert.equal(state.source, fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, ""));
-  assert.deepEqual(state.workingCopy, { folder: join(home, "environments", "littlewhale-self-improvement"), ready: false });
-  assert.equal(state.pullRequests, join(home, "pull-requests"));
-  assert.equal(state.preparing, null);
-  assert.equal((await callRaw("POST", "/api/self-improvement", { providerId: 1 })).status, 400);
-  assert.equal((await callRaw("POST", "/api/self-improvement", { providerId: "99999999-9999-4999-8999-999999999999", modelId: "m" })).status, 404);
-  assert.equal((await callRaw("GET", "/api/self-improvement")).body.preparing, null, "nothing is prepared for a model that cannot run it");
+// What the earlier Self-Improvement workflow left in a home: its workflow's Model option, its runs in Recent runs (one
+// ended, one a stop of the server left paused, and one it left running, as the workflow ran until stopped), the
+// environment of its working copy, and its log group. The workflow is gone, and nothing migrates them: the server
+// starts on them without an error, the running one pauses on its missing harness, its route is gone, and once none of
+// its runs is in progress the next start forgets its option.
+test("a home with what the earlier Self-Improvement workflow left starts clean", async () => {
+  const other = await mkdtemp(join(tmpdir(), "littlewhale-test-"));
+  const OLD = "1e0a0180-0000-4000-8000-000000000001";
+  const group = "33333333-3333-4333-8333-333333333333";
+  const place = "44444444-4444-4444-8444-444444444444";
+  const workflow = {
+    id: OLD,
+    name: "Self-Improvement",
+    startId: "improver",
+    nodes: [{ id: "improver", kind: "harness", harnessId: "1e0a0170-0000-4000-8000-000000000001", label: "Self-Improvement", x: 200, y: 120 }],
+    edges: [{ from: "improver", to: "improver", fresh: true }],
+  };
+  const run = (id, status, more = {}) => ({ id, workflowId: OLD, name: `Self-Improvement ${status}`, logGroupId: group, environmentId: place, status, startedAt: "2026-12-13T09:05:00.000Z", workflow, ...more });
+  const [finished, paused, running] = [
+    run("55555555-5555-4555-8555-555555555555", "finished"),
+    run("66666666-6666-4666-8666-666666666666", "paused"),
+    run("77777777-7777-4777-8777-777777777777", "running", { waitingOn: ["improver"] }),
+  ];
+  await writeFile(join(other, "workflow-options.json"), JSON.stringify({ workflows: { [OLD]: { model: QWEN } } }));
+  await writeFile(join(other, "runs.json"), JSON.stringify({ runs: [finished, paused, running] }));
+  await writeFile(join(other, "log-groups.json"), JSON.stringify({ logGroups: [{ id: group, name: "Self-Improvement" }] }));
+  await writeFile(join(other, "environments.json"), JSON.stringify({ environments: [{ id: place, name: "LittleWhale Self-Improvement", folder: join(other, "environments", "littlewhale-self-improvement") }] }));
+  const at = `http://127.0.0.1:${port + 4}`;
+  let output = "";
+  const start = async () => {
+    const child = spawn(process.execPath, [fileURLToPath(new URL("../server.mjs", import.meta.url))], {
+      env: { ...process.env, PORT: String(port + 4), HOST: "127.0.0.1", LITTLEWHALE_HOME: other },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stderr.on("data", (chunk) => (output += chunk));
+    await new Promise((resolve, reject) => {
+      child.stdout.once("data", resolve);
+      child.once("exit", () => reject(new Error(`The server did not start. ${output}`)));
+    });
+    return child;
+  };
+  const stop = (child) => new Promise((resolve) => (child.exitCode !== null ? resolve() : (child.once("exit", resolve), child.kill())));
+  const get = async (path) => {
+    const response = await fetch(at + path);
+    return { status: response.status, body: await response.json() };
+  };
+  const option = async () => JSON.parse(await readFile(join(other, "workflow-options.json"), "utf8")).workflows[OLD];
+  let child;
+  try {
+    child = await start();
+    for (const path of ["/api/workflows", "/api/runs", "/api/boards", "/api/log-groups", "/api/environments"]) assert.equal((await get(path)).status, 200, path);
+    assert.ok(!(await get("/api/workflows")).body.workflows.some((item) => item.id === OLD), "the workflow is gone");
+    assert.equal((await get("/api/self-improvement")).status, 404, "the launcher's route is gone");
+    // The run left running is resumed, its node finds no harness, and it pauses after its errors, as any run whose
+    // harness was deleted does.
+    let resumed;
+    for (let tries = 0; tries < 100; tries++) {
+      resumed = (await get(`/api/runs/${running.id}`)).body;
+      if (resumed.status === "paused") break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(resumed.status, "paused", JSON.stringify(resumed).slice(0, 2000));
+    assert.match(JSON.stringify(resumed), /This node's harness no longer exists\./);
+    const listed = (await get("/api/runs")).body.runs.filter((item) => item.workflowId === OLD);
+    assert.deepEqual(
+      listed.map((item) => [item.name, item.status]).sort(),
+      [[finished.name, "finished"], [paused.name, "paused"], [running.name, "paused"]].sort(),
+      "its runs stay in Recent runs",
+    );
+    // Its Model option lasts while a run of it is paused, as a deleted workflow's does, and goes once none is.
+    assert.ok(await option());
+    for (const id of [paused.id, running.id]) {
+      const stopped = await fetch(`${at}/api/runs/${id}/stop`, { method: "POST" });
+      assert.equal(stopped.status, 200, await stopped.text());
+      assert.equal((await get(`/api/runs/${id}`)).body.status, "stopped");
+    }
+    await stop(child);
+    child = await start();
+    assert.equal(await option(), undefined, "the next start forgets the option of a workflow that no longer exists");
+    assert.equal((await get("/api/runs")).body.runs.filter((item) => item.workflowId === OLD).length, 3, "its runs stay in Recent runs after a restart");
+    assert.equal(output, "", "the server writes no error");
+  } finally {
+    if (child) await stop(child);
+    await rm(other, { recursive: true, force: true });
+  }
 });
 
 test("a harness keeps its MCP servers and models for other jobs, and its servers' secrets apart, saying only which are set", async () => {

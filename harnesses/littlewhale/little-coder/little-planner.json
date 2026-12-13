@@ -350,6 +350,7 @@
       "sandbox": "os-required",
       "sandboxReadScope": "environment-and-system",
       "gitReadOnly": false,
+      "gitWorktreeCommits": false,
       "outsideHardLinks": "notice",
       "escalation": "off"
     },
@@ -533,7 +534,8 @@
       "browserAgent": "headless",
       "browserPermissions": [],
       "browserHistory": "ask",
-      "browserLocalOrigins": []
+      "browserLocalOrigins": [],
+      "browserFileScripts": "block"
     },
     "deep-research-mode": {
       "deepResearch": false,

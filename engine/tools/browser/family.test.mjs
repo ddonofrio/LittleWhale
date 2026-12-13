@@ -26,7 +26,7 @@ test("compile mounts the plugin with the first browser present and the agent's b
     preset: [{
       id: "littlewhale-browser",
       name: PLUGIN,
-      config: { tools: ["browser_navigate"], executable: "google-chrome-stable", headless: false, rules: [], history: "allow", localOrigins: ["http://localhost:3000"], policy: { allowedDomains: ["docs.python.org"], blockedDomains: [] } },
+      config: { tools: ["browser_navigate"], executable: "google-chrome-stable", headless: false, rules: [], history: "allow", localOrigins: ["http://localhost:3000"], fileScripts: "block", policy: { allowedDomains: ["docs.python.org"], blockedDomains: [] } },
     }],
     surface: { browser_navigate: { from: "browser_navigate" } },
   });
@@ -36,6 +36,7 @@ test("compile without the feature's options runs a headless browser with Studio'
   const out = family.compile({ definition: {}, agent: lead, tools: ["browser_snapshot"], options: {}, binaries: present, platform: "linux" });
   assert.equal(out.preset[0].config.headless, true);
   assert.equal(out.preset[0].config.history, "ask");
+  assert.equal(out.preset[0].config.fileScripts, "block");
   assert.deepEqual(out.preset[0].config.rules, []);
 });
 

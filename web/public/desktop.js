@@ -1,18 +1,19 @@
 // The desktop: shortcuts that open with a click and move by dragging.
 // Icon positions are stored by the server (see server.mjs), so they follow the user across browsers. Each run in
 // progress adds an icon of its own in the next free place of the icon grid, filling down from the top left and
-// then right, that shows its state and opens its run window, the Workflow Wizard's and Self-Improvement's runs
-// included; their own icons open their dialog, or their run's canvas while it is in progress. A run that comes to need
-// the user, or finishes with results, opens its canvas by itself; a wizard's run that built a workflow opens it.
+// then right, that shows its state and opens its run window, the Workflow Wizard's runs included; the wizard's own icon
+// opens its dialog, or its run's canvas while it is in progress. The Self-Improvement icon opens the Self-Improvement
+// board, and says when it is at work (started and not paused), read from the boards at each look at the runs. A run that comes to need the user, or finishes with results,
+// opens its canvas by itself; a wizard's run that built a workflow opens it.
 // A right click on an icon opens a menu with what the icon can do now: a run's icon offers its run window's buttons
 // that are on; My Little Whale's also offers Reset to Factory Defaults.
 import { request } from "/api.js";
 import { confirmDialog } from "/dialog.js";
 import { openMenu } from "/menu.js";
 import { renderMyLittleWhale } from "/my-little-whale.js";
-import { isActive } from "/run.js";
+import { isActive, userRuns } from "/run.js";
 import { elapsed, openRun, openRunView, playSvg, runStatus, watchRuns } from "/runs.js";
-import { openSelfImprovement, selfImprovementSvg } from "/self-improvement.js";
+import { openSelfImprovement, selfImprovementSvg, showSelfImprovementStatus } from "/self-improvement.js";
 import { openWindow } from "/window.js";
 import { WIZARD_WORKFLOW, openWizard, wizardSvg } from "/wizard.js";
 import { openWorkflowById } from "/workflows.js";
@@ -104,8 +105,13 @@ function openRunWindow(run, state) {
 const seen = new Map();
 
 // A run in progress shows an icon until it stops: its name, what it is doing, and for how long. The oldest takes
-// the first free place.
-watchRuns((runs) => {
+// the first free place. A board's runs are quiet: no icon, and no window opened by themselves; they open from their
+// ticket.
+watchRuns((all) => {
+  request("GET", "/api/boards")
+    .then(({ boards }) => showSelfImprovementStatus(elements.get("self-improvement"), boards, icons.get("self-improvement").detail))
+    .catch((error) => console.warn("LittleWhale: could not read the boards.", error));
+  const runs = userRuns(all);
   const active = runs.filter(isActive).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const ids = new Set(active.map((run) => `run-${run.id}`));
   for (const id of [...icons.keys()]) {

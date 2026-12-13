@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import feature from "./feature.mjs";
-import { DAY_MS, describeSession, expiredRoots, treeOf } from "./rules.mjs";
+import { DAY_MS, describeSession, expiredRoots, FORK_RECORD, treeOf } from "./rules.mjs";
 import { parseTranscript, TranscriptError, transcriptEvents, UNPAIRED_RESULT } from "./transcript.mjs";
 
 const now = 100 * DAY_MS;
@@ -50,6 +50,26 @@ test("a session is described by its latest title, its turns, and its cost", () =
   ]);
   assert.deepEqual([described.id, described.folder, described.parent, described.subagent, described.title, described.turns, described.cost.cost], ["s", "/w", "p", true, "Second", 2, 0.5]);
   assert.equal(describeSession({ id: "x", createdAt: 1 }, []).cost, null);
+  assert.equal(describeSession({ id: "x", createdAt: 1 }, []).forkedFrom, null);
+});
+
+test("a branch is described by its own turns and cost, after the inherited prefix, and names the session it was branched from", () => {
+  const record = (cost) => ({ type: "plugin:littlewhale/cost-accounting", data: { kind: "request", provider: "p", model: "m", tokens: { input: 3, cacheRead: 0, cacheWrite: 0, output: 1, reasoning: 0 }, counted: "provider", cost, costFrom: "provider" } });
+  const inherited = [
+    { type: "session/title", data: { title: "Saved" } },
+    { type: "turn/start", data: {} },
+    record(0.25),
+    { type: "turn/end", data: {} },
+    { type: "session/end-seed", data: { inherited: true } },
+    { type: FORK_RECORD, data: { from: "saved", endSeq: 4 } },
+  ];
+  const fresh = describeSession({ id: "b", createdAt: 1, isSeeded: true }, inherited);
+  assert.deepEqual([fresh.title, fresh.turns, fresh.cost, fresh.forkedFrom], ["Saved", 0, null, "saved"]);
+  const ran = describeSession({ id: "b", createdAt: 1, isSeeded: true }, [...inherited, { type: "turn/start", data: {} }, record(0.5), { type: "turn/end", data: {} }]);
+  assert.deepEqual([ran.turns, ran.cost.cost, ran.cost.own.requests], [1, 0.5, 1]);
+  // A restored log's marker is not inherited: an imported session counts every turn as its own.
+  const imported = describeSession({ id: "i", createdAt: 1 }, [{ type: "turn/start", data: {} }, record(0.25), { type: "session/end-seed", data: {} }]);
+  assert.deepEqual([imported.turns, imported.cost.cost, imported.forkedFrom], [1, 0.25, null]);
 });
 
 test("the import plugin is mounted only when transcripts may be imported", () => {

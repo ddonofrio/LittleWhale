@@ -1,0 +1,100 @@
+{
+  "id": "1e0a0210-0000-4000-8000-000000000002",
+  "name": "Architect",
+  "agents": [
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000004",
+      "startOnLaunch": true,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "readwrite",
+        "plans": "write"
+      }
+    },
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000003",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "read",
+        "plans": "none"
+      }
+    },
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000005",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "read",
+        "plans": "none"
+      }
+    },
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000006",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "read",
+        "plans": "none"
+      }
+    },
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000007",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "read",
+        "plans": "none"
+      }
+    },
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000008",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "read",
+        "plans": "none"
+      }
+    },
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000022",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "read",
+        "plans": "none"
+      }
+    }
+  ],
+  "switchModel": false,
+  "switchEffort": false,
+  "subagents": {
+    "enabled": true,
+    "agentIds": [
+      "1e0a0200-0000-4000-8000-000000000003",
+      "1e0a0200-0000-4000-8000-000000000005",
+      "1e0a0200-0000-4000-8000-000000000006",
+      "1e0a0200-0000-4000-8000-000000000007",
+      "1e0a0200-0000-4000-8000-000000000008",
+      "1e0a0200-0000-4000-8000-000000000022"
+    ],
+    "parallel": 1,
+    "serial": 30,
+    "stopOthers": false
+  },
+  "messaging": false
+}

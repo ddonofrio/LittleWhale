@@ -1,0 +1,25 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000022",
+  "name": "Work Checker",
+  "description": "Checks a ticket's work where it was built: runs the project's tests and checks each point of the ticket's Done when, by running it, reading it, or meeting it in a page with the browser tools, and answers with what it ran, read, and saw. It changes no file.",
+  "toolDescription": "Work Checker. In the ticket's work folder, runs the project's tests and checks each point you give it (the ticket's Done when, or an issue's What should happen) by running it, reading it, or, for what a person sees in a page, opening the page in the browser tools and doing its steps. Answers first with met or not met, then each point with the command and its output, the path it read, or what the page showed. Changes no file.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/work-checker.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/shell/bash.json",
+    "littlewhale/web/browser-navigate.json",
+    "vendor/unsloth-studio/web/browser-snapshot.json",
+    "vendor/unsloth-studio/web/browser-click.json",
+    "vendor/unsloth-studio/web/browser-type.json",
+    "vendor/unsloth-studio/web/browser-drag.json",
+    "vendor/unsloth-studio/web/browser-press-key.json",
+    "vendor/unsloth-studio/web/browser-evaluate.json"
+  ]
+}

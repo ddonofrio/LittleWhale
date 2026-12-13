@@ -457,3 +457,51 @@ test("interrupting a loop that reports to an end user pauses the run, and keeps 
   const interrupted = interruptRun(answered, "t2").run;
   assert.deepEqual([interrupted.status, interrupted.waitingOn], ["paused", ["h"]]);
 });
+
+test("a run launched by a board keeps its link and what it resumes; a malformed link is not a run", async () => {
+  const { boardLink, isLinked, userRuns } = await import("../public/run.js");
+  const board = { id: "66666666-6666-4666-8666-666666666666", ticket: "T-12", arrival: 3, actor: "developer", start: "resumed" };
+  const resume = { node: "a", session: "session-1", fork: true };
+  const kept = normalizeRun({ ...run, board, resume }, normalizeWorkflow);
+  assert.deepEqual([kept.board, kept.resume], [board, resume]);
+  assert.equal(isLinked(kept), true);
+  // An idle trigger has no ticket and no arrival.
+  assert.deepEqual(boardLink({ ...board, ticket: null, arrival: null, start: "fresh" }).link, { ...board, ticket: null, arrival: null, start: "fresh" });
+  // A run the user launched has no link, and is one of theirs.
+  const own = normalizeRun(run, normalizeWorkflow);
+  assert.deepEqual([own.board, own.resume, isLinked(own)], [null, null, false]);
+  assert.deepEqual(userRuns([kept, own]).map((item) => item.board), [null]);
+  for (const wrong of [{ ...board, id: "../x" }, { ...board, ticket: "T 12" }, { ...board, arrival: -1 }, { ...board, actor: "" }, { ...board, start: "later" }, { ...board, ticket: "x".repeat(41) }, "board"]) {
+    assert.ok(boardLink(wrong).error, JSON.stringify(wrong));
+    assert.equal(normalizeRun({ ...run, board: wrong }, normalizeWorkflow), null, JSON.stringify(wrong));
+  }
+  // What a run resumes names one of its harnesses; anything else is dropped.
+  assert.equal(normalizeRun({ ...run, resume: { ...resume, node: "zz" } }, normalizeWorkflow).resume, null);
+  assert.equal(normalizeRun({ ...run, resume: { ...resume, fork: "yes" } }, normalizeWorkflow).resume, null);
+});
+
+test("a board's run of a team finishes when its harness answers along its arrow to the end; an error or a user's run comes back to the start", () => {
+  const team = normalizeWorkflow({
+    name: "Team",
+    startId: "u",
+    nodes: [
+      { id: "u", kind: "user", label: "Board" },
+      { id: "h", kind: "harness", harnessId: H, label: "Doer" },
+      { id: "e", kind: "user", label: "Done" },
+    ],
+    edges: [
+      { from: "u", to: "h" },
+      { from: "h", to: "e" },
+    ],
+  });
+  const board = { id: "66666666-6666-4666-8666-666666666666", ticket: "T-1", arrival: 0, actor: "developer", start: "fresh" };
+  const start = (link) => sendFromUser({ ...run, workflow: team, ...startState(team), board: link }, "Work on T-1.", "t0").run;
+  const done = harnessAnswer(start(board), "h", "Done.", "t1").run;
+  assert.deepEqual([done.status, done.turn, done.messages.at(-1).to], ["finished", null, ["e"]]);
+  // An answer that says the harness could not work does not finish the call: it comes back to the board's user.
+  const failed = harnessAnswer(start(board), "h", "Provider down.", "t1", { error: true }).run;
+  assert.deepEqual([failed.status, failed.turn], ["running", "u"]);
+  // The user's own run of the same workflow keeps today's rule: the answer goes back to who wrote.
+  const own = harnessAnswer(start(null), "h", "Done.", "t1").run;
+  assert.deepEqual([own.status, own.turn, own.messages.at(-1).to], ["running", "u", ["u"]]);
+});

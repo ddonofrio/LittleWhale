@@ -6,7 +6,7 @@
 // keeps a model chosen in the window. web/public/run.js holds the rules of a run.
 import { request } from "/api.js";
 import { iconItem, onOpen } from "/finder-items.js";
-import { LIMITS, defaultRunName, folderName, isActive } from "/run.js";
+import { LIMITS, defaultRunName, folderName, isActive, userRuns } from "/run.js";
 import { openRunView } from "/run-view.js";
 import { NEEDS_MODEL, keepModel, modelField, needsModel } from "/workflow-model.js";
 import { workflowSvg } from "/workflows.js";
@@ -121,8 +121,9 @@ export function renderRuns(list, view) {
     draw();
   };
   const refreshQuietly = () => refresh().catch(() => {});
+  // A board's runs are not the user's: the view shows only theirs.
   const stopWatching = watchRuns((latest) => {
-    current = latest;
+    current = userRuns(latest);
     draw();
   });
   document.addEventListener("workflows-changed", refreshQuietly);
@@ -333,7 +334,7 @@ export async function openRun(workflowId) {
     button("view").disabled = !run;
   }
   const show = (latest) => {
-    const mine = latest.filter((item) => item.workflowId === workflowId);
+    const mine = userRuns(latest).filter((item) => item.workflowId === workflowId);
     run = mine.find(isActive) ?? mine[0] ?? null;
     const wasActive = active;
     active = Boolean(run && isActive(run));

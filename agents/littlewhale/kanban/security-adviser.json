@@ -1,0 +1,17 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000008",
+  "name": "Security Adviser",
+  "description": "Says what a story must guard against when it touches input from outside, secrets, or permissions, by reading where the project handles them. Called only when a story needs it. It changes nothing.",
+  "toolDescription": "Security Adviser. Reads where the project handles input from outside, secrets, or permissions, and says what a story must guard against, by file and line. Call it only when the story touches one of those. Changes nothing.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/security-adviser.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json"
+  ]
+}

@@ -1,0 +1,377 @@
+/* Kanban: the boards' tiles, a board's window (its bar, its columns scrolling sideways, its cards), a ticket's
+   window, a board's settings, and the dialog that asks for a note or a new ticket. The palette is desktop.css's. */
+
+/* The Kanban view's tiles: the name with the summary under it. */
+.board-tile-text {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.board-summary {
+  color: var(--lw-muted);
+  font: 400 11.5px/1.35 var(--lw-font);
+  overflow-wrap: anywhere;
+}
+
+/* A board's window. */
+.window-body.board-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.window-body.board-body.provider-form-body {
+  display: grid;
+  overflow: auto;
+}
+.board-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--lw-line);
+  background: var(--lw-panel);
+}
+.board-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+.board-status-text::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--lw-muted);
+  vertical-align: 1px;
+}
+.board-status[data-kind="running"] .board-status-text::before { background: #3ddc84; }
+.board-status[data-kind="waiting"] .board-status-text::before,
+.board-status[data-kind="paused"] .board-status-text::before { background: #f5b74f; }
+.board-status[data-kind="problem"] { color: #ff8a8a; }
+.board-status[data-kind="problem"] .board-status-text::before { background: #ff8a8a; }
+.board-status .form-button,
+.board-buttons .form-button { min-width: 0; padding: 7px 12px; }
+.board-status-run[hidden] { display: none; }
+/* What each waiting ticket waits for, one line each, under the status line. */
+.board-status-details {
+  flex-basis: 100%;
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0 0 0 16px;
+  color: var(--lw-muted);
+  font-size: 12px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.board-status-details[hidden] { display: none; }
+.board-status[data-kind="blocked"] .board-status-text::before { background: #f5b74f; }
+.board-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.board-error { padding: 6px 14px 0; }
+
+/* The columns: side by side, scrolling sideways; Feedback and Cancelled stand apart after a gap. */
+.board-columns {
+  display: flex;
+  flex: 1;
+  align-items: stretch;
+  gap: 10px;
+  min-height: 0;
+  padding: 12px 14px 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+}
+.board-column {
+  display: flex;
+  flex: 0 0 248px;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--lw-line);
+  border-radius: 9px;
+  background: var(--lw-inset);
+  scroll-snap-align: start;
+}
+.board-column.apart { border-style: dashed; }
+.board-column:not(.apart) + .board-column.apart { margin-left: 18px; }
+.board-column.drop-target {
+  border-color: var(--lw-lilac);
+  background: rgb(189 170 241 / 0.1);
+}
+.board-column-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px 8px;
+  font: 650 13px/1.3 var(--lw-font);
+}
+.board-column-count {
+  color: var(--lw-muted);
+  font-weight: 500;
+}
+.board-column-notice {
+  margin: 0 8px 8px;
+  padding: 7px 9px;
+  border: 1px solid #ff8a8a;
+  border-radius: 7px;
+  color: #ffc2c2;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.board-column-notice[hidden] { display: none; }
+.board-cards {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-height: 48px;
+  margin: 0;
+  padding: 0 8px 10px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* A card: the ticket's facts as one button that opens it, and the button of its menu, always visible. */
+.board-card {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--lw-line);
+  border-radius: 8px;
+  background: var(--lw-panel);
+  cursor: grab;
+}
+.board-card.waits { border-color: #f5b74f; }
+.board-card.dragging { opacity: 0.5; }
+.board-card-open {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 4px 8px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.board-card-head,
+.board-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--lw-muted);
+  font-size: 11.5px;
+}
+.board-card-id { font-family: var(--lw-mono); }
+.board-card-type {
+  padding: 0 6px;
+  border: 1px solid var(--lw-line);
+  border-radius: 999px;
+}
+.board-card-title {
+  font: 600 13px/1.35 var(--lw-font);
+  overflow-wrap: anywhere;
+}
+.board-card-waits { color: #f5b74f; font-weight: 600; }
+.board-card-menu {
+  flex: none;
+  width: 36px;
+  min-height: 36px;
+  border: 0;
+  border-left: 1px solid var(--lw-line);
+  border-radius: 0 8px 8px 0;
+  background: transparent;
+  color: var(--lw-light);
+  font: 700 16px/1 var(--lw-font);
+  cursor: pointer;
+}
+.board-card-menu:hover,
+.board-card-menu:focus-visible,
+.board-card-open:hover { background: rgb(189 170 241 / 0.12); }
+
+/* The models a board's teams lack. */
+.board-gate { width: min(560px, 100%); }
+.board-gate-workflow {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--lw-line);
+}
+.board-gate-workflow h4 { margin: 0; font-size: 15px; }
+.board-gate-every { border-top: 0; padding-top: 0; }
+
+/* A ticket's window. */
+.window-body.ticket-body {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  padding: 20px 22px;
+}
+.ticket-head { display: grid; gap: 8px; }
+.ticket-meta,
+.ticket-who {
+  margin: 0;
+  color: var(--lw-muted);
+  font-size: 12.5px;
+}
+.ticket-who.waits { color: #f5b74f; }
+.ticket-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ticket-actions .form-button { min-width: 0; }
+.ticket-section h4 {
+  margin: 0 0 8px;
+  color: var(--lw-lilac);
+  font: 650 12px/1.3 var(--lw-font);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.ticket-section[hidden] { display: none; }
+.ticket-markdown {
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.ticket-markdown > :first-child { margin-top: 0; }
+.ticket-markdown > :last-child { margin-bottom: 0; }
+.ticket-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.ticket-link-label { color: var(--lw-muted); }
+.ticket-link { display: inline-block; width: auto; border-radius: 6px; }
+.ticket-notes,
+.ticket-calls {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ticket-note {
+  padding: 8px 10px;
+  border-left: 3px solid var(--lw-line);
+  background: var(--lw-inset);
+  border-radius: 0 7px 7px 0;
+}
+.ticket-note.stands-out {
+  border-left-color: #f5b74f;
+  background: rgb(245 183 79 / 0.08);
+}
+.ticket-note.kind-rejection { border-left-color: #ff8a8a; }
+.ticket-note.kind-approval { border-left-color: #3ddc84; }
+.ticket-note-head {
+  margin: 0 0 4px;
+  color: var(--lw-muted);
+  font-size: 12px;
+}
+.ticket-note-head strong { color: var(--lw-light); }
+.ticket-call {
+  display: grid;
+  gap: 2px;
+}
+.ticket-call-facts {
+  color: var(--lw-muted);
+  font-size: 12px;
+}
+
+/* A board's settings. */
+.board-settings { width: min(560px, 100%); }
+.board-field { display: grid; gap: 6px; font-size: 13px; color: #d3d1db; }
+.folder-field { display: grid; gap: 6px; }
+.provider-form label.board-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--lw-light);
+}
+.provider-form .board-check input[type="checkbox"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 3px 0 0;
+  padding: 0;
+  accent-color: var(--lw-lilac);
+}
+.board-teams,
+.board-columns-field,
+.board-definition {
+  display: grid;
+  gap: 10px;
+}
+.provider-form label.board-team,
+.provider-form label.board-column-name {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 10px;
+}
+.board-problems {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+}
+.board-problems:empty { display: none; }
+.board-actors {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  color: #d3d1db;
+  font-size: 12.5px;
+}
+
+/* The dialog that asks for a note or a new ticket. */
+.lw-dialog-fields { display: grid; gap: 12px; margin: 0 0 14px; }
+.lw-dialog-field { display: grid; gap: 6px; }
+.lw-dialog-field input,
+.lw-dialog-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid #565460;
+  border-radius: 7px;
+  background: var(--lw-inset);
+  color: var(--lw-light);
+  font: 13px/1.4 var(--lw-font);
+  resize: vertical;
+}
+.lw-dialog :is(textarea):focus-visible {
+  outline: 2px solid #deceff;
+  outline-offset: -2px;
+}
+
+/* Phones: a column takes most of the width, and the columns snap one by one. */
+@media (max-width: 600px), (max-width: 950px) and (max-height: 480px) {
+  .board-bar { padding: 8px 10px; }
+  .board-columns {
+    padding: 10px;
+    scroll-snap-type: x mandatory;
+  }
+  .board-column { flex-basis: min(82vw, 300px); }
+  .board-card-menu { width: 44px; min-height: 44px; }
+  .provider-form label.board-team,
+  .provider-form label.board-column-name { grid-template-columns: minmax(0, 1fr); }
+  .window-body.ticket-body { padding: 16px; }
+}

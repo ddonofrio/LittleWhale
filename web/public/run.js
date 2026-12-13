@@ -386,8 +386,10 @@ export function sendFromUser(run, text, at = new Date().toISOString(), { context
  * harness could not work. With `handover`, the text is the plan the user approved for a new session, and it follows
  * the harness's plan arrows instead, whoever asked. A harness with an arrow to itself is waited on again, and works on
  * its own answer, even when the answer also goes back to a user. An error that goes on to a harness may pause the run
- * (`ERRORS_BEFORE_PAUSE`). Queued messages go out when a user's turn comes. Returns the new run, or an error message.
- * Only the runtime calls this.
+ * (`ERRORS_BEFORE_PAUSE`). In a run a board launched (`run.board`), an answer that is not an error and that the
+ * harness has an arrow to an end for follows its arrows instead, whoever asked, and reaching that end finishes the run:
+ * this is how a team's call ends. Queued messages go out when a user's turn comes. Returns the new run, or an error
+ * message. Only the runtime calls this.
  */
 export function harnessAnswer(run, nodeId, text, at = new Date().toISOString(), { error = false, stopped = false, handover = false } = {}) {
   if (!run.waitingOn.includes(nodeId)) return { error: "The run is not waiting on this node." };
@@ -396,8 +398,10 @@ export function harnessAnswer(run, nodeId, text, at = new Date().toISOString(), 
   let waitingOn = run.waitingOn.filter((id) => id !== nodeId);
   let replyTo = run.replyTo;
   let to;
+  // A board's run (a team) delivers a harness's answer along its arrow to an end, and so finishes; an error comes back.
+  const end = run.board && !handover && !error ? targetsOf(run.workflow, nodeId).find((id) => isEnd(run.workflow, id)) : undefined;
   // The answer goes back to the user whose message the harness works on: the newest input it was sent.
-  if (!handover && run.replyTo && kinds.get(run.replyTo) === "user" && inputMessage(run, nodeId)?.from === run.replyTo) {
+  if (!end && !handover && run.replyTo && kinds.get(run.replyTo) === "user" && inputMessage(run, nodeId)?.from === run.replyTo) {
     const loops = run.workflow.edges.some((edge) => edge.from === nodeId && isLoop(edge, kinds));
     to = loops ? [run.replyTo, nodeId] : [run.replyTo];
     if (loops) waitingOn = [...waitingOn, nodeId];
@@ -405,7 +409,7 @@ export function harnessAnswer(run, nodeId, text, at = new Date().toISOString(), 
     to = handover ? planTargetsOf(run.workflow, nodeId) : targetsOf(run.workflow, nodeId);
     const harnesses = to.filter((id) => kinds.get(id) === "harness" && !waitingOn.includes(id));
     waitingOn = [...waitingOn, ...harnesses];
-    replyTo = replyTo ?? to.find((id) => kinds.get(id) === "user") ?? null;
+    replyTo = end ?? replyTo ?? to.find((id) => kinds.get(id) === "user") ?? null;
   }
   const answer = { from: nodeId, to, text: message, at, ...(error ? { error: true } : {}), ...(stopped ? { stopped: true } : {}), ...(handover ? { handover: true } : {}) };
   const done = !waitingOn.length;
@@ -520,11 +524,48 @@ export const START_TEXT = "Begin the work you are here to do.";
 
 /** A run back at its start, with no messages, running on a fresh copy of its workflow. */
 export function restartRun(run, workflow) {
-  return { ...run, workflow, status: "running", ...startState(workflow), messages: [], queue: [], interactions: [], outcome: null, sessions: {}, startedAt: new Date().toISOString() };
+  return { ...run, workflow, status: "running", ...startState(workflow), messages: [], queue: [], interactions: [], outcome: null, sessions: {}, resume: null, startedAt: new Date().toISOString() };
 }
 
 const UUID = /^[a-f0-9-]{36}$/;
 const isText = (value, max) => typeof value === "string" && value.length <= max;
+
+/** How a board's call started: on a new conversation, or on a branch of one saved for its team. */
+export const RUN_STARTS = ["fresh", "resumed"];
+/** A board's, a ticket's, or an actor's id as a link keeps it: safe as a folder name. */
+const LINK_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const linkId = (value, max) => typeof value === "string" && value.length <= max && LINK_ID.test(value);
+/** A saved session's id, as the engine gives it. */
+const SESSION_ID = /^[\w.:-]{1,200}$/;
+
+/**
+ * Check the link of a run a board launched, `{ id, ticket, arrival, actor, start }`: the board's id, the ticket it
+ * works on and the arrival it was taken at (both null for an idle trigger), the actor (a team) it runs for, and
+ * whether it started fresh or resumed. Returns {link} or {error}, a sentence.
+ */
+export function boardLink(value) {
+  const shape = 'A board\'s link is {"id": "<board>", "ticket": "T-1" or null, "arrival": 0 or null, "actor": "<team>", "start": "fresh" or "resumed"}.';
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { error: shape };
+  const { id, ticket = null, arrival = null, actor, start } = value;
+  if (!linkId(id, 64) || !(ticket === null || linkId(ticket, 40)) || !(arrival === null || (Number.isInteger(arrival) && arrival >= 0))) return { error: shape };
+  if (!linkId(actor, 40) || !RUN_STARTS.includes(start)) return { error: shape };
+  return { link: { id, ticket, arrival, actor, start } };
+}
+
+/** Whether a board launched the run: such a run is quiet, and kept with its board once it has ended. */
+export const isLinked = (run) => Boolean(run?.board);
+/** The runs the user launched, which the Runs view, the desktop, and the workspace overview show. */
+export const userRuns = (runs) => runs.filter((run) => !isLinked(run));
+
+/**
+ * What the session a run resumes had already spent when it was launched, `{ input, output, cost }`, which the run's
+ * own cost leaves out; null when it is malformed.
+ */
+function usageBase(value) {
+  if (!value || typeof value !== "object") return null;
+  const { input, output, cost } = value;
+  return [input, output, cost].every((n) => Number.isFinite(n) && n >= 0) ? { input, output, cost } : null;
+}
 
 /** Check a stored run and return it, or null when it is malformed. `normalizeWorkflow` checks its copy. */
 export function normalizeRun(value, normalizeWorkflow) {
@@ -551,5 +592,13 @@ export function normalizeRun(value, normalizeWorkflow) {
   const keptInteractions = (Array.isArray(interactions) ? interactions : [])
     .filter((item) => item && isText(item.id, 20) && known(item.node) && isText(item.engineId, 100) && (item.kind === "approval" || item.kind === "question") && isText(item.at, 40))
     .slice(0, LIMITS.interactions);
-  return { id, workflowId, name, logGroupId, environmentId, status, startedAt, workflow, turn, waitingOn, replyTo, messages: kept, sessions: keptSessions, queue: keptQueue, interactions: keptInteractions, outcome: keptOutcome };
+  // A link that does not hold is no link: the run is malformed rather than taken for one of the user's.
+  const linked = value.board === undefined || value.board === null ? { link: null } : boardLink(value.board);
+  if (linked.error) return null;
+  const { resume } = value;
+  const keptResume =
+    resume && typeof resume === "object" && workflow.nodes.some((node) => node.id === resume.node && node.kind === "harness") && typeof resume.session === "string" && SESSION_ID.test(resume.session) && typeof resume.fork === "boolean"
+      ? { node: resume.node, session: resume.session, fork: resume.fork, ...(usageBase(resume.base) ? { base: usageBase(resume.base) } : {}) }
+      : null;
+  return { id, workflowId, name, logGroupId, environmentId, status, startedAt, workflow, turn, waitingOn, replyTo, messages: kept, sessions: keptSessions, queue: keptQueue, interactions: keptInteractions, outcome: keptOutcome, board: linked.link, resume: keptResume };
 }

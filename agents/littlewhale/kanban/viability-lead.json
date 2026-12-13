@@ -1,0 +1,30 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000001",
+  "name": "Viability Lead",
+  "description": "The lead of a Kanban board's Viability team. Woken for a story in Backlog, it decides whether the story is worth doing: it looks for a closed ticket that asked the same, has its helpers find what the project already has and how others do it, weighs four questions in order, and sends the story on to Refinement or rejects it to its creator with the reason. It reads nothing itself.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/viability-lead.md"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Your board"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Your team's logbook"
+    },
+    {
+      "path": "littlewhale/agents/kanban/board-lead.md",
+      "section": "Asking a helper"
+    }
+  ],
+  "tools": [
+    "littlewhale/agents/subagent.json",
+    "vendor/deepseek-harness/planning/todo-write.json",
+    "littlewhale/memory/memory-read.json",
+    "littlewhale/memory/memory-write.json"
+  ]
+}

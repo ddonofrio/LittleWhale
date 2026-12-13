@@ -16,6 +16,8 @@ prompt  ->  agent  <-  tool
 
 You build them in this order (agents first, workflows last) and launch the result as a run. The [Workflow Wizard](workflow-wizard.md) can build the whole stack for you from a goal.
 
+A [Kanban board](boards.md) puts workflows to work as teams: each team is a workflow, and the board launches its runs itself, one at a time, for the tickets on its columns.
+
 ## Glossary
 
 | Word | Meaning |
@@ -32,7 +34,7 @@ You build them in this order (agents first, workflows last) and launch the resul
 | **Option** | One setting of a harness feature, such as the step limit or when to compact the context. Some options may take a different value for one agent |
 | **Workflow** | A canvas of harness nodes and user nodes connected by arrows, with one start. An arrow says where a node's answer goes. See [Workflows](workflows.md) |
 | **User node** | A person in a workflow. A message from a user goes to every node its arrows reach. A user node with no outgoing arrows is an **end**: an answer that reaches it finishes the run |
-| **Run** | One execution of a workflow. A workflow has at most one run in progress at a time. See [Runs](runs.md) |
+| **Run** | One execution of a workflow. A workflow has at most one run of yours in progress at a time; the runs a board launches for its teams are not counted. See [Runs](runs.md) |
 | **Environment** | The folder a run's agents work in: the only place they may write. By default a new folder in `~/.littlewhale/environments/` |
 | **Log group** | Where a run's logs go: a folder in `~/.littlewhale/logs/`. Several runs may share one |
 | **Turn** | What an agent does with one message, from the message to the answer |
@@ -41,7 +43,10 @@ You build them in this order (agents first, workflows last) and launch the resul
 | **Context window** | How much text a model can read at once, in tokens. When an agent's conversation fills it, the harness **compacts** it (summarizes or drops older parts) according to its options |
 | **Approval** | A question the harness asks you before a tool call runs, such as a write outside the environment. Which calls ask depends on the harness's permission options |
 | **Trace** | The record of every model call, message, thought, and tool call of every agent in a run, in each harness's current conversation. It is what the statistics and the journal are drawn from; the traces of earlier conversations stay in the [logs](schedules-and-logs.md) |
-| **Predefined item** | An agent, swarm, harness, or workflow that comes with LittleWhale, such as the Workflow Wizard's, Little Coder's, or Self-Improvement's. It shows in the **LittleWhale** folder, or for another project's in **Vendor**, is read-only, and can be duplicated into one of your own. A predefined agent has no model: a predefined workflow runs as it is on the model you choose when you launch it, which stays chosen as the workflow's [option](workflows.md#options) |
+| **Board** | A Kanban board: columns, the tickets on them, and the teams that take them, working in one git repository, its directory. See [Kanban boards](boards.md) |
+| **Ticket** | A card on a board: a story you or a team wrote, or one of the tasks it is broken into. Its column says what happens to it next; it keeps its notes and the calls of the teams that worked on it |
+| **Team** | A workflow a board calls for a ticket: it is given one message, does its part, gives its verdict with the board's tools, and its run ends |
+| **Predefined item** | An agent, swarm, harness, workflow, or board that comes with LittleWhale, such as the Workflow Wizard's, Little Coder's, or the Kanban boards' teams. It shows in the **LittleWhale** folder, or for another project's in **Vendor**, is read-only, and can be duplicated into one of your own. A predefined agent has no model: a predefined workflow runs as it is on the model you choose when you launch it, which stays chosen as the workflow's [option](workflows.md#options) |
 
 ## How a message travels
 

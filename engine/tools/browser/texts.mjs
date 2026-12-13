@@ -55,3 +55,20 @@ export function libraryTool(id) {
   const { parameters } = JSON.parse(readFileSync(new URL(file, ROOT), "utf8"));
   return { description, parameters: Object.fromEntries(parameters.map((parameter) => [parameter.name, parameterSchema(parameter)])) };
 }
+
+/** Added to browser_evaluate's description when the agent's browserFileScripts is allow: Studio's text says the user
+ *  is asked every time, which a page of the agent's own folder no longer does. LittleWhale's own. */
+export const FILE_SCRIPTS_NOTE = "In a page opened from a file of the workspace, the script runs without asking the user.";
+
+/**
+ * A tool's description and parameters as the agent is offered them: the library's, with browser_evaluate's saying
+ * when a script runs without asking.
+ * @param {string} id
+ * @param {{ fileScripts?: string }} settings
+ * @returns {{ description: string, parameters: Record<string, Record<string, unknown>> }}
+ */
+export function toolText(id, { fileScripts } = {}) {
+  const tool = libraryTool(id);
+  if (id !== "browser_evaluate" || fileScripts !== "allow") return tool;
+  return { ...tool, description: `${tool.description} ${FILE_SCRIPTS_NOTE}` };
+}

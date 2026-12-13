@@ -3,14 +3,17 @@
 // and the harnesses of other projects hold their project's preset with only the changes listed here.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isAbsolute } from "node:path";
 import { checkDefinition } from "../../engine/definition/check.mjs";
 import { agentCodes, NAME } from "../../engine/features/agent-definition/rules.mjs";
 import { matchPreset } from "../../engine/definition/presets.mjs";
 import { features } from "../../engine/features/index.mjs";
+import { resolvePlace, SOURCE_ROOT as ENGINE_SOURCE } from "../../engine/features/pull-requests/settings.mjs";
 import { families } from "../../engine/tools/index.mjs";
-import { readBuiltins } from "../builtins.mjs";
+import { readBuiltins, SOURCE_ROOT } from "../builtins.mjs";
 import { harnessDefinition } from "../harness-definition.mjs";
 import { promptSection } from "../public/agent.js";
+import { DEFAULT_ACTORS, DEFAULT_COLUMNS, normalizeBoard } from "../public/board.js";
 import { normalizeHarness } from "../public/harness.js";
 import { TOOLS, launchableAgents, normalizeSwarm, requiredTools } from "../public/swarm.js";
 import { normalizeWorkflow } from "../public/workflow.js";
@@ -18,7 +21,7 @@ import { readPrompt } from "../prompt-library.mjs";
 import { migrateToolPaths } from "../tool-consolidation.mjs";
 import { readTool } from "../tool-library.mjs";
 
-const [agents, swarms, harnesses, workflows] = await Promise.all(["agents", "swarms", "harnesses", "workflows"].map((kind) => readBuiltins(kind)));
+const [agents, swarms, harnesses, workflows, boards] = await Promise.all(["agents", "swarms", "harnesses", "workflows", "boards"].map((kind) => readBuiltins(kind)));
 const vendor = (items) => items.filter((item) => item.folder[0] === "Vendor");
 const own = (items) => items.filter((item) => item.folder[0] === "LittleWhale");
 const PRESET_OF = { "DeepSeek Harness": "deepseek", Kilo: "kilo", "Unsloth Studio": "unsloth" };
@@ -53,6 +56,31 @@ const CHANGES = {
   "Unsloth Studio": [],
 };
 
+// What the harness of every team of a Kanban board changes from the LittleWhale preset (boards/littlewhale/README.md).
+// A board's team runs unattended: nothing asks a person, and the few calls that would still ask are refused after the
+// shortest wait. A lead launches the same helper with the same brief more than once, and reads the board again after
+// it changed it, so neither call is skipped as a repeat; a repeated call is skipped but never ends the turn, since an
+// answer cut off in the middle gives no verdict and each agent's own step limit (agentOptions) bounds it. A tool call
+// may last an hour, long enough for a helper's whole turn or a project's test suite. The project's tools (node, pnpm)
+// are often installed in the user's home, and its tests start servers on the loopback interface. Each team's agents
+// that run git in a ticket's linked worktree commit there (os-sandbox gitWorktreeCommits, per agent, checked below).
+// Left as the preset has them: the swarm's memory in its facts mode with notices (the team's logbook), and sessions
+// kept with no time limit, since a ticket may wait in Feedback or User review for as long as the person takes and
+// its saved session must still be there to resume.
+const BOARD_TEAM = [
+  "tool-call-timeout.toolTimeout",
+  "repeated-calls.repeatIgnore",
+  "repeated-calls.repeatForceFinalAfter",
+  "permission-modes.permissionMode",
+  "user-questions.askUser",
+  "approval-flow.approvalParkSeconds",
+  "os-sandbox.sandboxReadScope",
+  "network-egress.shellNetwork",
+];
+// The teams that only read (viability, the architect, the product manager) work in the board's directory itself,
+// whose git folder they may not change.
+const READS_ONLY = "os-sandbox.gitReadOnly";
+
 // What each of LittleWhale's own harnesses changes from the LittleWhale preset, and why (docs/agents.md, "Little
 // Coder"). A harness not listed here is not checked against the preset.
 const OWN_CHANGES = {
@@ -71,34 +99,17 @@ const OWN_CHANGES = {
     "plan-mode.planModeEnforcement",
     "plan-mode.planExitChoices",
   ],
-  // Self-Improvement runs unattended on a copy of LittleWhale's own code (docs/self-improvement.md). Its turns are
-  // long: a coder's whole change, and a specialist's whole turn as one tool call of the coordinator, who repeats the
-  // same call, and a specialist that repeats a call is told so but not made to answer at once: its steps bound it. Nothing asks a person. The project's tools are read from the user's home, and its tests use the
-  // loopback interface. Changes start from LittleWhale's source and their branches go back there, ten waiting for review at most. A new conversation
-  // starts every cycle, so old ones are not kept forever, and the cycle's state is in files, not the swarm's memory.
-  "Self-Improvement": [
-    "step-limit.maxSteps",
-    "tool-call-timeout.toolTimeout",
-    "repeated-calls.repeatIgnore",
-    "repeated-calls.repeatForceFinalAfter",
-    "memory.memoryMode",
-    "swarm-shared-state.memoryNotices",
-    "permission-modes.permissionMode",
-    "user-questions.askUser",
-    "approval-flow.approvalParkSeconds",
-    "os-sandbox.sandboxReadScope",
-    "network-egress.shellNetwork",
-    "pull-requests.upstream",
-    "pull-requests.branchPrefix",
-    "pull-requests.maxOpen",
-    "session-store.retentionDays",
-  ],
+  // The teams whose agents commit run git with LittleWhale as the committer (process-environment extraEnv): their
+  // private home has no git identity, and the author is the one each call's first message names.
+  ...Object.fromEntries(["Developer", "QA", "Documentation", "Merge"].map((name) => [name, [...BOARD_TEAM, "process-environment.extraEnv"]])),
+  ...Object.fromEntries(["Peer Review", "Design Review", "Security Review"].map((name) => [name, BOARD_TEAM])),
+  ...Object.fromEntries(["Viability", "Architect", "Product"].map((name) => [name, [...BOARD_TEAM, READS_ONLY]])),
 };
 
 test("every predefined item has a fixed id of its own and a name of its own in its kind", () => {
-  const ids = [...agents, ...swarms, ...harnesses, ...workflows].map((item) => item.id);
+  const ids = [...agents, ...swarms, ...harnesses, ...workflows, ...boards].map((item) => item.id);
   assert.equal(new Set(ids).size, ids.length);
-  for (const items of [agents, swarms, harnesses, workflows]) {
+  for (const items of [agents, swarms, harnesses, workflows, boards]) {
     const names = items.map((item) => `${item.folder.join("/")}/${item.name}`);
     assert.equal(new Set(names).size, names.length);
   }
@@ -219,4 +230,237 @@ test("every agent of LittleWhale's own runs in a swarm, every swarm in a harness
   for (const agent of own(agents)) assert.ok(swarms.some((swarm) => swarm.agents.some((member) => member.agentId === agent.id)), `${agent.name} is in a swarm`);
   for (const swarm of own(swarms)) assert.ok(harnesses.some((harness) => harness.swarmIds.includes(swarm.id)), `${swarm.name} is in a harness`);
   for (const harness of own(harnesses)) assert.ok(workflows.some((workflow) => workflow.nodes.some((node) => node.harnessId === harness.id)), `${harness.name} is in a workflow`);
+});
+
+// The predefined Kanban boards (boards/littlewhale/) and the teams they run, each found from a board's actors.
+const TEAM_IDS = ["viability", "architect", "developer", "reviewer", "qa", "designer", "security", "writer", "merger"];
+/** The teams that only read: they work in the board's directory itself, with its git folder read-only. */
+const READING_TEAMS = ["viability", "architect", "pm"];
+const BOARD_LEAD = "littlewhale/agents/kanban/board-lead.md";
+// The tools of the boards' teams (teams.md in the design, boards/littlewhale/README.md), by short name.
+const TOOL = {
+  read: "vendor/deepseek-harness/files/read.json",
+  glob: "vendor/deepseek-harness/files/glob.json",
+  grep: "vendor/deepseek-harness/files/grep.json",
+  edit: "vendor/deepseek-harness/files/edit.json",
+  write: "vendor/deepseek-harness/files/write.json",
+  bash: "vendor/deepseek-harness/shell/bash.json",
+  todo: "vendor/deepseek-harness/planning/todo-write.json",
+  search: "vendor/deepseek-harness/web/web-search.json",
+  fetch: "vendor/deepseek-harness/web/web-fetch.json",
+  subagent: TOOLS.subagent,
+  memoryRead: TOOLS.memoryRead,
+  memoryWrite: TOOLS.memoryWrite,
+  navigate: "littlewhale/web/browser-navigate.json",
+  snapshot: "vendor/unsloth-studio/web/browser-snapshot.json",
+  click: "vendor/unsloth-studio/web/browser-click.json",
+  type: "vendor/unsloth-studio/web/browser-type.json",
+  drag: "vendor/unsloth-studio/web/browser-drag.json",
+  pressKey: "vendor/unsloth-studio/web/browser-press-key.json",
+  evaluate: "vendor/unsloth-studio/web/browser-evaluate.json",
+};
+const READER = ["read", "glob", "grep"];
+/** The engine's browser, as few tools as meet a page as a person does: open, read, click, type, drag, press a key, and ask the page what is not text. */
+const BROWSER = ["navigate", "snapshot", "click", "type", "drag", "pressKey", "evaluate"];
+const SEARCHER = ["search", "fetch"];
+const CHANGER = [...READER, "edit", "write", "bash", "todo"];
+const MEMORY = ["memoryRead", "memoryWrite"];
+/** Every lead with helpers: it launches them, keeps its todo list and the team's logbook, and nothing else. */
+const LEAD_TOOLS = ["subagent", "todo", ...MEMORY];
+/** A team of one, and a helper: exactly the tools of its task. */
+const OWN_TOOLS = {
+  "Peer Reviewer": [...READER, "bash", ...MEMORY],
+  "Design Reviewer": [...READER, "bash", ...BROWSER, ...MEMORY],
+  "Security Reviewer": [...READER, "bash", ...MEMORY],
+  "Technical Writer": [...CHANGER, ...MEMORY],
+  Merger: [...CHANGER, ...MEMORY],
+  "Outside Researcher": SEARCHER,
+  "Junior Product Manager": SEARCHER,
+  "Project Reader": READER,
+  "Code Scout": READER,
+  "Development Planner": READER,
+  "QA Planner": READER,
+  "Security Adviser": READER,
+  "Design Adviser": [...SEARCHER, ...READER],
+  "Technical Product Manager": [...READER, "bash"],
+  Coder: CHANGER,
+  "Test Writer": [...CHANGER, ...BROWSER],
+  "Work Checker": [...READER, "bash", ...BROWSER],
+};
+/** The helper that checks a ticket's work where it was built: it runs the project's commands, and its git folder is read-only in every team. */
+const CHECKER = "Work Checker";
+const toolsOf = (names) => names.map((name) => TOOL[name]).sort();
+/** What a board team's harness may set for one agent: its role, its step limit, its commits from a worktree, (the Work Checker's) a read-only git folder, and (a page checker's) scripts in its own pages. */
+const AGENT_OPTIONS = ["agent-definition.agentMode", "step-limit.maxSteps", "step-limit.stepsLeftNotice", "os-sandbox.gitWorktreeCommits", "os-sandbox.gitReadOnly", "browser-agent-policy.browserFileScripts"];
+/** The agents that meet a page of their folder in the browser, and may ask it with a script. */
+const PAGE_CHECKERS = ["Test Writer", "Design Reviewer", "Work Checker"];
+
+/** A board's team: its workflow, the workflow's one harness, the harness's swarm, its lead, and the lead's helpers. */
+function teamOf(workflowId) {
+  const workflow = workflows.find((item) => item.id === workflowId);
+  const harnessNodes = workflow.nodes.filter((node) => node.kind === "harness");
+  const harness = harnesses.find((item) => item.id === harnessNodes[0]?.harnessId);
+  const swarm = swarms.find((item) => item.id === harness?.swarmIds[0]);
+  const member = (agentId) => agents.find((agent) => agent.id === agentId);
+  const lead = member(swarm?.agents.find((item) => item.startOnLaunch)?.agentId);
+  const helpers = swarm?.subagents.enabled ? swarm.subagents.agentIds.map(member) : [];
+  return { workflow, harnessNodes, harness, swarm, lead, helpers, agents: [lead, ...helpers] };
+}
+const memoryOf = (swarm, agent) => swarm.agents.find((item) => item.agentId === agent.id).memory;
+const boardTeams = () => boards.flatMap((board) => board.actors.filter((actor) => actor.kind === "team").map((actor) => ({ board, actor, ...teamOf(actor.workflowId) })));
+
+test("the predefined boards are Software development and Self-Improvement, which the board's rules accept with the default actors, each team on a workflow that exists", () => {
+  assert.deepEqual(boards.map((board) => board.name).sort(), ["Self-Improvement", "Software development"]);
+  const workflowIds = new Set(workflows.map((workflow) => workflow.id));
+  for (const stored of boards) {
+    const { board, problems } = normalizeBoard(stored, { workflowIds });
+    assert.deepEqual(problems, [], `${stored.name}: the rules accept it`);
+    const withoutWorkflows = (actors) => actors.map(({ workflowId, ...actor }) => actor);
+    const expected = DEFAULT_ACTORS.filter((actor) => actor.id !== "pm" || stored.name === "Self-Improvement");
+    assert.deepEqual(withoutWorkflows(board.actors), withoutWorkflows(expected), `${stored.name}: the actors of a development board`);
+    assert.deepEqual(board.columns, DEFAULT_COLUMNS, `${stored.name}: the ten columns`);
+    assert.equal(board.settings.humanInTheLoop, true, `${stored.name}: the person approves every story`);
+    for (const actor of board.actors.filter((item) => item.kind === "team")) assert.ok(workflowIds.has(actor.workflowId), `${stored.name}: ${actor.name} runs a predefined workflow`);
+  }
+  const development = boards.find((board) => board.name === "Software development");
+  assert.equal(development.source.folder, "", "Software development: the person chooses its directory");
+  assert.deepEqual(development.actors.find((actor) => actor.id === "human").creates, ["backlog"], "Software development: the person creates stories in Backlog");
+  const improvement = boards.find((board) => board.name === "Self-Improvement");
+  assert.equal(improvement.source.folder, "<source>", "Self-Improvement: it works on LittleWhale's own source");
+  assert.equal(improvement.actors.find((actor) => actor.id === "pm").whenIdle, true, "Self-Improvement: the product team is woken when it has nothing open");
+  assert.equal(improvement.source.setup, "npm run setup", "Self-Improvement: each work folder is a fresh checkout of LittleWhale, set up as DEVELOPMENT.md says");
+  assert.equal(improvement.settings.reviewLimit, 5, "Self-Improvement: at most five stories wait for the person");
+  for (const id of TEAM_IDS) {
+    assert.equal(improvement.actors.find((actor) => actor.id === id).workflowId, development.actors.find((actor) => actor.id === id).workflowId, `${id}: the same team on both boards`);
+  }
+});
+
+test("every team of a predefined board is a workflow shaped User, its harness, and an end, so that its run finishes", () => {
+  assert.ok(boardTeams().length >= TEAM_IDS.length + 1, "the boards have their teams");
+  for (const { actor, workflow, harnessNodes, harness, swarm, lead } of boardTeams()) {
+    const name = `${actor.id} (${workflow?.name})`;
+    assert.ok(workflow, `${actor.id}: its workflow exists`);
+    assert.equal(harnessNodes.length, 1, `${name}: one harness`);
+    const start = workflow.nodes.find((node) => node.id === workflow.startId);
+    assert.equal(start?.kind, "user", `${name}: it starts at a user`);
+    const out = (node) => workflow.edges.filter((edge) => edge.from === node.id);
+    assert.deepEqual(out(start).map((edge) => edge.to), [harnessNodes[0].id], `${name}: the user's one arrow goes to the harness`);
+    const ends = out(harnessNodes[0]).map((edge) => workflow.nodes.find((node) => node.id === edge.to));
+    assert.equal(ends.length, 1, `${name}: the harness has one arrow out`);
+    assert.ok(ends[0].kind === "user" && ends[0].id !== start.id && out(ends[0]).length === 0, `${name}: the harness's arrow goes to an end, a user with no arrow out`);
+    assert.equal(workflow.nodes.length, 3, `${name}: nothing else`);
+    assert.ok(harness && swarm && lead, `${name}: its harness, swarm, and lead exist`);
+    assert.equal(harness.swarmIds.length, 1, `${name}: its harness runs one swarm`);
+  }
+});
+
+test("a board team's lead with helpers only launches them and keeps the team's logbook; a team of one has its own tools; a helper has only its task's", () => {
+  for (const { actor, swarm, lead, helpers } of boardTeams()) {
+    const prompts = lead.prompts.filter((prompt) => prompt.path === BOARD_LEAD).map((prompt) => prompt.section);
+    assert.ok([TOOLS.memoryRead, TOOLS.memoryWrite].every((path) => lead.tools.includes(path)), `${actor.id}: ${lead.name} has the memory tools`);
+    assert.equal(memoryOf(swarm, lead).episodic, "readwrite", `${actor.id}: ${lead.name} reads and writes the logbook`);
+    assert.equal(lead.prompts[0].path.startsWith("littlewhale/agents/"), true, `${actor.id}: ${lead.name}'s own prompt comes first`);
+    if (helpers.length) {
+      assert.deepEqual([...lead.tools].sort(), toolsOf(LEAD_TOOLS), `${actor.id}: ${lead.name}, a lead with helpers, has only the subagent tool, its todo list, and the memory tools`);
+      assert.deepEqual(prompts, ["Your board", "Your team's logbook", "Asking a helper"], `${actor.id}: ${lead.name} is told of the board, the logbook, and its helpers`);
+    } else {
+      assert.ok(OWN_TOOLS[lead.name], `${actor.id}: ${lead.name}, a team of one, has its tools listed in OWN_TOOLS`);
+      assert.deepEqual([...lead.tools].sort(), toolsOf(OWN_TOOLS[lead.name]), `${actor.id}: ${lead.name}, a team of one, has exactly its task's tools and the memory tools`);
+      assert.deepEqual(prompts, ["Your board", "Your team's logbook"], `${actor.id}: ${lead.name} is told of the board and the logbook`);
+    }
+    for (const helper of helpers) {
+      assert.ok(helper, `${actor.id}: every helper exists`);
+      assert.ok(OWN_TOOLS[helper.name], `${actor.id}: ${helper.name}, a helper, has its tools listed in OWN_TOOLS`);
+      assert.deepEqual([...helper.tools].sort(), toolsOf(OWN_TOOLS[helper.name]), `${actor.id}: ${helper.name}, a helper, has exactly its task's tools`);
+      assert.equal(memoryOf(swarm, helper).episodic, "read", `${actor.id}: ${helper.name} reads the logbook`);
+      assert.ok(helper.toolDescription, `${actor.id}: ${helper.name} says what it does to the lead that launches it`);
+      assert.equal(helper.prompts.some((prompt) => prompt.path === BOARD_LEAD), false, `${actor.id}: ${helper.name} is not told of the board`);
+    }
+  }
+});
+
+test("every agent of a board's team has its own step limit and notice, and runs git only as its team may", () => {
+  for (const { actor, harness, agents: members } of boardTeams()) {
+    const reads = READING_TEAMS.includes(actor.id);
+    assert.deepEqual(Object.keys(harness.agentOptions).sort(), members.map((agent) => agent.id).sort(), `${actor.id}: options are given to the team's agents only`);
+    for (const agent of members) {
+      const own = harness.agentOptions[agent.id] ?? {};
+      const set = Object.entries(own).flatMap(([featureId, options]) => Object.keys(options).map((optionId) => `${featureId}.${optionId}`));
+      assert.deepEqual(set.filter((key) => !AGENT_OPTIONS.includes(key)), [], `${actor.id}: ${agent.name}'s own options are only its role, its step limit, and its worktree commits`);
+      const readOnly = own["os-sandbox"]?.gitReadOnly ?? harness.options["os-sandbox"].gitReadOnly;
+      assert.equal(readOnly, reads || agent.name === CHECKER, `${actor.id}: ${agent.name} has the git folder read-only exactly in a team that only reads, and the Work Checker in every team`);
+      const { maxSteps, stepsLeftNotice } = own["step-limit"] ?? {};
+      assert.ok(Number.isInteger(maxSteps) && Number.isInteger(stepsLeftNotice) && stepsLeftNotice < maxSteps, `${actor.id}: ${agent.name} has its own step limit and its notice`);
+      const runsGit = agent.tools.includes("vendor/deepseek-harness/shell/bash.json");
+      assert.equal(own["os-sandbox"]?.gitWorktreeCommits ?? false, runsGit && !readOnly, `${actor.id}: ${agent.name} commits from its worktree exactly when it runs git in a team that commits`);
+    }
+  }
+});
+
+test("the page checkers may run a script in a page of their own folder, in every team they are in, and no other agent may", () => {
+  let checkers = 0;
+  for (const { actor, harness, agents: members } of boardTeams()) {
+    // Every kanban harness writes the preset's block; the Product harness (self-improvement/product.json) does not
+    // hold the option yet, and the preset-match test asks it to.
+    const scripts = harness.options["browser-agent-policy"].browserFileScripts;
+    if (actor.id === "pm") assert.notEqual(scripts, "allow", `${actor.id}: the harness keeps the preset's block`);
+    else assert.equal(scripts, "block", `${actor.id}: the harness keeps the preset's block`);
+    for (const agent of members) {
+      const own = harness.agentOptions[agent.id]?.["browser-agent-policy"]?.browserFileScripts;
+      const checker = PAGE_CHECKERS.includes(agent.name);
+      if (checker) checkers += 1;
+      assert.equal(own, checker ? "allow" : undefined, `${actor.id}: ${agent.name} ${checker ? "runs scripts in its own pages" : "keeps the harness's block"}`);
+      assert.equal(agent.tools.includes(TOOL.evaluate), checker, `${actor.id}: ${agent.name} has browser_evaluate exactly when it checks pages`);
+    }
+  }
+  assert.ok(checkers >= 5, `the page checkers are in their teams (${checkers})`);
+});
+
+test("every team that creates tickets has a helper that runs the project's commands and changes no file, or runs them itself", () => {
+  const creating = ["architect", "developer", "qa", "designer", "security", "pm"];
+  const runs = (agent) => agent.tools.includes(TOOL.bash);
+  const changes = (agent) => [TOOL.edit, TOOL.write].some((path) => agent.tools.includes(path));
+  for (const { actor, lead, helpers } of boardTeams().filter((team) => creating.includes(team.actor.id))) {
+    if (helpers.length) assert.ok(helpers.some((helper) => runs(helper) && !changes(helper)), `${actor.id}: a helper of ${lead.name} runs commands and changes no file`);
+    else assert.ok(runs(lead), `${actor.id}: ${lead.name}, a team of one, runs commands itself`);
+  }
+  // The Work Checker is that helper wherever the lead's other helpers write or cannot run anything.
+  for (const { actor, helpers } of boardTeams().filter((team) => ["architect", "developer", "qa"].includes(team.actor.id))) {
+    assert.ok(helpers.some((helper) => helper.name === CHECKER), `${actor.id}: the team has the Work Checker`);
+  }
+});
+
+test("every agent's name and descriptions fit what the server takes", () => {
+  // web/server.mjs: a name of at most 80 characters, a description of 500, a description for agents of 1000.
+  for (const agent of agents) {
+    assert.ok(agent.name.length <= 80, `${agent.name}: the name fits`);
+    assert.ok((agent.description ?? "").length <= 500, `${agent.name}: the description fits (${agent.description?.length})`);
+    assert.ok((agent.toolDescription ?? "").length <= 1000, `${agent.name}: the description for agents fits (${agent.toolDescription?.length})`);
+  }
+});
+
+test("the Self-Improvement board's directory, <source>, is LittleWhale's own source as the engine resolves a place", () => {
+  // The server resolves a board's directory with the pull-requests feature's resolvePlace, for the predefined board
+  // and for every copy of it, which keeps the "<source>" it was copied with.
+  const improvement = boards.find((board) => board.name === "Self-Improvement");
+  const folder = resolvePlace(improvement.source.folder, { home: "/nowhere" }, "/nowhere");
+  assert.ok(isAbsolute(folder), "it resolves to an absolute folder");
+  assert.equal(folder, SOURCE_ROOT.replace(/[\\/]+$/, ""), "it is the folder the server runs from");
+  assert.equal(folder, ENGINE_SOURCE);
+});
+
+test("Self-Improvement is the board alone: the earlier workflow's items are gone, and the board's Product team is listed", () => {
+  const all = [...agents, ...swarms, ...harnesses, ...workflows];
+  // The earlier Self-Improvement workflow, its harness and swarm, and its six agents, by their ids and names.
+  for (const prefix of ["1e0a0150", "1e0a0151", "1e0a0152", "1e0a0153", "1e0a0154", "1e0a0155", "1e0a0160", "1e0a0170", "1e0a0180"]) {
+    assert.ok(!all.some((item) => item.id.startsWith(prefix)), `no item has the id ${prefix}-…`);
+  }
+  for (const name of ["Improvement Coordinator", "Idea Scout", "PR Checker", "Idea Judge", "TDD Coder", "QA Tester"]) assert.ok(!agents.some((agent) => agent.name === name), name);
+  for (const items of [swarms, harnesses, workflows]) assert.ok(!items.some((item) => item.name === "Self-Improvement"), "no swarm, harness, or workflow is named Self-Improvement");
+  // The Product team stays, in the Self-Improvement folder, and the board runs it.
+  const inFolder = (items) => items.filter((item) => item.folder.join("/") === "LittleWhale/Self-Improvement").map((item) => item.name).sort();
+  assert.deepEqual(inFolder(agents), ["Junior Product Manager", "Product Manager", "Technical Product Manager"]);
+  for (const items of [swarms, harnesses, workflows]) assert.deepEqual(inFolder(items), ["Product"]);
+  const product = workflows.find((workflow) => workflow.name === "Product");
+  assert.equal(boards.find((board) => board.name === "Self-Improvement").actors.find((actor) => actor.id === "pm").workflowId, product.id);
 });

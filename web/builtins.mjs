@@ -24,22 +24,6 @@ export const WIZARD = {
   wizardNode: "wizard",
 };
 
-/** The predefined Self-Improvement items (agents|swarms|harnesses|workflows/littlewhale/self-improvement). */
-export const SELF_IMPROVEMENT = {
-  workflowId: "1e0a0180-0000-4000-8000-000000000001",
-  harnessId: "1e0a0170-0000-4000-8000-000000000001",
-  swarmId: "1e0a0160-0000-4000-8000-000000000001",
-  agentIds: [
-    "1e0a0150-0000-4000-8000-000000000001", // Improvement Coordinator
-    "1e0a0151-0000-4000-8000-000000000002", // Idea Scout
-    "1e0a0152-0000-4000-8000-000000000003", // PR Checker
-    "1e0a0153-0000-4000-8000-000000000004", // Idea Judge
-    "1e0a0154-0000-4000-8000-000000000005", // TDD Coder
-    "1e0a0155-0000-4000-8000-000000000006", // QA Tester
-  ],
-  node: "improver", // the workflow's one harness node; it starts the run and has an arrow to itself
-};
-
 /**
  * The predefined items of a kind ("agents", "swarms", "harnesses", "workflows"), as stored, each with `folder`: the
  * labels of the folders it shows in. LittleWhale's own come first: those directly in littlewhale/ (`["LittleWhale"]`),

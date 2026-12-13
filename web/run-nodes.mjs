@@ -4,8 +4,11 @@
 // continues the session the run saved. It stays open while the run is in progress, so an interrupt stops the work
 // and keeps the runtime. What the node's events say goes to the run's logs (trace-log.mjs) and to the callbacks:
 // each answer, the session to save, each interaction and its end, and each note or notice for the user. A message sent
-// `fresh` starts a new conversation: the node closes, its trace is set aside, and it opens on a new session. This
-// module knows nothing of whose turn it is: runs-api.mjs decides what each node is sent. See web/README.md, "Runs".
+// `fresh` starts a new conversation: the node closes, its trace is set aside, and it opens on a new session. A run a
+// board launched (`run.board`) compiles its harnesses with the board's memory scope, and the session it was launched
+// to resume (`run.resume`) opens as is or, with `fork`, on a branch of it, and offers its team the board's tools
+// (`clientTools`, board-tools.mjs), whose calls are answered here. This module knows nothing of whose turn it is:
+// runs-api.mjs decides what each node is sent. See web/README.md, "Runs".
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -70,9 +73,10 @@ const CLOSED_WHILE_OPENING = "The run's harnesses were closed while this one ope
 /**
  * @param {object} options
  * @param {() => Promise<object>} options.engine  the server's engine; rejects when it cannot start
- * @param {() => Promise<object>} options.context  the saved harnesses, swarms, agents, providers (with keys),
- *   environments, prompts (path → text), toolIds (path → id), modelSettings, env, `listings(providerIds)`, and
- *   `workflowOptions` (workflow id → its options, whose `model` the agents without one run on)
+ * @param {(run: object) => Promise<object>} options.context  for the run whose node opens: the saved harnesses (as
+ *   that run opens them), swarms, agents, providers (with keys), environments, prompts (path → text), toolIds
+ *   (path → id), modelSettings, env, `listings(providerIds)`, and `workflowOptions` (workflow id → its options,
+ *   whose `model` the agents without one run on)
  * @param {(run: object) => Promise<string>} options.logFolder  the folder a run's logs go in
  * @param {(runId: string, nodeId: string, answer: {text: string, error: boolean, stopped?: boolean, sessionId: string | null}) => Promise<void>} options.onAnswer
  * @param {(runId: string, nodeId: string, sessionId: string) => Promise<void>} [options.onSession]  a node opened on this session
@@ -87,12 +91,18 @@ const CLOSED_WHILE_OPENING = "The run's harnesses were closed while this one ope
  * @param {(runId: string, nodeId: string, data: object) => Promise<void>} [options.onResearch]  a research run's progress
  * @param {(runId: string, nodeId: string, file: string) => void} [options.onTraceSetAside]  a node started a new
  *   conversation, and the trace of its earlier one moved away from `file`
+ * @param {(runId: string, nodeId: string, sessionId: string) => Promise<void>} [options.onFreshStart]  the session the
+ *   run was launched to resume (`run.resume`) could not be opened, so the node started a new conversation
  * @param {(run: object, attachment: object) => Promise<{data?: string, text?: string} | null>} [options.readAttachment]
  *   the content of a message's attachment: an image's base64 data, a file's text
  * @param {(scheduleId: string) => {id: string, title: string} | null} [options.scheduleOf]  a schedule's title, by id
+ * @param {{declarations: (run: object) => Promise<object[]>, answer: (run: object, nodeId: string, call: object) => Promise<{text: string, isError: boolean}>} | null} [options.clientTools]
+ *   the tools a run a board launched offers its team (board-tools.mjs): declared when its node opens, and each call,
+ *   an interaction of kind `tool`, answered here, never shown to the user
  */
 export function createRunNodes({
   engine: getEngine,
+  clientTools = null,
   context,
   logFolder,
   onAnswer,
@@ -105,6 +115,7 @@ export function createRunNodes({
   onUnaskedAnswer = async () => {},
   onResearch = async () => {},
   onTraceSetAside = () => {},
+  onFreshStart = async () => {},
   readAttachment = async () => null,
   scheduleOf = () => null,
 }) {
@@ -120,7 +131,7 @@ export function createRunNodes({
   /** What opening a run's harness node takes: the engine, the checked definition, and the request's parts. */
   async function prepare(run, workflowNode) {
     const engine = await getEngine();
-    const saved = await context();
+    const saved = await context(run);
     const harness = saved.harnesses.find((item) => item.id === workflowNode.harnessId);
     if (!harness) throw new Error("This node's harness no longer exists.");
     const environment = saved.environments.find((item) => item.id === run.environmentId);
@@ -129,7 +140,8 @@ export function createRunNodes({
     const workflowModel = saved.workflowOptions?.[run.workflowId]?.model ?? null;
     const listings = await saved.listings(providerIdsOf(harness, saved.swarms, saved.agents, workflowModel));
     const runnable = new Set(engine.tools().flatMap((family) => family.tools.map((tool) => tool.id)));
-    const built = harnessDefinition({ ...saved, harness, runnable, features: engine.options(), listings, mcpSecrets: saved.mcpSecrets?.[harness.id] ?? {}, workflowModel });
+    // A board's run keeps its swarms' memory apart from the same swarms' on other boards and in the user's runs.
+    const built = harnessDefinition({ ...saved, harness, runnable, features: engine.options(), listings, mcpSecrets: saved.mcpSecrets?.[harness.id] ?? {}, workflowModel, memoryScope: run.board?.id ?? null });
     const checked = engine.check(built.definition);
     if (!checked.ok) throw new Error(cannotStart(checked.problems));
     return { engine, built, checked, environment };
@@ -142,15 +154,24 @@ export function createRunNodes({
   async function openEntry(run, workflowNode, { fresh = false, generation }) {
     const { engine, built, checked, environment } = await prepare(run, workflowNode);
     const notes = [...built.notes];
-    const request = { definition: built.definition, environment: { folder: environment.folder }, secrets: built.secrets, id: engineNodeId(run.id, workflowNode.id), client: CLIENT };
+    // A board's run offers its team the board's tools; any other run opens as it always did.
+    const tools = run.board && clientTools ? await clientTools.declarations(run) : [];
+    const request = { definition: built.definition, environment: { folder: environment.folder }, secrets: built.secrets, id: engineNodeId(run.id, workflowNode.id), client: tools.length ? { ...CLIENT, tools } : CLIENT };
     const sessionId = fresh ? null : run.sessions?.[workflowNode.id];
+    // The session a run was launched to resume opens on a branch of its own when the launch asked for one (`fork`);
+    // once open, the node's session is the branch, which the run saves, so a later open continues that.
+    const resuming = Boolean(sessionId) && run.resume?.node === workflowNode.id && run.resume.session === sessionId;
+    const fork = resuming && run.resume.fork === true;
     let node;
     try {
-      node = await engine.open(sessionId ? { ...request, session: sessionId } : request);
+      node = await engine.open(sessionId ? { ...request, session: sessionId, ...(fork ? { fork: true } : {}) } : request);
     } catch (error) {
+      // A session the engine cannot give back, or branch: the node starts a new conversation. Any other refusal,
+      // such as a malformed request, is an error, not a fresh start.
       if (error?.code !== "SESSION_UNAVAILABLE" || !sessionId) throw error;
       notes.push(`The conversation ${sessionId} could not be continued (${error.message}), so this harness starts a new one.`);
       node = await engine.open(request);
+      if (resuming) await onFreshStart(run.id, workflowNode.id, sessionId);
     }
     const definition = checked.definition;
     const lead = leadAgentId(definition);
@@ -253,13 +274,24 @@ export function createRunNodes({
       }
       stream.updatedAt = Date.now();
     });
+    /** The calls of the board's tools: answered here, so their ends are nobody's business. */
+    const toolCalls = new Set();
     node.on("interaction", (interaction) => {
+      if (interaction.kind === "tool") {
+        toolCalls.add(interaction.id);
+        (async () => {
+          const result = clientTools && run.board ? await clientTools.answer(run, workflowNode.id, interaction) : { text: "This run offers no client tools.", isError: true };
+          node.answer(interaction.id, { text: result.text, error: result.isError === true });
+        })().catch((error) => console.error("LittleWhale: could not answer a tool call.", error));
+        return;
+      }
       entry.waiting.add(interaction.id);
       if (entry.work) entry.work.detail = WAITING;
       // The asking agent goes to the user by its LittleWhale name.
       report(onInteraction(run.id, workflowNode.id, { ...interaction, agentName: names.get(interaction.agent) ?? null }));
     });
     node.on("interaction-closed", ({ id, outcome }) => {
+      if (toolCalls.delete(id)) return;
       entry.waiting.delete(id);
       if (entry.work?.detail === WAITING && !entry.waiting.size) entry.work.detail = "Working";
       report(onInteractionClosed(run.id, workflowNode.id, id, outcome));

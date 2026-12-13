@@ -33,7 +33,10 @@ export const MAX_SITE_RULES = 200;
 export const EVERY_SITE = "*";
 
 /** The values the options take when the feature is not mounted: the `littlewhale` preset's. */
-export const DEFAULT_OPTIONS = Object.freeze({ browserAgent: "headless", browserPermissions: [], browserHistory: "ask", browserLocalOrigins: [] });
+export const DEFAULT_OPTIONS = Object.freeze({ browserAgent: "headless", browserPermissions: [], browserHistory: "ask", browserLocalOrigins: [], browserFileScripts: "block" });
+
+/** Whether browser_evaluate runs in a page opened from a file of the workspace: refused, or run without asking. */
+export const FILE_SCRIPT_ACTIONS = ["block", "allow"];
 
 /**
  * A page's host as a rule compares it: lowercase, without a final dot or a leading `www.` (gate.ts `hostOfUrl`).
@@ -434,6 +437,20 @@ export function gateUnlabelled(info, pageUrl, permissions, opaqueHosts) {
 /** Sent when scripts are blocked on a page (executor.ts `SCRIPTS_OFF`). */
 export const SCRIPTS_OFF = "The user doesn't let the agent run scripts on pages.";
 
+/** Sent when a script is refused in a page opened from a file of the workspace (`browserFileScripts` is block).
+ *  LittleWhale's own: Studio's file tabs are previews where scripts never run. */
+export const FILE_SCRIPTS_OFF = "Not done: scripts don't run in a page opened from a file of the workspace in this harness; read it with browser_snapshot or browser_find, act on it with browser_click or browser_type, or put the script in the file itself and open the file again.";
+
+/**
+ * The gate before running a script in a page opened from a file of the workspace: the page is the agent's own work,
+ * so no site rule applies and nobody is asked; `browserFileScripts` alone decides.
+ * @param {string | undefined} fileScripts  `allow` or `block`
+ * @returns {Gate}
+ */
+export function gateFileScript(fileScripts) {
+  return fileScripts === "allow" ? ALLOW : { kind: "block", reason: FILE_SCRIPTS_OFF };
+}
+
 /**
  * The gate before running a script on a page: a script bypasses every other rule, so it is shown verbatim and asked
  * about every time unless its site's rule allows scripts; a page with no host asks even then (permissions.ts
@@ -555,7 +572,7 @@ export function namedOrigin(url, origins) {
  * @param {{ agentOptions?: Record<string, Record<string, Record<string, unknown>>> }} definition
  * @param {{ id: string }} agent
  * @param {Record<string, Record<string, unknown>>} options  every feature's options
- * @returns {{ mode: string, rules: object[], history: string, localOrigins: string[], policy: SitePolicy, networkDenied: boolean }}
+ * @returns {{ mode: string, rules: object[], history: string, localOrigins: string[], fileScripts: string, policy: SitePolicy, networkDenied: boolean }}
  */
 export function browserOptions(definition, agent, options) {
   const own = { ...DEFAULT_OPTIONS, ...options?.["browser-agent-policy"], ...definition?.agentOptions?.[agent?.id]?.["browser-agent-policy"] };
@@ -565,6 +582,7 @@ export function browserOptions(definition, agent, options) {
     rules: [...own.browserPermissions],
     history: own.browserHistory,
     localOrigins: [...new Set(own.browserLocalOrigins.map(normalizeOrigin).filter(Boolean))],
+    fileScripts: own.browserFileScripts,
     policy: { allowedDomains: normalizeList(egress.websiteAllowedDomains ?? []), blockedDomains: normalizeList(egress.websiteBlockedDomains ?? []) },
     networkDenied: egress.shellNetwork === "deny",
   };

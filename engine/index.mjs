@@ -46,6 +46,9 @@ function mcpSecrets(secrets, definition, server) {
 /** The form a node id takes: a short name. */
 const NODE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
+/** The longest session id `engine.open` takes. The ids the engine makes are 40 characters; a far longer one is no id, and an error message would repeat it whole. */
+const SESSION_ID_MAX = 200;
+
 /**
  * Start an engine.
  * @param {object} options
@@ -113,6 +116,9 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
     if (!NODE_ID.test(id)) throw new EngineError("INVALID_REQUEST", `The node id ${JSON.stringify(id)} must be a short name of letters, digits, "-" and "_".`);
     if (nodes.has(id)) throw new EngineError("INVALID_REQUEST", `A node "${id}" is already open in this engine.`);
     if (request.session !== undefined && (typeof request.session !== "string" || !request.session)) throw new EngineError("INVALID_REQUEST", "session must be the id of a session, a string.");
+    if (typeof request.session === "string" && request.session.length > SESSION_ID_MAX) throw new EngineError("INVALID_REQUEST", `session must be the id of a session; this one is ${request.session.length} characters long, past ${SESSION_ID_MAX}.`);
+    if (request.fork !== undefined && typeof request.fork !== "boolean") throw new EngineError("INVALID_REQUEST", "fork must be true or false.");
+    if (request.fork && request.session === undefined) throw new EngineError("INVALID_REQUEST", "fork needs session: the id of the saved session to branch.");
     // Tools the client runs itself are offered as the client-tools feature says (api.md, "Client tools").
     const client = { questions: Boolean(request.client?.questions), approvals: Boolean(request.client?.approvals), shows: [...(request.client?.shows ?? [])], tools: Array.isArray(request.client?.tools) ? structuredClone(request.client.tools) : [] };
     const secrets = { ...request.secrets };
@@ -184,6 +190,12 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
         capabilities: client,
         notes: compiled.notes,
         session: request.session,
+        fork: request.fork === true,
+        // A branch the runtime wrote but could not continue is removed from the engine's home.
+        discard: async (session) => {
+          const entry = (await sessionStore.all()).find((item) => item.header.id === session);
+          if (entry) await sessionStore.remove([entry.dir]);
+        },
         context: typeof request.context === "string" && request.context.trim() ? request.context : undefined,
         models,
         release,

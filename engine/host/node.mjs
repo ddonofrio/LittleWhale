@@ -49,6 +49,8 @@ function emptyAnswer(session, fields) {
  * @param {{ questions?: boolean, approvals?: boolean }} input.capabilities
  * @param {string[]} input.notes
  * @param {string} [input.session]  a session to resume
+ * @param {boolean} [input.fork]  open a new session that branches `session` (runtime/fork.mjs) instead of resuming it
+ * @param {(session: string) => Promise<void>} [input.discard]  remove a stored session: a branch the runtime wrote but could not continue
  * @param {string} [input.context]
  * @param {Record<string, string>} input.models  agent id → the model it runs
  * @param {() => Promise<void>} input.release  closes what the node holds outside the client: gateway access, bridge entry
@@ -56,10 +58,12 @@ function emptyAnswer(session, fields) {
  * @param {Record<string, (params: object) => void>} [input.hostNotifications]  bridge notifications the engine takes, by method
  * @returns {Promise<object>}  the node
  */
-export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, route, capabilities, notes, session: resumed, context, models, release, hostRequests = {}, hostNotifications = {} }) {
+export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, route, capabilities, notes, session: resumed, fork = false, discard = async () => {}, context, models, release, hostRequests = {}, hostNotifications = {} }) {
   let status = "idle";
   let closed = null;
-  let session = resumed ?? newSessionId();
+  let session = resumed && !fork ? resumed : newSessionId();
+  /** The saved session this node's session branches, or null. */
+  let forkedFrom = null;
   /** The sends not yet answered, and where the lead's log says each message went; a new one when the lead changes session. */
   let ledger = createSendLedger();
   /** Prompts reach the runtime one at a time, in the order sent. */
@@ -353,6 +357,8 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
       if (health.last) check(health.last);
     });
 
+  /** A branch the runtime wrote but could not continue, removed when the open fails. */
+  let orphan = null;
   try {
     try {
       await client.initialize({ ...route, approvalRequests: Boolean(capabilities.approvals) });
@@ -370,17 +376,33 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
       throw new EngineError("RUNTIME_UNHEALTHY", "The runtime did not load as compiled: littlewhale-bridge (it never connected to the bridge).", { rows });
     }
     await waitHealthy();
+    if (resumed && fork) {
+      // The runtime writes the branch (runtime/fork.mjs); it is then continued as any saved session is.
+      try {
+        session = (await bridge.request("fork", { session: resumed, cwd: route.cwd })).session;
+      } catch (error) {
+        throw new EngineError("SESSION_UNAVAILABLE", `The session ${resumed} cannot be branched: ${error?.message ?? error}`, { cause: error });
+      }
+      forkedFrom = resumed;
+    }
     if (resumed) {
       try {
-        await client.resumeSession(resumed);
+        await client.resumeSession(session);
       } catch (error) {
-        throw new EngineError("SESSION_UNAVAILABLE", `The session ${resumed} cannot be continued: ${error?.message ?? error}`, { cause: error });
+        // A branch's id was never given to the caller: the error names the saved session, and the branch is removed.
+        if (forkedFrom) {
+          orphan = session;
+          throw new EngineError("SESSION_UNAVAILABLE", `The branch of ${forkedFrom} cannot be continued: ${error?.message ?? error}`, { cause: error });
+        }
+        throw new EngineError("SESSION_UNAVAILABLE", `The session ${session} cannot be continued: ${error?.message ?? error}`, { cause: error });
       }
     }
   } catch (error) {
     closed = "failed";
     subscription.close();
     await client.close().catch(() => {});
+    // The runtime is closed, so nothing holds the branch's log when it is removed.
+    if (orphan) await discard(orphan).catch(() => {});
     await release();
     await pumping;
     throw error;
@@ -461,6 +483,8 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
     get session() {
       return session;
     },
+    /** The saved session this node's session was branched from (`engine.open` with `fork`), or null. */
+    forkedFrom,
     notes: [...notes],
     get status() {
       return status;

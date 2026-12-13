@@ -1,0 +1,17 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000006",
+  "name": "QA Planner",
+  "description": "Proposes the end-to-end QA tasks for a set of development tasks: each meets the feature from outside, as a person would, and never as a unit test. It changes nothing.",
+  "toolDescription": "QA Planner. Proposes the end-to-end QA tasks for a set of development tasks: each with what to do from outside, what should happen, and which development tasks it tests. Give it the story and the development tasks. Changes nothing.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/qa-planner.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json"
+  ]
+}

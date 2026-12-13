@@ -69,6 +69,7 @@ Some tools need more than being listed in an agent:
 - tools that act on other agents (`subagent`, `send_message`, `memory_read`…) are given as the agent's [swarm](swarms.md) allows;
 - tools that need a non-chat model (embeddings, images, video, speech, transcription) need that model set in the [harness's models for other jobs](harnesses.md#models-for-other-jobs);
 - some are offered only when a harness option turns their feature on, such as scheduled tasks or web search.
-- the pull request tools need `git` on this machine and a run environment that is a git repository; the harness's **Pull requests** options say where their records and branches go ([Pull requests](pull-requests.md)).
+- the pull request tools need `git` on this machine and a run environment that is a git repository; the harness's **Pull requests** options say where their records and branches go ([Pull requests](pull-requests.md));
+- the five tools a [Kanban board](boards.md) gives its teams (`board_read`, `ticket_create`, `ticket_note`, `ticket_finish`, `ticket_ask`) are not in the library and are in no agent's list: the board gives them to the lead of each team it calls, for the ticket it called it on.
 
 A tool that cannot be offered in a run is left out, and the run's journal says which and why.

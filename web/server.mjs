@@ -2,7 +2,7 @@
 // layout (icon positions and favorite locations) on disk behind /api/desktop, the inference providers behind /api/providers, and the
 // models those providers serve behind /api/models, the agents behind /api/agents, the swarms behind /api/swarms,
 // the harnesses behind /api/harnesses, the workflows behind /api/workflows with each one's options (the model its
-// agents without one run on, kept in workflow-options.json), their runs behind /api/runs (runs-api.mjs), and the prompt and tool libraries behind /api/prompts and /api/tools.
+// agents without one run on, kept in workflow-options.json), their runs behind /api/runs (runs-api.mjs), Kanban boards behind /api/boards (boards-api.mjs), and the prompt and tool libraries behind /api/prompts and /api/tools.
 // The server starts one engine (engine/index.mjs) on the LittleWhale home folder, which runs the harnesses of every
 // run, and closes it when it stops.
 // POST /api/reset deletes all of it but the providers, which {"providers": true} deletes too.
@@ -28,11 +28,14 @@ import { completeAgentOptions, completeOptions, optionRegistry } from "./public/
 import { normalizeSwarm } from "./public/swarm.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { runsApi } from "./runs-api.mjs";
-import { SELF_IMPROVEMENT, WIZARD, readBuiltins } from "./builtins.mjs";
+import { SOURCE_ROOT, WIZARD, readBuiltins } from "./builtins.mjs";
 import { promptKey } from "./public/agent.js";
 import { isActive } from "./public/run.js";
 import { wizardApi } from "./wizard-api.mjs";
-import { selfImprovementApi } from "./self-improvement-api.mjs";
+import { boardsApi } from "./boards-api.mjs";
+import { boardTools } from "./board-tools.mjs";
+import { boardPump, readRulesTemplate } from "./board-pump.mjs";
+import { workspaces } from "./board-workspaces.mjs";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
 // The LittleWhale home folder and its state files, set by `startWebServer`.
@@ -86,7 +89,8 @@ const startedEngine = () => engine.catch(() => null);
 let harnessRegistry;
 let handleRuns;
 let handleWizard;
-let handleSelfImprovement;
+let handleBoards;
+let pump;
 
 /**
  * Start the server: the engine on the LittleWhale home folder, then HTTP on `host` and `port`. `clock` times the
@@ -113,6 +117,23 @@ export async function startWebServer(options = {}) {
   engine.catch((error) => console.error(`LittleWhale: the engine could not start. ${error?.message ?? error}`));
   harnessRegistry = engine.then((started) => ({ ...optionRegistry(started.options(), started.presets()), services: serviceList(started) }), () => null);
   await takeOverChosenModels().catch((error) => console.error("LittleWhale: could not take over the model the Workflow Wizard kept in an earlier version.", error));
+  // Kanban boards (boards-api.mjs): definitions, tickets, and the one function every change to a board goes through.
+  // Its pump, made below, says what each board is doing, and refuses the deletion of a board with a run in progress.
+  handleBoards = boardsApi({
+    home,
+    readJson,
+    json,
+    writeState,
+    serialize,
+    readPredefined: () => readBuiltins("boards"),
+    readWorkflowIds: async () => new Set((await listWorkflows()).map((workflow) => workflow.id)),
+    beforeDelete: (board) => pump.beforeDelete(board),
+    pumpStatus: (id, board) => pump?.status(id, board) ?? null,
+  });
+  // The board's tools, which the runs a board launches offer their agents (board-tools.mjs). What a run left
+  // uncommitted in its work folder is the pump's to say, made below: a run of a team that may not commit has nothing.
+  // The home says where the boards' work folders are, whose paths the tools make relative in what a team writes.
+  const clientTools = boardTools({ boards: handleBoards, home, uncommitted: (run) => pump?.uncommitted(run) ?? { files: [], count: 0, halfway: [] } });
   handleRuns = runsApi({
     home,
     readJson,
@@ -124,6 +145,26 @@ export async function startWebServer(options = {}) {
     engine: () => engine,
     checkWorkflowModel: (model) => toModelEntry(model),
     keepWorkflowModel: (workflowId, model) => keepWorkflowModel(workflowId, model),
+    clientTools,
+  });
+  // The pump (board-pump.mjs): one workflow at a time per board, launched with the message of its call, in the place
+  // the board's workspaces make ready (board-workspaces.mjs). It picks every board up from what is stored.
+  pump = boardPump({
+    boards: handleBoards,
+    runs: {
+      launch: handleRuns.launch,
+      onChange: handleRuns.onChange,
+      readBoardRuns: handleRuns.readBoardRuns,
+      findRun: handleRuns.findRun,
+      readEnvironments: handleRuns.readEnvironments,
+      readLogGroups: handleRuns.readLogGroups,
+      readWorkflow: async (id) => (await listWorkflows()).find((workflow) => workflow.id === id) ?? null,
+      stop: handleRuns.stop,
+    },
+    workspaces: workspaces({ home }),
+    rules: () => readRulesTemplate(join(SOURCE_ROOT, "boards", "littlewhale", "rules")),
+    home,
+    writeState,
   });
   // Options left by a workflow deleted while its run went on go once the run has ended.
   await pruneWorkflowOptions().catch((error) => console.error("LittleWhale: could not forget the options of deleted workflows.", error));
@@ -137,21 +178,13 @@ export async function startWebServer(options = {}) {
     readWizardModel: async () => (await readWorkflowOptions())[WIZARD.workflowId]?.model ?? null,
     setWizardModel: (model) => keepWorkflowModel(WIZARD.workflowId, model),
   });
-  handleSelfImprovement = selfImprovementApi({
-    json,
-    readJson,
-    runs: handleRuns,
-    home,
-    readProviders: () => readProviders(),
-    readModel: async () => (await readWorkflowOptions())[SELF_IMPROVEMENT.workflowId]?.model ?? null,
-    setModel: (model) => keepWorkflowModel(SELF_IMPROVEMENT.workflowId, model),
-  });
   const server = createServer(serve);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, host, resolve);
   });
   const url = `http://${host.includes(":") ? `[${host}]` : host}:${server.address().port}`;
+  await pump.start().catch((error) => console.error("LittleWhale: the boards' pump could not start.", error));
   // Agents reach the API at this address: the Workflow Wizard, through its shell.
   process.env.LITTLEWHALE_URL = url;
   let closing = null;
@@ -161,6 +194,8 @@ export async function startWebServer(options = {}) {
         server.close(() => resolve());
         server.closeAllConnections?.();
       });
+      // The pump first, and what its boards were doing: nothing launches once the runs' nodes are closed.
+      await pump.stop().catch(() => {});
       await handleRuns.closeAll().catch(() => {});
       await engine.then((started) => started.close(), () => {});
     })());
@@ -304,8 +339,8 @@ async function api(req, res, path) {
     await workflowsApi(req, res, path);
     return;
   }
+  if (path.startsWith("/api/boards") && (await handleBoards(req, res, path))) return;
   if (await handleWizard(req, res, path)) return;
-  if (await handleSelfImprovement(req, res, path)) return;
   if (await handleRuns(req, res, path)) return;
   if (path.startsWith("/api/providers")) {
     await providersApi(req, res, path);
@@ -415,14 +450,22 @@ async function writeDesktop(desktop) {
 
 /** Replace a state file atomically; it may hold API keys, so only the user can read it. */
 /**
- * Reset to factory defaults: stop every run, then delete everything in the LittleWhale home folder (agents, swarms,
- * harnesses, workflows, runs, logs, memories, settings, the desktop layout) but providers.json, unless `providers`.
+ * Reset to factory defaults: stop every run, close every board's work folders, then delete everything in the
+ * LittleWhale home folder (agents, swarms, harnesses, workflows, runs, logs, memories, settings, the desktop layout)
+ * but providers.json, unless `providers`.
  * Folders outside the home folder, such as a run environment the user chose, are left alone.
  */
 async function resetHome({ providers }) {
-  // Self-Improvement's preparation runs git or npm in the home folder: stop it and forget it first.
-  await handleSelfImprovement.reset();
+  // The pump is halted first, so that nothing it does meanwhile (a look the runs' stop below sets off, a work folder
+  // being opened) leaves a work folder after the close below.
+  pump.halt();
   await handleRuns.reset();
+  // Each board's work folders are linked worktrees of the person's repository: closed through git first, so that the
+  // repository keeps no record of a folder that is deleted below.
+  await pump.closeAllWork().catch((error) => console.error("LittleWhale: the boards' work folders could not be closed.", error));
+  // The pump forgets every board at once, and what a board was doing does nothing more. Its tasks are not awaited
+  // here: one may be waiting on `serialize`, which this reset holds.
+  pump.reset().catch((error) => console.error("LittleWhale: the boards' pump could not reset.", error));
   const entries = await readdir(home).catch((error) => {
     if (error.code === "ENOENT") return [];
     throw error;
@@ -1434,7 +1477,7 @@ async function updateWorkflowOptions(change) {
 
 /**
  * Keep `value` as the model of a workflow's agents without one, or forget it with null. Resolves with `{options}`, or
- * `{error}` when the model is not well formed. The Workflow Wizard's and Self-Improvement's dialogs keep theirs here.
+ * `{error}` when the model is not well formed. The Workflow Wizard's dialog keeps its own here.
  */
 async function keepWorkflowModel(workflowId, value) {
   const model = value === null ? null : toModelEntry(value);
