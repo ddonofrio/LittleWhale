@@ -14,6 +14,14 @@ test("the advice names the part that dominates the prompt, or the floor, or says
   assert.equal(describeOversize(2100, 2000, "Advice."), "Message too long: 2100 tokens exceeds the 2000-token context window. Advice.");
 });
 
+test("the newest part is blamed only when it reaches 0.66 of the rest, once the shared prompt is subtracted from both", () => {
+  const blamed = "Most of this prompt is the message just sent, so shortening the conversation will not help much. Increase the Context Length in Model settings, or send it in smaller pieces.";
+  assert.equal(oversizeAdvice({ role: "user", part: 70, irreducible: 100, shared: 10, window: 200 }), blamed);
+  assert.equal(oversizeAdvice({ role: "user", part: 69, irreducible: 100, shared: 10, window: 200 }), GENERIC_ADVICE);
+  // Whether the part fits alone is measured without the shared prompt: 1950 of its own tokens fit a window of 2000.
+  assert.equal(oversizeAdvice({ role: "user", part: 2050, irreducible: 2060, shared: 100, window: 2000 }), blamed);
+});
+
 test("a tool call leaves too little room below a sixteenth of the window plus 128, and its refusal names a lever", () => {
   assert.equal(noRoomForReply(1800, 2000), true);
   assert.equal(noRoomForReply(1700, 2000), false);
