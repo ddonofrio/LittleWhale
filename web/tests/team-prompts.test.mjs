@@ -70,17 +70,36 @@ test("a prompt that commits with the brief's Trailer leaves it out when the Trai
   }
 });
 
-test("a lead that files issues files one for all its faults, since the board makes its ticket wait on the first only", async () => {
+test("a lead that files issues files one for all its faults, then its note and its verdict, and checks again only what failed when the ticket comes back", async () => {
   for (const name of ["qa-lead", "design-reviewer", "security-reviewer"]) {
     const text = await kanban(name);
     assert.doesNotMatch(text, /one issue per/, name);
     assert.match(text, /one issue with every/, name);
+    // Filing an issue no longer ends the work: issues first, then the note, then the verdict.
+    assert.doesNotMatch(text, /give no `ticket_finish` after it/, name);
+    const filed = /[Ff]ile the issue first[^\n]*\n[^\n]*Then `ticket_finish` with `advance`, its note/.exec(text);
+    assert.ok(filed, `${name}: the issue first, then the note and the verdict`);
+    assert.match(text, /the board makes this ticket wait for the issue and brings it back to you when it is done/, name);
+    // An issue's dependencies are tickets that exist: never the id it is about to get.
+    assert.match(text, /An issue depends on no ticket, unless a ticket that already exists must be merged first/, name);
+    // The ticket that comes back is checked again where it failed, not from the start.
+    assert.match(promptSection(text, "What wakes you"), /check again only what failed then/, name);
   }
+  assert.match(promptSection(await kanban("qa-lead"), "What wakes you"), /check again only what failed then, in the page/);
+  assert.match(promptSection(await kanban("board-lead"), "Your board"), /the ids of tickets that already exist/);
 });
 
-test("a retaken reviewing ticket brings in the branch its folder was cut from, where the issues' fixes were merged", async () => {
-  for (const name of ["qa-lead", "design-reviewer", "security-reviewer"]) assert.match(await kanban(name), /the branch your folder was cut from/, name);
-  assert.match(await kanban("test-writer"), /git merge --no-ff --no-commit <the branch>/);
+test("a retaken ticket is checked on the folder the board brought up to date: no prompt merges the base itself", async () => {
+  // The board brings a ticket's branch up to date with the branch it was cut from before each call, and its first
+  // message says so; a checker that merged in the person's directory could change what is not its own.
+  for (const name of ["test-writer", "design-reviewer", "security-reviewer"]) assert.doesNotMatch(await kanban(name), /`git merge [-<]/, name);
+  assert.doesNotMatch(await kanban("qa-lead"), /update the folder/);
+  // A folder that could not be brought up to date: a conflict goes to the ticket's creator; changes not committed
+  // (a lead that resumes its own unfinished work) are finished and committed, and the next call updates the folder.
+  const board = promptSection(await kanban("board-lead"), "Your board");
+  assert.match(board, /could not be brought up to date because it conflicts with your commits, `ticket_ask`/);
+  assert.match(board, /because it holds changes not committed[^\n]*go on[^\n]*commit/);
+  assert.doesNotMatch(board, /could not be brought up to date, `ticket_ask`/);
   // An issue that came back is judged on its notes; the retaken QA ticket runs the real test again.
   assert.doesNotMatch(promptSection(await kanban("qa-lead"), "An issue that came back"), /Test Writer/);
 });
@@ -154,13 +173,13 @@ async function teamAgent(name) {
   return found;
 }
 
-/** The browser tools a QA or design check meets a page with: open it, read it, click, type, drag, press a key. */
-const BROWSER_TOOLS = ["browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_drag", "browser_press_key"];
+/** The browser tools a QA or design check meets a page with: open it, read it, click, type, drag, press a key, and ask it what is not text. */
+const BROWSER_TOOLS = ["browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_drag", "browser_press_key", "browser_evaluate"];
 
 /** The agents that meet a page: QA's and the designer's checks, and the creator's review of what they checked. */
 const PAGE_CHECKERS = ["Test Writer", "Design Reviewer", "Work Checker"];
 
-test("the Test Writer, the Design Reviewer, and the Work Checker have the browser tools to meet a page, and no screenshot or script", async () => {
+test("the Test Writer, the Design Reviewer, and the Work Checker have the browser tools to meet a page and ask it, and no screenshot", async () => {
   const ids = new Map();
   for (const path of await toolPaths()) ids.set(path, JSON.parse(await read(`tools/${path}`)).id);
   for (const name of PAGE_CHECKERS) {
@@ -176,6 +195,22 @@ test("the Test Writer, the Design Reviewer, and the Work Checker have the browse
   for (const { agent } of await teamAgents()) {
     if (PAGE_CHECKERS.includes(agent.name)) continue;
     assert.ok(!agent.tools.some((path) => ids.get(path)?.startsWith?.("browser_")), `${agent.name} has no browser tool`);
+  }
+});
+
+// What the second live run showed (the findings of kanban-tests/2): a canvas has no text, and the model has no vision.
+test("the page checkers read what is not text by asking the page, look twice at what moves, and click a canvas where the page says", async () => {
+  for (const name of PAGE_CHECKERS) {
+    const { text } = await teamAgent(name);
+    const method = promptSection(text, "What a snapshot cannot show");
+    assert.ok(method, `${name}: its prompt has the method`);
+    assert.match(method, /What is text, read with `browser_snapshot`/, name);
+    assert.match(method, /What is not text[^\n]*ask the page with `browser_evaluate`/, name);
+    assert.match(method, /must move or change, ask twice, with a wait between, and compare the two answers/, name);
+    assert.match(method, /the value the page returned, with the question you asked/, name);
+    assert.match(method, /a place the page gave you[^\n]*never a guessed place/, name);
+    // A method, not an example a small model copies.
+    assert.doesNotMatch(method, /getImageData|getBoundingClientRect|querySelector|```/, name);
   }
 });
 
@@ -231,7 +266,7 @@ test("a creator that cancels names the tickets that fall with it in `also`, and 
   }
 });
 
-test("a team that commits knows its verdict waits for a clean folder, and where scratch goes since rm is refused", async () => {
+test("a team that commits knows its verdict waits for a clean folder, and where scratch goes", async () => {
   for (const name of ["developer", "qa-lead", "technical-writer", "merger"]) {
     assert.match(await kanban(name), /`ticket_finish` with `advance` is refused while anything in the work folder is not committed: [^\n]*commit what belongs[^\n]*`mv <path> "\$TMPDIR"\/`/, `${name}: what to do when it is refused`);
   }
@@ -245,6 +280,39 @@ test("a team that commits knows its verdict waits for a clean folder, and where 
 test("the human of a board is the person in every team's prompt", async () => {
   for (const { file, text } of await teamAgents()) assert.doesNotMatch(text, /\b(a person|the user) rejected\b|\bYou \(the person\)|created by You\b/, file);
   assert.match(promptSection(await product("product-manager"), "A rejected story"), /the person rejected what was built/);
+});
+
+test("paths on the board and in briefs are from the project's root, and every helper that reads the project is told it is the folder it is in", async () => {
+  const board = promptSection(await kanban("board-lead"), "Your board");
+  assert.match(board, /from the project's root/);
+  assert.match(board, /never an absolute path: every team works in its own copy of the project/);
+  assert.match(promptSection(await kanban("board-lead"), "Asking a helper"), /^Where: <[^>]*from the project's root[^>]*>$/m);
+  assert.match(promptSection(await kanban("architect"), "A story to design"), /^Where: <[^>]*from the project's root[^>]*>$/m);
+  for (const name of ["development-planner", "qa-planner"]) assert.match(await kanban(name), /never an absolute path: every team works in its own copy of the project/, name);
+  assert.match(await kanban("developer"), /^\s*Files: <[^>]*from the project's root[^>]*>$/m, "the Developer's brief to the Coder");
+  let helpers = 0;
+  for (const { file, agent, text } of await teamAgents()) {
+    const lead = agent.prompts.some((prompt) => prompt.section === "Your board");
+    if (lead || !agent.tools.includes("vendor/deepseek-harness/files/read.json") || !file.includes("/kanban/")) continue;
+    helpers += 1;
+    const place = promptSection(text, "Where you work");
+    assert.ok(place, `${file}: its prompt says where it works`);
+    assert.ok(text.indexOf("# Where you work") < text.indexOf("# How you work"), `${file}: before how it works`);
+    assert.match(place, /The project is the folder you are in\. Every path of your brief is inside it, from the project's root\./, file);
+    assert.match(place, /Never look for the project anywhere else, and never copy or unpack files into your folder from elsewhere/, file);
+    // The fallback for an absolute path the board missed says which part to keep.
+    assert.match(place, /A path of your brief that starts outside your folder: keep only the part after the project's folder name, and read it from the folder you are in\./, file);
+  }
+  assert.ok(helpers >= 9, `${helpers} helpers read the project`);
+  // A helper works in its lead's folder: no lead hands it a folder, and no helper expects one.
+  for (const name of (await readdir(new URL(KANBAN, root))).map((file) => file.replace(/\.md$/, ""))) {
+    const text = await kanban(name);
+    assert.doesNotMatch(text, /^\s*Folder: </m, `${name}: a brief form with a folder`);
+    assert.doesNotMatch(text, /[Gg]iv(e|ing) it the folder/, `${name}: a folder handed to a helper`);
+  }
+  for (const name of ["work-checker", "coder", "code-scout"]) {
+    assert.doesNotMatch(/^1\. [^\n]*/m.exec(promptSection(await kanban(name), "How you work"))[0], /\bfolder,/, `${name} reads no folder from its brief`);
+  }
 });
 
 // What a review of the first fixes of this wave found.

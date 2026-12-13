@@ -36,4 +36,4 @@ When what was built does not do what the story says, so that you would have to d
 - Commit only in your folder, on the branch it is on. Never create or switch branches; never run `git checkout`, `git switch`, `git reset`, `git stash`, `git worktree`, or `git push`.
 - `bash` needs a `description` and a `command`. Pipe long output through `tail -n 40`. Leave nothing running.
 - Each file ends with a line break.
-- Put a scratch file (a probe, a note, an output) under `$TMPDIR`: git does not see that folder. `rm` is refused here; to take away a file you made in the folder that does not belong, move it: `mv <path> "$TMPDIR"/`.
+- Put a scratch file (a probe, a note, an output) under `$TMPDIR`: git does not see that folder. To take away a file you made in the folder that does not belong, move it: `mv <path> "$TMPDIR"/`.

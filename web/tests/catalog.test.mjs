@@ -257,10 +257,11 @@ const TOOL = {
   type: "vendor/unsloth-studio/web/browser-type.json",
   drag: "vendor/unsloth-studio/web/browser-drag.json",
   pressKey: "vendor/unsloth-studio/web/browser-press-key.json",
+  evaluate: "vendor/unsloth-studio/web/browser-evaluate.json",
 };
 const READER = ["read", "glob", "grep"];
-/** The engine's browser, as few tools as meet a page as a person does: open, read, click, type, drag, press a key. */
-const BROWSER = ["navigate", "snapshot", "click", "type", "drag", "pressKey"];
+/** The engine's browser, as few tools as meet a page as a person does: open, read, click, type, drag, press a key, and ask the page what is not text. */
+const BROWSER = ["navigate", "snapshot", "click", "type", "drag", "pressKey", "evaluate"];
 const SEARCHER = ["search", "fetch"];
 const CHANGER = [...READER, "edit", "write", "bash", "todo"];
 const MEMORY = ["memoryRead", "memoryWrite"];
@@ -289,8 +290,10 @@ const OWN_TOOLS = {
 /** The helper that checks a ticket's work where it was built: it runs the project's commands, and its git folder is read-only in every team. */
 const CHECKER = "Work Checker";
 const toolsOf = (names) => names.map((name) => TOOL[name]).sort();
-/** What a board team's harness may set for one agent: its role, its step limit, its commits from a worktree, and (the Work Checker's) a read-only git folder. */
-const AGENT_OPTIONS = ["agent-definition.agentMode", "step-limit.maxSteps", "step-limit.stepsLeftNotice", "os-sandbox.gitWorktreeCommits", "os-sandbox.gitReadOnly"];
+/** What a board team's harness may set for one agent: its role, its step limit, its commits from a worktree, (the Work Checker's) a read-only git folder, and (a page checker's) scripts in its own pages. */
+const AGENT_OPTIONS = ["agent-definition.agentMode", "step-limit.maxSteps", "step-limit.stepsLeftNotice", "os-sandbox.gitWorktreeCommits", "os-sandbox.gitReadOnly", "browser-agent-policy.browserFileScripts"];
+/** The agents that meet a page of their folder in the browser, and may ask it with a script. */
+const PAGE_CHECKERS = ["Test Writer", "Design Reviewer", "Work Checker"];
 
 /** A board's team: its workflow, the workflow's one harness, the harness's swarm, its lead, and the lead's helpers. */
 function teamOf(workflowId) {
@@ -392,6 +395,25 @@ test("every agent of a board's team has its own step limit and notice, and runs 
       assert.equal(own["os-sandbox"]?.gitWorktreeCommits ?? false, runsGit && !readOnly, `${actor.id}: ${agent.name} commits from its worktree exactly when it runs git in a team that commits`);
     }
   }
+});
+
+test("the page checkers may run a script in a page of their own folder, in every team they are in, and no other agent may", () => {
+  let checkers = 0;
+  for (const { actor, harness, agents: members } of boardTeams()) {
+    // Every kanban harness writes the preset's block; the Product harness (self-improvement/product.json) does not
+    // hold the option yet, and the preset-match test asks it to.
+    const scripts = harness.options["browser-agent-policy"].browserFileScripts;
+    if (actor.id === "pm") assert.notEqual(scripts, "allow", `${actor.id}: the harness keeps the preset's block`);
+    else assert.equal(scripts, "block", `${actor.id}: the harness keeps the preset's block`);
+    for (const agent of members) {
+      const own = harness.agentOptions[agent.id]?.["browser-agent-policy"]?.browserFileScripts;
+      const checker = PAGE_CHECKERS.includes(agent.name);
+      if (checker) checkers += 1;
+      assert.equal(own, checker ? "allow" : undefined, `${actor.id}: ${agent.name} ${checker ? "runs scripts in its own pages" : "keeps the harness's block"}`);
+      assert.equal(agent.tools.includes(TOOL.evaluate), checker, `${actor.id}: ${agent.name} has browser_evaluate exactly when it checks pages`);
+    }
+  }
+  assert.ok(checkers >= 5, `the page checkers are in their teams (${checkers})`);
 });
 
 test("every team that creates tickets has a helper that runs the project's commands and changes no file, or runs them itself", () => {

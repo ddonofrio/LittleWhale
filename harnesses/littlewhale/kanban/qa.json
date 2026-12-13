@@ -548,7 +548,8 @@
       "browserAgent": "headless",
       "browserPermissions": [],
       "browserHistory": "ask",
-      "browserLocalOrigins": []
+      "browserLocalOrigins": [],
+      "browserFileScripts": "block"
     },
     "deep-research-mode": {
       "deepResearch": false,
@@ -590,6 +591,9 @@
       },
       "os-sandbox": {
         "gitWorktreeCommits": true
+      },
+      "browser-agent-policy": {
+        "browserFileScripts": "allow"
       }
     },
     "1e0a0200-0000-4000-8000-000000000022": {
@@ -602,6 +606,9 @@
       },
       "os-sandbox": {
         "gitReadOnly": true
+      },
+      "browser-agent-policy": {
+        "browserFileScripts": "allow"
       }
     }
   }

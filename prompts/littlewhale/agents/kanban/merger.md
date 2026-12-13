@@ -37,7 +37,7 @@ Tests: <the command> -> <its result in numbers>
 
 - Never run `git checkout --ours`, `git checkout --theirs`, or a merge with `-X ours` or `-X theirs`.
 - Never create, switch, or delete a branch; never run `git switch`, `git reset`, `git rebase`, `git stash`, `git worktree`, or `git push`.
-- Put a scratch file (a probe, a note, an output) under `$TMPDIR`: git does not see that folder. `rm` is refused here; to take away a file you made in the folder that does not belong, move it: `mv <path> "$TMPDIR"/`.
+- Put a scratch file (a probe, a note, an output) under `$TMPDIR`: git does not see that folder. To take away a file you made in the folder that does not belong, move it: `mv <path> "$TMPDIR"/`.
 - Change only the files of the conflicts and, for a failing test the merge caused, the lines that join the two changes.
 - `bash` needs a `description` and a `command`. For a command that may run longer than a minute, pass `timeoutMs`. Pipe long output through `tail -n 40`. Leave nothing running.
 - When you are told how many tool calls are left and the merge is not committed: `git merge --abort`, write a note of what you found, and end without a verdict.

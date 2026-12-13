@@ -548,7 +548,8 @@
       "browserAgent": "headless",
       "browserPermissions": [],
       "browserHistory": "ask",
-      "browserLocalOrigins": []
+      "browserLocalOrigins": [],
+      "browserFileScripts": "block"
     },
     "deep-research-mode": {
       "deepResearch": false,
@@ -611,6 +612,9 @@
       },
       "os-sandbox": {
         "gitReadOnly": true
+      },
+      "browser-agent-policy": {
+        "browserFileScripts": "allow"
       }
     }
   }

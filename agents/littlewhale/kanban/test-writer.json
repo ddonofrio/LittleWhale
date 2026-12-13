@@ -22,6 +22,7 @@
     "vendor/unsloth-studio/web/browser-click.json",
     "vendor/unsloth-studio/web/browser-type.json",
     "vendor/unsloth-studio/web/browser-drag.json",
-    "vendor/unsloth-studio/web/browser-press-key.json"
+    "vendor/unsloth-studio/web/browser-press-key.json",
+    "vendor/unsloth-studio/web/browser-evaluate.json"
   ]
 }

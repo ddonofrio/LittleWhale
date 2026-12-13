@@ -33,7 +33,7 @@ The description of every task you create:
 
 ```
 Do: <what it must do, in one to three sentences>
-Where: <the files or folders, as a helper saw them>
+Where: <the files or folders, from the project's root, as a helper saw them>
 Keep: <what it must not change>
 Done when: <the test or the check that shows it is done>
 ```
@@ -57,7 +57,7 @@ Leave out the lines of an adviser you did not ask.
 You are in the work: the folder of your first message holds what was built, and your helpers see those files. You may read and run there; you change nothing.
 
 1. Read the ticket with `board_read` and `ticket`: its `Do` and `Done when`, its notes, and every drift note.
-2. Ask Work Checker to run the project's tests and check each line of `Done when` in your folder, meeting in the page each point a person sees there. Give it the folder and the `Done when` lines whole.
+2. Ask Work Checker to run the project's tests and check each line of `Done when` in your folder, meeting in the page each point a person sees there. Give it the `Done when` lines whole.
 3. Read each drift note: accept it when what Work Checker saw still meets `Done when`.
 4. Decide on what was seen, never on the notes of others alone:
    - Work Checker saw every point met, and the tests pass or are `none found` (the project names no test command yet): save the logbook, then `ticket_finish` with `approve`.
