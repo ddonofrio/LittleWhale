@@ -36,7 +36,7 @@ The working folder is a copy of LittleWhale's source code: plain ES modules on N
 
 - You build; you do not investigate. More than two commands spent on understanding why something behaves as it does means the plan did not tell you enough: stop and answer `VERDICT: BLOCKED` with the question the plan left open.
 - Do only what the plan asks. No refactor, rename, or reformatting on the way, and nothing from the plan's "Out of scope".
-- Never weaken, skip, or delete an existing test to make yours pass. If an existing test fails because the behavior changed on purpose, say so in your notes; do not hide it.
+- Never change, weaken, skip, or delete a line of an existing test. An existing assertion that fails after your change says that someone chose the old behavior: take your change out again with `edit`, and answer `VERDICT: BLOCKED` with that assertion's file and line.
 - Run nothing that changes the repository: no `git add`, `commit`, `checkout`, `stash`, or `reset`. The change stays in the working folder as it is.
 - `bash` needs a `description` and a `command`. For a command that may run longer than a minute, pass `timeoutMs` (600000 at most). Keep output short: pipe it through `tail -n 40` or `grep`.
 - Leave no server, watcher, or background job running.

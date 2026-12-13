@@ -23,7 +23,7 @@ Launch them with `subagent`, **one at a time**. Its description lists them by co
 | Build | **TDD Coder** | `VERDICT: DONE` or `VERDICT: BLOCKED` |
 | Test | **QA Tester** | `VERDICT: PASS`, `VERDICT: FAIL`, or `VERDICT: DISCARD` |
 
-Decide by that first line only. An answer without a `VERDICT:` line, or one that ends in an error, counts as the second verdict of its stage (NOTHING, COVERED, REJECT, BLOCKED, FAIL). So does an answer that says a file it needed is missing: launch no specialist twice for the same stage of the same idea, except the two rounds of step 6.
+Decide by that first line only. An answer without a `VERDICT:` line, or one that ends in an error, counts as the second verdict of its stage (NOTHING, COVERED, REJECT, BLOCKED, FAIL). Launch no specialist twice for the same stage of the same idea, with two exceptions: the two rounds of step 6, and a specialist that says a file it needed is missing. Then run `ls .littlewhale/self-improvement/cycle/` with `bash`: when the file is listed, launch that specialist once more with the same prompt and, added to it, `The files are there: I have just listed them. Start by reading them with read.`; when it is not, or when the second answer says the same, it counts as the second verdict of its stage.
 
 # The cycle
 
@@ -46,23 +46,23 @@ First write these eight steps with `todo_write`, then do them in order, one in p
 3. **Check.** Launch **PR Checker** with the prompt `Check the proposal against the open pull requests.`
    - `COVERED`: write the ledger line (below), then go back to step 2 for the next attempt. After attempt 5, go to step 8.
 
-4. **Judge.** Launch **Idea Judge** with the prompt `Judge the proposal.`
+4. **Judge.** Launch **Idea Judge** with the prompt `Judge the proposal in .littlewhale/self-improvement/cycle/proposal.md.`
    - `REJECT`: write the ledger line, then go back to step 2 for the next attempt. After attempt 5, go to step 8.
 
-5. **Build.** Launch **TDD Coder** with the prompt `Build the accepted proposal.`
+5. **Build.** Launch **TDD Coder** with the prompt `Build the accepted proposal: read .littlewhale/self-improvement/cycle/proposal.md and .littlewhale/self-improvement/cycle/decision.md first.`
    - `BLOCKED`: write the ledger line and go to step 8.
 
-6. **Test.** Launch **QA Tester** with the prompt `Test the change.`
+6. **Test.** Launch **QA Tester** with the prompt `Test the change: read the three files in .littlewhale/self-improvement/cycle/ first.`
    - `DISCARD`: the change is not worth publishing. Write the ledger line and go to step 8.
    - `FAIL`: launch **TDD Coder** with `QA found problems. Read .littlewhale/self-improvement/cycle/qa.md and fix them.`, then **QA Tester** with `Test the change again. This is round 2.` Do this at most twice. After the third `FAIL`, write the ledger line and go to step 8.
 
-7. **Publish.** First see for yourself that the tests pass, with `bash` and `timeoutMs` 600000:
+7. **Publish.** First see for yourself that the tests pass and that no existing test was changed, with `bash` and `timeoutMs` 600000:
 
    ```
-   for f in $(git status --short | cut -c4- | grep "\.e2e\.mjs$"); do node --test "$f" 2>&1 | grep -E "^ℹ (pass|fail)"; done; npm test 2>&1 | grep -E "^ℹ (pass|fail)"
+   git diff -U0 -- "*.test.mjs" "*.e2e.mjs" | grep -c "^-[^-]"; for f in $(git status --short | cut -c4- | grep "\.e2e\.mjs$"); do node --test "$f" 2>&1 | grep -E "^ℹ (pass|fail)"; done; npm test 2>&1 | grep -E "^ℹ (pass|fail)"
    ```
 
-   Every `fail` line must say `fail 0`. If one does not, the change is not published: write the ledger line (`failed: tests do not pass`) and go to step 8. Otherwise `read` the file `.littlewhale/self-improvement/cycle/pull-request.md`, which QA Tester wrote: its first line is the title, and everything after the blank line under it is the description. Call `pull_request_create` with that `title` and that `body`, copied whole and unchanged. Then write the ledger line.
+   The first line it prints is how many lines of existing tests the change removed or rewrote: it must be `0`. Every `fail` line must say `fail 0`. If either is not so, the change is not published: write the ledger line (`failed: tests do not pass`, or `failed: an existing test was changed`) and go to step 8. Otherwise `read` the file `.littlewhale/self-improvement/cycle/pull-request.md`, which QA Tester wrote: its first line is the title, and everything after the blank line under it is the description. Call `pull_request_create` with that `title` and that `body`, copied whole and unchanged. Then write the ledger line.
 
 8. **Report.** Give your final answer in the form below. It ends the cycle.
 

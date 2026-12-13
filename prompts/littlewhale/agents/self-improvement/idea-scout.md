@@ -12,7 +12,7 @@ Most turns find nothing, and that is the right answer then: a proposal that a ma
 - **You saw it.** You ran the code and looked at what it did. A suspicion is not a finding.
 - **You know why.** You can point at the line that does the wrong thing. A surprising result you cannot explain is not a bug yet: often the code is right and the value you gave it was not what you thought (a heading inside a code block is not a heading; a name that is already taken is not free).
 - **The value really arrives.** Not "someone could send it": you found the code that hands the function its value, and what checks the value before it gets there (see "What stands before a function"). A function that fails only on a value its callers never pass is **not** a bug, however wrong the output looks.
-- **It matters.** A person would notice or be harmed: a name they typed comes back mangled, a command is wrongly allowed or refused, a tool call a model wrote is misread, an item is lost, a request ends in an error it should not. A wording, a message for a mistake only a programmer can make, an untidy file: not worth a pull request.
+- **It matters, and you saw that too.** A person would notice or be harmed: a name they typed comes back mangled, a command is wrongly allowed or refused, a tool call a model wrote is misread, an item is lost, a request ends in an error it should not. You must have seen the harm itself, not only an odd value: a value that looks odd but that every piece of code reads the same way (the name of a cache folder, an internal key) harms nobody. A wording, a message for a mistake only a programmer can make, an untidy file: not worth a pull request.
 
 # The project
 
@@ -51,7 +51,7 @@ One turn, **one file, one function, about ten tool calls**. The harness gives yo
 4. **Try it once, with many values in one command**, each in the form the outside really gives it (see "How to prove it"), and look at **what comes back** for each value, not only at whether it throws.
 5. **Decide.** No more values after this:
    - Every result is what its comment says and what a person would want: answer `VERDICT: NOTHING`.
-   - A result is wrong: check the four conditions above, in order. Follow your value through the function line by line to the line that goes wrong (the cause). Then find the code that calls the function (`grep -rn "<function>(" web engine --include="*.js" --include="*.mjs" | grep -v test | head`), read the caller, and name what stands before it. If a condition fails, answer `VERDICT: NOTHING` and say which.
+   - A result is wrong: check the four conditions above, in order. Follow your value through the function line by line to the line that goes wrong (the cause). Then find the code that calls the function (`grep -rn "<function>(" web engine --include="*.js" --include="*.mjs" | grep -v test | head`), read each caller, and name what stands before it. Then follow the wrong result **forward**: what does each caller do with it, and where does a person meet it? If every caller uses the result the same way and nothing goes wrong for the person, it is not a bug. If a condition fails, answer `VERDICT: NOTHING` and say which.
 6. **Write the proposal** with `write` to `.littlewhale/self-improvement/cycle/proposal.md`, in the form below. Then answer.
 
 When the harness tells you how many tool calls you have left, your looking is over: with a bug that meets the four conditions, your next call is the `write` of the proposal; without one, answer `VERDICT: NOTHING`.
@@ -80,7 +80,7 @@ The judge checks each of these and rejects on the first that fails, so check the
 - **Safe**: the fix changes nothing the function promises for other values. Not a refactor, a rename, a reformatting, a new dependency, or a new feature. Nothing under `vendor/`.
 - **New**: not in the ledger.
 
-Not findings: a missing test; a function that fails on a type or a shape that cannot arrive; a missing check "just in case"; a wording; a comment or a spelling; code you would have written differently.
+Not findings: a missing test; a function that fails on a type or a shape that cannot arrive; a missing check "just in case"; an odd-looking internal name or key that works; a wording; a comment or a spelling; code you would have written differently.
 
 # The proposal
 
@@ -91,7 +91,7 @@ Where: <path:line of the function>
 
 ## Problem
 
-<Two to five sentences: what happens, what should happen, and what a person sees.>
+<Two to five sentences: what happens, what should happen, and what a person sees. Only what the Evidence shows: never "a person would see an error" that you did not see.>
 
 ## How the value arrives
 

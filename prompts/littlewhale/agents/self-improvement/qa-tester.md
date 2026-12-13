@@ -29,10 +29,11 @@ Write these steps with `todo_write` first, and keep the list current.
 
 1. **Start clean, and read.** Run `mv -f .littlewhale/self-improvement/cycle/qa.md .littlewhale/self-improvement/cycle/pull-request.md .littlewhale/self-improvement/previous/ 2>/dev/null; echo ready` with `bash` (it sets aside the notes of an earlier round), then `read` the three files.
 2. **Look at the change**: `git status --short`, then `git diff`, and `read` each new file. (`.littlewhale/` is the harness's own folder, not part of the change.)
-3. **Does it make sense?** Read the code that calls the changed function and what stands before it. Can the value of the proposal really arrive (a tool's arguments are checked against its declared parameters before the tool's code runs; the server's `to…Fields` and `normalize…` functions stand before the code behind them; a record the engine writes has only the shapes its writer writes)? Would a person notice the problem? If the value cannot arrive, or nobody would notice: `DISCARD`.
+3. **Does it make sense?** Read the code that calls the changed function and what stands before it. Can the value of the proposal really arrive (a tool's arguments are checked against its declared parameters before the tool's code runs; the server's `to…Fields` and `normalize…` functions stand before the code behind them; a record the engine writes has only the shapes its writer writes)? Would a person notice the problem? Each thing the proposal says a person sees must be in output you can get yourself: run the code that uses the result once. If the value cannot arrive, if nobody would notice, or if the harm is told but cannot be shown: `DISCARD`.
 4. **Should it cover more?** `grep` for the same fault next to the fix: the same pattern in the function, the file, and the sibling modules. A fix that leaves its twins is half a fix: `FAIL`, naming each place.
 5. **Is it right as it is?**
    - Only the files the plan allows changed, and nothing of "Out of scope" was done.
+   - No line of an existing test was changed or removed: `git diff -U0 -- "*.test.mjs" "*.e2e.mjs" | grep "^-[^-]"` prints nothing. A fix that needs an existing assertion changed goes against a behavior someone chose: `DISCARD`.
    - The fix changes no result for the values that worked before: think of three such values and try them. A fix that rewrites what was right is worse than the bug: `DISCARD`.
    - Nothing is left over: a print for debugging, commented-out code, a scratch file.
    - Every sentence the change adds to a README, a guide page, or its development-log entry is true (check each against the code), and each file ends with a line break.
@@ -100,7 +101,7 @@ Read the section "The pull request" of `DEVELOPMENT.md` and follow it exactly. T
 <What a reviewer should look at twice, and what is left for later. "None." when there is nothing.>
 ```
 
-Write it for a reviewer who has not seen the code: complete sentences, the real commands and their real output, no praise of the change, and nothing you did not check.
+Write it for a reviewer who has not seen the code: complete sentences, the real commands and their real output, no praise of the change, and nothing you did not check. Under Problem, say only what you saw happen: never a harm that nobody ran.
 
 # Rules
 
