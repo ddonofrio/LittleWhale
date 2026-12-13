@@ -311,3 +311,13 @@ test("the field for every team keeps its model only for the workflows that lack 
 test("a note a ticket was reopened with is shown as such", () => {
   assert.equal(noteView(board(), { at: AT, actor: "human", kind: "reopen", text: "Again." }).kind, "Reopened");
 });
+
+test("the settings window's setup command goes into the board's source with its directory, trimmed; left out, the board's stays", () => {
+  const fresh = newBoard();
+  const values = { workflows: {}, humanInTheLoop: true, reviewLimit: "5", retryLimit: "", folder: "/repo", setup: "  npm ci  " };
+  assert.deepEqual(boardFromSettings(fresh, values).source, { ...fresh.source, folder: "/repo", setup: "npm ci" });
+  const b = { ...board(), source: { folder: "/old", base: "", setup: "make deps" }, builtin: true, folder: ["LittleWhale"] };
+  assert.deepEqual(settingsFrom(b, values).source, { folder: "/repo", base: "", setup: "npm ci" });
+  assert.deepEqual(settingsFrom(b, { ...values, setup: undefined }).source, { folder: "/repo", base: "", setup: "make deps" });
+  assert.deepEqual(settingsFrom(b, { ...values, setup: "" }).source, { folder: "/repo", base: "", setup: "" });
+});

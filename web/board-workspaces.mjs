@@ -1,7 +1,8 @@
 // Everything a Kanban board does with git, for the server to call: the directory it is given made ready (a
 // repository, with working rules when it has none), a branch and a linked worktree per ticket that has work, in
 // LittleWhale's home and never inside the person's directory, what a work folder holds uncommitted (listed, or
-// discarded, never committed), the worktree closed, fast-forwards, the folder a merger works in, a branch's state,
+// discarded, never committed), the worktree closed, a work folder brought up to date with the branch it was cut from
+// (`update`), fast-forwards, the folder a merger works in, a branch's state,
 // who authors a board's commits, and, the one command that is not git, the board's setup command run once in a work
 // folder (`setup`). It decides
 // nothing about the board (web/public/board.js does) and keeps no state but a queue per repository, shared by every
@@ -14,7 +15,7 @@
 // can be read as an option. Nothing here rewrites history; a branch is deleted only by `close` with `keepBranch:
 // false`, and only the ticket's own branch. Of the person's repository it changes only what the board made: its
 // branches, its worktrees under LittleWhale's home (a stale record of the person's own is never pruned), the rules
-// commit, and fast-forwards. What a work folder holds uncommitted is never committed by the board: `discard` and
+// commit, fast-forwards, and the merge commits `update` makes on a ticket's own branch. What a work folder holds uncommitted is never committed by the board: `discard` and
 // `close` throw it away (a merge, cherry-pick, revert, or rebase stopped half-way is aborted) and say what went,
 // and only ever in a board's work folder, never in the person's directory.
 import { execFile, spawn } from "node:child_process";
@@ -596,6 +597,44 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     return { merged: true, head: from };
   }
 
+  /**
+   * A ticket's branch brought up to date with the branch it was cut from (`parentBranch`), in its work folder, before
+   * a call works there: moved forward when it has no commit of its own beyond that branch; else that branch merged in,
+   * with a merge commit by LittleWhale, when it merges cleanly, the merge taken back whole when it does not. A folder
+   * that holds changes not committed gets a forward only (git refuses one that would touch them), and one with an
+   * operation left half way gets nothing. Only a board's work folder is changed, never the person's directory.
+   * Answers `{ updated }`: "forward", "merged", "conflict" (taken back), "held" (changes or an operation in the way),
+   * or null (up to date, or no work folder of the board's holds the branch); or `{ error }`.
+   */
+  async function update(folder, { boardId, ticket, parentBranch }) {
+    checkTicket(ticket);
+    const dir = await top(folder);
+    const branch = ownBranch(ticket);
+    const from = await need(dir, parentBranch);
+    const tip = await need(dir, branch);
+    if (await ancestor(dir, from, tip)) return { updated: null };
+    const path = await real(workFolder(boardId, ticket.id));
+    const holder = (await worktrees(dir)).find((item) => item.branch === branch);
+    if (!holder || holder.path !== path) return { updated: null };
+    const work = workFolder(boardId, ticket.id);
+    if ((await halfway(work)).length) return { updated: "held" };
+    if (await ancestor(dir, tip, from)) {
+      const moved = await git(work, ["merge", "--ff-only", "--quiet", from], { ok: [0, 1, 128] });
+      return { updated: moved.code === 0 ? "forward" : "held" };
+    }
+    if ((await changesIn(work)).count) return { updated: "held" };
+    const message = `Merge ${parentBranch} into ${branch}\n\nMade by LittleWhale's Kanban board before a call on ${ticket.id}, so that the call works on everything merged into ${parentBranch} so far.`;
+    const merged = await git(work, ["merge", "--no-ff", "--no-edit", "--quiet", "-m", message, from], { ok: [0, 1, 128] });
+    if (merged.code === 0) return { updated: "merged" };
+    // Not clean: taken back whole, as it was.
+    await git(work, ["merge", "--abort"], { ok: [0, 1, 128] });
+    if ((await sha(dir, branch)) !== tip || (await halfway(work)).length || (await changesIn(work)).count) {
+      await git(work, ["reset", "--hard", "--quiet", tip]);
+      await git(work, ["clean", "-f", "-f", "-d", "--quiet"]);
+    }
+    return { updated: "conflict" };
+  }
+
   async function mergeFolder(folder, { boardId, ticketId, into, holder: shared = null }) {
     const dir = await top(folder);
     await need(dir, into);
@@ -711,6 +750,7 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     exists: (folder) => (typeof folder === "string" && folder ? present(folder) : Promise.resolve(false)),
     sweep: (folder, options) => serial(folder, () => sweep(folder, options)),
     fastForward: (folder, options) => serial(folder, () => fastForward(folder, options), (reason) => ({ merged: false, reason })),
+    update: (folder, options) => serial(folder, () => update(folder, options ?? {})),
     mergeFolder: (folder, options) => serial(folder, () => mergeFolder(folder, options)),
     state: (folder, options) => serial(folder, () => state(folder, options)),
     authorFor,

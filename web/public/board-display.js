@@ -265,9 +265,16 @@ export function boardFromSettings(board, values) {
     columns: board.columns.map((column) => ({ ...column, name: (names[column.id] ?? column.name).trim() || COLUMN_NAMES[column.role] || column.id })),
     actors: board.actors.map((actor) => (actor.kind === "team" && values.workflows?.[actor.id] !== undefined ? { ...actor, workflowId: values.workflows[actor.id] || null } : { ...actor })),
     settings: { ...board.settings, ...settingsOf(values) },
-    source: { ...board.source, folder: String(values.folder ?? board.source.folder).trim() },
+    source: sourceOf(board, values),
   };
 }
+
+/** The board's source as the settings window gives it: the directory and the setup command, trimmed; left out, the board's own. */
+const sourceOf = (board, values) => ({
+  ...board.source,
+  folder: String(values.folder ?? board.source.folder).trim(),
+  setup: String(values.setup ?? board.source.setup ?? "").trim(),
+});
 
 /**
  * What a predefined board's settings window sends (PUT /api/boards/<id>/settings): settings, source, and the workflow
@@ -275,5 +282,5 @@ export function boardFromSettings(board, values) {
  */
 export function settingsFrom(board, values) {
   const workflows = Object.fromEntries(Object.entries(values.workflows ?? {}).filter(([, workflowId]) => workflowId));
-  return { settings: settingsOf(values), source: { ...board.source, folder: String(values.folder ?? board.source.folder).trim() }, workflows };
+  return { settings: settingsOf(values), source: sourceOf(board, values), workflows };
 }

@@ -132,7 +132,8 @@ export async function startWebServer(options = {}) {
   });
   // The board's tools, which the runs a board launches offer their agents (board-tools.mjs). What a run left
   // uncommitted in its work folder is the pump's to say, made below: a run of a team that may not commit has nothing.
-  const clientTools = boardTools({ boards: handleBoards, uncommitted: (run) => pump?.uncommitted(run) ?? { files: [], count: 0, halfway: [] } });
+  // The home says where the boards' work folders are, whose paths the tools make relative in what a team writes.
+  const clientTools = boardTools({ boards: handleBoards, home, uncommitted: (run) => pump?.uncommitted(run) ?? { files: [], count: 0, halfway: [] } });
   handleRuns = runsApi({
     home,
     readJson,
@@ -449,12 +450,19 @@ async function writeDesktop(desktop) {
 
 /** Replace a state file atomically; it may hold API keys, so only the user can read it. */
 /**
- * Reset to factory defaults: stop every run, then delete everything in the LittleWhale home folder (agents, swarms,
- * harnesses, workflows, runs, logs, memories, settings, the desktop layout) but providers.json, unless `providers`.
+ * Reset to factory defaults: stop every run, close every board's work folders, then delete everything in the
+ * LittleWhale home folder (agents, swarms, harnesses, workflows, runs, logs, memories, settings, the desktop layout)
+ * but providers.json, unless `providers`.
  * Folders outside the home folder, such as a run environment the user chose, are left alone.
  */
 async function resetHome({ providers }) {
+  // The pump is halted first, so that nothing it does meanwhile (a look the runs' stop below sets off, a work folder
+  // being opened) leaves a work folder after the close below.
+  pump.halt();
   await handleRuns.reset();
+  // Each board's work folders are linked worktrees of the person's repository: closed through git first, so that the
+  // repository keeps no record of a folder that is deleted below.
+  await pump.closeAllWork().catch((error) => console.error("LittleWhale: the boards' work folders could not be closed.", error));
   // The pump forgets every board at once, and what a board was doing does nothing more. Its tasks are not awaited
   // here: one may be waiting on `serialize`, which this reset holds.
   pump.reset().catch((error) => console.error("LittleWhale: the boards' pump could not reset.", error));

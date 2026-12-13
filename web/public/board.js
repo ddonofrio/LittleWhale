@@ -115,7 +115,8 @@ export const REFUSALS = {
   mergeOpen: (ticket, merge) => `${ticket.id} already has an open merge ticket, ${merge}.`,
   dependencySelf: () => "A ticket cannot depend on itself. Remove it from the dependencies.",
   dependencyDuplicate: (dependency) => `${dependency} is listed twice in the dependencies. List each ticket once.`,
-  dependencyMissing: (id, dependency) => `${dependency} does not exist, so ${id} could never be ready. Depend only on tickets that exist.`,
+  dependencyMissing: (_id, dependency) => `There is no ticket ${dependency} on this board, so it cannot be a dependency. Name only tickets that exist, or none.`,
+  issueOnWorking: (working) => `${working} is the ticket you work on: it will wait for the issue you file, so the issue cannot depend on it. Leave ${working} out of dependsOn; the issue is linked to it already.`,
   dependencyCancelled: (id, dependency) => `${dependency} is cancelled, so ${id} could never be ready. Depend on a ticket that is still open, or on none.`,
   dependencyAncestor: (id, dependency) => `${dependency} is an ancestor of ${id}, and a ticket may not depend on its own ancestor. Depend on the tickets beside it instead.`,
   dependencyCycle: (id, dependency) => `Depending on ${dependency} would make a cycle: ${dependency} already waits, directly or not, for ${id}. Remove that dependency.`,
@@ -132,6 +133,11 @@ const allCancelledNote = (ticket) => `Every ticket under ${ticket.id} was cancel
 const freedNote = (ticket, cancelled) => `${ticket.id} no longer waits for ${cancelled}, which was cancelled.`;
 /** What the creator of a ticket held in User review is told. */
 const toldDone = (ticket) => `${ticket.id} is done for you: the person decides on it now.`;
+/**
+ * The system note on a ticket advanced, or left by a call without a verdict, while tickets it depends on are not in the
+ * branch yet (the issues its team filed): it went back to `column` to wait, and comes back to `team` when they are. The note carries `waits`, the ids.
+ */
+export const WAIT_NOTE = (ticket, ids, column, team) => `${ticket.id} waits for ${list(ids, "and")}, not in the branch yet: it went back to ${column}, and comes back to ${team} when ${ids.length === 1 ? "it is" : "they are"}.`;
 /** The system note on a ticket whose runs kept ending without a verdict. */
 const triedNote = (ticket, actor, times) => `${capital(actor)} was called ${times} times on ${ticket.id} and ended without a verdict each time. Read its calls, then reopen the ticket or cancel it.`;
 
@@ -238,13 +244,16 @@ function cycleIn(state, id, dependsOn) {
   return null;
 }
 
-/** Why ticket `id`, with parent `parent`, may not depend on `dependsOn`, as a refusal, or null. */
-function dependencyProblem(state, id, dependsOn, parent) {
+/**
+ * Why ticket `id`, with parent `parent`, may not depend on `dependsOn`, as a refusal, or null. `creating`: `id` is
+ * the id a new ticket would get, so it names no ticket yet, and a dependency on it is one on a ticket that does not exist.
+ */
+function dependencyProblem(state, id, dependsOn, parent, creating = false) {
   if (dependsOn.length > LIMITS.dependsOn) return REFUSALS.tooMany("dependencies", LIMITS.dependsOn);
   const seen = new Set();
   const ancestors = ancestorsOf(state, parent);
   for (const dependency of dependsOn) {
-    if (dependency === id) return REFUSALS.dependencySelf();
+    if (dependency === id) return creating ? REFUSALS.dependencyMissing(id, dependency) : REFUSALS.dependencySelf();
     if (seen.has(dependency)) return REFUSALS.dependencyDuplicate(dependency);
     seen.add(dependency);
     const target = ticketOf(state, dependency);
@@ -440,7 +449,10 @@ function decideCreate(board, state, actor, action) {
   if (action.parent !== undefined && action.parent !== null && !ticketOf(state, action.parent)) return REFUSALS.noTicket(action.parent);
   if (action.dependsOn !== undefined && (!Array.isArray(action.dependsOn) || !action.dependsOn.every((id) => typeof id === "string"))) return REFUSALS.malformed("create");
   const parent = parentFor(state, action);
-  return dependencyProblem(state, `T-${state.counters.ticket + 1}`, action.dependsOn ?? [], parent);
+  // An issue filed from a ticket makes that ticket wait for it, so it cannot wait for that ticket in turn.
+  const working = action.working ? ticketOf(state, action.working) : null;
+  if (action.ticketType === "issue" && working && working.assignee === actor.id && actor.kind === "team" && (action.dependsOn ?? []).includes(working.id)) return REFUSALS.issueOnWorking(working.id);
+  return dependencyProblem(state, `T-${state.counters.ticket + 1}`, action.dependsOn ?? [], parent, true);
 }
 
 /** The parent of a ticket an action creates: the one it names, or, for a team working on a ticket, that ticket's parent, or the ticket itself when it has none. */
@@ -653,8 +665,8 @@ class Change {
     this.touch(ticket);
   }
 
-  note(ticket, kind, textValue, actor = this.actor) {
-    this.event("note", ticket.id, { note: { at: this.at, actor, kind, text: textValue } });
+  note(ticket, kind, textValue, actor = this.actor, fields = {}) {
+    this.event("note", ticket.id, { note: { at: this.at, actor, kind, text: textValue, ...fields } });
     this.touch(ticket);
   }
 
@@ -788,7 +800,8 @@ const EFFECTS = {
       dependsOn: action.dependsOn ?? [], description: action.description ?? "",
     });
     delete state.idle[actor.id];
-    // An issue reopens its filer's work: the ticket the team works on waits for the issue, back in To do.
+    // An issue filed from a ticket: the ticket the team works on now depends on it, and stays with the team, which
+    // may file more, write its note, and give its verdict; an advance then sends it back to wait (`advance`).
     const working = action.working ? ticketOf(state, action.working) : null;
     if (created.type === "issue" && working && working.assignee === actor.id && actor.kind === "team") {
       const dependsOn = [...working.dependsOn, created.id];
@@ -796,7 +809,7 @@ const EFFECTS = {
       if (problem) return problem;
       working.dependsOn = dependsOn;
       change.event("dependency", working.id, { dependsOn });
-      change.enter(working, "todo", null);
+      change.touch(working);
     }
     return null;
   },
@@ -805,6 +818,18 @@ const EFFECTS = {
     const by = actor.kind === "human" ? (actorOf(board, ticket.assignee) ?? takerOf(board, ticket)?.actor) : actor;
     const take = triggerOf(by, ticket) ?? takerOf(board, ticket)?.take;
     const words = text(action.note, LIMITS.note);
+    // A team's ticket that depends on tickets not in the branch yet (the issues it filed) does not go on: it goes back,
+    // unassigned, to the column it was taken from, and comes back to the same team when they are in the branch.
+    const unmet = ticket.dependsOn.filter((id) => !isReady(state, { dependsOn: [id] }));
+    const holder = actorOf(board, ticket.assignee);
+    if (unmet.length && holder?.kind === "team") {
+      const back = roleOf(ticket.column) === "in-progress" ? (takenFrom(board, ticket) ?? firstColumn(ticket)) : ticket.column;
+      if (words) change.note(ticket, "note", words);
+      change.note(ticket, "system", WAIT_NOTE(ticket, unmet, columnName(board, back), holder.name), "system", { waits: unmet });
+      change.event("waits", ticket.id, { dependsOn: unmet });
+      change.enter(ticket, back, null);
+      return null;
+    }
     if (ticket.type === "review") {
       // An approved peer review is done, and its ticket goes on to Resolved.
       if (words) change.note(ticket, "approval", words);
@@ -960,8 +985,19 @@ const EFFECTS = {
       change.enter(ticket, "feedback", reviewing ? humanOf(change.board).id : ticket.creator);
       return null;
     }
-    if (reviewing) change.enter(ticket, ticket.column, actor.id);
-    else change.enter(ticket, roleOf(ticket.column) === "in-progress" ? "todo" : ticket.column, null);
+    if (reviewing) {
+      change.enter(ticket, ticket.column, actor.id);
+      return null;
+    }
+    const back = roleOf(ticket.column) === "in-progress" ? "todo" : ticket.column;
+    // A ticket that goes back depending on tickets not in the branch yet (the issues its team filed) waits for them,
+    // said as an advance says it: the team is told, when it comes back, that they are now in its branch.
+    const unmet = ticket.dependsOn.filter((id) => !isReady(change.state, { dependsOn: [id] }));
+    if (unmet.length) {
+      change.note(ticket, "system", WAIT_NOTE(ticket, unmet, columnName(change.board, back), actor.name), "system", { waits: unmet });
+      change.event("waits", ticket.id, { dependsOn: unmet });
+    }
+    change.enter(ticket, back, null);
     return null;
   },
 };
@@ -1013,7 +1049,8 @@ export function apply(board, state, action) {
  * The items that could run now, in order: `{ kind, ticket, actor, arrival }`. What finishes work is served before what
  * starts it, so that a task is reviewed and merged before the next is cut from a branch that lacks it: a creator's
  * `review` first, then a `take` of a merge or review ticket, then a `take` of a ticket a team already holds (In
- * progress), then any other `take`, each rank oldest arrival first, and last the idle triggers in the order of the
+ * progress), then a `take` of an issue (a fault in work already done is put right before more is started on top of
+ * it), then any other `take`, each rank oldest arrival first, and last the idle triggers in the order of the
  * board's actors. `runs` are the board's runs, active and finished, as
  * `{ ticket, arrival, actor, active }`. Nothing while one is active. The three kinds:
  * - `take`: a ticket in a column and of a type a team takes, ready, not assigned to another actor, with no run
@@ -1039,7 +1076,7 @@ export function workFor(board, state, runs = []) {
     }
     if (!isReady(state, ticket)) continue;
     const taker = takerOf(board, ticket);
-    const rank = ["merge", "review"].includes(ticket.type) ? 1 : roleOf(ticket.column) === "in-progress" ? 2 : 3;
+    const rank = ["merge", "review"].includes(ticket.type) ? 1 : roleOf(ticket.column) === "in-progress" ? 2 : ticket.type === "issue" ? 3 : 4;
     if (taker) items.push({ rank, item: { kind: "take", ticket: ticket.id, actor: taker.actor.id, arrival: ticket.arrival } });
   }
   // The sort is stable, and the tickets were in arrival order: each rank keeps it.

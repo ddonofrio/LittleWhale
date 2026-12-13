@@ -376,3 +376,97 @@ test("a team taking fresh a ticket it worked on before, reopened since, is told 
   const plainTake = messageFor({ kind: "take", ticket: "T-1", actor: "architect" }, { board: value, state, ticket });
   assert.ok(!plainTake.text.includes("came back"));
 });
+
+/** A QA ticket T-3 that filed the issue T-4, waited for it, and is taken again by QA once T-4 is done. */
+function checkedAgain() {
+  const value = board();
+  const state = run(value, [
+    { type: "create", actor: "human", ticketType: "story", title: "A small galaxy", description: "Simulate stars." },
+    { type: "take", actor: "viability", ticket: "T-1" },
+    { type: "advance", actor: "viability", ticket: "T-1" },
+    { type: "take", actor: "architect", ticket: "T-1" },
+    { type: "create", actor: "architect", working: "T-1", ticketType: "development", title: "Gravity step", description: "Write the step." },
+    { type: "create", actor: "architect", working: "T-1", ticketType: "qa", title: "Check the page", description: "Open the page.", dependsOn: ["T-2"] },
+    { type: "advance", actor: "architect", ticket: "T-1" },
+    { type: "move", actor: "human", ticket: "T-2", column: "done" },
+    { type: "take", actor: "qa", ticket: "T-3" },
+    { type: "create", actor: "qa", working: "T-3", ticketType: "issue", title: "Four buttons, not three", description: "The toolbar has four." },
+    { type: "advance", actor: "qa", ticket: "T-3" },
+    { type: "move", actor: "human", ticket: "T-4", column: "done" },
+    { type: "take", actor: "qa", ticket: "T-3" },
+  ]);
+  const notes = [
+    { at: AT(20), actor: "qa", kind: "note", text: "Checked five things; the toolbar failed, filed as T-4." },
+    { at: AT(21), actor: "system", kind: "system", text: "T-3 waits for T-4.", waits: ["T-4"] },
+  ];
+  const ticket = withText(state, "T-3", { description: "Open the page.", notes, calls: [{ run: "r1", actor: "qa", start: "fresh", at: AT(22) }] });
+  return { value, state, ticket };
+}
+
+test("a team's ticket that came back once the issues it filed are in the branch is told so: check again what failed then", () => {
+  const { value, state, ticket } = checkedAgain();
+  const qaPlace = { folder: "/home/u/.littlewhale/boards/b1/work/T-3", branch: "kanban/T-3-check-the-page", from: "kanban/T-1-a-small-galaxy", worktree: true, updated: "forward" };
+  const message = messageFor({ kind: "take", ticket: "T-3", actor: "qa" }, { board: value, state, ticket, place: qaPlace });
+  assert.equal(message.kind, "work");
+  assert.equal(message.text.split("\n")[1], KIND_TEXT.checkAgain(ticket, ["T-4"], true));
+  assert.equal(KIND_TEXT.checkAgain(ticket, ["T-4"], true), "A ticket to take: T-3, a qa ticket. It came back to you: you checked it before and filed T-4, which is now fixed and in your branch. Check again what failed then, on the work as it is now; your notes below say what you found.");
+  assert.equal(KIND_TEXT.checkAgain(ticket, ["T-4", "T-5"], false), "A ticket to take: T-3, a qa ticket. It came back to you: you worked on it before, and T-4 and T-5, which it waited for, are now in your branch. Check again what failed then, on the work as it is now; your notes below say what you found.");
+  assert.ok(message.text.includes("Checked five things; the toolbar failed, filed as T-4."));
+  assert.ok(message.text.includes(MESSAGE_TEXT.updated("forward", "kanban/T-1-a-small-galaxy")));
+  // Resumed on a context it saved before, it is told the same.
+  const resumed = messageFor({ kind: "take", ticket: "T-3", actor: "qa" }, { board: value, state, ticket, place: qaPlace, resume: { since: AT(10) } });
+  assert.equal(resumed.text.split("\n")[1], KIND_TEXT.checkAgain(ticket, ["T-4"], true));
+  // A team that never worked on it, or whose issue is not in the branch yet, is not told it came back.
+  assert.ok(!messageFor({ kind: "take", ticket: "T-3", actor: "qa" }, { board: value, state, ticket: { ...ticket, calls: [] }, place: qaPlace }).text.includes("came back"));
+  const open = structuredClone(state);
+  open.tickets.find((item) => item.id === "T-4").column = "todo";
+  assert.ok(!messageFor({ kind: "take", ticket: "T-3", actor: "qa" }, { board: value, state: open, ticket, place: qaPlace }).text.includes("came back"));
+});
+
+test("every kind says in one line whether the work folder was brought up to date with the branch it was cut from", () => {
+  assert.equal(MESSAGE_TEXT.updated("forward", "kanban/T-1-x"), "Your work folder now has everything merged into kanban/T-1-x so far.");
+  assert.equal(MESSAGE_TEXT.updated("merged", "kanban/T-1-x"), "Your work folder now has everything merged into kanban/T-1-x so far.");
+  assert.equal(MESSAGE_TEXT.updated("conflict", "kanban/T-1-x"), "Your work folder could not be brought up to date with kanban/T-1-x (it conflicts with your commits); it is as you left it.");
+  assert.equal(MESSAGE_TEXT.updated("held", "kanban/T-1-x"), "Your work folder could not be brought up to date with kanban/T-1-x (it holds changes not committed, or an operation left half way); it is as you left it.");
+  assert.equal(MESSAGE_TEXT.updated(null, "kanban/T-1-x"), null);
+  const { value, state } = grooming();
+  const reviewing = run(value, [{ type: "advance", actor: "developer", ticket: "T-2" }, { type: "take", actor: "reviewer", ticket: "T-3" }], state);
+  const resolved = run(value, [{ type: "advance", actor: "reviewer", ticket: "T-3" }], reviewing);
+  const from = "kanban/T-1-a-small-galaxy";
+  const cases = [
+    messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state, ticket: withText(state, "T-2"), place: { ...place, updated: "merged" } }),
+    messageFor({ kind: "take", ticket: "T-3", actor: "reviewer" }, { board: value, state: reviewing, ticket: withText(reviewing, "T-3"), parent: withText(reviewing, "T-2"), place: { folder: place.folder, branch: "kanban/T-2-gravity-step", from, review: true, updated: "merged" } }),
+    messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: resolved, ticket: withText(resolved, "T-2"), place: { folder: place.folder, branch: "kanban/T-2-gravity-step", from, verify: true, updated: "merged" }, resume: { since: AT(20) } }),
+    messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state, ticket: withText(state, "T-2"), place, resume: { since: AT(1) } }),
+  ];
+  for (const message of cases.slice(0, 3)) assert.equal(message.text.split("\n").filter((line) => line === MESSAGE_TEXT.updated("merged", from)).length, 1, message.text);
+  assert.ok(!cases[3].text.includes("Your work folder"), "nothing is said when nothing was done");
+});
+
+test("a creator's review in the work's folder names the branch the work started from, to compare with", () => {
+  const { value, state } = grooming();
+  const resolved = run(value, [{ type: "advance", actor: "developer", ticket: "T-2" }, { type: "take", actor: "reviewer", ticket: "T-3" }, { type: "advance", actor: "reviewer", ticket: "T-3" }], state);
+  const message = messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: resolved, ticket: withText(resolved, "T-2"), place: { folder: place.folder, branch: "kanban/T-2-gravity-step", from: "kanban/T-1-a-small-galaxy", verify: true }, resume: { since: AT(20) } });
+  assert.ok(message.text.includes(`Folder: ${place.folder}\nBranch: kanban/T-2-gravity-step\nBase: kanban/T-1-a-small-galaxy\n${MESSAGE_TEXT.verify("T-2")} ${MESSAGE_TEXT.compare("kanban/T-1-a-small-galaxy", "kanban/T-2-gravity-step")}`), message.text);
+  assert.equal(MESSAGE_TEXT.compare("main", "kanban/T-2"), "What the work changed: git diff main...kanban/T-2.");
+});
+
+test("no message to a call in a work folder names the person's directory, as a place to go or otherwise", () => {
+  const directory = "/Users/ada/galaxy-project";
+  const value = { ...board(), source: { folder: directory, base: "main", setup: "" } };
+  const { state } = grooming();
+  const reviewing = run(value, [{ type: "advance", actor: "developer", ticket: "T-2" }, { type: "take", actor: "reviewer", ticket: "T-3" }], state);
+  const resolved = run(value, [{ type: "advance", actor: "reviewer", ticket: "T-3" }], reviewing);
+  const { ticket: qa, state: qaState } = checkedAgain();
+  const messages = [
+    messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state, ticket: withText(state, "T-2"), parent: withText(state, "T-1"), place }),
+    messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state, ticket: withText(state, "T-2"), place, resume: { since: AT(1) } }),
+    messageFor({ kind: "take", ticket: "T-3", actor: "reviewer" }, { board: value, state: reviewing, ticket: withText(reviewing, "T-3"), parent: withText(reviewing, "T-2"), story: withText(reviewing, "T-1"), place: { folder: place.folder, branch: "kanban/T-2-gravity-step", from: "kanban/T-1-a-small-galaxy", review: true } }),
+    messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: resolved, ticket: withText(resolved, "T-2"), place: { folder: place.folder, branch: "kanban/T-2-gravity-step", from: "kanban/T-1-a-small-galaxy", verify: true } }),
+    messageFor({ kind: "take", ticket: "T-3", actor: "qa" }, { board: value, state: qaState, ticket: qa, place: { ...place, folder: "/home/u/.littlewhale/boards/b1/work/T-3" } }),
+  ];
+  for (const message of messages) {
+    assert.ok(!message.text.includes(directory), message.text);
+    assert.ok(!/project's directory/.test(message.text), message.text);
+  }
+});

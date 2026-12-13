@@ -131,20 +131,41 @@ export async function readRulesTemplate(folder) {
  * `readLogGroups?`) with `stop(runId)` (answering `{ error }` when it refuses) and `readWorkflow?(id)`; `workspaces` board-workspaces.mjs's; `rules()` the files a project with no
  * rules gets; `clock` `{ now, setTimeout, clearTimeout }`; `log(message, error?)`. With `home` and `writeState` (the
  * server's atomic write) what it must remember is kept in `<home>/boards/<board>/pump.json`, else in memory only.
- * Answers `{ start, stop, reset, kick, status, settle, beforeDelete, uncommitted }`; `stop` and `reset` are async.
+ * Answers `{ start, stop, halt, reset, closeAllWork, kick, status, settle, beforeDelete, uncommitted }`; `stop`, `reset` and
+ * `closeAllWork` are async.
  */
-export function boardPump({ boards, runs, workspaces, rules = async () => [], clock = systemClock, log = (message, error) => console.error(`LittleWhale: ${message}`, error ?? ""), home = null, writeState = null }) {
+export function boardPump({ boards, runs, workspaces: given, rules = async () => [], clock = systemClock, log = (message, error) => console.error(`LittleWhale: ${message}`, error ?? ""), home = null, writeState = null }) {
+  // The workspaces' calls under way (git, a setup), so that `closeAllWork` lets them end before it closes the folders:
+  // a work folder being opened is then closed with the rest, never made after them.
+  const busy = new Set();
+  const workspaces = new Proxy(given, {
+    get(target, name) {
+      const value = Reflect.get(target, name);
+      if (typeof value !== "function") return value;
+      return (...args) => {
+        const answer = value.apply(target, args);
+        if (answer && typeof answer.then === "function") {
+          const done = Promise.resolve(answer).catch(() => {});
+          busy.add(done);
+          done.then(() => busy.delete(done));
+        }
+        return answer;
+      };
+    },
+  });
   /** Each board's memory: its queue of work, whether a pass is queued, its timer, its stored data, whether paused. */
   const memory = new Map();
   const unsubscribe = [];
   let stopped = true;
   // Each stop or reset starts a new generation: a board's task begun before it does nothing more (`live`).
   let generation = 0;
+  // From `halt` to the end of the `reset` that follows it, no task runs or goes on, and nothing is looked at.
+  let halted = false;
   const task = new AsyncLocalStorage();
-  /** Throws `Dropped` inside a task of an earlier generation, before it changes anything. */
+  /** Throws `Dropped` inside a task of an earlier generation, or while the pump is halted, before it changes anything. */
   const live = () => {
     const started = task.getStore();
-    if (started !== undefined && started !== generation) throw new Dropped();
+    if (started !== undefined && (halted || started !== generation)) throw new Dropped();
   };
 
   const mem = (id) => {
@@ -186,7 +207,7 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
   function queue(id, work) {
     const m = mem(id);
     const born = generation;
-    const next = m.chain.then(() => (born === generation ? task.run(born, work) : undefined));
+    const next = m.chain.then(() => (born === generation && !halted ? task.run(born, work) : undefined));
     m.chain = next.catch((error) => {
       if (!(error instanceof Dropped) && !error?.quiet) log(`the pump failed on the board ${id}.`, error);
     });
@@ -202,7 +223,7 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
 
   /** Look at the board for work: a storm of kicks makes one pass, queued after what the board is doing. */
   function kick(id) {
-    if (stopped) return Promise.resolve();
+    if (stopped || halted) return Promise.resolve();
     const m = mem(id);
     if (m.queued) return m.queued;
     m.queued = chain(id, async () => {
@@ -348,7 +369,34 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
     return { branch: made.branch };
   }
 
-  /** A ticket's own branch and worktree, cut from its parent's, its branch recorded. `{ branch, folder, from }` or `{ error }`. */
+  /**
+   * The branch a ticket's work was cut from, as `parentBranch` finds it but making nothing: the branch of the nearest
+   * ticket above it that has one, else the base.
+   */
+  function branchAbove(state, base, ticket) {
+    for (let parent = ticket.parent ? ticketIn(state, ticket.parent) : null; parent; parent = parent.parent ? ticketIn(state, parent.parent) : null) {
+      if (parent.branch) return parent.branch;
+    }
+    return base;
+  }
+
+  /**
+   * A ticket's work folder brought up to date with the branch it was cut from, before a call works there (the
+   * workspaces' `update`): what was done, "forward", "merged", "conflict", "held", or null. A failure is logged, and
+   * the call goes on in the folder as it is.
+   */
+  async function refresh(id, folder, ticket, from) {
+    if (!workspaces.update || !from) return null;
+    live();
+    const answer = await workspaces.update(folder, { boardId: id, ticket, parentBranch: from });
+    if (answer?.error) log(`the board could not bring the work of ${ticket.id} up to date with ${from}: ${answer.error}`);
+    return answer?.updated ?? null;
+  }
+
+  /**
+   * A ticket's own branch and worktree, cut from its parent's, its branch recorded, and brought up to date with that
+   * branch (`refresh`). `{ branch, folder, from, updated }` or `{ error }`.
+   */
   async function worktreeOf(id, folder, base, state, ticket) {
     const from = await parentBranch(id, folder, base, state, ticket);
     if (from.error) return from;
@@ -360,7 +408,7 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
       if (recorded.refusal) return { error: recorded.refusal };
       ticket.branch = opened.branch;
     }
-    return { ...opened, from: from.branch };
+    return { ...opened, from: from.branch, updated: await refresh(id, folder, ticket, from.branch) };
   }
 
   /**
@@ -403,19 +451,22 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
       if (where.error) return where;
       // A task's own worktree stays while the task is open; any other folder of its own was made for this call.
       const once = holder ? where.made : where.own;
-      return { place: { folder: where.folder, branch: ticket.branch, verify: true }, ...(once ? { closeAfter: ticket.id } : {}) };
+      // The branch the work started from, for the review to compare with; a task's work is brought up to date with it.
+      const from = branchAbove(state, base, ticket);
+      const updated = holder && resolve(where.folder) === resolve(holder) ? await refresh(id, folder, ticket, from) : null;
+      return { place: { folder: where.folder, branch: ticket.branch, verify: true, ...(from ? { from } : {}), updated }, ...(once ? { closeAfter: ticket.id } : {}) };
     }
     if (WORK_TYPES.includes(ticket.type)) {
       const opened = await worktreeOf(id, folder, base, state, ticket);
       if (opened.error) return opened;
-      return { place: { folder: opened.folder, branch: opened.branch, from: opened.from, worktree: true, commit: await commitOf(board, state, ticket, folder) } };
+      return { place: { folder: opened.folder, branch: opened.branch, from: opened.from, worktree: true, updated: opened.updated, commit: await commitOf(board, state, ticket, folder) } };
     }
     if (ticket.type === "review" && ticket.parent) {
       const task = structuredClone(ticketIn(state, ticket.parent));
       if (!task) return { place: directory };
       const opened = await worktreeOf(id, folder, base, state, task);
       if (opened.error) return opened;
-      return { place: { folder: opened.folder, branch: opened.branch, from: opened.from, review: true } };
+      return { place: { folder: opened.folder, branch: opened.branch, from: opened.from, review: true, updated: opened.updated } };
     }
     if (ticket.type === "merge" && ticket.parent) {
       const merging = await mergePlace(id, state, ticket, base, folder);
@@ -725,7 +776,9 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
     // A ticket reopened since the actor's last call on it came back to it: a fresh call is told so, with the note.
     const back = item.kind === "take" ? ((ticket?.notes ?? []).findLast((note) => note.kind === "reopen") ?? null) : null;
     const reopened = back && !session && (ticket.calls ?? []).some((entry) => entry.actor === item.actor && typeof entry.at === "string" && entry.at < back.at) ? back : null;
-    const earlier = item.kind === "take" && !session ? earlierOf(current, records, item, back?.at ?? null) : null;
+    // Calls before the ticket last went back to wait for what it depends on gave their verdict: they are not earlier calls.
+    const since = [back?.at, (ticket?.notes ?? []).findLast((note) => Array.isArray(note.waits))?.at].filter((at) => typeof at === "string").sort().at(-1) ?? null;
+    const earlier = item.kind === "take" && !session ? earlierOf(current, records, item, since) : null;
     const message = messageFor(item, { board, state: current, ticket, parent, story, children, place: { ...place, commit: place.commit ? { author: place.commit.author, trailer: place.commit.trailer } : undefined }, resume, earlier, reopened });
     const places = await placesOf(board, item, place.folder);
     // A call that may not commit leaves a work folder as it found it: whether it was clean is recorded now.
@@ -1094,6 +1147,37 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
       memory.clear();
       await draining;
       memory.clear();
+      halted = false;
+    },
+    /**
+     * Halt the pump at once, as a reset does before it closes the work folders: a new generation, the timers cleared,
+     * every setup stopped, and until the next `reset` ends no task runs or goes on and no change is looked at.
+     */
+    halt() {
+      halted = true;
+      generation += 1;
+      for (const m of memory.values()) {
+        clearTimers(m);
+        stopSetup(m);
+      }
+    },
+    /**
+     * Every board's work folders closed, as a reset of the home folder needs before it deletes them: each is a linked
+     * worktree of the board's directory, whose record there would otherwise stay and refuse the next checkout of its
+     * branch. What they held uncommitted is discarded. Boards that never made a work folder are left alone. Answers
+     * once every board is done; a board whose folders could not be closed is logged. Called after `halt`, it first lets
+     * the workspaces' calls under way end, so that a folder one was making is closed too.
+     */
+    async closeAllWork() {
+      while (busy.size) await Promise.all([...busy]);
+      for (const board of await boards.readBoards()) {
+        if (folderProblem(board)) continue;
+        const work = dirname(workspaces.workFolder(board.id, "T-0"));
+        if (!(await stat(work).then((found) => found.isDirectory(), () => false))) continue;
+        const swept = await workspaces.sweep(board.source.folder, { boardId: board.id, openTickets: [] }).catch((error) => ({ errors: [{ error: error.message }] }));
+        if (swept.error) log(`resetting: the board ${board.name} could not close its work folders: ${swept.error}`);
+        for (const error of swept.errors ?? []) log(`resetting: the board ${board.name} could not close the work of ${error.ticketId ?? "a ticket"}: ${error.error}`);
+      }
     },
     kick,
     settle,

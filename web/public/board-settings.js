@@ -1,7 +1,8 @@
-// A board's settings window: the directory it works in (with the folder picker), the human in the loop, the limit of
-// stories waiting for the person, the limit of tries without a verdict, and the workflow each team runs. A board of
-// the user's own also has its name and its columns' names (a column's role is fixed), and Delete; a new board is made
-// from board.js's default columns and actors, and is created by Confirm. A predefined board shows its definition
+// A board's settings window: the directory it works in (with the folder picker) and the command its work folders are
+// set up with, the human in the loop, the limit of stories waiting for the person, the limit of tries without a
+// verdict, and the workflow each team runs. A board of the user's own also has its name and its columns' names (a
+// column's role is fixed), and Delete; a new board is made from board.js's default columns and actors, and is created
+// by Confirm. A predefined board shows its definition
 // read-only, with Duplicate, and its settings stay the user's to change. The rules check the definition here first
 // (normalizeBoard), so their sentences show before anything is sent; the server checks it again.
 import { request } from "/api.js";
@@ -113,6 +114,16 @@ function showForm(win, body, board, workflows) {
   folder.input.setAttribute("aria-label", "Directory");
   where.append(element("span", "board-field-label", "Directory"), folder.element, element("span", "provider-form-note", "The repository the board works in: a folder with code of yours, or an empty one, which the board makes a repository. Teams work on branches of its checked-out branch."));
   form.append(where);
+  // The command every work folder is set up with, beside the directory it is run on.
+  const setup = element("input");
+  setup.maxLength = LIMITS.setup;
+  setup.autocomplete = "off";
+  setup.spellcheck = false;
+  setup.placeholder = "None";
+  setup.value = board.source?.setup ?? "";
+  const setupLabel = element("label", "", "Setup command");
+  setupLabel.append(setup, element("span", "provider-form-note", "Run once in each work folder the board makes for a ticket, before the first team works there, such as npm ci. It runs with a shell, in that folder, as LittleWhale runs. It must change no file git lists: what it makes belongs in the project's .gitignore, or the folder is not used."));
+  form.append(setupLabel);
 
   // The person.
   const loop = element("input");
@@ -193,6 +204,7 @@ function showForm(win, body, board, workflows) {
     reviewLimit: reviewLimit.value,
     retryLimit: retryLimit.value,
     folder: folder.input.value,
+    setup: setup.value,
   });
 
   const buttons = element("div", "provider-form-buttons");

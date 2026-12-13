@@ -58,7 +58,8 @@ A line under a board's status line says `T-4 waits: the board could not set up t
 - **`pnpm` is missing** (`pnpm: command not found` in the last lines): the Self-Improvement board's `npm run setup` needs `pnpm`. Install it (`npm install -g pnpm`) where the server's `PATH` finds it.
 - **The network**: installing dependencies downloads packages. Check the connection; the board runs the command again at its next look.
 - **It ran out of its time limit (15 minutes)**: it was stopped with everything it started. A slow first install is often the cause; the next try starts again.
-- **Another reason**: read the last lines and the log, and put right what they name, often a Node.js version older than the one the project's `package.json` asks for.
+- **It left changes that git lists** (`left changes that git lists in the work folder`, with the files): the command must change no file of the project. List what it makes in the project's `.gitignore`, or have it write outside the project.
+- **Another reason**: read the last lines and the log, and put right what they name, often a Node.js version older than the one the project's `package.json` asks for. The command itself is the board's **Setup command**, in its settings; empty it to run nothing.
 
 The board tries again by itself every thirty seconds and at every change; nothing else is needed once the cause is put right.
 

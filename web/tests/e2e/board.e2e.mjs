@@ -345,3 +345,149 @@ test("a story goes from Backlog to Merged through every team of the Software dev
   const environments = (await api("GET", "/api/environments")).environments;
   assert.deepEqual(environments.filter((item) => item.folder === directory || item.folder.startsWith(join(home, "boards"))), [], "the board's run environments are gone");
 });
+
+// QA checks a ticket, finds a fault, and files an issue as a person would: the issue, then its note, then its verdict.
+// Filing does not end its work; its advance sends its ticket back to wait for the issue. The Developer fixes the
+// issue, the peer review approves it, QA approves it as its creator, and the board merges it into the story's branch.
+// QA's ticket comes back to QA, told so, and its work folder, cut from the story's branch before the fix, is brought
+// up to date first: the file its Test Writer reads there has the fix, so QA advances instead of filing the same issue.
+
+/** The Test Writer, the QA Lead's helper. */
+const TEST_WRITER = "1e0a0200-0000-4000-8000-000000000014";
+/** What the greeting says before the fix, and after. */
+const WRONG = "Helo";
+const RIGHT = "Hello";
+/** The scripted teams of the QA story, and what they saw, for the test to read: the Test Writer's reads, in order. */
+const qaSeen = { reads: [], workRoot: null };
+
+function playQa(request) {
+  const system = systemText(request);
+  const messages = request.body.messages ?? [];
+  const step = (from = 0) => messages.slice(from).filter((message) => message.role === "assistant").length;
+  if (/You are the Coder\b/.test(system)) {
+    const brief = textOf(messages.find((message) => message.role === "user"));
+    const word = lineOf(brief, "Word");
+    // Written by the shell, which may replace a file it did not read first, then committed.
+    const file = `cat > greet.mjs <<'EOF'\nexport const greet = (name) => \`${word}, \${name}.\`;\nEOF`;
+    if (step() === 0) return call("bash", { description: "Write and commit the step", command: `${file}\ngit add greet.mjs && git commit -q --author="${lineOf(brief, "Author")}" -m "Greet a person" -m "${lineOf(brief, "Trailer")}" && git log -1 --format=committed:%H` });
+    return say("Result: done\nCommit: Greet a person\nProblems: none");
+  }
+  if (/You are the Test Writer\b/.test(system)) {
+    if (step() === 0) return call("read", { file_path: "greet.mjs" });
+    const read = toolResults(request).at(-1)?.text ?? "";
+    qaSeen.reads.push(read);
+    return say(`Checked: ${read.includes(RIGHT) ? "says Hello" : "says Helo"}`);
+  }
+  const start = messages.findLastIndex((message) => message.role === "user" && textOf(message).includes(BOARD_MESSAGE));
+  const first = start < 0 ? "" : textOf(messages[start]);
+  const at = step(start + 1);
+  const results = messages.slice(start + 1).filter((message) => message.role === "tool").map(textOf);
+  const finish = (verdict, note) => call("ticket_finish", { verdict, note });
+  const taken = first.match(/A ticket to take: (T-\d+)/)?.[1];
+  const resolved = first.match(/(?:A ticket you created|An issue you filed) came back resolved: (T-\d+)/)?.[1];
+  if (/You are the Viability Lead\b/.test(system) && taken === "T-1") return at === 0 ? finish("advance", "Worth it.") : say("Done.");
+  if (/You are the Architect\b/.test(system) && taken === "T-1") {
+    if (at === 0) return call("ticket_create", { type: "development", title: "Add a greet function", description: "Do: greet(name) answers Hello, name.\nWhere: greet.mjs" });
+    if (at === 1) return call("ticket_create", { type: "qa", title: "Check the greeting", description: "Check: greet says Hello.", dependsOn: ["T-2"] });
+    if (at === 2) return finish("advance", "Designed: T-2 and its check T-3.");
+    return say("Done.");
+  }
+  if (/You are the Architect\b/.test(system) && resolved) return at === 0 ? finish("approve", `${resolved} is right.`) : say("Approved.");
+  if (/You are the Developer\b/.test(system) && taken) {
+    if (at === 0) return call("subagent", { description: "Write greet", agent: CODER, prompt: [`Ticket: ${taken}`, `Word: ${taken === "T-2" ? WRONG : RIGHT}`, `Author: ${lineOf(first, "Author")}`, `Trailer: ${lineOf(first, "Trailer")}`].join("\n") });
+    if (at === 1) return finish("advance", "Committed greet.mjs.");
+    return say("Done.");
+  }
+  if (/You are the Peer Reviewer\b/.test(system) && taken) return at === 0 ? finish("advance", "Right.") : say("Reviewed.");
+  if (/You are the QA Lead\b/.test(system) && resolved) return at === 0 ? finish("approve", `${resolved} is fixed.`) : say("Approved.");
+  if (/You are the QA Lead\b/.test(system) && taken === "T-3") {
+    if (at === 0) return call("subagent", { description: "Check the greeting", agent: TEST_WRITER, prompt: "Goal: read greet.mjs and say what the greeting says." });
+    const fine = results.some((text) => text.includes("says Hello"));
+    if (fine) return at === 1 ? finish("advance", "The greeting says Hello.") : say("QA done.");
+    // The fault: the issue first, with the path as the Test Writer's folder gives it; then the note, then the verdict.
+    if (at === 1) return call("ticket_create", { type: "issue", title: "The greeting says Helo", description: `What happens: ${join(qaSeen.workRoot ?? "", "T-3", "greet.mjs")} says Helo.\nWhat should: Hello.` });
+    if (at === 2) return call("ticket_note", { text: "Checked the greeting: it says Helo. Filed the fault as an issue." });
+    if (at === 3) return finish("advance", "One fault, filed.");
+    return say("QA done.");
+  }
+  return say(`Unscripted call: ${system.slice(0, 80)} / ${first.slice(0, 160)}`);
+}
+
+test("QA files an issue and finishes its ticket; when the fix is merged, its ticket comes back to it in a folder that has the fix", { timeout: 600_000, skip: !SANDBOXED && "the Coder commits only under the OS sandbox, tested on macOS" }, async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "littlewhale-board-qa-e2e-"));
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "littlewhale-board-qa-dir-")));
+  t.after(() => Promise.all([rm(home, { recursive: true, force: true, maxRetries: 5 }), rm(directory, { recursive: true, force: true, maxRetries: 5 })]));
+  const model = await startScriptedModel({
+    models: { team: { contextWindow: 131_072, maxOutput: 4096, script: [] } },
+    routes: [
+      { match: isTitle, respond: say("Board") },
+      { match: (request) => lastUserText(request) === "Call the ping tool.", respond: say("pong") },
+      { match: () => true, respond: playQa },
+    ],
+  });
+  t.after(() => model.close());
+  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  const api = async (method, path, body) => {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    const answer = await response.json();
+    assert.ok(response.status < 300, `${method} ${path}: ${response.status} ${JSON.stringify(answer)}`);
+    return answer;
+  };
+  const stop = await startServer(home, port);
+  t.after(() => stop());
+  const provider = await api("POST", "/api/providers", { kind: "custom", name: "Scripted", baseURL: model.baseURL, api: "openai" });
+  const board = await api("POST", "/api/boards", { copyOf: SOFTWARE, name: "Greeter QA" });
+  const chosen = { providerId: provider.id, modelId: "team", name: "Team", vendor: "Other", providerName: "Scripted", effort: null };
+  for (const workflowId of new Set(board.actors.filter((actor) => actor.kind === "team").map((actor) => actor.workflowId))) await api("PUT", `/api/workflows/${workflowId}/options`, { model: chosen });
+  await api("PUT", `/api/boards/${board.id}/settings`, { source: { folder: directory } });
+  qaSeen.workRoot = join(home, "boards", board.id, "work");
+  await api("POST", `/api/boards/${board.id}/resume`);
+  await api("POST", `/api/boards/${board.id}/actions`, { action: "create", ticketType: "story", title: "Greet a person", description: "A person is greeted by name." });
+  const until = async (check, what, ms = 300_000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const view = await api("GET", `/api/boards/${board.id}/tickets`);
+      if (view.pump?.problem || view.pump?.waiting) throw new Error(`The board stopped on ${JSON.stringify(view.pump)}.\n${stop.errors()}`);
+      if (check(view)) return view;
+      if (Date.now() > end) throw new Error(`Timed out waiting for ${what}: ${JSON.stringify(view.state.tickets.map((ticket) => [ticket.id, ticket.type, ticket.column, ticket.assignee]))} ${JSON.stringify(view.pump)}\n${stop.errors()}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+  const ticketIn = (view, id) => view.state.tickets.find((ticket) => ticket.id === id);
+  await until((view) => ticketIn(view, "T-1")?.column === "resolved" && !view.pump?.running, "the story to come back resolved");
+  const story = (await api("GET", `/api/boards/${board.id}/tickets/T-1`)).ticket;
+  await api("POST", `/api/boards/${board.id}/actions`, { action: "approve", ticket: "T-1", revision: story.revision });
+  const final = (await until((view) => ticketIn(view, "T-1")?.column === "merged", "the story to be merged")).state;
+
+  // One issue, fixed once: no second issue was filed for the same fault.
+  assert.deepEqual(final.tickets.map((ticket) => [ticket.id, ticket.type, ticket.column]), [
+    ["T-1", "story", "merged"], ["T-2", "development", "merged"], ["T-3", "qa", "merged"], ["T-4", "review", "done"], ["T-5", "issue", "merged"], ["T-6", "review", "done"],
+  ]);
+  assert.deepEqual(final.tickets.map((ticket) => ticket.attempts), [0, 0, 0, 0, 0, 0], "no call ended without a verdict");
+  assert.equal(await readFile(join(directory, "greet.mjs"), "utf8"), "export const greet = (name) => `Hello, ${name}.`;\n");
+  // The Test Writer read the fault first, then, in the same QA ticket's folder brought up to date, the fix.
+  assert.equal(qaSeen.reads.length, 2, JSON.stringify(qaSeen.reads));
+  assert.match(qaSeen.reads[0], /Helo,/);
+  assert.match(qaSeen.reads[1], /Hello,/);
+
+  // What QA wrote is on its ticket, and the issue's path is the project's: no work folder is named on the board.
+  const qa = (await api("GET", `/api/boards/${board.id}/tickets/T-3`)).ticket;
+  assert.ok(qa.notes.some((note) => note.actor === "qa" && note.text === "Checked the greeting: it says Helo. Filed the fault as an issue."), JSON.stringify(qa.notes));
+  assert.ok(qa.notes.some((note) => note.kind === "system" && note.waits?.join() === "T-5"));
+  const issue = (await api("GET", `/api/boards/${board.id}/tickets/T-5`)).ticket;
+  assert.equal(issue.description, "What happens: greet.mjs says Helo.\nWhat should: Hello.");
+
+  // QA's calls: the first filed, noted, and advanced, each answered as its work went on; the second was told why it came back.
+  const requests = model.requests.filter((request) => request.path?.endsWith("/chat/completions") && !isTitle(request));
+  const leads = requests.filter((request) => /You are the QA Lead\b/.test(systemText(request)));
+  const results = leads.flatMap((request) => toolResults(request)).map((result) => result.text);
+  assert.ok(results.some((text) => text.startsWith("Created T-5 in To do, under T-1. Your ticket T-3 now waits for T-5, and stays with you")), JSON.stringify(results));
+  assert.ok(results.includes("Note added to T-3."));
+  assert.ok(results.some((text) => text.startsWith("T-3 is now in To do: it waits for T-5, which is not in the branch yet.")));
+  const openings = leads.map((request) => textOf((request.body.messages ?? []).find((message) => message.role === "user" && textOf(message).includes(BOARD_MESSAGE))));
+  const again = openings.find((text) => text.includes("A ticket to take: T-3") && text.includes("It came back to you"));
+  assert.ok(again, JSON.stringify(openings.map((text) => text.split("\n")[1])));
+  assert.ok(again.includes("filed T-5, which is now fixed and in your branch"));
+  assert.match(again, /\nYour work folder now has everything merged into kanban\/T-1-[a-z0-9-]+ so far\.\n/);
+  assert.ok(!again.includes("An earlier call"));
+});

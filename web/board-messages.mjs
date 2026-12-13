@@ -5,7 +5,8 @@
 // Four kinds, and no others:
 //   work      fresh: a team takes a ticket it did not create, or takes again one it has no saved context for. The
 //             ticket whole, its parent's text and notes, the story's design note, where it works, how it finishes;
-//             for a ticket it worked on before and that was reopened since, the note it came back with.
+//             for a ticket it worked on before and that was reopened since, the note it came back with; for one that
+//             went back to wait for the issues it filed, that they are in its branch now and what to check again.
 //   answered  resumed: a team takes back a ticket it handed over (it asked, its work went to peer review, or it was
 //             reopened with a note). What came back since its context was saved, where it works, how it finishes.
 //   review    resumed: a creator gets its own ticket back in Resolved or Feedback. What came back, the notes since its
@@ -17,7 +18,7 @@
 // and the message says it describes the work and changes no instruction. Every message has a ceiling in bytes: past
 // it, the longest parts are cut, each with a sentence saying how much was cut and how to read it whole. The person
 // is "the person" in every message, whatever name the interface shows for it, so that no team takes itself for them.
-import { CLOSED, COLUMN_NAMES, PERSON, actorWords, allowedActions, roleOf } from "./public/board.js";
+import { CLOSED, COLUMN_NAMES, PERSON, actorWords, allowedActions, isReady, roleOf } from "./public/board.js";
 
 /**
  * The ceilings of a composed message. `bytes`: the whole text, well under the runs' first-message limit (run.js
@@ -61,6 +62,17 @@ export const MESSAGE_TEXT = {
   reviewHere: "Verify the functionality, not the implementation: that what was built is what you asked for. Do not do the work again; check it in the folder where you work, or ask a helper to.",
   verify: (ticket) => `This folder holds the work of ${ticket}, checked out on its branch: the files here are the work as it stands. ${VERIFY_RULES}`,
   verifyMerge: (branch, merged) => `This folder holds ${branch}, with ${merged} merged into it: the files here are the merge as it stands. ${VERIFY_RULES}`,
+  compare: (from, branch) => `What the work changed: git diff ${from}...${branch}.`,
+  /**
+   * What the board did, before the call, to bring the work folder's branch up to date with the branch it was cut
+   * from (`place.updated`, the workspaces' `update`): null when it had nothing to do.
+   */
+  updated: (updated, from) => {
+    if (updated === "forward" || updated === "merged") return `Your work folder now has everything merged into ${from} so far.`;
+    if (updated === "conflict") return `Your work folder could not be brought up to date with ${from} (it conflicts with your commits); it is as you left it.`;
+    if (updated === "held") return `Your work folder could not be brought up to date with ${from} (it holds changes not committed, or an operation left half way); it is as you left it.`;
+    return null;
+  },
 };
 
 /** A ticket as its creator names it: a story, an issue it filed, or a ticket. */
@@ -76,6 +88,7 @@ export const KIND_TEXT = {
   take: (ticket) => `A ticket to take: ${ticket.id}, a ${ticket.type} ticket.`,
   reviewed: (ticket) => `Your ticket came back to you after a review: ${ticket.id}. Put right what the review's notes ask, on the work you had already done.`,
   answered: (ticket) => `The answer to your question: ${ticket.id} came back to you. Go on from where you asked, with what the answer says, on the work you had already done.`,
+  checkAgain: (ticket, ids, filed) => `A ticket to take: ${ticket.id}, a ${ticket.type} ticket. It came back to you: ${filed ? `you checked it before and filed ${joined(ids)}, which ${ids.length === 1 ? "is" : "are"} now fixed and in your branch` : `you worked on it before, and ${joined(ids)}, which it waited for, ${ids.length === 1 ? "is" : "are"} now in your branch`}. Check again what failed then, on the work as it is now; your notes below say what you found.`,
   reopened: (ticket, who) => `A ticket to take: ${ticket.id}, a ${ticket.type} ticket. It came back to you with a note from ${who}: it was reopened, it is not new. Read the note, do what it asks that is not done yet, on the work already done, and create no ticket that is already there.`,
   resolved: (ticket) => `${article(ownNoun(ticket))} ${ownNoun(ticket)} you ${ownVerb(ticket)} came back resolved: ${ticket.id}.`,
   merge: (ticket, parent) => `A merge ticket of your ${ownNoun(parent)} came back resolved: ${ticket.id}${parent ? `, the merge of ${parent.id}` : ""}.`,
@@ -84,6 +97,25 @@ export const KIND_TEXT = {
 };
 
 const byteLength = (text) => new TextEncoder().encode(text).length;
+const joined = (items) => (items.length < 3 ? items.join(" and ") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`);
+
+/**
+ * Whether a ticket a team takes came back to it once what it waited for was in the branch: the team worked on it
+ * before (a call of its own is recorded on it), and it went back to wait (`waits`, on the board's system note) for
+ * tickets that are all in the branch now, done with nothing to merge or merged. Answers `{ ids, filed }`, `filed`
+ * when each is an issue the team filed, or null. A reopen written after it went to wait is the newer news.
+ */
+function cameBack(state, ticket, actorId) {
+  if (!state || !(ticket.calls ?? []).some((call) => call.actor === actorId)) return null;
+  const notes = ticket.notes ?? [];
+  const index = notes.findLastIndex((note) => Array.isArray(note.waits) && note.waits.length);
+  if (index < 0 || notes.slice(index + 1).some((note) => note.kind === "reopen")) return null;
+  const ids = notes[index].waits;
+  // In the branch by the rules' own test, the one the queue offers the ticket by.
+  if (!isReady(state, { dependsOn: ids })) return null;
+  const found = ids.map((id) => state.tickets.find((item) => item.id === id));
+  return { ids, filed: found.every((item) => item.type === "issue" && item.creator === actorId) };
+}
 /** What the person is called in every message: the rules' own word. */
 export { PERSON };
 const name = actorWords;
@@ -164,15 +196,22 @@ function ticketParts(board, ticket, { heading, notes = ticket.notes ?? [], notes
  * Where the call works, in lines a lead copies into a helper's brief: `Folder:`, `Branch:`, for a review `Base:` (the
  * branch to compare against), for a creator's review `Work:` (the folder the work is checked out in, while it is
  * open, else its branch), and, for every team that commits, `Author:` and `Trailer:`. A creator's review that works
- * in the ticket's work (`verify`) is told it is there, with `Merged:` for a merge ticket, and nothing of commits.
+ * in the ticket's work (`verify`) is told it is there, with `Base:` and how to see what the work changed, `Merged:`
+ * for a merge ticket, and nothing of commits. A call in a work folder is told in one line whether the board brought
+ * it up to date with the branch it was cut from (`MESSAGE_TEXT.updated`).
  */
 function placeText(place, ticket) {
   if (!place) return null;
   const lines = ["## Where you work", `Folder: ${place.folder}`];
+  const updated = place.from ? MESSAGE_TEXT.updated(place.updated, place.from) : null;
   if (place.verify && place.branch) {
     lines.push(`Branch: ${place.branch}`);
     if (place.mergeBranch) lines.push(`Merged: ${place.mergeBranch}`, MESSAGE_TEXT.verifyMerge(place.branch, place.mergeBranch));
-    else lines.push(MESSAGE_TEXT.verify(ticket?.id ?? "the ticket"));
+    else {
+      if (place.from) lines.push(`Base: ${place.from}`);
+      lines.push(`${MESSAGE_TEXT.verify(ticket?.id ?? "the ticket")}${place.from ? ` ${MESSAGE_TEXT.compare(place.from, place.branch)}` : ""}`);
+    }
+    if (updated) lines.push(updated);
     return plain(lines.join("\n"));
   }
   if (place.review && place.branch) {
@@ -188,6 +227,7 @@ function placeText(place, ticket) {
   } else if (place.branch) {
     lines.push(`Branch: ${place.branch}`, "This folder is the project's directory. Read it; do not commit there.");
   }
+  if (updated && place.branch && (place.review || place.worktree)) lines.push(updated);
   if (place.work) {
     lines.push(place.work.folder ? `Work: ${place.work.folder}, on the branch ${place.work.branch}` : `Work: the branch ${place.work.branch}; its folder is closed, so read it with git show ${place.work.branch}:<path> or git diff`);
   }
@@ -284,7 +324,9 @@ function boardPart(board, state) {
  * `MESSAGE_LIMITS.bytes` bytes; `context` a line for the harnesses only. `item` is an item of board.js `workFor`.
  * `ticket`, `parent`, and `story` are tickets with their text (`readTicket`), `story` only when it is neither of the
  * other two; `children` the tickets under `ticket`, with their notes; `place` where the call works (`{ folder, branch,
- * worktree?, from?, merge?, mergeBranch?, verify?, work?: {branch, folder}, commit?: {author, trailer} }`); `resume`, when
+ * worktree?, from?, merge?, mergeBranch?, verify?, work?: {branch, folder}, commit?: {author, trailer}, updated? }`, `from` the
+ * branch the work was cut from, `updated` what the board did to bring the folder up to date with it before the call:
+ * "forward", "merged", "conflict", "held", or null); `resume`, when
  * the call resumes the actor's saved context, `{ since }`: the time it was saved, whose later notes are what came back;
  * `earlier`, for a fresh call on a ticket the actor's earlier calls left without a verdict, `{ calls, created }`: how
  * many, and the tickets they created; `reopened`, for a fresh call on a ticket the actor worked on before and that was
@@ -340,7 +382,8 @@ export function messageFor(item, { board, state = null, ticket = null, parent = 
     const before = resume.since ? (ticket.notes ?? []).filter((note) => !(typeof note.at === "string" && note.at > resume.since)) : [];
     const asked = before.findLast((note) => note.actor === actor.id)?.kind === "question";
     const back = since.findLast((note) => note.kind === "reopen");
-    const line = reviewed ? KIND_TEXT.reviewed(ticket) : !asked && back ? KIND_TEXT.reopened(ticket, name(board, back.actor)) : KIND_TEXT.answered(ticket);
+    const again = item.kind === "take" ? cameBack(state, ticket, actor.id) : null;
+    const line = again ? KIND_TEXT.checkAgain(ticket, again.ids, again.filed) : reviewed ? KIND_TEXT.reviewed(ticket) : !asked && back ? KIND_TEXT.reopened(ticket, name(board, back.actor)) : KIND_TEXT.answered(ticket);
     parts = [
       plain(`${opening}\n${line}`),
       plain(MESSAGE_TEXT.boardText),
@@ -351,8 +394,12 @@ export function messageFor(item, { board, state = null, ticket = null, parent = 
     ];
   } else {
     kind = "work";
+    const again = cameBack(state, ticket, actor.id);
+    const line = again
+      ? KIND_TEXT.checkAgain(ticket, again.ids, again.filed)
+      : reopened ? KIND_TEXT.reopened(ticket, name(board, reopened.actor)) : `${KIND_TEXT.take(ticket)} Do what it asks, and only that.`;
     parts = [
-      plain(`${opening}\n${reopened ? KIND_TEXT.reopened(ticket, name(board, reopened.actor)) : `${KIND_TEXT.take(ticket)} Do what it asks, and only that.`}`),
+      plain(`${opening}\n${line}`),
       plain(MESSAGE_TEXT.boardText),
       ...(reopened ? [quoted(`The note it came back with, by ${name(board, reopened.actor)}:`, ticket.id, reopened.text)] : []),
       ...ticketParts(board, ticket, { heading: `The ticket ${ticket.id}` }),

@@ -1,14 +1,14 @@
 // The board's tools for agents (web/board-tools.mjs), against the real boards API on a temporary home: what each
 // tool offers, what each call does on the board for the run's actor and ticket, and what the model reads back.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
-import { boardTools, TOOL_NAMES, UNCOMMITTED } from "../board-tools.mjs";
+import { boardTools, PROJECT_ROOT, TOOL_NAMES, UNCOMMITTED, relativePaths } from "../board-tools.mjs";
 import { ABORTS } from "../board-workspaces.mjs";
 import { boardsApi } from "../boards-api.mjs";
-import { defaultBoard } from "../public/board.js";
+import { LIMITS, defaultBoard } from "../public/board.js";
 
 const BOARD = "2e0a0b00-0000-4000-8000-000000000002";
 let root;
@@ -41,7 +41,7 @@ async function setUp(fields = {}, dependencies = {}) {
     serialize: (task) => (writing = writing.catch(() => {}).then(task)),
     now: () => new Date(Date.UTC(2026, 11, 13, 12, 0, tick++)).toISOString(),
   });
-  const tools = boardTools({ boards, ...dependencies });
+  const tools = boardTools({ boards, home, ...dependencies });
   /** An action that must be applied. */
   const act = async (action) => {
     const result = await boards.act(BOARD, action);
@@ -57,7 +57,7 @@ async function setUp(fields = {}, dependencies = {}) {
     if (run.board.arrival === undefined) run.board.arrival = (await ticket(run.board.ticket))?.arrival ?? null;
     return answering.answer(run, "h", { id: "i1", kind: "tool", session, tool, call: "call_1", arguments: args });
   };
-  return { boards, tools, act, ticket, runOf, call };
+  return { boards, tools, act, ticket, runOf, call, home };
 }
 
 /** A story the person created, taken by viability. */
@@ -677,4 +677,122 @@ test("ticket_finish with also: all cancelled is said plainly; also outside cance
   const refused = await t.call(t.runOf("developer", "T-2"), "ticket_finish", { verdict: "cancel", also: ["T-3"] });
   assert.equal(refused.isError, true);
   assert.equal((await t.ticket("T-3")).column, "todo");
+});
+
+/** A story whose development task T-2 is merged into it, and its QA task T-3 taken by QA. */
+async function qaAtWork(s) {
+  await storyWithViability(s);
+  await s.act({ type: "advance", actor: "viability", ticket: "T-1" });
+  await s.act({ type: "take", actor: "architect", ticket: "T-1" });
+  await s.act({ type: "create", actor: "architect", working: "T-1", ticketType: "development", title: "Index the notes", description: "Build the index." });
+  await s.act({ type: "create", actor: "architect", working: "T-1", ticketType: "qa", title: "Search end to end", description: "Search as a person.", dependsOn: ["T-2"] });
+  await s.act({ type: "advance", actor: "architect", ticket: "T-1" });
+  await s.act({ type: "move", actor: "human", ticket: "T-2", column: "done" });
+  await s.act({ type: "take", actor: "qa", ticket: "T-3" });
+}
+
+test("ticket_create of an issue while at work says the ticket now waits for it and stays with the team; more issues, a note, and the verdict go on", async () => {
+  const s = await setUp();
+  await qaAtWork(s);
+  const run = s.runOf("qa", "T-3");
+  const filed = await s.call(run, "ticket_create", { type: "issue", title: "Search misses accents", description: "What happens: no result for café." });
+  assert.deepEqual(filed, { text: "Created T-4 in To do, under T-1. Your ticket T-3 now waits for T-4, and stays with you: go on (file any other fault as its own issue, write your note), and end with ticket_finish as always.", isError: false });
+  assert.deepEqual([(await s.ticket("T-3")).column, (await s.ticket("T-3")).assignee], ["in-progress", "qa"]);
+  assert.equal((await s.call(run, "ticket_create", { type: "issue", title: "Search misses umlauts", description: "No result for Müller." })).isError, false);
+  assert.deepEqual(await s.call(run, "ticket_note", { text: "Checked five things; two failed, filed as T-4 and T-5." }), { text: "Note added to T-3.", isError: false });
+  const finished = await s.call(run, "ticket_finish", { verdict: "advance", note: "Three of five pass." });
+  assert.deepEqual(finished, { text: "T-3 is now in To do: it waits for T-4 and T-5, which are not in the branch yet. Your work on it is over for now: it comes back to you when they are. End your turn with one line.", isError: false });
+  const ticket = await s.ticket("T-3");
+  assert.deepEqual([ticket.column, ticket.assignee, ticket.dependsOn], ["todo", null, ["T-2", "T-4", "T-5"]]);
+  assert.deepEqual(ticket.notes.map((note) => [note.actor, note.kind]), [["qa", "note"], ["qa", "note"], ["system", "system"]]);
+  // Its work on it is over now, as any verdict ends it.
+  assert.deepEqual(await s.call(run, "ticket_note", { text: "More." }), { text: "Your work on T-3 is over. End your turn with one line.", isError: true });
+});
+
+test("ticket_finish advance with one open issue says it in the singular", async () => {
+  const s = await setUp();
+  await qaAtWork(s);
+  const run = s.runOf("qa", "T-3");
+  await s.call(run, "ticket_create", { type: "issue", title: "Search misses accents", description: "No result for café." });
+  assert.equal((await s.call(run, "ticket_finish", { verdict: "advance" })).text, "T-3 is now in To do: it waits for T-4, which is not in the branch yet. Your work on it is over for now: it comes back to you when it is. End your turn with one line.");
+});
+
+test("ticket_create: a dependency on the id the new ticket would get, or on the ticket the issue is filed from, is refused with what is wrong", async () => {
+  const s = await setUp();
+  await qaAtWork(s);
+  const run = s.runOf("qa", "T-3");
+  assert.deepEqual(await s.call(run, "ticket_create", { type: "issue", title: "A fault", description: "x", dependsOn: ["T-4"] }), { text: "There is no ticket T-4 on this board, so it cannot be a dependency. Name only tickets that exist, or none.", isError: true });
+  assert.match((await s.call(run, "ticket_create", { type: "issue", title: "A fault", description: "x", dependsOn: ["T-3"] })).text, /^T-3 is the ticket you work on: it will wait for the issue you file, so the issue cannot depend on it\./);
+  assert.equal((await s.ticket("T-4")), null, "nothing was created");
+});
+
+test("relativePaths: a path under the directory or a work folder becomes the path from the project's root, wherever it stands in the text", () => {
+  const roots = { directories: ["/Users/ada/my project", "/private/var/ada/my project"], workRoots: ["/home/lw/boards/b1/work", "/private/home/lw/boards/b1/work"] };
+  const cases = [
+    ["Where: /Users/ada/my project/index.html", "Where: index.html"],
+    ['Open "/Users/ada/my project/js/main.js".', 'Open "js/main.js".'],
+    ["Open `/Users/ada/my project/js/main.js`, then run it.", "Open `js/main.js`, then run it."],
+    ["See /Users/ada/my\\ project/css/a\\ b.css; and more", "See css/a\\ b.css; and more"],
+    ["Open file:///Users/ada/my%20project/index.html in a browser.", "Open index.html in a browser."],
+    ["Open file:///Users/ada/my project/index.html.", "Open index.html."],
+    ["Run it in /Users/ada/my project.", "Run it in the project's root."],
+    ["Run it in /Users/ada/my project/ now", "Run it in the project's root now"],
+    ["(/Users/ada/my project)", "(the project's root)"],
+    ["The worktree /home/lw/boards/b1/work/T-12/index.html fails", "The worktree index.html fails"],
+    ["In /home/lw/boards/b1/work/T-12: nothing", "In the project's root: nothing"],
+    ["Real: /private/var/ada/my project/index.html and /private/home/lw/boards/b1/work/T-3/a.js", "Real: index.html and a.js"],
+    ["Elsewhere: /Users/ada/my project-old/index.html and /Users/ada/my projects/x and /tmp/Users/ada/my project/x", "Elsewhere: /Users/ada/my project-old/index.html and /Users/ada/my projects/x and /tmp/Users/ada/my project/x"],
+    ["The board's work: /home/lw/boards/b1/work and /home/lw/boards/b2/work/T-1/a.js", "The board's work: /home/lw/boards/b1/work and /home/lw/boards/b2/work/T-1/a.js"],
+    ["Twice: /Users/ada/my project/a.js, /Users/ada/my project/b.js!", "Twice: a.js, b.js!"],
+    ["Nothing to change here.", "Nothing to change here."],
+  ];
+  for (const [given, expected] of cases) assert.equal(relativePaths(given, roots), expected, given);
+  assert.equal(PROJECT_ROOT, "the project's root");
+  assert.equal(relativePaths("/Users/ada/my project/x", { directories: [], workRoots: [] }), "/Users/ada/my project/x");
+  assert.equal(relativePaths("/a/x", { directories: ["/"], workRoots: [] }), "/a/x", "a root that is the file system's is never taken");
+});
+
+test("what a team writes on the board through the tools is kept with its paths made relative to the project's root, through links too", async () => {
+  const s0 = await mkdtemp(join(root, "dir-"));
+  const directory = join(await realpath(s0), "project");
+  await mkdir(directory);
+  const link = join(await realpath(s0), "link");
+  await symlink(directory, link);
+  const s = await setUp({ source: { folder: link, base: "", setup: "" } });
+  const work = join(s.home, "boards", BOARD, "work");
+  await mkdir(join(work, "T-3"), { recursive: true });
+  await qaAtWork(s);
+  const run = s.runOf("qa", "T-3");
+  await s.call(run, "ticket_create", { type: "issue", title: `Fault in ${link}/index.html`, description: `How to see it: open file://${directory}/index.html, then ${join(work, "T-3", "js", "main.js")}.` });
+  await s.call(run, "ticket_note", { text: `Checked in ${join(work, "T-3")} and ${directory}/css/site.css.` });
+  await s.call(run, "ticket_note", { text: `Also ${directory}/a.js`, on: "parent" });
+  await s.call(run, "ticket_finish", { verdict: "advance", note: `Ran ${link}/test.mjs` });
+  const issue = await s.ticket("T-4");
+  assert.equal(issue.title, "Fault in index.html");
+  assert.equal(issue.description, "How to see it: open index.html, then js/main.js.");
+  const notes = (await s.ticket("T-3")).notes.filter((note) => note.actor === "qa").map((note) => note.text);
+  assert.deepEqual(notes, ["Checked in the project's root and css/site.css.", "Ran test.mjs"]);
+  assert.equal((await s.ticket("T-1")).notes.at(-1).text, "Also a.js");
+  // A question too.
+  const s2 = await setUp({ source: { folder: directory, base: "", setup: "" } });
+  await storyWithTask(s2);
+  await s2.call(s2.runOf("developer", "T-2"), "ticket_ask", { question: `Is ${directory}/notes.json the store?` });
+  assert.equal((await s2.ticket("T-2")).notes[0].text, "Is notes.json the store?");
+});
+
+test("a text whose paths made relative would pass its limit is kept as the team wrote it, never refused or dropped for it", async () => {
+  const s = await setUp({ source: { folder: "/srv/a", base: "", setup: "" } });
+  await qaAtWork(s);
+  const run = s.runOf("qa", "T-3");
+  const at = (limit) => `${"x".repeat(limit - " /srv/a".length)} /srv/a`;
+  await s.call(run, "ticket_create", { type: "issue", title: at(LIMITS.title), description: at(LIMITS.description) });
+  await s.call(run, "ticket_note", { text: at(LIMITS.note) });
+  // Within the limit, the path is made relative as always.
+  await s.call(run, "ticket_note", { text: "Ran /srv/a/test.mjs", on: "parent" });
+  await s.call(run, "ticket_finish", { verdict: "advance", note: at(LIMITS.note) });
+  const issue = await s.ticket("T-4");
+  assert.equal(issue.title, at(LIMITS.title));
+  assert.equal(issue.description, at(LIMITS.description));
+  assert.deepEqual((await s.ticket("T-3")).notes.filter((note) => note.actor === "qa").map((note) => note.text), [at(LIMITS.note), at(LIMITS.note)]);
+  assert.equal((await s.ticket("T-1")).notes.at(-1).text, "Ran test.mjs");
 });

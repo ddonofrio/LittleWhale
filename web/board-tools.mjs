@@ -6,7 +6,12 @@
 // through the boards API's `act`, the one authority, whose rules (web/public/board.js) answer a refusal the model
 // reads as it is. A model pays for every word of a description in every call, and every optional parameter is a way
 // to go wrong, so both are kept few. The person is "the person" in every answer, whatever name the interface shows
-// for it: a model that read "You" could take itself for the person. See web/README.md, "The board's tools for agents".
+// for it: a model that read "You" could take itself for the person. What a team writes on the board (a ticket's title
+// and description, a note, a question) is kept with its paths made relative to the project's root (`relativePaths`):
+// a team reads the board from its own folder, a work folder that is gone once its ticket is merged, or the person's
+// directory. See web/README.md, "The board's tools for agents".
+import { realpath } from "node:fs/promises";
+import { join } from "node:path";
 import { TICKET_ID } from "./boards-api.mjs";
 import { ABORTS } from "./board-workspaces.mjs";
 import { CLOSED, LIMITS, PERSON, actorWords, decide, roleOf } from "./public/board.js";
@@ -36,6 +41,56 @@ const abortOf = (what) => (Object.hasOwn(ABORTS, what) ? `git ${ABORTS[what].joi
  * run's own temporary folder (`$TMPDIR`, `.littlewhale/tmp` in the work folder), which git does not list.
  */
 export const UNCOMMITTED = 'move what does not out of the work with mv <path> "$TMPDIR"/ (git does not list that folder)';
+
+/** What a path that names the project's directory itself, or a work folder itself, becomes on the board. */
+export const PROJECT_ROOT = "the project's root";
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** A character that may be part of a path: what may stand just before a root that is a path's start, or just after a root that goes on. */
+const PATH_CHAR = /[A-Za-z0-9._~\-\/\\%+@]/;
+/** What may follow a root named alone: the text's end, a space, a quote, a bracket, or punctuation that ends a sentence. */
+const AFTER_ALONE = /^(?:$|[\s"'`)\]>,;:]|[.!?](?:$|[\s"'`)\]>]))/;
+
+/**
+ * A text with the paths it names under the project's directory or under one of the board's work folders made
+ * relative to the project's root: `<directory>/js/main.js` and `<work root>/<ticket>/js/main.js` become `js/main.js`,
+ * and the directory or a work folder named alone becomes "the project's root". A path is taken whether it stands in
+ * quotes or backticks, is followed by punctuation, has its spaces escaped with a backslash or not, or is a `file://`
+ * URL (its spaces as `%20` or not). A path that only shares a prefix with a root (`<directory>-old`, `<directory>s`,
+ * `/tmp<directory>`) is left as it is. `roots`: `{ directories, workRoots }`, absolute paths, each given as it is
+ * known and as its real path when a link is in the way; a work root is `<home>/boards/<board>/work`. Pure.
+ * @param {string} text
+ * @param {{ directories?: string[], workRoots?: string[] }} roots
+ * @returns {string}
+ */
+export function relativePaths(text, { directories = [], workRoots = [] } = {}) {
+  if (typeof text !== "string" || !text) return text;
+  const spellings = (path) => [...new Set([path, path.replaceAll(" ", "\\ "), encodeURI(path)])];
+  const roots = [];
+  for (const [list, work] of [[directories, false], [workRoots, true]]) {
+    for (const given of list) {
+      const path = typeof given === "string" ? given.replace(/\/+$/, "") : "";
+      if (!path.startsWith("/")) continue;
+      for (const spelling of spellings(path)) roots.push({ spelling, work });
+    }
+  }
+  // The longest first, so that a root inside another is taken whole.
+  roots.sort((a, b) => b.spelling.length - a.spelling.length);
+  let result = text;
+  for (const { spelling, work } of roots) {
+    // The root (a work root with the ticket's folder after it), from `file://` when it is a URL, and its slash.
+    const pattern = new RegExp(`(?:file://)?${escapeRegExp(spelling)}${work ? "/[A-Za-z0-9_-]+" : ""}(/)?`, "g");
+    result = result.replace(pattern, (found, slash, offset, whole) => {
+      // Inside another path (`/tmp<root>`): not this root.
+      if (offset > 0 && PATH_CHAR.test(whole[offset - 1])) return found;
+      const rest = whole.slice(offset + found.length);
+      // A path below the root: what follows the slash is that path from the project's root.
+      if (slash && rest && PATH_CHAR.test(rest[0]) && rest[0] !== "/") return "";
+      // The root named alone, followed by nothing that would make it another path (`<root>-old`, `<root>s`).
+      return AFTER_ALONE.test(rest) ? PROJECT_ROOT : found;
+    });
+  }
+  return result;
+}
 
 /** The tools' declarations as the engine takes them; `types` are the board's ticket types. */
 function declarationsFor(types) {
@@ -152,9 +207,11 @@ function argsOf(raw) {
  * given, answers what a run's work folder holds that is not committed, `{ files, count, halfway }` (empty for a run
  * that works in no work folder or may not commit); `ticket_finish` with advance waits until it is empty. Answers
  * `{ declarations(run), answer(run, nodeId, call) }`: the tools a run is offered (none without a board link), and
- * what one call does, `{ text, isError }`, the text being what the model reads.
+ * what one call does, `{ text, isError }`, the text being what the model reads. `home`, LittleWhale's home, when
+ * given, is where the board's work folders are (`<home>/boards/<board>/work/<ticket>`): paths under them are made
+ * relative as those under the board's directory are (`relativePaths`); without it, only the directory's are.
  */
-export function boardTools({ boards, uncommitted = null }) {
+export function boardTools({ boards, uncommitted = null, home = null }) {
   // The handler is itself a function (the route handler), so a getter is told apart by what it carries.
   const api = () => (typeof boards?.act === "function" ? boards : boards());
 
@@ -206,6 +263,30 @@ export function boardTools({ boards, uncommitted = null }) {
     const over = Boolean(ticket) && (ticket.arrival !== run.board.arrival || ticket.assignee !== actor || CLOSED.includes(roleOf(ticket.column)));
     return { boardId: id, board, state, actor, ticket, over };
   }
+
+  /** A path as it is given and as its real path, when it has one. */
+  const spellings = async (path) => {
+    if (typeof path !== "string" || !path.startsWith("/")) return [];
+    const found = await realpath(path).catch(() => null);
+    return found && found !== path ? [path, found] : [path];
+  };
+  /** The roots `relativePaths` takes for the run's board: its directory, and its work folders' root. */
+  async function rootsOf(context) {
+    context.roots ??= {
+      directories: await spellings(context.board.source?.folder),
+      workRoots: home ? await spellings(join(home, "boards", context.boardId, "work")) : [],
+    };
+    return context.roots;
+  }
+  /**
+   * Text a team writes on the board, its paths made relative to the project's root; kept as written when the relative
+   * text would pass `limit` (a short root named alone grows into "the project's root"), which the team kept to.
+   */
+  const written = async (context, value, limit) => {
+    if (!value) return value;
+    const relative = relativePaths(value, await rootsOf(context));
+    return relative.length <= limit ? relative : value;
+  };
 
   /** Apply an action as the run's actor; a refusal is the rules' sentence. */
   async function act(context, action) {
@@ -290,8 +371,8 @@ export function boardTools({ boards, uncommitted = null }) {
 
     async ticket_create(context, args) {
       const type = textArg(args, "type", LIMITS.id, true);
-      const title = textArg(args, "title", LIMITS.title, true);
-      const description = textArg(args, "description", LIMITS.description, true);
+      const title = await written(context, textArg(args, "title", LIMITS.title, true), LIMITS.title);
+      const description = await written(context, textArg(args, "description", LIMITS.description, true), LIMITS.description);
       let dependsOn = [];
       if (args.dependsOn !== undefined && args.dependsOn !== null) {
         if (!Array.isArray(args.dependsOn) || !args.dependsOn.every((id) => typeof id === "string" && TICKET_ID.test(id.trim()))) refuse('dependsOn is a list of ticket ids, such as ["T-3"].');
@@ -301,12 +382,15 @@ export function boardTools({ boards, uncommitted = null }) {
       // No column: the rules give the actor's own. The current ticket gives the default parent, its story.
       const { state, events } = await act(context, { type: "create", ticketType: type, title, description, dependsOn, working: context.ticket?.id ?? null });
       const created = state.tickets.find((item) => item.id === events.find((event) => event.type === "created").ticket);
-      return `Created ${created.id} in ${columnName(context.board, created.column)}${created.parent ? `, under ${created.parent}` : ""}.`;
+      const said = `Created ${created.id} in ${columnName(context.board, created.column)}${created.parent ? `, under ${created.parent}` : ""}.`;
+      // An issue filed from the current ticket: the ticket now waits for it, and is still the team's to finish.
+      const working = context.ticket && events.some((event) => event.type === "dependency" && event.ticket === context.ticket.id);
+      return working ? `${said} Your ticket ${context.ticket.id} now waits for ${created.id}, and stays with you: go on (file any other fault as its own issue, write your note), and end with ticket_finish as always.` : said;
     },
 
     async ticket_note(context, args) {
       const ticket = needTicket(context);
-      const text = textArg(args, "text", LIMITS.note, true);
+      const text = await written(context, textArg(args, "text", LIMITS.note, true), LIMITS.note);
       const kind = args.kind ?? "note";
       if (kind !== "note" && kind !== "drift") refuse("kind is note or drift.");
       if (args.on !== undefined && args.on !== null && args.on !== "parent") refuse('on is "parent" or left out.');
@@ -322,7 +406,7 @@ export function boardTools({ boards, uncommitted = null }) {
     async ticket_finish(context, args, { run }) {
       const verdict = textArg(args, "verdict", 20, true);
       if (!VERDICTS.includes(verdict)) refuse(`verdict is one of ${VERDICTS.join(", ")}.`);
-      const note = textArg(args, "note", LIMITS.note, false);
+      const note = await written(context, textArg(args, "note", LIMITS.note, false), LIMITS.note);
       const ticket = needTicket(context);
       const also = idsArg(args, "also", FINISH_LIMITS.also);
       if (also && verdict !== "cancel") refuse("also is only for cancel: it names other tickets you created that are cancelled with this one.");
@@ -342,8 +426,14 @@ export function boardTools({ boards, uncommitted = null }) {
         const why = notCommitted(ticket, await uncommitted(run));
         if (why) refuse(why);
       }
-      let { state } = await act(context, action);
+      let { state, events } = await act(context, action);
       const now = state.tickets.find((item) => item.id === ticket.id);
+      // Advanced while tickets it depends on are not in the branch (the issues the team filed): it went back to wait.
+      const waits = verdict === "advance" ? events.find((event) => event.type === "waits" && event.ticket === ticket.id)?.dependsOn : null;
+      if (waits?.length) {
+        const one = waits.length === 1;
+        return `${ticket.id} is now in ${columnName(context.board, now.column)}: it waits for ${list(waits)}, which ${one ? "is" : "are"} not in the branch yet. Your work on it is over for now: it comes back to you when ${one ? "it is" : "they are"}. End your turn with one line.`;
+      }
       const moved = `${ticket.id} is now in ${columnName(context.board, now.column)}.`;
       const others = (also ?? []).filter((id) => id !== ticket.id);
       if (!others.length) return `${moved} ${STOP}`;
@@ -389,7 +479,7 @@ export function boardTools({ boards, uncommitted = null }) {
     },
 
     async ticket_ask(context, args, { run, session }) {
-      const question = textArg(args, "question", LIMITS.note, true);
+      const question = await written(context, textArg(args, "question", LIMITS.note, true), LIMITS.note);
       const ticket = needTicket(context);
       const { board, state, actor } = context;
       if (ticket.creator === actor) refuse(`You created ${ticket.id} yourself, so there is nobody to ask. Decide, and give your verdict with ticket_finish.`);

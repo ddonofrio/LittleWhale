@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { defaultBoard } from "../public/board.js";
@@ -161,8 +161,31 @@ test("a copy of a board starts with no tickets, and a reset removes every board"
   assert.equal((await call("GET", `/api/boards/${copy.body.id}/tickets`)).body.state.tickets.length, 0);
   assert.equal((await call("POST", "/api/boards", { copyOf: "00000000-0000-4000-8000-000000000000" })).status, 404);
 
-  assert.equal((await call("POST", "/api/reset", {})).status, 200);
-  assert.equal((await ownBoards()).length, 0);
-  await assert.rejects(stat(join(home, "boards")), { code: "ENOENT" });
-  await assert.rejects(readFile(join(home, "boards.json")), { code: "ENOENT" });
+  // A board working in a repository, with a work folder open in it: a linked worktree whose record the repository keeps.
+  const { execFileSync } = await import("node:child_process");
+  const { mkdir, realpath, writeFile } = await import("node:fs/promises");
+  const { workspaces } = await import("../board-workspaces.mjs");
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Pat", GIT_AUTHOR_EMAIL: "pat@example.com", GIT_COMMITTER_NAME: "Pat", GIT_COMMITTER_EMAIL: "pat@example.com" };
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
+  const worktrees = (cwd) => git(cwd, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length;
+  const directory = join(await realpath(await mkdtemp(join(tmpdir(), "littlewhale-reset-project-"))), "project");
+  await mkdir(directory);
+  try {
+    git(directory, "init", "--quiet", "--initial-branch=main");
+    await writeFile(join(directory, "a.txt"), "a\n");
+    git(directory, "add", "--all");
+    git(directory, "commit", "--quiet", "-m", "First");
+    assert.equal((await call("PUT", `/api/boards/${id}/settings`, { source: { folder: directory } })).status, 200);
+    const opened = await workspaces({ home, identity: { name: "Pat", email: "pat@example.com" } }).open(directory, { boardId: id, ticket: { id: "T-2", title: "Task" }, parentBranch: "main" });
+    assert.equal(opened.error, undefined, opened.error);
+    assert.equal(worktrees(directory), 2);
+
+    assert.equal((await call("POST", "/api/reset", {})).status, 200);
+    assert.equal((await ownBoards()).length, 0);
+    await assert.rejects(stat(join(home, "boards")), { code: "ENOENT" });
+    await assert.rejects(readFile(join(home, "boards.json")), { code: "ENOENT" });
+    assert.equal(worktrees(directory), 1, "the reset closed the work folder through git before deleting it");
+  } finally {
+    await rm(dirname(directory), { recursive: true, force: true });
+  }
 });

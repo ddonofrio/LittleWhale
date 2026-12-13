@@ -353,10 +353,12 @@ test("every row of the context map launches the team it names, fresh or resumed,
   assert.deepEqual([forward.options.branch, forward.options.into], ["kanban/T-2", "kanban/T-1"]);
   assert.equal((await ticket(boards, "T-2")).column, "merged");
   assert.ok(workspaces.calls.some((item) => item.name === "close" && item.options.ticketId === "T-2" && item.options.keepBranch === true));
-  // 5 for QA, then 7: QA finds a bug and files an issue in the same call; its context is saved with it.
+  // 5 for QA, then 7: QA finds a bug, files an issue, and advances its ticket in the same call, which sends the ticket
+  // back to wait for the issue; its context is saved with the issue.
   call = launched();
   assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["qa", "T-3", "fresh"]);
   await act(boards, { type: "create", actor: "qa", working: "T-3", ticketType: "issue", title: "Planets fall into the sun", description: "After ten orbits." });
+  await act(boards, { type: "advance", actor: "qa", ticket: "T-3" });
   const qaRun = launched().run;
   await finish();
   assert.deepEqual((await ticket(boards, "T-6")).snapshots.qa, { session: qaRun.sessions.lead, run: qaRun.id });
@@ -1986,4 +1988,210 @@ test("a board deleted while a work folder is set up stops the setup, and the del
   await rigged.pump.beforeDelete(await rigged.boards.readBoard(BOARD));
   assert.equal(seen.signal.aborted, true);
   assert.equal(rigged.runs.launches.length, launched);
+});
+
+/** Workspaces that hold branches as git does, and record `update`, answering `updated` for every call. */
+function updatingWorkspaces(updated = "forward") {
+  const spaces = holdingWorkspaces();
+  spaces.update = async (folder, options) => {
+    spaces.calls.push({ name: "update", folder, options: structuredClone(options) });
+    return { updated };
+  };
+  return spaces;
+}
+
+test("before a call in a ticket's work folder, the board brings it up to date with the branch it was cut from, and the message says so", async () => {
+  const workspaces = updatingWorkspaces("merged");
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces });
+  const { boards, runs, settle } = rigged;
+  await groomedInto(rigged, ["Doc"], "docs");
+  // The writer takes its task: its folder is brought up to date with the story's branch first.
+  let call = runs.last();
+  assert.deepEqual([call.body.board.actor, call.body.board.ticket], ["writer", "T-2"]);
+  const first = workspaces.calls.find((item) => item.name === "update");
+  assert.deepEqual([first.options.boardId, first.options.ticket.id, first.options.parentBranch], [BOARD, "T-2", "kanban/T-1"]);
+  assert.ok(workspaces.calls.findIndex((item) => item.name === "update") > workspaces.calls.findIndex((item) => item.name === "open"), "after the folder is opened");
+  assert.ok(call.body.message.text.includes("\nYour work folder now has everything merged into kanban/T-1 so far.\n"), call.body.message.text);
+  // Its creator's review, in the task's own folder: brought up to date too, and told what the work started from.
+  await act(boards, { type: "advance", actor: "writer", ticket: "T-2" });
+  runs.end(call.run.id);
+  await settle();
+  call = runs.last();
+  assert.deepEqual([call.body.board.actor, call.body.board.ticket], ["architect", "T-2"]);
+  assert.equal(workspaces.calls.filter((item) => item.name === "update").length, 2);
+  assert.ok(call.body.message.text.includes("Branch: kanban/T-2\nBase: kanban/T-1\n"), call.body.message.text);
+  assert.ok(call.body.message.text.includes("git diff kanban/T-1...kanban/T-2"));
+  assert.ok(call.body.message.text.includes("Your work folder now has everything merged into kanban/T-1 so far."));
+});
+
+test("a work folder that could not be brought up to date is said so, and the call goes on there; a failure is logged and the call goes on", async () => {
+  const workspaces = updatingWorkspaces("conflict");
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces });
+  await groomedInto(rigged, ["Doc"], "docs");
+  assert.ok(rigged.runs.last().body.message.text.includes("Your work folder could not be brought up to date with kanban/T-1 (it conflicts with your commits); it is as you left it."));
+  const failing = holdingWorkspaces();
+  failing.update = async () => ({ error: "git merge failed in /x: boom" });
+  home = join(root, `home-${++count}`);
+  await mkdir(home, { recursive: true });
+  const again = await rig({ board: withoutActors("pm", "viability"), workspaces: failing });
+  await groomedInto(again, ["Doc"], "docs");
+  assert.deepEqual([again.runs.last().body.board.actor, again.runs.last().body.board.ticket], ["writer", "T-2"]);
+  assert.ok(!again.runs.last().body.message.text.includes("Your work folder"));
+  assert.ok(again.logged.some((line) => line.includes("could not bring the work of T-2 up to date with kanban/T-1: git merge failed")), again.logged.join("\n"));
+});
+
+test("a ticket that went back to wait for the issues its team filed comes back to that team, told so, and its earlier call is not one without a verdict", async () => {
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces: updatingWorkspaces("forward") });
+  const { boards, runs, settle } = rigged;
+  await groomedInto(rigged, ["Check the page"], "qa");
+  let call = runs.last();
+  assert.deepEqual([call.body.board.actor, call.body.board.ticket], ["qa", "T-2"]);
+  await act(boards, { type: "create", actor: "qa", working: "T-2", ticketType: "issue", title: "Four buttons", description: "The toolbar has four." });
+  await act(boards, { type: "note", actor: "qa", ticket: "T-2", note: "Five checks; the toolbar failed, filed as T-3." });
+  await act(boards, { type: "advance", actor: "qa", ticket: "T-2" });
+  runs.end(call.run.id);
+  await settle();
+  await drive(rigged, async ({ actor, ticket: id }) => (actor === "developer" || actor === "reviewer" ? { type: "advance", ticket: id } : actor === "qa" && id === "T-3" ? { type: "approve", ticket: id } : null), async () => runs.last().body.board.actor === "qa" && runs.last().body.board.ticket === "T-2");
+  call = runs.last();
+  const text = call.body.message.text;
+  assert.equal(text.split("\n")[1], "A ticket to take: T-2, a qa ticket. It came back to you: you checked it before and filed T-3, which is now fixed and in your branch. Check again what failed then, on the work as it is now; your notes below say what you found.");
+  assert.ok(text.includes("Five checks; the toolbar failed, filed as T-3."));
+  assert.ok(!text.includes("An earlier call"), text);
+  assert.ok(text.includes("Your work folder now has everything merged into kanban/T-1 so far."));
+});
+
+test("closing every board's work, as a reset does first, leaves the person's repository no record of a work folder", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { realpath } = await import("node:fs/promises");
+  const { workspaces: realWorkspaces } = await import("../board-workspaces.mjs");
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Pat", GIT_AUTHOR_EMAIL: "pat@example.com", GIT_COMMITTER_NAME: "Pat", GIT_COMMITTER_EMAIL: "pat@example.com" };
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
+  const directory = join(await realpath(root), `project-${count}`);
+  await mkdir(directory);
+  git(directory, "init", "--quiet", "--initial-branch=main");
+  await writeFile(join(directory, "a.txt"), "a\n");
+  git(directory, "add", "--all");
+  git(directory, "commit", "--quiet", "-m", "First");
+  const spaces = realWorkspaces({ home, identity: { name: "Pat", email: "pat@example.com" } });
+  const opened = await spaces.open(directory, { boardId: BOARD, ticket: { id: "T-2", title: "Task" }, parentBranch: "main" });
+  assert.equal(opened.error, undefined, opened.error);
+  await writeFile(join(opened.folder, "left.txt"), "left\n");
+  const rigged = await rig({ board: definition({ source: { folder: directory, base: "", setup: "" }, actors: withoutActors("pm").actors }), workspaces: spaces, start: false });
+  t.after(() => rigged.pump.stop());
+  assert.equal(git(directory, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length, 2);
+  await rigged.pump.closeAllWork();
+  assert.equal(git(directory, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length, 1);
+  assert.equal(git(directory, "branch", "--list", "kanban/T-2-task"), "kanban/T-2-task", "the branch stays");
+  // A board that never made a work folder, and one with no directory, are left alone.
+  await rigged.pump.closeAllWork();
+  assert.deepEqual(rigged.logged.filter((line) => line.startsWith("resetting")), []);
+});
+
+test("a reset halts the pump before it closes the work: a folder being opened is closed with the rest, and nothing new starts", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { realpath } = await import("node:fs/promises");
+  const { workspaces: realWorkspaces } = await import("../board-workspaces.mjs");
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Pat", GIT_AUTHOR_EMAIL: "pat@example.com", GIT_COMMITTER_NAME: "Pat", GIT_COMMITTER_EMAIL: "pat@example.com" };
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
+  const worktrees = (cwd) => git(cwd, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length;
+  const directory = join(await realpath(root), `project-${count}`);
+  await mkdir(directory);
+  git(directory, "init", "--quiet", "--initial-branch=main");
+  await writeFile(join(directory, "a.txt"), "a\n");
+  git(directory, "add", "--all");
+  git(directory, "commit", "--quiet", "-m", "First");
+  // The real workspaces, whose `open` waits for the test before it runs git: a look is caught in the middle of it.
+  const spaces = realWorkspaces({ home, identity: { name: "Pat", email: "pat@example.com" } });
+  let entered;
+  const inOpen = new Promise((resolve) => (entered = resolve));
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const open = spaces.open;
+  spaces.open = async (...args) => {
+    entered();
+    await gate;
+    return open(...args);
+  };
+  const rigged = await rig({ board: definition({ source: { folder: directory, base: "", setup: "" }, actors: withoutActors("pm", "viability").actors }), workspaces: spaces });
+  t.after(() => {
+    release();
+    return rigged.pump.stop();
+  });
+  const { boards, runs, pump, settle } = rigged;
+  await act(boards, story("Orbits"));
+  await move(boards, "T-1", "refinement");
+  await settle();
+  await act(boards, { type: "create", actor: "architect", working: "T-1", parent: "T-1", ticketType: "development", title: "Task" });
+  await act(boards, { type: "advance", actor: "architect", ticket: "T-1" });
+  const launched = runs.launches.length;
+  runs.end(runs.last().run.id);
+  await inOpen;
+  // The reset: the pump halted at once, the runs stopped (a change the pump hears), then the work closed.
+  pump.halt();
+  await act(boards, story("After the halt"));
+  pump.kick(BOARD);
+  const closing = pump.closeAllWork();
+  setTimeout(release, 50);
+  await closing;
+  await pump.reset();
+  await settle();
+  assert.equal(worktrees(directory), 1, git(directory, "worktree", "list"));
+  assert.equal(runs.launches.length, launched, "nothing was launched after the halt");
+});
+
+test("a halted pump looks at nothing and launches nothing until its reset ends, and works again after", async () => {
+  const rigged = await rig({ board: withoutActors("pm") });
+  const { boards, runs, pump, settle } = rigged;
+  pump.halt();
+  await act(boards, story("Orbits"));
+  await pump.kick(BOARD);
+  await settle();
+  assert.equal(runs.launches.length, 0);
+  assert.deepEqual(rigged.workspaces.calls, []);
+  await pump.reset();
+  await act(boards, story("Moons"));
+  await settle();
+  assert.equal(runs.launches.length, 1);
+  assert.equal(runs.last().body.board.ticket, "T-1");
+  await pump.stop();
+});
+
+test("a creator's review whose ticket's parent has no branch compares with the nearest branch above it, else the base, as the work was cut", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const workspaces = updatingWorkspaces("forward");
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces });
+  const { boards, runs, settle } = rigged;
+  await groomedInto(rigged, ["Doc"], "docs");
+  const call = runs.last();
+  assert.deepEqual([call.body.board.actor, call.body.board.ticket], ["writer", "T-2"]);
+  await act(boards, { type: "advance", actor: "writer", ticket: "T-2" });
+  // The story's branch is no longer recorded: the nearest branch above the task is then the base.
+  const file = join(home, "boards", BOARD, "state.json");
+  const stored = JSON.parse(await readFile(file, "utf8"));
+  delete stored.tickets.find((item) => item.id === "T-1").branch;
+  await writeState(file, stored);
+  runs.end(call.run.id);
+  await settle();
+  const review = runs.last();
+  assert.deepEqual([review.body.board.actor, review.body.board.ticket], ["architect", "T-2"]);
+  assert.ok(review.body.message.text.includes("Branch: kanban/T-2\nBase: main\n"), review.body.message.text);
+  assert.equal(workspaces.calls.filter((item) => item.name === "update").at(-1).options.parentBranch, "main");
+});
+
+test("a ticket whose team filed an issue and ended its call without a verdict comes back to it told that the issue is fixed, as after an advance", async () => {
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces: updatingWorkspaces("forward") });
+  const { boards, runs, settle } = rigged;
+  await groomedInto(rigged, ["Check the page"], "qa");
+  let call = runs.last();
+  assert.deepEqual([call.body.board.actor, call.body.board.ticket], ["qa", "T-2"]);
+  await act(boards, { type: "create", actor: "qa", working: "T-2", ticketType: "issue", title: "Four buttons", description: "The toolbar has four." });
+  await act(boards, { type: "note", actor: "qa", ticket: "T-2", note: "Five checks; the toolbar failed, filed as T-3." });
+  runs.end(call.run.id);
+  await settle();
+  assert.ok((await boards.readTicket(BOARD, "T-2")).notes.some((note) => Array.isArray(note.waits) && note.waits.join() === "T-3"));
+  await drive(rigged, async ({ actor, ticket: id }) => (actor === "developer" || actor === "reviewer" ? { type: "advance", ticket: id } : actor === "qa" && id === "T-3" ? { type: "approve", ticket: id } : null), async () => runs.last().body.board.actor === "qa" && runs.last().body.board.ticket === "T-2");
+  call = runs.last();
+  const text = call.body.message.text;
+  assert.equal(text.split("\n")[1], "A ticket to take: T-2, a qa ticket. It came back to you: you checked it before and filed T-3, which is now fixed and in your branch. Check again what failed then, on the work as it is now; your notes below say what you found.");
+  assert.ok(!text.includes("An earlier call"), text);
 });

@@ -894,3 +894,121 @@ test("the setup command runs only in a board's work folder", async (t) => {
   assert.match(answer.error, /is not a board's work folder/);
   assert.equal(existsSync(join(dir, "no.txt")), false);
 });
+
+/** A story's branch with a work folder, and a task's work folder cut from it: `{ story, task }`, each `{ branch, folder }`. */
+async function storyAndTask(dir, ws) {
+  await personRepo(dir);
+  const story = await ws.open(dir, { boardId: "dev", ticket: { id: "T-1", title: "Story" }, parentBranch: null });
+  const task = await ws.open(dir, { boardId: "dev", ticket: { id: "T-2", title: "Task" }, parentBranch: story.branch });
+  return { story, task };
+}
+const TASK = { id: "T-2", title: "Task" };
+
+test("update: a work folder already up to date with the branch it was cut from is left as it is", async (t) => {
+  const { dir, ws } = await place(t);
+  const { story, task } = await storyAndTask(dir, ws);
+  const head = sh(task.folder, "rev-parse", "HEAD");
+  assert.deepEqual(await ws.update(dir, { boardId: "dev", ticket: TASK, parentBranch: story.branch }), { updated: null });
+  await commitIn(task.folder, "own.txt", "own\n");
+  assert.deepEqual(await ws.update(dir, { boardId: "dev", ticket: TASK, parentBranch: story.branch }), { updated: null });
+  assert.notEqual(sh(task.folder, "rev-parse", "HEAD"), head);
+});
+
+test("update: a branch with no commit of its own is moved forward to the branch it was cut from, and its folder follows", async (t) => {
+  const { dir, ws } = await place(t);
+  const { story, task } = await storyAndTask(dir, ws);
+  await commitIn(story.folder, "fix.txt", "fixed\n");
+  assert.deepEqual(await ws.update(dir, { boardId: "dev", ticket: TASK, parentBranch: story.branch }), { updated: "forward" });
+  assert.equal(sh(task.folder, "rev-parse", "HEAD"), sh(dir, "rev-parse", story.branch));
+  assert.equal(await readFile(join(task.folder, "fix.txt"), "utf8"), "fixed\n");
+  assert.equal(sh(task.folder, "status", "--porcelain"), "");
+});
+
+test("update: a branch with commits of its own gets the other branch merged in, a merge commit by LittleWhale that says what it is", async (t) => {
+  const { dir, ws } = await place(t);
+  const { story, task } = await storyAndTask(dir, ws);
+  await commitIn(task.folder, "own.txt", "own\n");
+  await commitIn(story.folder, "fix.txt", "fixed\n");
+  const own = sh(task.folder, "rev-parse", "HEAD");
+  assert.deepEqual(await ws.update(dir, { boardId: "dev", ticket: TASK, parentBranch: story.branch }), { updated: "merged" });
+  assert.equal(sh(task.folder, "rev-parse", "HEAD^1"), own);
+  assert.equal(sh(task.folder, "rev-parse", "HEAD^2"), sh(dir, "rev-parse", story.branch));
+  assert.equal(sh(task.folder, "log", "-1", "--format=%an <%ae>|%cn <%ce>"), `${LITTLEWHALE.name} <${LITTLEWHALE.email}>|${LITTLEWHALE.name} <${LITTLEWHALE.email}>`);
+  assert.equal(sh(task.folder, "log", "-1", "--format=%s"), `Merge ${story.branch} into ${task.branch}`);
+  assert.match(sh(task.folder, "log", "-1", "--format=%b"), /Kanban board/);
+  assert.equal(await readFile(join(task.folder, "fix.txt"), "utf8"), "fixed\n");
+  assert.equal(await readFile(join(task.folder, "own.txt"), "utf8"), "own\n");
+  assert.equal(sh(task.folder, "status", "--porcelain"), "");
+  // What the work changed is still only its own, compared with the branch it was cut from.
+  assert.equal(sh(task.folder, "diff", "--name-only", `${story.branch}...HEAD`), "own.txt");
+});
+
+test("update: a merge that does not go cleanly is taken back whole, and the folder is left as it was", async (t) => {
+  const { dir, ws } = await place(t);
+  const { story, task } = await storyAndTask(dir, ws);
+  await commitIn(task.folder, "app.txt", "task\n");
+  await commitIn(story.folder, "app.txt", "story\n");
+  const head = sh(task.folder, "rev-parse", "HEAD");
+  assert.deepEqual(await ws.update(dir, { boardId: "dev", ticket: TASK, parentBranch: story.branch }), { updated: "conflict" });
+  assert.equal(sh(task.folder, "rev-parse", "HEAD"), head);
+  assert.equal(sh(task.folder, "status", "--porcelain"), "");
+  assert.equal(existsSync(join(sh(task.folder, "rev-parse", "--absolute-git-dir"), "MERGE_HEAD")), false);
+  assert.equal(await readFile(join(task.folder, "app.txt"), "utf8"), "task\n");
+});
+
+test("update: a folder with changes not committed, or an operation left half way, is held as it is; a forward that touches nothing of it goes on", async (t) => {
+  const { dir, ws } = await place(t);
+  const { story, task } = await storyAndTask(dir, ws);
+  await commitIn(story.folder, "fix.txt", "fixed\n");
+  // An untouched change: the forward goes on, and the change stays.
+  await writeFile(join(task.folder, "notes.txt"), "mine\n");
+  assert.deepEqual(await ws.update(dir, { boardId: "dev", ticket: TASK, parentBranch: story.branch }), { updated: "forward" });
+  assert.equal(await readFile(join(task.folder, "notes.txt"), "utf8"), "mine\n");
+  // A change to a file the forward would touch: held, nothing moved.
+  await commitIn(story.folder, "app.txt", "story\n");
+  await writeFile(join(task.folder, "app.txt"), "dirty\n");
+  const head = sh(task.folder, "rev-parse", "HEAD");
+  assert.deepEqual(await ws.update(dir, { boardId: "dev", ticket: TASK, parentBranch: story.branch }), { updated: "held" });
+  assert.equal(sh(task.folder, "rev-parse", "HEAD"), head);
+  assert.equal(await readFile(join(task.folder, "app.txt"), "utf8"), "dirty\n");
+  // Commits of its own and a change not committed: no merge is made over it.
+  await writeFile(join(task.folder, "app.txt"), "one\n");
+  await commitIn(task.folder, "own.txt", "own\n");
+  await writeFile(join(task.folder, "own.txt"), "changed\n");
+  const mine = sh(task.folder, "rev-parse", "HEAD");
+  assert.deepEqual(await ws.update(dir, { boardId: "dev", ticket: TASK, parentBranch: story.branch }), { updated: "held" });
+  assert.equal(sh(task.folder, "rev-parse", "HEAD"), mine);
+  assert.equal(await readFile(join(task.folder, "own.txt"), "utf8"), "changed\n");
+});
+
+test("update: a folder in the middle of a merge is held, the merge left as it stands", async (t) => {
+  const { dir, ws } = await place(t);
+  const { story, task } = await storyAndTask(dir, ws);
+  await commitIn(task.folder, "app.txt", "task\n");
+  await commitIn(story.folder, "app.txt", "story\n");
+  shFails(task.folder, "merge", "--quiet", story.branch);
+  const gitDir = sh(task.folder, "rev-parse", "--absolute-git-dir");
+  assert.equal(existsSync(join(gitDir, "MERGE_HEAD")), true);
+  await commitIn(story.folder, "more.txt", "more\n");
+  assert.deepEqual(await ws.update(dir, { boardId: "dev", ticket: TASK, parentBranch: story.branch }), { updated: "held" });
+  assert.equal(existsSync(join(gitDir, "MERGE_HEAD")), true);
+});
+
+test("update: a branch with no work folder, or one the person's directory has checked out, is not touched; a missing branch is an error", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  const story = await ws.open(dir, { boardId: "dev", ticket: { id: "T-1", title: "Story" }, parentBranch: null });
+  await ws.branch(dir, { ticket: TASK, parentBranch: story.branch });
+  await commitIn(story.folder, "fix.txt", "fixed\n");
+  const before = sh(dir, "rev-parse", "kanban/T-2-task");
+  assert.deepEqual(await ws.update(dir, { boardId: "dev", ticket: TASK, parentBranch: story.branch }), { updated: null });
+  assert.equal(sh(dir, "rev-parse", "kanban/T-2-task"), before);
+  assert.match((await ws.update(dir, { boardId: "dev", ticket: TASK, parentBranch: "nope" })).error, /nope/);
+  // The person checked the branch out in their own directory: it is theirs there, and nothing is merged into it.
+  sh(dir, "checkout", "--quiet", "kanban/T-2-task");
+  const status = sh(dir, "status", "--porcelain");
+  assert.deepEqual(await ws.update(dir, { boardId: "dev", ticket: TASK, parentBranch: story.branch }), { updated: null });
+  assert.equal(sh(dir, "rev-parse", "HEAD"), before);
+  assert.equal(sh(dir, "rev-parse", "--abbrev-ref", "HEAD"), "kanban/T-2-task");
+  assert.equal(sh(dir, "status", "--porcelain"), status);
+});
