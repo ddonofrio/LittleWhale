@@ -64,6 +64,9 @@ function providerIdsOf(harness, swarms, agents) {
   return [...ids];
 }
 
+/** Why an opening fails when its run's nodes were closed meanwhile. */
+const CLOSED_WHILE_OPENING = "The run's harnesses were closed while this one opened.";
+
 /**
  * @param {object} options
  * @param {() => Promise<object>} options.engine  the server's engine; rejects when it cannot start
@@ -274,7 +277,7 @@ export function createRunNodes({
     });
     if ((generations.get(run.id) ?? 0) !== generation) {
       await node.close().catch(() => {});
-      throw new Error("The run's harnesses were closed while this one opened.");
+      throw new Error(CLOSED_WHILE_OPENING);
     }
     for (const text of notes) notice(text);
     if (heldRuns.has(run.id)) node.holdSchedules?.(true);
@@ -303,12 +306,23 @@ export function createRunNodes({
     const generation = generations.get(run.id) ?? 0;
     return registerOpening(
       id,
-      (async () => {
-        const entry = await openEntry(run, workflowNode, { fresh, generation });
-        entries.set(id, entry);
-        return entry;
-      })(),
+      (async () => keepUnlessClosed(run, id, generation, await openEntry(run, workflowNode, { fresh, generation })))(),
     );
+  }
+
+  /**
+   * Keep a node that has just opened as its run's open node, unless the run's nodes were closed while it opened
+   * (a restart, a stop, a move): `openEntry` checks that before it saves the session, but a close may still fall
+   * between that check and here, and a node kept then would outlive the close and take the restarted run's work
+   * into the conversation the restart was meant to end. Such a node is closed, and the opening fails.
+   */
+  async function keepUnlessClosed(run, id, generation, entry) {
+    if ((generations.get(run.id) ?? 0) !== generation) {
+      await entry.node.close().catch(() => {});
+      throw new Error(CLOSED_WHILE_OPENING);
+    }
+    entries.set(id, entry);
+    return entry;
   }
 
   /** A message's attachments as `node.send` takes them: images and files' texts. */
@@ -351,10 +365,8 @@ export function createRunNodes({
           return null;
         });
         if (moved) onTraceSetAside(run.id, workflowNode.id, traceFile(folder, workflowNode.id));
-        if ((generations.get(run.id) ?? 0) !== generation) throw new Error("The run's harnesses were closed while this one opened.");
-        const entry = await openEntry(run, workflowNode, { fresh: true, generation });
-        entries.set(id, entry);
-        return entry;
+        if ((generations.get(run.id) ?? 0) !== generation) throw new Error(CLOSED_WHILE_OPENING);
+        return keepUnlessClosed(run, id, generation, await openEntry(run, workflowNode, { fresh: true, generation }));
       })(),
     );
   }
@@ -583,6 +595,8 @@ export function createRunNodes({
   async function close(runId) {
     generations.set(runId, (generations.get(runId) ?? 0) + 1);
     for (const id of [...deferred.keys()]) if (id.startsWith(`${runId}:`)) deferred.delete(id);
+    // An opening in flight closes its own node when it sees the run was closed; the run's next open must not wait for it.
+    for (const id of [...opening.keys()]) if (id.startsWith(`${runId}:`)) opening.delete(id);
     for (const [id, work] of activity) {
       if (!id.startsWith(`${runId}:`)) continue;
       work.interrupted = true;

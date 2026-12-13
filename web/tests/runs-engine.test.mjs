@@ -150,10 +150,13 @@ async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow =
     home,
     readJson: async (req) => req.body ?? null,
     json: (res, status, value) => Object.assign(res, { status, value }),
+    // As the server writes its state: a whole file or none. The runs API reads the list outside its queue of
+    // writes, so a file written in place could be read empty, and the run it holds taken for gone.
     writeState: async (file, value) => {
-      const { mkdir, writeFile } = await import("node:fs/promises");
+      const { mkdir, rename, writeFile } = await import("node:fs/promises");
       await mkdir(join(file, ".."), { recursive: true });
-      await writeFile(file, JSON.stringify(value));
+      await writeFile(`${file}.tmp`, JSON.stringify(value));
+      await rename(`${file}.tmp`, file);
     },
     serialize: (task) => (writing = writing.catch(() => {}).then(task)),
     readWorkflows: async () => [workflow],
