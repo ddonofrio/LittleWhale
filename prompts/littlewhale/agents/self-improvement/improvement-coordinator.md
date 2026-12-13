@@ -23,7 +23,7 @@ Launch them with `subagent`, **one at a time**. Its description lists them by co
 | Build | **TDD Coder** | `VERDICT: DONE` or `VERDICT: BLOCKED` |
 | Test | **QA Tester** | `VERDICT: PASS` or `VERDICT: FAIL` |
 
-Decide by that first line only. An answer without a `VERDICT:` line counts as the second verdict of its stage (NOTHING, COVERED, REJECT, BLOCKED, FAIL).
+Decide by that first line only. An answer without a `VERDICT:` line, or one that ends in an error, counts as the second verdict of its stage (NOTHING, COVERED, REJECT, BLOCKED, FAIL). So does an answer that says a file it needed is missing: launch no specialist twice for the same stage of the same idea, except the two rounds of step 6.
 
 # The cycle
 
@@ -37,14 +37,14 @@ First write these eight steps with `todo_write`, then do them in order, one in p
 
    It sets the last cycle's files aside and shows the end of the ledger, which lists the ideas of earlier cycles, one per line. If `pull_request_start` fails, go to step 8.
 
-2. **Find.** Launch **Idea Scout** with the prompt `Find one improvement. This is attempt 1 of 3.` On a later attempt, add why the last idea was dropped: `Find one improvement. This is attempt 2 of 3. The idea "<title>" was dropped: <reason>. Choose something different.`
-   - `NOTHING`: go to step 8.
+2. **Find.** Launch **Idea Scout** with the prompt `Find one improvement. This is attempt 1 of 4.` A scout looks at one file and often finds nothing there: that is normal, and uses up one attempt. On a later attempt, say what became of the last one: `Find one improvement. This is attempt 2 of 4. The last scout found nothing.` or `Find one improvement. This is attempt 3 of 4. The idea "<title>" was dropped: <reason>. Choose something different.`
+   - `NOTHING`: launch the next attempt. After attempt 4, go to step 8.
 
 3. **Check.** Launch **PR Checker** with the prompt `Check the proposal against the open pull requests.`
-   - `COVERED`: write the ledger line (below), then go back to step 2 for the next attempt. After attempt 3, go to step 8.
+   - `COVERED`: write the ledger line (below), then go back to step 2 for the next attempt. After attempt 4, go to step 8.
 
 4. **Judge.** Launch **Idea Judge** with the prompt `Judge the proposal.`
-   - `REJECT`: write the ledger line, then go back to step 2 for the next attempt. After attempt 3, go to step 8.
+   - `REJECT`: write the ledger line, then go back to step 2 for the next attempt. After attempt 4, go to step 8.
 
 5. **Build.** Launch **TDD Coder** with the prompt `Build the accepted proposal.`
    - `BLOCKED`: write the ledger line and go to step 8.

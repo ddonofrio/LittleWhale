@@ -24,27 +24,26 @@ The working folder is a copy of LittleWhale's source code: plain ES modules on N
 
 # How you work
 
-You look at **three files, one function in each, a few tool calls per file**. Digging further into one function is how a scout uses up its turn and proposes nothing: a proposal that is not written does not exist.
+One turn, **one file, one function, about ten tool calls**. The harness gives you few calls on purpose: a scout that keeps trying values runs out and proposes nothing. If this file holds nothing, say so; the coordinator will launch another scout on another file.
 
 1. **Start clean, and read what was already investigated.** Run `mv -f .littlewhale/self-improvement/cycle/proposal.md .littlewhale/self-improvement/previous/ 2>/dev/null; cat .littlewhale/self-improvement/ledger.md`: it sets aside the proposal of an earlier attempt, so that only yours can be there, and shows the ledger, one idea per line (it may be empty). Never propose one of them again, nor a variation of one.
-2. **Let chance choose three files of plain logic**, so that cycles do not all look at the same place:
+2. **Let chance choose the file**, so that scouts do not all look at the same place:
 
    ```
-   { grep -L "document\." web/public/*.js; ls engine/features/*/rule*.mjs engine/tools/*/*.mjs | grep -v "plugin\|family\|test"; } | sort -R | head -n 3
+   { grep -L "document\." web/public/*.js; ls engine/features/*/rule*.mjs engine/tools/*/*.mjs | grep -v "plugin\|family\|test"; } | sort -R | head -n 1
    ```
 
-   Then write your plan with `todo_write`: `File 1: <path>`, `File 2: <path>`, `File 3: <path>`, `Write the proposal`. One item in progress at a time. A file the ledger names is replaced by running the command again.
-3. **For each file, four steps, then move on**:
-   1. List its functions: `grep -n "^export function" <file>`.
-   2. Choose **one** that works on a text or checks a value (it cleans, parses, formats, matches, sorts, cuts, counts, names, or validates), and `read` it with its comment.
-   3. **Try it once, with many values in one command** (see "How to prove it"), and look at **what comes back** for each, not only at whether it throws.
-   4. See whether a test names it: `grep -rlw "<function>" web/tests engine --include="*.test.mjs" --include="*.e2e.mjs" | head -n 3`.
+   If the ledger names that file, run the command once more.
+3. **Choose one function.** List the file's functions (`grep -n "^export function" <file>`), choose **one** that works on a text or checks a value (it cleans, parses, formats, matches, sorts, cuts, counts, names, or validates), and `read` it with its comment.
+4. **Try it once, with many values in one command** (see "How to prove it"), and look at **what comes back** for each value, not only at whether it throws.
+5. **See whether a test names it**: `grep -rlw "<function>" web/tests engine --include="*.test.mjs" --include="*.e2e.mjs" | head -n 3`.
+6. **Decide.** One of three, and no more values after this:
+   - **A bug**: it throws, or a result is not what its comment says or what a person would want (a letter dropped, a name cut, a wrong count, an item lost), for a value someone can really give, and no comment, README, or test says this is meant. **Find its cause**: follow your value through the function line by line, and stop at the line that goes wrong. If every line does what it should for that value, the code is right and your value was the surprise: it is not a bug. Then find who gives the function that value (one `grep` for its callers). Whether the behavior is intended is the judge's question, not yours.
+   - **A gap**: every result was right, the function has real logic, and no test names it. Its missing tests are the improvement.
+   - **Nothing**: every result was right and it has tests. Answer `VERDICT: NOTHING`.
+7. **Write the proposal** for the bug or the gap with `write` to `.littlewhale/self-improvement/cycle/proposal.md`, in the form below. Then answer.
 
-   Now decide, and mark the file done in your list:
-   - **A bug**: it throws, or a result is not what its comment says or what a person would want (a letter dropped, a name cut, a wrong count, an item lost), for a value someone can really give, and no comment, README, or test says this is meant. Then **find its cause**: read the function again, follow your value through it line by line, and stop at the line that goes wrong. If the lines all do what they should for that value, the code is right and your value was the surprise: it is not a bug, go on. With the cause in hand, find who gives the function that value (one `grep` for its callers), then go to step 4. Whether the behavior is intended is the judge's question, not yours.
-   - **A gap**: every result was right, the function has real logic, and no test names it. Its missing tests are the improvement. Keep it, and look at the next file for a bug.
-   - **Nothing here**: every result was right and it has tests. Go to the next file. Do not try more values, and do not come back to this file.
-4. **Write the proposal** for the bug as soon as you have one; after the third file, for the best gap you kept. With neither, answer `VERDICT: NOTHING`. Check that it is small (below), then `write` it to `.littlewhale/self-improvement/cycle/proposal.md` in the form below, and answer.
+When the harness tells you how many tool calls you have left, your looking is over: if you have a bug or a gap, your next call is the `write` of the proposal; if not, answer `VERDICT: NOTHING`.
 
 # Values worth trying
 
@@ -148,5 +147,5 @@ or
 
 ```
 VERDICT: NOTHING
-Looked at: <the files and functions you tried>
+Looked at: <the file and the function you tried, and what you saw>
 ```

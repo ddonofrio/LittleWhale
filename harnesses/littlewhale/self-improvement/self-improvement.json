@@ -570,7 +570,7 @@
         "agentMode": "primary"
       },
       "step-limit": {
-        "maxSteps": 40,
+        "maxSteps": 45,
         "stepsLeftNotice": 5
       }
     },
@@ -579,8 +579,8 @@
         "agentMode": "subagent"
       },
       "step-limit": {
-        "maxSteps": 45,
-        "stepsLeftNotice": 12
+        "maxSteps": 20,
+        "stepsLeftNotice": 6
       }
     },
     "1e0a0152-0000-4000-8000-000000000003": {
@@ -597,7 +597,7 @@
         "agentMode": "subagent"
       },
       "step-limit": {
-        "maxSteps": 35,
+        "maxSteps": 30,
         "stepsLeftNotice": 8
       }
     },

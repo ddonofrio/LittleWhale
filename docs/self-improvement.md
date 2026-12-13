@@ -2,7 +2,7 @@
 
 Self-Improvement is a workflow that improves LittleWhale itself. You launch it once and it runs until you stop it: in each cycle a team of six agents finds one small improvement in LittleWhale's code, makes sure no open pull request already covers it, builds it test-first, tests it, and publishes it as a [pull request](pull-requests.md) for you to review. Then the next cycle starts.
 
-It is not a special mode: it is a run of a predefined workflow on the same engine as any other, so everything its agents think and do is in the run's journal and trace. It is written for small models: each agent has one job, a short procedure, and a fixed form for its answer, and they hand their work to each other through files rather than through long messages.
+It is not a special mode: it is a run of a predefined workflow on the same engine as any other, so everything its agents think and do is in the run's journal and trace. It is written for small models: each agent has one job, a short procedure, a step budget of its own, and a fixed form for its answer, and they hand their work to each other through files rather than through long messages.
 
 ## Before you start
 
@@ -32,14 +32,14 @@ The workflow is one harness, **Self-Improvement**, with an arrow to itself that 
 
 | Stage | Agent | What it does | It answers |
 |---|---|---|---|
-| Find | **Idea Scout** | Reads the ledger of ideas already investigated, chooses one hunting ground (edge cases in plain functions, promises the code does not keep, messages that do not help, input wrongly accepted, known gaps), collects up to three candidates, and **proves** the best one by running the code. It writes a proposal with the evidence, the effort, and the benefit | `PROPOSAL` or `NOTHING` |
+| Find | **Idea Scout** | Reads the ledger of ideas already investigated, lets chance choose one file of plain logic, and tries one of its functions with the values people, clients, models, and files really give it. It proposes a **bug** only when it saw it, can name the line that causes it, and can say who meets it; a function that behaves but has no test is a **gap**. It writes a proposal with the evidence, the cause, the effort, and the benefit | `PROPOSAL` or `NOTHING` |
 | Check | **PR Checker** | Lists the open pull requests and reads those that might overlap | `CLEAR` or `COVERED` |
-| Judge | **Idea Judge** | Runs the evidence again, checks that the behavior is not intended, finds every place that must change, and weighs effort against benefit and risk. An accepted idea gets a plan of small steps, the test first | `ACCEPT` or `REJECT` |
+| Judge | **Idea Judge** | Runs the evidence again, follows the value through the code to the line named as the cause, checks that someone can meet the problem and that the behavior is not intended, finds every place that must change, and weighs effort against benefit and risk. An accepted idea gets a plan of small steps, the test first | `ACCEPT` or `REJECT` |
 | Build | **TDD Coder** | Follows the plan: the failing test, the smallest change that passes it, the unit tests, the documentation, and the development-log entry | `DONE` or `BLOCKED` |
 | Test | **QA Tester** | Reads the diff, runs the tests itself, runs the evidence again, adds the end-to-end test when the change can have one, and writes the pull request's title and description | `PASS` or `FAIL` |
 | Publish | **Improvement Coordinator** | Publishes the change as a pull request, writes the ledger, and reports | |
 
-- An idea that is covered or rejected is dropped, and the scout is asked for another: three ideas at most in a cycle.
+- A scout looks at one file in a short turn, and often finds nothing there. A scout that finds nothing, or an idea that is covered or rejected, uses up one attempt, and the next scout is launched: four attempts at most in a cycle.
 - A change that fails QA goes back to the coder with the problems, twice at most.
 - A cycle that publishes nothing still ends with a report; the next one starts all the same.
 - **One at a time**: one idea, one specialist, one pull request. Nothing runs side by side.
