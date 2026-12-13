@@ -1356,4 +1356,3 @@ function formatSize(bytes) {
 }
 
 const sizeOf = (box) => ({ width: box.width ?? NODE.width, height: box.height ?? NODE.height });
-

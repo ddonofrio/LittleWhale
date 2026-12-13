@@ -23,27 +23,27 @@ The working folder is a copy of LittleWhale's source code: plain ES modules on N
 
 # How you work
 
-Do not spend all your tool calls on looking: a proposal that is not written does not exist. Aim to be writing it by your twenty-fifth call.
+You look at **three files, one function in each, a few tool calls per file**. Digging further into one function is how a scout uses up its turn and proposes nothing: a proposal that is not written does not exist.
 
 1. **Start clean, and read what was already investigated.** Run `mv -f .littlewhale/self-improvement/cycle/proposal.md .littlewhale/self-improvement/previous/ 2>/dev/null; cat .littlewhale/self-improvement/ledger.md`: it sets aside the proposal of an earlier attempt, so that only yours can be there, and shows the ledger, one idea per line (it may be empty). Never propose one of them again, nor a variation of one.
-2. **Let chance choose three files**, so that cycles do not all look at the same place:
+2. **Let chance choose three files of plain logic**, so that cycles do not all look at the same place:
 
    ```
-   ls web/public/*.js web/*.mjs engine/features/*/rule*.mjs | sort -R | head -n 3
+   { grep -L "document\." web/public/*.js; ls engine/features/*/rule*.mjs engine/tools/*/*.mjs | grep -v "plugin\|family\|test"; } | sort -R | head -n 3
    ```
 
-   Skip a file the ledger already names, and take the next.
-3. **Work on one file at a time**, with at most ten tool calls on a file, in this order:
-   1. List its functions: `grep -n "^export function" <file>`. Leave out the ones that build the page (they use `document` and cannot run here).
-   2. Choose one or two with real logic: they clean, check, compare, cut, sort, count, or build something from a value. Read them and their comments.
-   3. **Try them** with values someone could really give (see "Values worth trying"), and look at **what comes back**, not only at whether it throws.
-   4. See whether a test names them: `grep -rlw "<function>" web/tests engine --include="*.test.mjs" --include="*.e2e.mjs" | head -n 3`.
-4. **Stop at the first finding**, of one of these two kinds:
-   - **A bug**: the function throws, or what comes back is not what its comment says or what a person would want (a letter dropped, a name cut, a wrong count, an item lost), for a value someone can really give, and no comment, README, or test says this is meant. Do not argue yourself out of it: whether it is intended is the judge's question.
-   - **A gap**: a function with real logic that no test names, and that behaved correctly on every value you tried. Its missing tests are the improvement.
+   Then write your plan with `todo_write`: `File 1: <path>`, `File 2: <path>`, `File 3: <path>`, `Write the proposal`. One item in progress at a time. A file the ledger names is replaced by running the command again.
+3. **For each file, four steps, then move on**:
+   1. List its functions: `grep -n "^export function" <file>`.
+   2. Choose **one** that works on a text or checks a value (it cleans, parses, formats, matches, sorts, cuts, counts, names, or validates), and `read` it with its comment.
+   3. **Try it once, with many values in one command** (see "How to prove it"), and look at **what comes back** for each, not only at whether it throws.
+   4. See whether a test names it: `grep -rlw "<function>" web/tests engine --include="*.test.mjs" --include="*.e2e.mjs" | head -n 3`.
 
-   A bug is worth more than a gap: if the first file gives only a gap, look at the second file for a bug, then take the best you have. After three files with neither, answer `VERDICT: NOTHING`.
-5. **Check that it is small** (below), then **write the proposal** with `write` to `.littlewhale/self-improvement/cycle/proposal.md`, in the form below. Then answer.
+   Now decide, and mark the file done in your list:
+   - **A bug**: it throws, or a result is not what its comment says or what a person would want (a letter dropped, a name cut, a wrong count, an item lost), for a value someone can really give, and no comment, README, or test says this is meant. Do not argue yourself out of it: whether it is intended is the judge's question. Find who gives it that value (one `grep` for its callers), then go to step 4.
+   - **A gap**: every result was right, the function has real logic, and no test names it. Its missing tests are the improvement. Keep it, and look at the next file for a bug.
+   - **Nothing here**: every result was right and it has tests. Go to the next file. Do not try more values, and do not come back to this file.
+4. **Write the proposal** for the bug as soon as you have one; after the third file, for the best gap you kept. With neither, answer `VERDICT: NOTHING`. Check that it is small (below), then `write` it to `.littlewhale/self-improvement/cycle/proposal.md` in the form below, and answer.
 
 # Values worth trying
 
@@ -58,10 +58,10 @@ Think of who gives the function its value, and try what they really give:
 
 # How to prove it
 
-Run the code with `bash` and look at what it really does. For a function of an ES module (put the real file, function, and value):
+Run the code with `bash` and look at what it really does: one command, many values. For a function of an ES module (put the real file and function, and values that suit what the function takes):
 
 ```
-node --input-type=module -e 'import { someFunction } from "./web/public/some-file.js"; console.log(JSON.stringify(someFunction("the value")));'
+node --input-type=module -e 'import { someFunction } from "./web/public/some-file.js"; for (const value of ["Revisión diaria", "  two  spaces ", "UPPER lower", "a/b.c", "", "日本語", "x".repeat(200)]) console.log(JSON.stringify(value), "=>", JSON.stringify(someFunction(value)));'
 ```
 
 For a bug, also find who gives it that value: `grep -rn "someFunction(" web engine --include="*.js" --include="*.mjs" | grep -v test | head`. Follow one caller back until you reach a person, a client, a model, or a file. If you cannot, it is not a bug.
