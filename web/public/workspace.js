@@ -1,5 +1,6 @@
 // The workspace brings the wizard, Self-Improvement, workflows, recent runs, and scheduled tasks together.
 import { request } from "/api.js";
+import { userRuns } from "/run.js";
 import { openRunView, runStatus, watchRuns } from "/runs.js";
 import { nextDue, scheduleStatus, scheduleTime, watchSchedules } from "/schedules.js";
 import { openSelfImprovement, selfImprovementSvg } from "/self-improvement.js";
@@ -62,7 +63,8 @@ export function renderWorkspace(items, view) {
 
   let previous;
   const stopRuns = watchRuns((runs) => {
-    const latest = [...runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 4);
+    // A board's runs are listed with their board, not here.
+    const latest = userRuns(runs).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 4);
     const entries = latest.map((run) => [run.id, run.name, runStatus(run)]);
     const signature = JSON.stringify(entries);
     if (signature === previous) return;

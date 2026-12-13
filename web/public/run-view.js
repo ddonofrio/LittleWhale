@@ -1234,9 +1234,27 @@ export function openRunView(runId, initial = null) {
     drawPanel();
   }
 
+  // A board's run that has ended is no longer listed: it is asked for by id, once it has ended, and shown read-only.
+  let fetchingKept = false;
+  let gone = false;
+  function showKept() {
+    if (fetchingKept || gone || (run && run.status !== "running" && run.status !== "paused")) return;
+    fetchingKept = true;
+    request("GET", `/api/runs/${runId}`)
+      .then((kept) => show([kept]))
+      .catch(() => {
+        gone = true;
+      })
+      .finally(() => {
+        fetchingKept = false;
+      });
+  }
+
   function show(latest) {
     const before = run;
-    run = latest.find((item) => item.id === runId) ?? run;
+    const found = latest.find((item) => item.id === runId);
+    if (!found) showKept();
+    run = found ?? run;
     if (!run) return;
     win.querySelector(".window-title").textContent = run.name;
     const workflowKey = JSON.stringify(run.workflow);

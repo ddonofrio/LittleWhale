@@ -4,8 +4,10 @@
 // continues the session the run saved. It stays open while the run is in progress, so an interrupt stops the work
 // and keeps the runtime. What the node's events say goes to the run's logs (trace-log.mjs) and to the callbacks:
 // each answer, the session to save, each interaction and its end, and each note or notice for the user. A message sent
-// `fresh` starts a new conversation: the node closes, its trace is set aside, and it opens on a new session. This
-// module knows nothing of whose turn it is: runs-api.mjs decides what each node is sent. See web/README.md, "Runs".
+// `fresh` starts a new conversation: the node closes, its trace is set aside, and it opens on a new session. A run a
+// board launched (`run.board`) compiles its harnesses with the board's memory scope, and the session it was launched
+// to resume (`run.resume`) opens as is or, with `fork`, on a branch of it. This module knows nothing of whose turn it
+// is: runs-api.mjs decides what each node is sent. See web/README.md, "Runs".
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -87,6 +89,8 @@ const CLOSED_WHILE_OPENING = "The run's harnesses were closed while this one ope
  * @param {(runId: string, nodeId: string, data: object) => Promise<void>} [options.onResearch]  a research run's progress
  * @param {(runId: string, nodeId: string, file: string) => void} [options.onTraceSetAside]  a node started a new
  *   conversation, and the trace of its earlier one moved away from `file`
+ * @param {(runId: string, nodeId: string, sessionId: string) => Promise<void>} [options.onFreshStart]  the session the
+ *   run was launched to resume (`run.resume`) could not be opened, so the node started a new conversation
  * @param {(run: object, attachment: object) => Promise<{data?: string, text?: string} | null>} [options.readAttachment]
  *   the content of a message's attachment: an image's base64 data, a file's text
  * @param {(scheduleId: string) => {id: string, title: string} | null} [options.scheduleOf]  a schedule's title, by id
@@ -105,6 +109,7 @@ export function createRunNodes({
   onUnaskedAnswer = async () => {},
   onResearch = async () => {},
   onTraceSetAside = () => {},
+  onFreshStart = async () => {},
   readAttachment = async () => null,
   scheduleOf = () => null,
 }) {
@@ -129,7 +134,8 @@ export function createRunNodes({
     const workflowModel = saved.workflowOptions?.[run.workflowId]?.model ?? null;
     const listings = await saved.listings(providerIdsOf(harness, saved.swarms, saved.agents, workflowModel));
     const runnable = new Set(engine.tools().flatMap((family) => family.tools.map((tool) => tool.id)));
-    const built = harnessDefinition({ ...saved, harness, runnable, features: engine.options(), listings, mcpSecrets: saved.mcpSecrets?.[harness.id] ?? {}, workflowModel });
+    // A board's run keeps its swarms' memory apart from the same swarms' on other boards and in the user's runs.
+    const built = harnessDefinition({ ...saved, harness, runnable, features: engine.options(), listings, mcpSecrets: saved.mcpSecrets?.[harness.id] ?? {}, workflowModel, memoryScope: run.board?.id ?? null });
     const checked = engine.check(built.definition);
     if (!checked.ok) throw new Error(cannotStart(checked.problems));
     return { engine, built, checked, environment };
@@ -144,13 +150,20 @@ export function createRunNodes({
     const notes = [...built.notes];
     const request = { definition: built.definition, environment: { folder: environment.folder }, secrets: built.secrets, id: engineNodeId(run.id, workflowNode.id), client: CLIENT };
     const sessionId = fresh ? null : run.sessions?.[workflowNode.id];
+    // The session a run was launched to resume opens on a branch of its own when the launch asked for one (`fork`);
+    // once open, the node's session is the branch, which the run saves, so a later open continues that.
+    const resuming = Boolean(sessionId) && run.resume?.node === workflowNode.id && run.resume.session === sessionId;
+    const fork = resuming && run.resume.fork === true;
     let node;
     try {
-      node = await engine.open(sessionId ? { ...request, session: sessionId } : request);
+      node = await engine.open(sessionId ? { ...request, session: sessionId, ...(fork ? { fork: true } : {}) } : request);
     } catch (error) {
+      // A session the engine cannot give back, or branch: the node starts a new conversation. Any other refusal,
+      // such as a malformed request, is an error, not a fresh start.
       if (error?.code !== "SESSION_UNAVAILABLE" || !sessionId) throw error;
       notes.push(`The conversation ${sessionId} could not be continued (${error.message}), so this harness starts a new one.`);
       node = await engine.open(request);
+      if (resuming) await onFreshStart(run.id, workflowNode.id, sessionId);
     }
     const definition = checked.definition;
     const lead = leadAgentId(definition);

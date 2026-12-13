@@ -16,7 +16,13 @@
 //                                          an optional model is kept as the workflow's option once the run is
 //                                          created, and a workflow none of whose agents that start on launch has a
 //                                          model, with none kept or given, is refused with 409
-//                                          {error, needsModel: true, agents: [names]}
+//                                          {error, needsModel: true, agents: [names]}. A board's launch also gives
+//                                          `board` (the link, run.js `boardLink`), `message` {text, context}: the
+//                                          run's first user message, in the same change, and `session` {node, id,
+//                                          fork}: the harness node opens on that saved session, a branch of it with
+//                                          `fork`. While one of the user's runs of a workflow is in progress, another
+//                                          is refused with 409; a run with a link is not bound by that
+//   GET    /api/runs/<id>                  one run, also one a board launched that has ended (kept with its board)
 //   POST   /api/runs/<id>/pause|resume|restart|stop
 //   POST   /api/runs/<id>/messages        the user whose turn it is writes {text, images?, files?}; while harnesses
 //                                          work, it is queued. images: [{data (base64), mimeType, name}]; files:
@@ -64,6 +70,8 @@ import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import {
   LIMITS,
+  RUN_STARTS,
+  boardLink,
   closeInteraction,
   folderName,
   freeName,
@@ -76,6 +84,7 @@ import {
   interactionResponse,
   interruptRun,
   isActive,
+  isLinked,
   nodeMessage,
   normalizeRun,
   openInteraction,
@@ -119,6 +128,18 @@ const UUID = /^[a-f0-9-]{36}$/;
 const MAX_RUN_BODY = 64 * 1024;
 /** A workflow as a run keeps it: without what the server adds when it lists it (its options, what it asks of a model). */
 const definitionOf = ({ agentsWithoutModel, needsModel, options, ...workflow }) => workflow;
+/** A saved session's id, as a launch may name one to resume. */
+const SESSION_ID = /^[\w.:-]{1,200}$/;
+/** A board's id, as the folder its ended runs are kept in. */
+const BOARD_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** What a board's ended run answers to anything that would change it. */
+export const ENDED_WITH_BOARD = "This run has ended and is kept with its board's runs: it can be read, but no longer changed.";
+const MESSAGE_SHAPE = `A first message is {"text": "<1 to ${LIMITS.text} characters>", "context": "<at most ${LIMITS.context} characters, for the harnesses only>"}.`;
+/** What a board's run answers when the user would restart it. */
+export const NO_BOARD_RESTART = "A board's run cannot be restarted: its board launches a new run when the work needs one.";
+/** Tokens as a board's run keeps them, `{input, output}`, or null. */
+const tokensOf = (value) => (value && Number.isFinite(value.input) && Number.isFinite(value.output) ? { input: value.input, output: value.output } : null);
+const SESSION_SHAPE = 'A session to resume is {"node": "<a harness node of the workflow>", "id": "<the saved session>", "fork": true or false}.';
 const RUN_SHAPE =
   'Expected {"workflowId": "...", "name": "Review 2026-12-09 12:00", "logGroup": {"id": "..."} or {"name": "..."}, "environment": {"id": "..."} or {"name": "...", "folder": "/absolute/path"}}.';
 
@@ -181,6 +202,11 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
   const files = { runs: join(home, "runs.json"), logGroups: join(home, "log-groups.json"), environments: join(home, "environments.json") };
   const environmentsRoot = join(home, "environments");
   const logsRoot = join(home, "logs");
+  const boardsRoot = join(home, "boards");
+  /** Where a board's run is kept once it has ended: `<home>/boards/<board>/runs/<run>.json`. */
+  const keptFile = (boardId, runId) => join(boardsRoot, boardId, "runs", `${runId}.json`);
+  /** The short records of a board's ended runs, which `readBoardRuns` reads: `<home>/boards/<board>/runs/index.json`. */
+  const indexFile = (boardId) => join(boardsRoot, boardId, "runs", "index.json");
 
   async function readList(file, key) {
     try {
@@ -301,6 +327,172 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     (await readList(files.environments, "environments")).filter((item) => isNamed(item) && typeof item.folder === "string" && isAbsolute(item.folder));
   const readRuns = async () => (await readList(files.runs, "runs")).map((run) => normalizeRun(run, normalizeWorkflow)).filter(Boolean);
 
+  /** A board's ended run as it was kept: `{run, endedAt, tokens, cost}`, or null. */
+  async function readKept(file) {
+    try {
+      const stored = JSON.parse(await readFile(file, "utf8"));
+      const run = normalizeRun(stored?.run, normalizeWorkflow);
+      if (!run) return null;
+      return { run, endedAt: typeof stored.endedAt === "string" ? stored.endedAt : null, tokens: tokensOf(stored.tokens), cost: Number.isFinite(stored.cost) ? stored.cost : null };
+    } catch (error) {
+      if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+      return null;
+    }
+  }
+
+  /** Whether a run is a board's that has ended: kept with its board, and no longer in runs.json. */
+  const endedWithBoard = async (id) => !(await readRuns()).some((run) => run.id === id) && Boolean(await readEnded(id));
+
+  /** A board's ended run by its id, whichever board keeps it, or null. */
+  async function readEnded(id) {
+    if (!UUID.test(id)) return null;
+    for (const boardId of await readdir(boardsRoot).catch(() => [])) {
+      if (!BOARD_ID.test(boardId)) continue;
+      const kept = await readKept(keptFile(boardId, id));
+      if (kept) return kept;
+    }
+    return null;
+  }
+
+  /**
+   * A run by id: a board's run that its board keeps (it has ended), else one in runs.json, else null. The kept copy
+   * wins: a run in both is one whose end was being written (`changeRun`) when the server stopped.
+   */
+  async function findRun(id) {
+    const run = (await readRuns()).find((item) => item.id === id);
+    const kept = run ? (isLinked(run) ? await readKept(keptFile(run.board.id, id)) : null) : await readEnded(id);
+    if (kept) return { ...kept.run, endedAt: kept.endedAt };
+    return run ?? null;
+  }
+
+  /** A short record of a board's run, as board.js `workFor` reads it. */
+  const recordOf = (run, { endedAt = null, tokens = null, cost = null } = {}) => ({ id: run.id, ticket: run.board.ticket, arrival: run.board.arrival, actor: run.board.actor, start: run.board.start, status: run.status, startedAt: run.startedAt, endedAt, tokens, cost });
+
+  /** The short records of a board's ended runs (`<home>/boards/<board>/runs/index.json`), the malformed left out. */
+  async function readIndex(boardId) {
+    const isRecord = (item) =>
+      item && typeof item === "object" && UUID.test(item.id ?? "") && typeof item.status === "string" && typeof item.startedAt === "string" && typeof item.actor === "string" && RUN_STARTS.includes(item.start);
+    return (await readList(indexFile(boardId), "runs")).filter(isRecord).map((item) => ({
+      ...recordOf({ id: item.id, board: { ticket: item.ticket ?? null, arrival: Number.isInteger(item.arrival) ? item.arrival : null, actor: item.actor, start: item.start }, status: item.status, startedAt: item.startedAt }),
+      endedAt: typeof item.endedAt === "string" ? item.endedAt : null,
+      tokens: tokensOf(item.tokens),
+      cost: Number.isFinite(item.cost) ? item.cost : null,
+    }));
+  }
+
+  /**
+   * Keep a board's ended run with its board: the whole run in its own file, and its short record in the board's
+   * index, both replaced when written again. Call it inside `serialize`.
+   */
+  async function keepEnded(run, endedAt, usage = { tokens: null, cost: null }) {
+    await writeState(keptFile(run.board.id, run.id), { run, endedAt, ...usage });
+    const records = (await readIndex(run.board.id)).filter((item) => item.id !== run.id);
+    await writeState(indexFile(run.board.id), { runs: [...records, recordOf(run, { endedAt, ...usage })] });
+  }
+
+  /**
+   * A board's runs, as board.js `workFor` reads them, oldest first: the short records of the ended ones its index
+   * keeps, then the ones in runs.json that are not among them, each `{ id, ticket, arrival, actor, start, status,
+   * startedAt, endedAt, tokens: {input, output}, cost, active }`. Only the short records are read, never a whole
+   * ended run. Tokens and cost are what the run's sessions spent during the run; null while it runs or when the
+   * engine did not count them.
+   */
+  async function readBoardRuns(boardId) {
+    if (typeof boardId !== "string" || !BOARD_ID.test(boardId)) return [];
+    const records = (await readIndex(boardId)).map((item) => ({ ...item, active: false }));
+    const known = new Set(records.map((item) => item.id));
+    for (const run of await readRuns()) if (run.board?.id === boardId && !known.has(run.id)) records.push({ ...recordOf(run), active: isActive(run) });
+    return records.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  }
+
+  /** What the engine counted for sessions of a folder, by id: `{input, output, cost}` each, from its `cost.all`. */
+  async function sessionTotals(folder, ids) {
+    const started = await engine().catch(() => null);
+    if (!started?.sessions || !folder) return new Map();
+    const real = await realpath(folder).catch(() => folder);
+    const sessions = new Map((await started.sessions({ folder: real }).catch(() => [])).map((session) => [session.id, session]));
+    const totals = new Map();
+    for (const id of ids) {
+      const cost = sessions.get(id)?.cost;
+      if (cost) totals.set(id, cost.all ?? cost);
+    }
+    return totals;
+  }
+
+  /**
+   * What a run's harness nodes' sessions, and every session below them, spent during the run: {tokens, cost}. A
+   * session the run resumed had spent `run.resume.base` before, which is left out.
+   */
+  async function usageOf(run) {
+    const place = (await readEnvironments()).find((item) => item.id === run.environmentId);
+    const totals = await sessionTotals(place?.folder, Object.values(run.sessions ?? {}));
+    if (!totals.size) return { tokens: null, cost: null };
+    const sum = addCosts([...totals.values()]);
+    const base = run.resume?.base ?? { input: 0, output: 0, cost: 0 };
+    const less = (value, spent) => Math.max(0, value - spent);
+    return { tokens: { input: less(sum.tokens.input, base.input), output: less(sum.tokens.output, base.output) }, cost: sum.cost === null || sum.cost === undefined ? null : less(sum.cost, base.cost) };
+  }
+
+  /** Keep what a board's ended run cost with it, once its nodes have said. */
+  async function keepUsage(run, endedAt) {
+    try {
+      const usage = await usageOf(run);
+      if (usage.tokens) await serialize(() => keepEnded(run, endedAt, usage));
+    } catch (error) {
+      console.error("LittleWhale: could not keep what a board's run cost.", error);
+    }
+  }
+
+  /**
+   * Who hears a board's run change (`onChange`): each listener is called with `{ kind, reason, run }` when a linked
+   * run ends (`ended`: finished or stopped), pauses (`paused`: errors, three answers in a row; user; other), comes to
+   * wait for a person (`waiting`: turn, approval, question), or could not resume its session and started a new
+   * conversation (`fresh`: unavailable). Listeners hear the changes of all runs in the order they were written, an
+   * end once what the run cost is kept; `run` is the run as that change left it, so a listener that needs it as it
+   * is now reads it again (`findRun`). A listener that throws or rejects changes nothing.
+   */
+  const listeners = new Set();
+  function onChange(listener) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+
+  /** What a change of a linked run says to the listeners. */
+  function changesOf(before, after, event) {
+    if (!isLinked(after)) return [];
+    if (isActive(before) && !isActive(after)) return [{ kind: "ended", reason: after.status }];
+    if (!isActive(after)) return [];
+    const said = [];
+    if (before.board?.start === "resumed" && after.board.start === "fresh") said.push({ kind: "fresh", reason: "unavailable" });
+    if (before.status !== "paused" && after.status === "paused") {
+      said.push({ kind: "paused", reason: after.messages.at(-1)?.pausedAfterErrors ? "errors" : event === "pause" ? "user" : "other" });
+    }
+    const asked = new Set(openInteractions(before).map((item) => item.id));
+    for (const item of openInteractions(after)) if (!asked.has(item.id)) said.push({ kind: "waiting", reason: item.kind });
+    if (after.status === "running" && after.turn && !(before.status === "running" && before.turn === after.turn)) said.push({ kind: "waiting", reason: "turn" });
+    return said;
+  }
+
+  /** The changes waiting to be told, in the order they were written: each waits for the one before. */
+  let telling = Promise.resolve();
+  /** Queue what a written change says; called inside `serialize`, so the queue keeps the order of the writes. */
+  function announce(changes, run, endedAt) {
+    if (!changes.length && !endedAt) return;
+    telling = telling.then(async () => {
+      if (endedAt) await keepUsage(run, endedAt);
+      for (const change of changes) {
+        for (const listener of listeners) {
+          try {
+            // Called in order and not awaited: a slow listener holds back no other change.
+            Promise.resolve(listener({ ...change, run })).catch((error) => console.error("LittleWhale: a run's listener failed.", error));
+          } catch (error) {
+            console.error("LittleWhale: a run's listener failed.", error);
+          }
+        }
+      }
+    }).catch((error) => console.error("LittleWhale: could not tell a run's change.", error));
+  }
+
   const nodes = createRunNodes({
     engine,
     logFolder,
@@ -335,6 +527,9 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       const result = await changeRun(runId, `answer from ${nodeId}, unasked${answer.error ? " (error)" : ""}`, (run) => unaskedAnswer(run, nodeId, answer.text, new Date().toISOString(), { error: answer.error, scheduled: answer.schedule }));
       if (result.run) await afterAnswer(result.run);
     },
+    // The session a board's run was launched to resume could not be opened: the run says it started fresh.
+    onFreshStart: (runId, nodeId) =>
+      changeRun(runId, `fresh start of ${nodeId}`, (run) => ({ run: { ...run, resume: null, ...(run.board ? { board: { ...run.board, start: "fresh" } } : {}) } })),
     // A node started a new conversation: what was read of its trace is forgotten, so the views show the new one.
     onTraceSetAside: (runId, nodeId, file) => traces.delete(file),
     onResearch: (runId, nodeId, data) => {
@@ -455,8 +650,37 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       return result.run ?? current;
     }, Promise.resolve(run));
 
+  /**
+   * What a stop of the server in the middle of `changeRun`'s end of a board's run left, put right before any run goes
+   * on: a board's run that its board already keeps has ended, whatever runs.json says, and its kept copy wins; one
+   * that ended in runs.json but is not kept yet is kept now. Both leave runs.json, and their short records are made
+   * sure of, so no ended run's harnesses are sent work again.
+   */
+  async function keepEndedWithBoards() {
+    const moved = [];
+    await serialize(async () => {
+      const runs = await readRuns();
+      const leaving = new Set();
+      for (const run of runs.filter(isLinked)) {
+        const kept = await readKept(keptFile(run.board.id, run.id));
+        if (kept) {
+          await keepEnded(kept.run, kept.endedAt ?? new Date().toISOString(), { tokens: kept.tokens, cost: kept.cost });
+          leaving.add(run.id);
+        } else if (!isActive(run)) {
+          const endedAt = new Date().toISOString();
+          await keepEnded(run, endedAt);
+          moved.push([run, endedAt]);
+          leaving.add(run.id);
+        }
+      }
+      if (leaving.size) await writeState(files.runs, { runs: runs.filter((run) => !leaving.has(run.id)) });
+    });
+    for (const [run, endedAt] of moved) await keepUsage(run, endedAt);
+  }
+
   // Runs that were running when the server stopped go on where they were, and take the tasks that came due meanwhile.
-  readRuns()
+  keepEndedWithBoards()
+    .then(() => readRuns())
     .then((runs) => Promise.all(runs.map(async (run) => {
       if (run.status === "paused") nodes.holdSchedules(run.id, true);
       return settle(await cancelStale(run));
@@ -560,6 +784,25 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     if (!workflow.startId) return { status: 400, error: "The workflow has no start." };
     if (typeof name !== "string" || !name.trim() || name.length > LIMITS.name) return { status: 400, error: RUN_SHAPE };
     if (!logGroup || typeof logGroup !== "object" || !environment || typeof environment !== "object") return { status: 400, error: RUN_SHAPE };
+    // A board's launch: its link, the job, and the session its team resumes.
+    const linked = body.board === undefined || body.board === null ? { link: null } : boardLink(body.board);
+    if (linked.error) return { status: 400, error: linked.error };
+    const job = body.message ?? null;
+    if (job !== null && (typeof job !== "object" || Array.isArray(job) || typeof job.text !== "string" || !job.text.trim() || job.text.length > LIMITS.text || !(job.context === undefined || job.context === null || (typeof job.context === "string" && job.context.length <= LIMITS.context)))) {
+      return { status: 400, error: MESSAGE_SHAPE };
+    }
+    const asked = body.session ?? null;
+    if (asked !== null && (typeof asked !== "object" || !workflow.nodes.some((node) => node.id === asked.node && node.kind === "harness") || typeof asked.id !== "string" || !SESSION_ID.test(asked.id) || !(asked.fork === undefined || typeof asked.fork === "boolean"))) {
+      return { status: 400, error: SESSION_SHAPE };
+    }
+    // What the resumed session had spent already, so that the run's cost is this call's alone (`usageOf`). Its folder
+    // is the environment's as the launch names it; a new environment of LittleWhale's own holds no session yet.
+    let resume = null;
+    if (asked) {
+      const folder = environment?.id ? (await readEnvironments()).find((item) => item.id === environment.id)?.folder : typeof environment?.folder === "string" ? toFolder(environment.folder) : null;
+      const spent = (await sessionTotals(folder, [asked.id])).get(asked.id);
+      resume = { node: asked.node, session: asked.id, fork: asked.fork === true, ...(spent ? { base: { input: spent.tokens.input, output: spent.tokens.output, cost: spent.cost ?? 0 } } : {}) };
+    }
     const given = body.model === undefined || body.model === null ? null : checkWorkflowModel(body.model);
     if (body.model !== undefined && body.model !== null && !given) {
       const kept = await keepWorkflowModel(workflowId, body.model);
@@ -573,7 +816,8 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     let result = null;
     await serialize(async () => {
       const runs = await readRuns();
-      if (runs.some((run) => run.workflowId === workflowId && isActive(run))) {
+      // One of the user's runs at a time per workflow; a board's runs are bound by their board.
+      if (!linked.link && runs.some((run) => run.workflowId === workflowId && isActive(run) && !isLinked(run))) {
         result = { status: 409, error: "This workflow already has a run in progress." };
         return;
       }
@@ -585,8 +829,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
         return;
       }
       const { group, place } = places;
-      await mkdir(place.folder, { recursive: true });
-      const run = {
+      const created = {
         id: randomUUID(),
         workflowId,
         name: name.trim(),
@@ -597,11 +840,21 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
         workflow: definitionOf(workflow),
         ...startState(workflow),
         messages: [],
-        sessions: {},
+        sessions: resume ? { [resume.node]: resume.session } : {},
         queue: [],
         interactions: [],
         outcome: null,
+        board: linked.link,
+        resume,
       };
+      // The job is the run's first message, written with it: a board never sees a launched run without one.
+      const sent = job ? sendFromUser(created, job.text, created.startedAt, { context: job.context ?? "" }) : { run: created };
+      if (sent.error) {
+        result = { status: 400, error: sent.error };
+        return;
+      }
+      const run = sent.run;
+      await mkdir(place.folder, { recursive: true });
       await writeState(files.logGroups, { logGroups });
       await writeState(files.environments, { environments });
       await writeState(files.runs, { runs: [run, ...runs] });
@@ -616,14 +869,20 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     return result;
   }
 
-  /** Apply `change` to one run, logged as `event`; it returns {run} or {error}. */
+  /**
+   * Apply `change` to one run, logged as `event`; it returns {run} or {error}. A board's run that ends leaves
+   * runs.json for its board's folder in three writes, so that a stop of the server between any two of them leaves a
+   * state the next start puts right (`keepEndedWithBoards`): the ended run in runs.json, then the kept run and its
+   * short record, then runs.json without it. What the change means for a board is queued for the listeners in the
+   * order of the writes (`announce`).
+   */
   async function changeRun(id, event, change) {
     let result = null;
     await serialize(async () => {
       const runs = await readRuns();
       const run = runs.find((item) => item.id === id);
       if (!run) {
-        result = { status: 404, error: "No such run." };
+        result = (await readEnded(id)) ? { status: 409, error: ENDED_WITH_BOARD } : { status: 404, error: "No such run." };
         return;
       }
       const changed = await change(run);
@@ -632,6 +891,13 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
         return;
       }
       await writeState(files.runs, { runs: runs.map((item) => (item.id === id ? changed.run : item)) });
+      let endedAt = null;
+      if (isLinked(changed.run) && !isActive(changed.run)) {
+        endedAt = new Date().toISOString();
+        await keepEnded(changed.run, endedAt);
+        await writeState(files.runs, { runs: runs.filter((item) => item.id !== id) });
+      }
+      announce(changesOf(run, changed.run, event), changed.run, endedAt);
       result = { status: 200, run: changed.run };
     });
     if (result.run) await writeRunLog(result.run, event);
@@ -648,6 +914,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     },
     stop: (run) => (isActive(run) ? { run: { ...run, status: "stopped", turn: null, waitingOn: [], replyTo: null } } : { error: "The run has already stopped." }),
     restart: async (run) => {
+      if (isLinked(run)) return { error: NO_BOARD_RESTART };
       // The agents start over: their nodes close, and the restarted run opens new sessions.
       await nodes.close(run.id);
       await nodes.clearTraces(run);
@@ -1043,7 +1310,18 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       json(res, result.status, result.run ?? { error: result.error, ...(result.needsModel ? { needsModel: true, agents: result.agents } : {}) });
       return true;
     }
+    // A board's run that has ended is kept with its board: it can be read, and anything else is refused.
+    const runOfPath = /^\/api\/runs\/([a-f0-9-]{36})(?:\/|$)/.exec(path);
+    if (runOfPath && req.method !== "GET" && (await endedWithBoard(runOfPath[1]))) {
+      json(res, 409, { error: ENDED_WITH_BOARD });
+      return true;
+    }
     const route = RUN_ROUTE.exec(path);
+    if (route && req.method === "GET" && !route[2]) {
+      const run = await findRun(route[1]);
+      json(res, run ? 200 : 404, run ? { ...run, activity: nodes.activityOf(run.id) } : { error: "No such run." });
+      return true;
+    }
     if (route && req.method === "DELETE" && !route[2]) {
       const deleted = (await readRuns()).find((run) => run.id === route[1]);
       await nodes.close(route[1]);
@@ -1062,7 +1340,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       return true;
     }
     if (route && req.method === "GET" && ["trace", "files", "file", "insight", "live", "interactions", "attachment", "page"].includes(route[2])) {
-      const run = (await readRuns()).find((item) => item.id === route[1]);
+      const run = await findRun(route[1]);
       if (!run) {
         json(res, 404, { error: "No such run." });
         return true;
@@ -1127,7 +1405,8 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     await nodes.closeAll();
     traces.clear();
   };
-  // What the Workflow Creator Wizard drives: it launches its workflow's run and talks through it.
-  Object.assign(handle, { launch, message, note, setOutcome, readRuns, readEnvironments, activityOf: (id) => nodes.activityOf(id), readLogGroups });
+  // What the Workflow Creator Wizard drives: it launches its workflow's run and talks through it. A board also
+  // hears its runs change (`onChange`), and reads them in short (`readBoardRuns`) and one by id (`findRun`).
+  Object.assign(handle, { launch, message, note, setOutcome, readRuns, readEnvironments, activityOf: (id) => nodes.activityOf(id), readLogGroups, onChange, readBoardRuns, findRun });
   return handle;
 }

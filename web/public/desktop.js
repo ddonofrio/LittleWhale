@@ -10,7 +10,7 @@ import { request } from "/api.js";
 import { confirmDialog } from "/dialog.js";
 import { openMenu } from "/menu.js";
 import { renderMyLittleWhale } from "/my-little-whale.js";
-import { isActive } from "/run.js";
+import { isActive, userRuns } from "/run.js";
 import { elapsed, openRun, openRunView, playSvg, runStatus, watchRuns } from "/runs.js";
 import { openSelfImprovement, selfImprovementSvg } from "/self-improvement.js";
 import { openWindow } from "/window.js";
@@ -104,8 +104,10 @@ function openRunWindow(run, state) {
 const seen = new Map();
 
 // A run in progress shows an icon until it stops: its name, what it is doing, and for how long. The oldest takes
-// the first free place.
-watchRuns((runs) => {
+// the first free place. A board's runs are quiet: no icon, and no window opened by themselves; they open from their
+// ticket.
+watchRuns((all) => {
+  const runs = userRuns(all);
   const active = runs.filter(isActive).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const ids = new Set(active.map((run) => `run-${run.id}`));
   for (const id of [...icons.keys()]) {

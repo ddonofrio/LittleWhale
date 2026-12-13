@@ -5,6 +5,7 @@
 // A harness still stored in the shape saved before (`preset`, `run`, `compaction`) is converted when it is read
 // (`convertOldHarness`): each old option goes to the engine option that now does its job, and its old preset gives
 // every other value. This module touches no file and starts nothing.
+import { createHash } from "node:crypto";
 import { promptText } from "./public/agent.js";
 import { CUSTOM, catalogEntry } from "./public/provider-catalog.js";
 import { SCALE, hasLevels } from "./public/reasoning-effort.js";
@@ -235,9 +236,13 @@ export function workflowModelUse(harness, swarms, agents) {
  * @param {object | null} [input.workflowModel]  the model of the run's workflow (its options, web/server.mjs): every
  *   agent with no model of its own runs on it, but those the harness's own subagent model serves
  *   (`workflowModelUse`); an agent with models keeps them. Null leaves such an agent without one
+ * @param {string | null} [input.memoryScope]  whose memory the swarms keep: the board a linked run works for. The
+ *   engine keys a swarm's memory (and its other shared state) by the swarm's id, so with a scope each swarm's id in
+ *   the definition carries it (`scopedSwarmId`), and the same team on two boards, or run by hand, remembers apart.
+ *   Null keeps the saved swarm's id: the memory every run of the swarm shares
  * @returns {{ definition: object, secrets: Record<string, unknown>, notes: string[] }}
  */
-export function harnessDefinition({ harness, swarms, agents, providers, prompts, toolIds, runnable = null, features = null, listings = {}, modelSettings = {}, env = {}, mcpSecrets = {}, workflowModel = null }) {
+export function harnessDefinition({ harness, swarms, agents, providers, prompts, toolIds, runnable = null, features = null, listings = {}, modelSettings = {}, env = {}, mcpSecrets = {}, workflowModel = null, memoryScope = null }) {
   const notes = [];
   const harnessSwarms = harness.swarmIds.map((id) => swarms.find((swarm) => swarm.id === id)).filter(Boolean);
   const members = membersOf(harnessSwarms, agents);
@@ -315,7 +320,7 @@ export function harnessDefinition({ harness, swarms, agents, providers, prompts,
   }
 
   const definitionSwarms = harnessSwarms.map((swarm) => ({
-    id: swarm.id,
+    id: scopedSwarmId(swarm.id, memoryScope),
     name: swarm.name,
     agents: swarm.agents.filter((member) => members.some((agent) => agent.id === member.agentId)).map((member) => ({ agentId: member.agentId, startOnLaunch: member.startOnLaunch === true, ...(member.memory ? { memory: { ...member.memory } } : {}) })),
     switchModel: swarm.switchModel !== false,
@@ -339,6 +344,30 @@ export function harnessDefinition({ harness, swarms, agents, providers, prompts,
     ...(mcpServers.length ? { mcpServers: mcpServers.map(definitionServer) } : {}),
   };
   return { definition, secrets, notes };
+}
+
+/** The longest id a definition gives a swarm (engine/definition/check.mjs). */
+const MAX_SWARM_ID = 128;
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** The hexadecimal digits of the hash a scoped swarm id ends with when its plain form does not fit. */
+const SCOPE_HASH = 32;
+
+/**
+ * A swarm's id in a definition compiled for a memory scope: `<swarm id>.<scope>`. When the scope is not a safe short
+ * name, or that id would pass the definition's limit, it is the swarm's id cut to fit, a dot, and a hash of both the
+ * swarm's whole id and the scope, so it always fits and two swarms or two scopes never share it. Without a scope, the
+ * swarm's own id.
+ * @param {string} swarmId
+ * @param {string | null} scope
+ * @returns {string}
+ */
+export function scopedSwarmId(swarmId, scope) {
+  if (typeof scope !== "string" || !scope) return swarmId;
+  const plain = `${swarmId}.${scope}`;
+  if (SAFE_ID.test(scope) && !scope.includes("..") && plain.length <= MAX_SWARM_ID) return plain;
+  const hash = createHash("sha256").update(`${swarmId}\n${scope}`).digest("hex").slice(0, SCOPE_HASH);
+  return `${swarmId.slice(0, MAX_SWARM_ID - SCOPE_HASH - 1)}.${hash}`;
 }
 
 /** An MCP server as a definition declares it (engine/definition/README.md, `mcpServers`). */
