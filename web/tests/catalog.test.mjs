@@ -273,8 +273,16 @@ const TOOL = {
   subagent: TOOLS.subagent,
   memoryRead: TOOLS.memoryRead,
   memoryWrite: TOOLS.memoryWrite,
+  navigate: "littlewhale/web/browser-navigate.json",
+  snapshot: "vendor/unsloth-studio/web/browser-snapshot.json",
+  click: "vendor/unsloth-studio/web/browser-click.json",
+  type: "vendor/unsloth-studio/web/browser-type.json",
+  drag: "vendor/unsloth-studio/web/browser-drag.json",
+  pressKey: "vendor/unsloth-studio/web/browser-press-key.json",
 };
 const READER = ["read", "glob", "grep"];
+/** The engine's browser, as few tools as meet a page as a person does: open, read, click, type, drag, press a key. */
+const BROWSER = ["navigate", "snapshot", "click", "type", "drag", "pressKey"];
 const SEARCHER = ["search", "fetch"];
 const CHANGER = [...READER, "edit", "write", "bash", "todo"];
 const MEMORY = ["memoryRead", "memoryWrite"];
@@ -283,7 +291,7 @@ const LEAD_TOOLS = ["subagent", "todo", ...MEMORY];
 /** A team of one, and a helper: exactly the tools of its task. */
 const OWN_TOOLS = {
   "Peer Reviewer": [...READER, "bash", ...MEMORY],
-  "Design Reviewer": [...READER, "bash", ...MEMORY],
+  "Design Reviewer": [...READER, "bash", ...BROWSER, ...MEMORY],
   "Security Reviewer": [...READER, "bash", ...MEMORY],
   "Technical Writer": [...CHANGER, ...MEMORY],
   Merger: [...CHANGER, ...MEMORY],
@@ -297,11 +305,14 @@ const OWN_TOOLS = {
   "Design Adviser": [...SEARCHER, ...READER],
   "Technical Product Manager": [...READER, "bash"],
   Coder: CHANGER,
-  "Test Writer": CHANGER,
+  "Test Writer": [...CHANGER, ...BROWSER],
+  "Work Checker": [...READER, "bash", ...BROWSER],
 };
+/** The helper that checks a ticket's work where it was built: it runs the project's commands, and its git folder is read-only in every team. */
+const CHECKER = "Work Checker";
 const toolsOf = (names) => names.map((name) => TOOL[name]).sort();
-/** What a board team's harness may set for one agent: its role, its step limit, and its commits from a worktree. */
-const AGENT_OPTIONS = ["agent-definition.agentMode", "step-limit.maxSteps", "step-limit.stepsLeftNotice", "os-sandbox.gitWorktreeCommits"];
+/** What a board team's harness may set for one agent: its role, its step limit, its commits from a worktree, and (the Work Checker's) a read-only git folder. */
+const AGENT_OPTIONS = ["agent-definition.agentMode", "step-limit.maxSteps", "step-limit.stepsLeftNotice", "os-sandbox.gitWorktreeCommits", "os-sandbox.gitReadOnly"];
 
 /** A board's team: its workflow, the workflow's one harness, the harness's swarm, its lead, and the lead's helpers. */
 function teamOf(workflowId) {
@@ -394,12 +405,26 @@ test("every agent of a board's team has its own step limit and notice, and runs 
       const set = Object.entries(own).flatMap(([featureId, options]) => Object.keys(options).map((optionId) => `${featureId}.${optionId}`));
       assert.deepEqual(set.filter((key) => !AGENT_OPTIONS.includes(key)), [], `${actor.id}: ${agent.name}'s own options are only its role, its step limit, and its worktree commits`);
       const readOnly = own["os-sandbox"]?.gitReadOnly ?? harness.options["os-sandbox"].gitReadOnly;
-      assert.equal(readOnly, reads, `${actor.id}: ${agent.name} has the git folder read-only exactly in a team that only reads`);
+      assert.equal(readOnly, reads || agent.name === CHECKER, `${actor.id}: ${agent.name} has the git folder read-only exactly in a team that only reads, and the Work Checker in every team`);
       const { maxSteps, stepsLeftNotice } = own["step-limit"] ?? {};
       assert.ok(Number.isInteger(maxSteps) && Number.isInteger(stepsLeftNotice) && stepsLeftNotice < maxSteps, `${actor.id}: ${agent.name} has its own step limit and its notice`);
       const runsGit = agent.tools.includes("vendor/deepseek-harness/shell/bash.json");
-      assert.equal(own["os-sandbox"]?.gitWorktreeCommits ?? false, runsGit && !reads, `${actor.id}: ${agent.name} commits from its worktree exactly when it runs git in a team that commits`);
+      assert.equal(own["os-sandbox"]?.gitWorktreeCommits ?? false, runsGit && !readOnly, `${actor.id}: ${agent.name} commits from its worktree exactly when it runs git in a team that commits`);
     }
+  }
+});
+
+test("every team that creates tickets has a helper that runs the project's commands and changes no file, or runs them itself", () => {
+  const creating = ["architect", "developer", "qa", "designer", "security", "pm"];
+  const runs = (agent) => agent.tools.includes(TOOL.bash);
+  const changes = (agent) => [TOOL.edit, TOOL.write].some((path) => agent.tools.includes(path));
+  for (const { actor, lead, helpers } of boardTeams().filter((team) => creating.includes(team.actor.id))) {
+    if (helpers.length) assert.ok(helpers.some((helper) => runs(helper) && !changes(helper)), `${actor.id}: a helper of ${lead.name} runs commands and changes no file`);
+    else assert.ok(runs(lead), `${actor.id}: ${lead.name}, a team of one, runs commands itself`);
+  }
+  // The Work Checker is that helper wherever the lead's other helpers write or cannot run anything.
+  for (const { actor, helpers } of boardTeams().filter((team) => ["architect", "developer", "qa"].includes(team.actor.id))) {
+    assert.ok(helpers.some((helper) => helper.name === CHECKER), `${actor.id}: the team has the Work Checker`);
   }
 });
 

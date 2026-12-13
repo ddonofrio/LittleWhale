@@ -13,9 +13,10 @@ The rules every person and agent follows when changing this project. [DEVELOPMEN
 
 ## Tests
 
-How the tests run. Whoever finds a command below still to be filled in, and learns it while doing a task, fills it in within that task: keeping this table true is part of every task.
+How the tests run. Whoever finds a command below still to be filled in, and learns it while doing a task, fills it in within that task: keeping this table true is part of every task. End-to-end tests meet the project as a person does (its pages, its commands); write `none` in their row when the project has no runner for them.
 
 | What | Command |
 |---|---|
 | One test file | (to be filled in) |
 | Every test | (to be filled in) |
+| End-to-end tests | (to be filled in) |

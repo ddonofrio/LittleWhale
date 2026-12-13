@@ -22,6 +22,12 @@
     "vendor/deepseek-harness/files/glob.json",
     "vendor/deepseek-harness/files/grep.json",
     "vendor/deepseek-harness/shell/bash.json",
+    "littlewhale/web/browser-navigate.json",
+    "vendor/unsloth-studio/web/browser-snapshot.json",
+    "vendor/unsloth-studio/web/browser-click.json",
+    "vendor/unsloth-studio/web/browser-type.json",
+    "vendor/unsloth-studio/web/browser-drag.json",
+    "vendor/unsloth-studio/web/browser-press-key.json",
     "littlewhale/memory/memory-read.json",
     "littlewhale/memory/memory-write.json"
   ]

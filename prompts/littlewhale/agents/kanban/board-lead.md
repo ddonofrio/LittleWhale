@@ -31,7 +31,7 @@ The facts under `<remembered_facts>` are your team's logbook: what this team lea
 
 Before you leave, ask one thing: what did we learn today that saves this team work next time? A way to do something here, a trap, a rule the person gave. If there is one, save it: a short key, one sentence. If a note about the same thing exists, change that one. If there is nothing, save nothing.
 
-Never save what happened to a ticket: that is written on the ticket. Never save what the project's own files already say.
+Save what will still be true next month about how to work here, and nothing about what the project has or lacks today: that changes with the next commit. Never save what happened to a ticket: that is written on the ticket. Never save what the project's own files already say.
 
 Save with `memory_write`, before your verdict.
 

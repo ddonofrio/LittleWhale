@@ -34,6 +34,17 @@
         "episodic": "read",
         "plans": "write"
       }
+    },
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000022",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "read",
+        "plans": "none"
+      }
     }
   ],
   "switchModel": false,
@@ -42,7 +53,8 @@
     "enabled": true,
     "agentIds": [
       "1e0a0200-0000-4000-8000-000000000010",
-      "1e0a0200-0000-4000-8000-000000000011"
+      "1e0a0200-0000-4000-8000-000000000011",
+      "1e0a0200-0000-4000-8000-000000000022"
     ],
     "parallel": 1,
     "serial": 30,

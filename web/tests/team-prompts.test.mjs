@@ -108,7 +108,7 @@ test("the Developer tells a review's rejection from the answer to its question, 
 
 test("the Product Manager reopens a story the person rejected for what does not work yet, and checks a story on its branch", async () => {
   assert.match(promptSection(await product("product-manager"), "A rejected story"), /does not work yet/);
-  assert.match(promptSection(await product("technical-product-manager"), "Verify"), /base branch/);
+  assert.match(promptSection(await product("technical-product-manager"), "Verify"), /story's work/);
 });
 
 test("answer forms hold placeholders, not example values, and one form per task", async () => {
@@ -143,4 +143,163 @@ test("each case of a prompt's \"What wakes you\" is a kind of call the board's f
     }
   }
   assert.ok(seen >= 20, `the prompts name ${seen} cases`);
+});
+
+// What the first live run of the Software development board on a small model showed (the findings of kanban-tests/1).
+
+/** A team agent's item and composed prompt, by the name its item gives. */
+async function teamAgent(name) {
+  const found = (await teamAgents()).find(({ agent }) => agent.name === name);
+  assert.ok(found, `${name} is a team agent`);
+  return found;
+}
+
+/** The browser tools a QA or design check meets a page with: open it, read it, click, type, drag, press a key. */
+const BROWSER_TOOLS = ["browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_drag", "browser_press_key"];
+
+/** The agents that meet a page: QA's and the designer's checks, and the creator's review of what they checked. */
+const PAGE_CHECKERS = ["Test Writer", "Design Reviewer", "Work Checker"];
+
+test("the Test Writer, the Design Reviewer, and the Work Checker have the browser tools to meet a page, and no screenshot or script", async () => {
+  const ids = new Map();
+  for (const path of await toolPaths()) ids.set(path, JSON.parse(await read(`tools/${path}`)).id);
+  for (const name of PAGE_CHECKERS) {
+    const { agent, text } = await teamAgent(name);
+    const browser = agent.tools.map((path) => ids.get(path)).filter((id) => typeof id === "string" && id.startsWith("browser_"));
+    assert.deepEqual(browser.sort(), [...BROWSER_TOOLS].sort(), `${name}: exactly the browser tools a check needs`);
+    assert.match(text, /`browser_navigate`/, `${name}: its prompt says how a page is opened`);
+    assert.match(text, /A page is met in the browser tools/, name);
+    assert.match(text, /reads a page's source or text from a file is not an end-to-end test/, name);
+    assert.match(text, /Never install or download a browser, a package, or a test runner/, name);
+  }
+  // Nothing else of a board's teams opens a browser.
+  for (const { agent } of await teamAgents()) {
+    if (PAGE_CHECKERS.includes(agent.name)) continue;
+    assert.ok(!agent.tools.some((path) => ids.get(path)?.startsWith?.("browser_")), `${agent.name} has no browser tool`);
+  }
+});
+
+test("QA passes a ticket only on checks that were done in the page, step by step, and commits a test only where the project has a runner", async () => {
+  const lead = await kanban("qa-lead");
+  assert.match(lead, /reads a page's source or text from a file is not an end-to-end test and does not pass a QA ticket/);
+  assert.match(lead, /step by step/);
+  assert.match(lead, /Never advance a ticket whose check was not done/);
+  assert.match(lead, /`ticket_ask`/, "what the tools cannot check goes back to the ticket's creator");
+  assert.match(lead, /end-to-end runner/);
+  assert.match(await kanban("test-writer"), /only when the project already has an end-to-end runner/);
+  // What the Architect asks of QA: what to do and what must be seen, in the page, never a file or a runner.
+  const plan = /```\nAnswer: <how many> QA tasks[\s\S]*?```/.exec(await kanban("qa-planner"))[0];
+  assert.match(plan, /step by step/);
+  assert.doesNotMatch(plan, /test file|runner|folder of the end-to-end tests/);
+  assert.match(await kanban("qa-planner"), /does not ask for a test file, a runner, or a folder/);
+  assert.match(await kanban("architect"), /does not ask for a test file, a runner, or a folder/);
+});
+
+test("a creator reviews a ticket that came back in its work: it has the tests run and each Done when checked, and approves what was seen", async () => {
+  const architect = promptSection(await kanban("architect"), "A ticket that came back");
+  assert.match(architect, /You are in the work/);
+  assert.match(architect, /Work Checker/);
+  assert.doesNotMatch(architect, /Project Reader/, "the reader that cannot run anything does not check work");
+  for (const text of [architect, await kanban("developer"), promptSection(await kanban("qa-lead"), "An issue that came back")]) {
+    assert.match(text, /Work Checker/);
+    assert.match(text, /run the project's tests/);
+  }
+  for (const name of ["design-reviewer", "security-reviewer"]) assert.match(await kanban(name), /you are in the issue's work/i, name);
+  assert.match(promptSection(await product("product-manager"), "A story that came back"), /You are in the story's work/);
+  // The Work Checker: one job, the form of its answer starting with one line a lead can act on.
+  const checker = await kanban("work-checker");
+  assert.match(checker, /```\nAnswer: <met \| not met>/);
+  assert.match(checker, /You change no file/);
+});
+
+test("every lead's logbook keeps what stays true about how to work here, never what the project has today", async () => {
+  let leads = 0;
+  for (const { file, agent, text } of await teamAgents()) {
+    if (!agent.prompts.some((prompt) => prompt.section === "Your team's logbook")) continue;
+    leads += 1;
+    assert.match(text, /what will still be true next month about how to work here/, file);
+    assert.match(text, /nothing about what the project has or lacks today/, file);
+  }
+  assert.ok(leads >= 10, `${leads} leads keep a logbook`);
+});
+
+test("a creator that cancels names the tickets that fall with it in `also`, and writes only what a tool's answer confirmed", async () => {
+  const creators = [...["architect", "developer", "qa-lead", "design-reviewer", "security-reviewer"].map(kanban), product("product-manager")];
+  for (const text of await Promise.all(creators)) {
+    assert.match(text, /`cancel` takes `also`, the other tickets you created that fall with this one/);
+    assert.match(text, /only what a tool's answer confirmed/);
+  }
+});
+
+test("a team that commits knows its verdict waits for a clean folder, and where scratch goes since rm is refused", async () => {
+  for (const name of ["developer", "qa-lead", "technical-writer", "merger"]) {
+    assert.match(await kanban(name), /`ticket_finish` with `advance` is refused while anything in the work folder is not committed: [^\n]*commit what belongs[^\n]*`mv <path> "\$TMPDIR"\/`/, `${name}: what to do when it is refused`);
+  }
+  for (const name of ["coder", "test-writer", "technical-writer", "merger"]) {
+    const text = await kanban(name);
+    assert.match(text, /mv <path> "\$TMPDIR"\//, `${name}: how a file that does not belong is taken away`);
+    assert.doesNotMatch(text, /\brm -r/, name);
+  }
+});
+
+test("the human of a board is the person in every team's prompt", async () => {
+  for (const { file, text } of await teamAgents()) assert.doesNotMatch(text, /\b(a person|the user) rejected\b|\bYou \(the person\)|created by You\b/, file);
+  assert.match(promptSection(await product("product-manager"), "A rejected story"), /the person rejected what was built/);
+});
+
+// What a review of the first fixes of this wave found.
+
+test("the project's end-to-end command reaches the Test Writer: the rules' table has its row, the QA Planner answers it, the Architect puts it on the QA task, the QA Lead passes it on", async () => {
+  assert.match(await read("boards/littlewhale/rules/AGENTS.md"), /^\| End-to-end tests \| \(to be filled in\) \|$/m);
+  const planner = await kanban("qa-planner");
+  assert.match(/```\nAnswer: <how many> QA tasks[\s\S]*?```/.exec(planner)[0], /^E2E: <the command[^\n]*> \| none$/m);
+  assert.match(planner, /End-to-end tests/, "the QA Planner looks for the command in the rules' table");
+  assert.match(promptSection(await kanban("architect"), "A story to design"), /`E2E` line/);
+  assert.match(promptSection(await kanban("qa-lead"), "How you work"), /`E2E` line/);
+});
+
+test("a page point of a ticket that came back is met in the browser by the Work Checker, never read from the source", async () => {
+  const checker = await kanban("work-checker");
+  assert.match(checker, /`browser_navigate`/);
+  assert.match(checker, /A page is met in the browser tools/);
+  assert.match(checker, /reads a page's source or text from a file/);
+  assert.match(promptSection(await kanban("architect"), "A ticket that came back"), /in the page/, "the Architect asks for page points to be met in the page");
+  assert.match(promptSection(await kanban("qa-lead"), "An issue that came back"), /in the page/);
+});
+
+test("the QA Lead has a branch for each way a check ends: blocked, not done, as expected, or a fault", async () => {
+  const form = /```\nAnswer: [\s\S]*?```/.exec(await kanban("test-writer"))[0];
+  assert.match(form, /^Answer: <checked \| blocked>: /m, "the Test Writer's first line says blocked");
+  const steps = promptSection(await kanban("qa-lead"), "How you work");
+  assert.match(steps, /first line says `blocked`/);
+  assert.match(steps, /A check was not done[^\n]*once more[^\n]*\n[^\n]*`ticket_ask`|A check was not done[^\n]*once more[^\n]*`ticket_ask`/);
+});
+
+test("the creators' reviews and verifies run the tests and meet each point, and the Work Checker changes nothing", async () => {
+  for (const name of ["design-reviewer", "security-reviewer"]) {
+    const wakes = promptSection(await kanban(name), "What wakes you");
+    assert.match(wakes, /you are in the issue's work[^\n]*run the project's tests with `bash`/i, name);
+  }
+  const design = promptSection(await kanban("design-reviewer"), "What wakes you");
+  assert.match(design, /issue you filed came back resolved\*\*[^\n]*`browser_navigate`/);
+  const steps = promptSection(await kanban("design-reviewer"), "How you work");
+  assert.match(steps, /The tools here cannot do a step: `ticket_ask`/);
+  assert.match(steps, /`advance` and a note: each step you did and what you saw, step by step/);
+  assert.match(promptSection(await product("technical-product-manager"), "Verify"), /Run the project's tests once/);
+  assert.match(promptSection(await product("product-manager"), "A story that came back"), /run the project's tests/);
+  assert.match(await kanban("work-checker"), /run nothing that changes the folder or the repository/);
+});
+
+test("a project with no test command yet is checked on its points: the Work Checker says none found, and each creator knows what that means", async () => {
+  const checker = await kanban("work-checker");
+  assert.match(/```\nAnswer: [^\n]*/.exec(checker)[0], /tests <pass \| fail \| none found>/);
+  assert.match(checker, /`none found` when/);
+  assert.match(promptSection(await kanban("architect"), "A ticket that came back"), /none found/);
+  assert.match(promptSection(await kanban("qa-lead"), "An issue that came back"), /none found/);
+  assert.match(promptSection(await kanban("developer"), "What wakes you"), /none found/);
+});
+
+test("a page served only by a server on this computer is not opened: the checks say so, and the boards' README names the option", async () => {
+  for (const name of ["test-writer", "qa-planner", "design-reviewer", "work-checker"]) assert.match(await kanban(name), /`localhost`/, name);
+  assert.match(await read("boards/littlewhale/README.md"), /`browserLocalOrigins`/);
 });

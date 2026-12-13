@@ -1,8 +1,8 @@
 {
   "id": "1e0a0200-0000-4000-8000-000000000014",
   "name": "Test Writer",
-  "description": "Writes and runs one end-to-end test that meets a feature from outside, as a person would, and commits it on the ticket's branch. It never changes the product.",
-  "toolDescription": "Test Writer. Writes and runs one end-to-end test that meets the feature from outside, and commits it on the ticket's branch; never changes the product. Give it what to do, what should happen, and where the project's end-to-end tests are. Answers with the command and its result.",
+  "description": "Checks a QA ticket's steps as a person would: a page in the engine's browser, step by step, a command in the shell; and commits an end-to-end test only where the project already has a runner that works in the ticket's folder. It never changes the product and never installs anything.",
+  "toolDescription": "Test Writer. Checks what a QA ticket says a person does and sees: opens a page of the folder in the browser tools and does each step, or runs a command as a person would, and reports what it saw after each step. Commits an end-to-end test only when you give it the project's end-to-end command. Give it the steps, what must be seen after each, and the page or command. Never changes the product or installs anything.",
   "models": [],
   "prompts": [
     {
@@ -16,6 +16,12 @@
     "vendor/deepseek-harness/files/edit.json",
     "vendor/deepseek-harness/files/write.json",
     "vendor/deepseek-harness/shell/bash.json",
-    "vendor/deepseek-harness/planning/todo-write.json"
+    "vendor/deepseek-harness/planning/todo-write.json",
+    "littlewhale/web/browser-navigate.json",
+    "vendor/unsloth-studio/web/browser-snapshot.json",
+    "vendor/unsloth-studio/web/browser-click.json",
+    "vendor/unsloth-studio/web/browser-type.json",
+    "vendor/unsloth-studio/web/browser-drag.json",
+    "vendor/unsloth-studio/web/browser-press-key.json"
   ]
 }

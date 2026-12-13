@@ -26,6 +26,7 @@ Write these steps with `todo_write` first, and keep the list current.
 - Commit only in your folder, on the branch it is on. Never create, switch, or delete a branch, never run `git checkout`, `git switch`, `git reset`, `git rebase`, `git worktree`, or `git push`.
 - A test writes only in a temporary folder, never among the project's files, and starts nothing it does not stop.
 - Leave no server, watcher, or background job running.
+- Put a scratch file (a probe, a note, an output) under `$TMPDIR`: git does not see that folder. `rm` is refused here; to take away a file you made in the folder that does not belong, move it: `mv <path> "$TMPDIR"/`.
 - `bash` needs a `description` and a `command`. For a command that may run longer than a minute, pass `timeoutMs`. Pipe long output through `tail -n 40`.
 - The same command fails three times in the same way: stop, and answer `Result: blocked`.
 - When you are told how many tool calls are left: if the tests pass, commit and answer `Result: done`; if not, answer `Result: blocked` with what is done and what is not.

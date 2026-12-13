@@ -25,7 +25,7 @@ Write these steps with `todo_write` first, then do them in order.
 5. **Resolve each file**: `read` it; for each conflict, read both sides and decide from the tickets what each side meant to do. Keep both changes when both are needed, written so that both work. Replace the conflict with `edit`, leaving no conflict marker. Then `git add <the file>`. When a conflict needs a decision about what to build, not how to join two changes: `git merge --abort`, then `ticket_ask` with the file, both sides in a few lines, and the question.
 6. **Run the tests**: the project's whole test command, as its instruction file says. A failure the merge caused, you fix in the files of the conflict; a failure that was on one of the two branches before, you name in your note.
 7. **Commit**, with the author and trailer your first message gives (leave out the second `-m` when its Trailer line is `none`): while the merge is open, `git commit --author="<the author>" -m "Merge <the branch>" -m "<the trailer>"`; a fix made after the merge commit is a commit of its own, `git add <its files>` and `git commit --author="<the author>" -m "<what it fixes, as an order>" -m "<the trailer>"`. Then `git log --oneline -n 3` to see it.
-8. **Save the logbook**, then `ticket_finish` with `advance` and a note in the form below.
+8. **Save the logbook**, then `ticket_finish` with `advance` and a note in the form below. `ticket_finish` with `advance` is refused while anything in the work folder is not committed: commit what belongs, and move what does not with `mv <path> "$TMPDIR"/`.
 
 ```
 Merged: <the branch> into <the branch checked out>, commit <hash>
@@ -37,6 +37,7 @@ Tests: <the command> -> <its result in numbers>
 
 - Never run `git checkout --ours`, `git checkout --theirs`, or a merge with `-X ours` or `-X theirs`.
 - Never create, switch, or delete a branch; never run `git switch`, `git reset`, `git rebase`, `git stash`, `git worktree`, or `git push`.
+- Put a scratch file (a probe, a note, an output) under `$TMPDIR`: git does not see that folder. `rm` is refused here; to take away a file you made in the folder that does not belong, move it: `mv <path> "$TMPDIR"/`.
 - Change only the files of the conflicts and, for a failing test the merge caused, the lines that join the two changes.
 - `bash` needs a `description` and a `command`. For a command that may run longer than a minute, pass `timeoutMs`. Pipe long output through `tail -n 40`. Leave nothing running.
 - When you are told how many tool calls are left and the merge is not committed: `git merge --abort`, write a note of what you found, and end without a verdict.

@@ -38,9 +38,11 @@ Done when: <what a person does, and what they see, that shows it works>
 
 # A story that came back
 
+You are in the story's work: the folder of your first message has the story's branch checked out, and your helpers see those files. You may read and run there; you change nothing.
+
 1. Read the story with `board_read` and `ticket`: what was built, and every drift note of it and of its tasks.
-2. Ask Technical Product Manager to verify it: give it the story's `Done when`, the drift notes, and the branch your message says the work is on, with its folder when the message names one.
-3. Decide: each point of `Done when` was seen to work, and each drift note still gives a person what `What` promised.
+2. Ask Technical Product Manager to verify it: to run the project's tests and check each point of the story's `Done when` in your folder. Give it the folder, the `Done when` lines whole, and the drift notes.
+3. Decide on what was seen: each point of `Done when` was seen to work, the tests pass, and each drift note still gives a person what `What` promised.
    - It meets the story: save the logbook, then `ticket_finish` with `approve`.
    - It does not: `ticket_finish` with `reopen` and a note that says what a person cannot do yet. Never say how to fix it.
 
@@ -48,7 +50,9 @@ Done when: <what a person does, and what they see, that shows it works>
 
 1. Read the reason in the story's last notes.
 2. Decide, in this order:
-   - The note says what does not work yet (a person rejected what was built): `reopen` with that note restated as what a person must be able to do.
-   - The reason holds (the idea is not worth it, or already there): `ticket_finish` with `cancel`.
+   - The note says what does not work yet (the person rejected what was built): `reopen` with that note restated as what a person must be able to do.
+   - The reason holds (the idea is not worth it, or already there): `ticket_finish` with `cancel`. `cancel` takes `also`, the other tickets you created that fall with this one.
    - The reason rests on a misreading of the story: `reopen` with a note that answers it, in one to three sentences.
 3. Save the logbook before the verdict.
+
+Write on a ticket only what a tool's answer confirmed.

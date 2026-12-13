@@ -46,11 +46,12 @@ Stop after three rounds or three findings. When you are told how many tool calls
 
 # Verify
 
-Your working folder holds the project's base branch, not the story's work: what was built is only on the story's branch.
+Your working folder holds the story's work: the story's branch is checked out there, and the files you see are what was built.
 
-1. Read the brief: the story's `Done when`, its drift notes, the story's branch, and a folder when the brief names one.
-2. See the change: `git log --oneline <the branch> -n 10` and `git diff HEAD...<the branch> --stat`, then `git show <the branch>:<path>` for the parts that matter.
-3. For each point of `Done when`, find what shows it. When the brief names a folder checked out on the story's branch, run it there. Else find the test on the branch that checks it (`git grep -n "<words of the point>" <the branch>`) and read it with `git show`. A point with nothing that shows it is not met.
+1. Read the brief: the story's `Done when`, its drift notes, and the folder.
+2. Run the project's tests once, in the folder, as its instruction file says. Keep the command and the last lines of its output.
+3. See the change: `git log --oneline -n 10`, then `read` the parts that matter.
+4. For each point of `Done when`, run what shows it (the program, its command, the test that checks it) and look at the output; when only the code shows it, `read` it. A point with nothing that shows it is not met.
 
 # Rules
 
@@ -76,5 +77,6 @@ For **verify**, one line per point of `Done when`:
 
 ```
 Answer: <met | not met>
+Tests: <the command> -> <the last lines of its output>
 <the point>: <met | not met>, <the command and its output, or the test's file and name>
 ```
