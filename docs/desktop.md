@@ -43,7 +43,7 @@ My Little Whale is a window with a sidebar of locations on the left, like a file
 |---|---|---|
 | **Workspace** | The overview (below) | Always at the top |
 | **Favorites** | Your shortcuts. By default: Providers, Models, Prompts, Tools, Agents, Swarms, Harnesses, Workflows, Runs, Logs | Expanded |
-| **Build** | Workflows, Agents, Swarms, Harnesses | Collapsed |
+| **Build** | Workflows, Kanban, Agents, Swarms, Harnesses | Collapsed |
 | **Library** | Prompts, Tools | Collapsed |
 | **Connections** | Providers, Models | Collapsed |
 | **Activity** | Runs, Schedules, Logs | Collapsed |

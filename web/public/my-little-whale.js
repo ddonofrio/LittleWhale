@@ -1,4 +1,5 @@
 import { renderAgents } from "/agents.js";
+import { renderBoards } from "/boards.js";
 import { renderHarnesses } from "/harnesses.js";
 import { MODEL_GLYPH, renderModels } from "/models.js";
 import { renderPrompts } from "/prompts.js";
@@ -74,6 +75,13 @@ const LOCATIONS = [
     view: renderWorkflows,
   },
   {
+    id: "kanban",
+    label: "Kanban",
+    icon: "kanban",
+    description: "Boards where teams take tickets column by column, and you approve what they built.",
+    view: renderBoards,
+  },
+  {
     id: "runs",
     label: "Runs",
     icon: "play",
@@ -108,6 +116,7 @@ const ICONS = {
     '<circle cx="8" cy="3.25" r="1.5"/><circle cx="3.25" cy="8" r="1.5"/><circle cx="12.75" cy="8" r="1.5"/><circle cx="5.25" cy="12.75" r="1.5"/><circle cx="10.75" cy="12.75" r="1.5"/><path d="M6.75 4.25 4.4 6.9M9.25 4.25l2.35 2.65M4 9.35l.65 2.05M12 9.35l-.65 2.05M6.75 12.75h2.5"/>',
   play: '<circle cx="8" cy="8" r="6.25"/><path d="M6.5 5.25v5.5L10.75 8Z"/>',
   clock: '<circle cx="8" cy="8" r="6.25"/><path d="M8 4.25V8l2.5 1.5"/>',
+  kanban: '<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11M10 2.5v11M3.5 5h1M7.5 5h1M11.5 5h1M3.5 7.5h1M7.5 7.5h1"/>',
   flow: '<rect x="1.75" y="2" width="4.5" height="3.5" rx=".5"/><rect x="9.75" y="10.5" width="4.5" height="3.5" rx=".5"/><path d="M4 5.5v3.25a1.5 1.5 0 0 0 1.5 1.5h2.25M7.75 8.25l2 2-2 2"/>',
 };
 
