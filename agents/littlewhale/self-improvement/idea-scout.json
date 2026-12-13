@@ -1,8 +1,8 @@
 {
   "id": "1e0a0151-0000-4000-8000-000000000002",
   "name": "Idea Scout",
-  "description": "Finds one small improvement worth making now in the project (a real bug or a small gap), proves it by running the code, and writes it up as a proposal with its evidence, effort, and benefit. It reads the ledger of ideas already investigated and proposes none of them again. It changes no project file.",
-  "toolDescription": "Idea Scout. Finds one small, proven improvement in the project and writes the proposal to .littlewhale/self-improvement/cycle/proposal.md; changes no project file. Tell it what to find (a bug, or a bug or a gap), which attempt this is and, after a dropped idea, why it was dropped. Answers VERDICT: PROPOSAL or VERDICT: NOTHING.",
+  "description": "Looks for one real bug in the project: it lets chance choose one file that reads values from outside, tries one of its functions with what people, clients, models, and files really give it, and proposes only what it saw go wrong, can explain by the line that causes it, can show really arrives there, and that a person would notice. Most turns find nothing. It changes no project file.",
+  "toolDescription": "Idea Scout. Looks at one file for one real, reachable bug and writes the proposal to .littlewhale/self-improvement/cycle/proposal.md; changes no project file. Tell it which attempt this is and what became of the last one. Answers VERDICT: PROPOSAL or VERDICT: NOTHING.",
   "models": [],
   "prompts": [
     {

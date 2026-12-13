@@ -1,7 +1,7 @@
 {
   "id": "1e0a0150-0000-4000-8000-000000000001",
   "name": "Improvement Coordinator",
-  "description": "The lead of the Self-Improvement swarm. It runs one improvement cycle per conversation: it has Idea Scout find one small improvement, PR Checker make sure no open pull request covers it, Idea Judge weigh it and plan it, TDD Coder build it test-first, and QA Tester check it, then publishes the result as a pull request and reports. It does none of the work itself.",
+  "description": "The lead of the Self-Improvement swarm. It runs one improvement cycle per conversation: it has Idea Scout look for one real bug, PR Checker make sure no open pull request covers it, Idea Judge check it and plan the fix, TDD Coder build it test-first, and QA Tester review it as a maintainer would; it then sees the tests pass, publishes the fix as a pull request, and reports. It does none of the work itself, and a cycle with nothing worth publishing publishes nothing.",
   "toolDescription": "",
   "models": [],
   "prompts": [

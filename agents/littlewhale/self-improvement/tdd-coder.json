@@ -1,7 +1,7 @@
 {
   "id": "1e0a0154-0000-4000-8000-000000000005",
   "name": "TDD Coder",
-  "description": "Builds one accepted proposal test-first, by the judge's plan: the failing test, the smallest change that passes it, the unit tests, the documentation, and the development-log entry. It does not commit or publish.",
+  "description": "Builds one accepted bug fix test-first, by the judge's plan: the failing test, the smallest change that passes it, the unit tests, the documentation, and the development-log entry. A first test that passes means the proposal was wrong, and it stops. It does not commit or publish.",
   "toolDescription": "TDD Coder. Builds the accepted proposal test-first from the plan in .littlewhale/self-improvement/cycle/decision.md, or fixes the problems in qa.md when told QA found some; does not commit. Answers VERDICT: DONE or VERDICT: BLOCKED with what stopped it.",
   "models": [],
   "prompts": [
