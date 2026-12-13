@@ -29,8 +29,15 @@ function parse(text) {
 
 /** One prompt with a name: its own, or its file's. */
 export async function readPrompt(path) {
-  const prompt = await prompts.read(path);
-  return prompt && { ...prompt, name: prompt.name ?? prompt.trail.at(-1).label };
+  return withName(await prompts.read(path));
+}
+
+/**
+ * A prompt as the library read it, with the name it shows: its own, or its file's label when its front matter has no
+ * name or an empty one (`name:` with nothing after it), as the list of prompts shows it.
+ */
+export function withName(prompt) {
+  return prompt && { ...prompt, name: prompt.name || prompt.trail.at(-1).label };
 }
 
 export const listPrompts = (path) => prompts.list(path);
