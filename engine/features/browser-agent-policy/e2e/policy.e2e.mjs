@@ -4,6 +4,10 @@
 import assert from "node:assert/strict";
 import { call, covers, say, test, toolNames } from "../../../testing/index.mjs";
 import { browserHarness, everySite, refIn, results, startSite } from "../../../tools/browser/e2e/site.mjs";
+import { FILE_SCRIPTS_NOTE } from "../../../tools/browser/texts.mjs";
+
+/** The description of browser_evaluate the model was offered in a request. */
+const evaluateText = (request) => request.body.tools.find((tool) => tool.function.name === "browser_evaluate")?.function.description ?? "";
 
 /** An answerer that records each approval's reason and answers with `choice`. */
 function answering(choice) {
@@ -283,4 +287,148 @@ test("an address that downloads a file saves nothing, and the result says so", a
   await h.send(`Open ${site.main}/download`);
   assert.match(results(h)[0], /That address downloads a file \(whales\.bin\); the browser keeps no downloads, so nothing was saved\./);
   assert.ok(!Object.keys(await h.files()).some((path) => path.includes("whales")));
+});
+
+/** A file of the workspace with a canvas painted red, as a page a QA agent meets. */
+const CANVAS_FILE = '<html><head><title>Board</title></head><body><canvas id="c" width="200" height="100"></canvas><script>const g = document.getElementById("c").getContext("2d"); g.fillStyle = "#ff0000"; g.fillRect(0, 0, 200, 100);</script></body></html>';
+
+/** The script that reads the colour of the canvas's centre. */
+const READ_PIXEL = 'return Array.from(document.getElementById("c").getContext("2d").getImageData(100, 50, 1, 1).data);';
+
+test("by default a script in a page opened from a file of the workspace is refused, and the model reads what it can do instead", async (t) => {
+  covers(t, "browser-agent-policy#file-script-blocked", "browser-agent-policy.browserFileScripts:block");
+  const site = await startSite(t);
+  const h = await browserHarness(t, site, {
+    tools: ["browser_navigate", "browser_evaluate"],
+    files: { "board.html": CANVAS_FILE },
+    script: [call("browser_navigate", { url: "board.html" }), call("browser_evaluate", { script: READ_PIXEL }), say("Done.")],
+  });
+  await h.send("Check the board page I made.");
+  assert.ok(!evaluateText(h.requests()[0]).includes(FILE_SCRIPTS_NOTE));
+  assert.equal(results(h)[1], "Error: Not done: scripts don't run in a page opened from a file of the workspace in this harness; read it with browser_snapshot or browser_find, act on it with browser_click or browser_type, or put the script in the file itself and open the file again.");
+});
+
+test("with browserFileScripts at allow, a script in a file's page runs without asking and returns its value, though every site's rule blocks scripts", async (t) => {
+  covers(t, "browser-agent-policy#file-script-allowed", "browser-agent-policy.browserFileScripts:allow");
+  const site = await startSite(t);
+  const { asked, ...answerer } = answering("reject");
+  const h = await browserHarness(t, site, {
+    ...answerer,
+    policy: { browserFileScripts: "allow", browserPermissions: [everySite("ask", { script: "block" })] },
+    tools: ["browser_navigate", "browser_evaluate"],
+    files: { "out/board.html": CANVAS_FILE },
+    script: [call("browser_navigate", { url: "out/board.html" }), call("browser_evaluate", { script: READ_PIXEL }), say("Done.")],
+  });
+  await h.send("Check the board page I made.");
+  assert.deepEqual(asked, []);
+  assert.match(results(h)[1], /^<untrusted_web_content>\nFile: out\/board\.html\nReturned: \[255,0,0,255\]\n<\/untrusted_web_content>\n/);
+});
+
+test("an agent's own browserFileScripts replaces the harness's", async (t) => {
+  covers(t, "browser-agent-policy.browserFileScripts:per-agent");
+  const site = await startSite(t);
+  const h = await browserHarness(t, site, {
+    policy: { browserFileScripts: "block" },
+    agentOptions: { lead: { "browser-agent-policy": { browserFileScripts: "allow" } } },
+    tools: ["browser_navigate", "browser_evaluate"],
+    files: { "board.html": CANVAS_FILE },
+    script: [call("browser_navigate", { url: "board.html" }), call("browser_evaluate", { script: READ_PIXEL }), say("Done.")],
+  });
+  await h.send("Check the board page I made.");
+  assert.ok(evaluateText(h.requests()[0]).endsWith(FILE_SCRIPTS_NOTE));
+  assert.match(results(h)[1], /Returned: \[255,0,0,255\]/);
+});
+
+test("a script allowed in a file's page reads the folder's other files, cannot write them, and reaches only addresses the browser may open", async (t) => {
+  covers(t, "browser-agent-policy#file-script-reach");
+  const site = await startSite(t);
+  const probe = `const read = await fetch("notes.txt").then((r) => r.text());
+const write = await fetch("notes.txt", { method: "PUT", body: "changed" }).then((r) => r.status);
+const reach = async (url) => { try { return await fetch(url).then((r) => (r.ok ? r.text() : "refused")); } catch { return "refused"; } };
+return { read, write, named: await reach(${JSON.stringify(`${site.main}/shared`)}), other: await reach(${JSON.stringify(`${site.other}/shared`)}) };`;
+  const h = await browserHarness(t, site, {
+    policy: { browserFileScripts: "allow" },
+    tools: ["browser_navigate", "browser_evaluate"],
+    files: { "page.html": "<html><body><p>Probe</p></body></html>", "notes.txt": "krill 42" },
+    script: [call("browser_navigate", { url: "page.html" }), call("browser_evaluate", { script: probe }), say("Done.")],
+  });
+  await h.send("Check the page I made.");
+  assert.match(results(h)[1], /Returned: \{"read":"krill 42","write":405,"named":"shared","other":"refused"\}/);
+  assert.equal((await h.files())["notes.txt"], "krill 42");
+});
+
+test("with browserFileScripts at allow, a script in a site's page that a file's page went to still asks as its site's rule says", async (t) => {
+  covers(t, "browser-agent-policy#file-script-site-unchanged");
+  const site = await startSite(t);
+  const { asked, ...answerer } = answering("reject");
+  const h = await browserHarness(t, site, {
+    ...answerer,
+    policy: { browserFileScripts: "allow" },
+    tools: ["browser_navigate", "browser_click", "browser_evaluate"],
+    files: { "page.html": `<html><body><a href="${site.main}/script">The site</a></body></html>` },
+    script: [
+      call("browser_navigate", { url: "page.html" }),
+      (request) => call("browser_click", { ref: refIn(request, /link "The site"/) }),
+      call("browser_evaluate", { script: "return document.title;" }),
+      say("Done."),
+    ],
+  });
+  await h.send(`Open page.html, then ${site.main}/script`);
+  const host = new URL(site.main).host;
+  assert.match(results(h)[1], /Page: Script </);
+  assert.deepEqual(asked, [`Run this script on ${host}?\nreturn document.title;`]);
+  assert.match(results(h)[2], /^Error: The user declined running that script/);
+});
+
+test("a script that throws in a file's page returns what it threw", async (t) => {
+  covers(t, "browser-agent-policy#file-script-throws");
+  const site = await startSite(t);
+  const h = await browserHarness(t, site, {
+    policy: { browserFileScripts: "allow" },
+    tools: ["browser_navigate", "browser_evaluate"],
+    files: { "page.html": "<html><body><p>No canvas here</p></body></html>" },
+    script: [call("browser_navigate", { url: "page.html" }), call("browser_evaluate", { script: 'throw new Error("no canvas");' }), say("Done.")],
+  });
+  await h.send("Check the page I made.");
+  assert.match(results(h)[1], /File: page\.html\nThrew Error: no canvas\n/);
+});
+
+test("a script in a file's page that waits on a timer returns what it reads after the wait", async (t) => {
+  covers(t, "browser-agent-policy#file-script-waits");
+  const site = await startSite(t);
+  const counter = "<html><body><p>Ticking</p><script>window.ticks = 0; setInterval(() => { window.ticks += 1; }, 50);</script></body></html>";
+  const twice = "const first = window.ticks; await new Promise((done) => setTimeout(done, 600)); return { changed: window.ticks > first };";
+  const h = await browserHarness(t, site, {
+    policy: { browserFileScripts: "allow" },
+    tools: ["browser_navigate", "browser_evaluate"],
+    files: { "counter.html": counter },
+    script: [call("browser_navigate", { url: "counter.html" }), call("browser_evaluate", { script: twice }), say("Done.")],
+  });
+  await h.send("Check the counter I made.");
+  assert.match(results(h)[1], /File: counter\.html\nReturned: \{"changed":true\}\n/);
+});
+
+test("a script allowed in a file's page reaches no site network-egress's website policy blocks, from the page or a worker, and opens no WebSocket", async (t) => {
+  covers(t, "browser-agent-policy#file-script-website-policy");
+  const site = await startSite(t);
+  const shared = JSON.stringify(`${site.main}/shared`);
+  const probe = `const reach = async (url) => { try { return await fetch(url).then((r) => (r.ok ? r.text() : "refused")); } catch { return "refused"; } };
+const worker = new Worker(URL.createObjectURL(new Blob([\`fetch(${shared.replace(/"/g, "'")}).then((r) => r.ok ? r.text() : "refused", () => "refused").then((v) => postMessage(v));\`])));
+const fromWorker = await new Promise((done) => { worker.onmessage = (e) => done(e.data); setTimeout(() => done("no answer"), 5000); });
+const socket = await new Promise((done) => { const ws = new WebSocket(${JSON.stringify(site.main.replace(/^http/, "ws") + "/socket")}); ws.onopen = () => { ws.close(); done("open"); }; ws.onerror = () => done("refused"); ws.onclose = () => done("refused"); setTimeout(() => done("no answer"), 5000); });
+return { page: await reach(${shared}), worker: fromWorker, socket, file: await reach("notes.txt") };`;
+  const run = async (options) => {
+    const h = await browserHarness(t, site, {
+      features: ["network-egress"],
+      options,
+      policy: { browserFileScripts: "allow" },
+      tools: ["browser_navigate", "browser_evaluate"],
+      files: { "page.html": "<html><body><p>Probe</p></body></html>", "notes.txt": "krill 42" },
+      script: [call("browser_navigate", { url: "page.html" }), call("browser_evaluate", { script: probe }), say("Done.")],
+    });
+    await h.send("Check the page I made.");
+    return results(h)[1];
+  };
+  assert.match(await run({}), /Returned: \{"page":"shared","worker":"shared","socket":"refused","file":"krill 42"\}/);
+  assert.match(await run({ "network-egress": { websiteBlockedDomains: ["127.0.0.1"] } }), /Returned: \{"page":"refused","worker":"refused","socket":"refused","file":"krill 42"\}/);
 });

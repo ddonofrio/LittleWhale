@@ -250,6 +250,8 @@ When **Environment variables** is **A short list, with a home of its own**, a co
 | Browser agent | Whether agents drive a browser, shown or not, and what they may do on each site |
 | Deep research | Research runs that plan, search, read, and write a cited report |
 
+An agent's browser opens files of the run's folder as pages, such as a page the agent wrote and wants to check. **Scripts in its own pages**, **Block** in every preset and set per agent, decides whether `browser_evaluate` may run in such a page: on **Allow** it runs without asking, so a model that cannot see images can still read a canvas's colours, measure an element, or read a value twice a moment apart; on **Block** it is refused, and the agent reads the page as text instead. Nobody sees the script before it runs. It reaches the folder's other files, read only, and the addresses the browser may open: any public site, the **Local addresses** named, and, when the website access policy is set, only the sites that policy allows. It opens no WebSocket. A site's page, even one the agent reached from its own page, keeps the site permissions.
+
 ### Sessions
 
 | Feature | Controls |

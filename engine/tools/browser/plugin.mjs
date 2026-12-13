@@ -16,8 +16,8 @@ import { createSession, MAX_SHOT_EDGE, router, runAction, WORKSPACE_ORIGIN } fro
 import { pageAgentSource } from "./page-agent.js";
 import { startBrowserProxy } from "./proxy.mjs";
 import { BrowserArgumentError, formatResult, isGlobalAddress, pictureSizeText, validatedRequest } from "./request.mjs";
-import { libraryTool } from "./texts.mjs";
-import { readWorkspaceFile, workspaceFile } from "./workspace.mjs";
+import { toolText } from "./texts.mjs";
+import { FILE_HEADERS, readWorkspaceFile, workspaceFile } from "./workspace.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-browser";
@@ -85,13 +85,13 @@ async function resolveProblem(hostname) {
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
- * @param {{ tools: string[], executable: string, headless: boolean, rules: object[], history: string, localOrigins: string[],
+ * @param {{ tools: string[], executable: string, headless: boolean, rules: object[], history: string, localOrigins: string[], fileScripts: string,
  *   policy: { allowedDomains: string[], blockedDomains: string[] } }} config
  */
 export async function apply(ctx, config) {
   const [{ defineTool }, { HarnessError }] = await Promise.all([importDsh("core/tools/lib/index.js"), importDsh("llm/llm/lib/index.js")]);
   const environment = realpathSync(ctx.littlewhale.paths.environment);
-  const settings = { policy: config.policy, localOrigins: config.localOrigins, permissions: permissionsOf(config.rules), history: config.history, cursor: !config.headless };
+  const settings = { policy: config.policy, localOrigins: config.localOrigins, permissions: permissionsOf(config.rules), history: config.history, fileScripts: config.fileScripts, cursor: !config.headless };
   /** The browser and its proxy, started with the first call. */
   let started = null;
   /** Each agent's session, by session id, as a promise. */
@@ -127,7 +127,7 @@ export async function apply(ctx, config) {
   };
 
   const serveWorkspace = async (route, request) => {
-    if (request.method() !== "GET" && request.method() !== "HEAD") return route.fulfill({ status: 405, contentType: "text/plain", body: "Files of the workspace can only be read." });
+    if (request.method() !== "GET" && request.method() !== "HEAD") return route.fulfill({ status: 405, headers: FILE_HEADERS, contentType: "text/plain", body: "Files of the workspace can only be read." });
     let path;
     try {
       path = decodeURIComponent(new URL(request.url()).pathname);
@@ -135,8 +135,8 @@ export async function apply(ctx, config) {
       path = "";
     }
     const file = readWorkspaceFile(environment, path);
-    if (!file) return route.fulfill({ status: 404, contentType: "text/plain", body: "There is no such file in the workspace." });
-    return route.fulfill({ status: 200, contentType: file.type, body: file.data });
+    if (!file) return route.fulfill({ status: 404, headers: FILE_HEADERS, contentType: "text/plain", body: "There is no such file in the workspace." });
+    return route.fulfill({ status: 200, headers: FILE_HEADERS, contentType: file.type, body: file.data });
   };
 
   const sessionOf = (agent) => {
@@ -215,7 +215,7 @@ export async function apply(ctx, config) {
   const fail = (message) => new HarnessError(message, "BROWSER");
 
   for (const id of config.tools) {
-    const { description, parameters } = libraryTool(id);
+    const { description, parameters } = toolText(id, settings);
     const screenshot = id === "browser_screenshot";
     ctx.tools.register(
       defineTool({

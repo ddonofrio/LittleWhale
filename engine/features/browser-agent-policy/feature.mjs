@@ -1,10 +1,11 @@
 // The browser-agent-policy feature: whether an agent's browser runs, with or without a window, and what that browser
 // may do on its own, ask the user about first, or never do, per site: opening a site, signing in, sending a form, a
 // click that buys, sends, or deletes, a click on something without a label, running a script, and reading the
-// browser's history; which addresses on this computer or its network it may open. Password and payment fields and
-// uploads are always refused. The rules are rules.mjs; the browser family (tools/browser) reads these options in its
-// compile and applies them in its plugin, so this feature mounts nothing of its own.
-import { ACTIONS, BROWSER_MODES, KINDS, MAX_SITE_RULES } from "./rules.mjs";
+// browser's history; which addresses on this computer or its network it may open; whether a script runs in a page the
+// agent opened from a file of its own folder. Password and payment fields and uploads are always refused. The rules
+// are rules.mjs; the browser family (tools/browser) reads these options in its compile and applies them in its
+// plugin, so this feature mounts nothing of its own.
+import { ACTIONS, BROWSER_MODES, FILE_SCRIPT_ACTIONS, KINDS, MAX_SITE_RULES } from "./rules.mjs";
 
 const ACTION_TEXT = { allow: "Allow", ask: "Ask", block: "Block" };
 
@@ -15,6 +16,11 @@ const KIND_TEXT = {
   click: ["Consequential click", "A click on a button or link whose words buy, pay, send, post, delete, subscribe, sign in, or confirm."],
   unlabelled: ["Unlabelled click", "A click or drag on a point with no role, name, or link, such as a canvas; asked once per site."],
   script: ["Run a script", "browser_evaluate; asked every time unless allowed, with the script shown."],
+};
+
+const FILE_SCRIPT_TEXT = {
+  block: ["Block", "browser_evaluate is refused in a page opened from a file; the agent reads it with browser_snapshot and browser_find."],
+  allow: ["Allow", "browser_evaluate runs without asking in a page opened from a file of the agent's folder, and only there."],
 };
 
 const MODE_TEXT = {
@@ -85,6 +91,16 @@ export default {
       presets: { littlewhale: [], deepseek: [], kilo: [], unsloth: [] },
       from: { unsloth: "the desktop panel opens a local address only in the tab where the user typed it" },
     },
+    {
+      id: "browserFileScripts",
+      kind: "select",
+      perAgent: true,
+      label: "Scripts in its own pages",
+      help: "Whether browser_evaluate may run, without asking, in a page the agent opened from a file of its own folder, for example to read the colour of a canvas's pixel, measure an element, or read a value twice. Such a page is the agent's own work, and nobody sees the script before it runs: it reaches the folder's other files, read only, and the addresses the browser may open, the website access policy included, and opens no WebSocket. A site's page keeps its site permissions, even when a file's page went to it.",
+      choices: FILE_SCRIPT_ACTIONS.map((id) => ({ id, label: FILE_SCRIPT_TEXT[id][0], help: FILE_SCRIPT_TEXT[id][1] })),
+      presets: { littlewhale: "block", deepseek: "block", kilo: "block", unsloth: "block" },
+      from: { unsloth: "a file tab is a preview, where scripts do not run" },
+    },
   ],
   behaviors: [
     { id: "private-refused", text: "Navigating to http://192.168.1.1 fails with Studio's not-a-public-address error before the browser loads anything.", on: "scripted" },
@@ -106,6 +122,13 @@ export default {
     { id: "always-remembered", text: "With approval-flow, an always answer to opening a site lets the agent open it again without asking.", on: "scripted" },
     { id: "no-answerer", text: "In a run whose client answers no approvals, an action that asks is not done, and the model reads that nobody can approve it.", on: "scripted" },
     { id: "network-denied", text: "With network-egress's shellNetwork deny, the browser tools are not offered, and a note says why.", on: "scripted" },
+    { id: "file-script-blocked", text: "With browserFileScripts at block, browser_evaluate in a page opened from a file of the workspace is refused, and the model reads what it can do instead.", on: "scripted" },
+    { id: "file-script-allowed", text: "With browserFileScripts at allow, browser_evaluate in a page opened from a file of the workspace runs without asking and returns its value as JSON, even where every site's rule blocks scripts.", on: "scripted" },
+    { id: "file-script-reach", text: "A script allowed in a file's page reads the folder's other files, cannot write them, reaches a local origin browserLocalOrigins names, and cannot reach a loopback address the browser may not open.", on: "scripted" },
+    { id: "file-script-website-policy", text: "A request a file's page sends, from its scripts or a worker of it, to a site network-egress's website policy blocks is refused, as a navigation there is.", on: "scripted" },
+    { id: "file-script-site-unchanged", text: "With browserFileScripts at allow, a script in a site's page, one a file's page went to included, still follows its site's rule.", on: "scripted" },
+    { id: "file-script-throws", text: "A script that throws in a file's page returns what it threw.", on: "scripted" },
+    { id: "file-script-waits", text: "A script in a file's page that waits on a timer returns the value it reads after the wait, so a checker can look twice.", on: "scripted" },
     { id: "download-not-kept", text: "A link that downloads a file saves nothing, and the result says the browser keeps no downloads.", on: "scripted" },
   ],
   /** The options are read by the browser family's compile; the feature mounts nothing. */

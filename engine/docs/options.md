@@ -2,7 +2,7 @@
 
 # Options
 
-The harness has 84 features with 285 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
+The harness has 84 features with 286 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
 
 | Preset | What it is |
 |---|---|
@@ -971,6 +971,7 @@ Whether agents drive a browser, shown or not, and what it may do on its own, ask
 | Site permissions | `browserPermissions` | rules, each with `site`, `open`, `signIn`, `submit`, `click`, `unlabelled`, `script`; at most 200 |  | none | 1 rule (below) | 1 rule (below) | none |
 | Reading the history | `browserHistory` | select: `allow` (Allow), `ask` (Ask), `block` (Block) |  | `ask` | `allow` | `allow` | `ask` |
 | Local addresses | `browserLocalOrigins` | list of text, at most 100 items |  | none | none | none | none |
+| Scripts in its own pages | `browserFileScripts` | select: `block` (Block), `allow` (Allow) | yes | `block` | `block` | `block` | `block` |
 
 The rules of `browserPermissions` each preset starts with:
 

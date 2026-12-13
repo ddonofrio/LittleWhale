@@ -529,7 +529,8 @@
       "browserAgent": "visible",
       "browserPermissions": [],
       "browserHistory": "ask",
-      "browserLocalOrigins": []
+      "browserLocalOrigins": [],
+      "browserFileScripts": "block"
     },
     "deep-research-mode": {
       "deepResearch": true,

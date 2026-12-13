@@ -469,7 +469,8 @@
         }
       ],
       "browserHistory": "allow",
-      "browserLocalOrigins": []
+      "browserLocalOrigins": [],
+      "browserFileScripts": "block"
     },
     "deep-research-mode": {
       "deepResearch": false,
