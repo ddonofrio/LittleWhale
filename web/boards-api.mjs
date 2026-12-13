@@ -28,7 +28,8 @@
 //   DELETE /api/boards/<id>                 remove a user's board and its folder, after `beforeDelete` (403 for a
 //                                           predefined one; 409 when `beforeDelete` refuses)
 //   PUT    /api/boards/<id>/settings        {settings?, source?, workflows?: {<actor id>: <workflow id>}}
-//   GET    /api/boards/<id>/tickets         {state, signature}; ?signature=<s> answers {unchanged: true} when equal
+//   GET    /api/boards/<id>/tickets         {state, signature, pump}; ?signature=<s> answers {unchanged: true} when
+//                                           equal. `pump` is what the board's pump is doing (`pumpStatus`)
 //   GET    /api/boards/<id>/tickets/<t>     {ticket, allowed}: machine fields and text, and the person's actions
 //   POST   /api/boards/<id>/actions         the person's action: {action, ticket?, revision?, ...}
 //   POST   /api/boards/<id>/pause|resume    {paused}
@@ -69,11 +70,12 @@ const problemsError = (problems) => ({ error: problems.join(" "), problems });
 /**
  * The boards API. `readPredefined` answers the predefined boards (`readBuiltins("boards")`); `readWorkflowIds` the
  * ids of the workflows a team may run, to check a definition or settings the user sends; `beforeDelete(board)` is
- * awaited before a board is removed, outside `serialize` (a throw refuses the deletion); `now` the time of an act.
+ * awaited before a board is removed, outside `serialize` (a throw refuses the deletion); `pumpStatus(id)` what the
+ * board's pump is doing (board-pump.mjs `status(id, board)`), given with its tickets; `now` the time of an act.
  * Answers the route handler, which also carries the functions other modules call: `act`, `readBoards`, `readBoard`,
  * `readState`, `readTicket`, `searchTickets`, `pause`, `resume`, and `on` (or `onAct`).
  */
-export function boardsApi({ home, readJson, json, writeState, serialize, readPredefined = async () => [], readWorkflowIds = async () => null, beforeDelete = async () => {}, now = () => new Date().toISOString() }) {
+export function boardsApi({ home, readJson, json, writeState, serialize, readPredefined = async () => [], readWorkflowIds = async () => null, beforeDelete = async () => {}, pumpStatus = () => null, now = () => new Date().toISOString() }) {
   const files = { boards: join(home, "boards.json"), options: join(home, "board-options.json") };
   const folderOf = (id) => join(home, "boards", id);
   const stateFile = (id) => join(folderOf(id), "state.json");
@@ -396,8 +398,11 @@ export function boardsApi({ home, readJson, json, writeState, serialize, readPre
     return workflowIds ? { workflowIds } : {};
   }
 
-  /** The signature of what a view of the board shows: it changes with every transition, a pause, or the definition. */
-  const signatureOf = (board, state) => `${state.seq}.${state.paused ? "p" : "r"}.${createHash("sha1").update(JSON.stringify(board)).digest("hex").slice(0, 12)}`;
+  /**
+   * The signature of what a view of the board shows: it changes with every transition, a pause, the definition, or
+   * what its pump is doing.
+   */
+  const signatureOf = (board, state, pump) => `${state.seq}.${state.paused ? "p" : "r"}.${createHash("sha1").update(JSON.stringify([board, pump])).digest("hex").slice(0, 12)}`;
 
   function summaryOf(state) {
     const columns = {};
@@ -605,9 +610,10 @@ export function boardsApi({ home, readJson, json, writeState, serialize, readPre
     if (part === "settings" && req.method === "PUT") answer(res, await changeSettings(id, await readJson(req, BOARD_BODY_LIMITS.settings)));
     else if (part === "tickets" && req.method === "GET") {
       const state = publicState(await readRaw(id));
-      const signature = signatureOf(board, state);
+      const pump = pumpStatus(id, board) ?? null;
+      const signature = signatureOf(board, state, pump);
       const seen = new URL(req.url ?? "/", "http://x").searchParams.get("signature");
-      json(res, 200, seen === signature ? { unchanged: true, signature } : { state, signature });
+      json(res, 200, seen === signature ? { unchanged: true, signature } : { state, signature, pump });
     } else if (part === "actions" && req.method === "POST") answer(res, await personAction(id, await readJson(req, BOARD_BODY_LIMITS.action)));
     else if ((part === "pause" || part === "resume") && req.method === "POST") {
       const state = await setPaused(id, part === "pause");

@@ -28,12 +28,15 @@ import { completeAgentOptions, completeOptions, optionRegistry } from "./public/
 import { normalizeSwarm } from "./public/swarm.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { runsApi } from "./runs-api.mjs";
-import { SELF_IMPROVEMENT, WIZARD, readBuiltins } from "./builtins.mjs";
+import { SELF_IMPROVEMENT, SOURCE_ROOT, WIZARD, readBuiltins } from "./builtins.mjs";
 import { promptKey } from "./public/agent.js";
 import { isActive } from "./public/run.js";
 import { wizardApi } from "./wizard-api.mjs";
 import { selfImprovementApi } from "./self-improvement-api.mjs";
 import { boardsApi } from "./boards-api.mjs";
+import { boardTools } from "./board-tools.mjs";
+import { boardPump, readRulesTemplate } from "./board-pump.mjs";
+import { workspaces } from "./board-workspaces.mjs";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
 // The LittleWhale home folder and its state files, set by `startWebServer`.
@@ -89,6 +92,7 @@ let handleRuns;
 let handleWizard;
 let handleSelfImprovement;
 let handleBoards;
+let pump;
 
 /**
  * Start the server: the engine on the LittleWhale home folder, then HTTP on `host` and `port`. `clock` times the
@@ -115,6 +119,21 @@ export async function startWebServer(options = {}) {
   engine.catch((error) => console.error(`LittleWhale: the engine could not start. ${error?.message ?? error}`));
   harnessRegistry = engine.then((started) => ({ ...optionRegistry(started.options(), started.presets()), services: serviceList(started) }), () => null);
   await takeOverChosenModels().catch((error) => console.error("LittleWhale: could not take over the model the Workflow Wizard kept in an earlier version.", error));
+  // Kanban boards (boards-api.mjs): definitions, tickets, and the one function every change to a board goes through.
+  // Its pump, made below, says what each board is doing, and refuses the deletion of a board with a run in progress.
+  handleBoards = boardsApi({
+    home,
+    readJson,
+    json,
+    writeState,
+    serialize,
+    readPredefined: () => readBuiltins("boards"),
+    readWorkflowIds: async () => new Set((await listWorkflows()).map((workflow) => workflow.id)),
+    beforeDelete: (board) => pump.beforeDelete(board),
+    pumpStatus: (id, board) => pump?.status(id, board) ?? null,
+  });
+  // The board's tools, which the runs a board launches offer their agents (board-tools.mjs).
+  const clientTools = boardTools({ boards: handleBoards });
   handleRuns = runsApi({
     home,
     readJson,
@@ -126,6 +145,26 @@ export async function startWebServer(options = {}) {
     engine: () => engine,
     checkWorkflowModel: (model) => toModelEntry(model),
     keepWorkflowModel: (workflowId, model) => keepWorkflowModel(workflowId, model),
+    clientTools,
+  });
+  // The pump (board-pump.mjs): one workflow at a time per board, launched with the message of its call, in the place
+  // the board's workspaces make ready (board-workspaces.mjs). It picks every board up from what is stored.
+  pump = boardPump({
+    boards: handleBoards,
+    runs: {
+      launch: handleRuns.launch,
+      onChange: handleRuns.onChange,
+      readBoardRuns: handleRuns.readBoardRuns,
+      findRun: handleRuns.findRun,
+      readEnvironments: handleRuns.readEnvironments,
+      readLogGroups: handleRuns.readLogGroups,
+      readWorkflow: async (id) => (await listWorkflows()).find((workflow) => workflow.id === id) ?? null,
+      stop: (id) => stopRun(id),
+    },
+    workspaces: workspaces({ home }),
+    rules: () => readRulesTemplate(join(SOURCE_ROOT, "boards", "littlewhale", "rules")),
+    home,
+    writeState,
   });
   // Options left by a workflow deleted while its run went on go once the run has ended.
   await pruneWorkflowOptions().catch((error) => console.error("LittleWhale: could not forget the options of deleted workflows.", error));
@@ -148,14 +187,13 @@ export async function startWebServer(options = {}) {
     readModel: async () => (await readWorkflowOptions())[SELF_IMPROVEMENT.workflowId]?.model ?? null,
     setModel: (model) => keepWorkflowModel(SELF_IMPROVEMENT.workflowId, model),
   });
-  // Kanban boards (boards-api.mjs): definitions, tickets, and the one function every change to a board goes through.
-  handleBoards = boardsApi({ home, readJson, json, writeState, serialize, readPredefined: () => readBuiltins("boards"), readWorkflowIds: async () => new Set((await listWorkflows()).map((workflow) => workflow.id)) });
   const server = createServer(serve);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, host, resolve);
   });
   const url = `http://${host.includes(":") ? `[${host}]` : host}:${server.address().port}`;
+  await pump.start().catch((error) => console.error("LittleWhale: the boards' pump could not start.", error));
   // Agents reach the API at this address: the Workflow Wizard, through its shell.
   process.env.LITTLEWHALE_URL = url;
   let closing = null;
@@ -165,10 +203,30 @@ export async function startWebServer(options = {}) {
         server.close(() => resolve());
         server.closeAllConnections?.();
       });
+      // The pump first, and what its boards were doing: nothing launches once the runs' nodes are closed.
+      await pump.stop().catch(() => {});
       await handleRuns.closeAll().catch(() => {});
       await engine.then((started) => started.close(), () => {});
     })());
   return { url, close };
+}
+
+/**
+ * Stop a run as its Stop button does, through the runs handler's own route: what the pump does to a board's run that
+ * waits for a person or failed, since the runs API offers no function of its own for it. Answers the route's body,
+ * or `{ error }` when the route refused.
+ */
+async function stopRun(id) {
+  let body = null;
+  let status = 200;
+  const res = {
+    writeHead: (code) => ((status = code), res),
+    setHeader: () => res,
+    end: (text) => (body = text ? JSON.parse(String(text)) : null),
+  };
+  await handleRuns({ method: "POST", url: `/api/runs/${id}/stop`, headers: {} }, res, `/api/runs/${id}/stop`);
+  // A refusal is an error the pump reads: it tries the stop again later.
+  return status >= 400 ? { error: body?.error ?? `The stop of the run ${id} was answered ${status}.` } : body;
 }
 
 /**
@@ -428,6 +486,9 @@ async function resetHome({ providers }) {
   // Self-Improvement's preparation runs git or npm in the home folder: stop it and forget it first.
   await handleSelfImprovement.reset();
   await handleRuns.reset();
+  // The pump forgets every board at once, and what a board was doing does nothing more. Its tasks are not awaited
+  // here: one may be waiting on `serialize`, which this reset holds.
+  pump.reset().catch((error) => console.error("LittleWhale: the boards' pump could not reset.", error));
   const entries = await readdir(home).catch((error) => {
     if (error.code === "ENOENT") return [];
     throw error;

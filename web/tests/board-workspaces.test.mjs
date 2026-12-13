@@ -198,6 +198,24 @@ test("open cuts a task's branch from its parent's", async (t) => {
   assert.match((await ws.open(dir, { boardId: "dev", ticket: { id: "T-3", title: "Other" }, parentBranch: "nope" })).error, /The branch nope to start kanban\/T-3-other from does not exist/);
 });
 
+test("branch makes a story's branch from the base with no worktree, gives the same one again, and keeps its commits", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  const story = await ws.branch(dir, { ticket: { id: "T-1", title: "Story" }, parentBranch: null });
+  assert.deepEqual(story, { branch: "kanban/T-1-story" });
+  assert.equal(sh(dir, "rev-parse", story.branch), sh(dir, "rev-parse", "trunk"));
+  assert.equal(sh(dir, "branch", "--show-current"), "trunk");
+  assert.equal(sh(dir, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length, 1);
+  // A task is cut from it, its work fast-forwards into it, and the story's branch is then not moved back.
+  const task = await ws.open(dir, { boardId: "dev", ticket: { id: "T-2", title: "Task" }, parentBranch: story.branch });
+  await commitIn(task.folder, "task.txt", "t\n");
+  assert.equal((await ws.fastForward(dir, { branch: task.branch, into: story.branch })).merged, true);
+  assert.deepEqual(await ws.branch(dir, { ticket: { id: "T-1", title: "Story", branch: story.branch }, parentBranch: null }), story);
+  assert.equal(sh(dir, "rev-parse", story.branch), sh(dir, "rev-parse", task.branch));
+  assert.match((await ws.branch(dir, { ticket: { id: "T-3", title: "Other" }, parentBranch: "nope" })).error, /The branch nope to start kanban\/T-3-other from does not exist/);
+  assert.match((await ws.branch(dir, { ticket: null })).error, /A ticket is needed/);
+});
+
 test("a branch that another worktree has checked out is an error with a sentence", async (t) => {
   const { root, dir, ws } = await place(t);
   await personRepo(dir);
@@ -349,6 +367,17 @@ test("the merger works in the directory for its checked-out branch, else in a wo
   assert.equal(sh(folder, "branch", "--show-current"), "story");
   assert.deepEqual(await ws.mergeFolder(dir, { boardId: "dev", ticketId: "T-7", into: "story" }), { folder, branch: "story", worktree: true });
   assert.match((await ws.mergeFolder(dir, { boardId: "dev", ticketId: "T-8", into: "story" })).error, /story is checked out in .*T-7/);
+});
+
+test("the merger works in the worktree that holds the receiving branch when the caller names it as the holder", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  sh(dir, "branch", "story");
+  // The task T-7's worktree has the branch checked out; the merge of its sub-task T-8 goes into it there.
+  const holder = ws.workFolder("dev", "T-7");
+  await ws.mergeFolder(dir, { boardId: "dev", ticketId: "T-7", into: "story" });
+  assert.deepEqual(await ws.mergeFolder(dir, { boardId: "dev", ticketId: "T-8", into: "story", holder }), { folder: holder, branch: "story", worktree: true });
+  assert.match((await ws.mergeFolder(dir, { boardId: "dev", ticketId: "T-8", into: "story", holder: ws.workFolder("dev", "T-9") })).error, /story is checked out in .*T-7/);
 });
 
 test("state tells whether a branch is merged, how far ahead and behind, and the files it changes", async (t) => {

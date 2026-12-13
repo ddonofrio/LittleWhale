@@ -299,10 +299,32 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     return answer;
   }
 
+  /** The ticket's branch: its recorded one when it is one of its own, else the name made from it. */
+  const ownBranch = (ticket) => (typeof ticket.branch === "string" && ticket.branch.startsWith(`${BRANCH_PREFIX}${checkId(ticket.id)}-`) && /^[A-Za-z0-9/_-]+$/.test(ticket.branch) ? ticket.branch : branchName(ticket));
+
+  /** Make `branch` from `parentBranch` (the checked-out branch when null) unless it exists. */
+  async function cut(dir, branch, parentBranch) {
+    if (await sha(dir, branch)) return;
+    const from = parentBranch ?? (await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"])).stdout.trim();
+    const start = (await sha(dir, from)) ?? fail(`The branch ${from} to start ${branch} from does not exist.`);
+    // An empty old value: the branch must not exist. Lost to a caller that made it meanwhile, it is used as it is.
+    const made = await git(dir, ["update-ref", `refs/heads/${branch}`, start, ""], { ok: [0, 1, 128] });
+    if (made.code !== 0 && !(await sha(dir, branch))) fail(`git update-ref failed in ${dir}: ${(made.stderr || made.stdout).trim().split("\n")[0]}`);
+  }
+
+  /** A ticket's branch with no worktree (a story's, worked in the directory itself): made when missing. */
+  async function branchOnly(folder, { ticket, parentBranch = null }) {
+    checkTicket(ticket);
+    const dir = await top(folder);
+    const branch = ownBranch(ticket);
+    await cut(dir, branch, parentBranch);
+    return { branch };
+  }
+
   async function open(folder, { boardId, ticket, parentBranch = null }) {
     checkTicket(ticket);
     const dir = await top(folder);
-    const branch = typeof ticket.branch === "string" && ticket.branch.startsWith(`${BRANCH_PREFIX}${checkId(ticket.id)}-`) && /^[A-Za-z0-9/_-]+$/.test(ticket.branch) ? ticket.branch : branchName(ticket);
+    const branch = ownBranch(ticket);
     const target = workFolder(boardId, ticket.id);
     const path = await real(target);
     const list = await worktrees(dir);
@@ -310,13 +332,7 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     if (here) return here.branch === branch ? { branch, folder: target } : fail(`${target} holds a worktree on ${here.branch ?? "a detached HEAD"}, not on ${branch}; close the ticket's work first.`);
     const elsewhere = list.find((item) => item.branch === branch);
     if (elsewhere) fail(`The branch ${branch} is checked out in ${elsewhere.path}; a branch can be worked on in one folder only. Close that work first.`);
-    if (!(await sha(dir, branch))) {
-      const from = parentBranch ?? (await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"])).stdout.trim();
-      const start = (await sha(dir, from)) ?? fail(`The branch ${from} to start ${branch} from does not exist.`);
-      // An empty old value: the branch must not exist. Lost to a caller that made it meanwhile, it is used as it is.
-      const made = await git(dir, ["update-ref", `refs/heads/${branch}`, start, ""], { ok: [0, 1, 128] });
-      if (made.code !== 0 && !(await sha(dir, branch))) fail(`git update-ref failed in ${dir}: ${(made.stderr || made.stdout).trim().split("\n")[0]}`);
-    }
+    await cut(dir, branch, parentBranch);
     await addWorktree(dir, target, branch);
     return { branch, folder: target };
   }
@@ -415,7 +431,7 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     return { merged: true, head: from };
   }
 
-  async function mergeFolder(folder, { boardId, ticketId, into }) {
+  async function mergeFolder(folder, { boardId, ticketId, into, holder: shared = null }) {
     const dir = await top(folder);
     await need(dir, into);
     const list = await worktrees(dir);
@@ -423,6 +439,9 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     const path = await real(target);
     const holder = list.find((item) => item.branch === into);
     if (holder === list[0]) return { folder: dir, branch: into, worktree: false };
+    // The caller names the worktree that holds the branch (a task's, for the merge of a ticket under it) when no run
+    // is at work there: the merger works in it.
+    if (holder && shared && holder.path === (await real(shared))) return { folder: shared, branch: into, worktree: true };
     if (holder) return holder.path === path ? { folder: target, branch: into, worktree: true } : fail(`${into} is checked out in ${holder.path}, where other work is under way; the merge waits until that work is closed.`);
     const here = list.find((item) => item.path === path);
     if (here) fail(`${target} holds a worktree on ${here.branch ?? "a detached HEAD"}, not on ${into}; close the ticket's work first.`);
@@ -468,6 +487,7 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     workFolder,
     branchName,
     prepare: (folder, options) => serial(folder, () => prepare(folder, options), (refusal) => ({ refusal })),
+    branch: (folder, options) => serial(folder, () => branchOnly(folder, options ?? {})),
     open: (folder, options) => serial(folder, () => open(folder, options)),
     close: (folder, options) => serial(folder, async () => closeIn(await top(folder), options)),
     sweep: (folder, options) => serial(folder, () => sweep(folder, options)),
