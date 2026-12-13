@@ -2,7 +2,7 @@
 
 ## What it does
 
-The engine's Cordis plugins inside the runtime child, which every feature shares: the bridge to the host, the health report, request labels for the gateway, the tool surface of each agent preset, the lead's preset, and the live stream and controls. None of them writes to stdout, which carries the SDK protocol.
+The engine's Cordis plugins inside the runtime child, which every feature shares: the bridge to the host, the health report, request labels for the gateway, the tool surface of each agent preset, the lead's preset, the live stream and controls, and the branching of a saved session. None of them writes to stdout, which carries the SDK protocol.
 
 ## How to use it
 
@@ -30,11 +30,12 @@ Compile mounts them ([`compile/baseline.mjs`](../compile/baseline.mjs)); feature
 | [`lead.mjs`](lead.mjs) | Puts each root agent on the lead's preset; a resumed session with turns is composed again with the preset its log names |
 | [`services.mjs`](services.mjs) | Provides `littlewhaleServices`, through which a plugin reaches a model that is not a chat model: `has(id)`, `get(id)` (`{ providerId, modelId, api, settings }` or null), `ids()`, `request(id, { path, body, form, method, signal, session })`, which sends a JSON request (or, with `form`, a multipart form, such as a transcription's audio file) to a path under the service's provider at the gateway (the gateway adds the key), with the service's model when the body or form names none and `x-littlewhale-purpose: <service id>`, and resolves `{ ok, status, contentType, json, text, bytes }`, and `errorText(id, answer)`, the provider's words for an answer that is not a success. A service the node lacks, or a provider that cannot be reached, rejects with a sentence |
 | [`shown-files.mjs`](shown-files.mjs) | `fileShow({ session, base, files })`: the one shape of a `show` event of files ([api.md](../docs/api.md#show-events)), each path made absolute against `base`, its size read, and its media type guessed from its name (`mediaTypeOfPath`) when the tool knows none. The render, code, and media families build their events with it |
+| [`fork.mjs`](fork.mjs) | Answers the host's `fork` (`{ session, cwd }`): writes a new stored session holding `session`'s log up to its last completed turn (`forkBoundary`, ported from DeepSeek Harness's `latestCompletedPrefixBoundary`; DeepSeek Harness's `buildForkSeed`), with `cwd` as its folder and the record `plugin:littlewhale/fork` (`{ from, endSeq }`) after the copied prefix, and resolves `{ session, from, inherited }`. Its errors are the cause alone (`it does not exist.`, `it has no completed turn to branch from.`), which the host prefixes with the session's id. The saved log is read without its lock and never written. The host then resumes the new session (`engine.open` with `fork`) |
 | [`live.mjs`](live.mjs) | `stream {session, turn, step, kind, text, tool}` (`start`, `reasoning`, `text`, `tool`, `end`; deltas joined, at most one message per 50 ms per session), `agent {session, parent, name, agentId, change, status}`, and the host's `steer`, `stop` (a stop sent before its turn is held for it; whether the queue is kept is `littlewhaleCancelPolicy`'s), `interrupt`, `agents`. It also wakes an idle agent whose queue still holds a prompt of the host that came while it ran: DeepSeek Harness's driver stops without reading its queue when a turn ends before its first step (a turn woken by a message taken out again) or a step is refused |
 
 ## What it took from which project
 
-`lead.mjs` and `live.mjs` are ported from LittleWhale's `web/runtime/cordis/lead-preset.mjs` and `live.mjs` (the live side moved from files to the bridge). `tool-surface.mjs` follows DeepSeek Harness's `tool-executor-native` (MIT).
+`fork.mjs`'s `forkBoundary` is ported from DeepSeek Harness's `packages/api/session-controller/src/commands.ts` (`latestCompletedPrefixBoundary`, MIT). `lead.mjs` and `live.mjs` are ported from LittleWhale's `web/runtime/cordis/lead-preset.mjs` and `live.mjs` (the live side moved from files to the bridge). `tool-surface.mjs` follows DeepSeek Harness's `tool-executor-native` (MIT).
 
 ## Limits
 

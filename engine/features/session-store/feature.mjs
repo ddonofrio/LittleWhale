@@ -54,6 +54,18 @@ export default {
     { id: "list-and-read", text: "engine.sessions lists a folder's sessions with their title, parent, and cost, and engine.session reads one's log.", on: "scripted" },
     { id: "remove-tree", text: "engine.removeSession deletes a session with its subagents' sessions, and refuses one open in the engine.", on: "scripted" },
     { id: "resume-keeps-launches", text: "A continued session keeps its subagents: a task_id given before finds the same subagent, and the swarm's launches in all count those made before.", on: "scripted" },
+    { id: "fork-carries-conversation", text: "A node opened with { session, fork: true } runs a new session whose first request carries the saved session's conversation.", on: "scripted" },
+    { id: "fork-leaves-source", text: "The saved session's stored log is byte for byte unchanged after a branch of it has run turns.", on: "scripted" },
+    { id: "forks-independent", text: "Two branches of one saved session do not see each other's turns.", on: "scripted" },
+    { id: "fork-held-elsewhere", text: "A session another node holds open can be branched; the branch carries its completed turns, and the node that holds it goes on without seeing the branch.", on: "scripted" },
+    { id: "fork-other-folder", text: "A session saved for one environment folder can be branched and continued for another; the branch is kept under the other folder.", on: "scripted" },
+    { id: "fork-missing", text: "Branching a session that does not exist fails with SESSION_UNAVAILABLE.", on: "scripted" },
+    { id: "fork-needs-session", text: "fork without session, a fork that is not a boolean, or a session id longer than 200 characters is refused with INVALID_REQUEST.", on: "scripted" },
+    { id: "fork-no-completed-turn", text: "Branching a session whose only turn has not ended fails with SESSION_UNAVAILABLE.", on: "scripted" },
+    { id: "fork-turn-under-way", text: "A branch of a session whose node is in a turn carries the completed turns and leaves the turn under way out.", on: "scripted" },
+    { id: "fork-own-cost", text: "engine.sessions counts a branch's own turns and cost only, not those it inherited, and the saved session keeps its own.", on: "scripted" },
+    { id: "fork-origin-kept", text: "A branch's stored session names the session it was branched from (forkedFrom in engine.sessions and engine.session), after its node has closed.", on: "scripted" },
+    { id: "fork-no-subagents", text: "A branch does not take the saved session's subagents: a task_id of the saved conversation is refused as unknown, the saved subagent's log is unchanged, and the saved conversation's launches count against the swarm's limit in all.", on: "scripted" },
   ],
   /**
    * The import plugin when transcripts may be imported; the other options are read by the host and the sessions
