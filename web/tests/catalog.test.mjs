@@ -99,28 +99,6 @@ const OWN_CHANGES = {
     "plan-mode.planModeEnforcement",
     "plan-mode.planExitChoices",
   ],
-  // Self-Improvement runs unattended on a copy of LittleWhale's own code (docs/self-improvement.md). Its turns are
-  // long: a coder's whole change, and a specialist's whole turn as one tool call of the coordinator, who repeats the
-  // same call, and a specialist that repeats a call is told so but not made to answer at once: its steps bound it. Nothing asks a person. The project's tools are read from the user's home, and its tests use the
-  // loopback interface. Changes start from LittleWhale's source and their branches go back there, ten waiting for review at most. A new conversation
-  // starts every cycle, so old ones are not kept forever, and the cycle's state is in files, not the swarm's memory.
-  "Self-Improvement": [
-    "step-limit.maxSteps",
-    "tool-call-timeout.toolTimeout",
-    "repeated-calls.repeatIgnore",
-    "repeated-calls.repeatForceFinalAfter",
-    "memory.memoryMode",
-    "swarm-shared-state.memoryNotices",
-    "permission-modes.permissionMode",
-    "user-questions.askUser",
-    "approval-flow.approvalParkSeconds",
-    "os-sandbox.sandboxReadScope",
-    "network-egress.shellNetwork",
-    "pull-requests.upstream",
-    "pull-requests.branchPrefix",
-    "pull-requests.maxOpen",
-    "session-store.retentionDays",
-  ],
   // The teams whose agents commit run git with LittleWhale as the committer (process-environment extraEnv): their
   // private home has no git identity, and the author is the one each call's first message names.
   ...Object.fromEntries(["Developer", "QA", "Documentation", "Merge"].map((name) => [name, [...BOARD_TEAM, "process-environment.extraEnv"]])),
@@ -347,6 +325,8 @@ test("the predefined boards are Software development and Self-Improvement, which
   const improvement = boards.find((board) => board.name === "Self-Improvement");
   assert.equal(improvement.source.folder, "<source>", "Self-Improvement: it works on LittleWhale's own source");
   assert.equal(improvement.actors.find((actor) => actor.id === "pm").whenIdle, true, "Self-Improvement: the product team is woken when it has nothing open");
+  assert.equal(improvement.source.setup, "npm run setup", "Self-Improvement: each work folder is a fresh checkout of LittleWhale, set up as DEVELOPMENT.md says");
+  assert.equal(improvement.settings.reviewLimit, 5, "Self-Improvement: at most five stories wait for the person");
   for (const id of TEAM_IDS) {
     assert.equal(improvement.actors.find((actor) => actor.id === id).workflowId, development.actors.find((actor) => actor.id === id).workflowId, `${id}: the same team on both boards`);
   }
@@ -445,4 +425,20 @@ test("the Self-Improvement board's directory, <source>, is LittleWhale's own sou
   assert.ok(isAbsolute(folder), "it resolves to an absolute folder");
   assert.equal(folder, SOURCE_ROOT.replace(/[\\/]+$/, ""), "it is the folder the server runs from");
   assert.equal(folder, ENGINE_SOURCE);
+});
+
+test("Self-Improvement is the board alone: the earlier workflow's items are gone, and the board's Product team is listed", () => {
+  const all = [...agents, ...swarms, ...harnesses, ...workflows];
+  // The earlier Self-Improvement workflow, its harness and swarm, and its six agents, by their ids and names.
+  for (const prefix of ["1e0a0150", "1e0a0151", "1e0a0152", "1e0a0153", "1e0a0154", "1e0a0155", "1e0a0160", "1e0a0170", "1e0a0180"]) {
+    assert.ok(!all.some((item) => item.id.startsWith(prefix)), `no item has the id ${prefix}-…`);
+  }
+  for (const name of ["Improvement Coordinator", "Idea Scout", "PR Checker", "Idea Judge", "TDD Coder", "QA Tester"]) assert.ok(!agents.some((agent) => agent.name === name), name);
+  for (const items of [swarms, harnesses, workflows]) assert.ok(!items.some((item) => item.name === "Self-Improvement"), "no swarm, harness, or workflow is named Self-Improvement");
+  // The Product team stays, in the Self-Improvement folder, and the board runs it.
+  const inFolder = (items) => items.filter((item) => item.folder.join("/") === "LittleWhale/Self-Improvement").map((item) => item.name).sort();
+  assert.deepEqual(inFolder(agents), ["Junior Product Manager", "Product Manager", "Technical Product Manager"]);
+  for (const items of [swarms, harnesses, workflows]) assert.deepEqual(inFolder(items), ["Product"]);
+  const product = workflows.find((workflow) => workflow.name === "Product");
+  assert.equal(boards.find((board) => board.name === "Self-Improvement").actors.find((actor) => actor.id === "pm").workflowId, product.id);
 });

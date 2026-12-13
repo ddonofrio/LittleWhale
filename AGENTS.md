@@ -23,7 +23,7 @@ A commit is authored by the person who asked for the change, and every agent tha
 | GitHub Copilot | `Copilot <198982749+Copilot@users.noreply.github.com>` | `Co-authored-by: Copilot <198982749+Copilot@users.noreply.github.com>` |
 | Cursor | `Cursor Agent <cursoragent@cursor.com>` | `Co-authored-by: Cursor <cursoragent@cursor.com>` |
 | DeepSeek Harness | `DeepSeek Harness <288162816+deepseek-harness@users.noreply.github.com>` | `Co-authored-by: DeepSeek Harness <288162816+deepseek-harness@users.noreply.github.com>` |
-| LittleWhale's own agents, such as the [Self-Improvement](docs/self-improvement.md) workflow's | `LittleWhale <agent@littlewhale.invalid>` | `Co-authored-by: LittleWhale <agent@littlewhale.invalid>` |
+| LittleWhale's own agents, such as the teams of the [Self-Improvement](docs/self-improvement.md) board | `LittleWhale <agent@littlewhale.invalid>` | `Co-authored-by: LittleWhale <agent@littlewhale.invalid>` |
 
 
 Place the trailers after a blank line at the end of the commit message. Preserve the trailers when preparing a squash commit.
@@ -39,7 +39,7 @@ prompts/       prompt library shown in the Web interface; prompts/vendor holds v
 agents/        predefined agents shown in the Web interface; agents/littlewhale holds LittleWhale's own, one subfolder per group, such as the Workflow Wizard and Little Coder
 swarms/        predefined swarms, in swarms/littlewhale
 harnesses/     predefined harnesses, in harnesses/littlewhale
-workflows/     predefined workflows, in workflows/littlewhale, such as the Workflow Wizard's, Little Coder's, and Self-Improvement's
+workflows/     predefined workflows, in workflows/littlewhale, such as the Workflow Wizard's, Little Coder's, and the Kanban boards' teams'
 boards/        predefined Kanban boards, in boards/littlewhale, and in boards/littlewhale/rules the rules a project with none of its own is given
 tools/         tool library shown in the Web interface, one tool per job; tools/vendor holds the tools kept as other projects define them, by category, each folder with its license; tools/littlewhale holds LittleWhale's own and merged ones; tools/consolidation.json records what became of the others
 engine/        Little Whale Harness, the engine that runs a harness; start at engine/README.md, follow engine/docs/contributing.md when changing it, and run `npm run docs` after changing a feature or a tool (it writes engine/docs/options.md and tools.md)

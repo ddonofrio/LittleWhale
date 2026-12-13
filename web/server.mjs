@@ -28,11 +28,10 @@ import { completeAgentOptions, completeOptions, optionRegistry } from "./public/
 import { normalizeSwarm } from "./public/swarm.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { runsApi } from "./runs-api.mjs";
-import { SELF_IMPROVEMENT, SOURCE_ROOT, WIZARD, readBuiltins } from "./builtins.mjs";
+import { SOURCE_ROOT, WIZARD, readBuiltins } from "./builtins.mjs";
 import { promptKey } from "./public/agent.js";
 import { isActive } from "./public/run.js";
 import { wizardApi } from "./wizard-api.mjs";
-import { selfImprovementApi } from "./self-improvement-api.mjs";
 import { boardsApi } from "./boards-api.mjs";
 import { boardTools } from "./board-tools.mjs";
 import { boardPump, readRulesTemplate } from "./board-pump.mjs";
@@ -90,7 +89,6 @@ const startedEngine = () => engine.catch(() => null);
 let harnessRegistry;
 let handleRuns;
 let handleWizard;
-let handleSelfImprovement;
 let handleBoards;
 let pump;
 
@@ -178,15 +176,6 @@ export async function startWebServer(options = {}) {
     // The wizard's model is its workflow's option, as any workflow's.
     readWizardModel: async () => (await readWorkflowOptions())[WIZARD.workflowId]?.model ?? null,
     setWizardModel: (model) => keepWorkflowModel(WIZARD.workflowId, model),
-  });
-  handleSelfImprovement = selfImprovementApi({
-    json,
-    readJson,
-    runs: handleRuns,
-    home,
-    readProviders: () => readProviders(),
-    readModel: async () => (await readWorkflowOptions())[SELF_IMPROVEMENT.workflowId]?.model ?? null,
-    setModel: (model) => keepWorkflowModel(SELF_IMPROVEMENT.workflowId, model),
   });
   const server = createServer(serve);
   await new Promise((resolve, reject) => {
@@ -351,7 +340,6 @@ async function api(req, res, path) {
   }
   if (path.startsWith("/api/boards") && (await handleBoards(req, res, path))) return;
   if (await handleWizard(req, res, path)) return;
-  if (await handleSelfImprovement(req, res, path)) return;
   if (await handleRuns(req, res, path)) return;
   if (path.startsWith("/api/providers")) {
     await providersApi(req, res, path);
@@ -466,8 +454,6 @@ async function writeDesktop(desktop) {
  * Folders outside the home folder, such as a run environment the user chose, are left alone.
  */
 async function resetHome({ providers }) {
-  // Self-Improvement's preparation runs git or npm in the home folder: stop it and forget it first.
-  await handleSelfImprovement.reset();
   await handleRuns.reset();
   // The pump forgets every board at once, and what a board was doing does nothing more. Its tasks are not awaited
   // here: one may be waiting on `serialize`, which this reset holds.
@@ -1483,7 +1469,7 @@ async function updateWorkflowOptions(change) {
 
 /**
  * Keep `value` as the model of a workflow's agents without one, or forget it with null. Resolves with `{options}`, or
- * `{error}` when the model is not well formed. The Workflow Wizard's and Self-Improvement's dialogs keep theirs here.
+ * `{error}` when the model is not well formed. The Workflow Wizard's dialog keeps its own here.
  */
 async function keepWorkflowModel(workflowId, value) {
   const model = value === null ? null : toModelEntry(value);

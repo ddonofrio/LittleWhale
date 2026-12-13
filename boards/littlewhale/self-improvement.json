@@ -262,6 +262,6 @@
   "source": {
     "folder": "<source>",
     "base": "",
-    "setup": ""
+    "setup": "npm run setup"
   }
 }

@@ -1,6 +1,6 @@
 # Developing LittleWhale
 
-How a change to LittleWhale is made and published, so that every pull request reads the same whoever wrote it: a person, a coding agent, or LittleWhale's own [Self-Improvement](docs/self-improvement.md) workflow. [AGENTS.md](AGENTS.md) holds the standing orders and the commit attribution; [engine/docs/contributing.md](engine/docs/contributing.md) holds the rules for code under `engine/`. This page is about the change itself and its pull request.
+How a change to LittleWhale is made and published, so that every pull request reads the same whoever wrote it: a person, a coding agent, or the teams of LittleWhale's own [Self-Improvement](docs/self-improvement.md) board. [AGENTS.md](AGENTS.md) holds the standing orders and the commit attribution; [engine/docs/contributing.md](engine/docs/contributing.md) holds the rules for code under `engine/`. This page is about the change itself and its pull request.
 
 ## One change
 
@@ -39,7 +39,7 @@ A change is complete when it carries, in the same commit:
 
 ### Branch
 
-`<kind>/<short-topic>` in lower case with hyphens, such as `fix/empty-workflow-name`. LittleWhale's pull request tools name the branch themselves, from the pull request's number and title (`self-improvement/12-refuse-an-empty-workflow-name`).
+`<kind>/<short-topic>` in lower case with hyphens, such as `fix/empty-workflow-name`. LittleWhale's pull request tools name the branch themselves, from the pull request's number and title (`12-refuse-an-empty-workflow-name`).
 
 ### Title
 
@@ -87,13 +87,13 @@ One commit per pull request. Its first line is the title; its body is the descri
 
 ## Internal pull requests
 
-LittleWhale's agents publish with the engine's pull request tools ([Pull requests](docs/pull-requests.md)): a pull request is a branch with one commit in this repository, and a record in `~/.littlewhale/pull-requests/`. Review and merge one with git:
+An agent given the engine's pull request tools publishes with them ([Pull requests](docs/pull-requests.md)): a pull request is a branch with one commit in this repository, and a record in `~/.littlewhale/pull-requests/`. Review and merge one with git:
 
 ```sh
-git log --oneline main..self-improvement/12-refuse-an-empty-workflow-name
-git diff main...self-improvement/12-refuse-an-empty-workflow-name
-git merge --squash self-improvement/12-refuse-an-empty-workflow-name   # or git merge, or git cherry-pick
-git branch -D self-improvement/12-refuse-an-empty-workflow-name          # a rejected one: delete its branch
+git log --oneline main..12-refuse-an-empty-workflow-name
+git diff main...12-refuse-an-empty-workflow-name
+git merge --squash 12-refuse-an-empty-workflow-name   # or git merge, or git cherry-pick
+git branch -D 12-refuse-an-empty-workflow-name          # a rejected one: delete its branch
 ```
 
 A pull request's record follows what git says: merged once its change is in the base branch, closed once its branch is gone without it.

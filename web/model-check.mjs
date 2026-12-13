@@ -1,7 +1,7 @@
 // Whether a model can run one of LittleWhale's own agents that the user starts from a dialog with a model of their
-// choice: the Workflow Creator Wizard (wizard-api.mjs) and Self-Improvement (self-improvement-api.mjs). Each needs a
-// model that calls tools and has a context window of at least some size; the provider's listing says, or the model
-// is asked. See web/README.md, "Workflow Creator Wizard".
+// choice: the Workflow Creator Wizard (wizard-api.mjs). It needs a model that calls tools and has a context window of
+// at least some size; the provider's listing says, or the model is asked. See web/README.md, "Workflow Creator
+// Wizard".
 import { checkProvider, probeModel } from "./model-listing.mjs";
 
 /** How long a model's check is remembered, so launching right after checking does not ask the provider again. */
@@ -56,6 +56,3 @@ export function modelChecker({ readProviders, requirements, probe = probeModel, 
     return result;
   };
 }
-
-/** A `{providerId, modelId}` body as both dialogs send it. */
-export const isModelChoice = (body) => typeof body?.providerId === "string" && body.providerId.length <= 100 && typeof body?.modelId === "string" && body.modelId.length <= 400;

@@ -67,8 +67,8 @@ function markStep(wizard, current) {
 }
 
 /**
- * The model fields both the wizard and Self-Improvement (self-improvement.js) show: the model's selector, the lines
- * its check writes, and the notice shown when no model is available. `pickModel` brings them to life.
+ * The wizard's model fields: the model's selector, the lines its check writes, and the notice shown when no model is
+ * available. `pickModel` brings them to life.
  */
 export const MODEL_FIELDS = `
         <label><span>Model</span><select name="model" disabled><option>Loading the models…</option></select></label>

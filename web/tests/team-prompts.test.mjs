@@ -303,3 +303,55 @@ test("a page served only by a server on this computer is not opened: the checks 
   for (const name of ["test-writer", "qa-planner", "design-reviewer", "work-checker"]) assert.match(await kanban(name), /`localhost`/, name);
   assert.match(await read("boards/littlewhale/README.md"), /`browserLocalOrigins`/);
 });
+
+// What the earlier Self-Improvement workflow learned on a small model, kept as rules of the Product team that took its
+// place (docs/self-improvement.md): bugs only, each with the line that goes wrong and the harm seen; a chosen behavior
+// is no bug; a change passes the tests as they were; and proposing nothing is a right answer.
+test("the Product team keeps the earlier Self-Improvement's lessons as rules", async () => {
+  const manager = await product("product-manager");
+  const technical = await product("technical-product-manager");
+  const find = promptSection(technical, "Find");
+  assert.match(find, /You look for bugs and nothing else/);
+  assert.match(find, /Not findings: a missing test/);
+  assert.match(find, /a harm that is told but not shown is not a finding/);
+  assert.match(find, /an existing test asserts today's behavior[^\n]*chosen/);
+  assert.match(find, /ported from another project[^\n]*original does the same/);
+  assert.match(find, /Not findings:[^\n]*; code ported from another project that does what its original does;/, "each item of the list reads as a thing");
+  assert.match(find, /When in doubt, it is not a finding/);
+  assert.match(promptSection(technical, "Verify"), /the assertions the story took out of the tests that were there before it, each removed or rewritten\. Each one is not met/);
+  const stories = promptSection(manager, "New stories");
+  assert.doesNotMatch(stories, /points of improvement/, "the Technical Product Manager brings bugs, not improvements");
+  assert.match(stories, /without the line that goes wrong/);
+  assert.match(stories, /a harm that is told but not shown/);
+  assert.match(stories, /When in doubt, drop it/);
+  assert.match(stories, /a call that creates no story is a good outcome, not a failure/);
+  assert.match(promptSection(manager, "A story that came back"), /no assertion of a test that was there before the story was removed or rewritten/);
+});
+
+// A small model trusts what a helper's tool says of it over its own prompt: the Technical Product Manager's item says
+// bugs only, as its prompt does.
+test("the Technical Product Manager's item says it brings bugs only, each with the line that goes wrong and what shows it", async () => {
+  const item = JSON.parse(await read("agents/littlewhale/self-improvement/technical-product-manager.json"));
+  for (const field of ["description", "toolDescription"]) {
+    assert.doesNotMatch(item[field], /improvement/, field);
+    assert.match(item[field], /bugs/, field);
+    assert.match(item[field], /the line that goes wrong/, field);
+  }
+});
+
+// The check that a story kept the earlier tests counts only assertions taken out, against the base the story was cut
+// from, exempts the behavior the story asks to change, and says which assertion, so the teams can put it back.
+test("a story's verify counts the earlier tests' assertions it took out, against its base, and the reopen names them", async () => {
+  const technical = await product("technical-product-manager");
+  const verify = promptSection(technical, "Verify");
+  assert.match(verify, /the `Base:` line of your brief/);
+  assert.match(verify, /git branch --show-current/, "a base that is the story's own branch is no base");
+  assert.match(verify, /grep '\^-\[\^-\]' \| grep -E 'assert\|expect' \| head -n 100/);
+  assert.doesNotMatch(verify, /grep "\^-" \| head -n 40/);
+  assert.match(verify, /unless it asserts the behavior the story's `What` or `Done when` asks to change/);
+  assert.match(promptSection(technical, "Your answer"), /^Assertions: <none taken out \| no base \| each one taken out, by file and line, and whether the story asks for that change>$/m);
+  const manager = await product("product-manager");
+  const back = promptSection(manager, "A story that came back");
+  assert.match(back, /the `Base:` line/);
+  assert.match(back, /names each assertion taken out by its file and line/);
+});
