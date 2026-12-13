@@ -53,7 +53,7 @@ The pull request follows [DEVELOPMENT.md](../DEVELOPMENT.md): a title that says 
 |---|---|
 | The code being changed | The working copy. Each cycle starts by putting it on the latest commit of the branch your source folder has checked out; work left over from a cycle that failed is put in a git stash there, not lost |
 | The ledger | `.littlewhale/self-improvement/ledger.md` in the working copy: one line per idea, with what became of it |
-| The cycle's files | `.littlewhale/self-improvement/cycle/` in the working copy: `proposal.md`, `decision.md`, `implementation.md`, `qa.md`, and `pull-request.md`. They are replaced each cycle |
+| The cycle's files | `.littlewhale/self-improvement/cycle/` in the working copy: `proposal.md`, `decision.md`, `implementation.md`, `qa.md`, and `pull-request.md`. Each cycle moves the last one's to `.littlewhale/self-improvement/previous/` |
 | Each pull request's branch | In your source folder's repository: `self-improvement/<number>-<title>`, one commit |
 | Each pull request's record | `~/.littlewhale/pull-requests/<repository>/<number>-<title>.md`, with its diff beside it |
 
@@ -83,7 +83,7 @@ The run shows on the desktop and in [Runs](runs.md) like any other.
 The harness holds the **LittleWhale** preset with the changes an unattended run on a codebase needs ([Harnesses](harnesses.md)):
 
 - Commands run in the OS sandbox and **write only inside the working copy**. They may read outside it, because the project's tools (`node`, `pnpm`) are often installed in your home folder.
-- **Nothing asks for approval**, and no agent may ask you a question: nobody is expected to be there.
+- **Nothing asks for approval**, and no agent may ask you a question: nobody is expected to be there. The one command that still needs a person, `rm`, is refused after ten seconds; the agents move files aside instead.
 - The shell's **network is open**, because the project's tests start servers on the loopback interface.
 - Your source folder is touched in one way only: the engine adds each pull request's branch to its repository. Its files, its checked-out branch, and its other branches are never changed.
 
@@ -96,4 +96,4 @@ The six agents, the swarm, the harness, and the workflow are predefined items in
 - It improves LittleWhale's own code. To run the same team on another project, duplicate the items and rewrite the parts of the prompts that describe the project.
 - Pull requests are internal: branches in your repository and records on your machine. Nothing is pushed anywhere.
 - Every pull request starts from your code as it is when its cycle starts, not from the earlier pull requests you have not merged: two of them may touch the same lines.
-- A small model proposes small things. Read each pull request as you would a newcomer's.
+- A small model proposes small things, and most cycles end in tests for code that had none: of the first ten pull requests `qwen4-35b-a3b` made, three fixed a bug and seven added tests. Read each pull request as you would a newcomer's.
