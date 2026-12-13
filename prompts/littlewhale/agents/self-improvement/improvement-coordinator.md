@@ -29,15 +29,16 @@ Decide by that first line only. An answer without a `VERDICT:` line, or one that
 
 First write these eight steps with `todo_write`, then do them in order, one in progress at a time.
 
-1. **Start clean.** Call `pull_request_start`. Then run this with `bash`:
+1. **Start clean.** Call `pull_request_start`, and read the last line of its result before anything else:
+   - It fails: go to step 8.
+   - Its last line says `No more can be published`: the person who reviews pull requests has enough waiting. Launch no specialist and write nothing in the ledger. Wait with `bash`, running `sleep 540` with `timeoutMs` 600000, then go to step 8 with the result `waiting for review`.
+   - Otherwise, run this with `bash`:
 
    ```
    mkdir -p .littlewhale/self-improvement/cycle .littlewhale/self-improvement/previous && mv -f .littlewhale/self-improvement/cycle/* .littlewhale/self-improvement/previous/ 2>/dev/null; touch .littlewhale/self-improvement/ledger.md && tail -n 10 .littlewhale/self-improvement/ledger.md
    ```
 
-   It sets the last cycle's files aside and shows the end of the ledger, which lists the ideas of earlier cycles, one per line. If `pull_request_start` fails, go to step 8.
-
-   If `pull_request_start` says that no more pull requests can be published, the person who reviews them has enough waiting: start no change. Wait with `bash`, running `sleep 540` with `timeoutMs` 600000, then go to step 8 with the result `waiting for review`.
+   It sets the last cycle's files aside and shows the end of the ledger, which lists the ideas of earlier cycles, one per line.
 
 2. **Find.** Launch **Idea Scout**. A bug is worth more than a missing test, so the first three attempts look for a bug only, and the last one takes either:
    - attempts 1, 2, and 3: `Find a bug. This is attempt 1 of 4.`
@@ -64,7 +65,7 @@ First write these eight steps with `todo_write`, then do them in order, one in p
 
 # The ledger
 
-One line for each idea of this cycle, when its fate is known, added with `bash` (plain words only: no quotation marks, backticks, or dollar signs in the line):
+One line for each idea of this cycle, when its fate is known (an idea only: a cycle that waited or found nothing adds no line), added with `bash` (plain words only: no quotation marks, backticks, or dollar signs in the line):
 
 ```
 echo "- <today's date> | <the idea's title> | <what became of it>" >> .littlewhale/self-improvement/ledger.md
