@@ -73,9 +73,10 @@ const CLOSED_WHILE_OPENING = "The run's harnesses were closed while this one ope
 /**
  * @param {object} options
  * @param {() => Promise<object>} options.engine  the server's engine; rejects when it cannot start
- * @param {() => Promise<object>} options.context  the saved harnesses, swarms, agents, providers (with keys),
- *   environments, prompts (path → text), toolIds (path → id), modelSettings, env, `listings(providerIds)`, and
- *   `workflowOptions` (workflow id → its options, whose `model` the agents without one run on)
+ * @param {(run: object) => Promise<object>} options.context  for the run whose node opens: the saved harnesses (as
+ *   that run opens them), swarms, agents, providers (with keys), environments, prompts (path → text), toolIds
+ *   (path → id), modelSettings, env, `listings(providerIds)`, and `workflowOptions` (workflow id → its options,
+ *   whose `model` the agents without one run on)
  * @param {(run: object) => Promise<string>} options.logFolder  the folder a run's logs go in
  * @param {(runId: string, nodeId: string, answer: {text: string, error: boolean, stopped?: boolean, sessionId: string | null}) => Promise<void>} options.onAnswer
  * @param {(runId: string, nodeId: string, sessionId: string) => Promise<void>} [options.onSession]  a node opened on this session
@@ -130,7 +131,7 @@ export function createRunNodes({
   /** What opening a run's harness node takes: the engine, the checked definition, and the request's parts. */
   async function prepare(run, workflowNode) {
     const engine = await getEngine();
-    const saved = await context();
+    const saved = await context(run);
     const harness = saved.harnesses.find((item) => item.id === workflowNode.harnessId);
     if (!harness) throw new Error("This node's harness no longer exists.");
     const environment = saved.environments.find((item) => item.id === run.environmentId);

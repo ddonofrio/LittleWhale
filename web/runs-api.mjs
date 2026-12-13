@@ -137,6 +137,24 @@ export const ENDED_WITH_BOARD = "This run has ended and is kept with its board's
 const MESSAGE_SHAPE = `A first message is {"text": "<1 to ${LIMITS.text} characters>", "context": "<at most ${LIMITS.context} characters, for the harnesses only>"}.`;
 /** What a board's run answers when the user would restart it. */
 export const NO_BOARD_RESTART = "A board's run cannot be restarted: its board launches a new run when the work needs one.";
+/**
+ * What a board's run sets of its harnesses' options, whatever the harness says, for its lead and every helper: a
+ * message is never saved as a file and given in passages (the board's messages have a ceiling of their own, and a
+ * file would be written into the folder the team works in).
+ */
+export const BOARD_RUN_OPTIONS = Object.freeze({ "attachments-in-context": Object.freeze({ pastedTextAsFileOverChars: null }) });
+
+/** A saved harness as a board's run opens it: `BOARD_RUN_OPTIONS` over its options, and over every agent's own. */
+export function boardHarness(harness) {
+  const options = structuredClone(harness.options ?? {});
+  const agentOptions = structuredClone(harness.agentOptions ?? {});
+  for (const [featureId, values] of Object.entries(BOARD_RUN_OPTIONS)) {
+    options[featureId] = { ...options[featureId], ...values };
+    for (const own of Object.values(agentOptions)) if (own?.[featureId]) for (const optionId of Object.keys(values)) delete own[featureId][optionId];
+  }
+  return { ...harness, options, agentOptions };
+}
+
 /** Tokens as a board's run keeps them, `{input, output}`, or null. */
 const tokensOf = (value) => (value && Number.isFinite(value.input) && Number.isFinite(value.output) ? { input: value.input, output: value.output } : null);
 const SESSION_SHAPE = 'A session to resume is {"node": "<a harness node of the workflow>", "id": "<the saved session>", "fork": true or false}.';
@@ -519,7 +537,11 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     engine,
     clientTools,
     logFolder,
-    context: async () => ({ ...(await runtimeContext()), environments: await readEnvironments() }),
+    // A board's run opens its harnesses with the board's options (`boardHarness`); any other run, as they are saved.
+    context: async (run = null) => {
+      const saved = await runtimeContext();
+      return { ...saved, ...(run?.board ? { harnesses: (saved.harnesses ?? []).map(boardHarness) } : {}), environments: await readEnvironments() };
+    },
     onAnswer: async (runId, nodeId, answer) => {
       const result = await changeRun(runId, `answer from ${nodeId}${answer.error ? " (error)" : ""}`, (run) => {
         const answered = harnessAnswer(run, nodeId, answer.text, new Date().toISOString(), { error: answer.error, stopped: answer.stopped, handover: answer.handover === true });
@@ -827,11 +849,12 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       return { status: 400, error: SESSION_SHAPE };
     }
     // What the resumed session had spent already, so that the run's cost is this call's alone (`usageOf`). Its folder
-    // is the environment's as the launch names it; a new environment of LittleWhale's own holds no session yet.
+    // is the environment's as the launch names it; a new environment of LittleWhale's own holds no session yet. A
+    // branch (`fork`) is a session of its own whose cost the engine counts from where it begins: nothing to leave out.
     let resume = null;
     if (asked) {
       const folder = environment?.id ? (await readEnvironments()).find((item) => item.id === environment.id)?.folder : typeof environment?.folder === "string" ? toFolder(environment.folder) : null;
-      const spent = (await sessionTotals(folder, [asked.id])).get(asked.id);
+      const spent = asked.fork === true ? null : (await sessionTotals(folder, [asked.id])).get(asked.id);
       resume = { node: asked.node, session: asked.id, fork: asked.fork === true, ...(spent ? { base: { input: spent.tokens.input, output: spent.tokens.output, cost: spent.cost ?? 0 } } : {}) };
     }
     const given = body.model === undefined || body.model === null ? null : checkWorkflowModel(body.model);

@@ -143,13 +143,15 @@ const columnIndex = (board, id) => board.columns.findIndex((column) => column.id
 const isClosed = (ticket) => CLOSED.includes(roleOf(ticket.column));
 const childrenOf = (state, id) => state.tickets.filter((ticket) => ticket.parent === id);
 /**
- * Whether a ticket under another is finished for it: merged, cancelled, or done with nothing to merge (no branch, or
- * a merge ticket itself). A ticket done with a branch is not finished until its work is merged.
+ * Whether a ticket's work is in the branch it goes to: merged, or done with nothing to merge (no branch, or a merge
+ * ticket itself). A ticket done with a branch is not in it until its work is merged.
  */
-const finished = (ticket) => {
+const inBranch = (ticket) => {
   const role = roleOf(ticket.column);
-  return role === "merged" || role === "cancelled" || (role === "done" && (!ticket.branch || ticket.type === "merge"));
+  return role === "merged" || (role === "done" && (!ticket.branch || ticket.type === "merge"));
 };
+/** Whether a ticket under another is finished for it: in the branch (`inBranch`), or cancelled. */
+const finished = (ticket) => inBranch(ticket) || roleOf(ticket.column) === "cancelled";
 const asTicket = (state, ticket) => (typeof ticket === "string" ? ticketOf(state, ticket) : ticket);
 const asActor = (board, actor) => (typeof actor === "string" ? actorOf(board, actor) : actor);
 const text = (value, limit) => (typeof value === "string" && value.trim() && value.length <= limit ? value.trim() : null);
@@ -247,11 +249,17 @@ export function wouldCycle(state, ticket, dependsOn) {
   return dependsOn.includes(id) || cycleIn(state, id, dependsOn) !== null;
 }
 
-/** Whether a ticket (an id or a ticket) is ready: every ticket it depends on exists and is done or merged. */
+/**
+ * Whether a ticket (an id or a ticket) is ready: every ticket it depends on exists and its work is in the branch
+ * (`inBranch`), so that a work folder cut for it has that work. A cancelled dependency is never met.
+ */
 export function isReady(state, ticket) {
   const found = asTicket(state, ticket);
   if (!found) return false;
-  return found.dependsOn.every((id) => ["done", "merged"].includes(roleOf(ticketOf(state, id)?.column)));
+  return found.dependsOn.every((id) => {
+    const dependency = ticketOf(state, id);
+    return Boolean(dependency) && inBranch(dependency);
+  });
 }
 
 /** The ids of the tickets that depend on a ticket (an id or a ticket). */
@@ -931,8 +939,11 @@ export function apply(board, state, action) {
 // The queue.
 
 /**
- * The items that could run now, in order: `{ kind, ticket, actor, arrival }`, oldest arrival first, then the idle
- * triggers in the order of the board's actors. `runs` are the board's runs, active and finished, as
+ * The items that could run now, in order: `{ kind, ticket, actor, arrival }`. What finishes work is served before what
+ * starts it, so that a task is reviewed and merged before the next is cut from a branch that lacks it: a creator's
+ * `review` first, then a `take` of a merge or review ticket, then a `take` of a ticket a team already holds (In
+ * progress), then any other `take`, each rank oldest arrival first, and last the idle triggers in the order of the
+ * board's actors. `runs` are the board's runs, active and finished, as
  * `{ ticket, arrival, actor, active }`. Nothing while one is active. The three kinds:
  * - `take`: a ticket in a column and of a type a team takes, ready, not assigned to another actor, with no run
  *   recorded for this arrival (a ticket a team took and that no run carried yet is offered to it again);
@@ -952,20 +963,23 @@ export function workFor(board, state, runs = []) {
     if (isClosed(ticket) || pastLimit(ticket.attempts, retryLimit) || ran.has(`${ticket.id}@${ticket.arrival}`)) continue;
     const owner = actorOf(board, ticket.assignee);
     if (["resolved", "feedback"].includes(roleOf(ticket.column)) && owner?.kind === "team" && ticket.assignee === ticket.creator) {
-      items.push({ kind: "review", ticket: ticket.id, actor: owner.id, arrival: ticket.arrival });
+      items.push({ rank: 0, item: { kind: "review", ticket: ticket.id, actor: owner.id, arrival: ticket.arrival } });
       continue;
     }
     if (!isReady(state, ticket)) continue;
     const taker = takerOf(board, ticket);
-    if (taker) items.push({ kind: "take", ticket: ticket.id, actor: taker.actor.id, arrival: ticket.arrival });
+    const rank = ["merge", "review"].includes(ticket.type) ? 1 : roleOf(ticket.column) === "in-progress" ? 2 : 3;
+    if (taker) items.push({ rank, item: { kind: "take", ticket: ticket.id, actor: taker.actor.id, arrival: ticket.arrival } });
   }
+  // The sort is stable, and the tickets were in arrival order: each rank keeps it.
+  const queue = items.sort((a, b) => a.rank - b.rank).map((entry) => entry.item);
   const waiting = state.tickets.filter((ticket) => roleOf(ticket.column) === "user-review").length;
   for (const actor of board.actors) {
     if (actor.kind !== "team" || !actor.whenIdle) continue;
     if (state.tickets.some((ticket) => ticket.creator === actor.id && !isClosed(ticket) && ticket.held === null)) continue;
     if (humanInTheLoop && waiting >= reviewLimit) continue;
     if (pastLimit(state.idle[actor.id] ?? 0, retryLimit)) continue;
-    items.push({ kind: "idle", ticket: null, actor: actor.id, arrival: null });
+    queue.push({ kind: "idle", ticket: null, actor: actor.id, arrival: null });
   }
-  return items;
+  return queue;
 }

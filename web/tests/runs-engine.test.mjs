@@ -13,7 +13,7 @@ import { normalizeHarness } from "../public/harness.js";
 import { normalizeSwarm } from "../public/swarm.js";
 import { normalizeWorkflow } from "../public/workflow.js";
 import { CLIENT, cannotStart, engineNodeId } from "../run-nodes.mjs";
-import { runsApi } from "../runs-api.mjs";
+import { BOARD_RUN_OPTIONS, boardHarness, runsApi } from "../runs-api.mjs";
 
 const PROVIDER = { id: "11111111-1111-4111-8111-111111111111", kind: "custom", name: "Local", baseURL: "http://127.0.0.1:9/v1", apiKey: "", api: "openai" };
 const AGENT = { id: "22222222-2222-4222-8222-222222222222", name: "Coder", description: "", toolDescription: "", models: [{ providerId: PROVIDER.id, modelId: "lead", vendor: "Other", effort: null }], prompts: [{ text: "You code." }], tools: ["vendor/deepseek-harness/files/write.json"] };
@@ -143,7 +143,7 @@ function standInEngine({ missingSessions = new Set() } = {}) {
 }
 
 /** The runs API over a temporary home, the stand-in engine, and saved items the test gives. */
-async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow = WORKFLOW, workflowOptions = {}, home: given = null, clientTools } = {}) {
+async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow = WORKFLOW, workflowOptions = {}, home: given = null, clientTools, harness = HARNESS } = {}) {
   const home = given ?? (await mkdtemp(join(tmpdir(), "littlewhale-runs-")));
   let writing = Promise.resolve();
   const api = runsApi({
@@ -160,7 +160,7 @@ async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow =
     },
     serialize: (task) => (writing = writing.catch(() => {}).then(task)),
     readWorkflows: async () => [workflow],
-    runtimeContext: async () => ({ harnesses: [HARNESS], swarms: [SWARM], agents, providers: [PROVIDER], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => ({}), workflowOptions }),
+    runtimeContext: async () => ({ harnesses: [harness], swarms: [SWARM], agents, providers: [PROVIDER], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => ({}), workflowOptions }),
     engine: async () => engine,
     ...(clientTools ? { clientTools } : {}),
   });
@@ -789,6 +789,33 @@ test("a linked run's swarms keep a memory of the board's own; the user's run kee
   assert.equal(theirs.request.definition.swarms[0].id, `${SWARM.id}.${BOARD}`);
 });
 
+test("a board's run never turns its message into a file: no limit for pasted text, for the lead and every helper; a user's run keeps the harness's", async (t) => {
+  const pasting = { ...HARNESS, options: { "attachments-in-context": { attachmentDelivery: "inlineWithPathNote", pastedTextAsFileOverChars: 4000, cutOversizedAttachments: true } } };
+  const s = await setUp(t, { harness: pasting });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const mine = await s.nodeOpened();
+  const launched = await s.call("POST", "/api/runs", linked());
+  const theirs = await eventually(() => s.engine.nodes.find((item) => item.request.id === engineNodeId(launched.value.id, "h")));
+  assert.equal(mine.request.definition.options["attachments-in-context"].pastedTextAsFileOverChars, 4000);
+  const options = theirs.request.definition.options["attachments-in-context"];
+  assert.deepEqual(options, { attachmentDelivery: "inlineWithPathNote", pastedTextAsFileOverChars: null, cutOversizedAttachments: true });
+  // The option is the harness's, for every agent of it: no agent keeps a value of its own.
+  for (const own of Object.values(theirs.request.definition.agentOptions ?? {})) assert.equal(own["attachments-in-context"]?.pastedTextAsFileOverChars, undefined);
+});
+
+test("a board's harness drops an agent's own value of a board option and keeps the agent's other values", () => {
+  const saved = {
+    id: "h1",
+    options: { "attachments-in-context": { pastedTextAsFileOverChars: 4000, attachmentDelivery: "inline" } },
+    agentOptions: { helper: { "attachments-in-context": { pastedTextAsFileOverChars: 4000, attachmentDelivery: "pathNote" } } },
+  };
+  const opened = boardHarness(saved);
+  assert.deepEqual(opened.options["attachments-in-context"], { pastedTextAsFileOverChars: null, attachmentDelivery: "inline" });
+  assert.deepEqual(opened.agentOptions.helper["attachments-in-context"], { attachmentDelivery: "pathNote" });
+  assert.equal(saved.agentOptions.helper["attachments-in-context"].pastedTextAsFileOverChars, 4000, "the saved harness is not changed");
+  assert.deepEqual(Object.keys(BOARD_RUN_OPTIONS), ["attachments-in-context"]);
+});
+
 test("a linked run resumes its team's saved session, on a branch when asked, and starts fresh with a note when that cannot be", async (t) => {
   const engine = standInEngine({ missingSessions: new Set(["session-gone"]) });
   const s = await setUp(t, { engine, workflow: TEAM });
@@ -1073,6 +1100,29 @@ test("what a resumed call cost is what it spent, not what its saved session had 
   node.finish({ text: "Done." });
   const record = await eventually(async () => (await s.api.readBoardRuns(BOARD)).find((item) => item.id === id && item.tokens));
   assert.deepEqual([record.tokens, record.cost], [{ input: 10, output: 5 }, 0.5]);
+});
+
+test("what a call resumed on a branch cost is the branch's own, which the engine counts alone, even where the saved session is", async (t) => {
+  const engine = standInEngine();
+  const open = engine.open;
+  // As the engine does: a branch is a new session, whose cost counts its own turns only.
+  engine.open = async (request) => {
+    const node = await open(request);
+    if (request.fork) node.session = `branch-of-${request.session}`;
+    return node;
+  };
+  const s = await setUp(t, { workflow: TEAM, engine });
+  const usage = (input, output, cost) => {
+    const totals = { requests: 1, tokens: { input, cacheRead: 0, cacheWrite: 0, output, reasoning: 0 }, cost, unpriced: [], estimated: 0 };
+    return { ...totals, own: totals, all: totals };
+  };
+  s.engine.sessionList.push({ id: "session-saved", cost: usage(191_468, 50, 2) });
+  const environment = (await s.api.readEnvironments())[0];
+  const { id, node } = await launchTeam(s, { environment: { id: environment.id }, board: { ...LINK, start: "resumed" }, session: { node: "h", id: "session-saved", fork: true } });
+  s.engine.sessionList.push({ id: "branch-of-session-saved", cost: usage(1_000, 20, 0.25) });
+  node.finish({ text: "Done." });
+  const record = await eventually(async () => (await s.api.readBoardRuns(BOARD)).find((item) => item.id === id && item.tokens));
+  assert.deepEqual([record.tokens, record.cost], [{ input: 1_000, output: 20 }, 0.25]);
 });
 
 test("a branch the engine refuses as a malformed request is an error, not a fresh start; a session it cannot give back is heard as one", async (t) => {

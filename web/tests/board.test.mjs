@@ -293,14 +293,23 @@ test("dependencies may not form a cycle, and a ticket may not depend on itself",
   assert.equal(wouldCycle(state, "T-9", ["T-2"]), false);
 });
 
-test("a ticket is ready when every ticket it depends on is done or merged, and not when one is missing or cancelled", () => {
+test("a ticket is ready when every ticket it depends on is in the branch, and not when one is missing or cancelled", () => {
   const board = devBoard();
   let state = groomed(board);
   assert.equal(isReady(state, "T-2"), true);
   assert.equal(isReady(state, ticket(state, "T-3")), false);
   assert.deepEqual(dependents(state, "T-2"), ["T-3"]);
   state = run(board, resolvedTask(board), { type: "approve", ticket: "T-2", actor: "architect" }).state;
-  assert.equal(isReady(state, "T-3"), true);
+  assert.equal(ticket(state, "T-2").column, "done");
+  assert.ok(ticket(state, "T-2").branch);
+  assert.equal(isReady(state, "T-3"), false, "done with a branch still to merge is not in the branch");
+  const waiting = run(board, state, { type: "merge-ticket", ticket: "T-2" }).state;
+  const merge = waiting.tickets.find((item) => item.type === "merge" && item.parent === "T-2");
+  assert.equal(merge.column, "todo");
+  assert.equal(isReady(waiting, "T-3"), false, "done with an open merge ticket is not in the branch");
+  const noBranch = structuredClone(state);
+  ticket(noBranch, "T-2").branch = null;
+  assert.equal(isReady(noBranch, "T-3"), true, "done with nothing to merge is met");
   state = run(board, state, { type: "merge-done", ticket: "T-2" }).state;
   assert.equal(isReady(state, "T-3"), true);
   const missing = structuredClone(state);
@@ -489,7 +498,7 @@ test("a team with no column to return to cannot return a ticket, even to a colum
   const board = devBoard();
   const state = run(board, emptyState(), story(), { type: "take", ticket: "T-1", actor: "viability" }).state;
   assert.equal(refusal(board, state, { type: "return", ticket: "T-1", actor: "viability", note: "x" }), REFUSALS.noReturn());
-  const qa = run(board, resolvedTask(board), { type: "approve", ticket: "T-2", actor: "architect" }, { type: "take", ticket: "T-3", actor: "qa" }).state;
+  const qa = run(board, resolvedTask(board), { type: "approve", ticket: "T-2", actor: "architect" }, { type: "merge-done", ticket: "T-2" }, { type: "take", ticket: "T-3", actor: "qa" }).state;
   assert.equal(refusal(board, qa, { type: "return", ticket: "T-3", actor: "qa", note: "x", column: "backlog" }), REFUSALS.noReturn());
   assert.equal(refusal(board, qa, { type: "return", ticket: "T-3", actor: "qa", note: "x", column: "todo" }), REFUSALS.noReturn());
 });
@@ -1035,6 +1044,73 @@ test("the queue gives the same answer after a restart, from the same state and r
   assert.deepEqual(first.map((item) => [item.kind, item.ticket, item.actor]), [["take", "T-4", "reviewer"], ["take", "T-5", "viability"]]);
 });
 
+/** The queue as `[kind, ticket]` pairs, in order. */
+const queueOf = (board, state, runs = []) => workFor(board, state, runs).map((item) => [item.kind, item.ticket]);
+/** A copy of the state where ticket `id` arrived before every other ticket. */
+function oldest(state, id) {
+  const copy = structuredClone(state);
+  ticket(copy, id).arrival = Math.min(...copy.tickets.map((item) => item.arrival)) - 1;
+  return copy;
+}
+/** The human's merge ticket in To do under T-1, as T-<next>. */
+const humanMerge = (title = "Merge by hand") => ({ type: "create", actor: "human", ticketType: "merge", title, column: "todo", parent: "T-1" });
+
+test("the queue serves a creator's review before a take of a merge or review ticket that arrived earlier", () => {
+  const board = devBoard();
+  const state = oldest(run(board, resolvedTask(board), humanMerge()).state, "T-5");
+  assert.deepEqual(queueOf(board, state).slice(0, 2), [["review", "T-2"], ["take", "T-5"]]);
+});
+
+test("the queue serves a take of a merge or review ticket before a ticket a team already holds that arrived earlier", () => {
+  const board = devBoard();
+  const state = run(board, groomed(board), { type: "take", ticket: "T-2", actor: "developer" }, humanMerge()).state;
+  assert.ok(ticket(state, "T-2").arrival < ticket(state, "T-4").arrival);
+  assert.deepEqual(queueOf(board, state), [["take", "T-4"], ["take", "T-2"]]);
+});
+
+test("the queue serves a ticket a team already holds before any other take that arrived earlier", () => {
+  const board = devBoard();
+  const held = run(board, groomed(board), { type: "create", actor: "human", ticketType: "development", title: "Other", column: "todo", parent: "T-1" }, { type: "take", ticket: "T-2", actor: "developer" }).state;
+  const state = oldest(held, "T-4");
+  assert.equal(ticket(state, "T-2").column, "in-progress");
+  assert.deepEqual(queueOf(board, state), [["take", "T-2"], ["take", "T-4"]]);
+});
+
+test("the queue serves every take before an idle trigger", () => {
+  const board = devBoard({ pm: true });
+  const state = run(board, emptyState(), story()).state;
+  assert.deepEqual(queueOf(board, state), [["take", "T-1"], ["idle", null]]);
+});
+
+test("within a rank the queue serves the oldest arrival first", () => {
+  const board = devBoard();
+  const state = run(board, groomed(board), humanMerge("First"), humanMerge("Second")).state;
+  assert.deepEqual(queueOf(board, state).slice(0, 2), [["take", "T-4"], ["take", "T-5"]]);
+  assert.deepEqual(queueOf(board, oldest(state, "T-5")).slice(0, 2), [["take", "T-5"], ["take", "T-4"]]);
+});
+
+test("a task waiting for its review is reviewed before an older task in To do is taken", () => {
+  const board = devBoard();
+  const state = run(board, groomed(board),
+    { type: "create", actor: "human", ticketType: "development", title: "Next", column: "todo", parent: "T-1" },
+    { type: "take", ticket: "T-2", actor: "developer" }, { type: "branch", ticket: "T-2", branch: "kanban/dev/T-2" }, { type: "advance", ticket: "T-2", actor: "developer" },
+  ).state;
+  const review = state.tickets.find((item) => item.type === "review" && item.parent === "T-2");
+  assert.ok(ticket(state, "T-4").arrival < review.arrival);
+  assert.deepEqual(queueOf(board, state), [["take", review.id], ["take", "T-4"]]);
+});
+
+test("a merge ticket in Resolved is decided on before an older merge in To do is taken, which frees its branch first", () => {
+  const board = devBoard();
+  let state = run(board, resolvedTask(board), humanMerge("Waiting merge")).state;
+  state = run(board, state, { type: "approve", ticket: "T-2", actor: "architect" }, { type: "merge-ticket", ticket: "T-2" }).state;
+  const merge = state.tickets.find((item) => item.type === "merge" && item.parent === "T-2");
+  state = run(board, state, { type: "take", ticket: merge.id, actor: "merger" }, { type: "advance", ticket: merge.id, actor: "merger" }).state;
+  assert.equal(ticket(state, merge.id).column, "resolved");
+  assert.ok(ticket(state, "T-5").arrival < ticket(state, merge.id).arrival);
+  assert.deepEqual(queueOf(board, state).slice(0, 2), [["review", merge.id], ["take", "T-5"]]);
+});
+
 // Permissions alone.
 
 test("decide answers the permission alone: null when allowed, a refusal otherwise", () => {
@@ -1082,10 +1158,10 @@ test("a story goes from Backlog to Merged through every team, each step offered 
   step(["take", "T-2", "developer"], { type: "branch", ticket: "T-2", branch: "t2" }, { type: "advance", ticket: "T-2", actor: "developer" });
   step(["take", "T-4", "reviewer"], { type: "advance", ticket: "T-4", actor: "reviewer" });
   step(["review", "T-2", "architect"], { type: "approve", ticket: "T-2", actor: "architect" }, { type: "merge-ticket", ticket: "T-2" });
-  step(["take", "T-3", "qa"], { type: "advance", ticket: "T-3", actor: "qa" });
   step(["take", "T-5", "merger"], { type: "advance", ticket: "T-5", actor: "merger" });
-  step(["review", "T-3", "architect"], { type: "approve", ticket: "T-3", actor: "architect" });
   step(["review", "T-5", "architect"], { type: "approve", ticket: "T-5", actor: "architect" });
+  step(["take", "T-3", "qa"], { type: "advance", ticket: "T-3", actor: "qa" });
+  step(["review", "T-3", "architect"], { type: "approve", ticket: "T-3", actor: "architect" });
   assert.equal(ticket(state, "T-2").column, "merged");
   assert.equal(ticket(state, "T-1").column, "resolved");
   assert.deepEqual(workFor(board, state, runs), []);

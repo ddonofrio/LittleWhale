@@ -132,8 +132,9 @@ export async function startWebServer(options = {}) {
     beforeDelete: (board) => pump.beforeDelete(board),
     pumpStatus: (id, board) => pump?.status(id, board) ?? null,
   });
-  // The board's tools, which the runs a board launches offer their agents (board-tools.mjs).
-  const clientTools = boardTools({ boards: handleBoards });
+  // The board's tools, which the runs a board launches offer their agents (board-tools.mjs). What a run left
+  // uncommitted in its work folder is the pump's to say, made below: a run of a team that may not commit has nothing.
+  const clientTools = boardTools({ boards: handleBoards, uncommitted: (run) => pump?.uncommitted(run) ?? { files: [], count: 0, halfway: [] } });
   handleRuns = runsApi({
     home,
     readJson,

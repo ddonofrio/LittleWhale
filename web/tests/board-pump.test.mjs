@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { PUMP_LIMITS, PUMP_TEXT, boardPump, readRulesTemplate } from "../board-pump.mjs";
 import { boardsApi } from "../boards-api.mjs";
-import { defaultBoard } from "../public/board.js";
+import { LIMITS, defaultBoard } from "../public/board.js";
 
 let root;
 let home;
@@ -155,8 +155,13 @@ function fakeWorkspaces() {
     prepare: record("prepare", () => api.prepareAnswer),
     branch: record("branch", (folder, { ticket }) => ({ branch: ticket.branch ?? `kanban/${ticket.id}` })),
     open: record("open", (folder, { boardId, ticket }) => ({ branch: ticket.branch ?? `kanban/${ticket.id}`, folder: `/home/boards/${boardId}/work/${ticket.id}` })),
-    mergeFolder: record("mergeFolder", (folder, { into }) => ({ folder, branch: into, worktree: false })),
-    close: record("close", { removed: true, committed: null, branch: null, deleted: [] }),
+    mergeFolder: record("mergeFolder", (folder, { into, holder }) => (holder ? { folder: holder, branch: into, worktree: true } : { folder, branch: into, worktree: false })),
+    closeAnswer: { removed: true, branch: null, deleted: [], discarded: { files: [], count: 0 } },
+    close: record("close", () => api.closeAnswer),
+    /** What each folder holds uncommitted, by folder; clean when not given. */
+    dirty: {},
+    uncommitted: record("uncommitted", (folder) => api.dirty[folder] ?? { files: [], count: 0, halfway: [] }),
+    discard: record("discard", (folder) => ({ discarded: { files: api.dirty[folder]?.files ?? [], count: api.dirty[folder]?.count ?? 0 }, halfway: [] })),
     sweep: record("sweep", { closed: [], errors: [] }),
     fastForwardCall: null,
     authorFor: async (creator) => ({ author: { name: "Pat Person", email: "pat@example.com" }, trailer: creator?.kind === "human" ? "Co-authored-by: LittleWhale <agent@littlewhale.invalid>" : "", env: { GIT_AUTHOR_NAME: "Pat Person" }, note: null }),
@@ -323,7 +328,10 @@ test("every row of the context map launches the team it names, fresh or resumed,
   assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["architect", "T-2", "resumed"]);
   assert.deepEqual(call.body.session, { node: "lead", id: architectRun.sessions.lead, fork: true });
   assert.match(call.body.message.text, /\nA ticket you created came back resolved: T-2\./);
-  assert.match(call.body.message.text, /Work: the branch kanban\/T-2; its folder is closed/);
+  // It works where the work is: the task's worktree, which the merger's choice of folder finds holding its branch.
+  assert.equal(call.body.environment.folder, `/home/boards/${BOARD}/work/T-2`);
+  const looked = workspaces.calls.findLast((item) => item.name === "mergeFolder");
+  assert.deepEqual([looked.options.ticketId, looked.options.into, looked.options.holder], ["T-2", "kanban/T-2", `/home/boards/${BOARD}/work/T-2`]);
   await act(boards, { type: "approve", actor: "architect", ticket: "T-2" });
   await finish();
   // Done authorizes the merge: a fast-forward into the story's branch, so the task is merged and its worktree closed.
@@ -374,7 +382,7 @@ test("every row of the context map launches the team it names, fresh or resumed,
   assert.equal(merge.parent, "T-1");
   call = launched();
   assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["merger", merge.id, "fresh"]);
-  const where = workspaces.calls.find((item) => item.name === "mergeFolder");
+  const where = workspaces.calls.find((item) => item.name === "mergeFolder" && item.options.ticketId === merge.id);
   assert.deepEqual([where.options.ticketId, where.options.into], [merge.id, "main"]);
   assert.match(call.body.message.text, /into main, which is checked out in this folder/);
   await act(boards, { type: "advance", actor: "merger", ticket: merge.id });
@@ -590,7 +598,7 @@ test("a ticket's branch fast-forwards into its parent's when it can, else a merg
   const merge = (await boards.readState(BOARD)).tickets.find((item) => item.type === "merge" && item.parent === "T-3");
   assert.ok(merge);
   assert.deepEqual([runs.last().body.board.actor, runs.last().body.board.ticket], ["merger", merge.id]);
-  const where = workspaces.calls.find((item) => item.name === "mergeFolder");
+  const where = workspaces.calls.find((item) => item.name === "mergeFolder" && item.options.ticketId === merge.id);
   assert.deepEqual([where.options.ticketId, where.options.into], [merge.id, "kanban/T-1"]);
 });
 
@@ -729,7 +737,7 @@ test("a reset forgets every board: no run, no wait, no problem", async () => {
   assert.ok(pump.status(BOARD).waiting);
   pump.reset();
   await rm(join(home, "boards"), { recursive: true, force: true });
-  assert.deepEqual(pump.status(BOARD), { running: null, waiting: null, paused: false, problem: null });
+  assert.deepEqual(pump.status(BOARD), { running: null, waiting: null, paused: false, problem: null, blocked: [] });
   clock.advance(PUMP_LIMITS.most);
   await settle();
   assert.equal(runs.launches.length, 1);
@@ -773,7 +781,12 @@ function holdingWorkspaces({ diverged = new Set() } = {}) {
   spaces.mergeFolder = async (folder, options) => {
     spaces.calls.push({ name: "mergeFolder", folder, options: structuredClone(options) });
     const holder = held.get(options.into);
-    if (!holder) return { folder: spaces.workFolder(options.boardId, options.ticketId), branch: options.into, worktree: true };
+    if (!holder) {
+      const made = spaces.workFolder(options.boardId, options.ticketId);
+      held.set(options.into, made);
+      return { folder: made, branch: options.into, worktree: true, made: true };
+    }
+    if (holder === spaces.workFolder(options.boardId, options.ticketId)) return { folder: holder, branch: options.into, worktree: true };
     if (holder === options.holder) return { folder: holder, branch: options.into, worktree: true };
     return { error: `${options.into} is checked out in ${holder}, where other work is under way; the merge waits until that work is closed.` };
   };
@@ -976,7 +989,7 @@ test("a board deleted with no run sweeps its worktrees", async () => {
   assert.deepEqual([sweep.folder, sweep.options.boardId], ["/project", BOARD]);
 });
 
-test("a place git could not make is tried again after a wait, and the board is not paused", async () => {
+test("a place git could not make is tried again after a short wait, and the board is not paused", async () => {
   const clock = fakeClock();
   const workspaces = fakeWorkspaces();
   const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces, clock });
@@ -994,9 +1007,9 @@ test("a place git could not make is tried again after a wait, and the board is n
   assert.equal(runs.launches.length, 1);
   const status = pump.status(BOARD);
   assert.equal(status.paused, false);
-  assert.match(status.waiting.reason, /index\.lock/);
+  assert.match(status.blocked[0].reason, /index\.lock/);
   failing = false;
-  clock.advance(PUMP_LIMITS.first);
+  clock.advance(PUMP_LIMITS.blocked);
   await settle();
   assert.deepEqual([runs.last().body.board.actor, runs.last().body.board.ticket], ["developer", "T-2"]);
 });
@@ -1179,7 +1192,7 @@ test("a reset waits for a pass in flight, and what that pass would have done is 
   await resetting;
   await settle();
   assert.equal(runs.launches.length, 1);
-  assert.deepEqual(pump.status(BOARD), { running: null, waiting: null, paused: false, problem: null });
+  assert.deepEqual(pump.status(BOARD), { running: null, waiting: null, paused: false, problem: null, blocked: [] });
 });
 
 test("a fast-forward the person's uncommitted changes hold is said on the ticket and in the status, makes no merge ticket, and is tried at the next look", async () => {
@@ -1288,5 +1301,376 @@ test("at its start the pump sweeps the worktrees of a board's tickets that are n
   const swept = first.workspaces.calls.filter((item) => item.name === "sweep");
   assert.equal(swept.length, 1);
   assert.deepEqual([swept[0].folder, swept[0].options.boardId, swept[0].options.openTickets], ["/project", BOARD, ["T-1"]]);
+  await second.pump.stop();
+});
+
+/** A story T-1 groomed by the architect into development tasks, one per title (T-2, T-3, ...); nothing launched after. */
+async function groomedInto(rigged, titles, type = "development") {
+  const { boards, runs, settle } = rigged;
+  await act(boards, story("Orbits"));
+  await move(boards, "T-1", "refinement");
+  await settle();
+  for (const title of titles) await act(boards, { type: "create", actor: "architect", working: "T-1", parent: "T-1", ticketType: type, title });
+  await act(boards, { type: "advance", actor: "architect", ticket: "T-1" });
+  runs.end(runs.last().run.id);
+  await settle();
+}
+
+test("an item whose place cannot be made is passed over in the same round, the next one launched, and the status names it", async () => {
+  const workspaces = fakeWorkspaces();
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces });
+  const { boards, runs, pump, settle } = rigged;
+  const open = workspaces.open;
+  const refused = "The branch kanban/T-2 is checked out in /home/boards/x/work/T-9; a branch can be worked on in one folder only.";
+  workspaces.open = async (folder, options) => (options.ticket.id === "T-2" ? { error: refused } : open(folder, options));
+  await groomedInto(rigged, ["One", "Two"]);
+  assert.deepEqual([runs.last().body.board.actor, runs.last().body.board.ticket], ["developer", "T-3"]);
+  const status = pump.status(BOARD);
+  assert.equal(status.waiting, null);
+  assert.deepEqual(status.blocked, [{ ticket: "T-2", reason: PUMP_TEXT.place(refused) }]);
+  assert.equal(status.paused, false);
+  // Offered again at the next round: once its place can be made, it runs.
+  workspaces.open = open;
+  await act(boards, { type: "advance", actor: "developer", ticket: "T-3" });
+  runs.end(runs.last().run.id);
+  await settle();
+  const next = runs.last().body.board;
+  assert.ok(next.ticket === "T-2" || next.actor === "reviewer", JSON.stringify(next));
+  assert.deepEqual(pump.status(BOARD).blocked, []);
+});
+
+test("when no item's place can be made the board waits a short time that does not grow, and any change tries again at once", async () => {
+  const clock = fakeClock();
+  const workspaces = fakeWorkspaces();
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces, clock });
+  const { boards, runs, pump, settle } = rigged;
+  const open = workspaces.open;
+  let failing = true;
+  workspaces.open = async (folder, options) => (failing ? { error: "git: Unable to create '.git/index.lock': File exists." } : open(folder, options));
+  await groomedInto(rigged, ["One", "Two"]);
+  assert.equal(runs.launches.length, 1);
+  let openCalls = 0;
+  workspaces.open = async (folder, options) => {
+    openCalls += 1;
+    return failing ? { error: "git: Unable to create '.git/index.lock': File exists." } : open(folder, options);
+  };
+  const status = pump.status(BOARD);
+  assert.equal(status.waiting, null, "not a wait that grows");
+  assert.deepEqual(status.blocked.map((item) => item.ticket), ["T-2", "T-3"]);
+  for (let round = 1; round <= 3; round += 1) {
+    clock.advance(PUMP_LIMITS.blocked - 1);
+    await settle();
+    assert.equal(openCalls, 2 * (round - 1), "not before its time");
+    clock.advance(1);
+    await settle();
+    assert.equal(openCalls, 2 * round, "every item tried again, each round after the same time");
+  }
+  // A change on the board tries again at once.
+  failing = false;
+  await act(boards, { type: "note", actor: "human", ticket: "T-1", note: "Go on." });
+  await settle();
+  assert.deepEqual([runs.last().body.board.actor, runs.last().body.board.ticket], ["developer", "T-2"]);
+  assert.deepEqual(pump.status(BOARD).blocked, []);
+});
+
+test("starting a board again after a pause tries at once, whatever wait was in place", async () => {
+  const clock = fakeClock();
+  const { boards, runs, pump, settle } = await rig({ clock, board: withoutActors("pm") });
+  await act(boards, story("Orbits"));
+  await settle();
+  runs.errorAnswer(runs.last().run.id);
+  await settle();
+  assert.ok(pump.status(BOARD).waiting);
+  await boards.pause(BOARD);
+  await settle();
+  await boards.resume(BOARD);
+  await settle();
+  assert.equal(runs.launches.length, 2, "launched at once, not at the wait's hour");
+  assert.equal(pump.status(BOARD).waiting, null);
+});
+
+test("a creator's review of a task works in the task's worktree, which stays open while the ticket is", async () => {
+  const workspaces = holdingWorkspaces();
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces });
+  const { boards, runs, settle } = rigged;
+  await groomedInto(rigged, ["Doc"], "docs");
+  await act(boards, { type: "advance", actor: "writer", ticket: "T-2" });
+  runs.end(runs.last().run.id);
+  await settle();
+  // The task's worktree is open: the review is there.
+  let call = runs.last();
+  assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["architect", "T-2", "resumed"]);
+  assert.equal(call.body.environment.folder, workspaces.workFolder(BOARD, "T-2"));
+  await act(boards, { type: "approve", actor: "architect", ticket: "T-2" });
+  runs.end(call.run.id);
+  await settle();
+  assert.equal((await ticket(boards, "T-2")).column, "merged");
+  // The task's own worktree was not made for the review: it is closed by the merge, not by the end of the call.
+  const closes = workspaces.calls.filter((item) => item.name === "close" && item.options.ticketId === "T-2");
+  assert.equal(closes.length, 1);
+});
+
+test("a story a team created is reviewed in a folder made on its branch for that call, which is closed when the call ends", async () => {
+  const workspaces = holdingWorkspaces();
+  const rigged = await rig({ board: withoutActors("viability"), workspaces });
+  const { boards, runs, settle } = rigged;
+  // The PM's idle call creates the story; the architect grooms it into one doc task.
+  await act(boards, { type: "create", actor: "pm", ticketType: "story", title: "Orbits", description: "Planets." });
+  runs.end(runs.last().run.id);
+  await settle();
+  await move(boards, "T-1", "refinement");
+  await settle();
+  await drive(rigged, async ({ actor, ticket: id }) => {
+    if (actor === "architect" && id === "T-1") return (await ticket(boards, "T-2")) ? { type: "advance", ticket: "T-1" } : { type: "create", working: "T-1", parent: "T-1", ticketType: "docs", title: "Doc" };
+    if (actor === "writer") return { type: "advance", ticket: id };
+    if (actor === "architect") return { type: "approve", ticket: id };
+    return null;
+  }, async () => runs.last().body.board.actor === "pm" && runs.last().body.board.ticket === "T-1");
+  const call = runs.last();
+  const own = workspaces.workFolder(BOARD, "T-1");
+  assert.equal(call.body.environment.folder, own);
+  const made = workspaces.calls.findLast((item) => item.name === "mergeFolder");
+  assert.deepEqual([made.options.ticketId, made.options.into], ["T-1", "kanban/T-1"]);
+  assert.ok(!workspaces.calls.some((item) => item.name === "close" && item.options.ticketId === "T-1"));
+  await act(boards, { type: "approve", actor: "pm", ticket: "T-1" });
+  runs.end(call.run.id);
+  await settle();
+  const closed = workspaces.calls.find((item) => item.name === "close" && item.options.ticketId === "T-1");
+  assert.ok(closed, "the folder made for the call is closed when it ends");
+  assert.equal(closed.options.keepBranch, true);
+});
+
+test("a merge ticket's own folder is closed when the merger's call ends, so another merge into that branch gets a place", async () => {
+  const workspaces = holdingWorkspaces({ diverged: new Set(["kanban/T-2"]) });
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces });
+  const { boards, runs, settle } = rigged;
+  await groomedInto(rigged, ["Doc"], "docs");
+  await drive(rigged, async ({ actor, ticket: id }) => (actor === "writer" ? { type: "advance", ticket: id } : actor === "architect" ? { type: "approve", ticket: id } : null), async () => runs.last().body.board.actor === "merger");
+  const merger = runs.last();
+  const merge = merger.body.board.ticket;
+  assert.equal(merger.body.environment.folder, workspaces.workFolder(BOARD, merge));
+  await act(boards, { type: "advance", actor: "merger", ticket: merge });
+  runs.end(merger.run.id);
+  await settle();
+  const closedAt = workspaces.calls.findIndex((item) => item.name === "close" && item.options.ticketId === merge && item.options.keepBranch === true);
+  assert.ok(closedAt >= 0, "closed when the merger's call ended");
+  // Its creator's review makes it again, after it was closed, on the receiving branch, and closes it again after.
+  const madeAgain = workspaces.calls.findLastIndex((item) => item.name === "mergeFolder" && item.options.ticketId === merge);
+  assert.ok(closedAt < madeAgain);
+  const review = runs.last();
+  assert.deepEqual([review.body.board.actor, review.body.board.ticket], ["architect", merge]);
+  assert.equal(review.body.environment.folder, workspaces.workFolder(BOARD, merge));
+  await act(boards, { type: "approve", actor: "architect", ticket: merge });
+  runs.end(review.run.id);
+  await settle();
+  assert.equal(workspaces.calls.filter((item) => item.name === "close" && item.options.ticketId === merge).length >= 2, true);
+  assert.equal((await ticket(boards, "T-2")).column, "merged");
+});
+
+test("a call that may not commit leaves its work folder as it found it; one that may, and one that began on changes, are left alone", async () => {
+  const workspaces = fakeWorkspaces();
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces });
+  const { boards, runs, settle, logged } = rigged;
+  await groomedInto(rigged, ["Step"]);
+  const folder = workspaces.workFolder(BOARD, "T-2");
+  // The developer may commit: nothing is undone after its call.
+  await act(boards, { type: "advance", actor: "developer", ticket: "T-2" });
+  runs.end(runs.last().run.id);
+  await settle();
+  assert.ok(!workspaces.calls.some((item) => item.name === "discard"));
+  // The peer reviewer may not: the folder was clean when it began, so what it left is undone when it ends.
+  const reviewer = runs.last();
+  assert.equal(reviewer.body.board.actor, "reviewer");
+  assert.ok(workspaces.calls.some((item) => item.name === "uncommitted" && item.folder === folder));
+  workspaces.dirty[folder] = { files: ["scratch.txt"], count: 1, halfway: [] };
+  await act(boards, { type: "reject", actor: "reviewer", ticket: reviewer.body.board.ticket, note: "No test." });
+  runs.end(reviewer.run.id);
+  await settle();
+  assert.deepEqual(workspaces.calls.filter((item) => item.name === "discard").map((item) => item.folder), [folder]);
+  // The developer again, then a review that begins on changes the developer left: nothing is undone, and the log says so.
+  await act(boards, { type: "advance", actor: "developer", ticket: "T-2" });
+  runs.end(runs.last().run.id);
+  await settle();
+  assert.equal(runs.last().body.board.actor, "reviewer");
+  await act(boards, { type: "advance", actor: "reviewer", ticket: runs.last().body.board.ticket });
+  runs.end(runs.last().run.id);
+  await settle();
+  assert.equal(workspaces.calls.filter((item) => item.name === "discard").length, 1);
+  assert.ok(logged.some((line) => line.includes(folder) && /was not clean/.test(line)), logged.join("\n"));
+});
+
+test("closing a ticket's work discards what it left and says so on the ticket; the board commits nothing", async () => {
+  const workspaces = fakeWorkspaces();
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces });
+  const { boards, settle } = rigged;
+  await groomedInto(rigged, ["Step"]);
+  workspaces.closeAnswer = { removed: true, branch: "kanban/T-2", deleted: ["kanban/T-2"], discarded: { files: ["download.bin", "attachments/x.txt"], count: 2 } };
+  await act(boards, { type: "cancel", actor: "human", ticket: "T-2", revision: (await ticket(boards, "T-2")).revision });
+  await settle();
+  const closed = workspaces.calls.find((item) => item.name === "close" && item.options.ticketId === "T-2");
+  assert.deepEqual(Object.keys(closed.options).sort(), ["boardId", "keepBranch", "ticketId"]);
+  const notes = (await boards.readTicket(BOARD, "T-2")).notes.filter((note) => note.kind === "system");
+  assert.deepEqual(notes.map((note) => note.text), [PUMP_TEXT.discarded(workspaces.workFolder(BOARD, "T-2"), workspaces.closeAnswer.discarded)]);
+  assert.match(notes[0].text, /download\.bin, attachments\/x\.txt/);
+});
+
+test("the tools learn what a run that may commit left uncommitted in its work folder, and nothing for any other run", async () => {
+  const workspaces = fakeWorkspaces();
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces });
+  const { boards, runs, pump, settle } = rigged;
+  const none = { files: [], count: 0, halfway: [] };
+  await act(boards, story("Orbits"));
+  await move(boards, "T-1", "refinement");
+  await settle();
+  assert.deepEqual(await pump.uncommitted(runs.last().run), none, "the architect works in the directory");
+  await act(boards, { type: "create", actor: "architect", working: "T-1", parent: "T-1", ticketType: "development", title: "Step" });
+  await act(boards, { type: "advance", actor: "architect", ticket: "T-1" });
+  runs.end(runs.last().run.id);
+  await settle();
+  const folder = workspaces.workFolder(BOARD, "T-2");
+  workspaces.dirty[folder] = { files: ["greet.mjs"], count: 1, halfway: [] };
+  assert.deepEqual(await pump.uncommitted(runs.last().run), workspaces.dirty[folder]);
+  await act(boards, { type: "advance", actor: "developer", ticket: "T-2" });
+  runs.end(runs.last().run.id);
+  await settle();
+  assert.equal(runs.last().body.board.actor, "reviewer");
+  assert.deepEqual(await pump.uncommitted(runs.last().run), none, "a peer review may not commit");
+  assert.deepEqual(await pump.uncommitted({ id: "00000000-0000-4000-8000-00000000dead", board: { id: BOARD } }), none);
+});
+
+test("a folder made for one call is closed when its launch is refused, so the receiving branch is not left held", async () => {
+  const workspaces = holdingWorkspaces({ diverged: new Set(["kanban/T-2"]) });
+  const clock = fakeClock();
+  const runs = fakeRuns(clock);
+  const launch = runs.launch;
+  runs.launch = async (body) => (body.board.actor === "merger" ? { status: 409, error: "Merger has agents without a model (Merge). Choose the model they run on." } : launch(body));
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces, runs, clock });
+  const { boards, pump } = rigged;
+  await groomedInto(rigged, ["Doc"], "docs");
+  const mergeTicket = async () => (await boards.readState(BOARD)).tickets.find((item) => item.type === "merge") ?? null;
+  await drive(rigged, async ({ actor, ticket: id }) => (actor === "writer" ? { type: "advance", ticket: id } : actor === "architect" ? { type: "approve", ticket: id } : null), async () => Boolean(await mergeTicket()));
+  const merge = (await mergeTicket()).id;
+  assert.equal(pump.status(BOARD).paused, true);
+  const madeAt = workspaces.calls.findIndex((item) => item.name === "mergeFolder" && item.options.ticketId === merge);
+  const closedAt = workspaces.calls.findIndex((item) => item.name === "close" && item.options.ticketId === merge);
+  assert.ok(madeAt >= 0, "its folder was made");
+  assert.ok(closedAt > madeAt, "and closed after the launch was refused");
+  assert.equal(workspaces.calls[closedAt].options.keepBranch, true);
+  assert.ok(![...workspaces.held.values()].includes(workspaces.workFolder(BOARD, merge)), "the receiving branch is not held");
+});
+
+test("a folder made for one call whose launch a stop cut short is closed at the next look", async () => {
+  const workspaces = holdingWorkspaces({ diverged: new Set(["kanban/T-2"]) });
+  const clock = fakeClock();
+  const runs = fakeRuns(clock);
+  const launch = runs.launch;
+  const pumpRef = { pump: null };
+  let cut = true;
+  runs.launch = async (body) => {
+    // A reset while the merger's launch is under way: the pump drops what it was doing.
+    if (body.board.actor === "merger" && cut) {
+      cut = false;
+      void pumpRef.pump.reset();
+    }
+    return launch(body);
+  };
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces, runs, clock, pumpRef });
+  const { boards, settle } = rigged;
+  await groomedInto(rigged, ["Doc"], "docs");
+  const mergeTicket = async () => (await boards.readState(BOARD)).tickets.find((item) => item.type === "merge") ?? null;
+  await drive(rigged, async ({ actor, ticket: id }) => (actor === "writer" ? { type: "advance", ticket: id } : actor === "architect" ? { type: "approve", ticket: id } : null), async () => Boolean(await mergeTicket()));
+  const merge = (await mergeTicket()).id;
+  await settle();
+  const stoppedMerger = runs.launches.find((item) => item.body.board.actor === "merger");
+  assert.ok(runs.stopped.includes(stoppedMerger.run.id), "the run the cut launch made is stopped");
+  // The next look (the stopped run's end is one) closes the folder the cut launch left.
+  rigged.pump.kick(BOARD);
+  await settle();
+  const closedAt = workspaces.calls.findIndex((item) => item.name === "close" && item.options.ticketId === merge);
+  assert.ok(closedAt >= 0, "closed at the next look");
+  assert.equal(workspaces.calls[closedAt].options.keepBranch, true);
+  assert.ok(![...workspaces.held.values()].includes(workspaces.workFolder(BOARD, merge)), "the receiving branch is not held");
+});
+
+test("the note of what a close discarded fits a note, however long the paths, and always keeps the count", async () => {
+  const folder = "/home/boards/x/work/T-2";
+  const files = Array.from({ length: 20 }, (_, n) => `${String(n).padStart(2, "0")}/${"deep/".repeat(100)}file.txt`);
+  assert.ok(files.every((path) => path.length > 500));
+  const note = PUMP_TEXT.discarded(folder, { files, count: 25 });
+  assert.ok(note.length <= LIMITS.note, `${note.length} characters`);
+  assert.match(note, /\(25 paths\)/);
+  assert.match(note, /Nothing of it was committed\.$/);
+  assert.match(note, /^The board closed \/home\/boards\/x\/work\/T-2 /);
+  // Each path is cut, so that more of them are named, and what is left out is counted.
+  assert.ok(note.includes("00/deep/"));
+  assert.match(note, /and \d+ more\./);
+  // Short paths are named whole, as before.
+  assert.equal(PUMP_TEXT.discarded(folder, { files: ["a.txt", "b.txt"], count: 3 }), `The board closed ${folder} and discarded what was left there uncommitted (3 paths): a.txt, b.txt, and 1 more. Nothing of it was committed.`);
+});
+
+test("a close whose discarded paths are long still says so on the ticket", async () => {
+  const workspaces = fakeWorkspaces();
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces });
+  const { boards, settle } = rigged;
+  await groomedInto(rigged, ["Step"]);
+  const files = Array.from({ length: 20 }, (_, n) => `${n}/${"x".repeat(500)}`);
+  workspaces.closeAnswer = { removed: true, branch: "kanban/T-2", deleted: ["kanban/T-2"], discarded: { files, count: 20 } };
+  await act(boards, { type: "cancel", actor: "human", ticket: "T-2", revision: (await ticket(boards, "T-2")).revision });
+  await settle();
+  const notes = (await boards.readTicket(BOARD, "T-2")).notes.filter((note) => note.kind === "system");
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].text, /\(20 paths\)/);
+});
+
+test("the tools learn nothing of the person's directory: a merger that works there is not held back by the person's changes", async () => {
+  const workspaces = fakeWorkspaces();
+  workspaces.fastForwardAnswer = { merged: false, reason: "kanban/T-1 has commits that kanban/T-2 does not have." };
+  const rigged = await rig({ board: withoutActors("pm", "viability"), workspaces });
+  const { runs, pump } = rigged;
+  await groomedInto(rigged, ["Doc"], "docs");
+  await drive(rigged, async ({ actor, ticket: id }) => (actor === "writer" ? { type: "advance", ticket: id } : actor === "architect" ? { type: "approve", ticket: id } : null), async () => runs.last().body.board.actor === "merger");
+  const merger = runs.last();
+  // The story's branch is checked out in the directory (the stand-in's mergeFolder answers it with no holder).
+  assert.equal(merger.body.environment.folder, "/project");
+  workspaces.dirty["/project"] = { files: ["mine.txt"], count: 1, halfway: [] };
+  assert.deepEqual(await pump.uncommitted(merger.run), { files: [], count: 0, halfway: [] });
+  assert.ok(!workspaces.calls.some((item) => item.name === "uncommitted" && item.folder === "/project"));
+});
+
+test("a creator's review in the directory, for a ticket with no branch, neither reads nor undoes the person's changes", async () => {
+  const workspaces = fakeWorkspaces();
+  const rigged = await rig({ board: withoutActors("viability"), workspaces });
+  const { boards, runs, settle } = rigged;
+  workspaces.dirty["/project"] = { files: ["mine.txt"], count: 1, halfway: [] };
+  // The PM's idle call creates a story; the person moves it straight to Resolved, with no branch cut for it.
+  await act(boards, { type: "create", actor: "pm", ticketType: "story", title: "Orbits", description: "Planets." });
+  runs.end(runs.last().run.id);
+  await settle();
+  await move(boards, "T-1", "resolved");
+  await settle();
+  const review = runs.last();
+  assert.deepEqual([review.body.board.actor, review.body.board.ticket], ["pm", "T-1"]);
+  assert.equal((await ticket(boards, "T-1")).branch ?? null, null);
+  assert.equal(review.body.environment.folder, "/project");
+  await act(boards, { type: "approve", actor: "pm", ticket: "T-1" });
+  runs.end(review.run.id);
+  await settle();
+  assert.ok(!workspaces.calls.some((item) => (item.name === "uncommitted" || item.name === "discard") && item.folder === "/project"), JSON.stringify(workspaces.calls.map((item) => [item.name, item.folder])));
+});
+
+test("what a sweep at start discarded is said on each ticket it was left on", async () => {
+  const board = withoutActors("pm");
+  const pumpRef = { pump: null };
+  const first = await rig({ board, pumpRef });
+  await act(first.boards, story("Orbits"));
+  await act(first.boards, story("Comets"));
+  await first.settle();
+  await first.pump.stop();
+  await act(first.boards, { type: "cancel", actor: "human", ticket: "T-2" });
+  const discarded = { files: ["download.bin"], count: 1 };
+  first.workspaces.sweep = async () => ({ closed: ["T-2"], errors: [], discarded: { "T-2": discarded } });
+  const second = await rig({ board, runs: first.runs, workspaces: first.workspaces, pumpRef });
+  const notes = (await second.boards.readTicket(BOARD, "T-2")).notes.filter((note) => note.kind === "system");
+  assert.deepEqual(notes.map((note) => note.text), [PUMP_TEXT.discarded(first.workspaces.workFolder(BOARD, "T-2"), discarded)]);
   await second.pump.stop();
 });

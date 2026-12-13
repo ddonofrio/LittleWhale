@@ -1,14 +1,17 @@
 // The pump of Kanban boards: what launches a board's teams, one workflow at a time per board (architecture section
 // 7). It listens to the boards' events (boards-api.mjs `on`) and to their runs' changes (runs-api.mjs `onChange`).
 // For a board that is not paused, has a directory, and has no run in progress, it takes the first item of the rules'
-// queue (board.js `workFor`), makes the place the call works in ready (board-workspaces.mjs: the directory, a
-// branch, a worktree, the merger's folder), takes the ticket in the team's name, and launches the team's workflow
-// with the message board-messages.mjs composes, resumed on the actor's saved context when the ticket has one.
-// When a run ends it records the call, saves the team's context on the tickets it created, and counts an attempt
-// when the team gave no verdict; a run that failed for a while (an error answer, a pause after errors) is a temporary
+// queue (board.js `workFor`) whose place it can make ready (board-workspaces.mjs: the directory, a branch, a
+// worktree, the merger's folder, the folder a creator's review reads the work in), passing over, and naming in its
+// status, an item whose place cannot be made; it takes the ticket in the team's name, and launches the team's
+// workflow with the message board-messages.mjs composes, resumed on the actor's saved context when the ticket has
+// one. When a run ends it records the call, saves the team's context on the tickets it created, undoes what a call
+// that may not commit left in its work folder, closes a folder made for that call alone, and counts an attempt when
+// the team gave no verdict; a run that failed for a while (an error answer, a pause after errors) is a temporary
 // failure, tried again after a wait that doubles from a minute to fifteen, for as long as it takes, and counts no
 // attempt. It also does the merges a board owes, derived from its state at every look (a fast-forward, or the merge
-// ticket), and closes the worktree of a ticket that is merged or cancelled.
+// ticket), and closes the worktree of a ticket that is merged or cancelled, saying on the ticket what that discarded:
+// the board never commits what a team left uncommitted.
 //
 // It decides nothing a rule decides: every change to a board goes through `boards.act`, and git runs here, never
 // inside the server's `serialize`. What it must remember across a restart and the rules do not keep (the run in
@@ -16,21 +19,26 @@
 // from the board's stored state and runs, so a new pump on the same home picks every board up where it was.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readFile, readdir, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { messageFor } from "./board-messages.mjs";
-import { CLOSED, roleOf, workFor } from "./public/board.js";
+import { CLOSED, LIMITS, roleOf, workFor } from "./public/board.js";
 import { isActive, openInteractions } from "./public/run.js";
 
 /**
  * How long the pump waits after a temporary failure before it tries again: `first` after the first, doubled after
  * each next one, never more than `most` (the user's "perhaps every minute ... we can tune this with time").
- * `keys`: the most calls it remembers to leave out of the queue's runs or to start fresh.
+ * `keys`: the most calls it remembers to leave out of the queue's runs or to start fresh. `blocked`: how long it
+ * waits, always the same, before it tries again when no item's place could be made and nothing changed meanwhile.
  */
-export const PUMP_LIMITS = { first: 60_000, most: 15 * 60_000, keys: 200, deleting: 60_000 };
+export const PUMP_LIMITS = { first: 60_000, most: 15 * 60_000, keys: 200, deleting: 60_000, blocked: 30_000 };
 /** The ticket types that have work of their own: a branch cut from their parent's, and a linked worktree. */
 export const WORK_TYPES = ["development", "issue", "qa", "design", "security", "docs"];
 /** The peer-reviewed types: a worker that advances one waits for its review, and takes it again on its saved context. */
 const REVIEWED = ["development", "issue"];
+/** The types whose takers check and may not commit: a peer review, a design check, a security check. */
+const CHECKS = ["review", "design", "security"];
+/** What a folder holds uncommitted when nothing is, or for a run that is not to be asked. */
+const NOTHING = Object.freeze({ files: [], count: 0, halfway: [] });
 
 /** Sentences of the board's status. */
 export const PUMP_TEXT = {
@@ -47,7 +55,26 @@ export const PUMP_TEXT = {
   mergeHeld: (reason) => `The board could not merge this ticket's branch yet: ${reason}`,
   mergeHeldStatus: (ticket, reason) => `${ticket} waits to be merged: ${reason}`,
   stopFailed: (error) => `the board could not stop a run that waits for a person: ${String(error ?? "").replace(/\s+/g, " ").trim().slice(0, 300) || "(no reason given)"}`,
+  discarded: (folder, { files, count }) => discardedNote(folder, files, count),
+  notClean: (folder, run) => `the board leaves ${folder} as the call ${run} left it: the folder was not clean when the call began, so what the call changed cannot be told apart.`,
 };
+
+/** The longest a path is named in a note of what was discarded; a longer one is cut, its start kept. */
+const NOTE_PATH = 200;
+
+/**
+ * The system note of what a close discarded: the folder, the count, the paths named (each cut to `NOTE_PATH`), and as
+ * many of them as fit a ticket's note (board.js `LIMITS.note`), the others counted, so that the rules never refuse it.
+ */
+function discardedNote(folder, files, count) {
+  const head = `The board closed ${folder} and discarded what was left there uncommitted (${count} ${count === 1 ? "path" : "paths"}): `;
+  const tail = ". Nothing of it was committed.";
+  const named = files.map((path) => (path.length > NOTE_PATH ? `${path.slice(0, NOTE_PATH - 1)}\u2026` : path));
+  const sentence = (shown) => `${head}${named.slice(0, shown).join(", ")}${count > shown ? `${shown ? ", and " : ""}${count - shown} more` : ""}${tail}`;
+  let shown = named.length;
+  while (shown > 0 && sentence(shown).length > LIMITS.note) shown -= 1;
+  return sentence(shown).slice(0, LIMITS.note);
+}
 
 /** Thrown inside a board's task when the pump was stopped or reset meanwhile: what the task would still do is dropped. */
 class Dropped extends Error {}
@@ -67,7 +94,7 @@ const folderProblem = (board) => (!board?.source?.folder ? PUMP_TEXT.noFolder : 
 const isClosed = (ticket) => CLOSED.includes(roleOf(ticket.column));
 const keyOf = (ticket, arrival) => `${ticket}@${arrival}`;
 const numberOf = (id) => Number(String(id).slice(2));
-const emptyData = () => ({ running: null, waiting: null, failures: 0, skip: [], fresh: [], prepared: null, problem: null, held: {} });
+const emptyData = () => ({ running: null, waiting: null, failures: 0, skip: [], fresh: [], prepared: null, problem: null, held: {}, blocked: [], closing: null });
 
 /**
  * The files a project with no rules of its own is given (board-workspaces.mjs `prepare`): every file under `folder`
@@ -102,7 +129,7 @@ export async function readRulesTemplate(folder) {
  * `readLogGroups?`) with `stop(runId)` (answering `{ error }` when it refuses) and `readWorkflow?(id)`; `workspaces` board-workspaces.mjs's; `rules()` the files a project with no
  * rules gets; `clock` `{ now, setTimeout, clearTimeout }`; `log(message, error?)`. With `home` and `writeState` (the
  * server's atomic write) what it must remember is kept in `<home>/boards/<board>/pump.json`, else in memory only.
- * Answers `{ start, stop, reset, kick, status, settle, beforeDelete }`; `stop` and `reset` are async.
+ * Answers `{ start, stop, reset, kick, status, settle, beforeDelete, uncommitted }`; `stop` and `reset` are async.
  */
 export function boardPump({ boards, runs, workspaces, rules = async () => [], clock = systemClock, log = (message, error) => console.error(`LittleWhale: ${message}`, error ?? ""), home = null, writeState = null }) {
   /** Each board's memory: its queue of work, whether a pass is queued, its timer, its stored data, whether paused. */
@@ -119,7 +146,7 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
   };
 
   const mem = (id) => {
-    if (!memory.has(id)) memory.set(id, { chain: Promise.resolve(), queued: null, timer: null, retry: null, held: null, data: null, paused: false, deleting: null });
+    if (!memory.has(id)) memory.set(id, { chain: Promise.resolve(), queued: null, timer: null, retry: null, held: null, blocked: null, data: null, paused: false, deleting: null });
     return memory.get(id);
   };
   const fileOf = (id) => (home ? join(home, "boards", id, "pump.json") : null);
@@ -219,6 +246,18 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
     }, PUMP_LIMITS.first);
   }
 
+  /** While items are passed over for their place and nothing could run, the board looks again after a fixed time. */
+  function blockRetry(id, waiting) {
+    const m = mem(id);
+    if (m.blocked) clock.clearTimeout(m.blocked);
+    m.blocked = null;
+    if (!waiting || stopped) return;
+    m.blocked = clock.setTimeout(() => {
+      m.blocked = null;
+      kick(id);
+    }, PUMP_LIMITS.blocked);
+  }
+
   function arm(id) {
     const m = mem(id);
     if (m.timer) clock.clearTimeout(m.timer);
@@ -271,6 +310,8 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
   }
 
   const ticketIn = (state, ticketId) => state.tickets.find((ticket) => ticket.id === ticketId) ?? null;
+  /** Whether a folder is one of the board's work folders, `<home>/boards/<board>/work/<ticket>`, never the directory. */
+  const inWork = (id, folder) => Boolean(folder) && resolve(folder).startsWith(dirname(resolve(workspaces.workFolder(id, "T-0"))) + sep);
   const rootOf = (state, ticket) => {
     let found = ticket;
     for (let seen = 0; found?.parent && seen < 100; seen += 1) found = ticketIn(state, found.parent) ?? found;
@@ -321,9 +362,25 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
   }
 
   /**
-   * Where an item's call works (architecture section 9): an idle call, a creator's review, and a ticket with no work
-   * of its own (a story) in the directory; a ticket with work in its own worktree; a review in its task's worktree; a
-   * merge where the merger merges into the receiving branch. `{ place }` or `{ error }`.
+   * The folder that has `branch` checked out for a call that reads or merges it, by the merger's choice
+   * (`mergeFolder`): the directory when it holds the branch, the worktree of `holder` (a task's) when that holds it,
+   * else the work folder of `ticketId`, made on the branch when it is not there. `{ folder, own, made }` or
+   * `{ error }`: `own` when the folder is the work folder of `ticketId`, `made` when it was made now.
+   */
+  async function folderOn(id, folder, ticketId, branch, holder) {
+    live();
+    const where = await workspaces.mergeFolder(folder, { boardId: id, ticketId, into: branch, ...(holder ? { holder } : {}) });
+    if (where.error) return where;
+    const made = Boolean(where.made);
+    return { folder: where.folder, made, own: made || resolve(where.folder) === resolve(workspaces.workFolder(id, ticketId)) };
+  }
+
+  /**
+   * Where an item's call works (architecture section 9): an idle call, and a ticket with no work of its own (a
+   * story), in the directory; a ticket with work in its own worktree; a review ticket in its task's worktree; a merge
+   * where the merger merges into the receiving branch; a creator's review where the work it reviews is checked out
+   * (`verify`), or in the directory for a ticket with no branch. `{ place, closeAfter? }` or `{ error }`: `closeAfter`
+   * names the ticket whose work folder was made for this call alone, closed when the call ends.
    */
   async function placeOf(id, board, state, item, ready) {
     const { folder, base } = ready;
@@ -331,11 +388,20 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
     if (item.kind === "idle") return { place: directory };
     const ticket = structuredClone(ticketIn(state, item.ticket));
     if (item.kind === "review") {
-      // Where the work is: its worktree while it is open, else only its branch.
-      const held = WORK_TYPES.includes(ticket.type) ? workspaces.workFolder(id, ticket.id) : null;
-      const open = held ? await stat(held).then((found) => found.isDirectory(), () => false) : false;
-      const work = ticket.branch ? { branch: ticket.branch, folder: open ? held : null } : null;
-      return { place: { ...directory, work } };
+      // A merge ticket has no branch of its own: its work is on the branch it merged into.
+      if (ticket.type === "merge" && ticket.parent) {
+        const merging = await mergePlace(id, state, ticket, base, folder);
+        if (merging.error || !merging.place) return merging.error ? merging : { place: directory };
+        return { place: { folder: merging.place.folder, branch: merging.place.branch, mergeBranch: merging.place.mergeBranch, verify: true }, ...(merging.own ? { closeAfter: ticket.id } : {}) };
+      }
+      if (!ticket.branch) return { place: directory };
+      // A task's worktree while it is open; else a folder made on the branch for this call (a story's, say).
+      const holder = WORK_TYPES.includes(ticket.type) ? workspaces.workFolder(id, ticket.id) : null;
+      const where = await folderOn(id, folder, ticket.id, ticket.branch, holder);
+      if (where.error) return where;
+      // A task's own worktree stays while the task is open; any other folder of its own was made for this call.
+      const once = holder ? where.made : where.own;
+      return { place: { folder: where.folder, branch: ticket.branch, verify: true }, ...(once ? { closeAfter: ticket.id } : {}) };
     }
     if (WORK_TYPES.includes(ticket.type)) {
       const opened = await worktreeOf(id, folder, base, state, ticket);
@@ -350,18 +416,29 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
       return { place: { folder: opened.folder, branch: opened.branch, from: opened.from, review: true } };
     }
     if (ticket.type === "merge" && ticket.parent) {
-      const merged = ticketIn(state, ticket.parent);
-      const receiving = merged?.parent ? ticketIn(state, merged.parent) : null;
-      const into = receiving ? receiving.branch : base;
-      if (!merged?.branch || !into) return { place: directory };
-      // A ticket under a task merges into the task's branch, checked out in its worktree: the merger works there.
-      const holder = receiving && WORK_TYPES.includes(receiving.type) ? workspaces.workFolder(id, receiving.id) : undefined;
-      live();
-      const where = await workspaces.mergeFolder(folder, { boardId: id, ticketId: ticket.id, into, ...(holder ? { holder } : {}) });
-      if (where.error) return where;
-      return { place: { folder: where.folder, branch: into, merge: true, mergeBranch: merged.branch, commit: await commitOf(board, state, ticket, folder) } };
+      const merging = await mergePlace(id, state, ticket, base, folder);
+      if (merging.error) return merging;
+      if (!merging.place) return { place: directory };
+      return { place: { ...merging.place, merge: true, commit: await commitOf(board, state, ticket, folder) }, ...(merging.own ? { closeAfter: ticket.id } : {}) };
     }
     return { place: directory };
+  }
+
+  /**
+   * Where a merge ticket's branch is merged: a folder with the receiving branch checked out (the task's worktree for
+   * a ticket under a task). `{ place: { folder, branch, mergeBranch }, own }`, `{ place: null }` when there is nothing
+   * to merge, or `{ error }`. `own`: the folder is the merge ticket's own, made for its call.
+   */
+  async function mergePlace(id, state, ticket, base, folder) {
+    const merged = ticketIn(state, ticket.parent);
+    const receiving = merged?.parent ? ticketIn(state, merged.parent) : null;
+    const into = receiving ? receiving.branch : base;
+    if (!merged?.branch || !into) return { place: null };
+    // A ticket under a task merges into the task's branch, checked out in its worktree: the merger works there.
+    const holder = receiving && WORK_TYPES.includes(receiving.type) ? workspaces.workFolder(id, receiving.id) : null;
+    const where = await folderOn(id, folder, ticket.id, into, holder);
+    if (where.error) return where;
+    return { place: { folder: where.folder, branch: into, mergeBranch: merged.branch }, own: where.own };
   }
 
   // Launching.
@@ -489,21 +566,58 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
     const active = records.find((record) => record.active);
     if (active) {
       // A run launched before a stop of the server that the pump had not written down yet.
-      data.running = { run: active.id, ticket: active.ticket, arrival: active.arrival, actor: active.actor, kind: active.ticket ? "take" : "idle", start: active.start, since: active.startedAt, counter: state.counters.ticket, folder: null, stopping: null, reason: null, done: [] };
+      // A folder made for its call is that run's to close when it ends.
+      data.running = { run: active.id, ticket: active.ticket, arrival: active.arrival, actor: active.actor, kind: active.ticket ? "take" : "idle", start: active.start, since: active.startedAt, counter: state.counters.ticket, folder: null, stopping: null, reason: null, done: [], closeAfter: data.closing ?? null };
+      data.closing = null;
       await save(id);
       return;
     }
+    // A folder made for a call whose launch did not go through (a stop, a reset, a crash in the middle) is closed.
+    if (data.closing) {
+      await closeWork(id, board, data.closing, { keepBranch: true });
+      data.closing = null;
+      await save(id);
+    }
     const items = workFor(board, state, records.filter((record) => !data.skip.includes(keyOf(record.ticket, record.arrival))));
-    const item = items[0];
+    // The first item whose place can be made: one that cannot (a lock, a timeout, a branch held elsewhere) is passed
+    // over, said in the status, and offered again at the next look; the board waits only when none could be.
+    const blocked = [];
+    let item = null;
+    let where = null;
+    for (const candidate of items) {
+      const actor = board.actors.find((entry) => entry.id === candidate.actor);
+      if (!actor?.workflowId) return halt(id, PUMP_TEXT.noWorkflow(actor?.name ?? candidate.actor));
+      const ready = await prepared(id, board);
+      if (!ready) return;
+      const found = await placeOf(id, board, state, candidate, ready);
+      if (!found.error) {
+        item = candidate;
+        where = found;
+        break;
+      }
+      blocked.push({ ticket: candidate.ticket, reason: PUMP_TEXT.place(found.error) });
+      log(`the board ${board.name} passed over ${candidate.ticket ?? "an idle call"} for ${candidate.actor}: ${PUMP_TEXT.place(found.error)}`);
+    }
+    if (blocked.length || data.blocked?.length) {
+      data.blocked = blocked;
+      await save(id);
+    }
+    blockRetry(id, !item && blocked.length > 0);
     if (!item) return;
     const actor = board.actors.find((entry) => entry.id === item.actor);
-    if (!actor?.workflowId) return halt(id, PUMP_TEXT.noWorkflow(actor?.name ?? item.actor));
-    const ready = await prepared(id, board);
-    if (!ready) return;
-    const where = await placeOf(id, board, state, item, ready);
-    // Git could not make the place now (a lock, a timeout, a branch held elsewhere): tried again after a wait.
-    if (where.error) return wait(id, PUMP_TEXT.place(where.error));
     const { place } = where;
+    // A folder made for this call alone is written down before anything can cut the launch short, so that it is
+    // closed whatever happens: by the run's end once launched, else now (refused) or at the next look (stopped).
+    if (where.closeAfter) {
+      data.closing = where.closeAfter;
+      await save(id);
+    }
+    const abandon = async () => {
+      if (!data.closing) return;
+      await closeWork(id, board, data.closing, { keepBranch: true });
+      data.closing = null;
+      await save(id);
+    };
     // Resumed when the ticket keeps the actor's saved context.
     let session = null;
     let resume = null;
@@ -522,7 +636,7 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
       const taken = await act(id, { type: "take", ticket: item.ticket, actor: item.actor });
       if (taken.refusal) {
         log(`the board ${board.name} could not take ${item.ticket} for ${item.actor}: ${taken.refusal}`);
-        return;
+        return abandon();
       }
       current = taken.state;
     } else if (item.ticket) current = await boards.readState(id);
@@ -535,6 +649,14 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
     const earlier = item.kind === "take" && !session ? earlierOf(current, records, item) : null;
     const message = messageFor(item, { board, state: current, ticket, parent, story, children, place: { ...place, commit: place.commit ? { author: place.commit.author, trailer: place.commit.trailer } : undefined }, resume, earlier });
     const places = await placesOf(board, item, place.folder);
+    // A call that may not commit leaves a work folder as it found it: whether it was clean is recorded now.
+    const mayCommit = item.kind === "take" && !CHECKS.includes(fields?.type);
+    let clean = null;
+    if (!mayCommit && inWork(id, place.folder)) {
+      live();
+      const before = await workspaces.uncommitted(place.folder);
+      clean = !before.error && before.count === 0 && before.halfway.length === 0;
+    }
     live();
     const launched = await runs.launch({
       workflowId: actor.workflowId,
@@ -544,7 +666,10 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
       message: { text: message.text, context: message.context },
       ...(session ? { session } : {}),
     });
-    if (!launched?.run) return halt(id, PUMP_TEXT.launchRefused(actor.name, launched?.error ?? "no answer."));
+    if (!launched?.run) {
+      await abandon();
+      return halt(id, PUMP_TEXT.launchRefused(actor.name, launched?.error ?? "no answer."));
+    }
     try {
       live();
     } catch (error) {
@@ -552,7 +677,8 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
       await Promise.resolve(runs.stop(launched.run.id)).catch(() => {});
       throw error;
     }
-    data.running = { run: launched.run.id, ticket: item.ticket, arrival: item.arrival, actor: item.actor, kind: item.kind, start: message.start, since: new Date(clock.now()).toISOString(), counter: current.counters.ticket, folder: place.folder, stopping: null, reason: null, done: [] };
+    data.running = { run: launched.run.id, ticket: item.ticket, arrival: item.arrival, actor: item.actor, kind: item.kind, start: message.start, since: new Date(clock.now()).toISOString(), counter: current.counters.ticket, folder: place.folder, stopping: null, reason: null, done: [], commits: mayCommit, closeAfter: where.closeAfter ?? null, restore: clean };
+    data.closing = null;
     await save(id);
   }
 
@@ -702,6 +828,23 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
       data.failures = 0;
       data.waiting = null;
     }
+    // What a call that may not commit changed in its work folder is undone; a folder made for this call is closed.
+    const tidy = async (key, work) => {
+      if (running.done.includes(key)) return;
+      live();
+      await work();
+      running.done.push(key);
+      await save(id);
+    };
+    if (running.closeAfter && !folderProblem(board)) {
+      await tidy("close", () => closeWork(id, board, running.closeAfter, { keepBranch: true }));
+    } else if (running.restore === true) {
+      await tidy("restore", async () => {
+        const undone = await workspaces.discard(running.folder);
+        if (undone.error) log(`the board ${board.name} could not undo what ${running.run} left in ${running.folder}: ${undone.error}`);
+        else if (undone.discarded.count) log(`the board ${board.name} undid what ${running.run} left in ${running.folder}: ${undone.discarded.files.join(", ")}`);
+      });
+    } else if (running.restore === false) log(`the board ${board.name}: ${PUMP_TEXT.notClean(running.folder, running.run)}`);
     // Calls no longer in the queue's way are forgotten.
     state = await boards.readState(id);
     const current = new Set(state.tickets.map((ticket) => keyOf(ticket.id, ticket.arrival)));
@@ -714,15 +857,24 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
 
   // A board's events.
 
+  /**
+   * A ticket's work folder closed: what it held uncommitted is discarded, never committed, and said on the ticket as
+   * a system note when there was any.
+   */
+  async function closeWork(id, board, ticketId, { keepBranch }) {
+    live();
+    const closed = await workspaces.close(board.source.folder, { boardId: id, ticketId, keepBranch });
+    if (closed.error) return log(`the board ${board.name} could not close the work of ${ticketId}: ${closed.error}`);
+    if (!closed.discarded?.count) return;
+    const noted = await act(id, { type: "merge-held", ticket: ticketId, note: PUMP_TEXT.discarded(workspaces.workFolder(id, ticketId), closed.discarded) });
+    if (noted.refusal) log(`the board ${board.name}: ${noted.refusal}`);
+  }
+
   /** A ticket's worktree closed when it is merged or cancelled (a cancelled ticket's branch too). */
-  async function closeWork(id, board, state, ticketId, cancelled) {
+  async function closeTicket(id, board, state, ticketId, cancelled) {
     const ticket = ticketIn(state, ticketId);
     if (!ticket || !(WORK_TYPES.includes(ticket.type) || ticket.type === "merge" || (cancelled && ticket.branch))) return;
-    const folder = board.source.folder;
-    const commit = await commitOf(board, state, ticket, folder);
-    live();
-    const closed = await workspaces.close(folder, { boardId: id, ticketId, keepBranch: !cancelled, actor: ticket.assignee ?? "the board", author: commit.env });
-    if (closed.error) log(`the board ${board.name} could not close the work of ${ticketId}: ${closed.error}`);
+    await closeWork(id, board, ticketId, { keepBranch: !cancelled });
   }
 
   /** What follows a board's events: a pause or resume noted, and the work of a ticket merged or cancelled closed. Merges are the pass's. */
@@ -732,15 +884,18 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
     const data = await load(id);
     for (const event of events) {
       if (event.type === "resumed") {
+        // Started again: the next look tries at once, whatever wait was in place.
         data.problem = null;
+        data.waiting = null;
         await save(id);
+        arm(id);
       }
       if (event.type === "paused" || event.type === "resumed") mem(id).paused = event.type === "paused";
       if (folderProblem(board)) continue;
       if (event.type === "moved" && ["merged", "cancelled", "done"].includes(roleOf(event.to))) {
         const state = await boards.readState(id);
         const ticket = ticketIn(state, event.ticket);
-        if (roleOf(event.to) !== "done" || ticket?.type === "merge") await closeWork(id, board, state, event.ticket, roleOf(event.to) === "cancelled");
+        if (roleOf(event.to) !== "done" || ticket?.type === "merge") await closeTicket(id, board, state, event.ticket, roleOf(event.to) === "cancelled");
       }
     }
   }
@@ -749,9 +904,11 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
     if (m.timer) clock.clearTimeout(m.timer);
     if (m.retry) clock.clearTimeout(m.retry);
     if (m.held) clock.clearTimeout(m.held);
+    if (m.blocked) clock.clearTimeout(m.blocked);
     m.timer = null;
     m.retry = null;
     m.held = null;
+    m.blocked = null;
   };
 
   /** A deleted board: its run stopped, its timers cleared, its memory forgotten. */
@@ -776,18 +933,18 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
     arm(id);
     const board = await boards.readBoard(id);
     if (!state || !board || folderProblem(board) || data.prepared?.folder !== board.source.folder) return;
-    // A ticket in Done whose branch is still to be merged keeps its worktree: its leftovers are not committed onto
-    // its approved branch.
+    // A ticket in Done whose branch is still to be merged keeps its worktree until its merge closes it.
     const owesMerge = (ticket) => roleOf(ticket.column) === "done" && Boolean(ticket.branch) && ticket.type !== "merge";
     const open = state.tickets.filter((ticket) => !isClosed(ticket) || owesMerge(ticket)).map((ticket) => ticket.id);
     live();
-    const swept = await workspaces.sweep(board.source.folder, {
-      boardId: id,
-      openTickets: open,
-      actor: "the board, at the server's start",
-      authorOf: async (ticketId) => (await commitOf(board, state, ticketIn(state, ticketId) ?? { creator: null }, board.source.folder)).env,
-    }).catch((error) => ({ errors: [{ error: error.message }] }));
+    const swept = await workspaces.sweep(board.source.folder, { boardId: id, openTickets: open }).catch((error) => ({ errors: [{ error: error.message }] }));
     for (const error of swept.errors ?? []) log(`the board ${board.name} could not sweep the work of ${error.ticketId ?? "a ticket"}: ${error.error}`);
+    // What a swept folder held uncommitted is said on its ticket, as a close says it.
+    for (const [ticketId, discarded] of Object.entries(swept.discarded ?? {})) {
+      if (!ticketIn(state, ticketId)) continue;
+      const noted = await act(id, { type: "merge-held", ticket: ticketId, note: PUMP_TEXT.discarded(workspaces.workFolder(id, ticketId), discarded) });
+      if (noted.refusal) log(`the board ${board.name}: ${noted.refusal}`);
+    }
   }
 
   /** The first merge the person's changes hold, as the status says it, or null. */
@@ -850,7 +1007,8 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
     settle,
     /**
      * What the board's pump is doing: `{ running: {run, ticket, actor, since} | null, waiting: {reason, until} | null,
-     * paused, problem }`. Given the board, a board with no directory has that for its problem.
+     * paused, problem, blocked: [{ticket, reason}] }`, `blocked` the items its last look passed over because their
+     * place could not be made. Given the board, a board with no directory has that for its problem.
      */
     status(id, board = null) {
       const m = memory.get(id);
@@ -861,7 +1019,20 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
         waiting,
         paused: Boolean(m?.paused),
         problem: data.problem ?? heldProblem(data) ?? (board ? folderProblem(board) : null),
+        blocked: (data.blocked ?? []).map((entry) => ({ ticket: entry.ticket, reason: entry.reason })),
       };
+    },
+    /**
+     * What a run left uncommitted in its work folder, for the board's tools (`ticket_finish` refuses to advance while
+     * something is): `{ files, count, halfway }` from the workspaces for the board's run in progress when its team
+     * may commit and works in a work folder; nothing for any other run.
+     */
+    async uncommitted(run) {
+      const id = run?.board?.id;
+      const running = id ? memory.get(id)?.data?.running : null;
+      if (!running || running.run !== run.id || !running.commits || !inWork(id, running.folder)) return { ...NOTHING, files: [], halfway: [] };
+      const found = await workspaces.uncommitted(running.folder);
+      return found.error ? { ...NOTHING, files: [], halfway: [] } : found;
     },
     /**
      * The boards API's `beforeDelete`: a board with a run in progress is not deleted; its worktrees are closed first.
@@ -875,14 +1046,8 @@ export function boardPump({ boards, runs, workspaces, rules = async () => [], cl
         if (data.running || active) throw Object.assign(new Error(PUMP_TEXT.running(board.name)), { quiet: true });
         mem(board.id).deleting = clock.now();
         if (folderProblem(board)) return;
-        const state = await boards.readState(board.id).catch(() => null);
         live();
-        const swept = await workspaces.sweep(board.source.folder, {
-          boardId: board.id,
-          openTickets: [],
-          actor: "the board's deletion",
-          authorOf: async (ticketId) => (await commitOf(board, state ?? { tickets: [] }, ticketIn(state ?? { tickets: [] }, ticketId) ?? { creator: null }, board.source.folder)).env,
-        }).catch((error) => ({ errors: [{ error: error.message }] }));
+        const swept = await workspaces.sweep(board.source.folder, { boardId: board.id, openTickets: [] }).catch((error) => ({ errors: [{ error: error.message }] }));
         for (const error of swept.errors ?? []) log(`deleting the board ${board.name}: ${error.error}`);
       });
     },

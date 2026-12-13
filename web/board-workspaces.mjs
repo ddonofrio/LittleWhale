@@ -1,7 +1,8 @@
 // Everything a Kanban board does with git, for the server to call: the directory it is given made ready (a
 // repository, with working rules when it has none), a branch and a linked worktree per ticket that has work, in
-// LittleWhale's home and never inside the person's directory, the worktree closed without losing what it holds,
-// fast-forwards, the folder a merger works in, a branch's state, and who authors a board's commits. It decides
+// LittleWhale's home and never inside the person's directory, what a work folder holds uncommitted (listed, or
+// discarded, never committed), the worktree closed, fast-forwards, the folder a merger works in, a branch's state,
+// and who authors a board's commits. It decides
 // nothing about the board (web/public/board.js does) and keeps no state but a queue per repository, shared by every
 // instance and keyed by the repository's real path, so two calls never run git in the same repository at once.
 //
@@ -12,8 +13,9 @@
 // can be read as an option. Nothing here rewrites history; a branch is deleted only by `close` with `keepBranch:
 // false`, and only the ticket's own branch. Of the person's repository it changes only what the board made: its
 // branches, its worktrees under LittleWhale's home (a stale record of the person's own is never pruned), the rules
-// commit, and fast-forwards. A worktree in the middle of a merge, a cherry-pick, a revert, or a rebase is never
-// committed nor removed.
+// commit, and fast-forwards. What a work folder holds uncommitted is never committed by the board: `discard` and
+// `close` throw it away (a merge, cherry-pick, revert, or rebase stopped half-way is aborted) and say what went,
+// and only ever in a board's work folder, never in the person's directory.
 import { execFile } from "node:child_process";
 import { lstat, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
@@ -53,7 +55,10 @@ const OPERATIONS = [
 ];
 /** The queue of each repository, by its real path, for every instance. */
 const QUEUES = new Map();
-const LEFT_MESSAGE = (actor) => `Work left uncommitted by ${actor}\n\nThe ticket's worktree was closed with these changes in it; LittleWhale committed them so that they are not lost.`;
+/** The most paths an answer names of what a work folder holds uncommitted; its count says how many there are. */
+export const NAMED_PATHS = 20;
+/** How each operation stopped half-way is undone, by the name `halfway` gives it. */
+const ABORTS = { "a merge": ["merge", "--abort"], "a cherry-pick": ["cherry-pick", "--abort"], "a revert": ["revert", "--abort"], "a rebase": ["rebase", "--abort"], "a bisect": ["bisect", "reset"] };
 
 /** A failure with a sentence that says what is wrong and what to do; public functions answer it as a value. */
 class WorkspaceError extends Error {}
@@ -376,7 +381,6 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     return { branch, folder: target };
   }
 
-  /** Close without the queue, for `close` and `sweep`. */
   /** What is stopped half-way in a worktree: a merge, a cherry-pick, a revert, a rebase, a bisect, conflicts. */
   async function halfway(folder) {
     const gitDir = (await git(folder, ["rev-parse", "--absolute-git-dir"])).stdout.trim();
@@ -386,26 +390,45 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     return found;
   }
 
-  async function closeIn(dir, { boardId, ticketId, keepBranch = true, actor = "an unknown actor", author = null }) {
+  /** What a work folder holds uncommitted: `{ files, count, halfway }`, ignored files left out, renames under both names. */
+  async function changesIn(folder) {
+    const paths = [...new Set(statusPaths((await git(folder, ["status", "--porcelain", "-z", "--untracked-files=all"])).stdout))];
+    return { files: paths.slice(0, NAMED_PATHS), count: paths.length, halfway: await halfway(folder) };
+  }
+
+  /**
+   * Throw away what a work folder holds uncommitted: an operation stopped half-way aborted, tracked files as their
+   * commit has them, untracked files removed (ignored ones, the engine's folder among them, stay). Commits stay.
+   * Answers `{ discarded: { files, count }, halfway }`, as `changesIn` saw them before.
+   */
+  async function discardIn(folder) {
+    const found = await changesIn(folder);
+    for (const what of found.halfway) if (ABORTS[what]) await git(folder, ABORTS[what], { ok: [0, 1, 128] });
+    if (found.count || found.halfway.length) {
+      await git(folder, ["reset", "--hard", "--quiet", "HEAD"]);
+      await git(folder, ["clean", "-f", "-f", "-d", "--quiet"]);
+    }
+    return { discarded: { files: found.files, count: found.count }, halfway: found.halfway };
+  }
+
+  /** A board's work folder, `<home>/boards/<board>/work/<ticket>`, given by any spelling, as its real path; else a failure. */
+  async function boardWork(folder) {
+    const path = typeof folder === "string" && folder ? await real(resolve(folder)) : fail("A folder is needed: a board's work folder.");
+    const parts = path.startsWith((await boardsRoot()) + sep) ? path.slice((await boardsRoot()).length + 1).split(sep) : [];
+    if (parts.length !== 3 || parts[1] !== "work") fail(`${path} is not a board's work folder; the board discards nothing anywhere else.`);
+    return path;
+  }
+
+  /** Close without the queue, for `close` and `sweep`: what the worktree holds uncommitted is discarded, and said. */
+  async function closeIn(dir, { boardId, ticketId, keepBranch = true }) {
     const target = workFolder(boardId, ticketId);
     const path = await real(target);
     const here = (await worktrees(dir)).find((item) => item.path === path);
-    const answer = { removed: false, committed: null, branch: here?.branch ?? null, deleted: [] };
+    const answer = { removed: false, branch: here?.branch ?? null, deleted: [], discarded: { files: [], count: 0 } };
     if (here) {
-      const stopped = await halfway(target);
-      if (stopped.length) fail(`${target} is in the middle of ${stopped.join(" and ")}; it was left in place, nothing committed. Finish it or abort it there (git merge --abort, for a merge), then close the ticket's work again.`);
-      const status = () => git(target, ["status", "--porcelain", "-z", "--untracked-files=all"]);
-      if ((await status()).stdout) {
-        if (!here.branch) fail(`${target} has uncommitted changes on a detached HEAD; it was left in place so that they are not lost.`);
-        if (!author?.env || typeof author.env !== "object") fail(`${target} has uncommitted changes and no author was given for their commit (an answer of authorFor); it was left in place.`);
-        const who = String(actor).replace(/\s+/g, " ").trim().slice(0, 80) || "an unknown actor";
-        const message = LEFT_MESSAGE(who) + (author.trailer ? `\n\n${author.trailer}` : "");
-        await git(target, ["add", "--all"]);
-        await git(target, ["commit", "--quiet", "--no-verify", "-m", message], { env: cleanEnv(author.env) });
-        answer.committed = (await git(target, ["rev-parse", "HEAD"])).stdout.trim();
-        if ((await status()).stdout) fail(`${target} still has changes after LittleWhale committed what it could; it was left in place.`);
-      }
-      await git(dir, ["worktree", "remove", "--", target]);
+      answer.discarded = (await discardIn(target)).discarded;
+      // Forced: what is left after the discard (a nested repository's files, say) goes with the folder.
+      await git(dir, ["worktree", "remove", "--force", "--", target]);
       answer.removed = true;
     }
     if (keepBranch === false) {
@@ -420,17 +443,18 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     return answer;
   }
 
-  async function sweep(folder, { boardId, openTickets = [], actor = "a run that did not finish", authorOf = null }) {
+  async function sweep(folder, { boardId, openTickets = [] }) {
     const dir = await top(folder);
     const open = new Set(openTickets.map((ticket) => (typeof ticket === "string" ? ticket : ticket.id)));
     const work = await real(join(homeFolder, "boards", checkId(boardId), "work"));
-    const answer = { closed: [], errors: [] };
+    const answer = { closed: [], errors: [], discarded: {} };
     for (const item of await worktrees(dir)) {
       const ticketId = basename(item.path);
       if (dirname(item.path) !== work || open.has(ticketId) || !ID.test(ticketId)) continue;
       try {
-        await closeIn(dir, { boardId, ticketId, actor, author: authorOf ? await authorOf(ticketId) : null });
+        const closed = await closeIn(dir, { boardId, ticketId });
         answer.closed.push(ticketId);
+        if (closed.discarded.count) answer.discarded[ticketId] = closed.discarded;
       } catch (error) {
         if (!(error instanceof WorkspaceError)) throw error;
         answer.errors.push({ ticketId, error: error.message });
@@ -486,7 +510,7 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     const here = list.find((item) => item.path === path);
     if (here) fail(`${target} holds a worktree on ${here.branch ?? "a detached HEAD"}, not on ${into}; close the ticket's work first.`);
     await addWorktree(dir, target, into);
-    return { folder: target, branch: into, worktree: true };
+    return { folder: target, branch: into, worktree: true, made: true };
   }
 
   async function state(folder, { branch, into }) {
@@ -531,6 +555,8 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     branch: (folder, options) => serial(folder, () => branchOnly(folder, options ?? {})),
     open: (folder, options) => serial(folder, () => open(folder, options)),
     close: (folder, options) => serial(folder, async () => closeIn(await top(folder), options)),
+    uncommitted: (folder) => serial(folder, () => changesIn(resolve(folder))),
+    discard: (folder) => serial(folder, async () => discardIn(await boardWork(folder))),
     sweep: (folder, options) => serial(folder, () => sweep(folder, options)),
     fastForward: (folder, options) => serial(folder, () => fastForward(folder, options), (reason) => ({ merged: false, reason })),
     mergeFolder: (folder, options) => serial(folder, () => mergeFolder(folder, options)),

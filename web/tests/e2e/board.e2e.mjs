@@ -1,10 +1,13 @@
 // A Kanban board worked from one story to Merged on the real server and engine, every team played by the engine's
 // scripted model: a copy of the predefined Software development board works in an empty directory; the person starts
-// it and puts one story in Backlog through the API. Viability advances it; the Architect writes a design note,
-// creates one development ticket, and advances; the Developer has its Coder write a file and its test in the
-// ticket's worktree and commit them there under the OS sandbox; the peer review the board makes by itself is approved;
-// the Architect, resumed on a branch of the context it created the ticket in, approves it, and the board
-// fast-forwards it into the story's branch; the person approves the story, and it lands on the directory's branch.
+// it and puts one story in Backlog through the API, its description longer than a message the LittleWhale preset
+// would save as a file. Viability advances it; the Architect writes a design note, creates two development tickets,
+// and advances; for each, in turn, the Developer has its Coder write a file and its test in the ticket's worktree
+// and commit them there under the OS sandbox, the peer review the board makes by itself is approved, and the
+// Architect, resumed on a branch of the context it created the tickets in, in the task's worktree, has its Project
+// Reader read the file there and approves it; the board fast-forwards each into the story's branch, so the second is
+// cut from a branch that has the first and needs no merge ticket; the person approves the story, and it lands on the
+// directory's branch. The board commits nothing of its own, and no message becomes a file.
 // The scripted model answers by what each call's system prompt and first message say, so the test also shows that
 // each team can tell which call it got. The test waits on the board's state alone: it reads the tickets route with
 // the signature it last saw, every 100 ms, as the Web interface does (the route has no long poll); nothing waits on
@@ -12,7 +15,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -29,8 +32,19 @@ const SANDBOXED = process.platform === "darwin";
 const PERSON = { name: "Ada Person", email: "ada@person.invalid" };
 const GIT = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: PERSON.name, GIT_AUTHOR_EMAIL: PERSON.email, GIT_COMMITTER_NAME: PERSON.name, GIT_COMMITTER_EMAIL: PERSON.email };
 const TRAILER = "Co-authored-by: LittleWhale <agent@littlewhale.invalid>";
-const DESIGN = "Design: one module, greet.mjs, with greet(name), and its unit test beside it.";
+const DESIGN = "Design: two modules, greet.mjs with greet(name) and farewell.mjs with farewell(name), each with its unit test beside it.";
 const BOARD_MESSAGE = 'on the board "';
+/** The Project Reader, the Architect's helper that reads the project. */
+const READER = "1e0a0200-0000-4000-8000-000000000003";
+/** Each task's module: its ticket, its file, its function, and what it answers. */
+const TASKS = { "T-2": { file: "greet", fn: "greet", says: "Hello" }, "T-3": { file: "farewell", fn: "farewell", says: "Goodbye" } };
+/** The story's description: longer than the 4,000 characters over which the LittleWhale preset saves a message as a file. */
+const DESCRIPTION = `A person can be greeted by name, and bid farewell. ${"Each word of this story matters to the team that reads it whole. ".repeat(80)}`;
+
+/** The board's work folders, `<home>/boards/<board>/work`, once the board exists; read by `play` while the flow runs. */
+let workRoot = null;
+/** Each task's worktree as its creator's review found it, when that review began: whether it had an attachments folder. */
+const atReview = {};
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, env: { ...process.env, ...GIT }, stdio: "pipe" }).toString().trim();
 const isTitle = (request) => /Create a concise title|You are a title generator/.test(systemText(request));
@@ -50,10 +64,17 @@ function play(request) {
     const step = messages.filter((message) => message.role === "assistant").length;
     const author = lineOf(brief, "Author");
     const trailer = lineOf(brief, "Trailer");
-    if (step === 0) return call("write", { file_path: "greet.mjs", content: 'export const greet = (name) => `Hello, ${name}.`;\n' });
-    if (step === 1) return call("write", { file_path: "greet.test.mjs", content: 'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { greet } from "./greet.mjs";\n\ntest("greet", () => assert.equal(greet("Ada"), "Hello, Ada."));\n' });
-    if (step === 2) return call("bash", { description: "Commit the step", command: `git add greet.mjs greet.test.mjs && git commit -q --author="${author}" -m "Add a greet function" -m "${trailer}" && git log -1 --format=committed:%H` });
-    return say("Result: done\nCommit: Add a greet function\nProblems: none");
+    const { file, fn, says } = TASKS[lineOf(brief, "Ticket")?.split(" ")[0]] ?? TASKS["T-2"];
+    if (step === 0) return call("write", { file_path: `${file}.mjs`, content: `export const ${fn} = (name) => \`${says}, \${name}.\`;\n` });
+    if (step === 1) return call("write", { file_path: `${file}.test.mjs`, content: `import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { ${fn} } from "./${file}.mjs";\n\ntest("${fn}", () => assert.equal(${fn}("Ada"), "${says}, Ada."));\n` });
+    if (step === 2) return call("bash", { description: "Commit the step", command: `git add ${file}.mjs ${file}.test.mjs && git commit -q --author="${author}" -m "Add a ${fn} function" -m "${trailer}" && git log -1 --format=committed:%H` });
+    return say(`Result: done\nCommit: Add a ${fn} function\nProblems: none`);
+  }
+  if (/You are the Project Reader\b/.test(system)) {
+    const brief = textOf(messages.find((message) => message.role === "user"));
+    const step = messages.filter((message) => message.role === "assistant").length;
+    if (step === 0) return call("read", { file_path: lineOf(brief, "Read") ?? "greet.mjs" });
+    return say("Read it: it does what the ticket asks.");
   }
   const start = messages.findLastIndex((message) => message.role === "user" && textOf(message).includes(BOARD_MESSAGE));
   const first = start < 0 ? "" : textOf(messages[start]);
@@ -67,23 +88,35 @@ function play(request) {
   if (/You are the Architect\b/.test(system) && first.includes("A ticket to take: T-1")) {
     if (step === 0) return call("ticket_note", { text: DESIGN });
     if (step === 1) return call("ticket_create", { type: "development", title: "Add a greet function", description: "Do: add greet(name).\nWhere: greet.mjs\nKeep: nothing else changes.\nDone when: node --test passes." });
-    if (step === 2) return finish("advance", "Designed: one task, T-2.");
+    if (step === 2) return call("ticket_create", { type: "development", title: "Add a farewell function", description: "Do: add farewell(name).\nWhere: farewell.mjs\nKeep: nothing else changes.\nDone when: node --test passes." });
+    if (step === 3) return finish("advance", "Designed: two tasks, T-2 and T-3.");
     return say("Architect done.");
   }
-  if (/You are the Architect\b/.test(system) && first.includes("A ticket you created came back resolved: T-2")) {
-    if (step === 0) return finish("approve", "T-2 does what it asks.");
+  const resolved = first.match(/A ticket you created came back resolved: (T-\d+)/)?.[1];
+  if (/You are the Architect\b/.test(system) && TASKS[resolved]) {
+    // It reads the work where it is: with a read tool of its own if it has one, else through its Project Reader. The
+    // Architect has no read tool today, so the Project Reader, a helper with a fresh session, reads; that its relative
+    // path resolves to the task's file shows the call works in the task's worktree, though not the forked lead's own
+    // tools directly.
+    const path = `${TASKS[resolved].file}.mjs`;
+    // The worktree as the developer, its Coder, and the peer reviewer left it: no message of theirs became a file.
+    if (step === 0 && workRoot) atReview[resolved] = { attachments: existsSync(join(workRoot, resolved, "attachments")), worktree: existsSync(join(workRoot, resolved)) };
+    if (step === 0) return toolNames(request).includes("read") ? call("read", { file_path: path }) : call("subagent", { description: "Read the work", agent: READER, prompt: `Read: ${path}\nSay what it exports.` });
+    if (step === 1) return finish("approve", `${resolved} does what it asks.`);
     return say("Approved.");
   }
-  if (/You are the Developer\b/.test(system) && first.includes("A ticket to take: T-2")) {
+  const taken = first.match(/A ticket to take: (T-\d+)/)?.[1];
+  if (/You are the Developer\b/.test(system) && TASKS[taken]) {
+    const { file, fn } = TASKS[taken];
     if (step === 0) {
-      const brief = ["Goal: add greet(name), test first.", "Ticket: T-2 Add a greet function", `Folder: ${lineOf(first, "Folder")}`, "Files: greet.mjs, greet.test.mjs", "Test first: greet.test.mjs", "Keep: nothing else", "Done when: committed", `Author: ${lineOf(first, "Author")}`, `Trailer: ${lineOf(first, "Trailer")}`].join("\n");
-      return call("subagent", { description: "Write greet", agent: CODER, prompt: brief });
+      const brief = [`Goal: add ${fn}(name), test first.`, `Ticket: ${taken} Add a ${fn} function`, `Folder: ${lineOf(first, "Folder")}`, `Files: ${file}.mjs, ${file}.test.mjs`, `Test first: ${file}.test.mjs`, "Keep: nothing else", "Done when: committed", `Author: ${lineOf(first, "Author")}`, `Trailer: ${lineOf(first, "Trailer")}`].join("\n");
+      return call("subagent", { description: `Write ${fn}`, agent: CODER, prompt: brief });
     }
-    if (step === 1) return finish("advance", "Committed greet.mjs and its test.");
+    if (step === 1) return finish("advance", `Committed ${file}.mjs and its test.`);
     return say("Developer done.");
   }
-  if (/You are the Peer Reviewer\b/.test(system) && first.includes("A ticket to take: T-3")) {
-    if (step === 0) return finish("advance", "The change does what T-2 asks.");
+  if (/You are the Peer Reviewer\b/.test(system) && ["T-4", "T-5"].includes(taken)) {
+    if (step === 0) return finish("advance", "The change does what its task asks.");
     return say("Reviewed.");
   }
   return say(`Unscripted call: ${system.slice(0, 80)} / ${first.slice(0, 160)}`);
@@ -142,10 +175,11 @@ test("a story goes from Backlog to Merged through every team of the Software dev
   const chosen = { providerId: provider.id, modelId: "team", name: "Team", vendor: "Other", providerName: "Scripted", effort: null };
   for (const workflowId of new Set(board.actors.filter((actor) => actor.kind === "team").map((actor) => actor.workflowId))) await api("PUT", `/api/workflows/${workflowId}/options`, { model: chosen });
   await api("PUT", `/api/boards/${board.id}/settings`, { source: { folder: directory } });
+  workRoot = join(home, "boards", board.id, "work");
   const tickets = async () => (await api("GET", `/api/boards/${board.id}/tickets`));
   assert.equal((await tickets()).state.paused, true, "a new board does nothing until the person starts it");
   await api("POST", `/api/boards/${board.id}/resume`);
-  await api("POST", `/api/boards/${board.id}/actions`, { action: "create", ticketType: "story", title: "Greet a person", description: "A person can be greeted by name." });
+  await api("POST", `/api/boards/${board.id}/actions`, { action: "create", ticketType: "story", title: "Greet a person", description: DESCRIPTION });
 
   /** Wait on the board's state, through its signature, until `check(view)` gives something; the server's errors explain a timeout. */
   let signature = "";
@@ -174,10 +208,11 @@ test("a story goes from Backlog to Merged through every team of the Software dev
   await until(() => git(directory, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length === 1, "the tickets' worktrees to be closed");
   const took = Date.now() - began;
 
-  // Every ticket is closed as the rules say: the story and its task merged, the review done.
+  // Every ticket is closed as the rules say: the story and its tasks merged, the reviews done, and no merge ticket:
+  // the second task was cut from the story's branch once the first was in it, so each merge was a fast-forward.
   const final = (await tickets()).state;
-  assert.deepEqual(final.tickets.map((ticket) => [ticket.id, ticket.type, ticket.column]), [["T-1", "story", "merged"], ["T-2", "development", "merged"], ["T-3", "review", "done"]]);
-  assert.deepEqual(final.tickets.map((ticket) => ticket.attempts), [0, 0, 0], "no call ended without a verdict");
+  assert.deepEqual(final.tickets.map((ticket) => [ticket.id, ticket.type, ticket.column]), [["T-1", "story", "merged"], ["T-2", "development", "merged"], ["T-3", "development", "merged"], ["T-4", "review", "done"], ["T-5", "review", "done"]]);
+  assert.deepEqual(final.tickets.map((ticket) => ticket.attempts), [0, 0, 0, 0, 0], "no call ended without a verdict");
   assert.deepEqual(final.idle, {});
 
   // The directory: the rules as its first commit, and the Coder's file on its checked-out branch, by the person.
@@ -195,6 +230,7 @@ test("a story goes from Backlog to Merged through every team of the Software dev
   if (committed) {
     assert.match(await readFile(join(directory, "greet.mjs"), "utf8"), /export const greet/);
     assert.ok(existsSync(join(directory, "greet.test.mjs")));
+    assert.match(await readFile(join(directory, "farewell.mjs"), "utf8"), /export const farewell/);
     const [author, email, ...body] = git(directory, "log", "-1", "--format=%an%n%ae%n%B", "--", "greet.mjs").split("\n");
     assert.deepEqual([author, email], [PERSON.name, PERSON.email]);
     assert.equal(body.filter(Boolean).at(-1), TRAILER);
@@ -208,12 +244,16 @@ test("a story goes from Backlog to Merged through every team of the Software dev
   for (const item of calls) runs.push({ ...item, run: await api("GET", `/api/runs/${item.run}`) });
   runs.sort((a, b) => a.run.startedAt.localeCompare(b.run.startedAt));
   t.diagnostic(`Calls: ${runs.map((item) => `${item.actor} ${item.start} ${item.ticket}`).join("; ")}. The flow took ${took} ms.`);
+  // What finishes work comes before what starts it: T-2's review, then its creator's review, before T-3 is taken.
   assert.deepEqual(runs.map((item) => [item.actor, item.start, item.ticket]), [
     ["viability", "fresh", "T-1"],
     ["architect", "fresh", "T-1"],
     ["developer", "fresh", "T-2"],
-    ["reviewer", "fresh", "T-3"],
+    ["reviewer", "fresh", "T-4"],
     ["architect", "resumed", "T-2"],
+    ["developer", "fresh", "T-3"],
+    ["reviewer", "fresh", "T-5"],
+    ["architect", "resumed", "T-3"],
   ]);
   for (const item of runs) assert.equal(item.run.status, "finished", `${item.actor}'s run on ${item.ticket} finished by itself`);
   // Never two runs of the board at once.
@@ -221,15 +261,45 @@ test("a story goes from Backlog to Merged through every team of the Software dev
 
   // Each lead got the board's tools; the Coder, a helper, did not.
   const leads = requests.filter((request) => /You are the (Viability Lead|Architect|Developer|Peer Reviewer)\b/.test(systemText(request)));
+  // Each lead's first message is the board's, whole: never saved as a file and given in passages, though the story's
+  // description alone is longer than the preset's limit for that.
+  for (const request of leads) {
+    const opening = textOf((request.body.messages ?? []).find((message) => message.role === "user"));
+    assert.ok(opening.startsWith("You are "), `a lead's first message is the board's: ${opening.slice(0, 120)}`);
+  }
+  const viability = leads.find((request) => /You are the Viability Lead\b/.test(systemText(request)));
+  assert.ok(textOf((viability.body.messages ?? []).find((message) => message.role === "user")).includes(DESCRIPTION.trim()), "the story's description reached viability whole");
+  for (const request of requests) assert.ok(!JSON.stringify(request.body.messages).includes("<pasted_text"), "no message became a file");
   for (const request of leads) assert.ok(toolNames(request).includes("ticket_finish"), "a lead is offered ticket_finish");
   assert.ok(coder.length >= 4, "the Coder was called");
   for (const request of coder) assert.ok(!toolNames(request).includes("ticket_finish"), "a helper is not offered the board's tools");
 
   // The resumed Architect's first request carried the conversation it created the ticket in.
-  const resumed = requests.find((request) => /You are the Architect\b/.test(systemText(request)) && lastUserText(request).includes("A ticket you created came back resolved: T-2"));
+  // Its new folder is said after the board's message, as the engine says a session's new working directory.
+  const resumed = requests.find((request) => /You are the Architect\b/.test(systemText(request)) && (request.body.messages ?? []).some((message) => message.role === "user" && /came back resolved: T-2\b/.test(textOf(message))));
   assert.ok(resumed, "the Architect was called back on T-2");
+  assert.ok(lastUserText(resumed).includes(join(home, "boards", board.id, "work", "T-2")), "in the task's worktree");
   const carried = JSON.stringify(resumed.body.messages);
   assert.ok(carried.includes(DESIGN) && carried.includes("ticket_create"), "the resumed call carried its earlier conversation");
+
+  // The creator's review worked where the work is: resumed on a branch of a session saved in the directory, it read
+  // each task's file in the task's worktree, and was not refused.
+  const reads = requests.filter((request) => /You are the (Architect|Project Reader)\b/.test(systemText(request)) && toolResults(request).length);
+  for (const { fn } of Object.values(TASKS)) {
+    const read = reads.flatMap((request) => toolResults(request)).find((result) => result.text.includes(`export const ${fn}`));
+    assert.ok(read, `the creator's review read ${fn}'s file in the task's worktree: ${JSON.stringify(reads.flatMap((request) => toolResults(request)).map((result) => result.text.slice(0, 200)))}`);
+  }
+
+  // The board committed nothing of its own: every commit is the rules', or a Coder's, and no message file was left
+  // in the directory, in a work folder, or in the repository's history.
+  const subjects = git(directory, "log", "--all", "--format=%s").split("\n");
+  assert.ok(!subjects.some((subject) => /uncommitted/i.test(subject)), subjects.join(" | "));
+  assert.ok(!git(directory, "log", "--all", "--name-only", "--format=").split("\n").some((path) => path.startsWith("attachments/")));
+  assert.equal(existsSync(join(directory, "attachments")), false);
+  const work = join(home, "boards", board.id, "work");
+  for (const folder of existsSync(work) ? await readdir(work) : []) assert.equal(existsSync(join(work, folder, "attachments")), false, `${folder} has an attachments folder`);
+  // The work folders are closed by now, so they were looked at while they were open: when each creator's review began.
+  assert.deepEqual(atReview, { "T-2": { attachments: false, worktree: true }, "T-3": { attachments: false, worktree: true } });
 
   // Nothing piles up: no environment of a run that ended remains.
   const environments = (await api("GET", "/api/environments")).environments;

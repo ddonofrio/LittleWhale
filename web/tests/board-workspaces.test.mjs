@@ -33,6 +33,8 @@ const TICKET = { id: "T-1", title: "Add a login form" };
 
 /** Run git as the person would, in a folder; its output trimmed. */
 const sh = (cwd, ...args) => execFileSync("git", args, { cwd, env: ENV, encoding: "utf8" }).trim();
+/** Run git as the person would, where it must fail. */
+const shFails = (cwd, ...args) => assert.throws(() => execFileSync("git", args, { cwd, env: ENV, stdio: "pipe" }));
 
 /** A temporary place: the person's directory and LittleWhale's home, removed after the test. */
 async function place(t) {
@@ -300,25 +302,118 @@ test("a title full of shell and git metacharacters runs nothing and makes a vali
   }
 });
 
-test("close commits work left uncommitted, removes the worktree, and keeps the branch", async (t) => {
+test("close discards what was left uncommitted, removes the worktree, keeps the branch, and says what it discarded", async (t) => {
   const { dir, ws } = await place(t);
   await personRepo(dir);
   const opened = await ws.open(dir, { boardId: "dev", ticket: TICKET, parentBranch: null });
+  await commitIn(opened.folder, "work.txt", "work\n");
+  const head = sh(dir, "rev-parse", opened.branch);
   await writeFile(join(opened.folder, "app.txt"), "two\n");
-  await writeFile(join(opened.folder, "new.txt"), "new\n");
-  const author = await ws.authorFor("human");
-  const answer = await ws.close(dir, { boardId: "dev", ticketId: "T-1", actor: "Developer", author });
+  await mkdir(join(opened.folder, "attachments"));
+  await writeFile(join(opened.folder, "attachments", "You are Developer.txt"), "a message\n");
+  const answer = await ws.close(dir, { boardId: "dev", ticketId: "T-1" });
   assert.equal(answer.removed, true);
   assert.equal(answer.branch, opened.branch);
   assert.deepEqual(answer.deleted, []);
-  assert.match(answer.committed, /^[0-9a-f]{40}$/);
+  assert.deepEqual(answer.discarded, { files: ["app.txt", "attachments/You are Developer.txt"], count: 2 });
+  assert.equal(answer.committed, undefined);
   assert.equal(existsSync(opened.folder), false);
-  assert.equal(sh(dir, "log", "-1", "--format=%an|%s", opened.branch), `${PERSON.name}|Work left uncommitted by Developer`);
-  assert.ok(sh(dir, "log", "-1", "--format=%B", opened.branch).includes(TRAILER));
-  assert.equal(sh(dir, "show", `${opened.branch}:new.txt`), "new");
-  assert.equal(sh(dir, "show", `${opened.branch}:app.txt`), "two");
+  assert.equal(sh(dir, "rev-parse", opened.branch), head, "nothing was committed");
+  assert.equal(sh(dir, "show", `${opened.branch}:app.txt`), "one");
   // Called again: nothing to remove, no error.
-  assert.deepEqual(await ws.close(dir, { boardId: "dev", ticketId: "T-1" }), { removed: false, committed: null, branch: null, deleted: [] });
+  assert.deepEqual(await ws.close(dir, { boardId: "dev", ticketId: "T-1" }), { removed: false, branch: null, deleted: [], discarded: { files: [], count: 0 } });
+});
+
+test("close names at most twenty discarded paths, with their count", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  const opened = await ws.open(dir, { boardId: "dev", ticket: TICKET, parentBranch: null });
+  for (let n = 0; n < 25; n += 1) await writeFile(join(opened.folder, `left-${String(n).padStart(2, "0")}.txt`), "left\n");
+  const answer = await ws.close(dir, { boardId: "dev", ticketId: "T-1" });
+  assert.equal(answer.discarded.count, 25);
+  assert.equal(answer.discarded.files.length, 20);
+  assert.equal(existsSync(opened.folder), false);
+});
+
+test("uncommitted lists a work folder's changes and untracked files, at most twenty, with what is stopped half-way; ignored files are not listed", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  await ws.prepare(dir);
+  const opened = await ws.open(dir, { boardId: "dev", ticket: TICKET, parentBranch: null });
+  assert.deepEqual(await ws.uncommitted(opened.folder), { files: [], count: 0, halfway: [] });
+  await writeFile(join(opened.folder, "app.txt"), "two\n");
+  await mkdir(join(opened.folder, "out"));
+  await writeFile(join(opened.folder, "out", "new.txt"), "new\n");
+  await mkdir(join(opened.folder, ".littlewhale"));
+  await writeFile(join(opened.folder, ".littlewhale", "tmp.txt"), "the engine's\n");
+  assert.deepEqual(await ws.uncommitted(opened.folder), { files: ["app.txt", "out/new.txt"], count: 2, halfway: [] });
+  for (let n = 0; n < 30; n += 1) await writeFile(join(opened.folder, `more-${String(n).padStart(2, "0")}.txt`), "x\n");
+  const many = await ws.uncommitted(opened.folder);
+  assert.deepEqual([many.count, many.files.length], [32, 20]);
+});
+
+test("discard undoes what a call changed or added in a board's work folder, a merge half-way included, and refuses any other folder", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  sh(dir, "branch", "story");
+  const merger = await ws.mergeFolder(dir, { boardId: "dev", ticketId: "T-5", into: "story" });
+  await commitIn(merger.folder, "app.txt", "story's\n");
+  const task = await ws.open(dir, { boardId: "dev", ticket: { id: "T-6", title: "Task" }, parentBranch: "trunk" });
+  await commitIn(task.folder, "app.txt", "task's\n");
+  shFails(merger.folder, "merge", "--no-edit", task.branch);
+  await writeFile(join(merger.folder, "scratch.txt"), "x\n");
+  const head = sh(merger.folder, "rev-parse", "HEAD");
+  const found = await ws.uncommitted(merger.folder);
+  assert.deepEqual(found.halfway, ["a merge"]);
+  const answer = await ws.discard(merger.folder);
+  assert.deepEqual(answer.discarded, { files: found.files, count: found.count });
+  assert.deepEqual(await ws.uncommitted(merger.folder), { files: [], count: 0, halfway: [] });
+  assert.equal(sh(merger.folder, "rev-parse", "HEAD"), head);
+  assert.equal(await readFile(join(merger.folder, "app.txt"), "utf8"), "story's\n");
+  // The person's directory is never discarded.
+  await writeFile(join(dir, "mine.txt"), "mine\n");
+  assert.match((await ws.discard(dir)).error, /board's work folder/);
+  assert.equal(existsSync(join(dir, "mine.txt")), true);
+});
+
+test("discard puts back a tracked file a call changed or staged, with no operation half-way, and removes what it added", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  await ws.prepare(dir);
+  const opened = await ws.open(dir, { boardId: "dev", ticket: TICKET, parentBranch: null });
+  const head = sh(opened.folder, "rev-parse", "HEAD");
+  await writeFile(join(opened.folder, "app.txt"), "changed by a review\n");
+  await writeFile(join(opened.folder, "CLAUDE.md"), "staged by a review\n");
+  sh(opened.folder, "add", "--", "CLAUDE.md");
+  await writeFile(join(opened.folder, "notes.txt"), "added\n");
+  const found = await ws.uncommitted(opened.folder);
+  assert.deepEqual([found.count, found.halfway], [3, []]);
+  const answer = await ws.discard(opened.folder);
+  assert.deepEqual(answer, { discarded: { files: found.files, count: 3 }, halfway: [] });
+  assert.equal(await readFile(join(opened.folder, "app.txt"), "utf8"), "one\n");
+  assert.equal(await readFile(join(opened.folder, "CLAUDE.md"), "utf8"), "# Mine\n");
+  assert.equal(existsSync(join(opened.folder, "notes.txt")), false);
+  assert.equal(sh(opened.folder, "rev-parse", "HEAD"), head);
+  assert.deepEqual(await ws.uncommitted(opened.folder), { files: [], count: 0, halfway: [] });
+});
+
+test("discard aborts a rebase stopped on a conflict: nothing is half-way after, and the branch is where it was", async (t) => {
+  const { dir, ws } = await place(t);
+  await personRepo(dir);
+  await ws.prepare(dir);
+  const opened = await ws.open(dir, { boardId: "dev", ticket: TICKET, parentBranch: null });
+  await commitIn(opened.folder, "app.txt", "the task's\n");
+  const tip = sh(opened.folder, "rev-parse", "HEAD");
+  await commitIn(dir, "app.txt", "the trunk's\n");
+  shFails(opened.folder, "rebase", "trunk");
+  assert.deepEqual((await ws.uncommitted(opened.folder)).halfway, ["a rebase"]);
+  const answer = await ws.discard(opened.folder);
+  assert.deepEqual(answer.halfway, ["a rebase"]);
+  assert.deepEqual((await ws.uncommitted(opened.folder)).halfway, []);
+  assert.equal(sh(opened.folder, "symbolic-ref", "--short", "HEAD"), opened.branch);
+  assert.equal(sh(opened.folder, "rev-parse", "HEAD"), tip);
+  assert.equal(sh(dir, "rev-parse", opened.branch), tip);
+  assert.equal(await readFile(join(opened.folder, "app.txt"), "utf8"), "the task's\n");
 });
 
 test("close with keepBranch false deletes the ticket's own branch only", async (t) => {
@@ -338,20 +433,20 @@ test("close with keepBranch false deletes the ticket's own branch only", async (
   assert.equal(sh(dir, "branch", "--list", "story"), "story");
 });
 
-test("sweep removes the worktrees of tickets that are no longer open, committing what they left", async (t) => {
+test("sweep removes the worktrees of tickets that are no longer open, discarding what they left", async (t) => {
   const { dir, ws } = await place(t);
   await personRepo(dir);
   const open = await ws.open(dir, { boardId: "dev", ticket: { id: "T-1", title: "Open" }, parentBranch: null });
   const gone = await ws.open(dir, { boardId: "dev", ticket: { id: "T-2", title: "Gone" }, parentBranch: null });
   const other = await ws.open(dir, { boardId: "other", ticket: { id: "T-2", title: "Gone" }, parentBranch: "trunk" }).catch((error) => error);
   assert.match(other.error, /checked out in/);
+  const head = sh(dir, "rev-parse", gone.branch);
   await writeFile(join(gone.folder, "left.txt"), "left\n");
-  const answer = await ws.sweep(dir, { boardId: "dev", openTickets: ["T-1"], authorOf: () => ws.authorFor("architect") });
-  assert.deepEqual(answer, { closed: ["T-2"], errors: [] });
+  const answer = await ws.sweep(dir, { boardId: "dev", openTickets: ["T-1"] });
+  assert.deepEqual(answer, { closed: ["T-2"], errors: [], discarded: { "T-2": { files: ["left.txt"], count: 1 } } });
   assert.equal(existsSync(open.folder), true);
   assert.equal(existsSync(gone.folder), false);
-  assert.equal(sh(dir, "show", `${gone.branch}:left.txt`), "left");
-  assert.equal(sh(dir, "log", "-1", "--format=%an|%s", gone.branch), "LittleWhale|Work left uncommitted by a run that did not finish");
+  assert.equal(sh(dir, "rev-parse", gone.branch), head, "nothing was committed");
 });
 
 test("a fast-forward into the checked-out branch happens in the directory's working tree", async (t) => {
@@ -410,7 +505,8 @@ test("the merger works in the directory for its checked-out branch, else in a wo
   assert.deepEqual(await ws.mergeFolder(dir, { boardId: "dev", ticketId: "T-7", into: "trunk" }), { folder: dir, branch: "trunk", worktree: false });
   sh(dir, "branch", "story");
   const folder = ws.workFolder("dev", "T-7");
-  assert.deepEqual(await ws.mergeFolder(dir, { boardId: "dev", ticketId: "T-7", into: "story" }), { folder, branch: "story", worktree: true });
+  // Made now, said so; given again as it is.
+  assert.deepEqual(await ws.mergeFolder(dir, { boardId: "dev", ticketId: "T-7", into: "story" }), { folder, branch: "story", worktree: true, made: true });
   assert.equal(sh(folder, "branch", "--show-current"), "story");
   assert.deepEqual(await ws.mergeFolder(dir, { boardId: "dev", ticketId: "T-7", into: "story" }), { folder, branch: "story", worktree: true });
   assert.match((await ws.mergeFolder(dir, { boardId: "dev", ticketId: "T-8", into: "story" })).error, /story is checked out in .*T-7/);
@@ -478,7 +574,7 @@ test("every git command runs without a shell, ignores the machine's configuratio
   const opened = await ws.open(dir, { boardId: "dev", ticket: { id: "T-1", title: "a; b" }, parentBranch: null });
   assert.equal(existsSync(join(opened.folder, "hooked")), false);
   await writeFile(join(opened.folder, "x.txt"), "x\n");
-  await ws.close(dir, { boardId: "dev", ticketId: "T-1", actor: "QA", author: await ws.authorFor("qa") });
+  await ws.close(dir, { boardId: "dev", ticketId: "T-1" });
   assert.ok(calls.length > 0);
   for (const { args, options } of calls) {
     assert.ok(Array.isArray(args));
@@ -487,14 +583,14 @@ test("every git command runs without a shell, ignores the machine's configuratio
     assert.equal(options.env.GIT_TERMINAL_PROMPT, "0");
     assert.ok(args.includes("core.hooksPath=/dev/null"));
     assert.ok(options.timeout > 0);
-    assert.ok(!args.some((arg) => /^(reset|rebase|filter-branch|push)$/.test(arg)), args.join(" "));
+    assert.ok(!args.some((arg) => /^(rebase|filter-branch|push)$/.test(arg)), args.join(" "));
+    // A reset only throws away what a work folder holds uncommitted: it never moves a branch.
+    if (args.includes("reset")) assert.deepEqual(args.slice(args.indexOf("reset")), ["reset", "--hard", "--quiet", "HEAD"]);
   }
 });
 
 /** Run git as the person would, expecting it to fail (a merge that stops on a conflict). */
-const shFails = (cwd, ...args) => assert.throws(() => execFileSync("git", args, { cwd, env: ENV, stdio: "pipe" }));
-
-test("a worktree whose merge stopped on conflicts is left in place by close and sweep, nothing committed", async (t) => {
+test("a worktree whose merge stopped on conflicts is closed by close and by sweep, the merge aborted and nothing committed", async (t) => {
   const { dir, ws } = await place(t);
   await personRepo(dir);
   sh(dir, "branch", "story");
@@ -504,17 +600,16 @@ test("a worktree whose merge stopped on conflicts is left in place by close and 
   await commitIn(task.folder, "app.txt", "task's\n");
   shFails(merger.folder, "merge", "--no-edit", task.branch);
   const story = sh(dir, "rev-parse", "story");
-  const author = await ws.authorFor("merger");
-  const closed = await ws.close(dir, { boardId: "dev", ticketId: "T-5", actor: "Merger", author });
-  assert.match(closed.error, /in the middle of a merge/);
-  const swept = await ws.sweep(dir, { boardId: "dev", openTickets: [], authorOf: () => author });
-  assert.deepEqual(swept.closed, ["T-6"]);
-  assert.equal(swept.errors.length, 1);
-  assert.equal(swept.errors[0].ticketId, "T-5");
-  assert.match(swept.errors[0].error, /in the middle of a merge/);
+  const closed = await ws.close(dir, { boardId: "dev", ticketId: "T-5" });
+  assert.equal(closed.removed, true);
+  assert.deepEqual(closed.discarded, { files: ["app.txt"], count: 1 });
   assert.equal(sh(dir, "rev-parse", "story"), story);
-  assert.equal(existsSync(merger.folder), true);
-  assert.match(await readFile(join(merger.folder, "app.txt"), "utf8"), /<<<<<<</);
+  assert.equal(existsSync(merger.folder), false);
+  const again = await ws.mergeFolder(dir, { boardId: "dev", ticketId: "T-5", into: "story" });
+  shFails(again.folder, "merge", "--no-edit", task.branch);
+  const swept = await ws.sweep(dir, { boardId: "dev", openTickets: [] });
+  assert.deepEqual([swept.closed.sort(), swept.errors], [["T-5", "T-6"], []]);
+  assert.equal(sh(dir, "rev-parse", "story"), story);
 });
 
 test("prepare commits rules files that an interrupted prepare left uncommitted", async (t) => {
@@ -578,28 +673,15 @@ test("two opens of one ticket at once, through a symlink and two instances, give
   assert.equal(sh(dir, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length, 2);
 });
 
-test("a dirty worktree is closed only with an author, and sweep takes each ticket's author", async (t) => {
-  const { dir, ws } = await place(t);
-  await personRepo(dir);
-  const opened = await ws.open(dir, { boardId: "dev", ticket: TICKET, parentBranch: null });
-  await writeFile(join(opened.folder, "left.txt"), "left\n");
-  assert.match((await ws.close(dir, { boardId: "dev", ticketId: "T-1" })).error, /no author was given/);
-  assert.equal(existsSync(join(opened.folder, "left.txt")), true);
-  const swept = await ws.sweep(dir, { boardId: "dev", openTickets: [], authorOf: (id) => (id === "T-1" ? ws.authorFor("human") : null) });
-  assert.deepEqual(swept, { closed: ["T-1"], errors: [] });
-  assert.equal(sh(dir, "log", "-1", "--format=%an", opened.branch), PERSON.name);
-  assert.ok(sh(dir, "log", "-1", "--format=%B", opened.branch).includes(TRAILER));
-});
-
-test("a dirty worktree on a detached HEAD is left in place", async (t) => {
+test("a dirty worktree on a detached HEAD is closed too, what it held discarded", async (t) => {
   const { dir, ws } = await place(t);
   await personRepo(dir);
   const opened = await ws.open(dir, { boardId: "dev", ticket: TICKET, parentBranch: null });
   sh(opened.folder, "checkout", "--quiet", "--detach");
   await writeFile(join(opened.folder, "left.txt"), "left\n");
-  const answer = await ws.close(dir, { boardId: "dev", ticketId: "T-1", author: await ws.authorFor("dev") });
-  assert.match(answer.error, /detached HEAD; it was left in place/);
-  assert.equal(await readFile(join(opened.folder, "left.txt"), "utf8"), "left\n");
+  const answer = await ws.close(dir, { boardId: "dev", ticketId: "T-1" });
+  assert.deepEqual([answer.removed, answer.discarded], [true, { files: ["left.txt"], count: 1 }]);
+  assert.equal(existsSync(opened.folder), false);
 });
 
 test("keepBranch false keeps a ticket's branch that the person's directory has checked out", async (t) => {
