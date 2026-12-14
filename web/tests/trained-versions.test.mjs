@@ -250,3 +250,39 @@ test("the tool library is every tool's path and id", async () => {
   assert.equal(library.get(WRITE), "write");
   assert.ok(library.size > 50);
 });
+
+const SAVE_PAGE = { name: "save_page", description: "Save a page by its title.", parameters: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] }, calls: "write", arguments: { file_path: "pages/{title}.md", content: "{body}" }, replaces: true };
+
+test("each file applies as the trained agent's option", () => {
+  const key = indexKey(WORKFLOW_ID, LEAD.id, modelKey("Acme", OWN.modelId));
+  const version = versionOf(LEAD, "You lead, trained.", {
+    toolTexts: { write: { description: "Write a whole page.", parameters: { file_path: "The page's path." } } },
+    reminders: [{ when: "after-tool-error", text: "Read the error first.", tool: "save_page" }],
+    sanitizer: [{ where: "tool-name", match: "^functions\\.", replace: "" }],
+    aliases: [SAVE_PAGE],
+  });
+  const applied = apply(items(), new Map([[key, entry("Lead", version)]]));
+  assert.deepEqual(applied.refused, []);
+  const built = harnessDefinition({ ...applied, prompts: new Map(), providers: [PROVIDER] });
+  const definition = applied.finish(built.definition);
+  assert.deepEqual(ENGINE.check(definition).problems, []);
+  const own = definition.agentOptions[LEAD.id];
+  assert.deepEqual(own["tool-texts"].toolTexts, [{ tool: "write", parameter: "", text: "Write a whole page." }, { tool: "write", parameter: "file_path", text: "The page's path." }]);
+  assert.deepEqual(own.reminders.reminders, [{ when: "after-tool-error", text: "Read the error first.", tool: "save_page", percent: 0 }]);
+  assert.deepEqual(own["output-sanitizer"].rules, [{ where: "tool-name", tool: "", match: "^functions\\.", replace: "" }]);
+  assert.deepEqual(own["tool-aliases"].aliases.map((alias) => [alias.name, alias.calls, alias.replaces]), [["save_page", "write", true]]);
+  // The other agent of the place reads the library's texts and has no alias.
+  assert.equal(definition.agentOptions[HELPER.id], undefined);
+});
+
+test("an alias whose target the agent lacks is refused, and the agent runs as it is", () => {
+  const key = indexKey(WORKFLOW_ID, LEAD.id, modelKey("Acme", OWN.modelId));
+  const version = versionOf(LEAD, "You lead, trained.", { aliases: [{ ...SAVE_PAGE, calls: "bash" }] });
+  const applied = apply(items(), new Map([[key, entry("Lead", version)]]));
+  assert.deepEqual(applied.applied, []);
+  assert.deepEqual(applied.refused[0].problems, ['version/tool-aliases.json: the tool alias "save_page" calls bash, which the trained agent does not have; its tools are write. Make it call one of them, or give the agent that tool in agent.json.']);
+  assert.deepEqual(applied.agents.find((agent) => agent.id === LEAD.id).prompts, [{ text: "You lead." }]);
+  // A tool the client offers the run, such as a board's, is one the agent has.
+  const board = applyTrainings({ workflowId: WORKFLOW_ID, ...items(), toolIds: new Map([[WRITE, "write"]]), workflowModel: SHARED, trainings: new Map([[key, entry("Lead", versionOf(LEAD, "Trained.", { aliases: [{ ...SAVE_PAGE, calls: "board_read", arguments: {} }] }))]]), library: LIBRARY, engine: ENGINE, clientTools: ["board_read"] });
+  assert.deepEqual(board.refused, []);
+});

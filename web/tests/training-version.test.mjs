@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { harnessDefinition } from "../harness-definition.mjs";
 import { TOOLS } from "../public/swarm.js";
 import {
+  FEATURE_LEVERS,
   LEVERS,
   applyVersion,
   checkApplied,
@@ -211,10 +212,21 @@ test("a text over its limit is refused, the limit named", () => {
   ]);
 });
 
-test("the README lists exactly the files readVersion takes", async () => {
+test("the README lists exactly the files readVersion takes, the four included", async () => {
   const readme = versionReadme(LEVERS);
   const listed = [...readme.matchAll(/^\| `([^`]+)` \|/gm)].map((match) => match[1]).sort();
-  assert.deepEqual(listed, ["agent.json", "helpers/<slug>/agent.json", "helpers/<slug>/prompt.md", "options.json", "prompt.md", "swarm.json"]);
+  assert.deepEqual(listed, [
+    "agent.json",
+    "helpers/<slug>/agent.json",
+    "helpers/<slug>/prompt.md",
+    "options.json",
+    "prompt.md",
+    "reminders.json",
+    "sanitizer.json",
+    "swarm.json",
+    "tool-aliases.json",
+    "tool-texts.json",
+  ]);
   const dir = await folder();
   try {
     const helper = { prompt: "Check.", agent: { name: "Checker", toolDescription: "", tools: [], effort: null, sampling: {}, options: {} } };
@@ -272,7 +284,8 @@ test("place options merge over the harness's, agent options over its agentOption
     "tool-call-caps": { maxFruitlessSteps: 4 },
     "repeated-calls": { action: "skip" },
   });
-  assert.deepEqual(harness.agentOptions, { [LEAD]: { "step-limit": { maxSteps: 60, stepsLeftNotice: 6 }, "tool-call-parallelism": { oneCallPerStep: true } } });
+  const { "step-limit": steps, "tool-call-parallelism": parallelism } = harness.agentOptions[LEAD];
+  assert.deepEqual({ "step-limit": steps, "tool-call-parallelism": parallelism }, { "step-limit": { maxSteps: 60, stepsLeftNotice: 6 }, "tool-call-parallelism": { oneCallPerStep: true } });
   assert.deepEqual(items.harness.options["tool-call-caps"], { maxFruitlessSteps: 2 });
 });
 
@@ -383,4 +396,193 @@ test("the diff of two versions", () => {
   assert.match(diff, /--- a\/prompt\.md\n\+\+\+ b\/prompt\.md\n@@ -1,5 \+1,5 @@\n Read the board first\.\n \n-Keep it short\.\n\+Keep it short and plain\.\n \n Write plainly\.\n$/);
   const back = diffVersions(b, a);
   assert.match(back, /--- a\/helpers\/checker\/prompt\.md\n\+\+\+ \/dev\/null\n@@ -1 \+0,0 @@\n-Check\.\n/);
+});
+
+// The four levers the engine has as features: each tool's texts, reminders, the output sanitizer, and tool aliases.
+
+const TEXTS = { read: { description: "Read one file; read it whole.", parameters: { file_path: "The file's path, from the folder.", "todos.content": "One step." } }, write: { description: "Write a whole file." } };
+const REMINDERS = [
+  { when: "after-tool-error", text: "Read the error before you call again.", tool: "write" },
+  { when: "context-over", text: "Write what is done to notes.md.", percent: 70 },
+  { when: "session-start", text: "Start from the folder's README." },
+];
+const SANITIZER = [
+  { where: "text", match: "<\\|im_end\\|>", replace: "" },
+  { where: "tool-name", match: "^functions\\.", replace: "" },
+  { where: "tool-arguments", tool: "write", match: '"path"', replace: '"file_path"' },
+];
+const OPEN_PAGE = { name: "open_page", description: "Open a page by its title.", parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"] }, calls: "read", arguments: { file_path: "pages/{title}.md" }, replaces: true };
+const leverOf = (key) => FEATURE_LEVERS.find((lever) => lever.key === key);
+
+/** Version 0 with the four levers filled. */
+function trained() {
+  return { ...start(), toolTexts: structuredClone(TEXTS), reminders: structuredClone(REMINDERS), sanitizer: structuredClone(SANITIZER), aliases: [structuredClone(OPEN_PAGE)] };
+}
+
+const ids = { ...context, toolIds: new Map([[READ, "read"], [WRITE, "write"], [TOOLS.subagent, "subagent"]]) };
+
+test("a tool's texts become one rule per text", () => {
+  assert.deepEqual(leverOf("toolTexts").toRules(TEXTS), [
+    { tool: "read", parameter: "", text: "Read one file; read it whole." },
+    { tool: "read", parameter: "file_path", text: "The file's path, from the folder." },
+    { tool: "read", parameter: "todos.content", text: "One step." },
+    { tool: "write", parameter: "", text: "Write a whole file." },
+  ]);
+  assert.deepEqual(leverOf("toolTexts").fromRules(leverOf("toolTexts").toRules(TEXTS)), TEXTS);
+  // A later rule for the same text wins, as the feature applies them.
+  assert.deepEqual(leverOf("toolTexts").fromRules([{ tool: "read", parameter: "", text: "Old." }, { tool: "read", parameter: "", text: "New." }]), { read: { description: "New." } });
+});
+
+test("each file translates into its feature's flat rules, and back", () => {
+  assert.deepEqual(leverOf("reminders").toRules(REMINDERS), [
+    { when: "after-tool-error", text: "Read the error before you call again.", tool: "write", percent: 0 },
+    { when: "context-over", text: "Write what is done to notes.md.", tool: "", percent: 70 },
+    { when: "session-start", text: "Start from the folder's README.", tool: "", percent: 0 },
+  ]);
+  assert.deepEqual(leverOf("sanitizer").toRules(SANITIZER), [
+    { where: "text", tool: "", match: "<\\|im_end\\|>", replace: "" },
+    { where: "tool-name", tool: "", match: "^functions\\.", replace: "" },
+    { where: "tool-arguments", tool: "write", match: '"path"', replace: '"file_path"' },
+  ]);
+  assert.deepEqual(leverOf("aliases").toRules([OPEN_PAGE]), [
+    { name: "open_page", description: "Open a page by its title.", parameters: JSON.stringify(OPEN_PAGE.parameters), calls: "read", arguments: '{"file_path":"pages/{title}.md"}', replaces: true },
+  ]);
+  for (const [key, value] of [["reminders", REMINDERS], ["sanitizer", SANITIZER], ["aliases", [OPEN_PAGE]]]) {
+    assert.deepEqual(leverOf(key).fromRules(leverOf(key).toRules(value)), value, key);
+  }
+});
+
+test("each file applies as the trained agent's option, and no other agent's", () => {
+  const items = place();
+  const applied = applyVersion(items, LEAD, trained(), { trainingId: TRAINING });
+  const own = applied.harness.agentOptions[LEAD];
+  assert.deepEqual(own["tool-texts"], { toolTexts: leverOf("toolTexts").toRules(TEXTS) });
+  assert.deepEqual(own.reminders, { reminders: leverOf("reminders").toRules(REMINDERS) });
+  assert.deepEqual(own["output-sanitizer"], { rules: leverOf("sanitizer").toRules(SANITIZER) });
+  assert.deepEqual(own["tool-aliases"], { aliases: leverOf("aliases").toRules([OPEN_PAGE]) });
+  assert.deepEqual(own["step-limit"], { maxSteps: 60 });
+  assert.equal(applied.harness.agentOptions[READER], undefined);
+  assert.equal(applied.harness.options["tool-texts"], undefined);
+  assert.equal(items.harness.agentOptions[LEAD]["tool-texts"], undefined);
+});
+
+test("version 0 holds the agent's own lever rules, or the place's, and options.json keeps the rest", () => {
+  const items = place();
+  items.harness.options.reminders = { reminders: leverOf("reminders").toRules(REMINDERS) };
+  items.harness.options["tool-texts"] = { toolTexts: [] };
+  items.harness.agentOptions[LEAD]["tool-texts"] = { toolTexts: leverOf("toolTexts").toRules(TEXTS) };
+  items.harness.agentOptions[LEAD]["tool-aliases"] = { aliases: leverOf("aliases").toRules([OPEN_PAGE]) };
+  const version = startVersion({ agent: items.lead, swarm: items.swarm, harness: items.harness, prompts: LIBRARY, model: null });
+  assert.deepEqual(version.toolTexts, TEXTS);
+  assert.deepEqual(version.reminders, REMINDERS);
+  assert.deepEqual(version.sanitizer, []);
+  assert.deepEqual(version.aliases, [OPEN_PAGE]);
+  assert.deepEqual(version.options.agent, { "step-limit": { maxSteps: 60 } });
+  // Applied, version 0 gives the agent what it had.
+  const applied = applyVersion(items, LEAD, version, { trainingId: TRAINING });
+  assert.deepEqual(applied.harness.agentOptions[LEAD].reminders, items.harness.options.reminders);
+  assert.deepEqual(applied.harness.agentOptions[LEAD]["tool-texts"], items.harness.agentOptions[LEAD]["tool-texts"]);
+});
+
+test("the four files are written and read back, and a wrong shape is refused with a sentence", async () => {
+  const dir = await folder();
+  try {
+    const version = trained();
+    await writeVersion(dir, version);
+    const read = await readVersion(dir);
+    assert.deepEqual(read.problems, []);
+    assert.deepEqual(read.version, version);
+    await writeFile(join(dir, "tool-texts.json"), JSON.stringify({ read: { describe: "x" }, write: {} }));
+    await writeFile(join(dir, "reminders.json"), JSON.stringify({ when: "session-start" }));
+    await writeFile(join(dir, "sanitizer.json"), JSON.stringify([{ where: "text", match: 3 }]));
+    await writeFile(join(dir, "tool-aliases.json"), JSON.stringify([{ ...OPEN_PAGE, parameters: "{}" }]));
+    assert.deepEqual((await readVersion(dir)).problems, [
+      "version/tool-texts.json: read has no field describe: its fields are description, parameters.",
+      "version/tool-texts.json: write holds no text: give it a description, parameters, or both, or take it out.",
+      'version/reminders.json must hold a JSON list, such as [ { "when": "session-start", "text": "..." } ].',
+      "version/sanitizer.json: rule 1: match must be a regular expression, as a text.",
+      "version/sanitizer.json: rule 1: replace is missing; it is the text each match is replaced with.",
+      'version/tool-aliases.json: alias 1: parameters must be a JSON Schema whose type is "object", as an object.',
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("an alias whose target the agent lacks is refused", () => {
+  const version = trained();
+  assert.deepEqual(checkVersion(version, ids), []);
+  version.aliases = [{ ...OPEN_PAGE, calls: "bash" }];
+  assert.deepEqual(checkVersion(version, ids), [
+    'version/tool-aliases.json: the tool alias "open_page" calls bash, which the trained agent does not have; its tools are read, subagent. Make it call one of them, or give the agent that tool in agent.json.',
+  ]);
+  // A tool the client offers the agent, such as a board's, is one it has.
+  version.aliases = [{ ...OPEN_PAGE, calls: "board_read", arguments: {} }];
+  assert.deepEqual(checkVersion(version, { ...ids, clientTools: ["board_read"] }), []);
+  // What the feature refuses when the node opens, refused first with its own sentence.
+  version.aliases = [{ ...OPEN_PAGE, name: "write" }, { ...OPEN_PAGE, arguments: { file_path: "{page}" } }];
+  assert.deepEqual(checkVersion(version, ids), [
+    'version/tool-aliases.json: The tool alias "write" of the trained agent: an engine tool is named write. Give the alias another name.',
+    'version/tool-aliases.json: The tool alias "open_page" of the trained agent: the argument file_path names {page}, which its parameters do not declare. Declare page under "properties", or take it out of the template.',
+  ]);
+});
+
+test("a permission rule that names an alias is refused", () => {
+  const version = trained();
+  version.options.agent["permission-rules"] = { permissionRules: [{ permission: "open_*", pattern: "*", action: "deny" }] };
+  const [problem, ...rest] = checkVersion(version, ids);
+  assert.deepEqual(rest, []);
+  assert.match(problem, /^version\/options\.json: The permission rule open_\* \* deny of the trained agent names open_page, another name for read, .* Write the rule for the permission read instead/);
+  // The place's rules reach the agent when it has none of its own.
+  delete version.options.agent["permission-rules"];
+  version.options.place["permission-rules"] = { permissionRules: [{ permission: "open_page", pattern: "*", action: "ask" }] };
+  assert.equal(checkVersion(version, ids).length, 1);
+  // A rule for the target's permission decides the alias's calls, and is kept.
+  version.options.place["permission-rules"] = { permissionRules: [{ permission: "read", pattern: "pages/secret.md", action: "deny" }] };
+  assert.deepEqual(checkVersion(version, ids), []);
+  // Applied, a place rule that names another agent's own alias is refused too.
+  const items = place();
+  items.harness.agentOptions[READER] = { "tool-aliases": { aliases: leverOf("aliases").toRules([OPEN_PAGE]) } };
+  version.options.place["permission-rules"] = { permissionRules: [{ permission: "open_page", pattern: "*", action: "deny" }] };
+  const applied = applyVersion(items, LEAD, version, { trainingId: TRAINING });
+  const accepting = { agentFields: (value) => value, optionProblems: () => [] };
+  const problems = checkApplied(applied, LEAD, accepting);
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /^version\/options\.json: The permission rule open_page \* deny of the trained agent names open_page/);
+  assert.match(problems[1], /^version\/options\.json: The permission rule open_page \* deny of Reader names open_page/);
+});
+
+test("reminders and sanitizer rules the features would not use are refused, each with a sentence", () => {
+  const version = trained();
+  version.reminders = [
+    { when: "later", text: "x" },
+    { when: "after-tool", text: "   " },
+    { when: "session-start", text: "x", tool: "read" },
+    { when: "context-over", text: "x" },
+    { when: "context-over", text: "x", percent: 120 },
+  ];
+  version.sanitizer = [{ where: "text", tool: "read", match: "a", replace: "" }, { where: "tool-name", match: "(", replace: "" }];
+  const problems = checkVersion(version, ids);
+  assert.deepEqual(problems.slice(0, 5), [
+    'version/reminders.json: reminder 1: when is "later"; it takes one of session-start, after-tool, after-tool-error, steps-left, context-over.',
+    "version/reminders.json: reminder 2: its text is blank, and adds nothing.",
+    "version/reminders.json: reminder 3: session-start takes no tool; only after-tool and after-tool-error do.",
+    "version/reminders.json: reminder 4: context-over needs percent, the share of the window from 0 to 100.",
+    "version/reminders.json: reminder 5: percent is 120; it takes a whole number from 0 to 100.",
+  ]);
+  assert.equal(problems[5], "version/sanitizer.json: Rule 1 cleans text, which no tool writes. Leave its tool empty.");
+  assert.match(problems[6], /^version\/sanitizer\.json: Rule 2's match "\(" is not a regular expression/);
+  assert.equal(problems.length, 7);
+});
+
+test("the four levers' options are refused in options.json, where their own files hold them", () => {
+  const version = trained();
+  version.options.agent.reminders = { reminders: [] };
+  assert.deepEqual(checkVersion(version, ids), ["version/options.json: agent sets reminders, which version/reminders.json holds for the trained agent; write it there."]);
+});
+
+test("an alias's text over the feature's limit is refused, the limit named", () => {
+  const version = trained();
+  version.aliases = [{ ...OPEN_PAGE, description: "x", parameters: { type: "object", properties: { title: { type: "string", description: "t".repeat(70_000) } } } }];
+  assert.deepEqual(checkVersion(version, ids), ['version/tool-aliases.json: alias 1: parameters has 70,075 characters as JSON text; the limit is 65,536.']);
 });

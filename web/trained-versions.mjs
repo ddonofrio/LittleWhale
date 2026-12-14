@@ -6,7 +6,8 @@
 // other model nothing is found, so the agent runs as it is. A version that no longer validates is not applied, and a
 // warn note says why. Several trainings in one node each bring only what their version changes of the place (its
 // options, its swarm's launches and limits); a change another training applied first sets otherwise is refused. The
-// effort and sampling a version gives its agents are set on the definition by `finish`, for those agents only. A
+// effort and sampling a version gives its agents are set on the definition by `finish`, for those agents only; the
+// version's tool texts, reminders, sanitizer rules and tool aliases are its agent's own options (`applyVersion`). A
 // person's runs and a training's runs go through this one path (run-nodes.mjs), so what was measured is what runs.
 // Every function here is pure but `trainingsThatApply` and `toolLibrary`, which read the home and the repository.
 import { join } from "node:path";
@@ -71,12 +72,14 @@ export function subagentModelOf(harness) {
  *   other trainings a later run of the node applies
  * @param {Map<string, string>} input.library  the tool library, path → id (`toolLibrary`)
  * @param {{ check: (definition: object) => { problems: object[] } }} input.engine  checks a version's options
+ * @param {string[]} [input.clientTools]  the names of the tools the client offers the run, such as a board's: a tool
+ *   alias of a version may call one
  * @returns {{ harness: object, swarms: object[], agents: object[], toolIds: Map<string, string>,
  *   finish: (definition: object) => object, notes: { level: string, text: string }[],
  *   applied: { trainingId: string, agentId: string, modelKey: string }[],
  *   refused: { trainingId: string, agentId: string, modelKey: string, problems: string[] }[] }}
  */
-export function applyTrainings({ workflowId, harness, swarms, agents, toolIds, workflowModel = null, listings = {}, trainings, library, engine }) {
+export function applyTrainings({ workflowId, harness, swarms, agents, toolIds, workflowModel = null, listings = {}, trainings, library, engine, clientTools = [] }) {
   const notes = [];
   const applied = [];
   const refused = [];
@@ -103,7 +106,7 @@ export function applyTrainings({ workflowId, harness, swarms, agents, toolIds, w
       continue;
     }
     const swarm = harness.swarmIds.map((id) => swarms.find((item) => item.id === id)).find((item) => item?.agents.some((member) => member.agentId === agent.id));
-    const versionProblems = checkVersion(found.version, { toolPaths, members: swarm.agents.map((member) => member.agentId) });
+    const versionProblems = checkVersion(found.version, { toolPaths, members: swarm.agents.map((member) => member.agentId), toolIds: library, clientTools });
     if (versionProblems.length) {
       refuse(versionProblems);
       continue;

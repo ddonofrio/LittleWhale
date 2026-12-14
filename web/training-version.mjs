@@ -1,18 +1,34 @@
 // A trained version: what Agent training changes around a model, kept as a small folder of files that the adjuster
 // edits with its file tools and the trainer reads back. Each file is one lever (`LEVERS`): the trained agent's prompt,
-// its fields, the harness's options for the place and for the agent, its swarm, and the helpers it is split into.
+// its fields, the harness's options for the place and for the agent, its swarm, the helpers it is split into, each
+// tool's texts as it reads them, reminders, the rules that clean what the model writes, and tools made to its measure.
 // A version never changes a saved item: `applyVersion` returns copies of the place's items with the version applied.
 //
 //   { prompt: "<text>",
 //     agent: { toolDescription, tools: ["<library path>"], effort: "<level>" | null, sampling: { temperature, ... } },
 //     options: { agent: { "<feature>": { "<option>": value } }, place: { "<feature>": { "<option>": value } } },
 //     swarm: { launches: ["<agent id>" | "<helper slug>"], parallel, serial, memory: { "<memory type>": "<access>" } },
-//     helpers: { "<slug>": { prompt: "<text>", agent: { name, toolDescription, tools, effort, sampling, options } } } }
+//     helpers: { "<slug>": { prompt: "<text>", agent: { name, toolDescription, tools, effort, sampling, options } } },
+//     toolTexts: { "<tool id>": { description, parameters: { "<name>": "<text>" } } },
+//     reminders: [{ when, text, tool?, percent? }], sanitizer: [{ where, tool?, match, replace }],
+//     aliases: [{ name, description, parameters: <JSON Schema>, calls, arguments: { "<target argument>": "<template>" }, replaces }] }
+//
+// The last four are levers the engine has as features (`FEATURE_LEVERS`): each file is translated into its feature's
+// flat rules and applied as the trained agent's own option of that feature.
 //
 // Every function here is pure but `readVersion` and `writeVersion`, which touch only the folder they are given.
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
+import outputSanitizer from "../engine/features/output-sanitizer/feature.mjs";
+import { ruleProblems as sanitizerProblems, WHERE } from "../engine/features/output-sanitizer/rules.mjs";
+import { aliasRuleProblems } from "../engine/features/permission-rules/rule.mjs";
+import reminders from "../engine/features/reminders/feature.mjs";
+import { WHEN } from "../engine/features/reminders/rules.mjs";
+import toolAliases from "../engine/features/tool-aliases/feature.mjs";
+import { declarationOf, readAliases } from "../engine/features/tool-aliases/rules.mjs";
+import toolTexts from "../engine/features/tool-texts/feature.mjs";
+import { families } from "../engine/tools/index.mjs";
 import { promptText } from "./public/agent.js";
 import { normalizeHarness } from "./public/harness.js";
 import { SCALE } from "./public/reasoning-effort.js";
@@ -53,6 +69,192 @@ const SWARM_FIELDS = {
     required: Object.fromEntries(MEMORY_TYPES.map((type) => [type.id, `one of ${["none", ...type.access].join(", ")}`])) },
 };
 const OPTIONS_FIELDS = { agent: OPTION_MAP, place: OPTION_MAP };
+
+const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
+const REMINDER_FIELDS = {
+  when: { check: isText, what: `one of ${WHEN.join(", ")}` },
+  text: { check: isText, what: "the text the model reads" },
+  tool: { check: isText, what: "a tool's id", optional: true },
+  percent: { check: isNumber, what: "a whole number from 0 to 100", optional: true },
+};
+const SANITIZER_FIELDS = {
+  where: { check: isText, what: `one of ${WHERE.join(", ")}` },
+  tool: { check: isText, what: "the name a call gives its tool", optional: true },
+  match: { check: isText, what: "a regular expression, as a text" },
+  replace: { check: isText, what: "the text each match is replaced with" },
+};
+const ALIAS_FIELDS = {
+  name: { check: isText, what: "the tool's name the model is offered" },
+  description: { check: isText, what: "what the model reads about the tool" },
+  parameters: { check: isObject, what: 'a JSON Schema whose type is "object", as an object' },
+  calls: { check: isText, what: "the id of a tool the agent has" },
+  arguments: { check: isObject, what: 'an object of the target\'s argument names to templates such as "pages/{title}.md"' },
+  replaces: { check: (value) => typeof value === "boolean", what: "true or false" },
+};
+
+/**
+ * The value of a JSON file of the version that holds a list of rules, each an object whose fields `spec` gives
+ * (field → { check, what, optional? }): a value that is not a list, an unknown field, a missing one, and a value of
+ * the wrong kind are each a sentence naming the rule by its number.
+ */
+function readItems(file, text, { noun, example, spec }) {
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    return { value: null, problems: [`version/${file} is not valid JSON: ${error.message}.`] };
+  }
+  if (!Array.isArray(value)) return { value: null, problems: [`version/${file} must hold a JSON list, such as ${example}.`] };
+  const problems = [];
+  value.forEach((item, index) => {
+    const at = `version/${file}: ${noun} ${index + 1}`;
+    if (!isObject(item)) return problems.push(`${at} must be an object.`);
+    for (const key of Object.keys(item)) {
+      if (!Object.hasOwn(spec, key)) problems.push(`${at} has no field ${key}: its fields are ${Object.keys(spec).join(", ")}.`);
+    }
+    for (const [key, field] of Object.entries(spec)) {
+      if (!Object.hasOwn(item, key)) {
+        if (!field.optional) problems.push(`${at}: ${key} is missing; it is ${field.what}.`);
+      } else if (!field.check(item[key])) problems.push(`${at}: ${key} must be ${field.what}.`);
+    }
+  });
+  return { value: problems.length ? null : value, problems };
+}
+
+/** The value of tool-texts.json: tool id → `{ description?, parameters? }`, each text checked for its kind. */
+function readToolTexts(file, text) {
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    return { value: null, problems: [`version/${file} is not valid JSON: ${error.message}.`] };
+  }
+  if (!isObject(value)) return { value: null, problems: [`version/${file} must hold one JSON object, such as { "read": { "description": "...", "parameters": { "file_path": "..." } } }.`] };
+  const problems = [];
+  for (const [tool, entry] of Object.entries(value)) {
+    const at = `version/${file}: ${tool}`;
+    if (!isObject(entry)) {
+      problems.push(`${at} must be an object of description and parameters.`);
+      continue;
+    }
+    const keys = Object.keys(entry);
+    if (!keys.length) problems.push(`${at} holds no text: give it a description, parameters, or both, or take it out.`);
+    for (const key of keys) if (key !== "description" && key !== "parameters") problems.push(`${at} has no field ${key}: its fields are description, parameters.`);
+    if (Object.hasOwn(entry, "description") && !isText(entry.description)) problems.push(`${at}: description must be a text.`);
+    if (Object.hasOwn(entry, "parameters") && !(isObject(entry.parameters) && Object.values(entry.parameters).every(isText))) problems.push(`${at}: parameters must be an object of parameter names to texts.`);
+  }
+  return { value: problems.length ? null : value, problems };
+}
+
+/** The moments whose reminders name the tool they follow. */
+const AFTER_CALL = ["after-tool", "after-tool-error"];
+
+/**
+ * The four levers the engine has as features, each a file of the version applied as the trained agent's own option
+ * of that feature: `toRules` turns the file's value into the feature's flat rules, `fromRules` turns the rules back
+ * (version 0 is made so from the place). The option's rules are the agent's whole value: the version holds what the
+ * agent has, its own rules or else the place's.
+ */
+export const FEATURE_LEVERS = [
+  {
+    key: "toolTexts",
+    file: "tool-texts.json",
+    feature: toolTexts,
+    option: "toolTexts",
+    noun: "rule",
+    toRules: (texts) =>
+      Object.entries(texts).flatMap(([tool, entry]) => [
+        ...(entry.description === undefined ? [] : [{ tool, parameter: "", text: entry.description }]),
+        ...Object.entries(entry.parameters ?? {}).map(([parameter, text]) => ({ tool, parameter, text })),
+      ]),
+    fromRules: (rules) => {
+      const texts = {};
+      for (const { tool, parameter, text } of rules) {
+        const entry = (texts[tool] ??= {});
+        if (parameter) (entry.parameters ??= {})[parameter] = text;
+        else entry.description = text;
+      }
+      return texts;
+    },
+  },
+  {
+    key: "reminders",
+    file: "reminders.json",
+    feature: reminders,
+    option: "reminders",
+    noun: "reminder",
+    toRules: (list) => list.map((item) => ({ when: item.when, text: item.text, tool: item.tool ?? "", percent: item.percent ?? 0 })),
+    fromRules: (rules) =>
+      rules.map((rule) => ({ when: rule.when, text: rule.text, ...(AFTER_CALL.includes(rule.when) && rule.tool ? { tool: rule.tool } : {}), ...(rule.when === "context-over" ? { percent: rule.percent } : {}) })),
+  },
+  {
+    key: "sanitizer",
+    file: "sanitizer.json",
+    feature: outputSanitizer,
+    option: "rules",
+    noun: "rule",
+    toRules: (list) => list.map((item) => ({ where: item.where, tool: item.tool ?? "", match: item.match, replace: item.replace })),
+    fromRules: (rules) => rules.map((rule) => ({ where: rule.where, ...(rule.tool ? { tool: rule.tool } : {}), match: rule.match, replace: rule.replace })),
+  },
+  {
+    key: "aliases",
+    file: "tool-aliases.json",
+    feature: toolAliases,
+    option: "aliases",
+    noun: "alias",
+    toRules: (list) => list.map((item) => ({ name: item.name, description: item.description, parameters: JSON.stringify(item.parameters), calls: item.calls, arguments: JSON.stringify(item.arguments), replaces: item.replaces })),
+    fromRules: (rules) => rules.map((rule) => ({ name: rule.name, description: rule.description, parameters: JSON.parse(rule.parameters), calls: rule.calls, arguments: JSON.parse(rule.arguments), replaces: rule.replaces })),
+  },
+];
+
+/** The four levers by their key. */
+const BY_KEY = Object.fromEntries(FEATURE_LEVERS.map((lever) => [lever.key, lever]));
+
+/** The feature's option a lever is applied as, with its rules' fields. */
+const optionOf = (lever) => lever.feature.options.find((option) => option.id === lever.option);
+
+/** The tool ids of the engine's families: an alias may not take one as its name. */
+const FAMILY_TOOL_IDS = families.flatMap((family) => family.tools.map((tool) => tool.id));
+
+/** A tool's id from its library path, as harnessDefinition takes it: the library's id, else the file's name. */
+const idOf = (toolIds, path) => toolIds.get(path) ?? path.split("/").pop().replace(/\.json$/, "").replaceAll("-", "_");
+
+/** An agent's value of a feature's option, its own over the place's, as the engine's compile reads it. */
+const valueOf = (own, place, feature, option) => own?.[feature]?.[option] ?? place?.[feature]?.[option];
+const ruleList = (value) => (Array.isArray(value) ? value.filter(isObject) : []);
+const permissionRules = (value) => ruleList(value).filter((rule) => isText(rule.permission));
+
+/**
+ * What is wrong with one agent's aliases and the permission rules it runs under: each rule that the feature refuses
+ * when the node opens, an alias whose target the agent does not have (when `offered` is known), and a permission
+ * rule that names an alias by its own name, which the permission-rules feature refuses when the node opens.
+ */
+function aliasChecks({ aliasRules, aliasFile, offered = null, rules, rulesFile, who }) {
+  const { aliases, problems } = readAliases(ruleList(aliasRules), { agent: { name: who }, toolIds: [...FAMILY_TOOL_IDS, ...(offered ?? [])] });
+  const out = problems.map((problem) => `version/${aliasFile}: ${problem}`);
+  for (const alias of offered ? aliases : []) {
+    if (!offered.includes(alias.calls)) out.push(`version/${aliasFile}: the tool alias "${alias.name}" calls ${alias.calls}, which ${who} does not have; its tools are ${offered.join(", ")}. Make it call one of them, or give the agent that tool in ${aliasFile === "tool-aliases.json" ? "agent.json" : aliasFile}.`);
+  }
+  const declarations = Object.fromEntries(aliases.map((alias) => [alias.name, declarationOf(alias)]));
+  out.push(...aliasRuleProblems(permissionRules(rules), declarations, who).map((problem) => `version/${rulesFile}: ${problem}`));
+  return out;
+}
+
+/** What is wrong with the reminders of reminders.json beyond their shape, each naming the reminder by its number. */
+function reminderChecks(list) {
+  const problems = [];
+  list.forEach((item, index) => {
+    const at = `version/reminders.json: reminder ${index + 1}`;
+    if (!WHEN.includes(item.when)) return problems.push(`${at}: when is "${item.when}"; it takes one of ${WHEN.join(", ")}.`);
+    if (!item.text.trim()) problems.push(`${at}: its text is blank, and adds nothing.`);
+    if (item.tool !== undefined && !AFTER_CALL.includes(item.when)) problems.push(`${at}: ${item.when} takes no tool; only ${AFTER_CALL.join(" and ")} do.`);
+    if (item.when !== "context-over") {
+      if (item.percent !== undefined) problems.push(`${at}: ${item.when} takes no percent; only context-over does.`);
+    } else if (item.percent === undefined) problems.push(`${at}: context-over needs percent, the share of the window from 0 to 100.`);
+    else if (!Number.isInteger(item.percent) || item.percent < 0 || item.percent > 100) problems.push(`${at}: percent is ${item.percent}; it takes a whole number from 0 to 100.`);
+  });
+  return problems;
+}
 
 /**
  * The value of a JSON file of the version, checked for its shape against `spec` (field → { check, what, fields?,
@@ -127,6 +329,42 @@ export const LEVERS = [
     shape: `\`{ "launches": ["<agent id>" | "<helper slug>"], "parallel": 1, "serial": 4, "memory": { ${MEMORY_IDS.map((id) => `"${id}": "<access>"`).join(", ")} } }\`. A helper of helpers/ can always be launched.`,
     limits: `launches names agents of the place's swarm or helpers; parallel ${LIMITS.parallel.min} to ${LIMITS.parallel.max}; serial ${LIMITS.serial.min} to ${LIMITS.serial.max}; access none, read, write or readwrite (dialogue: none or read).`,
     read: (text, file) => readJson(file, text, SWARM_FIELDS),
+    write: json,
+  },
+  {
+    file: "tool-texts.json",
+    key: "toolTexts",
+    lever: "Each tool's description, and its parameters', as this agent reads them; other agents keep the library's.",
+    shape: '`{ "<tool id>": { "description": "...", "parameters": { "<name>": "..." } } }`, either text left out to keep the library\'s; a parameter inside another is named with dots (`todos.content`).',
+    limits: "A tool the agent is not offered changes nothing.",
+    read: (text, file) => readToolTexts(file, text),
+    write: json,
+  },
+  {
+    file: "reminders.json",
+    key: "reminders",
+    lever: "Texts of your own put before the model at a chosen moment: the session's start, after a call or a failed one, few steps left, the context past a share of the window.",
+    shape: `\`[ { "when": "after-tool", "text": "...", "tool": "<tool id>" } ]\`, \`when\` one of ${WHEN.join(", ")}; \`tool\` only after a call (left out: every tool); \`percent\` only for context-over.`,
+    limits: "steps-left needs the step limit's stepsLeftNotice; where a text after a call goes is nudges.noticePlacement in options.json.",
+    read: (text, file) => readItems(file, text, { noun: "reminder", example: '[ { "when": "session-start", "text": "..." } ]', spec: REMINDER_FIELDS }),
+    write: json,
+  },
+  {
+    file: "sanitizer.json",
+    key: "sanitizer",
+    lever: "Rules that clean what the model writes before it is read: its text, a call's tool name, or a call's arguments as written.",
+    shape: `\`[ { "where": "${WHERE.join(" | ")}", "tool": "<name>", "match": "<regex>", "replace": "..." } ]\`, in order; \`tool\` only for a call (left out: every tool).`,
+    limits: "match is a JavaScript regular expression, every match replaced; replace takes $1.",
+    read: (text, file) => readItems(file, text, { noun: "rule", example: '[ { "where": "text", "match": "<regex>", "replace": "" } ]', spec: SANITIZER_FIELDS }),
+    write: json,
+  },
+  {
+    file: "tool-aliases.json",
+    key: "aliases",
+    lever: "Tools made to the model's measure: a tool under the name and parameters the model reaches for, whose call runs a tool the agent has.",
+    shape: '`[ { "name": "open_page", "description": "...", "parameters": { "type": "object", "properties": { "title": { "type": "string" } } }, "calls": "<tool id>", "arguments": { "file_path": "pages/{title}.md" }, "replaces": true } ]`; `replaces` leaves the target out of the tools offered.',
+    limits: "calls names a tool the agent has; name 1 to 64 letters, digits, - or _, no engine tool's; a permission rule names the target's permission, never the alias.",
+    read: (text, file) => readItems(file, text, { noun: "alias", example: '[ { "name": "...", "description": "...", "parameters": {}, "calls": "...", "arguments": {}, "replaces": false } ]', spec: ALIAS_FIELDS }),
     write: json,
   },
   {
@@ -250,12 +488,17 @@ export async function readVersion(folder, levers = LEVERS) {
  * Every check of a version that the server's validators would make without a sentence, made first with one: each
  * tool path against the tool library, each launch against the swarm's members and the version's helpers, each text
  * and count against its limit, the limit named. Pure; the version is one `readVersion` read without problems.
+ * The four levers of the engine's features are checked too: each file's rules as the feature reads them, its texts
+ * against the feature's limits, an alias whose target the agent does not have, and a permission rule that names an
+ * alias by its own name (the engine refuses both when the node opens).
  * @param {object} version
- * @param {{ toolPaths: Set<string>, members: Iterable<string> }} place  the tool library's paths, and the agent ids
- *   of the place's swarm (the swarm the trained agent belongs to)
+ * @param {{ toolPaths: Set<string>, members: Iterable<string>, toolIds?: Map<string, string>, clientTools?: string[] }} place
+ *   the tool library's paths; the agent ids of the place's swarm (the swarm the trained agent belongs to); the tool
+ *   library's path → id, by which an alias names its target (without it, a tool's id is its file's name, as
+ *   harnessDefinition falls back to); and the names of the tools the client offers the place, such as a board's
  * @returns {string[]}
  */
-export function checkVersion(version, { toolPaths, members }) {
+export function checkVersion(version, { toolPaths, members, toolIds = new Map(), clientTools = [] }) {
   const problems = [];
   const memberIds = [...members];
   const length = (file, field, text, limit) => {
@@ -299,6 +542,53 @@ export function checkVersion(version, { toolPaths, members }) {
     const takes = ["none", ...type.access];
     if (!takes.includes(access)) problems.push(`version/swarm.json: memory.${type.id} is "${access}"; it takes ${takes.join(", ")}.`);
   }
+
+  // The four levers the engine has as features, each the trained agent's own option, held by its own file.
+  for (const lever of FEATURE_LEVERS) {
+    if (version.options.agent[lever.feature.id]?.[lever.option] !== undefined) {
+      problems.push(`version/options.json: agent sets ${lever.feature.id}, which version/${lever.file} holds for the trained agent; write it there.`);
+    }
+  }
+  problems.push(...reminderChecks(version.reminders));
+  problems.push(...sanitizerProblems(BY_KEY.sanitizer.toRules(version.sanitizer)).map((problem) => `version/sanitizer.json: ${problem.text}`));
+  for (const lever of FEATURE_LEVERS) {
+    const fields = optionOf(lever).fields.filter((field) => field.maxLength !== undefined);
+    lever.toRules(version[lever.key]).forEach((rule, index) => {
+      for (const field of fields) {
+        if (typeof rule[field.id] === "string" && rule[field.id].length > field.maxLength) {
+          const asJson = isText(version[lever.key][index][field.id]) ? "" : " as JSON text";
+          problems.push(`version/${lever.file}: ${lever.noun} ${index + 1}: ${field.id} has ${count(rule[field.id].length)} characters${asJson}; the limit is ${count(field.maxLength)}.`);
+        }
+      }
+    });
+  }
+  const launches = version.swarm.launches.length > 0 || slugs.length > 0;
+  const offered = (tools, own) => [...new Set([...tools, ...(own && launches ? [TOOLS.subagent] : [])].map((path) => idOf(toolIds, path))), ...clientTools];
+  const place = version.options.place;
+  problems.push(
+    ...aliasChecks({
+      aliasRules: BY_KEY.aliases.toRules(version.aliases),
+      aliasFile: "tool-aliases.json",
+      offered: offered(version.agent.tools, true),
+      rules: valueOf(version.options.agent, place, "permission-rules", "permissionRules"),
+      rulesFile: "options.json",
+      who: "the trained agent",
+    }),
+  );
+  for (const slug of slugs) {
+    const own = version.helpers[slug].agent.options;
+    const file = `helpers/${slug}/agent.json`;
+    problems.push(
+      ...aliasChecks({
+        aliasRules: valueOf(own, place, "tool-aliases", "aliases"),
+        aliasFile: own["tool-aliases"]?.aliases !== undefined ? file : "options.json",
+        offered: offered(version.helpers[slug].agent.tools, false),
+        rules: valueOf(own, place, "permission-rules", "permissionRules"),
+        rulesFile: own["permission-rules"]?.permissionRules !== undefined ? file : "options.json",
+        who: `the helper ${slug}`,
+      }),
+    );
+  }
   return problems;
 }
 
@@ -314,10 +604,19 @@ export function checkVersion(version, { toolPaths, members }) {
  */
 export function startVersion({ agent, swarm, harness, prompts, model }) {
   const member = swarm.agents.find((item) => item.agentId === agent.id);
+  const own = harness.agentOptions?.[agent.id] ?? {};
+  const agentOptions = structuredClone(own);
+  for (const lever of FEATURE_LEVERS) {
+    const feature = lever.feature.id;
+    if (!agentOptions[feature]) continue;
+    delete agentOptions[feature][lever.option];
+    if (!Object.keys(agentOptions[feature]).length) delete agentOptions[feature];
+  }
+  const levers = Object.fromEntries(FEATURE_LEVERS.map((lever) => [lever.key, lever.fromRules(structuredClone(valueOf(own, harness.options, lever.feature.id, lever.option) ?? []))]));
   return {
     prompt: agent.prompts.map((item) => promptText(item, prompts.get(item.path)).trim()).filter(Boolean).join("\n\n"),
     agent: { toolDescription: agent.toolDescription ?? "", tools: [...agent.tools], effort: model?.effort ?? null, sampling: {} },
-    options: { agent: structuredClone(harness.agentOptions?.[agent.id] ?? {}), place: structuredClone(harness.options ?? {}) },
+    options: { agent: agentOptions, place: structuredClone(harness.options ?? {}) },
     swarm: {
       launches: swarm.subagents?.enabled ? [...swarm.subagents.agentIds] : [],
       parallel: swarm.subagents?.parallel ?? LIMITS.parallel.default,
@@ -325,6 +624,7 @@ export function startVersion({ agent, swarm, harness, prompts, model }) {
       memory: structuredClone(member.memory),
     },
     helpers: {},
+    ...levers,
   };
 }
 
@@ -395,6 +695,10 @@ export function applyVersion({ harness, swarms, agents }, agentId, version, { tr
 
   const agentOptions = structuredClone(harness.agentOptions ?? {});
   agentOptions[agentId] = mergeOptions(agentOptions[agentId], version.options.agent);
+  for (const lever of FEATURE_LEVERS) {
+    const feature = lever.feature.id;
+    agentOptions[agentId][feature] = { ...agentOptions[agentId][feature], [lever.option]: lever.toRules(version[lever.key]) };
+  }
   for (const slug of slugs) {
     if (Object.keys(version.helpers[slug].agent.options).length) agentOptions[helperIds.get(slug)] = structuredClone(version.helpers[slug].agent.options);
   }
@@ -435,6 +739,19 @@ export function checkApplied(applied, agentId, { agentFields, optionProblems }) 
     const match = /^agentOptions(?:\["([^"]+)"\]|\.([^.[]+))/.exec(problem.path);
     const owner = match?.[1] ?? match?.[2];
     problems.push(`version/${helperFiles.get(owner) ?? "options.json"}: ${problem.message}`);
+  }
+  // A permission rule that names an alias by its own name stops the node from opening, for any agent of the place:
+  // the version's place rules reach every agent without rules of its own, and its aliases are the trained agent's.
+  const { options, agentOptions } = applied.harness;
+  const slugs = new Map(Object.entries(applied.helpers).map(([slug, id]) => [id, slug]));
+  for (const member of swarm.agents) {
+    const own = agentOptions?.[member.agentId];
+    const helper = helperFiles.get(member.agentId);
+    const who = member.agentId === agentId ? "the trained agent" : helper ? `the helper ${slugs.get(member.agentId)}` : (applied.agents.find((item) => item.id === member.agentId)?.name ?? member.agentId);
+    const aliasRules = valueOf(own, options, "tool-aliases", "aliases");
+    if (!ruleList(aliasRules).length) continue;
+    const rulesFile = helper && own?.["permission-rules"]?.permissionRules !== undefined ? helper : "options.json";
+    problems.push(...aliasChecks({ aliasRules, aliasFile: member.agentId === agentId ? "tool-aliases.json" : helper ?? "options.json", rules: valueOf(own, options, "permission-rules", "permissionRules"), rulesFile, who }));
   }
   return problems;
 }
