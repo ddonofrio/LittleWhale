@@ -1,0 +1,11 @@
+# The board tools' refusals name the wrong value and offer the right ones
+
+In a real run a small model doing the Architect's job called `ticket_create` fourteen times with `dependsOn` values such as `["T-1-3"]`: it had invented ids of the form `T-1-<n>` for the tickets it had just created under T-1. Each call was refused with `dependsOn is a list of ticket ids, such as ["T-3"].`, which was true and did not say which value was wrong, why, or where the right ids were, so the model sent the same kind of value again. A note asked `on: "parent"` for a story was refused the same way and repeated in later runs.
+
+Every refusal of [`web/board-tools.mjs`](../../web/board-tools.mjs) was gone through with one rule: a refusal names the value that is wrong, says in a few words why, and offers a right value from the board's state.
+
+- **An id that is no ticket of the board** is said as `<parameter>: "<value>" is not a ticket of this board.`, every wrong value at once, followed by the tickets the caller could mean, by id and title, at most ten and the rest counted: for `dependsOn`, the tickets under the caller's story (an idle run: the open stories); for `board_read`'s `ticket`, the caller's ticket and the tickets under it; for `also`, the open tickets the caller created. `also` is now checked before anything is cancelled.
+- **The other refusals** name what was given: a parameter a tool does not take (`ticket_finish has no parameter actor: …`), a verdict or a kind it does not know, a value that is not text (`not a list`), arguments that are not an object, `on` naming another ticket (with where the call can go), and a list longer than its limit (with its length).
+- **Done instead of refused**, where the call has one evident meaning and harms nothing: a single id given for `dependsOn` or `also` is a list of one; a repeated id counts once; `ticket` given to `ticket_note`, `ticket_finish`, or `ticket_ask` as the current ticket's own id is dropped; `on` given as the parent's id or the ticket's own id means `parent` or no `on`; and `on: "parent"` for a ticket with no parent writes the note, or sends the questions, on the ticket itself, and the answer says so.
+
+[`web/tests/board-tools.test.mjs`](../../web/tests/board-tools.test.mjs) has the measured calls and one assertion per refusal changed.

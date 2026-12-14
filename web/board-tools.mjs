@@ -5,8 +5,12 @@
 // `ticket_ask` on the parent) that is a checked parameter. A ticket a team creates is a user story in parts, each a
 // parameter of `ticket_create`, written as its description by board-messages.mjs `ticketText`. Every call's arguments are checked and bounded here; then the change goes
 // through the boards API's `act`, the one authority, whose rules (web/public/board.js) answer a refusal the model
-// reads as it is. A model pays for every word of a description in every call, and every optional parameter is a way
-// to go wrong, so both are kept few. The person is "the person" in every answer, whatever name the interface shows
+// reads as it is. A refusal of this module names the value that is wrong, says in a few words why, and offers what a
+// right value is from the board's state (for an id that is no ticket, the tickets the caller could mean), so that the
+// next call can be right without guessing; a wrong call with one evident meaning that harms nothing is done instead
+// (a single id for a list, a ticket named by its own id, a note "on the parent" of a ticket that has none, on the
+// ticket itself, said in the answer). A model pays for every word of a description in every call, and every optional
+// parameter is a way to go wrong, so both are kept few. The person is "the person" in every answer, whatever name the interface shows
 // for it: a model that read "You" could take itself for the person. What a team writes on the board (a ticket's title
 // and description, a note, a question) is kept with its paths made relative to the project's root (`relativePaths`):
 // a team reads the board from its own folder, a work folder that is gone once its ticket is merged, or the person's
@@ -37,7 +41,8 @@ const FAILED = "The board could not be read just now. End your turn with one lin
 const CUT = "… (cut)";
 const NO_TICKET = "You have no current ticket: you were woken with nothing open. Read the board with board_read, and create stories with ticket_create.";
 const ID_PROPERTY = { type: "string", description: "A ticket id, such as T-3." };
-const IDS_REFUSAL = (name) => `${name} is a list of ticket ids, such as ["T-3"].`;
+/** How many tickets a refusal offers by id and title; the rest are counted. */
+const OFFERED = 10;
 /** How an operation a work folder was left in half way is abandoned: the workspaces' own command, or null for none. */
 const abortOf = (what) => (Object.hasOwn(ABORTS, what) ? `git ${ABORTS[what].join(" ")}` : null);
 /**
@@ -149,6 +154,8 @@ export function boardToolDeclarations(types) {
 
 /** The parameters each tool takes, as said to a model that gave another. */
 const TAKES = Object.fromEntries(boardToolDeclarations([]).map((tool) => [tool.name, Object.keys(tool.parameters.properties)]));
+/** The tools that always work on the current ticket, so that the ticket named by its own id means nothing more. */
+const ON_CURRENT = ["ticket_note", "ticket_finish", "ticket_ask"];
 
 const list = (items) => (items.length < 3 ? items.join(" and ") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`);
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -161,14 +168,52 @@ const refuse = (text) => {
   throw new Refused(text);
 };
 
-/** A list of ticket ids, trimmed, each once, at most `limit`; null when left out or empty, as small models fill it. */
+/** A value a model gave, as a refusal names it: a text in quotes, anything else as JSON, cut short. */
+const shown = (value) => cut(typeof value === "string" ? `"${value}"` : (JSON.stringify(value) ?? String(value)), 60);
+/** What kind of value a model gave, in a word or two. */
+const kindOf = (value) => (Array.isArray(value) ? "a list" : value === null ? "null" : typeof value === "object" ? "an object" : `a ${typeof value}`);
+/** Tickets offered in a refusal, by id and title, at most `OFFERED`, the rest counted. */
+function offered(tickets) {
+  const named = tickets.slice(0, OFFERED).map((ticket) => `${ticket.id} "${ticket.title}"`);
+  return tickets.length > OFFERED ? `${named.join(", ")}, and ${tickets.length - OFFERED} more` : list(named);
+}
+/** The story a ticket is under: its topmost ancestor, or itself. */
+function storyOf(byId, ticket) {
+  let story = ticket;
+  for (const seen = new Set(); story.parent && byId.has(story.parent) && !seen.has(story.id); story = byId.get(story.parent)) seen.add(story.id);
+  return story;
+}
+/** Every ticket under a ticket, at any depth, in the order they were created. */
+const under = (state, id) => {
+  const found = [];
+  for (let ids = [id]; ids.length;) {
+    const next = state.tickets.filter((item) => ids.includes(item.parent) && !found.includes(item));
+    found.push(...next);
+    ids = next.map((item) => item.id);
+  }
+  return found.sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)));
+};
+/** The open stories, the latest first, as the board's overview lists them. */
+const openStories = (state) => state.tickets.filter((item) => !item.parent && !CLOSED.includes(roleOf(item.column))).sort((a, b) => b.arrival - a.arrival);
+
+/**
+ * A list of ticket ids, trimmed, each once, at most `limit`; null when left out or empty, as small models fill it. A
+ * single id is a list of one, its evident meaning. Ids are checked against the board by their caller.
+ */
 function idsArg(args, name, limit) {
   const value = args[name];
   if (value === undefined || value === null || (Array.isArray(value) && !value.length)) return null;
-  if (!Array.isArray(value) || !value.every((id) => typeof id === "string" && TICKET_ID.test(id.trim()))) refuse(IDS_REFUSAL(name));
-  if (value.length > limit) refuse(`${name} lists at most ${limit} tickets.`);
-  return [...new Set(value.map((id) => id.trim()))];
+  const given = typeof value === "string" ? [value] : value;
+  if (!Array.isArray(given)) refuse(`${name} is a list of ticket ids, such as ["T-3"], not ${shown(value)}.`);
+  const ids = [...new Set(given.map((id) => (typeof id === "string" ? id.trim() : id)))];
+  if (ids.length > limit) refuse(`${name} lists at most ${limit} tickets; yours lists ${ids.length}.`);
+  return ids;
 }
+
+/** The values of `ids` that are no ticket of the board: not an id, or an id nothing has. */
+const notTickets = (state, ids) => ids.filter((id) => typeof id !== "string" || !TICKET_ID.test(id) || !state.tickets.some((item) => item.id === id));
+/** A refusal of `name`'s values that are no ticket of the board, followed by `offer`, what the caller could mean. */
+const notTicketsRefusal = (name, wrong, offer) => `${name}: ${list(wrong.map(shown))} ${wrong.length === 1 ? "is not a ticket" : "are not tickets"} of this board. ${offer}`;
 
 /**
  * Why a verdict of advance must wait, from `uncommitted`'s answer: an operation left half way, or files not committed.
@@ -199,13 +244,13 @@ function textArg(args, name, limit, required) {
     if (required) refuse(`${name} is required.`);
     return null;
   }
-  if (typeof value !== "string") refuse(`${name} must be text.`);
+  if (typeof value !== "string") refuse(`${name} must be text, not ${kindOf(value)}.`);
   if (value.length > limit) refuse(`${name} has at most ${limit} characters; yours has ${value.length}. Shorten it.`);
   return value.trim();
 }
 
-/** A call's arguments as an object: as the engine gives them, or JSON text of one. */
-function argsOf(raw) {
+/** A call's arguments as an object: as the engine gives them, or JSON text of one. `tool` names the example. */
+function argsOf(raw, tool) {
   let args = raw === undefined ? {} : raw;
   if (typeof args === "string") {
     try {
@@ -214,8 +259,8 @@ function argsOf(raw) {
       args = null;
     }
   }
-  if (!isObject(args)) refuse("The arguments must be an object, such as {\"text\": \"...\"}.");
-  return args;
+  if (!isObject(args)) refuse(`The arguments must be an object, such as {"${TAKES[tool][0]}": "..."}, not ${shown(raw)}.`);
+  return { ...args };
 }
 
 /**
@@ -245,14 +290,16 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
       if (!run?.board?.id) refuse("This run is not on a board, so it has no board tools.");
       const tool = call?.tool;
       if (!TOOL_NAMES.includes(tool)) refuse(`There is no board tool ${String(tool).slice(0, 64)}. The tools are: ${TOOL_NAMES.join(", ")}.`);
-      const args = argsOf(call.arguments);
+      const args = argsOf(call.arguments, tool);
       const context = await contextOf(run);
       // The run's verdict ended its work on the ticket: the board may be read, not written.
       if (context.over && tool !== "board_read") refuse(`Your work on ${context.ticket.id} is over. End your turn with one line.`);
+      // A tool that works on the current ticket, given that ticket's own id as `ticket`: what it does anyway.
+      if (ON_CURRENT.includes(tool) && context.ticket && typeof args.ticket === "string" && args.ticket.trim() === context.ticket.id) delete args.ticket;
       const extra = Object.keys(args).find((name) => !TAKES[tool].includes(name));
       if (extra !== undefined) {
         const where = tool === "board_read" ? "" : context.ticket ? ` It always works on your current ticket, ${context.ticket.id}, as ${nameOf(context.board, context.actor)}.` : ` It always works as ${nameOf(context.board, context.actor)}.`;
-        refuse(`${tool} takes only ${list(TAKES[tool])}.${where}`);
+        refuse(`${tool} has no parameter ${cut(extra, 40)}: it takes only ${list(TAKES[tool])}.${where}`);
       }
       const text = await TOOLS[tool](context, args, { run });
       return { text, isError: false };
@@ -332,18 +379,56 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
       return lines.join("\n");
     }
     const byId = new Map(state.tickets.map((item) => [item.id, item]));
-    let story = ticket;
-    for (const seen = new Set(); story.parent && byId.has(story.parent) && !seen.has(story.id); story = byId.get(story.parent)) seen.add(story.id);
+    const story = storyOf(byId, ticket);
     const under = [story];
     for (let index = 0; index < under.length; index += 1) under.push(...state.tickets.filter((item) => item.parent === under[index].id && !under.includes(item)));
     lines.push(`Your ticket: ${ticket.id}. Its story, ${story.id}, and the tickets under it:`, ...bounded(under.map((item) => line(board, item))));
     return lines.join("\n");
   }
 
+  /** What a caller that names no ticket of the board could mean: its own ticket and those under it, or the open stories. */
+  function ownOffer({ state, ticket }) {
+    if (!ticket) return storiesOffer(state);
+    const below = state.tickets.filter((item) => item.parent === ticket.id);
+    return `Your ticket: ${ticket.id} "${ticket.title}"${below.length ? `; under it: ${offered(below)}` : ""}.`;
+  }
+  const storiesOffer = (state) => {
+    const stories = openStories(state);
+    return stories.length ? `Open stories: ${offered(stories)}.` : "No story is open.";
+  };
+
+  /**
+   * `dependsOn` of a new ticket: ids of tickets of the board; the rules judge the rest. A refusal names the wrong
+   * values and offers the tickets under the caller's story (an idle run: the open stories).
+   */
+  function dependsOnArg({ state, ticket }, args) {
+    const ids = idsArg(args, "dependsOn", LIMITS.dependsOn) ?? [];
+    const byId = new Map(state.tickets.map((item) => [item.id, item]));
+    const story = ticket ? storyOf(byId, ticket) : null;
+    const candidates = story ? under(state, story.id).filter((item) => roleOf(item.column) !== "cancelled") : [];
+    const offer = !story ? storiesOffer(state) : candidates.length ? `Tickets under your story ${story.id}: ${offered(candidates)}.` : `Your story ${story.id} has no tickets under it yet.`;
+    const wrong = notTickets(state, ids);
+    if (wrong.length) refuse(notTicketsRefusal("dependsOn", wrong, offer));
+    return ids;
+  }
+
+  /**
+   * The ticket `on` names: the current ticket (left out, or its own id), or its parent ("parent", or the parent's id).
+   * "parent" for a ticket with no parent means the highest ticket there is, the ticket itself: `noParent` says so.
+   * Anything else is refused with where the call can go. `doing`: "note on" or "ask about".
+   */
+  function onArg(ticket, args, doing) {
+    const on = typeof args.on === "string" ? args.on.trim() : args.on;
+    if (on === undefined || on === null || on === "" || on === ticket.id) return { target: ticket.id };
+    if (on === "parent" || (ticket.parent && on === ticket.parent)) return ticket.parent ? { target: ticket.parent } : { target: ticket.id, noParent: true };
+    return refuse(`on: ${shown(args.on)} is not a ticket you can ${doing}. Leave on out to ${doing} your ticket, ${ticket.id}${ticket.parent ? `, or give on: "parent" to ${doing} ${ticket.parent}` : ""}.`);
+  }
+
   /** One ticket whole, bounded: its fields, dependencies, children, description, and latest notes. */
-  async function whole({ boardId, board, state }, id) {
+  async function whole(context, id) {
+    const { boardId, board, state } = context;
     const ticket = await api().readTicket(boardId, id);
-    if (!ticket) refuse(`There is no ticket ${id} on this board.`);
+    if (!ticket) refuse(notTicketsRefusal("ticket", [id], ownOffer(context)));
     const byId = new Map(state.tickets.map((item) => [item.id, item]));
     const parent = ticket.parent ? byId.get(ticket.parent) : null;
     const lines = [
@@ -383,7 +468,7 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
       const words = textArg(args, "search", READ_LIMITS.search, false);
       if (id && words) refuse("Give ticket or search, not both.");
       if (id) {
-        if (!TICKET_ID.test(id)) refuse("ticket is a ticket id, such as T-3.");
+        if (notTickets(context.state, [id]).length) refuse(notTicketsRefusal("ticket", [id], ownOffer(context)));
         return whole(context, id);
       }
       return words ? search(context, words) : overview(context);
@@ -396,12 +481,7 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
       const composed = ticketText(parts, workOf(type) === "checks");
       if (composed.length > LIMITS.description) refuse(`A ticket's parts have at most ${LIMITS.description} characters in all; yours have ${composed.length}. Shorten them.`);
       const description = await written(context, composed, LIMITS.description);
-      let dependsOn = [];
-      if (args.dependsOn !== undefined && args.dependsOn !== null) {
-        if (!Array.isArray(args.dependsOn) || !args.dependsOn.every((id) => typeof id === "string" && TICKET_ID.test(id.trim()))) refuse('dependsOn is a list of ticket ids, such as ["T-3"].');
-        if (args.dependsOn.length > LIMITS.dependsOn) refuse(`dependsOn lists at most ${LIMITS.dependsOn} tickets.`);
-        dependsOn = args.dependsOn.map((id) => id.trim());
-      }
+      const dependsOn = dependsOnArg(context, args);
       // No column: the rules give the actor's own. The current ticket gives the default parent, its story.
       const { state, events } = await act(context, { type: "create", ticketType: type, title, description, dependsOn, working: context.ticket?.id ?? null });
       const created = state.tickets.find((item) => item.id === events.find((event) => event.type === "created").ticket);
@@ -420,24 +500,25 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
       const ticket = needTicket(context);
       const text = await written(context, textArg(args, "text", LIMITS.note, true), LIMITS.note);
       const kind = args.kind ?? "note";
-      if (kind !== "note" && kind !== "drift") refuse("kind is note or drift.");
-      if (args.on !== undefined && args.on !== null && args.on !== "parent") refuse('on is "parent" or left out.');
-      let target = ticket.id;
-      if (args.on === "parent") {
-        if (!ticket.parent) refuse(`${ticket.id} has no parent ticket. Leave out on to note on ${ticket.id} itself.`);
-        target = ticket.parent;
-      }
+      if (kind !== "note" && kind !== "drift") refuse(`kind is note or drift, not ${shown(kind)}.`);
+      const { target, noParent } = onArg(ticket, args, "note on");
       await act(context, { type: "note", ticket: target, kind, note: text });
-      return `Note added to ${target}.`;
+      return noParent ? `${target} has no parent ticket, so the note was added to ${target} itself.` : `Note added to ${target}.`;
     },
 
     async ticket_finish(context, args, { run }) {
       const verdict = textArg(args, "verdict", 20, true);
-      if (!VERDICTS.includes(verdict)) refuse(`verdict is one of ${VERDICTS.join(", ")}; to ask the ticket's creator, call ticket_ask.`);
+      if (!VERDICTS.includes(verdict)) refuse(`verdict ${shown(verdict)} is not one of ${VERDICTS.join(", ")}; to ask the ticket's creator, call ticket_ask.`);
       const note = await written(context, textArg(args, "note", LIMITS.note, false), LIMITS.note);
       const ticket = needTicket(context);
       const also = idsArg(args, "also", FINISH_LIMITS.also);
       if (also && verdict !== "cancel") refuse("also is only for cancel: it names other tickets you created that are cancelled with this one.");
+      // An id that is no ticket of the board is refused before anything changes, with the tickets also can name.
+      const wrong = notTickets(context.state, also ?? []);
+      if (wrong.length) {
+        const mine = context.state.tickets.filter((item) => item.creator === context.actor && item.id !== ticket.id && !CLOSED.includes(roleOf(item.column)));
+        refuse(notTicketsRefusal("also", wrong, mine.length ? `Open tickets you created: ${offered(mine)}.` : "You created no other open ticket."));
+      }
       const action = { type: verdict, ticket: ticket.id, ...(note ? { note } : {}) };
       if (verdict === "advance" && uncommitted) {
         // The rules first, so a verdict the actor may not give is told as the rules say it; then the work folder.
@@ -500,17 +581,17 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
 
     async ticket_ask(context, args) {
       const questions = await written(context, textArg(args, "questions", LIMITS.note, true), LIMITS.note);
-      if (args.on !== undefined && args.on !== null && args.on !== "parent") refuse('on is "parent" or left out.');
       const current = needTicket(context);
       const { board, state, actor } = context;
       // On the parent: the ticket the caller's ticket is under, which the rules let its holder ask about.
-      if (args.on === "parent" && !current.parent) refuse(`${current.id} has no parent ticket. Leave out on to ask about ${current.id} itself.`);
-      const ticket = args.on === "parent" ? (state.tickets.find((item) => item.id === current.parent) ?? refuse(`There is no ticket ${current.parent} on this board.`)) : current;
+      const { target, noParent } = onArg(current, args, "ask about");
+      const ticket = target === current.id ? current : (state.tickets.find((item) => item.id === target) ?? refuse(`There is no ticket ${target} on this board.`));
       if (ticket.creator === actor) refuse(`You created ${ticket.id} yourself, so there is nobody to ask. Decide, and give your verdict with ticket_finish.`);
       // One action: the questions are its note, so a refused ask leaves nothing behind. The board saves the caller's
       // context, once, when its call ends, on every ticket the call handed over, the parent included (board-pump.mjs).
       await act(context, { type: "ask", ticket: ticket.id, note: questions });
-      return `Your questions are on ${ticket.id}, sent to ${nameOf(board, ticket.creator)}. When they answer, ${ticket.id} comes back to you in this conversation. End your turn now with one line.`;
+      const where = noParent ? `${ticket.id} has no parent ticket, so your questions are on ${ticket.id} itself` : `Your questions are on ${ticket.id}`;
+      return `${where}, sent to ${nameOf(board, ticket.creator)}. When they answer, ${ticket.id} comes back to you in this conversation. End your turn now with one line.`;
     },
   };
 
