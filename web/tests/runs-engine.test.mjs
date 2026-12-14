@@ -601,6 +601,8 @@ test("an arrow that starts a new conversation closes the node, sets its trace as
   const paused = await s.until((run) => run.status === "paused");
   assert.equal(paused.messages.at(-1).text, "Paused: three answers in a row were errors. Resume the run to try again.");
   assert.deepEqual(paused.waitingOn, ["h"]);
+  // The pause is saved before the node is told to hold its scheduled tasks: wait for that call.
+  await eventually(() => fourth.held.length > 0);
   assert.deepEqual(fourth.held, [true]);
   // Resumed, the harness tries again in a new conversation.
   await s.call("POST", `/api/runs/${s.runId}/resume`);
