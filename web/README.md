@@ -65,7 +65,7 @@ The [Desktop](#desktop) table below names the file of each piece of the interfac
 
 Right-click the desktop and choose **Arrange Icons** to restore the default layout. Windows close with **Escape** and return keyboard focus to the control that opened them when it is still available.
 
-**Favorites** starts expanded directly below Workspace. Its default shortcuts are Providers, Models, Prompts, Tools, Agents, Swarms, Harnesses, Workflows, Runs, and Logs, in that order. **Build**, **Library**, **Connections**, and **Activity** start collapsed below it. Activity includes Runs, Schedules, and Logs.
+**Favorites** starts expanded directly below Workspace. Its default shortcuts are Providers, Models, Prompts, Tools, Agents, Swarms, Harnesses, Workflows, Runs, Kanban, and Logs, in that order. **Build**, **Library**, **Connections**, and **Activity** start collapsed below it. Activity includes Runs, Schedules, and Logs.
 
 Drag a favorite by its name or grip to reorder it. To add a location, open its category and click the star or drag it into Favorites. Clicking the star again removes the shortcut. Right-click a location or open a favorite's grip menu for the same actions. The menu also offers **Move Up** and **Move Down**. On a narrow window, the location button opens the same sidebar.
 

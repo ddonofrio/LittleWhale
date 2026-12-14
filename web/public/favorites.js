@@ -1,5 +1,5 @@
 // The workspace button is pinned. The locations below it can be added to Favorites.
-export const DEFAULT_FAVORITES = ["providers", "models", "prompts", "tools", "agents", "swarms", "harnesses", "workflows", "runs", "logs"];
+export const DEFAULT_FAVORITES = ["providers", "models", "prompts", "tools", "agents", "swarms", "harnesses", "workflows", "runs", "kanban", "logs"];
 
 export const LOCATION_GROUPS = [
   { label: "Build", ids: ["workflows", "kanban", "agents", "swarms", "harnesses"] },

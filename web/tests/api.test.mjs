@@ -59,12 +59,24 @@ async function callRaw(method, path, body) {
   return { status: response.status, body: await response.json() };
 }
 
+test("a fresh home has Kanban after Runs", async () => {
+  const fresh = await mkdtemp(join(tmpdir(), "littlewhale-test-"));
+  const child = await startServer(fresh, port + 5);
+  try {
+    const { favorites } = await (await fetch(`http://127.0.0.1:${port + 5}/api/desktop`)).json();
+    assert.equal(favorites[favorites.indexOf("runs") + 1], "kanban");
+  } finally {
+    child.kill();
+    await rm(fresh, { recursive: true, force: true });
+  }
+});
+
 test("desktop favorites keep their order and an empty list across independent layout edits", async () => {
   const icons = { "my-little-whale": { x: 30, y: 40 } };
   await writeFile(join(home, "desktop.json"), JSON.stringify({ icons }));
   const layout = () => call("GET", "/api/desktop").then((answer) => answer.body);
   const favorite = (method, id, body) => call(method, `/api/desktop/favorites/${id}`, body);
-  const original = ["providers", "models", "prompts", "tools", "agents", "swarms", "harnesses", "workflows", "runs", "logs"];
+  const original = ["providers", "models", "prompts", "tools", "agents", "swarms", "harnesses", "workflows", "runs", "kanban", "logs"];
   assert.deepEqual(await layout(), { icons, favorites: original });
 
   await favorite("PUT", "schedules", { before: "models" });
