@@ -29,6 +29,19 @@ prompt  ->  agent  <-  tool
 - **Kanban boards.** Teams of agents that work a board of tickets: you write a story, and one team decides whether it is worth doing, one designs it and breaks it into tasks, others build each task test-first, review it, test it in a browser, and document it, one team at a time, each task on its own git branch and folder. A story is merged into your repository once you approve it. Two boards come with it: Software development, and Self-Improvement, on which LittleWhale's own teams propose and build improvements to its code ([guide](docs/boards.md)).
 - **What a run shows.** Every model call of every agent is in the run's trace. From it come tokens per second, time to first token, output split into thinking, messages, and tool calls, what fills each agent's context window, and the cost per run, harness, and agent. A turn's file changes are listed, shown as a diff, and can be reverted. An agent that needs an approval or has a question asks in the run's journal.
 
+## What it is built on
+
+LittleWhale is built by eight design maxims. Each moves a limit of small models out of the model and into the harness, so that a model is given one small thing at a time: [the maxims](docs/maxims.md), each with its sources and what speaks against it.
+
+1. [Progressive disclosure](docs/maxims.md#progressive-disclosure): a short index first, and only the branch that is needed.
+2. [Focus](docs/maxims.md#focus): the minimum of context and of instructions, for one task.
+3. [Limits from construction](docs/maxims.md#limits-from-construction): an agent is kept in its job by its role and its tools, not by one more instruction.
+4. [The mould of every lead](docs/maxims.md#the-mould-of-every-lead): whoever coordinates does not touch.
+5. [Order from rules](docs/maxims.md#order-from-rules): work moves by events, in an order that emerges from a few rules; finish before starting.
+6. [The one who asked judges](docs/maxims.md#the-one-who-asked-judges): only a ticket's creator closes it, and neither side of a review has the last word.
+7. [The attention snapshot](docs/maxims.md#the-attention-snapshot): an agent that asked is called again in the context it asked from.
+8. [Agent training](docs/maxims.md#agent-training): an agent is unbridled until it is trained for the model it runs on.
+
 ## Small models first
 
 A large model recovers from its own mistakes. A small one writes a tool call as text in its own dialect, breaks the JSON, repeats the same call, announces what it will do instead of doing it, and fills its context window in a few steps. A harness for small models does that work for the model. In LittleWhale each repair is a feature that can be read, tested, and switched:

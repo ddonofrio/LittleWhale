@@ -23,6 +23,7 @@ This guide describes the present: what a user sees and does now. A change to the
 | Scheduled tasks, the Schedules view, log files | [schedules-and-logs.md](schedules-and-logs.md) |
 | A file in the home folder, a reset | [data.md](data.md) |
 | A new error a user meets, or a fix for a known one | [troubleshooting.md](troubleshooting.md) |
+| A design maxim, or how LittleWhale follows one | [maxims.md](maxims.md) |
 
 Rules:
 

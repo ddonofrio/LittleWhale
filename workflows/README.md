@@ -36,6 +36,8 @@ Each folder under `vendor/` models, in LittleWhale's terms, what one project shi
 
 ## Adding one
 
+A workflow of LittleWhale's own is designed by [the maxims LittleWhale is built by](../docs/maxims.md): read them before you write one.
+
 1. Write the workflow as a JSON file in `littlewhale/<group>/`, in the shape the API takes (`web/README.md`, "Saved layout"). A new group is a new subfolder, shown as a folder of its own; another project's workflow goes in `vendor/<project>/`. A new project's folder holds its license and a `VENDORED.md`, as the others do, and the project needs an agent, a swarm, a harness, and a workflow, each in its kind's `vendor/<project>/`: the catalog test "each project has agents, swarms, harnesses, and workflows" lists the projects by name, so add it there too.
 2. Give it a fixed id of its own: 36 characters of lowercase hexadecimal digits and hyphens, or the server leaves the file out. LittleWhale's own take a prefix per group and kind, such as `1e0a0230-0000-4000-8000-0000000000NN` for the Kanban teams' workflows, numbered from 1 ([`boards/littlewhale/README.md`](../boards/littlewhale/README.md#ids)); no other predefined item may have it.
 3. Run `node --test web/tests/catalog.test.mjs`. It checks that the id and the name are unique (the name within its folder), that every harness it names exists, and that it keeps its arrows as saved. A Kanban board's team is checked further, as [`boards/littlewhale/README.md`](../boards/littlewhale/README.md#the-teams) says.

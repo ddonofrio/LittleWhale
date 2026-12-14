@@ -18,6 +18,8 @@ The organization is still open; folders can be added, renamed, or moved freely, 
 
 ## Prompt files
 
+A prompt of LittleWhale's own is written by [the maxims LittleWhale is built by](../docs/maxims.md): read them before you write one.
+
 A prompt file starts with front matter, followed by the prompt text:
 
 ```markdown

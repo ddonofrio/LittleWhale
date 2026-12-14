@@ -17,6 +17,8 @@ Each file holds one board in the shape the API takes, with a fixed `id` of its o
 
 ## Adding one
 
+A board and its rules are designed by [the maxims LittleWhale is built by](../docs/maxims.md): read them before you write one.
+
 1. Write the board as a JSON file in `littlewhale/`, with the columns, actors, and settings [`web/public/board.js`](../web/public/board.js) accepts, and each team actor's `workflowId` set to a predefined workflow.
 2. Give it the next fixed id, `1e0a0240-0000-4000-8000-0000000000NN`, as [`littlewhale/README.md`](littlewhale/README.md#ids) says.
 3. Add it to [`web/tests/catalog.test.mjs`](../web/tests/catalog.test.mjs): its test "the predefined boards are Software development and Self-Improvement" lists the boards by name and checks each one's actors, columns, and settings, and every id must differ from every other predefined item's.

@@ -106,4 +106,6 @@ A parameter has `name`, `type` (`string`, `integer`, `number`, `boolean`, `objec
 
 ## Adding a tool
 
+A tool's description is written by [the maxims LittleWhale is built by](../docs/maxims.md): read them before you write one.
+
 A tool is added with the engine's tool family that runs it: [Adding a tool family](../engine/DEVELOPMENT.md#adding-a-tool-family) says how its file here, its prompt, and its tests are written.

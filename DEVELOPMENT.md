@@ -36,6 +36,20 @@ A change is complete when it carries, in the same commit:
 - the **index above it**: a change that adds a main folder, or moves one, updates the README of the folder above it, as [How the repository is documented](#how-the-repository-is-documented) says;
 - one **development-log entry**, `.agents/notes/YYYY-MM-DD-short-topic.md`: a `# Title`, then what changed and why in a few sentences in the past tense, with links to the code ([how to write one](.agents/notes/README.md)).
 
+## Designing an agent, a team, or a board
+
+LittleWhale's own agents, swarms, harnesses, workflows, boards, prompts, and tool descriptions are made by [the maxims LittleWhale is built by](docs/maxims.md). Read that page before you change one. The rules that bind the one making the change:
+
+- Put in front of a model only what it needs now, behind a short index whose lines say when to go further ([progressive disclosure](docs/maxims.md#progressive-disclosure)).
+- Give each agent one task, with the minimum of context and of instructions, and review it by what it did of its task and what it did beyond it ([focus](docs/maxims.md#focus)).
+- Keep an agent in its job by its role and its tools, and explain its role rather than adding a prohibition ([limits from construction](docs/maxims.md#limits-from-construction)).
+- A lead asks its collaborators and produces its own deliverable; it does not touch ([the mould of every lead](docs/maxims.md#the-mould-of-every-lead)).
+- Write a board's rules about a ticket or its creator, never about a named role ([order from rules](docs/maxims.md#order-from-rules), [the one who asked judges](docs/maxims.md#the-one-who-asked-judges)).
+- Keep an asker's saved context for the return of what it asked ([the attention snapshot](docs/maxims.md#the-attention-snapshot)).
+- Correct an agent for a model in general terms that name neither the case nor its answer ([agent training](docs/maxims.md#agent-training)).
+
+A change that departs from a maxim says which and why under **Notes** in its pull request.
+
 ## How the repository is documented
 
 A reader, a person or an agent, first sees a short index and opens only the branch it needs. So the documentation is a tree of READMEs, and the instructions for changing a folder's code sit beside its README in a `DEVELOPMENT.md`. Two rules keep it so.

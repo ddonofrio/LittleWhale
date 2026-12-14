@@ -31,6 +31,7 @@ To change this guide, read [DEVELOPMENT.md](DEVELOPMENT.md): which page a change
 
 | Page | What it covers |
 |---|---|
+| [The maxims LittleWhale is built by](maxims.md) | The eight design maxims, each with its sources and what speaks against it. Read it before you design or change an agent, a team, a board, a prompt, or a tool's description |
 | [Data and settings on disk](data.md) | Where LittleWhale keeps your providers, items, runs, and logs, and how to reset it |
 | [Troubleshooting](troubleshooting.md) | Common problems and what to do about them |
 | [Option reference](../engine/docs/options.md) | Every harness option, with each preset's value (generated from the code) |
