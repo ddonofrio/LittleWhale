@@ -6,6 +6,8 @@ An agent is a model plus its harness: the loop it turns in, the tools it calls, 
 
 LittleWhale treats the harness as a value. Its engine, [Little Whale Harness](engine/README.md), runs one harness whose every behavior is an option, and a workflow connects as many differently configured harnesses as a job needs. People who are new to agents describe a goal and get a workflow; engineers tune every part of it.
 
+To change LittleWhale, read [DEVELOPMENT.md](DEVELOPMENT.md).
+
 ## What it is
 
 ```
@@ -78,21 +80,28 @@ npm run setup
 npm run start:web
 ```
 
-It serves a desktop in the browser at `http://127.0.0.1:5173`. Add an inference provider in **My Little Whale**, then open the **Workflow Wizard**. The [user guide](docs/README.md) starts with a [quick start](docs/quick-start.md) and describes every part of the interface. `npm test` runs the unit tests, and `npm run test:e2e` the end-to-end tests.
+It serves a desktop in the browser at `http://127.0.0.1:5173`. Add an inference provider in **My Little Whale**, then open the **Workflow Wizard**. The [user guide](docs/README.md) starts with a [quick start](docs/quick-start.md) and describes every part of the interface. How to run the tests is in [DEVELOPMENT.md](DEVELOPMENT.md#test-first).
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| [`docs/`](docs/README.md) | The user guide: a quick start and every part of the Web interface |
-| [`engine/`](engine/README.md) | Little Whale Harness, the engine that runs a harness; start at its README |
-| [`web/`](web/README.md) | The Web interface: libraries, agents, swarms, harnesses, workflows, the Wizard, Kanban boards, and runs |
-| [`tools/`](tools/README.md), [`prompts/`](prompts/README.md) | The tool and prompt libraries agents are built from |
-| `agents/`, `swarms/`, `harnesses/`, `workflows/`, `boards/` | The predefined ones, such as the Workflow Wizard's and the Kanban boards' teams |
-| [`vendor/deepseek/`](vendor/deepseek/README.md) | DeepSeek Harness, the runtime underneath, as a self-contained pnpm workspace |
-| [`vendor/kilo/`](vendor/kilo/VENDORED.md), [`vendor/unsloth/`](vendor/unsloth/VENDORED.md) | Kilo Code's and Unsloth Studio's sources, kept for reference |
-| [`.agents/notes/`](.agents/notes/README.md) | Development log |
-| [`AGENTS.md`](AGENTS.md) | Instructions for coding agents working in this repository |
+| [`docs/`](docs/README.md) | The user guide: a quick start and every part of the Web interface. Go there to learn how to use LittleWhale, or to find the page a change that users see must update. |
+| [`engine/`](engine/README.md) | Little Whale Harness, the engine that runs a harness: its modules, features, tool families, and tests. Go there to understand or change how a harness runs. |
+| [`web/`](web/README.md) | The Web interface and its server: libraries, agents, swarms, harnesses, workflows, the Wizard, Kanban boards, and runs. Go there to change what the desktop shows or the HTTP API behind it. |
+| [`tools/`](tools/README.md) | The tool library: one JSON file per tool, with the description and parameters a model receives. Go there to see or add a tool an agent can be given. |
+| [`prompts/`](prompts/README.md) | The prompt library: LittleWhale's own prompts and other projects' copies. Go there to read or change what an agent or a tool tells a model. |
+| [`agents/`](agents/README.md) | The predefined agents, such as the Workflow Wizard, Little Coder, and the Kanban boards' teams. Go there to add or change an agent that comes with LittleWhale. |
+| [`swarms/`](swarms/README.md) | The predefined swarms, which group those agents. Go there to add or change a swarm that comes with LittleWhale. |
+| [`harnesses/`](harnesses/README.md) | The predefined harnesses, each a preset with the changes its use needs. Go there to add or change a harness that comes with LittleWhale. |
+| [`workflows/`](workflows/README.md) | The predefined workflows, which put those harnesses on a canvas. Go there to add or change a workflow that comes with LittleWhale. |
+| [`boards/`](boards/README.md) | The predefined Kanban boards, and the rules a board gives a project with none of its own. Go there to add or change a board that comes with LittleWhale. |
+| [`vendor/deepseek/`](vendor/deepseek/README.md) | DeepSeek Harness, the runtime underneath, as a self-contained pnpm workspace. Go there only to change the runtime itself, following its own instructions. |
+| [`vendor/kilo/`](vendor/kilo/VENDORED.md), [`vendor/unsloth/`](vendor/unsloth/VENDORED.md) | Kilo Code's and Unsloth Studio's sources, kept for reference. Go there to check how those projects behave. |
+| [`.agents/`](.agents/README.md) | The development log and the agent skills. Go there to add the log entry a change needs, or to find a skill. |
+| `.claude/` | Claude Code's entry point: `skills` links to `.agents/skills`. Nothing is added here. |
+| [`DEVELOPMENT.md`](DEVELOPMENT.md) | How a change and its pull request are made, and how the repository is documented. Read it before changing anything. |
+| [`AGENTS.md`](AGENTS.md) | Instructions for coding agents working in this repository: the standing orders, the commit attribution, and the same index as this table. |
 
 ## Built on
 

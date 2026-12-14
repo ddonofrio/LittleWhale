@@ -5,8 +5,9 @@ LittleWhale builds and runs agentic workflows whose nodes are whole agent harnes
 ## Standing orders
 
 - **Log every development** in the [development log](.agents/notes/README.md): one entry per change that alters behavior, structure, or tooling, in the same commit.
-- **Keep the user guide current.** A change that alters what a user sees or does (a view, a form field, a button, a default, a preset, an option group, a tool family, a file LittleWhale writes) updates the matching page of the [user guide](docs/README.md) in the same commit. [Maintaining this guide](docs/README.md#maintaining-this-guide) says which page covers what.
+- **Keep the user guide current.** A change that alters what a user sees or does (a view, a form field, a button, a default, a preset, an option group, a tool family, a file LittleWhale writes) updates the matching page of the [user guide](docs/README.md) in the same commit. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) says which page covers what.
 - **One change per pull request, made as [DEVELOPMENT.md](DEVELOPMENT.md) says:** test first, with its documentation and log entry, under a title that says what the change does and a description with Problem, Change, Tests, and Notes.
+- **Keep the documentation a tree:** each folder's README is linked from the README above it, and the rules for changing a folder's code are in the `DEVELOPMENT.md` beside its README. A change that adds, moves, or renames a folder, or changes how its code is developed, keeps it so ([How the repository is documented](DEVELOPMENT.md#how-the-repository-is-documented)).
 - **Version frozen at `1.0.0`:** no version bumps, release tags, or upgrade guides until the maintainer starts SemVer releases.
 - **English only** for code, comments, documentation, records, and UI copy.
 - **Licenses stay with their code.** LittleWhale's own code is AGPL-3.0 ([LICENSE](LICENSE)). Each vendored tree keeps its own license file and notices; never relicense or strip them.
@@ -30,27 +31,23 @@ Place the trailers after a blank line at the end of the commit message. Preserve
 
 ## Repository layout
 
-```
-vendor/
-  deepseek/    DeepSeek Harness monorepo (MIT): the agent runtime, Host, Web client, Desktop app, SDKs
-  unsloth/     Unsloth Studio files (AGPL-3.0; Unsloth core is Apache-2.0): recommended sampling settings per model, and the source of its chat and agent harness, for reference
-  kilo/        Kilo Code runtime source (MIT), for reference
-prompts/       prompt library shown in the Web interface; prompts/vendor holds verbatim copies of other projects' prompts, each folder with its license; prompts/littlewhale holds LittleWhale's own
-agents/        predefined agents shown in the Web interface; agents/littlewhale holds LittleWhale's own, one subfolder per group, such as the Workflow Wizard and Little Coder
-swarms/        predefined swarms, in swarms/littlewhale
-harnesses/     predefined harnesses, in harnesses/littlewhale
-workflows/     predefined workflows, in workflows/littlewhale, such as the Workflow Wizard's, Little Coder's, and the Kanban boards' teams'
-boards/        predefined Kanban boards, in boards/littlewhale, and in boards/littlewhale/rules the rules a project with none of its own is given
-tools/         tool library shown in the Web interface, one tool per job; tools/vendor holds the tools kept as other projects define them, by category, each folder with its license; tools/littlewhale holds LittleWhale's own and merged ones; tools/consolidation.json records what became of the others
-engine/        Little Whale Harness, the engine that runs a harness; start at engine/README.md, follow engine/docs/contributing.md when changing it, and run `npm run docs` after changing a feature or a tool (it writes engine/docs/options.md and tools.md)
-docs/          the user guide: how to use LittleWhale from the Web interface (see the standing order above)
-DEVELOPMENT.md how a change and its pull request are made, for people and agents alike
-web/           the Web interface, whose runs work on the engine; `npm test` at the root runs its tests and the engine's unit tests, `npm run test:e2e` the engine's end-to-end tests and the Web's, in web/tests/e2e
-.agents/
-  notes/       development log of LittleWhale
-  skills/      agent skills; entries linking into vendor/deepseek/.agents/skills expose the DeepSeek skills
-.claude/       Claude Code entry point (skills -> ../.agents/skills)
-```
+Start at the [README](README.md); each folder's README lists the folders under it.
+
+- [`docs/`](docs/README.md): the user guide; for using LittleWhale, and for the page a change users see must update.
+- [`engine/`](engine/README.md): Little Whale Harness, the engine that runs a harness; for how a harness runs. Its [DEVELOPMENT.md](engine/DEVELOPMENT.md) covers changing it, `npm run docs` included.
+- [`web/`](web/README.md): the Web interface and its server; for the desktop, its views, and the HTTP API.
+- [`tools/`](tools/README.md): the tool library, one tool per job; for what a model is told about a tool.
+- [`prompts/`](prompts/README.md): the prompt library, LittleWhale's own and other projects' copies; for what an agent or a tool tells a model.
+- [`agents/`](agents/README.md): the predefined agents, such as the Workflow Wizard and Little Coder; to add or change one.
+- [`swarms/`](swarms/README.md): the predefined swarms, which group agents; to add or change one.
+- [`harnesses/`](harnesses/README.md): the predefined harnesses, presets with changes; to add or change one.
+- [`workflows/`](workflows/README.md): the predefined workflows, harnesses on a canvas; to add or change one.
+- [`boards/`](boards/README.md): the predefined Kanban boards and a project's default rules; to add or change one.
+- [`vendor/deepseek/`](vendor/deepseek/README.md), [`vendor/kilo/`](vendor/kilo/VENDORED.md), [`vendor/unsloth/`](vendor/unsloth/VENDORED.md): DeepSeek Harness, the runtime underneath, changed only by its own rules (see below); Kilo Code's and Unsloth Studio's sources, to check how they behave.
+- [`.agents/`](.agents/README.md): the development log and the agent skills; for the log entry a change needs.
+- `.claude/`: Claude Code's entry point; `skills` links to `.agents/skills`.
+
+The rules for changing a folder's code are in the `DEVELOPMENT.md` beside its README; [DEVELOPMENT.md](DEVELOPMENT.md) at the root says how a change and its pull request are made.
 
 LittleWhale's own packages and applications will live at the root, next to `vendor/`, and consume the vendored workspaces as dependencies.
 

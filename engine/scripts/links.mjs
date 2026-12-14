@@ -1,10 +1,24 @@
 // The relative links of Markdown documents and where they lead: each link outside code, and whether its file
 // exists and, for a link into a Markdown file with `#anchor`, whether that file has the heading. links.test.mjs
-// runs it over the engine's documents. It reads files only; it follows no web address.
+// runs it over the repository's own documents. It reads files only; it follows no web address.
 
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { anchorOf } from "./docs.mjs";
+import { dirname, join, resolve } from "node:path";
+import { REPOSITORY, anchorOf } from "./docs.mjs";
+
+/**
+ * The repository's own files, those git tracks and those it would track, relative to its root with `/`, outside
+ * vendor/ and present on disk.
+ * @returns {string[]}
+ */
+export function ownFiles() {
+  const listed = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: REPOSITORY, encoding: "utf8" });
+  return listed
+    .split("\n")
+    .filter((path) => path && !path.startsWith("vendor/") && existsSync(join(REPOSITORY, path)))
+    .sort();
+}
 
 /**
  * A Markdown text without its fenced code blocks and code spans, each replaced by blanks of the same lines, so

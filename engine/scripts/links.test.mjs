@@ -1,32 +1,65 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { REPOSITORY } from "./docs.mjs";
-import { anchorsOf, brokenLinks, linksOf } from "./links.mjs";
+import { anchorsOf, brokenLinks, linksOf, ownFiles } from "./links.mjs";
 
-/** The documents whose links must lead somewhere: the engine's, the user guide's, and the tool library's and Web interface's READMEs. */
-async function documentsToCheck() {
-  const files = [];
-  for (const folder of ["engine", "docs"]) {
-    const root = join(REPOSITORY, folder);
-    const entries = await readdir(root, { recursive: true, withFileTypes: true });
-    files.push(
-      ...entries
-        .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
-        .map((entry) => join(entry.parentPath, entry.name))
-        .filter((path) => !relative(root, path).split(/[\\/]/).includes("node_modules"))
-        .sort(),
-    );
-  }
-  return [...files, join(REPOSITORY, "tools/README.md"), join(REPOSITORY, "web/README.md")];
+/**
+ * The Markdown files of the repository's own whose links are not checked, each with the reason. A path that ends in
+ * `/` stands for everything under it; `keep` names the files under it that are checked all the same.
+ */
+const NOT_CHECKED = [
+  // vendor/ is left out by ownFiles(): each vendored tree keeps its own documents and rules.
+  {
+    path: ".agents/notes/",
+    keep: [".agents/notes/README.md"],
+    reason: "the log entries are a record of the past and keep the links they had when they were written",
+  },
+  {
+    path: "prompts/",
+    keep: ["prompts/README.md", "prompts/vendor/deepseek-harness/VENDORED.md", "prompts/vendor/kilo/VENDORED.md", "prompts/vendor/unsloth-studio/VENDORED.md", "prompts/littlewhale/tools/NOTICE.md"],
+    reason:
+      "prompts are text given to models, and those under prompts/vendor/ are other projects' text kept verbatim, whose example links (path/to/file.ts) lead nowhere on purpose; the folder's README, provenance notes and notice are documents and are checked",
+  },
+  {
+    path: "boards/littlewhale/rules/",
+    keep: [],
+    reason: "the rules a board writes into another project that has none: their links are read from that project, not from this folder",
+  },
+  {
+    path: "CLAUDE.md",
+    keep: [],
+    reason: "a symbolic link to AGENTS.md, which is checked; checking both would report each broken link twice",
+  },
+];
+
+/** Whether NOT_CHECKED leaves a file, relative to the repository's root with `/`, out. */
+function notChecked(path) {
+  return NOT_CHECKED.some((rule) => (rule.path.endsWith("/") ? path.startsWith(rule.path) : path === rule.path) && !rule.keep.includes(path));
 }
 
-test("every relative link of the engine's documents leads somewhere", async () => {
-  const broken = (await documentsToCheck()).flatMap((file) => brokenLinks(file));
+/**
+ * The documents whose links must lead somewhere: every Markdown file of the repository's own that git tracks or
+ * would track, outside vendor/, less those NOT_CHECKED names.
+ */
+function documentsToCheck() {
+  return ownFiles()
+    .filter((path) => path.endsWith(".md") && !notChecked(path))
+    .map((path) => join(REPOSITORY, path));
+}
+
+test("every relative link of the repository's own documents leads somewhere", () => {
+  const broken = documentsToCheck().flatMap((file) => brokenLinks(file));
   const report = broken.map((link) => `${relative(REPOSITORY, link.file)}:${link.line}: ${link.target}: ${link.problem}`).join("\n");
   assert.equal(broken.length, 0, `Links that lead nowhere; fix the link or the heading it names:\n${report}`);
+});
+
+test("every file NOT_CHECKED names still exists", () => {
+  const files = new Set(ownFiles());
+  const gone = NOT_CHECKED.flatMap((rule) => [rule.path, ...rule.keep]).filter((path) => (path.endsWith("/") ? ![...files].some((file) => file.startsWith(path)) : !files.has(path)));
+  assert.deepEqual(gone, [], "engine/scripts/links.test.mjs: remove from NOT_CHECKED the paths that are gone");
 });
 
 test("links in code are not followed, and web addresses are not checked", () => {

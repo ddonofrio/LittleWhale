@@ -1,4 +1,4 @@
-# Boards
+# LittleWhale's boards
 
 The Kanban boards that come with LittleWhale, and the rules a project is given when it has none. The server reads each board here through `readBuiltins("boards")` ([`web/builtins.mjs`](../../web/builtins.mjs)) and lists it before the user's own, read-only and ready to duplicate; a board's settings, source, and the workflow of each team are the user's to change ([`web/boards-api.mjs`](../../web/boards-api.mjs)). A board's shape and rules are those of [`web/public/board.js`](../../web/public/board.js).
 

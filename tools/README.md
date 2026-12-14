@@ -102,4 +102,8 @@ The same categories in every project, so their tools can be compared. A tool goe
 
 A parameter has `name`, `type` (`string`, `integer`, `number`, `boolean`, `object`, `array<string>`, `"a" \| "b"` for an enum, …), `required`, `description` (verbatim; `""` when the schema has none), and optionally `default`, and for an `object` LittleWhale's own tools pass on, `additionalProperties`. A nested field is named by its path: `edits[].oldText`, `options.timeout`.
 
-`README.md`, `VENDORED.md`, `consolidation.json`, and license files do not show in the view.
+`README.md`, `VENDORED.md`, `consolidation.json`, and license files do not show in the view. Each folder under `vendor/` names its source in its `VENDORED.md` ([DeepSeek Harness](vendor/deepseek-harness/VENDORED.md), [Kilo Code](vendor/kilo/VENDORED.md), [Unsloth Studio](vendor/unsloth-studio/VENDORED.md)).
+
+## Adding a tool
+
+A tool is added with the engine's tool family that runs it: [Adding a tool family](../engine/DEVELOPMENT.md#adding-a-tool-family) says how its file here, its prompt, and its tests are written.

@@ -1,13 +1,13 @@
 # Developing LittleWhale
 
-How a change to LittleWhale is made and published, so that every pull request reads the same whoever wrote it: a person, a coding agent, or the teams of LittleWhale's own [Self-Improvement](docs/self-improvement.md) board. [AGENTS.md](AGENTS.md) holds the standing orders and the commit attribution; [engine/docs/contributing.md](engine/docs/contributing.md) holds the rules for code under `engine/`. This page is about the change itself and its pull request.
+How a change to LittleWhale is made and published, so that every pull request reads the same whoever wrote it: a person, a coding agent, or the teams of LittleWhale's own [Self-Improvement](docs/self-improvement.md) board. [AGENTS.md](AGENTS.md) holds the standing orders and the commit attribution. A folder with development rules of its own has a `DEVELOPMENT.md` beside its README: [engine/DEVELOPMENT.md](engine/DEVELOPMENT.md) for the engine, [web/DEVELOPMENT.md](web/DEVELOPMENT.md) for the Web interface, and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the user guide. This page is about the change itself and its pull request.
 
 ## One change
 
 A pull request holds **one change**: one bug fixed, one gap closed, one behavior added. A reviewer can read it in one sitting, and it can be reverted alone.
 
 - Change only what the change needs. No refactor, rename, or reformatting on the way.
-- Never edit `vendor/`. Never edit a generated document by hand (`engine/docs/options.md`, `engine/docs/tools.md`, the counts table of `engine/README.md`): run `npm run docs`.
+- Never edit `vendor/`. Never edit a generated document by hand (`engine/docs/options.md`, `engine/docs/tools.md`, the counts table of `engine/README.md`, the lists of `engine/features/README.md` and `engine/tools/README.md`): run `npm run docs`.
 - A change that grows past a few files of code is two changes: publish the first, then the second.
 
 ## Test first
@@ -32,8 +32,30 @@ Unit tests are `<name>.test.mjs` beside the code under `engine/`, and `web/tests
 A change is complete when it carries, in the same commit:
 
 - its **tests**;
-- the **documentation of the present**: the module's `README.md` when it describes the behavior, and the page of the [user guide](docs/README.md#maintaining-this-guide) when a user sees the change;
+- the **documentation of the present**: the module's `README.md` when it describes the behavior, and the page of the [user guide](docs/DEVELOPMENT.md) when a user sees the change;
+- the **index above it**: a change that adds a main folder, or moves one, updates the README of the folder above it, as [How the repository is documented](#how-the-repository-is-documented) says;
 - one **development-log entry**, `.agents/notes/YYYY-MM-DD-short-topic.md`: a `# Title`, then what changed and why in a few sentences in the past tense, with links to the code ([how to write one](.agents/notes/README.md)).
+
+## How the repository is documented
+
+A reader, a person or an agent, first sees a short index and opens only the branch it needs. So the documentation is a tree of READMEs, and the instructions for changing a folder's code sit beside its README in a `DEVELOPMENT.md`. Two rules keep it so.
+
+**The tree of READMEs.**
+
+1. A README lists the folders directly under it that a reader may need: each one's name, a link to its README, and one line that says what the folder holds and when to go there. The root README names `docs/`, links `docs/README.md`, and leaves the guide's pages to it.
+2. A main folder, one that a README above names, has a README of its own. A folder whose whole content the line above already says needs none, and is named without a link.
+3. What a README names exists, and a folder that has a README is never named without the link to it.
+4. A folder's README says what the folder holds, how it is laid out, and how to add an item to it.
+5. An index goes one level down: it describes the folders directly under it and leaves their content to their own READMEs.
+
+**`DEVELOPMENT.md` beside the README.**
+
+1. The instructions for changing a folder's code (its conventions, its tests, and its commands) are in a `DEVELOPMENT.md` in that folder, never in its README or in a page of another name.
+2. A README with a `DEVELOPMENT.md` beside it says so near its top, with a link.
+3. A `DEVELOPMENT.md` is the one way in to its folder's development instructions. It may link a longer page about one part of the work, with a line saying when to read it.
+4. This page is about a change and its pull request; a folder's `DEVELOPMENT.md` is about that folder's code and links this page.
+
+Neither rule applies under `vendor/`, where each tree keeps its own, nor to [`boards/littlewhale/rules/DEVELOPMENT.md`](boards/littlewhale/rules/DEVELOPMENT.md), which is the rules file a board gives to another project. [`engine/scripts/readme-tree.test.mjs`](engine/scripts/readme-tree.test.mjs), run by `npm test`, checks that each README is linked from the README above it, that each `DEVELOPMENT.md` is linked from the README beside it, that no `contributing.md` exists, that [AGENTS.md](AGENTS.md#repository-layout) and the root [README](README.md#repository-layout) name the same folders, and that the root README names every top-level folder.
 
 ## The pull request
 

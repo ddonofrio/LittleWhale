@@ -46,4 +46,4 @@ Files without front matter, and `README.md` and `VENDORED.md`, do not show in th
 
 ## Vendored prompts
 
-Each folder under `vendor/` is a verbatim copy from another project and keeps that project's license file and a `VENDORED.md` that names the source commit. These copies are a reference: they do not change what LittleWhale or the vendored code sends, and must be refreshed by hand when their source changes.
+Each folder under `vendor/` is a verbatim copy from another project and keeps that project's license file and a `VENDORED.md` that names the source commit ([DeepSeek Harness](vendor/deepseek-harness/VENDORED.md), [Kilo Code](vendor/kilo/VENDORED.md), [Unsloth Studio](vendor/unsloth-studio/VENDORED.md)). [`littlewhale/tools/NOTICE.md`](littlewhale/tools/NOTICE.md) names the projects whose tool descriptions LittleWhale's own prompts adapt, with their licenses. These copies are a reference: they do not change what LittleWhale or the vendored code sends, and must be refreshed by hand when their source changes.
