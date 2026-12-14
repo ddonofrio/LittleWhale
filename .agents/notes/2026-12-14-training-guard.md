@@ -1,0 +1,10 @@
+# The guard that refuses a training change naming a case
+
+Agent training changes an agent in general terms only: a change may name the agent's job in its place, never the set's kind of work, one problem, or its answer, since the kept version applies to all the agent's work with that model. [`web/training-guard.mjs`](../../web/training-guard.mjs) is the mechanical check of that rule, a pure module the trainer will call on every change before it is measured.
+
+- **What it takes.** The texts a change adds (`addedLines` gives each run of added lines in a row as one text, so a removed line is never read and a phrase is found across line breaks), every problem of the set with its text, its reference outputs and its files' names, the set's kind, and the general texts: the place's own texts, the adjuster's, and the repository's `prompts/`, `tools/` and `docs/`. No word list was added; `vocabulary` builds the general one once for many checks.
+- **What it flags.** A word (letters and digits, lower-cased, accents taken off) of any problem or of the kind that no general text has, also when written in two or three pieces or letter by letter, joined across spaces or one hyphen and never across punctuation; and a run of six words copied from one problem's material or the kind that no general text has, quoted as one run where runs overlap. The set's kind counts as particular, never as general.
+- **What it answers.** `{flags, refusal}`: each flag quotes the change's own words as written, and the refusal names those words only, never the problem they came from.
+- **What it cannot catch.** A paraphrase or a synonym, a number written another way (digits are in the general texts), a word the general texts happen to hold, a word split by punctuation or a line break, and a phrase cut in two by lines the change keeps between its halves. Those are left to the measure on the problems kept aside and, later, to the judge's reading of each change.
+
+Tests: [`web/tests/training-guard.test.mjs`](../../web/tests/training-guard.test.mjs).
