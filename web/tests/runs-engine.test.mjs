@@ -12,7 +12,10 @@ import { families } from "../../engine/tools/index.mjs";
 import { normalizeHarness } from "../public/harness.js";
 import { normalizeSwarm } from "../public/swarm.js";
 import { normalizeWorkflow } from "../public/workflow.js";
-import { CLIENT, cannotStart, engineNodeId } from "../run-nodes.mjs";
+import { CLIENT, cannotStart, createRunNodes, engineNodeId } from "../run-nodes.mjs";
+import { modelKey } from "../public/model-key.js";
+import { startVersion } from "../training-version.mjs";
+import { indexKey } from "../training-store.mjs";
 import { BOARD_NO_ANSWER, BOARD_RUN_OPTIONS, boardHarness, runsApi } from "../runs-api.mjs";
 
 const PROVIDER = { id: "11111111-1111-4111-8111-111111111111", kind: "custom", name: "Local", baseURL: "http://127.0.0.1:9/v1", apiKey: "", api: "openai" };
@@ -143,7 +146,7 @@ function standInEngine({ missingSessions = new Set() } = {}) {
 }
 
 /** The runs API over a temporary home, the stand-in engine, and saved items the test gives. */
-async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow = WORKFLOW, workflowOptions = {}, home: given = null, clientTools, harness = HARNESS } = {}) {
+async function setUp(t, { engine = standInEngine(), agents = [AGENT], swarms = [SWARM], workflow = WORKFLOW, workflowOptions = {}, home: given = null, clientTools, harness = HARNESS, trainings = new Map() } = {}) {
   const home = given ?? (await mkdtemp(join(tmpdir(), "littlewhale-runs-")));
   let writing = Promise.resolve();
   const api = runsApi({
@@ -160,7 +163,7 @@ async function setUp(t, { engine = standInEngine(), agents = [AGENT], workflow =
     },
     serialize: (task) => (writing = writing.catch(() => {}).then(task)),
     readWorkflows: async () => [workflow],
-    runtimeContext: async () => ({ harnesses: [harness], swarms: [SWARM], agents, providers: [PROVIDER], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => ({}), workflowOptions }),
+    runtimeContext: async () => ({ harnesses: [harness], swarms, agents, providers: [PROVIDER], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => ({}), workflowOptions, trainings }),
     engine: async () => engine,
     ...(clientTools ? { clientTools } : {}),
   });
@@ -1234,4 +1237,161 @@ test("the runs handler stops a run as its Stop button does, and answers why it c
   assert.equal(stopped.run.status, "stopped");
   assert.match((await s.api.stop(id)).error, /has ended|already stopped/);
   assert.equal((await s.api.stop("00000000-0000-4000-8000-00000000ffff")).error, "No such run.");
+});
+
+/** The workflow's model a training was made for, and another one. */
+const TRAINED_MODEL = { providerId: PROVIDER.id, modelId: "acme/Tiny-Coder-7B", name: "Tiny Coder", vendor: "Acme", providerName: "Local", effort: null };
+const OTHER_MODEL = { ...TRAINED_MODEL, modelId: "acme/other-model", name: "Other" };
+const UNMODELLED = { ...AGENT, models: [] };
+/** A training of the Coder for the trained model, whose version is `change` over the Coder as it is. */
+function trainingOfCoder(change = {}, agent = UNMODELLED, harness = HARNESS) {
+  const start = startVersion({ agent, swarm: SWARM, harness, prompts: new Map(), model: null });
+  const version = { ...start, prompt: "You code, as trained.", ...change, agent: { ...start.agent, ...change.agent } };
+  return new Map([[indexKey(WORKFLOW.id, AGENT.id, modelKey(TRAINED_MODEL.vendor, TRAINED_MODEL.modelId)), { training: { id: "77777777-7777-4777-8777-777777777777", name: "Coder training" }, version, problems: [] }]]);
+}
+const modelOption = (model) => ({ [WORKFLOW.id]: { model } });
+const notices = (run) => run.messages.filter((message) => message.notice).map((message) => [message.notice, message.text]);
+
+test("a run with the trained model opens on the version", async (t) => {
+  const s = await setUp(t, { agents: [UNMODELLED], workflowOptions: modelOption(TRAINED_MODEL), trainings: trainingOfCoder({ agent: { tools: ["vendor/deepseek-harness/files/write.json", "vendor/deepseek-harness/files/read.json"] } }) });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  const [coder] = node.request.definition.agents;
+  assert.equal(coder.prompt, "You code, as trained.");
+  assert.deepEqual(coder.tools, ["write", "read"]);
+  assert.deepEqual(coder.models.map((model) => model.modelId), [TRAINED_MODEL.modelId]);
+});
+
+test("a run with another model opens on the agent as it is", async (t) => {
+  const s = await setUp(t, { agents: [UNMODELLED], workflowOptions: modelOption(OTHER_MODEL), trainings: trainingOfCoder() });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  assert.equal(node.request.definition.agents[0].prompt, "You code.");
+  node.finish({ text: "Done." });
+  const run = await s.until((current) => current.turn === "u");
+  assert.deepEqual(notices(run), []);
+});
+
+test("the run shows which training applied", async (t) => {
+  const s = await setUp(t, { agents: [UNMODELLED], workflowOptions: modelOption(TRAINED_MODEL), trainings: trainingOfCoder() });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  await s.nodeOpened();
+  const run = await s.until((current) => notices(current).length === 1);
+  assert.deepEqual(notices(run), [["info", 'Coder runs as trained for Tiny Coder (training "Coder training").']]);
+});
+
+test("a version's effort and sampling reach only the trained agent's requests", async (t) => {
+  const reviewer = { ...UNMODELLED, id: "66666666-6666-4666-8666-666666666666", name: "Reviewer", prompts: [{ text: "You review." }] };
+  const pair = { ...SWARM, ...normalizeSwarm({ name: "Pair", agents: [{ agentId: AGENT.id, startOnLaunch: true }, { agentId: reviewer.id }] }, new Set([AGENT.id, reviewer.id])) };
+  const s = await setUp(t, { agents: [UNMODELLED, reviewer], swarms: [pair], workflowOptions: modelOption({ ...TRAINED_MODEL, effort: "low" }), trainings: trainingOfCoder({ agent: { effort: "high", sampling: { temperature: 0.2, topK: 20 } } }) });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  const byName = Object.fromEntries(node.request.definition.agents.map((agent) => [agent.name, agent.models[0]]));
+  // The other agent on the same model keeps the workflow's effort and the model's own sampling; the trained one gets
+  // the version's over that sampling.
+  assert.equal(byName.Reviewer.effort, "low");
+  assert.notEqual(byName.Reviewer.sampling.temperature, 0.2);
+  assert.equal(byName.Reviewer.sampling.topK, undefined);
+  assert.equal(byName.Coder.effort, "high");
+  assert.deepEqual(byName.Coder.sampling, { ...byName.Reviewer.sampling, temperature: 0.2, topK: 20 });
+});
+
+test("a version that no longer validates is not applied, with a warn note", async (t) => {
+  const s = await setUp(t, { agents: [UNMODELLED], workflowOptions: modelOption(TRAINED_MODEL), trainings: trainingOfCoder({ agent: { tools: ["vendor/deepseek-harness/files/gone.json"] } }) });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  assert.equal(node.request.definition.agents[0].prompt, "You code.");
+  const run = await s.until((current) => notices(current).length === 1);
+  assert.deepEqual(notices(run), [["warn", 'Coder runs as it is: its training "Coder training" for Tiny Coder does not apply. version/agent.json: tools names "vendor/deepseek-harness/files/gone.json", which the tool library does not hold.']]);
+});
+
+test("a version whose definition the engine refuses is not applied: the node opens on the agent as it is, with a warn note", async (t) => {
+  const s = await setUp(t, { agents: [UNMODELLED], workflowOptions: modelOption(TRAINED_MODEL), trainings: trainingOfCoder({ agent: { sampling: { temperature: 5 } } }) });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  assert.equal(node.request.definition.agents[0].prompt, "You code.");
+  assert.notEqual(node.request.definition.agents[0].models[0].sampling.temperature, 5);
+  const run = await s.until((current) => notices(current).length === 1);
+  const [[level, text]] = notices(run);
+  assert.equal(level, "warn");
+  assert.match(text, /^Coder runs as it is: its training "Coder training" for Tiny Coder does not apply\. The engine refuses the definition it makes: .*temperature/);
+});
+
+test("the saved items are unchanged after a run", async (t) => {
+  const agents = [structuredClone(UNMODELLED)];
+  const swarms = [structuredClone(SWARM)];
+  const harness = structuredClone(HARNESS);
+  const trainings = trainingOfCoder({ options: { agent: { "step-limit": { maxSteps: 9 } }, place: {} }, helpers: { checker: { prompt: "You check.", agent: { name: "Checker", toolDescription: "Checks.", tools: ["vendor/deepseek-harness/files/write.json"], effort: null, sampling: {}, options: {} } } } });
+  const before = structuredClone({ agents, swarms, harness, trainings: [...trainings.values()] });
+  const s = await setUp(t, { agents, swarms, harness, workflowOptions: modelOption(TRAINED_MODEL), trainings });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  assert.equal(node.request.definition.agents.length, 2);
+  assert.equal(node.request.definition.agentOptions[AGENT.id]["step-limit"].maxSteps, 9);
+  node.finish({ text: "Done." });
+  await s.until((current) => current.turn === "u");
+  assert.deepEqual({ agents, swarms, harness, trainings: [...trainings.values()] }, before);
+});
+
+test("a board's run with a training applied still opens with the board's options", async (t) => {
+  const pasting = { ...HARNESS, options: { "attachments-in-context": { attachmentDelivery: "inlineWithPathNote", pastedTextAsFileOverChars: 4000, cutOversizedAttachments: true } } };
+  // Version 0 holds the saved harness's value, as it holds every option of the place.
+  const trainings = trainingOfCoder({}, UNMODELLED, pasting);
+  assert.equal([...trainings.values()][0].version.options.place["attachments-in-context"].pastedTextAsFileOverChars, 4000);
+  const s = await setUp(t, { harness: pasting, workflow: TEAM, agents: [UNMODELLED], workflowOptions: modelOption(TRAINED_MODEL), trainings });
+  const launched = await s.call("POST", "/api/runs", linked());
+  const node = await eventually(() => s.engine.nodes.find((item) => item.request.id === engineNodeId(launched.value.id, "h")));
+  const { definition } = node.request;
+  assert.equal(definition.agents[0].prompt, "You code, as trained.");
+  assert.equal(definition.options["attachments-in-context"].pastedTextAsFileOverChars, null);
+  for (const own of Object.values(definition.agentOptions ?? {})) assert.equal(own["attachments-in-context"]?.pastedTextAsFileOverChars, undefined);
+});
+
+/** Open the Coder's node with `trainings` on the trained model; answers what the node told of its trainings. */
+async function trainingsOfOpenNode(t, trainings) {
+  const engine = standInEngine();
+  const folder = await mkdtemp(join(tmpdir(), "littlewhale-told-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const told = [];
+  const nodes = createRunNodes({
+    engine: async () => engine,
+    context: async () => ({ harnesses: [HARNESS], swarms: [SWARM], agents: [UNMODELLED], providers: [PROVIDER], environments: [{ id: "env", folder }], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => ({}), workflowOptions: modelOption(TRAINED_MODEL), trainings }),
+    logFolder: async () => folder,
+    onAnswer: async () => {},
+    onTrainings: async (runId, nodeId, report) => told.push([runId, nodeId, report]),
+  });
+  t.after(() => nodes.closeAll?.());
+  const run = { id: "88888888-8888-4888-8888-888888888888", workflowId: WORKFLOW.id, workflow: WORKFLOW, environmentId: "env", sessions: {} };
+  nodes.send(run, "h", { text: "Go." });
+  await eventually(() => told.length);
+  assert.deepEqual(told.map(([runId, nodeId]) => [runId, nodeId]), [[run.id, "h"]]);
+  return told[0][2];
+}
+
+test("the node tells its caller which trainings applied and which were refused", async (t) => {
+  const key = modelKey(TRAINED_MODEL.vendor, TRAINED_MODEL.modelId);
+  const training = "77777777-7777-4777-8777-777777777777";
+  assert.deepEqual(await trainingsOfOpenNode(t, trainingOfCoder()), { applied: [{ trainingId: training, agentId: AGENT.id, modelKey: key }], refused: [] });
+  // A version the engine refuses at open is refused, not applied, so a training's run is not taken for the candidate's.
+  const refused = await trainingsOfOpenNode(t, trainingOfCoder({ agent: { sampling: { temperature: 5 } } }));
+  assert.deepEqual(refused.applied, []);
+  assert.deepEqual(refused.refused.map(({ trainingId, agentId, modelKey: model }) => ({ trainingId, agentId, modelKey: model })), [{ trainingId: training, agentId: AGENT.id, modelKey: key }]);
+  assert.match(refused.refused[0].problems.join(" "), /^The engine refuses the definition it makes: .*temperature/);
+});
+
+test("a message run with its own memory scope opens on a scoped swarm id", async (t) => {
+  const engine = standInEngine();
+  const folder = await mkdtemp(join(tmpdir(), "littlewhale-scope-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const nodes = createRunNodes({
+    engine: async () => engine,
+    context: async () => ({ harnesses: [HARNESS], swarms: [SWARM], agents: [AGENT], providers: [PROVIDER], environments: [{ id: "env", folder }], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => ({}), workflowOptions: {} }),
+    logFolder: async () => folder,
+    onAnswer: async () => {},
+  });
+  t.after(() => nodes.closeAll?.());
+  const run = { id: "88888888-8888-4888-8888-888888888888", workflowId: WORKFLOW.id, workflow: WORKFLOW, environmentId: "env", memoryScope: "trial-1", sessions: {} };
+  nodes.send(run, "h", { text: "Go." });
+  for (const end = Date.now() + 10_000; Date.now() < end && !engine.nodes.length; ) await new Promise((resolve) => setTimeout(resolve, 2));
+  assert.equal(engine.nodes[0].request.definition.swarms[0].id, `${SWARM.id}.trial-1`);
 });

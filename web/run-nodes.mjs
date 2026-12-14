@@ -4,7 +4,12 @@
 // continues the session the run saved. It stays open while the run is in progress, so an interrupt stops the work
 // and keeps the runtime. What the node's events say goes to the run's logs (trace-log.mjs) and to the callbacks:
 // each answer, the session to save, each interaction and its end, and each note or notice for the user. A message sent
-// `fresh` starts a new conversation: the node closes, its trace is set aside, and it opens on a new session. A run a
+// `fresh` starts a new conversation: the node closes, its trace is set aside, and it opens on a new session. The
+// trainings that apply to the node's agents on the models they run on (the context's `trainings`) are applied in
+// memory as it opens (trained-versions.mjs): the run is told in notes, and the caller by `onTrainings`, which applied
+// and which were refused; a board's run then lays the board's options over them again, so no version undoes what a
+// board fixes. A run with a memory scope of its own
+// (`run.memoryScope`, a training's run) compiles its harnesses with it. A run a
 // board launched (`run.board`) compiles its harnesses with the board's memory scope, and the session it was launched
 // to resume (`run.resume`) opens as is or, with `fork`, on a branch of it, and offers its team the board's tools
 // (`clientTools`, board-tools.mjs), whose calls are answered here. This module knows nothing of whose turn it is:
@@ -14,6 +19,9 @@ import { appendFile, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { compactionOf, harnessDefinition, leadAgentId } from "./harness-definition.mjs";
 import { planTargetsOf } from "./public/run.js";
+import { boardHarness } from "./runs-api.mjs";
+import { applyTrainings, refusalNote, runsOn, subagentModelOf, toolLibrary } from "./trained-versions.mjs";
+import { indexKey } from "./training-store.mjs";
 import { CONVERSATIONS, UNTRACED, activityOfEvent, agentLine, setTraceAside, traceFile, traceLine } from "./trace-log.mjs";
 
 /**
@@ -58,9 +66,12 @@ export function cannotStart(problems) {
   return [`This harness cannot start: its definition has ${problems.length} problem${problems.length === 1 ? "" : "s"}.`, ...problems.map((problem) => `- ${problem.path ? `\`${problem.path}\`: ` : ""}${problem.message}`)].join("\n");
 }
 
-/** The providers a harness's agents use, by id, with the provider of the workflow's model when there is one. */
+/**
+ * The providers a harness's agents use, by id, with the provider of the workflow's model and of the harness's subagent
+ * model when there is one: their listings name the vendor that makes a model's key (trained-versions.mjs).
+ */
 function providerIdsOf(harness, swarms, agents, workflowModel = null) {
-  const ids = new Set(workflowModel ? [workflowModel.providerId] : []);
+  const ids = new Set([workflowModel?.providerId, subagentModelOf(harness)?.providerId].filter(Boolean));
   for (const swarm of swarms.filter((item) => harness.swarmIds.includes(item.id))) {
     for (const member of swarm.agents) for (const model of agents.find((agent) => agent.id === member.agentId)?.models ?? []) ids.add(model.providerId);
   }
@@ -75,11 +86,15 @@ const CLOSED_WHILE_OPENING = "The run's harnesses were closed while this one ope
  * @param {() => Promise<object>} options.engine  the server's engine; rejects when it cannot start
  * @param {(run: object) => Promise<object>} options.context  for the run whose node opens: the saved harnesses (as
  *   that run opens them), swarms, agents, providers (with keys), environments, prompts (path → text), toolIds
- *   (path → id), modelSettings, env, `listings(providerIds)`, and `workflowOptions` (workflow id → its options,
- *   whose `model` the agents without one run on)
+ *   (path → id), modelSettings, env, `listings(providerIds)`, `workflowOptions` (workflow id → its options,
+ *   whose `model` the agents without one run on), and `trainings`, the trainings that apply by `indexKey`
+ *   (trained-versions.mjs `trainingsThatApply`, or a training's candidate); none when it gives none
  * @param {(run: object) => Promise<string>} options.logFolder  the folder a run's logs go in
  * @param {(runId: string, nodeId: string, answer: {text: string, error: boolean, stopped?: boolean, sessionId: string | null}) => Promise<void>} options.onAnswer
  * @param {(runId: string, nodeId: string, sessionId: string) => Promise<void>} [options.onSession]  a node opened on this session
+ * @param {(runId: string, nodeId: string, trainings: { applied: { trainingId: string, agentId: string, modelKey: string }[], refused: { trainingId: string, agentId: string, modelKey: string, problems: string[] }[] }) => Promise<void>} [options.onTrainings]
+ *   a node opened with these trainings applied, and these refused with their sentences (trained-versions.mjs); told
+ *   before `onSession`, every time a node opens
  * @param {(runId: string, nodeId: string, request: object) => Promise<void>} [options.onInteraction]
  * @param {(runId: string, nodeId: string, interactionId: string, outcome: string) => Promise<void>} [options.onInteractionClosed]
  * @param {(runId: string, nodeId: string, notice: {level: string, text: string}) => Promise<void>} [options.onNotice]
@@ -107,6 +122,7 @@ export function createRunNodes({
   logFolder,
   onAnswer,
   onSession = async () => {},
+  onTrainings = async () => {},
   onInteraction = async () => {},
   onInteractionClosed = async () => {},
   onNotice = async () => {},
@@ -140,11 +156,42 @@ export function createRunNodes({
     const workflowModel = saved.workflowOptions?.[run.workflowId]?.model ?? null;
     const listings = await saved.listings(providerIdsOf(harness, saved.swarms, saved.agents, workflowModel));
     const runnable = new Set(engine.tools().flatMap((family) => family.tools.map((tool) => tool.id)));
-    // A board's run keeps its swarms' memory apart from the same swarms' on other boards and in the user's runs.
-    const built = harnessDefinition({ ...saved, harness, runnable, features: engine.options(), listings, mcpSecrets: saved.mcpSecrets?.[harness.id] ?? {}, workflowModel, memoryScope: run.board?.id ?? null });
-    const checked = engine.check(built.definition);
-    if (!checked.ok) throw new Error(cannotStart(checked.problems));
-    return { engine, built, checked, environment };
+    // A run with a memory scope of its own (a training's run) keeps its swarms' memory apart from every other; a
+    // board's run keeps it apart from the same swarms' on other boards and in the user's runs.
+    const build = (items) => harnessDefinition({ ...saved, ...items, runnable, features: engine.options(), listings, mcpSecrets: saved.mcpSecrets?.[harness.id] ?? {}, workflowModel, memoryScope: run.memoryScope ?? run.board?.id ?? null });
+    const asItIs = { harness, swarms: saved.swarms, agents: saved.agents, toolIds: saved.toolIds };
+    const info = (built) => built.notes.map((text) => ({ level: "info", text }));
+    // The trainings that apply to the node's agents on the models they run on, applied in memory (trained-versions.mjs).
+    const trainings = saved.trainings ?? new Map();
+    const trained = trainings.size ? applyTrainings({ workflowId: run.workflowId, ...asItIs, workflowModel, listings, trainings, library: await toolLibrary(), engine }) : null;
+    const refused = trained?.refused ?? [];
+    if (trained?.applied.length) {
+      // A board's run opens its harness with the board's options, whatever a version says (runs-api.mjs).
+      const made = build({ ...trained, harness: run.board ? boardHarness(trained.harness) : trained.harness });
+      const built = { ...made, definition: trained.finish(made.definition) };
+      const checked = engine.check(built.definition);
+      if (checked.ok) return { engine, built, checked, environment, notes: [...info(built), ...trained.notes], trainings: { applied: trained.applied, refused } };
+      // The engine refuses what the versions make: the agents run as they are, and each training applied says why.
+      const why = checked.problems.map((problem) => `${problem.path ? `${problem.path}: ` : ""}${problem.message}`);
+      const lead = "The engine refuses the definition it makes: ";
+      const plain = checkedOrThrow(build(asItIs));
+      const notes = trained.applied.map(({ agentId, modelKey }) => {
+        const agent = saved.agents.find((item) => item.id === agentId);
+        const { name } = trainings.get(indexKey(run.workflowId, agentId, modelKey)).training;
+        const model = runsOn(agent, { ...asItIs, workflowModel, listings });
+        return { level: "warn", text: refusalNote(agent.name, name, model.name, why, lead) };
+      });
+      const atOpen = trained.applied.map((item) => ({ ...item, problems: why.map((problem) => `${lead}${problem}`) }));
+      return { ...plain, notes: [...info(plain.built), ...trained.notes.filter((note) => note.level === "warn"), ...notes], trainings: { applied: [], refused: [...refused, ...atOpen] } };
+    }
+    const plain = checkedOrThrow(build(asItIs));
+    return { ...plain, notes: [...info(plain.built), ...(trained?.notes ?? [])], trainings: { applied: [], refused } };
+
+    function checkedOrThrow(built) {
+      const checked = engine.check(built.definition);
+      if (!checked.ok) throw new Error(cannotStart(checked.problems));
+      return { engine, built, checked, environment };
+    }
   }
 
   /**
@@ -152,8 +199,8 @@ export function createRunNodes({
    * nodes were closed since (a stop, a restart, a deletion), the node just opened closes again and this rejects.
    */
   async function openEntry(run, workflowNode, { fresh = false, generation }) {
-    const { engine, built, checked, environment } = await prepare(run, workflowNode);
-    const notes = [...built.notes];
+    const { engine, built, checked, environment, notes: said, trainings } = await prepare(run, workflowNode);
+    const notes = [...said];
     // A board's run offers its team the board's tools; any other run opens as it always did.
     const tools = run.board && clientTools ? await clientTools.declarations(run) : [];
     const request = { definition: built.definition, environment: { folder: environment.folder }, secrets: built.secrets, id: engineNodeId(run.id, workflowNode.id), client: tools.length ? { ...CLIENT, tools } : CLIENT };
@@ -169,7 +216,7 @@ export function createRunNodes({
       // A session the engine cannot give back, or branch: the node starts a new conversation. Any other refusal,
       // such as a malformed request, is an error, not a fresh start.
       if (error?.code !== "SESSION_UNAVAILABLE" || !sessionId) throw error;
-      notes.push(`The conversation ${sessionId} could not be continued (${error.message}), so this harness starts a new one.`);
+      notes.push({ level: "info", text: `The conversation ${sessionId} could not be continued (${error.message}), so this harness starts a new one.` });
       node = await engine.open(request);
       if (resuming) await onFreshStart(run.id, workflowNode.id, sessionId);
     }
@@ -314,8 +361,9 @@ export function createRunNodes({
       await node.close().catch(() => {});
       throw new Error(CLOSED_WHILE_OPENING);
     }
-    for (const text of notes) notice(text);
+    for (const { level, text } of notes) notice(text, level);
     if (heldRuns.has(run.id)) node.holdSchedules?.(true);
+    await onTrainings(run.id, workflowNode.id, trainings);
     await onSession(run.id, workflowNode.id, node.session);
     return entry;
   }
