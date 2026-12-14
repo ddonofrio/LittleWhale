@@ -3,11 +3,13 @@
 // View opens the run's canvas (run-view.js). A run in progress also has an icon on the desktop (desktop.js), which
 // opens the same run window. A workflow whose agents include some without a model shows its Model option there
 // (workflow-model.js): when no agent that starts on launch has a model, Launch waits until one is chosen; launching
-// keeps a model chosen in the window. web/public/run.js holds the rules of a run.
+// keeps a model chosen in the window. Beside the run's state, a dumbbell says whether the workflow is trained for that
+// model (training-mark.js): in yellow when it is not, and it blocks nothing. web/public/run.js holds the rules of a run.
 import { request } from "/api.js";
 import { iconItem, onOpen } from "/finder-items.js";
 import { LIMITS, defaultRunName, folderName, isActive, userRuns } from "/run.js";
 import { openRunView } from "/run-view.js";
+import { modelMark } from "/training-mark.js";
 import { NEEDS_MODEL, keepModel, modelField, needsModel } from "/workflow-model.js";
 import { workflowSvg } from "/workflows.js";
 import { openWindow, setWindowCloseHandler } from "/window.js";
@@ -169,7 +171,7 @@ export async function openRun(workflowId) {
   body.classList.add("provider-form-body");
   body.innerHTML = `
     <form class="provider-form run-form">
-      <div class="run-head"><span class="run-head-icon">${playSvg()}</span><div><h3 class="run-title"></h3><p class="run-state"></p></div></div>
+      <div class="run-head"><span class="run-head-icon">${playSvg()}</span><div><h3 class="run-title"></h3><div class="run-state-line"><p class="run-state"></p></div></div></div>
       <label>Name of the run<input name="runName" autocomplete="off" maxlength="${LIMITS.name}"></label>
       <label>Log group<select name="logGroup"></select></label>
       <label>Log group name<input name="logGroupName" autocomplete="off" maxlength="${LIMITS.name}"></label>
@@ -207,6 +209,7 @@ export async function openRun(workflowId) {
           modelChosen = true;
           dirty = true;
           showButtons();
+          showMark();
         },
       })
     : null;
@@ -214,6 +217,20 @@ export async function openRun(workflowId) {
     form.querySelector(".run-head").after(model.element);
     model.note.textContent = "It applies from the next conversation of each harness.";
   }
+  // Whether the workflow is trained for the model the run will use; a training that ends changes it.
+  const mark = modelMark();
+  form.querySelector(".run-state-line").append(mark.element);
+  let marked = workflow;
+  const showMark = () => mark.show(marked, model?.value ?? null);
+  showMark();
+  const reloadMark = async () => {
+    const fresh = await request("GET", "/api/workflows").then((answer) => answer.workflows.find((item) => item.id === workflowId)).catch(() => null);
+    if (!fresh) return;
+    marked = fresh;
+    showMark();
+  };
+  const markEvents = ["workflows-changed", "trainings-changed"];
+  for (const name of markEvents) document.addEventListener(name, reloadMark);
 
   const fill = (select, items, newLabel) => {
     const value = select.value;
@@ -367,7 +384,10 @@ export async function openRun(workflowId) {
     showButtons();
   };
   const stopWatching = watchRuns(show);
-  setWindowCloseHandler(win, stopWatching);
+  setWindowCloseHandler(win, () => {
+    stopWatching();
+    for (const name of markEvents) document.removeEventListener(name, reloadMark);
+  });
 
   const act = async (method, url, payload) => {
     error.textContent = "";

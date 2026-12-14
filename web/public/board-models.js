@@ -4,9 +4,12 @@
 // its own (`modelsToKeep` in board-display.js), then sends `workflows-changed` once. What it shows comes from
 // `modelChoices`, as `modelsDraft` fills it: the board's window shows the workflows that lack a model before the board
 // (`Open the board`), and a board's settings show every team workflow as their Models section (`Keep the models`),
-// drawn again with the person's choices not kept yet, and kept by Confirm too.
+// drawn again with the person's choices not kept yet, and kept by Confirm too. Beside each workflow's teams, a dumbbell
+// says whether that workflow is trained for the model it will run on (training-mark.js); in yellow when it is not, it
+// offers the training and blocks nothing.
 import { request } from "/api.js";
 import { modelsDraft, modelsToKeep } from "/board-display.js";
+import { modelMark } from "/training-mark.js";
 import { modelField } from "/workflow-model.js";
 
 /** What the form says of where a model is kept. */
@@ -29,7 +32,7 @@ function element(tag, className, text) {
  */
 export function modelsForm(choices, { button, draft = modelsDraft(choices), topNote = "", said = "", onKept } = {}) {
   const root = element("div", "board-models");
-  const top = modelField({ agentsWithoutModel: [], options: { model: draft.top } });
+  const top = modelField({ agentsWithoutModel: [], options: { model: draft.top } }, { onChange: () => showMarks() });
   top.element.classList.add("board-models-top");
   top.element.querySelector("legend").textContent = "Model for every team";
   const note = top.element.querySelector(".provider-form-note");
@@ -44,20 +47,30 @@ export function modelsForm(choices, { button, draft = modelsDraft(choices), topN
     section.dataset.modelsWorkflow = item.workflow.id;
     const name = element("h4", "", item.teams.join(", "));
     name.title = `Workflow: ${item.workflow.name}`;
+    const mark = modelMark();
+    name.append(mark.element);
     section.append(name);
     const box = element("input");
     box.type = "checkbox";
     box.checked = shown.override;
     const label = element("label", "swarm-check board-check");
     label.append(box, element("span", "", "Override the model"));
-    const own = modelField({ ...item.workflow, options: { model: shown.model } });
-    const sync = () => (own.element.hidden = !box.checked);
+    const own = modelField({ ...item.workflow, options: { model: shown.model } }, { onChange: () => showMarks() });
+    const sync = () => {
+      own.element.hidden = !box.checked;
+      showMarks();
+    };
     box.addEventListener("change", sync);
-    sync();
     section.append(label, own.element);
     root.append(section);
-    rows.push({ item, section, box, own });
+    rows.push({ item, section, box, own, mark });
   }
+  /** Each workflow's mark, for the model it will run on: its own when overridden, else the one for every team. */
+  function showMarks() {
+    for (const row of rows) row.mark.show(row.item.workflow, row.box.checked ? row.own.value : top.value);
+  }
+  for (const row of rows) row.own.element.hidden = !row.box.checked;
+  showMarks();
 
   const error = element("p", "run-error");
   error.setAttribute("role", "alert");

@@ -8,7 +8,8 @@
 // agent without a prompt runs with its harness's own. A library prompt may be one section of a prompt file
 // (agent.js), as the agents that come from other projects take the part of a vendored prompt their project sends. An agent saved with tools the library no longer keeps comes with them already moved to the tools that
 // do their job now (tools/consolidation.json); its form says once which were replaced or dropped and why, and
-// closing the form saves the agent so.
+// closing the form saves the agent so. A trained agent carries a dumbbell on its tile and, under its name, in its
+// window: the workflows and models it is trained for (training-mark.js).
 import { request } from "/api.js";
 import { missingParts, promptKey, promptText } from "/agent.js";
 import { builtinFolder, lockBuiltin } from "/builtin-items.js";
@@ -17,6 +18,8 @@ import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
 import { defaultLevel, effortChoices, effortLabel, hasLevels } from "/reasoning-effort.js";
 import { createSearchSelect } from "/search-select.js";
+import { tileMark, trainedLine } from "/training-mark.js";
+import { trainedOf } from "/training-mark-rule.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
 const desktop = () => document.getElementById("desktop");
@@ -29,10 +32,11 @@ const HEAD = "M10 14h36l4 4v36H14l-4-4Z";
 /** Fill the view's item list with Add Agent and the saved agents. */
 export function renderAgents(list, view) {
   let agents = [];
+  let trainings = [];
   const folder = builtinFolder(list, "Agents", () => draw());
 
   const refresh = async () => {
-    agents = (await request("GET", "/api/agents")).agents;
+    [agents, trainings] = await Promise.all([request("GET", "/api/agents").then((answer) => answer.agents), loadTrainings()]);
     draw();
   };
 
@@ -48,6 +52,8 @@ export function renderAgents(list, view) {
       const dot = document.createElement("span");
       dot.className = "status-dot";
       button.append(dot);
+      const trained = tileMark(trainedOf(trainings, { agentId: agent.id }));
+      if (trained) button.append(trained);
       const missing = missingParts(agent);
       button.dataset.ready = String(!missing.length);
       button.title = [missing.length ? `Incomplete: no ${missing.join(", no ")}` : "Ready", summary(agent)].join(" · ");
@@ -105,6 +111,7 @@ export function renderAgents(list, view) {
   };
 
   document.addEventListener("agents-changed", refresh);
+  document.addEventListener("trainings-changed", refresh);
   // Agents changed elsewhere (another tab, the file itself) show when the page comes back to the front.
   const refreshWhenShown = () => {
     if (document.visibilityState === "visible") refresh().catch(() => {});
@@ -114,11 +121,22 @@ export function renderAgents(list, view) {
   refresh().catch((error) => console.warn("LittleWhale: could not load the agents.", error));
   return () => {
     document.removeEventListener("agents-changed", refresh);
+    document.removeEventListener("trainings-changed", refresh);
     document.removeEventListener("visibilitychange", refreshWhenShown);
     window.removeEventListener("focus", refreshWhenShown);
     view.oncontextmenu = null;
     folder.stop();
   };
+}
+
+/** Every training, as GET /api/trainings lists them; none when they cannot be read, so the agents still show. */
+async function loadTrainings() {
+  try {
+    return (await request("GET", "/api/trainings")).trainings;
+  } catch (error) {
+    console.warn("LittleWhale: could not load the trainings.", error);
+    return [];
+  }
 }
 
 function summary(agent) {
@@ -171,6 +189,16 @@ function showForm(win, agent) {
     </div>`;
   form.querySelector(".provider-form-head").innerHTML = agentSvg();
   form.elements.name.value = agent.id ? agent.name : "";
+  // What the agent is trained for, under its name, once the trainings are read.
+  if (agent.id) {
+    loadTrainings().then((trainings) => {
+      const line = trainedLine(trainedOf(trainings, { agentId: agent.id }));
+      if (!line) return;
+      // A predefined agent's form is inert, so its line stands above the form, where its links can be clicked.
+      if (form.inert) form.before(line);
+      else form.elements.name.closest("label").after(line);
+    });
+  }
   form.elements.description.value = agent.description;
   form.elements.toolDescription.value = agent.toolDescription ?? "";
 

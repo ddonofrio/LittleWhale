@@ -9,6 +9,8 @@
   --lw-inset: #1b1c22;
   --lw-line: #41424d;
   --lw-muted: #b0afbd;
+  /* Agent training's mark of a workflow not trained for a model: a yellow of its own, not the amber of paused. */
+  --lw-untrained: #e8df4f;
   --lw-font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --lw-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -4828,3 +4830,70 @@ details[open] > .sidebar-heading::after { transform: rotate(45deg); }
   outline: 2px solid #deceff;
   outline-offset: -2px;
 }
+
+/* Agent training's marks (training-mark.js): a small dumbbell in the text's colour where something is trained, in
+   --lw-untrained beside a model a workflow has not been trained for. */
+.training-dumbbell {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+.training-mark {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  color: inherit;
+}
+.training-model-mark {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.training-model-mark:empty { display: none; }
+button.training-mark {
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.training-mark.untrained { color: var(--lw-untrained); }
+.training-mark.untrained:hover,
+.training-mark.untrained:focus-visible { background: rgb(232 223 79 / 0.14); }
+.finder-item .training-tile-mark {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  color: var(--lw-muted);
+}
+.finder-item .training-tile-mark svg {
+  width: 14px;
+  height: 14px;
+}
+.run-state-line {
+  display: flex;
+  align-items: center;
+}
+.run-state-line .training-model-mark { margin-top: 4px; }
+.training-trained-line .training-mark { margin-right: 2px; }
+.training-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--lw-lilac);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.training-link:hover { text-decoration: underline; }
+.workflow-trainings-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.workflow-trainings-new { color: var(--lw-muted); }

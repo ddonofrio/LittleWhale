@@ -14,10 +14,13 @@ import { request } from "/api.js";
 import { arrowPath } from "/arrows.js";
 import { builtinFolder, lockBuiltin } from "/builtin-items.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
+import { confirmDialog } from "/dialog.js";
 import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
 import { harnessSvg } from "/harnesses.js";
 import { LIMITS, USER_LABEL, newWorkflow, normalizeWorkflow, uniqueLabel } from "/workflow.js";
+import { modelMark, openNewTraining, openTrainingById, tileMark } from "/training-mark.js";
+import { deleteNotice, trainedOf, trainingsOf } from "/training-mark-rule.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 import { NEEDS_MODEL, keepModel, modelField, needsModel } from "/workflow-model.js";
 
@@ -50,6 +53,8 @@ export function renderWorkflows(list, view) {
       const dot = document.createElement("span");
       dot.className = "status-dot";
       button.append(dot);
+      const trained = tileMark(trainedOf(workflow.trainings, { workflowId: workflow.id }));
+      if (trained) button.append(trained);
       const harnesses = workflow.nodes.filter((node) => node.kind === "harness").length;
       const start = workflow.nodes.find((node) => node.id === workflow.startId);
       button.dataset.ready = String(harnesses > 0 && Boolean(start));
@@ -76,12 +81,17 @@ export function renderWorkflows(list, view) {
   }
 
   async function remove(workflow) {
-    await request("DELETE", `/api/workflows/${workflow.id}`);
+    if (!(await confirmDelete(workflow.id))) return;
+    try {
+      await request("DELETE", `/api/workflows/${workflow.id}`);
+    } catch (error) {
+      console.warn("LittleWhale: could not delete the workflow.", error);
+    }
     refresh();
   }
 
   async function duplicate(workflow) {
-    const { id, builtin, folder, agentsWithoutModel, needsModel: needs, options, ...fields } = workflow;
+    const { id, builtin, folder, agentsWithoutModel, needsModel: needs, options, trainings, trainedFor, ...fields } = workflow;
     // The copy takes a copy of the workflow's options.
     await request("POST", "/api/workflows", { ...fields, name: `${workflow.name} copy`.slice(0, LIMITS.name), optionsFrom: id });
     refresh();
@@ -112,7 +122,7 @@ export function renderWorkflows(list, view) {
 
   const refreshQuietly = () => refresh().catch(() => {});
   // A deleted harness leaves the workflows, so the workflows follow the harnesses too.
-  const events = ["workflows-changed", "harnesses-changed", "swarms-changed", "agents-changed"];
+  const events = ["workflows-changed", "harnesses-changed", "swarms-changed", "agents-changed", "trainings-changed"];
   for (const name of events) document.addEventListener(name, refreshQuietly);
   refresh().catch((error) => console.warn("LittleWhale: could not load the workflows.", error));
   return () => {
@@ -120,6 +130,21 @@ export function renderWorkflows(list, view) {
     view.oncontextmenu = null;
     folder.stop();
   };
+}
+
+/**
+ * Whether to delete a saved workflow: yes at once when no training of the person's goes with it, otherwise as the
+ * person answers the dialog that says how many do.
+ */
+async function confirmDelete(id) {
+  let workflow = null;
+  try {
+    workflow = (await request("GET", "/api/workflows")).workflows.find((item) => item.id === id);
+  } catch (error) {
+    console.warn("LittleWhale: could not load the workflow.", error);
+  }
+  const notice = workflow && deleteNotice(workflow);
+  return !notice || Boolean(await confirmDialog(notice));
 }
 
 let newWorkflows = 0; // numbers the windows of workflows not yet saved, so several can be open
@@ -598,6 +623,7 @@ function showCanvas(win, workflow, harnesses) {
     closeWindow(win.dataset.windowId);
   });
   form.querySelector('[data-action="delete"]').addEventListener("click", async () => {
+    if (workflow.id && !(await confirmDelete(workflow.id))) return;
     setWindowCloseHandler(win, null);
     closeWindow(win.dataset.windowId);
     if (!workflow.id) return;
@@ -612,16 +638,19 @@ function showCanvas(win, workflow, harnesses) {
 
 /**
  * Open a saved workflow's options in their own window: the Model its agents without one run on, kept as soon as it
- * is chosen. A workflow whose agents all have a model of their own says so.
+ * is chosen, with the mark that says whether the workflow is trained for it (training-mark.js). A workflow whose
+ * agents all have a model of their own says so. Under it, the workflow's trainings, one line each; a line opens its
+ * training, and the last opens a new set-up for this workflow.
  */
 export async function openWorkflowOptions(id) {
   const win = openWindow({ id: `workflow-options-${id}`, title: "Options", host: desktop() });
   const body = win.querySelector(".window-body");
   if (body.childElementCount || body.dataset.loading) return;
   body.dataset.loading = "true";
+  const load = async () => (await request("GET", "/api/workflows")).workflows.find((item) => item.id === id);
   let workflow = null;
   try {
-    workflow = (await request("GET", "/api/workflows")).workflows.find((item) => item.id === id);
+    workflow = await load();
   } catch (error) {
     console.warn("LittleWhale: could not load the workflow.", error);
   }
@@ -638,15 +667,18 @@ export async function openWorkflowOptions(id) {
   form.querySelector(".run-title").textContent = workflow.name;
   form.addEventListener("submit", (event) => event.preventDefault());
   const error = form.querySelector(".run-error");
+  const mark = modelMark();
+  let field = null;
   if (!workflow.agentsWithoutModel.length) {
     const note = document.createElement("p");
     note.className = "provider-form-note";
     note.textContent = "Every agent of this workflow has a model of its own.";
     form.querySelector(".run-head").after(note);
   } else {
-    const field = modelField(workflow, {
+    field = modelField(workflow, {
       onChange: async (model) => {
         error.textContent = "";
+        mark.show(workflow, model);
         try {
           await keepModel(id, model);
         } catch (failure) {
@@ -654,9 +686,51 @@ export async function openWorkflowOptions(id) {
         }
       },
     });
+    field.element.querySelector("legend").append(mark.element);
     form.querySelector(".run-head").after(field.element);
   }
+
+  // The workflow's trainings, newest first, then a line that trains one of its agents.
+  const trainings = document.createElement("fieldset");
+  trainings.className = "agent-field workflow-trainings";
+  trainings.innerHTML = `<legend>Trainings</legend><ul class="workflow-trainings-list"></ul>`;
+  form.querySelector(".run-error").before(trainings);
+  const showTrainings = () => {
+    const list = trainings.querySelector("ul");
+    const lineItem = (text, action, className = "") => {
+      const li = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `training-link ${className}`.trim();
+      button.textContent = text;
+      button.addEventListener("click", action);
+      li.append(button);
+      return li;
+    };
+    list.replaceChildren(
+      ...trainingsOf(workflow).map((item) => lineItem(item.line, () => openTrainingById(item.id))),
+      lineItem("Train an agent of this workflow", () => openNewTraining({ workflowId: id, model: field?.value ?? workflow.options.model }), "workflow-trainings-new"),
+    );
+  };
+  const show = () => {
+    mark.show(workflow, field ? field.value : null);
+    showTrainings();
+  };
+  show();
   body.append(form);
+
+  // A training that ends, or a model kept elsewhere, changes what the window says.
+  const reload = async () => {
+    const fresh = await load().catch(() => null);
+    if (!fresh) return;
+    workflow = fresh;
+    show();
+  };
+  const events = ["workflows-changed", "trainings-changed"];
+  for (const name of events) document.addEventListener(name, reload);
+  setWindowCloseHandler(win, () => {
+    for (const name of events) document.removeEventListener(name, reload);
+  });
 }
 
 /** The user's node icon: a person's head and shoulders. */
