@@ -1,0 +1,17 @@
+{
+  "id": "1e0a0300-0000-4000-8000-000000000001",
+  "name": "Matter Lister",
+  "description": "Lists the matters of the reference's work on one problem of an agent training: each part a person would check, with the reference runs that have it. An agent training runs it on the reference model.",
+  "toolDescription": "Matter Lister. Reads a problem and two runs of the same model on it, and answers the parts of the work a person would check, each with the runs that have it.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/training/matter-lister.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json"
+  ]
+}

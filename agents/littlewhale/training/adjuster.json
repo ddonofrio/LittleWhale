@@ -1,0 +1,20 @@
+{
+  "id": "1e0a0300-0000-4000-8000-000000000003",
+  "name": "Adjuster",
+  "description": "Changes what surrounds a model in an agent's place, never the model, so that the agent's work with that model comes near the reference's: it reads the runs and their traces, edits the version folder, and says why. An agent training runs it on the adjuster model.",
+  "toolDescription": "Adjuster. Reads an agent training's runs and traces, changes the version folder of the agent it trains, and answers the reason and what it expects.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/training/adjuster.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/files/edit.json",
+    "vendor/deepseek-harness/files/write.json",
+    "vendor/deepseek-harness/planning/todo-write.json"
+  ]
+}

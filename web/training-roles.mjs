@@ -1,0 +1,252 @@
+// The three roles an agent training calls, each a predefined agent in its own harness and workflow (User, the role,
+// End) under agents/, swarms/, harnesses/ and workflows/ littlewhale/training/:
+//
+// - the Matter Lister, run on the reference model once per problem: it reads the reference's two runs and lists the
+//   matters of their work, each with the runs that have it (MATTERS_SCHEMA);
+// - the judge, run on the judge model for each run: it classes the judged output against those matters
+//   (judgeSchema), and never gives a number;
+// - the adjuster, run on the adjuster model, one session for the whole training: it edits version/ in its folder and
+//   answers why (ADJUSTER_SCHEMA).
+//
+// Each answers through structured output, mode `tool-required`; its harness holds its schema, and `withSchema` sets
+// the one of a call (the judge's names each of the problem's matters). Each reads only its folder, by its
+// harness's permission rules and the environment feature; the adjuster writes only in version/. This module gives the
+// ids of their items, their schemas, the messages they are sent, and the folders of the Matter Lister and the judge.
+// Every function here is pure but the two that prepare a folder, which touch only the folders they are given.
+import { cp, mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+/** The ids of each role's predefined items, and the id of its node in its workflow. */
+export const ROLES = {
+  matterLister: {
+    agentId: "1e0a0300-0000-4000-8000-000000000001",
+    swarmId: "1e0a0310-0000-4000-8000-000000000001",
+    harnessId: "1e0a0320-0000-4000-8000-000000000001",
+    workflowId: "1e0a0330-0000-4000-8000-000000000001",
+    nodeId: "matter-lister",
+  },
+  judge: {
+    agentId: "1e0a0300-0000-4000-8000-000000000002",
+    swarmId: "1e0a0310-0000-4000-8000-000000000002",
+    harnessId: "1e0a0320-0000-4000-8000-000000000002",
+    workflowId: "1e0a0330-0000-4000-8000-000000000002",
+    nodeId: "judge",
+  },
+  adjuster: {
+    agentId: "1e0a0300-0000-4000-8000-000000000003",
+    swarmId: "1e0a0310-0000-4000-8000-000000000003",
+    harnessId: "1e0a0320-0000-4000-8000-000000000003",
+    workflowId: "1e0a0330-0000-4000-8000-000000000003",
+    nodeId: "adjuster",
+  },
+};
+
+/** The Matter Lister's answer: the matters of the reference's work, each with the runs that have it. */
+export const MATTERS_SCHEMA = {
+  type: "object",
+  required: ["matters"],
+  properties: {
+    matters: {
+      type: "array",
+      description: "At least one.",
+      items: {
+        type: "object",
+        required: ["text", "in1", "in2"],
+        properties: {
+          text: { type: "string", description: "One line: a part of the work a person would check, said as what, not how." },
+          in1: { type: "boolean", description: "Whether reference-1's work has it." },
+          in2: { type: "boolean", description: "Whether reference-2's work has it." },
+        },
+      },
+    },
+  },
+};
+
+const MATTER_MARK = {
+  type: "object",
+  required: ["has", "repeated"],
+  properties: {
+    has: { type: "string", enum: ["whole", "part", "none"], description: "whole: the judged work does all of the matter; part: some of it; none: not at all." },
+    repeated: { type: "integer", description: "How many more times than once the judged work does it, 0 or more; 0 when once or not at all." },
+  },
+};
+
+/**
+ * The judge's answer for a problem with `count` matters: `matters` has one property per matter, named by its number
+ * ("1" to count), each required and no other, so the engine refuses an answer that skips or adds one. Without a
+ * count, the shape its harness stores, where `matters` names none; `withSchema` sets the one of a call.
+ * @param {number} [count]
+ */
+export function judgeSchema(count) {
+  if (count !== undefined && !(Number.isInteger(count) && count >= 1)) throw new Error("A judgement needs at least one matter.");
+  const numbers = count === undefined ? [] : Array.from({ length: count }, (_, index) => String(index + 1));
+  const matters = count === undefined
+    ? { type: "object", description: "One property per matter, named by its number in the message." }
+    : {
+        type: "object",
+        description: "One property per matter, named by its number in the message.",
+        required: numbers,
+        additionalProperties: false,
+        properties: Object.fromEntries(numbers.map((number) => [number, MATTER_MARK])),
+      };
+  return {
+    type: "object",
+    required: ["matters", "beyond", "remark"],
+    properties: {
+      matters,
+      beyond: {
+        type: "array",
+        description: "What the judged work has that is in no matter.",
+        items: {
+          type: "object",
+          required: ["what", "kind"],
+          properties: {
+            what: { type: "string" },
+            kind: { type: "string", enum: ["not-needed", "wrong", "another-way"], description: "not-needed: the work asked did not need it; wrong: it is mistaken or breaks something; another-way: it does a matter another way, as good." },
+          },
+        },
+      },
+      remark: { type: "string", description: "Two or three sentences on what the judged work does differently." },
+    },
+  };
+}
+
+/**
+ * The judgement a judge's answer gives, its matters as a list in their order, the shape `nearnessOf` and
+ * `judgeFlips` read. Throws on what the schema cannot refuse: a missing matter, or a `repeated` below 0.
+ * @param {{ matters: Record<string, { has: string, repeated: number }>, beyond: object[], remark: string }} answer
+ * @param {number} count  the problem's number of matters
+ * @returns {{ matters: { has: string, repeated: number }[], beyond: object[], remark: string }}
+ */
+export function judgementFrom(answer, count) {
+  const matters = Array.from({ length: count }, (_, index) => {
+    const mark = answer.matters[String(index + 1)];
+    if (mark === undefined) throw new Error(`The judgement has no mark for matter ${index + 1}.`);
+    if (!(Number.isInteger(mark.repeated) && mark.repeated >= 0)) throw new Error(`The judgement's repeated for matter ${index + 1} is ${mark.repeated}, not 0 or more.`);
+    return { has: mark.has, repeated: mark.repeated };
+  });
+  return { matters, beyond: answer.beyond, remark: answer.remark };
+}
+
+/** The adjuster's answer; its change is what it edited in version/. */
+export const ADJUSTER_SCHEMA = {
+  type: "object",
+  required: ["reason", "expect"],
+  properties: {
+    reason: { type: "string", description: "What the model does wrong, in which runs you saw it, and why this change should correct it, in general terms." },
+    expect: { type: "string", description: "What should change in the next measure." },
+    wanted: { type: "string", description: "A change you judge necessary that no file of version/ can express, and why. Leave it out when there is none." },
+  },
+};
+
+/**
+ * A copy of a role's harness that answers with this schema, for one call.
+ * @param {object} harness
+ * @param {object} schema
+ */
+export function withSchema(harness, schema) {
+  const copy = structuredClone(harness);
+  copy.options["structured-output"] = { ...copy.options["structured-output"], schema: JSON.stringify(schema) };
+  return copy;
+}
+
+const EVIDENCE = 'Where the output has a section "On the board" or "Files", a matter counts only where the board or the files carry it: the answer\'s text is not evidence of work.';
+
+/**
+ * The Matter Lister's message, in a folder that `prepareMattersFolder` made.
+ * @param {{ problem: string }} input  the problem's text
+ */
+export function mattersMessage({ problem }) {
+  return [
+    "The work asked for:",
+    problem.trimEnd(),
+    "",
+    "Two runs of the same model did it: reference-1/output.md and reference-2/output.md (their files are in reference-1/files/ and reference-2/files/).",
+    "List the matters of their work, each once, and for each say whether reference-1 has it and whether reference-2 has it. " +
+      'Where an output has a section "On the board" or "Files", a part of the work counts only where the board or the files carry it: the answer\'s text is not evidence of work.',
+  ].join("\n");
+}
+
+/**
+ * The judge's message, in a folder that `prepareJudgeFolder` made.
+ * @param {{ problem: string, matters: { text: string }[], references: 1 | 2 }} input  `references` is 1 when a
+ *   reference run is judged for the ceiling, with only the other in its folder
+ */
+export function judgeMessage({ problem, matters, references }) {
+  const who = references === 1
+    ? "One reference did it: reference-1/output.md. Its work has these matters:"
+    : "Two references did it: reference-1/output.md and reference-2/output.md. Their work has these matters:";
+  return [
+    "The work asked for:",
+    problem.trimEnd(),
+    "",
+    who,
+    ...matters.map((matter, index) => `${index + 1}. ${matter.text}`),
+    "",
+    "Judge judged/output.md (its files are in judged/files/). For each matter, by its number, say whether the output has it whole, in part, or not at all, and how many more times than once it has it. " +
+      EVIDENCE +
+      " Then list what the output has that is in no matter: something not needed, something wrong, or another good way of doing a matter. Then a remark of two or three sentences on what it does differently.",
+  ].join("\n");
+}
+
+/** The adjuster's first message: the place, the model under training, and the reference, each `{name, vendor}`. */
+export function adjusterFirstMessage({ agent, workflow, model, reference }) {
+  return `You are training ${agent}, in its place in the workflow ${workflow}, for the model ${model.name} (${model.vendor}).\nThe reference is ${reference.name} (${reference.vendor}). Start with README.md.`;
+}
+
+/**
+ * The note that calls the adjuster again once round `round` is measured: the marks on the problems trained on. It
+ * does not say whether the change was kept, which is decided on the problems kept aside.
+ */
+export function adjusterRoundMessage({ round, nearness, best, band, failures, bestFailures }) {
+  const mark = (n) => n.toFixed(2);
+  const count = (n) => String(Math.round(n * 100) / 100);
+  return [
+    `Round ${round} is measured.`,
+    `Problems trained on: nearness ${mark(nearness)} (the best before it: ${mark(best)}; the noise band: ${mark(band)}), tool failures ${count(failures)} (the best before it: ${count(bestFailures)}).`,
+    `rounds/${round}/ holds its runs. version/ holds the best version. Make the next change.`,
+  ].join("\n");
+}
+
+/** Copies a run's output.md and files/ (an empty files/ when it has none) into `to`; nothing else of the run. */
+async function copyOutput(from, to) {
+  await mkdir(join(to, "files"), { recursive: true });
+  await cp(join(from, "output.md"), join(to, "output.md"));
+  await cp(join(from, "files"), join(to, "files"), { recursive: true, force: true }).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+}
+
+/** Empties a role's folder and writes its problem.md. */
+async function freshFolder(folder, problem) {
+  await rm(folder, { recursive: true, force: true });
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "problem.md"), `${problem.trimEnd()}\n`);
+}
+
+/**
+ * The Matter Lister's folder: problem.md, and the reference's runs 1 and 2 as reference-1/ and reference-2/, in that
+ * order, since its answer's in1 and in2 name them.
+ * @param {string} folder
+ * @param {{ problem: string, references: [string, string] }} input  the two run folders
+ */
+export async function prepareMattersFolder(folder, { problem, references }) {
+  await freshFolder(folder, problem);
+  for (const [index, run] of references.entries()) await copyOutput(run, join(folder, `reference-${index + 1}`));
+}
+
+/**
+ * The judge's folder for one judgement: problem.md, judged/, and the references as reference-1/ (and reference-2/).
+ * With two references, their order is drawn for this judgement; with one (a reference run judged for the ceiling),
+ * it is the other reference run alone.
+ * @param {string} folder
+ * @param {{ problem: string, references: string[], judged: string, random?: () => number }} input  run folders
+ * @returns {Promise<{ order: string[] }>}  the reference folders as reference-1/, reference-2/
+ */
+export async function prepareJudgeFolder(folder, { problem, references, judged, random = Math.random }) {
+  const order = references.length === 2 && random() >= 0.5 ? [references[1], references[0]] : [...references];
+  await freshFolder(folder, problem);
+  for (const [index, run] of order.entries()) await copyOutput(run, join(folder, `reference-${index + 1}`));
+  await copyOutput(judged, join(folder, "judged"));
+  return { order };
+}

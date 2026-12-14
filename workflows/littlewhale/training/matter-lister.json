@@ -1,0 +1,39 @@
+{
+  "id": "1e0a0330-0000-4000-8000-000000000001",
+  "name": "Matter Lister",
+  "startId": "user",
+  "nodes": [
+    {
+      "id": "user",
+      "kind": "user",
+      "label": "User",
+      "x": 40,
+      "y": 80
+    },
+    {
+      "id": "matter-lister",
+      "kind": "harness",
+      "harnessId": "1e0a0320-0000-4000-8000-000000000001",
+      "label": "Matter Lister",
+      "x": 320,
+      "y": 80
+    },
+    {
+      "id": "end",
+      "kind": "user",
+      "label": "End",
+      "x": 600,
+      "y": 80
+    }
+  ],
+  "edges": [
+    {
+      "from": "user",
+      "to": "matter-lister"
+    },
+    {
+      "from": "matter-lister",
+      "to": "end"
+    }
+  ]
+}

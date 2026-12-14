@@ -1,0 +1,17 @@
+{
+  "id": "1e0a0300-0000-4000-8000-000000000002",
+  "name": "Judge",
+  "description": "Judges how near one output of an agent training comes to the reference's work, matter by matter, and what it has beyond them; it never gives a number. An agent training runs it on the judge model.",
+  "toolDescription": "Judge. Reads a problem, the reference's work, and one output, and answers for each matter whether the output has it, and what the output has beyond the matters.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/training/judge.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json"
+  ]
+}
