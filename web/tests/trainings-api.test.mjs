@@ -465,7 +465,7 @@ describe("the server", () => {
     const items = await serverItems();
     const workflow = items.workflows.find((each) => each.id === workflowId);
     const place = placeOf({ ...items, workflow, nodeId: "team" });
-    const optionKeys = Object.entries(place.harness.options).flatMap(([feature, options]) => Object.keys(options).map((option) => `${feature}.${option}`));
+    const optionKeys = Object.entries(place.harnesses[0].options).flatMap(([feature, options]) => Object.keys(options).map((option) => `${feature}.${option}`));
     const made = await createTraining(home, { name: "Done", setup: { ...readySetup(), workflowId } });
     const training = {
       ...made,

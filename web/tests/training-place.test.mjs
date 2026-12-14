@@ -72,7 +72,7 @@ test("the files a run added, changed and deleted, with their lines, and a binary
   ]);
 });
 
-test("a set's problems reach a place on a board when the team that takes them runs its workflow from its start", async (t) => {
+test("a set's problems reach a place on a board when the team that takes them runs its workflow, and arrows lead from its start to the place", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "littlewhale-place-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const boards = boardsApi({ home, readJson: async () => null, json: () => {}, writeState: async () => {}, serialize: (job) => job(), readPredefined: () => readBuiltins("boards") });
@@ -84,7 +84,8 @@ test("a set's problems reach a place on a board when the team that takes them ru
   assert.match(at({ column: "backlog", type: "story" }), /^On Software development, Viability takes it, and runs another workflow than Architect\.$/);
   assert.match(at({ column: "refinement", type: "docs" }), /^No team of Software development takes a docs in Refinement\.$/);
   assert.match(at({ column: "nowhere", type: "story" }), /has no column nowhere/);
-  assert.match(at({ column: "refinement", type: "story" }, "end"), /does not send a board's message to the node end first/);
+  const lonely = { ...workflow, nodes: [...workflow.nodes, { id: "lonely", kind: "harness", harnessId: workflow.nodes.find((node) => node.id === "team").harnessId, label: "Lonely", x: 0, y: 0 }] };
+  assert.equal(arrivalProblem({ board, arrives: { on: "board", board: SOFTWARE, column: "refinement", type: "story" }, workflow: lonely, nodeId: "lonely" }), "Architect does not reach the node lonely from its start.");
   assert.equal(arrivalProblem({ board: null, arrives: { on: "message" }, workflow, nodeId: "team" }), null);
   assert.equal(arrivalProblem({ board: null, arrives: { on: "board", board: SOFTWARE, column: "refinement", type: "story" }, workflow, nodeId: "team" }), `There is no board ${SOFTWARE}.`);
 });

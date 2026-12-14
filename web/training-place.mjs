@@ -1,21 +1,26 @@
-// One run of one problem in a training's place: the place (one agent, in one harness node of one workflow) doing the
-// problem once, as it would in the product, with one model. The run has a folder of its own: `work/`, a copy of the
-// problem's folder, where it works, and, when the problem arrives on a board, `home/`, a scratch board made from the
-// named board's definition with `work/` as its directory, prepared as any board's folder is. Its items are the place's
-// as given, the trained agent running on the run's model and every agent on the workflow's model with it, and the
-// trainings given applied in memory by the one path every run takes (run-nodes.mjs, trained-versions.mjs). It has a
-// memory scope of its own (its id), so no run sees another's swarm memory nor the person's, and waits for a provider
-// that goes away instead of failing. The problem arrives as the node's first message, or, on a board, as a ticket the
-// board's rules give the trained team, which the pump's own function turns into the message the board would send
-// (board-pump.mjs `launchInputs`). Nobody answers it: an approval or a question is answered as on a board
-// (runs-api.mjs `boardInteractionAnswer`), and each refusal and cancellation is counted. When the node's turn ends it
-// leaves `output.md` and `files/` (training-output.mjs), `trace.jsonl`, `definition.json`, `stats.json` and
-// `failures.json` (training-measure.mjs), and removes its engine sessions, its swarm memory and its node's folder. A
-// failure of the provider (a key refused, a quota spent, a provider that still fails after the retries) is not a run
-// of the model: it is not counted, and answers the sentence the training stops with. The person's Model option, runs,
-// sessions and memory are never read nor written. See web/README.md.
+// One run of one problem in a training's place: the whole workflow the trained agent is in doing the problem once, as
+// a person's run of it would, with one model. The run has a folder of its own: `work/`, a copy of the problem's
+// folder, where it works, and, when the problem arrives on a board, `home/`, a scratch board made from the named
+// board's definition with `work/` as its directory, prepared as any board's folder is. Its items are the place's as
+// given, the trained agent running on the run's model and every agent on the workflow's model with it, and the
+// trainings given applied in memory by the one path every run takes (run-nodes.mjs, trained-versions.mjs): to the
+// run's nodes and arrows as it is launched, and to each node as it opens. It has a memory scope of its own (its id), so
+// no run sees another's swarm memory nor the person's, and waits for a provider that goes away instead of failing.
+// The problem arrives where the workflow starts: as its user's first message, as the first message of the harness it
+// starts at, or, on a board, as a ticket the board's rules give the trained team, which the pump's own function turns
+// into the message the board would send (board-pump.mjs `launchInputs`). From there it goes through the workflow's
+// nodes and arrows by the state a person's run keeps (public/run.js: `sendFromUser`, `harnessAnswer`,
+// `inputMessageFor`), until no node works: the answer the workflow gives back is the run's answer. Nobody answers it:
+// an approval or a question is answered as on a board (runs-api.mjs `boardInteractionAnswer`), and each refusal and
+// cancellation is counted; a turn that comes back to a user ends the run. When it ends the run leaves `output.md` and
+// `files/` (training-output.mjs), `trace.jsonl` (every node's events, each with its node), `run.json` (the messages
+// between the nodes), `definition.json` (each node's definition), `stats.json` and `failures.json`
+// (training-measure.mjs), and removes its engine sessions, its swarm memory and its nodes' folders. A failure of the
+// provider (a key refused, a quota spent, a provider that still fails after the retries) is not a run of the model: it
+// is not counted, and answers the sentence the training stops with. The person's Model option, runs, sessions and
+// memory are never read nor written. See web/README.md.
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { BREAKER_CODE } from "../engine/features/malformed-call-breaker/rule.mjs";
 import { failureKind } from "../engine/features/model-request-retry/rule.mjs";
@@ -27,12 +32,12 @@ import { boardsApi } from "./boards-api.mjs";
 import { apply, emptyState, workFor } from "./public/board.js";
 import { modelKey } from "./public/model-key.js";
 import { defaultLevel, hasLevels } from "./public/reasoning-effort.js";
-import { inputMessageFor, openInteraction, sendFromUser, startState } from "./public/run.js";
+import { harnessAnswer, inputMessageFor, openInteraction, sendFromUser, startState } from "./public/run.js";
 import { traceStats } from "./public/trace-stats.js";
 import { effortCapabilities } from "./reasoning-effort.mjs";
 import { createRunNodes, engineNodeId } from "./run-nodes.mjs";
 import { addCosts, boardHarness, boardInteractionAnswer } from "./runs-api.mjs";
-import { readTrace, traceFile } from "./trace-log.mjs";
+import { CONVERSATIONS, readTrace } from "./trace-log.mjs";
 import { toolLibrary } from "./trained-versions.mjs";
 import { failuresOf, repairsOf } from "./training-measure.mjs";
 import { outputRecord } from "./training-output.mjs";
@@ -45,7 +50,7 @@ import { indexKey } from "./training-store.mjs";
 export const RUN_SETTINGS = Object.freeze({ "offline-wait": Object.freeze({ offlineWait: null }) });
 
 /** What a run writes in its folder; a run done again starts by removing them. */
-const WRITTEN = ["work", "home", "files", "output.md", "trace.jsonl", "definition.json", "stats.json", "failures.json"];
+const WRITTEN = ["work", "home", "logs", "files", "output.md", "trace.jsonl", "run.json", "definition.json", "stats.json", "failures.json"];
 /** The folders of a work folder that are not the work: git's, and the engine's own at its top. */
 const NOT_WORK = { anywhere: ".git", top: ".littlewhale" };
 /** Where LittleWhale's rules for a project with none are (as the server gives them to a board). */
@@ -159,10 +164,25 @@ async function snapshot(folder) {
 /** A board's column for a set's `arrives.column`: the column with that role, else the one with that id. */
 const columnOf = (board, column) => board.columns.find((item) => item.role === column) ?? board.columns.find((item) => item.id === column) ?? null;
 
+/** Whether arrows lead from a workflow's start to a node. */
+function reaches(workflow, nodeId) {
+  const reached = new Set([workflow.startId]);
+  const queue = [workflow.startId];
+  while (queue.length) {
+    const from = queue.shift();
+    for (const edge of workflow.edges) {
+      if (edge.from !== from || reached.has(edge.to)) continue;
+      reached.add(edge.to);
+      queue.push(edge.to);
+    }
+  }
+  return reached.has(nodeId);
+}
+
 /**
  * The item of the board's queue (board.js `workFor`) for a problem's ticket, and the team it wakes, or the sentence
  * that says why the problem does not reach the place: no team of the board takes that ticket, or the team that takes
- * it runs another workflow, or the workflow's start does not send its first message to the place's node.
+ * it runs another workflow, or no arrow leads from that workflow's start to the place's node.
  */
 function reachOf(board, state, ticketId, { workflow, nodeId }) {
   const item = workFor(board, state, []).find((entry) => entry.ticket === ticketId);
@@ -171,15 +191,14 @@ function reachOf(board, state, ticketId, { workflow, nodeId }) {
   if (!item) return { problem: `No team of ${board.name} takes a ${ticket?.type ?? "ticket"} in ${column?.name ?? "that column"}.` };
   const actor = board.actors.find((entry) => entry.id === item.actor);
   if (actor?.workflowId !== workflow.id) return { problem: `On ${board.name}, ${actor?.name ?? item.actor} takes it, and runs another workflow than ${workflow.name}.` };
-  const starts = workflow.edges.some((edge) => edge.from === workflow.startId && edge.to === nodeId && edge.on !== "plan");
-  if (!starts) return { problem: `${workflow.name} does not send a board's message to the node ${nodeId} first.` };
+  if (!reaches(workflow, nodeId)) return { problem: `${workflow.name} does not reach the node ${nodeId} from its start.` };
   return { item, actor };
 }
 
 /**
  * Why a set whose problems arrive on a board does not reach a place, or null when it does (or arrives as a message):
  * the board is missing, has no such column or type, no team takes that type in that column, the team that takes it
- * runs another workflow, or that workflow's start does not reach the node. Pure.
+ * runs another workflow, or no arrow leads from that workflow's start to the node. Pure.
  * @param {{ board: object | null, arrives: object, workflow: object, nodeId: string }} input  `board` as the boards
  *   API reads it
  * @returns {string | null}
@@ -196,14 +215,11 @@ export function arrivalProblem({ board, arrives, workflow, nodeId }) {
   return reachOf(board, made.state, made.state.tickets.at(-1).id, { workflow, nodeId }).problem ?? null;
 }
 
-/** A version with the run's settings laid over its place options where it sets them, so it changes none of them. */
+/** A version with the run's settings laid over the options of each of its harnesses, so it changes none of them. */
 function settledVersion(version) {
   if (!version) return version;
-  const place = structuredClone(version.options ?? {});
-  for (const [featureId, values] of Object.entries(RUN_SETTINGS)) {
-    for (const [optionId, value] of Object.entries(values)) if (place[featureId] && Object.hasOwn(place[featureId], optionId)) place[featureId][optionId] = value;
-  }
-  return { ...version, options: place };
+  const harnesses = Object.fromEntries(Object.entries(version.harnesses ?? {}).map(([slug, entry]) => [slug, { ...entry, options: settledHarness(entry).options }]));
+  return { ...version, harnesses };
 }
 
 /** A harness with the run's settings over its options. */
@@ -242,7 +258,8 @@ async function ticketsOf(boards, id) {
 
 /**
  * A problem put on a scratch board and turned into the launch the pump makes for the trained team: the board, its
- * directory made ready, the ticket in its column, taken in the team's name, and the first message with its context.
+ * directory made ready, the ticket in its column, taken in the team's name, and the run's first message with its
+ * context.
  * Throws the sentence of `arrivalProblem` when the problem does not reach the place.
  */
 async function boardArrival({ home, work, board, arrives, problem, workflow, nodeId }) {
@@ -267,10 +284,27 @@ async function boardArrival({ home, work, board, arrives, problem, workflow, nod
     state = taken.state;
   }
   const inputs = await launchInputs(scratch, state, item, { place: { folder: work, branch: ready.base }, records: [], ticket: (id) => boards.readTicket(scratch.id, id), runs: { findRun: async () => null } });
-  const sent = sendFromUser({ status: "running", ...startState(workflow), workflow, messages: [] }, inputs.message.text, new Date().toISOString(), { context: inputs.message.context });
-  if (sent.error) throw new Error(sent.error);
   const before = await ticketsOf(boards, scratch.id);
-  return { boards, link: inputs.board, text: inputMessageFor(sent.run, nodeId).text, before, after: () => ticketsOf(boards, scratch.id) };
+  return { boards, link: inputs.board, message: inputs.message, before, after: () => ticketsOf(boards, scratch.id) };
+}
+
+/** Every event a run's node wrote, its earlier conversations' first, each with the node's id. */
+async function nodeEvents(logs, nodeId) {
+  const earlier = join(logs, CONVERSATIONS, nodeId);
+  const numbers = (await readdir(earlier).catch(() => [])).map((name) => Number(/^(\d+)\.trace\.jsonl$/.exec(name)?.[1])).filter(Number.isInteger).sort((a, b) => a - b);
+  const events = [];
+  for (const n of numbers) {
+    const text = await readFile(join(earlier, `${n}.trace.jsonl`), "utf8");
+    for (const line of text.split("\n").filter(Boolean)) {
+      try {
+        events.push(JSON.parse(line));
+      } catch {
+        // A line cut short is no event.
+      }
+    }
+  }
+  events.push(...(await readTrace(logs, nodeId)));
+  return events.map((event) => ({ ...event, node: nodeId }));
 }
 
 /**
@@ -281,9 +315,9 @@ async function boardArrival({ home, work, board, arrives, problem, workflow, nod
  * @param {() => Promise<{ providers: object[], listings: (providerIds: string[]) => Promise<Record<string, object[]>>, modelSettings?: object, env?: object, mcpSecrets?: object }>} input.runtime
  *   the server's providers (with keys), their listings, the model settings, the environment and the MCP secrets;
  *   nothing else of it is read
- * @param {{ workflow: object, nodeId: string, agentId: string, harness: object, swarms: object[], agents: object[], prompts: Map<string, string | null> }} input.place
- *   the place's items, as a training's base/ holds them (training-store.mjs `placeOf`, with the workflow, the node
- *   and the trained agent)
+ * @param {{ workflow: object, nodeId: string, agentId: string, harnesses: object[], swarms: object[], agents: object[], prompts: Map<string, string | null> }} input.place
+ *   the place's items, as a training's base/ holds them (training-store.mjs `placeOf`, with the saved workflow, the
+ *   trained node and the trained agent)
  * @param {{ providerId: string, modelId: string, name?: string, vendor?: string, providerName?: string, effort?: string | null }} input.model
  *   the run's model: the trained agent runs on it, and so does every agent the workflow's model reaches
  * @param {boolean} [input.reasoning]  turn reasoning on where the model reasons (the reference, and version 0)
@@ -299,17 +333,21 @@ async function boardArrival({ home, work, board, arrives, problem, workflow, nod
  * @param {string} [input.id]  the run's id, its memory scope
  * @returns {Promise<{ id: string, counted: boolean, stop: string | null, answer: string, output: string | null,
  *   failures: object[], repairs: number, unanswered: { approvals: number, questions: number }, stats: object | null,
- *   trainings: { applied: object[], refused: object[] }, definition: object | null }>}
- *   `counted` false with `stop`, the sentence the training stops with, when the provider failed: nothing of the
- *   run is then measured, and `output.md`, `stats.json` and `failures.json` are not written
+ *   trainings: { applied: object[], refused: object[] }, nodes: string[], definitions: Record<string, object>,
+ *   definition: object | null }>}
+ *   `nodes` the nodes that worked, in the order they first did; `definitions` each one's, by node, and `definition`
+ *   the trained node's; `counted` false with `stop`, the sentence the training stops with, when the provider failed:
+ *   nothing of the run is then measured, and `output.md`, `stats.json` and `failures.json` are not written
  */
 export async function runInPlace({ engine, engineHome, runtime, place, model, reasoning = false, trainings = new Map(), candidate = null, problem, arrives, board = null, folder, repeatIgnore, id = randomUUID() }) {
   const { workflow, nodeId, agentId } = place;
   await mkdir(folder, { recursive: true });
   for (const name of WRITTEN) await rm(join(folder, name), { recursive: true, force: true });
   const work = join(folder, "work");
+  const logs = join(folder, "logs");
   if (problem.folder) await cp(problem.folder, work, { recursive: true });
   await mkdir(work, { recursive: true });
+  await mkdir(logs, { recursive: true });
   const real = await realpath(work);
 
   // The run's model, and its key, as applyTrainings resolves them.
@@ -325,24 +363,27 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
 
   // The problem's input: a message, or a ticket on a scratch board.
   const arrival = arrives.on === "board" ? await boardArrival({ home: join(folder, "home"), work: real, board, arrives, problem, workflow, nodeId }) : null;
-  const text = arrival ? arrival.text : problem.text;
   const before = await snapshot(real);
-  const harness = arrival ? boardHarness(settledHarness(place.harness)) : settledHarness(place.harness);
+  const harnesses = place.harnesses.map((harness) => (arrival ? boardHarness(settledHarness(harness)) : settledHarness(harness)));
   const agents = place.agents.map((agent) => (agent.id === agentId ? { ...agent, models: [runModel] } : agent));
   const toolIds = await toolLibrary();
 
   const unanswered = { approvals: 0, questions: 0 };
   const notices = [];
-  let opened = { applied: [], refused: [] };
-  let answered;
-  const ended = new Promise((resolve) => (answered = resolve));
-  const run = { id, workflowId: workflow.id, workflow, environmentId: id, sessions: {}, memoryScope: id, ...(arrival ? { board: arrival.link } : {}) };
+  const opened = { applied: [], refused: [] };
+  /** Each node's answers, in the order they came; the nodes that worked, in the order they first did. */
+  const answers = [];
+  const worked = [];
+  let ended;
+  const over = new Promise((resolve) => (ended = resolve));
+  let state = { id, workflowId: workflow.id, workflow, environmentId: id, sessions: {}, memoryScope: id, ...(arrival ? { board: arrival.link } : {}) };
   const nodes = createRunNodes({
     engine: async () => engine,
     clientTools: arrival ? boardTools({ boards: arrival.boards, home: join(folder, "home") }) : null,
-    logFolder: async () => folder,
+    logFolder: async () => logs,
     context: async () => ({
-      harnesses: [harness],
+      workflows: [workflow],
+      harnesses,
       swarms: place.swarms,
       agents,
       providers,
@@ -356,9 +397,20 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
       environments: [{ id, folder: real }],
       trainings: index,
     }),
-    onAnswer: async (_runId, _nodeId, answer) => answered(answer),
+    // A node's answer goes along the workflow's arrows, as in a person's run; the run ends when no node works.
+    onAnswer: async (_runId, answering, answer) => {
+      answers.push({ nodeId: answering, answer });
+      const next = harnessAnswer(state, answering, answer.text, new Date().toISOString(), { error: answer.error, stopped: answer.stopped, handover: answer.handover === true });
+      if (next.error) return ended();
+      state = { ...next.run, sessions: answer.sessionId ? { ...state.sessions, [answering]: answer.sessionId } : state.sessions };
+      dispatch();
+    },
+    onSession: async (_runId, opening, sessionId) => {
+      state = { ...state, sessions: { ...state.sessions, [opening]: sessionId } };
+    },
     onTrainings: async (_runId, _nodeId, told) => {
-      opened = told;
+      for (const item of told.applied) if (!opened.applied.some((known) => known.trainingId === item.trainingId)) opened.applied.push(item);
+      for (const item of told.refused) if (!opened.refused.some((known) => known.trainingId === item.trainingId)) opened.refused.push(item);
     },
     onNotice: async (_runId, _nodeId, notice) => {
       notices.push(notice);
@@ -374,26 +426,60 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
       nodes.answer(runId, asking, String(request.id), response);
     },
   });
-  nodes.send(run, nodeId, { text });
-  const answer = await ended;
-  const definition = nodes.definitionOf(id, nodeId);
+  /** Set each node the run waits on to work on its input; with none, the run has ended. */
+  function dispatch() {
+    if (state.status !== "running" || !state.waitingOn.length) return ended();
+    for (const waiting of state.waitingOn) {
+      if (nodes.busy(id, waiting)) continue;
+      if (!worked.includes(waiting)) worked.push(waiting);
+      nodes.send(state, waiting, inputMessageFor(state, waiting));
+    }
+  }
+
+  // The run is launched as a person's is: its nodes and arrows with the trainings that apply, the problem where it starts.
+  const launched = await nodes.workflowOf(state);
+  state = { ...state, workflow: launched, status: "running", ...startState(launched), messages: [], queue: [], interactions: [] };
+  const start = launched.nodes.find((node) => node.id === launched.startId);
+  const at = new Date().toISOString();
+  if (arrival || start?.kind === "user") {
+    const sent = arrival ? sendFromUser(state, arrival.message.text, at, { context: arrival.message.context }) : sendFromUser(state, problem.text, at);
+    if (sent.error) throw new Error(sent.error);
+    state = sent.run;
+  } else if (start) state = { ...state, messages: [{ from: start.id, to: [start.id], text: problem.text, at }] };
+  dispatch();
+  await over;
+  const definitions = Object.fromEntries(worked.map((node) => [node, nodes.definitionOf(id, node)]).filter(([, definition]) => definition));
   await nodes.close(id);
 
-  // The trace, then what the engine keeps of the run removed: its sessions, its swarm memory, its node's folder.
-  const events = await readTrace(folder, nodeId);
-  await rename(traceFile(folder, nodeId), join(folder, "trace.jsonl")).catch((error) => (error.code === "ENOENT" ? writeFile(join(folder, "trace.jsonl"), "") : Promise.reject(error)));
+  // The traces, then what the engine keeps of the run removed: its sessions, its swarm memory, its nodes' folders.
+  const byNode = new Map();
+  for (const node of worked) byNode.set(node, await nodeEvents(logs, node));
+  const events = [...byNode.values()].flat();
+  await writeFile(join(folder, "trace.jsonl"), events.map((event) => `${JSON.stringify(event)}\n`).join(""));
+  await rm(logs, { recursive: true, force: true });
   const sessions = (await engine.sessions({ folder: real })).filter((session) => !session.parent);
   const costs = sessions.map((session) => session.cost?.all ?? session.cost).filter(Boolean);
   for (const session of sessions) await engine.removeSession(session.id);
-  for (const swarm of definition?.swarms ?? []) await rm(join(engineHome, "swarm-memory", `${swarm.id}.json`), { force: true });
-  await rm(join(engineHome, "nodes", engineNodeId(id, nodeId)), { recursive: true, force: true });
-  if (definition) await writeFile(join(folder, "definition.json"), `${JSON.stringify(definition, null, 2)}\n`);
+  for (const swarm of new Set(Object.values(definitions).flatMap((definition) => definition.swarms ?? []).map((swarm) => swarm.id))) await rm(join(engineHome, "swarm-memory", `${swarm}.json`), { force: true });
+  for (const node of worked) await rm(join(engineHome, "nodes", engineNodeId(id, node)), { recursive: true, force: true });
+  if (worked.length) await writeFile(join(folder, "definition.json"), `${JSON.stringify(definitions, null, 2)}\n`);
+  const label = (node) => launched.nodes.find((item) => item.id === node)?.label ?? node;
+  await writeFile(join(folder, "run.json"), `${JSON.stringify({ nodes: launched.nodes.map((node) => ({ id: node.id, kind: node.kind, label: node.label })), edges: launched.edges, startId: launched.startId, worked: worked.map((node) => ({ id: node, label: label(node) })), messages: (state.messages ?? []).map(({ from, to, text, error }) => ({ from, to, text, ...(error ? { error: true } : {}) })) }, null, 2)}\n`);
 
-  const end = runEnd(answer, events, runModel.name);
-  const result = { id, ...end, answer: answer.text, output: null, failures: [], repairs: 0, unanswered, stats: null, trainings: opened, definition };
+  // The run counts unless a node's answer was the provider's failure; its answer is the last a node gave.
+  const final = answers.at(-1)?.answer ?? { text: "No node of the workflow answered.", error: true, sessionId: null };
+  let end = answers.length ? { counted: true, stop: null } : runEnd(final, [], runModel.name);
+  for (const { nodeId: answering, answer } of answers) {
+    const own = runEnd(answer, byNode.get(answering) ?? [], runModel.name);
+    if (!own.counted) {
+      end = own;
+      break;
+    }
+  }
+  const result = { id, ...end, answer: final.text, output: null, failures: [], repairs: 0, unanswered, stats: null, trainings: opened, nodes: worked, definitions, definition: definitions[nodeId] ?? null };
   if (!end.counted) return result;
 
-  // What the place gave the outside, and the numbers of the run.
+  // What the workflow gave the outside, and the numbers of the run.
   const after = await snapshot(real);
   const diff = fileChanges(before, after);
   for (const change of diff.filter((item) => item.status !== "deleted")) {
@@ -401,7 +487,7 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, after.get(change.path));
   }
-  const output = outputRecord({ answer: answer.text, before: arrival?.before ?? null, after: arrival ? await arrival.after() : null, diff });
+  const output = outputRecord({ answer: final.text, before: arrival?.before ?? null, after: arrival ? await arrival.after() : null, diff });
   const failures = failuresOf(events, { repeatIgnore });
   const repairs = repairsOf(notices.map((notice) => notice.text));
   const stats = { ...traceStats(events), cost: costs.length ? addCosts(costs) : null, repairs, unanswered };

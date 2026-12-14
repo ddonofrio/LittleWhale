@@ -35,6 +35,7 @@ import {
   deleteTraining,
   indexKey,
   isOutdated,
+  leadsNode,
   listTrainings,
   placeOf,
   readRounds,
@@ -120,7 +121,7 @@ export async function missingOf(setup, { items, readSet, readBoard, providerStat
   const workflow = setup.workflowId ? items.workflows.find((each) => each.id === setup.workflowId) : null;
   if (!workflow) missing.push("Choose a workflow");
   const place = workflow && setup.nodeId ? placeOf({ ...items, workflow, nodeId: setup.nodeId }) : null;
-  const leads = Boolean(place) && place.swarms.some((swarm) => swarm.agents.some((member) => member.agentId === setup.agentId && member.startOnLaunch));
+  const leads = leadsNode(place, workflow, setup.nodeId, setup.agentId);
   if (!leads) missing.push("Choose the agent to train");
   const labels = { trained: "Choose the model to train", reference: "Choose the reference model", judge: "Choose the judge model", adjuster: "Choose the adjuster model" };
   for (const role of ROLES) if (!setup.models[role]) missing.push(labels[role]);

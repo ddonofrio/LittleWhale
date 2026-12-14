@@ -1,7 +1,8 @@
-// A trained version applied in memory when a run's harness node opens (trained-versions.mjs): the training that applies
-// to a workflow, an agent, and the model that agent runs on is found by its key, and its version, the node whole, is
-// applied to copies of the place's items; the saved items stay as they are. The first tests use LittleWhale's own
-// Architect workflow of the Software development board, its Architect and the collaborators it launches.
+// A trained version applied in memory when a run of its workflow is launched and each of its harness nodes opens
+// (trained-versions.mjs): the training that applies to a workflow, an agent, and the model that agent runs on is found
+// by its key, and its version, the workflow whole, is applied to copies of the saved items; the saved items stay as
+// they are. The first tests use LittleWhale's own Architect workflow of the Software development board, its Architect
+// and the collaborators it launches.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -29,6 +30,7 @@ const SHARED = { providerId: PROVIDER.id, modelId: "shared-model", name: "Shared
 const ENGINE = { check: (definition) => checkDefinition(definition, { features, families }) };
 const TRAINING = "77777777-7777-4777-8777-777777777777";
 const entry = (name, version, problems = [], id = TRAINING) => ({ training: { id, name }, version, problems });
+const NONE = { fullContext: "none", compactedContext: "none", dialogue: "none", episodic: "none", plans: "none" };
 
 // ---- The Architect of the Software development board -----------------------------------------------------------
 
@@ -40,7 +42,7 @@ const QA_PLANNER = "1e0a0200-0000-4000-8000-000000000006";
 const TINY = { providerId: PROVIDER.id, modelId: "tiny-1", name: "Tiny", vendor: "Acme", providerName: "Local", effort: null };
 const LARGE = { ...TINY, modelId: "large-1", name: "Large" };
 
-/** The Architect workflow's node as LittleWhale ships it: its harness, swarm and agents, and its prompts' texts. */
+/** The Architect workflow as LittleWhale ships it: its harness, swarm and agents, and its prompts' texts. */
 async function architectPlace() {
   const agents = await readBuiltins("agents");
   const known = new Set(agents.map((agent) => agent.id));
@@ -54,16 +56,18 @@ async function architectPlace() {
   const place = placeOf({ workflow, nodeId: "team", harnesses, swarms, agents, prompts: new Map() });
   const prompts = new Map();
   for (const path of place.prompts.keys()) prompts.set(path, (await readPrompt(path)).text);
-  return { ...place, prompts };
+  return { ...place, workflow, prompts };
 }
 
 /** The definition a run of the Architect node opens with, on `model`, with `trainings`. */
-async function opened(place, trainings, model) {
+async function opened(place, trainings, model, nodeId = "team") {
   const library = await toolLibrary();
   const toolIds = new Map(place.agents.flatMap((agent) => agent.tools.filter((path) => library.has(path)).map((path) => [path, library.get(path)])));
-  const applied = applyTrainings({ workflowId: ARCHITECT_FLOW, harness: place.harness, swarms: place.swarms, agents: place.agents, toolIds, workflowModel: model, trainings, library, engine: ENGINE, prompts: place.prompts });
-  const built = harnessDefinition({ harness: applied.harness, swarms: applied.swarms, agents: applied.agents, providers: [PROVIDER], prompts: place.prompts, toolIds: applied.toolIds, workflowModel: model });
-  return { applied, definition: applied.finish(built.definition) };
+  const applied = applyTrainings({ workflow: place.workflow, harnesses: place.harnesses, swarms: place.swarms, agents: place.agents, toolIds, workflowModel: model, trainings, library, engine: ENGINE, prompts: place.prompts });
+  const node = applied.workflow.nodes.find((item) => item.id === nodeId);
+  const harness = applied.harnesses.find((item) => item.id === node.harnessId);
+  const built = harnessDefinition({ harness, swarms: applied.swarms, agents: applied.agents, providers: [PROVIDER], prompts: place.prompts, toolIds: applied.toolIds, workflowModel: model });
+  return { applied, harness, definition: applied.finish(built.definition) };
 }
 
 const promptOf = (definition, id) => definition.agents.find((agent) => agent.id === id)?.prompt;
@@ -87,19 +91,19 @@ function wantedChange(version) {
 
 test("the change the Architect's adjuster wanted to its collaborators is read, checked, and opens the node with the trained model only", async (t) => {
   const place = await architectPlace();
-  const saved = hash({ harness: place.harness, swarms: place.swarms, agents: place.agents });
+  const saved = hash({ workflow: place.workflow, harnesses: place.harnesses, swarms: place.swarms, agents: place.agents });
   const files = await Promise.all(["design-adviser", "development-planner", "qa-planner"].map((name) => readFile(join(SOURCE_ROOT, "prompts", "littlewhale", "agents", "kanban", `${name}.md`), "utf8")));
   const dir = await mkdtemp(join(tmpdir(), "littlewhale-architect-version-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
-  // Version 0 holds every collaborator as it is; the adjuster edits three of their prompts.
-  const zero = startVersion({ agentId: ARCHITECT, ...place, effort: null });
+  // Version 0 holds the workflow and every collaborator as it is; the adjuster edits three of their prompts.
+  const zero = startVersion({ ...place, agentId: ARCHITECT, effort: null });
   assert.deepEqual(Object.keys(zero.agents).sort(), ["architect", "design-adviser", "development-planner", "project-reader", "qa-planner", "security-adviser", "work-checker"]);
+  assert.deepEqual(zero.workflow.nodes.map((node) => node.id), ["user", "team", "end"]);
   await writeVersion(dir, wantedChange(structuredClone(zero)));
   const read = await readVersion(dir);
   assert.deepEqual(read.problems, []);
-  const swarm = place.swarms[0];
-  assert.deepEqual(checkVersion(read.version, { toolPaths: new Set((await toolLibrary()).keys()), swarm, agents: place.agents, toolIds: await toolLibrary() }), []);
+  assert.deepEqual(checkVersion(read.version, { toolPaths: new Set((await toolLibrary()).keys()), workflow: place.workflow, toolIds: await toolLibrary() }), []);
 
   const trainings = new Map([[indexKey(ARCHITECT_FLOW, ARCHITECT, modelKey(TINY.vendor, TINY.modelId)), entry("Architect", read.version)]]);
   const asSaved = (await opened(place, new Map(), TINY)).definition;
@@ -113,28 +117,34 @@ test("the change the Architect's adjuster wanted to its collaborators is read, c
   for (const agent of asSaved.agents.filter((item) => ![DESIGN_ADVISER, DEVELOPMENT_PLANNER, QA_PLANNER].includes(item.id))) {
     assert.deepEqual(trained.definition.agents.find((item) => item.id === agent.id), agent, `${agent.name} runs as saved`);
   }
+  assert.deepEqual(trained.applied.workflow, place.workflow, "the nodes and arrows it left as they were");
 
-  // With another model, every agent of the node runs as saved.
+  // With another model, every agent of the workflow runs as saved.
   const other = await opened(place, trainings, LARGE);
   assert.deepEqual(other.applied.applied, []);
   assert.deepEqual(other.definition.agents, (await opened(place, new Map(), LARGE)).definition.agents);
 
   // The saved items and the library's prompt files are as they were.
-  assert.equal(hash({ harness: place.harness, swarms: place.swarms, agents: place.agents }), saved);
+  assert.equal(hash({ workflow: place.workflow, harnesses: place.harnesses, swarms: place.swarms, agents: place.agents }), saved);
   const after = await Promise.all(["design-adviser", "development-planner", "qa-planner"].map((name) => readFile(join(SOURCE_ROOT, "prompts", "littlewhale", "agents", "kanban", `${name}.md`), "utf8")));
   assert.deepEqual(after, files);
 });
 
-test("a version splits a collaborator in two and changes the node's harness option: the trained model opens on the two, another model on the one", async () => {
+test("a version splits a collaborator in two and changes a harness option: the trained model opens on the two, another model on the one", async () => {
   const place = await architectPlace();
-  const version = startVersion({ agentId: ARCHITECT, ...place, effort: null });
+  const version = startVersion({ ...place, agentId: ARCHITECT, effort: null });
+  const [swarmFolder] = Object.keys(version.swarms);
+  const [harnessFolder] = Object.keys(version.harnesses);
+  const { swarm } = version.swarms[swarmFolder];
   const design = version.agents["design-adviser"];
+  const designMember = swarm.agents.find((member) => member.agent === "design-adviser");
   delete version.agents["design-adviser"];
   version.agents["layout-adviser"] = { ...structuredClone(design), prompt: `${design.prompt}\n\nAnswer only the lines Shows, States and Opened.`, agent: { ...structuredClone(design.agent), name: "Layout Adviser" } };
   version.agents["words-adviser"] = { ...structuredClone(design), prompt: `${design.prompt}\n\nAnswer only the lines Words, Like, Seen and Not found.`, agent: { ...structuredClone(design.agent), name: "Words Adviser" } };
-  version.swarm.launches = [...version.swarm.launches.filter((slug) => slug !== "design-adviser"), "layout-adviser", "words-adviser"];
+  swarm.agents = [...swarm.agents.filter((member) => member.agent !== "design-adviser"), { ...designMember, agent: "layout-adviser" }, { ...designMember, agent: "words-adviser" }];
+  swarm.launches = [...swarm.launches.filter((slug) => slug !== "design-adviser"), "layout-adviser", "words-adviser"];
   version.agents.architect.prompt = version.agents.architect.prompt.replaceAll("Design Adviser", "Layout Adviser and Words Adviser");
-  version.options["step-limit"] = { ...version.options["step-limit"], maxSteps: 40 };
+  version.harnesses[harnessFolder].options["step-limit"] = { ...version.harnesses[harnessFolder].options["step-limit"], maxSteps: 40 };
   const trainings = new Map([[indexKey(ARCHITECT_FLOW, ARCHITECT, modelKey(TINY.vendor, TINY.modelId)), entry("Architect split", version)]]);
 
   const trained = await opened(place, trainings, TINY);
@@ -143,29 +153,144 @@ test("a version splits a collaborator in two and changes the node's harness opti
   const names = (definition) => definition.agents.map((agent) => agent.name).sort();
   assert.ok(names(trained.definition).includes("Layout Adviser") && names(trained.definition).includes("Words Adviser"));
   assert.ok(!names(trained.definition).includes("Design Adviser"));
-  const [layout, words] = ["layout-adviser", "words-adviser"].map((slug) => addedId(TRAINING, slug));
-  const swarm = trained.applied.swarms.find((item) => item.id === place.swarms[0].id);
-  assert.ok(swarm.subagents.agentIds.includes(layout) && swarm.subagents.agentIds.includes(words) && !swarm.subagents.agentIds.includes(DESIGN_ADVISER));
-  assert.equal(trained.applied.harness.options["step-limit"].maxSteps, 40);
+  const [layout, words] = ["layout-adviser", "words-adviser"].map((slug) => addedId(TRAINING, "agents", slug));
+  const applied = trained.applied.swarms.find((item) => item.id === place.swarms[0].id);
+  assert.ok(applied.subagents.agentIds.includes(layout) && applied.subagents.agentIds.includes(words) && !applied.subagents.agentIds.includes(DESIGN_ADVISER));
+  assert.equal(trained.harness.options["step-limit"].maxSteps, 40);
   // Each half runs with the Design Adviser's tools, and on the model the trained agent runs on.
   assert.deepEqual(trained.applied.agents.find((agent) => agent.id === layout).tools, design.agent.tools);
 
   const other = await opened(place, trainings, LARGE);
   assert.ok(names(other.definition).includes("Design Adviser"));
   assert.ok(!names(other.definition).includes("Layout Adviser"));
-  assert.equal(other.applied.harness.options["step-limit"].maxSteps, place.harness.options["step-limit"].maxSteps);
+  assert.equal(other.harness.options["step-limit"].maxSteps, place.harnesses[0].options["step-limit"].maxSteps);
 });
 
-test("a version whose shape breaks the node is refused with one sentence that says what is wrong", async () => {
+test("a version that takes out the workflow's start or end, or leaves a node no arrow reaches, is refused with one sentence that says what is wrong", async () => {
   const place = await architectPlace();
   const key = indexKey(ARCHITECT_FLOW, ARCHITECT, modelKey(TINY.vendor, TINY.modelId));
-  const without = startVersion({ agentId: ARCHITECT, ...place, effort: null });
-  delete without.agents.architect;
-  const refused = (await opened(place, new Map([[key, entry("Architect", without)]]), TINY)).applied;
-  assert.deepEqual(refused.refused[0].problems, ["version/agents/architect/ is missing: Architect starts with the node, so it takes the node's input and gives its output; its folder stays."]);
-  const dangling = startVersion({ agentId: ARCHITECT, ...place, effort: null });
-  delete dangling.agents["qa-planner"];
-  assert.deepEqual((await opened(place, new Map([[key, entry("Architect", dangling)]]), TINY)).applied.refused[0].problems, ['version/swarm.json: launches names "qa-planner", which is no folder of version/agents/.']);
+  const refusedBy = async (change) => {
+    const version = startVersion({ ...place, agentId: ARCHITECT, effort: null });
+    change(version);
+    const { applied, definition } = await opened(place, new Map([[key, entry("Architect", version)]]), TINY);
+    assert.deepEqual(applied.applied, []);
+    assert.deepEqual(applied.workflow, place.workflow, "the workflow runs as saved");
+    assert.deepEqual(definition.agents, (await opened(place, new Map(), TINY)).definition.agents);
+    return applied.refused[0].problems;
+  };
+  const noStart = await refusedBy((version) => {
+    version.workflow.nodes = version.workflow.nodes.filter((node) => node.id !== "user");
+    version.workflow.edges = version.workflow.edges.filter((edge) => edge.from !== "user");
+    version.workflow.startId = "team";
+  });
+  assert.deepEqual(noStart, ['version/workflow.json: the start is the node "user" (User), a user, where the workflow receives its input; it stays the start, as it is.']);
+  const noEnd = await refusedBy((version) => {
+    version.workflow.nodes = version.workflow.nodes.filter((node) => node.id !== "end");
+    version.workflow.edges = version.workflow.edges.filter((edge) => edge.to !== "end");
+  });
+  assert.deepEqual(noEnd, ['version/workflow.json: the node "end" (End) is an end, where the workflow gives back its result; it stays, a user with no arrow out.']);
+  const unreached = await refusedBy((version) => {
+    version.workflow.nodes.push({ id: "aside", kind: "harness", label: "Aside", harness: version.workflow.nodes.find((node) => node.id === "team").harness });
+    version.workflow.edges.push({ from: "aside", to: "end" });
+  });
+  assert.deepEqual(unreached, ['version/workflow.json: no arrow reaches the node "aside" (Aside) from the start; every node is reached from it.']);
+  const dangling = await refusedBy((version) => delete version.agents["qa-planner"]);
+  assert.match(dangling[0], /^version\/swarms\/[a-z-]+\/swarm\.json: member \d+ names "qa-planner", which is no folder of version\/agents\/\.$/);
+});
+
+// ---- A workflow of two harness nodes ----------------------------------------------------------------------------
+
+const MAKER = { id: "a1111111-1111-4111-8111-111111111111", name: "Maker", description: "", toolDescription: "", models: [], prompts: [{ text: "You make." }], tools: [WRITE] };
+const CHECKER_AGENT = { id: "a2222222-2222-4222-8222-222222222222", name: "Checker", description: "", toolDescription: "", models: [], prompts: [{ text: "You check." }], tools: [WRITE] };
+const NOTER = { id: "a3333333-3333-4333-8333-333333333333", name: "Noter", description: "", toolDescription: "Takes notes.", models: [], prompts: [{ text: "You take notes." }], tools: [WRITE] };
+const MAKERS = { id: "b1111111-1111-4111-8111-111111111111", ...normalizeSwarm({ name: "Makers", agents: [{ agentId: MAKER.id, startOnLaunch: true }] }, new Set([MAKER.id])) };
+const CHECKERS = { id: "b2222222-2222-4222-8222-222222222222", ...normalizeSwarm({ name: "Checkers", agents: [{ agentId: CHECKER_AGENT.id, startOnLaunch: true }] }, new Set([CHECKER_AGENT.id])) };
+const NOTES = { id: "b3333333-3333-4333-8333-333333333333", ...normalizeSwarm({ name: "Notes", agents: [{ agentId: NOTER.id, startOnLaunch: true }] }, new Set([NOTER.id])) };
+const MAKING = { id: "c1111111-1111-4111-8111-111111111111", ...normalizeHarness({ name: "Making", swarmIds: [MAKERS.id] }) };
+const CHECKING = { id: "c2222222-2222-4222-8222-222222222222", ...normalizeHarness({ name: "Checking", swarmIds: [CHECKERS.id, NOTES.id] }) };
+const CHAIN = {
+  id: "d1111111-1111-4111-8111-111111111111",
+  ...normalizeWorkflow({
+    name: "Make and check",
+    startId: "make",
+    nodes: [
+      { id: "make", kind: "harness", harnessId: MAKING.id, label: "Make", x: 0, y: 0 },
+      { id: "check", kind: "harness", harnessId: CHECKING.id, label: "Check", x: 200, y: 0 },
+      { id: "done", kind: "user", label: "Done", x: 400, y: 0 },
+    ],
+    edges: [
+      { from: "make", to: "check" },
+      { from: "check", to: "done" },
+    ],
+  }),
+};
+const chain = () => ({ workflow: structuredClone(CHAIN), harnesses: [structuredClone(MAKING), structuredClone(CHECKING)], swarms: [MAKERS, CHECKERS, NOTES].map((item) => structuredClone(item)), agents: [MAKER, CHECKER_AGENT, NOTER].map((item) => structuredClone(item)), prompts: new Map() });
+const makerKey = (model) => indexKey(CHAIN.id, MAKER.id, modelKey(model.vendor, model.modelId));
+/** The Maker's training whose version is version 0 changed by `change`. */
+function trainingOfMaker(change) {
+  const version = startVersion({ ...chain(), agentId: MAKER.id });
+  change(version);
+  return new Map([[makerKey(SHARED), entry("Maker", version)]]);
+}
+/** The chain with `trainings`, on `model`: what applied, and the definition each harness node opens with. */
+async function openChain(trainings, model) {
+  const given = chain();
+  const applied = applyTrainings({ ...given, toolIds: new Map([[WRITE, "write"]]), workflowModel: model, trainings, library: LIBRARY, engine: ENGINE });
+  const definitions = {};
+  for (const node of applied.workflow.nodes.filter((item) => item.kind === "harness")) {
+    const harness = applied.harnesses.find((item) => item.id === node.harnessId);
+    const built = harnessDefinition({ harness, swarms: applied.swarms, agents: applied.agents, providers: [PROVIDER], prompts: new Map(), toolIds: applied.toolIds, workflowModel: model });
+    definitions[node.id] = applied.finish(built.definition);
+    assert.deepEqual(ENGINE.check(definitions[node.id]).problems, [], node.id);
+  }
+  return { applied, definitions, given };
+}
+
+test("a version that changes an agent of a node the trained agent is not in applies to that node, with the trained model only", async () => {
+  const trainings = trainingOfMaker((version) => {
+    version.agents.checker.prompt = "You check twice.";
+  });
+  const trained = await openChain(trainings, SHARED);
+  assert.deepEqual(trained.applied.refused, []);
+  assert.equal(promptOf(trained.definitions.check, CHECKER_AGENT.id), "You check twice.");
+  assert.equal(promptOf(trained.definitions.make, MAKER.id), "You make.");
+  const other = await openChain(trainings, LARGE);
+  assert.deepEqual(other.applied.applied, []);
+  assert.equal(promptOf(other.definitions.check, CHECKER_AGENT.id), "You check.");
+  assert.deepEqual(chain(), other.given, "the saved items are as they were");
+});
+
+test("a version that adds a harness node between the two and rewires the arrows runs three nodes with the trained model, two with another", async () => {
+  const trainings = trainingOfMaker((version) => {
+    version.agents.reviewer = { prompt: "You review what was made.", agent: { name: "Reviewer", toolDescription: "", tools: [WRITE], effort: null, sampling: {}, options: {} }, toolTexts: {}, reminders: [], sanitizer: [], aliases: [] };
+    version.swarms.reviewers = { swarm: { name: "Reviewers", agents: [{ agent: "reviewer", starts: true, memory: { ...NONE } }], launches: [], parallel: 1, serial: 4 } };
+    version.harnesses.reviewing = { harness: { name: "Reviewing", swarms: ["reviewers"] }, options: structuredClone(version.harnesses.making.options) };
+    version.workflow.nodes.splice(1, 0, { id: "review", kind: "harness", label: "Review", harness: "reviewing" });
+    version.workflow.edges = [{ from: "make", to: "review" }, { from: "review", to: "check" }, { from: "check", to: "done" }];
+  });
+  const trained = await openChain(trainings, SHARED);
+  assert.deepEqual(trained.applied.refused, []);
+  assert.deepEqual(trained.applied.workflow.nodes.map((node) => node.id), ["make", "review", "check", "done"]);
+  assert.deepEqual(trained.applied.workflow.edges, [{ from: "make", to: "review" }, { from: "review", to: "check" }, { from: "check", to: "done" }]);
+  assert.equal(promptOf(trained.definitions.review, addedId(TRAINING, "agents", "reviewer")), "You review what was made.");
+  // The added Reviewer runs on the model the Maker runs on.
+  assert.deepEqual(trained.definitions.review.agents[0].models.map((model) => model.modelId), [SHARED.modelId]);
+  const other = await openChain(trainings, LARGE);
+  assert.deepEqual(other.applied.workflow.nodes.map((node) => node.id), ["make", "check", "done"]);
+  assert.deepEqual(Object.keys(other.definitions), ["make", "check"]);
+});
+
+test("a version that changes another swarm of the same harness applies to that swarm", async () => {
+  const trainings = trainingOfMaker((version) => {
+    version.agents.noter.prompt = "You take short notes.";
+    version.swarms.notes.swarm.serial = 9;
+  });
+  const trained = await openChain(trainings, SHARED);
+  assert.deepEqual(trained.applied.refused, []);
+  assert.equal(promptOf(trained.definitions.check, NOTER.id), "You take short notes.");
+  assert.equal(promptOf(trained.definitions.check, CHECKER_AGENT.id), "You check.");
+  assert.equal(trained.applied.swarms.find((item) => item.id === NOTES.id).subagents.serial, 9);
+  assert.deepEqual(trained.applied.swarms.find((item) => item.id === CHECKERS.id), CHECKERS);
 });
 
 // ---- A small node of two agents that both start ----------------------------------------------------------------
@@ -175,26 +300,41 @@ const HELPER = { id: "66666666-6666-4666-8666-666666666666", name: "Helper", des
 const SWARM = { id: "33333333-3333-4333-8333-333333333333", ...normalizeSwarm({ name: "Team", agents: [{ agentId: LEAD.id, startOnLaunch: true }, { agentId: HELPER.id, startOnLaunch: true }] }, new Set([LEAD.id, HELPER.id])) };
 const HARNESS = { id: "44444444-4444-4444-8444-444444444444", ...normalizeHarness({ name: "Doer", swarmIds: [SWARM.id] }) };
 const WORKFLOW_ID = "55555555-5555-4555-8555-555555555555";
+const WORKFLOW = {
+  id: WORKFLOW_ID,
+  ...normalizeWorkflow({
+    name: "Chat",
+    startId: "u",
+    nodes: [
+      { id: "u", kind: "user", label: "User", x: 0, y: 0 },
+      { id: "h", kind: "harness", harnessId: HARNESS.id, label: "Doer", x: 200, y: 0 },
+    ],
+    edges: [
+      { from: "u", to: "h" },
+      { from: "h", to: "u" },
+    ],
+  }),
+};
 const LIBRARY = new Map([[WRITE, "write"]]);
 
-/** The place's items, fresh for each test. */
-const items = () => ({ harness: structuredClone(HARNESS), swarms: [structuredClone(SWARM)], agents: [structuredClone(LEAD), structuredClone(HELPER)], prompts: new Map() });
+/** The saved items, fresh for each test. */
+const items = () => ({ workflow: structuredClone(WORKFLOW), harnesses: [structuredClone(HARNESS)], swarms: [structuredClone(SWARM)], agents: [structuredClone(LEAD), structuredClone(HELPER)], prompts: new Map() });
 const folderOf = (agent) => agent.name.toLowerCase();
 
 /** A version trained for `agent`, with its own prompt, as the adjuster would leave it. */
 function versionOf(agent, prompt, change = {}, harness = HARNESS) {
-  const version = startVersion({ agentId: agent.id, harness, swarms: [SWARM], agents: [LEAD, HELPER], prompts: new Map() });
+  const version = startVersion({ workflow: WORKFLOW, harnesses: [harness], swarms: [SWARM], agents: [LEAD, HELPER], prompts: new Map(), agentId: agent.id });
   const own = version.agents[folderOf(agent)];
   own.prompt = prompt;
   Object.assign(own, change.entry ?? {});
   Object.assign(own.agent, change.agent ?? {});
-  if (change.options) version.options = change.options;
-  if (change.swarm) version.swarm = change.swarm;
+  if (change.options) version.harnesses.doer.options = change.options;
+  if (change.swarm) version.swarms.team.swarm = change.swarm;
   return version;
 }
 
 function apply(given, trainings, { workflowModel = SHARED, listings = {} } = {}) {
-  return applyTrainings({ workflowId: WORKFLOW_ID, ...given, toolIds: new Map([[WRITE, "write"]]), workflowModel, listings, trainings, library: LIBRARY, engine: ENGINE });
+  return applyTrainings({ ...given, toolIds: new Map([[WRITE, "write"]]), workflowModel, listings, trainings, library: LIBRARY, engine: ENGINE });
 }
 
 test("an agent with its own model is matched by that model", () => {
@@ -225,10 +365,10 @@ test("an agent with its own model is matched by that model", () => {
 test("an agent the harness's subagent model serves is matched by that model, its vendor from the provider's listing", () => {
   const harness = { ...structuredClone(HARNESS), options: { subagents: { subagentModel: `${PROVIDER.id}/served-model` } } };
   const swarm = { ...structuredClone(SWARM), agents: SWARM.agents.map((member) => (member.agentId === HELPER.id ? { ...member, startOnLaunch: false } : member)) };
-  const given = { ...items(), harness, swarms: [swarm] };
+  const given = { ...items(), harnesses: [harness], swarms: [swarm] };
   const listings = { [PROVIDER.id]: [{ id: "served-model", name: "Served", vendor: "Acme" }] };
-  assert.deepEqual(runsOn(given.agents[1], { ...given, workflowModel: SHARED, listings }), { providerId: PROVIDER.id, modelId: "served-model", name: "Served", vendor: "Acme", providerName: "", effort: null });
-  const version = startVersion({ agentId: HELPER.id, harness, swarms: [swarm], agents: [LEAD, HELPER], prompts: new Map() });
+  assert.deepEqual(runsOn(given.agents[1], { harness, swarms: given.swarms, agents: given.agents, workflowModel: SHARED, listings }), { providerId: PROVIDER.id, modelId: "served-model", name: "Served", vendor: "Acme", providerName: "", effort: null });
+  const version = startVersion({ ...given, agentId: HELPER.id });
   version.agents.helper.prompt = "You help when launched.";
   version.agents.helper.agent.effort = "high";
   const trainings = new Map([[indexKey(WORKFLOW_ID, HELPER.id, modelKey("Acme", "served-model")), entry("Helper when launched", version)]]);
@@ -236,7 +376,7 @@ test("an agent the harness's subagent model serves is matched by that model, its
   const helper = applied.agents.find((agent) => agent.id === HELPER.id);
   // The copy names the model it runs on, so the definition holds it, and the version's effort reaches it.
   assert.deepEqual(helper.models.map((model) => model.modelId), ["served-model"]);
-  const built = harnessDefinition({ ...applied, prompts: new Map(), providers: [PROVIDER], listings });
+  const built = harnessDefinition({ ...applied, harness: applied.harnesses[0], prompts: new Map(), providers: [PROVIDER], listings });
   const model = applied.finish(built.definition).agents.find((agent) => agent.id === HELPER.id).models[0];
   assert.equal(model.effort, "high");
 });
@@ -259,14 +399,15 @@ test("a training of another workflow, agent, or model applies nothing, and the i
 
 test("applying a version changes no item it is given", () => {
   const given = items();
-  const before = structuredClone({ harness: given.harness, swarms: given.swarms, agents: given.agents });
+  const before = structuredClone({ workflow: given.workflow, harnesses: given.harnesses, swarms: given.swarms, agents: given.agents });
   const version = versionOf(LEAD, "You lead, trained.", { agent: { options: { "step-limit": { maxSteps: 7 } } } });
-  version.agents.checker = { prompt: "You check.", agent: { name: "Checker", toolDescription: "Checks.", tools: [WRITE], effort: null, sampling: {}, memory: { ...SWARM.agents[0].memory }, options: {} }, toolTexts: {}, reminders: [], sanitizer: [], aliases: [] };
+  version.agents.checker = CHECKER;
+  version.swarms.team.swarm.agents.push({ agent: "checker", starts: false, memory: { ...SWARM.agents[0].memory } });
   const applied = apply(given, new Map([[indexKey(WORKFLOW_ID, LEAD.id, modelKey("Acme", OWN.modelId)), entry("Lead", version)]]));
   assert.deepEqual(applied.refused, []);
   assert.equal(applied.agents.length, 3);
-  assert.equal(applied.harness.agentOptions[LEAD.id]["step-limit"].maxSteps, 7);
-  assert.deepEqual({ harness: given.harness, swarms: given.swarms, agents: given.agents }, before);
+  assert.equal(applied.harnesses[0].agentOptions[LEAD.id]["step-limit"].maxSteps, 7);
+  assert.deepEqual({ workflow: given.workflow, harnesses: given.harnesses, swarms: given.swarms, agents: given.agents }, before);
 });
 
 test("a version that does not validate is not applied: its sentences are in a warn note, and the agent runs as it is", () => {
@@ -281,7 +422,7 @@ test("a version that does not validate is not applied: its sentences are in a wa
   const option = apply(items(), new Map([[key, entry("Lead", versionOf(LEAD, "Trained.", { options: { "no-such-feature": { anything: 1 } } }))]]));
   assert.deepEqual(option.applied, []);
   assert.equal(option.notes[0].level, "warn");
-  assert.match(option.notes[0].text, /^Lead runs as it is: its training "Lead" for Own Coder does not apply\. version\/options\.json: /);
+  assert.match(option.notes[0].text, /^Lead runs as it is: its training "Lead" for Own Coder does not apply\. version\/harnesses\/doer\/options\.json: /);
   // A version that could not be read brings its own sentences.
   const unread = apply(items(), new Map([[key, entry("Lead", null, ["The kept version of this training is missing."])]]));
   assert.deepEqual(unread.notes, [{ level: "warn", text: 'Lead runs as it is: its training "Lead" for Own Coder does not apply. The kept version of this training is missing.' }]);
@@ -296,7 +437,7 @@ test("a run's note says what is wrong with a version and where, not what the adj
   assert.match(perPlace.notes[0].text, /^Lead runs as it is: its training "Lead" for Own Coder does not apply\. version\/agents\/lead\/agent\.json: .*\.$/);
 });
 
-/** Two trainings of one node, the lead's and the helper's, each started from `harness`. */
+/** Two trainings of one workflow, the lead's and the helper's, each started from `harness`. */
 function twoTrainings(harness, changeLead, changeHelper) {
   const lead = versionOf(LEAD, "You lead.", {}, harness);
   const helper = versionOf(HELPER, "You help.", {}, harness);
@@ -309,29 +450,30 @@ function twoTrainings(harness, changeLead, changeHelper) {
 }
 
 const HARNESS_WITH_OPTIONS = { ...HARNESS, options: { "step-limit": { maxSteps: 50 }, "attachments-in-context": { pastedTextAsFileOverChars: 4000 } } };
-const CHECKER = { prompt: "You check.", agent: { name: "Checker", toolDescription: "Checks.", tools: [WRITE], effort: null, sampling: {}, memory: { ...SWARM.agents[0].memory }, options: {} }, toolTexts: {}, reminders: [], sanitizer: [], aliases: [] };
+const CHECKER = { prompt: "You check.", agent: { name: "Checker", toolDescription: "Checks.", tools: [WRITE], effort: null, sampling: {}, options: {} }, toolTexts: {}, reminders: [], sanitizer: [], aliases: [] };
 
-test("two trainings of one node each keep what they change of the place: its options, its swarm's launches, its agents", () => {
-  const given = { ...items(), harness: structuredClone(HARNESS_WITH_OPTIONS) };
+test("two trainings of one workflow each keep what they change of it: a harness's options, a swarm's launches, its agents", () => {
+  const given = { ...items(), harnesses: [structuredClone(HARNESS_WITH_OPTIONS)] };
   const trainings = twoTrainings(
     HARNESS_WITH_OPTIONS,
     (lead) => {
       lead.agents.lead.prompt = "You lead, trained.";
-      lead.options["step-limit"].maxSteps = 7;
-      lead.swarm.parallel = 3;
+      lead.harnesses.doer.options["step-limit"].maxSteps = 7;
+      lead.swarms.team.swarm.parallel = 3;
       lead.agents.checker = CHECKER;
-      lead.swarm.launches = ["checker"];
+      lead.swarms.team.swarm.agents.push({ agent: "checker", starts: false, memory: { ...SWARM.agents[0].memory } });
+      lead.swarms.team.swarm.launches = ["checker"];
     },
     (helper) => {
       helper.agents.helper.prompt = "You help, trained.";
-      helper.options["attachments-in-context"].pastedTextAsFileOverChars = 2000;
+      helper.harnesses.doer.options["attachments-in-context"].pastedTextAsFileOverChars = 2000;
     },
   );
   const applied = apply(given, trainings);
   assert.deepEqual(applied.applied.map((item) => item.agentId), [LEAD.id, HELPER.id]);
   assert.deepEqual(applied.refused, []);
-  assert.equal(applied.harness.options["step-limit"].maxSteps, 7);
-  assert.equal(applied.harness.options["attachments-in-context"].pastedTextAsFileOverChars, 2000);
+  assert.equal(applied.harnesses[0].options["step-limit"].maxSteps, 7);
+  assert.equal(applied.harnesses[0].options["attachments-in-context"].pastedTextAsFileOverChars, 2000);
   const swarm = applied.swarms.find((item) => item.id === SWARM.id);
   const checker = applied.agents.find((agent) => agent.name === "Checker");
   assert.deepEqual([swarm.subagents.enabled, swarm.subagents.agentIds, swarm.subagents.parallel], [true, [checker.id], 3]);
@@ -339,12 +481,12 @@ test("two trainings of one node each keep what they change of the place: its opt
   assert.deepEqual(applied.agents.find((agent) => agent.id === HELPER.id).prompts, [{ text: "You help, trained." }]);
 });
 
-test("of two trainings that set one place option or one agent otherwise, the later is not applied, with a warn note", () => {
-  const given = { ...items(), harness: structuredClone(HARNESS_WITH_OPTIONS) };
-  const options = apply(given, twoTrainings(HARNESS_WITH_OPTIONS, (lead) => (lead.options["step-limit"].maxSteps = 7), (helper) => (helper.options["step-limit"].maxSteps = 9)));
+test("of two trainings that set one harness option or one agent otherwise, the later is not applied, with a warn note", () => {
+  const given = { ...items(), harnesses: [structuredClone(HARNESS_WITH_OPTIONS)] };
+  const options = apply(given, twoTrainings(HARNESS_WITH_OPTIONS, (lead) => (lead.harnesses.doer.options["step-limit"].maxSteps = 7), (helper) => (helper.harnesses.doer.options["step-limit"].maxSteps = 9)));
   assert.deepEqual(options.applied.map((item) => item.agentId), [LEAD.id]);
-  assert.equal(options.harness.options["step-limit"].maxSteps, 7);
-  const sentence = 'version/options.json: place sets step-limit.maxSteps to 9, which the training "Lead" of Lead, applied first, sets to 7.';
+  assert.equal(options.harnesses[0].options["step-limit"].maxSteps, 7);
+  const sentence = 'version/harnesses/doer/options.json: sets step-limit.maxSteps to 9, which the training "Lead" of Lead, applied first, sets to 7.';
   assert.deepEqual(options.refused, [{ trainingId: "77777777-7777-4777-8777-777777777772", agentId: HELPER.id, modelKey: modelKey("Acme", SHARED.modelId), problems: [sentence] }]);
   assert.deepEqual(options.notes.at(-1), { level: "warn", text: `Helper runs as it is: its training "Helper" for Shared does not apply. ${sentence}` });
   // The lead's training changes the helper too; the helper's own training changes it otherwise.
@@ -357,7 +499,7 @@ test("of two trainings that set one place option or one agent otherwise, the lat
 test("the kept version of each training that applies is read from its directory", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "littlewhale-trained-"));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const workflow = { id: WORKFLOW_ID, nodes: [{ id: "h", kind: "harness", harnessId: HARNESS.id }] };
+  const workflow = WORKFLOW;
   const saved = { workflows: [workflow], harnesses: [HARNESS], swarms: [SWARM], agents: [LEAD, HELPER], prompts: new Map() };
   const optionKeys = ["step-limit.maxSteps"];
   const fingerprint = fingerprintOf(placeOf({ ...saved, workflow, nodeId: "h" }), optionKeys);
@@ -417,7 +559,7 @@ test("each file applies as its agent's option", () => {
   });
   const applied = apply(items(), new Map([[key, entry("Lead", version)]]));
   assert.deepEqual(applied.refused, []);
-  const built = harnessDefinition({ ...applied, prompts: new Map(), providers: [PROVIDER] });
+  const built = harnessDefinition({ ...applied, harness: applied.harnesses[0], prompts: new Map(), providers: [PROVIDER] });
   const definition = applied.finish(built.definition);
   assert.deepEqual(ENGINE.check(definition).problems, []);
   const own = definition.agentOptions[LEAD.id];
@@ -437,6 +579,6 @@ test("an alias whose target the agent lacks is refused, and the agent runs as it
   assert.deepEqual(applied.refused[0].problems, ['version/agents/lead/tool-aliases.json: the tool alias "save_page" calls bash, which Lead does not have; its tools are write. Make it call one of them, or give the agent that tool in agents/lead/agent.json.']);
   assert.deepEqual(applied.agents.find((agent) => agent.id === LEAD.id).prompts, [{ text: "You lead." }]);
   // A tool the client offers the run, such as a board's, is one the agent has.
-  const board = applyTrainings({ workflowId: WORKFLOW_ID, ...items(), toolIds: new Map([[WRITE, "write"]]), workflowModel: SHARED, trainings: new Map([[key, entry("Lead", versionOf(LEAD, "Trained.", { entry: { aliases: [{ ...SAVE_PAGE, calls: "board_read", arguments: {} }] } }))]]), library: LIBRARY, engine: ENGINE, clientTools: ["board_read"] });
+  const board = applyTrainings({ ...items(), toolIds: new Map([[WRITE, "write"]]), workflowModel: SHARED, trainings: new Map([[key, entry("Lead", versionOf(LEAD, "Trained.", { entry: { aliases: [{ ...SAVE_PAGE, calls: "board_read", arguments: {} }] } }))]]), library: LIBRARY, engine: ENGINE, clientTools: ["board_read"] });
   assert.deepEqual(board.refused, []);
 });

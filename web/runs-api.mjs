@@ -938,6 +938,9 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       return { status: 409, error: `${workflow.name} has agents without a model (${missing.join(", ")}). Choose the model they run on.`, needsModel: true, agents: missing };
     }
 
+    // The nodes and arrows the run runs on: the workflow's, with the trainings that apply to it laid over them.
+    const runWorkflow = await nodes.workflowOf({ id: null, workflowId, workflow: definitionOf(workflow), board: linked.link, ...(given ? { launchModel: given } : {}) });
+
     let result = null;
     await serialize(async () => {
       const runs = await readRuns();
@@ -962,8 +965,8 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
         environmentId: place.id,
         status: "running",
         startedAt: new Date().toISOString(),
-        workflow: definitionOf(workflow),
-        ...startState(workflow),
+        workflow: runWorkflow,
+        ...startState(runWorkflow),
         messages: [],
         sessions: resume ? { [resume.node]: resume.session } : {},
         queue: [],
@@ -1048,7 +1051,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       if (!workflow?.startId) return { error: "The workflow is gone or has no start." };
       const place = (await readEnvironments()).find((item) => item.id === run.environmentId);
       if (place) await mkdir(place.folder, { recursive: true });
-      return { run: restartRun(run, definitionOf(workflow)) };
+      return { run: restartRun(run, await nodes.workflowOf({ ...run, workflow: definitionOf(workflow) })) };
     },
   };
 

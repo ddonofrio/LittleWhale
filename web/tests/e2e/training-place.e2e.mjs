@@ -1,4 +1,6 @@
-// One run of a training's place, on the real engine and its scripted model: a problem reaches the place's lead as its
+// One run of a training's place, on the real engine and its scripted model: the whole workflow the trained agent is in
+// runs the problem, from where it starts through each of its nodes as its arrows say, with each node's part recorded
+// and a version applied to any part of it with the trained model only; a problem reaches the workflow's start as its
 // first message, or, on a scratch copy of the Software development board, wakes the Architect with the message the
 // board's pump would send, and the board's tools answer against that scratch board; every run works on its own copy
 // of the problem's folder, in a memory scope of its own; the trained agent runs on the run's model, its own model
@@ -25,7 +27,8 @@ import { normalizeSwarm } from "../../public/swarm.js";
 import { normalizeWorkflow } from "../../public/workflow.js";
 import { DEFAULT_REPEAT_IGNORE } from "../../training-measure.mjs";
 import { runInPlace } from "../../training-place.mjs";
-import { placeOf } from "../../training-store.mjs";
+import { modelKey } from "../../public/model-key.js";
+import { indexKey, placeOf } from "../../training-store.mjs";
 import { startVersion } from "../../training-version.mjs";
 
 const TOOLS = {
@@ -41,6 +44,7 @@ const ARCHITECT_FLOW = "1e0a0230-0000-4000-8000-000000000002";
 const ARCHITECT = "1e0a0200-0000-4000-8000-000000000004";
 /** The model a run runs on, served by the scripted model; and one only an agent's own models name. */
 const RUN_MODEL = "invented-small";
+const OTHER_MODEL = "invented-other";
 const OWN_MODEL = "invented-own";
 
 const isTitle = (request) => /Create a concise title|You are a title generator/.test(systemText(request));
@@ -63,7 +67,7 @@ after(async () => {
 
 /** A scripted model that answers every conversation request with `play`, and the folder the test works in. */
 async function setUp(t, play) {
-  const model = await startScriptedModel({ models: { [RUN_MODEL]: { contextWindow: 32_000, maxOutput: 4096, script: [] } }, routes: [{ match: isTitle, respond: say("Title") }, { match: () => true, respond: play }] });
+  const model = await startScriptedModel({ models: { [RUN_MODEL]: { contextWindow: 32_000, maxOutput: 4096, script: [] }, [OTHER_MODEL]: { contextWindow: 32_000, maxOutput: 4096, script: [] } }, routes: [{ match: isTitle, respond: say("Title") }, { match: () => true, respond: play }] });
   const root = await mkdtemp(join(tmpdir(), "littlewhale-place-"));
   t.after(async () => {
     await model.close();
@@ -119,7 +123,7 @@ function messagePlace(provider, { tools, options = {}, ownModel = false }) {
       { harnessIds: new Set([harness.id]) },
     ),
   };
-  return { workflow, nodeId: "h", agentId: agent.id, harness, swarms: [swarm], agents: [agent], prompts: new Map() };
+  return { workflow, nodeId: "h", agentId: agent.id, harnesses: [harness], swarms: [swarm], agents: [agent], prompts: new Map() };
 }
 
 const runModel = (provider, effort = null) => ({ providerId: provider.id, modelId: RUN_MODEL, name: "Invented Small", vendor: "Invented", providerName: "Scripted", effort });
@@ -144,7 +148,126 @@ test("a message problem reaches the lead as its first message", async (t) => {
   assert.equal(stats.calls, 2);
   assert.equal(stats.toolCalls, 1);
   assert.deepEqual(stats.unanswered, { approvals: 0, questions: 0 });
-  assert.equal(JSON.parse(await readFile(join(folder, "definition.json"), "utf8")).agents[0].id, place.agentId);
+  assert.equal(JSON.parse(await readFile(join(folder, "definition.json"), "utf8")).h.agents[0].id, place.agentId);
+  assert.deepEqual(result.nodes, ["h"], "a workflow of one harness node runs that node alone");
+});
+
+// A workflow of two harness nodes: the problem arrives at Make, whose answer goes to Check, whose answer is the end's.
+
+/** A workflow that starts at Make, whose answer goes to Check, whose answer goes to the end: each node its own harness. */
+function chainPlace() {
+  const memory = { fullContext: "none", compactedContext: "none", dialogue: "none", episodic: "none", plans: "none" };
+  const node = (name, prompt, tools) => {
+    const agent = { id: randomUUID(), ...toAgentFields({ name, models: [], prompts: [{ text: prompt }], tools }) };
+    const swarm = { id: randomUUID(), ...normalizeSwarm({ name: `${name} team`, agents: [{ agentId: agent.id, startOnLaunch: true, memory }] }, new Set([agent.id])) };
+    const fields = normalizeHarness({ name: `${name}s`, swarmIds: [swarm.id] }, { swarmIds: new Set([swarm.id]), agentIds: new Set([agent.id]) });
+    return { agent, swarm, harness: { id: randomUUID(), ...fields, options: completeOptions(registry, {}), agentOptions: {} } };
+  };
+  const maker = node("Maker", "You make.", [TOOLS.write]);
+  const checker = node("Checker", "You check.", [TOOLS.read]);
+  const harnessIds = new Set([maker.harness.id, checker.harness.id]);
+  const workflow = {
+    id: randomUUID(),
+    ...normalizeWorkflow(
+      {
+        name: "Make and check",
+        startId: "make",
+        nodes: [
+          { id: "make", kind: "harness", harnessId: maker.harness.id, label: "Make", x: 0, y: 0 },
+          { id: "check", kind: "harness", harnessId: checker.harness.id, label: "Check", x: 200, y: 0 },
+          { id: "done", kind: "user", label: "Done", x: 400, y: 0 },
+        ],
+        edges: [
+          { from: "make", to: "check" },
+          { from: "check", to: "done" },
+        ],
+      },
+      { harnessIds },
+    ),
+  };
+  return { workflow, nodeId: "make", agentId: maker.agent.id, harnesses: [maker.harness, checker.harness], swarms: [maker.swarm, checker.swarm], agents: [maker.agent, checker.agent], prompts: new Map() };
+}
+
+/** Each agent of the chain, played by its prompt: the Maker writes a file, the Checker reads one that is not there. */
+function chain(request) {
+  const system = systemText(request);
+  const step = stepOf(request);
+  if (/You review\b/.test(system)) return say("Reviewed: it holds.");
+  if (/You make\b/.test(system)) return step === 0 ? call("write", { file_path: "made.txt", content: "made\n" }) : say("Made it.");
+  if (/You check\b/.test(system)) return step === 0 ? call("read", { file_path: "missing.txt" }) : say("Checked: fine.");
+  return say(`Unscripted: ${system.slice(0, 80)}`);
+}
+const agentOf = (conversation, pattern) => conversation.filter((request) => pattern.test(systemText(request)));
+const otherModel = (provider) => ({ ...runModel(provider), modelId: OTHER_MODEL, name: "Invented Other" });
+
+test("a training's run drives the whole workflow: each node works in turn, and its record holds what each did", async (t) => {
+  const { root, provider, conversation } = await setUp(t, chain);
+  const place = chainPlace();
+  const folder = join(root, "run");
+  const problem = { title: "Make", text: "Make made.txt.", folder: null };
+  const result = await inPlace({ runtime: runtimeOf(provider), place, model: runModel(provider), problem, arrives: message, folder });
+  assert.equal(result.counted, true, result.stop ?? "");
+  assert.deepEqual(result.nodes, ["make", "check"]);
+  assert.equal(firstUser(agentOf(conversation(), /You make\b/)[0]), problem.text, "the problem arrives where the workflow starts");
+  assert.equal(firstUser(agentOf(conversation(), /You check\b/)[0]), "Made it.", "Make's answer goes along its arrow to Check");
+  assert.equal(result.answer, "Checked: fine.", "the run's answer is what the workflow gives back at its end");
+  assert.match(result.output, /^# Answer\nChecked: fine\.\n/);
+  assert.match(result.output, /^added {3}made\.txt \(1 line\)$/m, "the files any node wrote");
+  const trace = (await readFile(join(folder, "trace.jsonl"), "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  assert.ok(trace.some((event) => event.node === "make" && event.type === "tool/call" && event.data.name === "write"));
+  assert.ok(trace.some((event) => event.node === "check" && event.type === "tool/call" && event.data.name === "read"));
+  assert.deepEqual(result.failures.map((failure) => [failure.tool, failure.kind]), [["read", "error"]], "tool failures are counted over the whole run");
+  const run = JSON.parse(await readFile(join(folder, "run.json"), "utf8"));
+  // The problem, given to the harness the workflow starts at, then each answer along its arrow.
+  assert.deepEqual(run.messages.map((item) => [item.from, item.to, item.text]), [["make", ["make"], problem.text], ["make", ["check"], "Made it."], ["check", ["done"], "Checked: fine."]]);
+  assert.deepEqual(run.worked, [{ id: "make", label: "Make" }, { id: "check", label: "Check" }]);
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(join(folder, "definition.json"), "utf8"))), ["make", "check"]);
+  assert.equal(result.stats.toolCalls, 2);
+});
+
+test("a version that changes the agent of a node the trained agent is not in is measured: that node opens on it, with the trained model only", async (t) => {
+  const { root, provider, conversation } = await setUp(t, chain);
+  const place = chainPlace();
+  const version = startVersion({ ...place, agentId: place.agentId });
+  version.agents.checker.prompt = "You check, as trained.";
+  const training = { id: randomUUID(), name: "Maker training" };
+  const problem = { title: "Make", text: "Make made.txt.", folder: null };
+  const measured = await inPlace({ runtime: runtimeOf(provider), place, model: runModel(provider), candidate: { training, version }, problem, arrives: message, folder: join(root, "candidate") });
+  assert.equal(measured.counted, true, measured.stop ?? "");
+  assert.deepEqual(measured.trainings.applied.map((item) => item.trainingId), [training.id]);
+  assert.equal(measured.definitions.check.agents[0].prompt, "You check, as trained.");
+  assert.equal(agentOf(conversation(), /You check, as trained\./).length, 2, "the Checker ran on the change");
+  // Kept, it applies when the workflow runs on the trained model, and not on another.
+  const trainings = new Map([[indexKey(place.workflow.id, place.agentId, modelKey("Invented", RUN_MODEL)), { training, version }]]);
+  const trained = await inPlace({ runtime: runtimeOf(provider), place, model: runModel(provider), trainings, problem, arrives: message, folder: join(root, "trained") });
+  assert.equal(trained.definitions.check.agents[0].prompt, "You check, as trained.");
+  const other = await inPlace({ runtime: runtimeOf(provider), place, model: otherModel(provider), trainings, problem, arrives: message, folder: join(root, "other") });
+  assert.equal(other.counted, true, other.stop ?? "");
+  assert.equal(other.definitions.check.agents[0].prompt, "You check.");
+  assert.deepEqual(other.trainings.applied, []);
+});
+
+test("a version that adds a harness node between the two and rewires the arrows runs through three nodes with the trained model, through two with another", async (t) => {
+  const { root, provider, conversation } = await setUp(t, chain);
+  const place = chainPlace();
+  const version = startVersion({ ...place, agentId: place.agentId });
+  version.agents.reviewer = { prompt: "You review what was made.", agent: { name: "Reviewer", toolDescription: "", tools: [TOOLS.read], effort: null, sampling: {}, options: {} }, toolTexts: {}, reminders: [], sanitizer: [], aliases: [] };
+  version.swarms.reviewers = { swarm: { name: "Reviewers", agents: [{ agent: "reviewer", starts: true, memory: { fullContext: "none", compactedContext: "none", dialogue: "none", episodic: "none", plans: "none" } }], launches: [], parallel: 1, serial: 4 } };
+  version.harnesses.reviewing = { harness: { name: "Reviewing", swarms: ["reviewers"] }, options: structuredClone(version.harnesses.makers.options) };
+  version.workflow.nodes.splice(1, 0, { id: "review", kind: "harness", label: "Review", harness: "reviewing" });
+  version.workflow.edges = [{ from: "make", to: "review" }, { from: "review", to: "check" }, { from: "check", to: "done" }];
+  const trainings = new Map([[indexKey(place.workflow.id, place.agentId, modelKey("Invented", RUN_MODEL)), { training: { id: randomUUID(), name: "Maker training" }, version }]]);
+  const problem = { title: "Make", text: "Make made.txt.", folder: null };
+  const trained = await inPlace({ runtime: runtimeOf(provider), place, model: runModel(provider), trainings, problem, arrives: message, folder: join(root, "trained") });
+  assert.equal(trained.counted, true, trained.stop ?? "");
+  assert.deepEqual(trained.nodes, ["make", "review", "check"]);
+  assert.equal(firstUser(agentOf(conversation(), /You review what was made/)[0]), "Made it.");
+  assert.equal(firstUser(agentOf(conversation(), /You check\b/)[0]), "Reviewed: it holds.");
+  assert.equal(trained.answer, "Checked: fine.");
+  assert.deepEqual(trained.definitions.review.agents[0].models.map((item) => item.modelId), [RUN_MODEL], "the added agent runs on the trained model");
+  const other = await inPlace({ runtime: runtimeOf(provider), place, model: otherModel(provider), trainings, problem, arrives: message, folder: join(root, "other") });
+  assert.equal(other.counted, true, other.stop ?? "");
+  assert.deepEqual(other.nodes, ["make", "check"]);
 });
 
 test("each run starts from its own copy of the folder", async (t) => {
@@ -200,7 +323,7 @@ test("a trained agent with its own model runs on the run's model, the reference 
   const place = messagePlace(provider, { tools: [TOOLS.read], ownModel: true });
   const problem = { title: "Work", text: "Do the work.", folder: null };
   const reference = await inPlace({ runtime: runtimeOf(provider), place, model: runModel(provider), reasoning: true, problem, arrives: message, folder: join(root, "reference", "1") });
-  const version = startVersion({ agentId: place.agents[0].id, ...place });
+  const version = startVersion({ ...place, agentId: place.agents[0].id });
   version.agents[Object.keys(version.agents)[0]].prompt = "You work, trained.";
   const training = { id: randomUUID(), name: "Invented training" };
   const trained = await inPlace({ runtime: runtimeOf(provider), place, model: runModel(provider), candidate: { training, version }, problem, arrives: message, folder: join(root, "runs", "1") });
@@ -209,7 +332,7 @@ test("a trained agent with its own model runs on the run's model, the reference 
   }
   assert.deepEqual(trained.trainings.applied.map((item) => item.trainingId), [training.id]);
   // What the trainer sets for every run, which no model reads, holds over a version that copied the place's value.
-  assert.equal(version.options["offline-wait"].offlineWait, 0);
+  assert.equal(version.harnesses.doer.options["offline-wait"].offlineWait, 0);
   for (const result of [reference, trained]) assert.equal(result.definition.options["offline-wait"].offlineWait, null, "a provider that goes away is waited for");
   assert.deepEqual(reference.trainings.applied, []);
   const models = conversation().map((request) => request.body.model);
@@ -232,7 +355,7 @@ test("the reference runs with reasoning on where its model reasons", async (t) =
     const result = await run(effort, i);
     assert.equal(result.counted, true, result.stop ?? "");
     assert.equal(effortOf(result), null);
-    assert.equal(JSON.parse(await readFile(join(root, String(i), "definition.json"), "utf8")).agents[0].models[0].effort, undefined, "definition.json records it");
+    assert.equal(JSON.parse(await readFile(join(root, String(i), "definition.json"), "utf8")).h.agents[0].models[0].effort, undefined, "definition.json records it");
   }
   const asChosen = await inPlace({ runtime: runtimeOf(provider), place, model: runModel(provider, "none"), problem, arrives: message, folder: join(root, "as-chosen") });
   assert.equal(asChosen.counted, false, "without reasoning asked, the effort chosen is the run's");
@@ -347,7 +470,7 @@ async function architectPlace() {
   const prompts = new Map();
   for (const agent of agents) for (const prompt of agent.prompts) if (prompt.path && !prompts.has(prompt.path)) prompts.set(prompt.path, (await readPrompt(prompt.path))?.text ?? "");
   const place = placeOf({ workflow, nodeId: "team", harnesses, swarms, agents, prompts });
-  return { workflow, nodeId: "team", agentId: ARCHITECT, ...place };
+  return { ...place, workflow, nodeId: "team", agentId: ARCHITECT };
 }
 
 /** The Software development board, as the person's server reads it. */

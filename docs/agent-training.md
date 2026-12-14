@@ -1,6 +1,6 @@
 # Agent training
 
-Agent training trains one agent of a workflow, in its place there, for one model: it changes everything around the model (the agent's prompt, its tools, what it reads about them, the harness's options) and nothing in the model. A strong model does the agent's work first, as the reference, and the agent is adjusted round by round until the output of your model comes near it, with as few failures in the use of tools as it can.
+Agent training trains one agent of a workflow, in its place there, for one model: it changes everything around the model (the agent's prompt, its tools, what it reads about them, the harness's options, the other agents and nodes of the workflow, and its arrows) and nothing in the model. Each run of a problem is a run of the whole workflow the agent is in, as yours would be. A strong model does the workflow's work first, as the reference, and the agent is adjusted round by round until the output of your model comes near it, with as few failures in the use of tools as it can.
 
 Why LittleWhale trains agents is in [the maxims](maxims.md#agent-training). This page says how: the first sections are what you need to train one agent, and [How the method works](#how-the-method-works) gives the detail.
 
@@ -95,7 +95,7 @@ Under them is one button. It says **Train** when nothing is missing; otherwise i
 
 The set-up is saved and frozen: from then on its cards are read-only, and the problem set and the agent's place are copied into the training as they are, so changing them later does not change the training. Then:
 
-1. **The reference works.** The reference model does every problem not left out, twice, with the workflow as it is. From its two outputs it lists, once per problem, the parts of the work a person would check: the problem's **matters**.
+1. **The reference works.** The reference model does every problem not left out, twice, with the workflow as it is. A run of a problem is a run of the whole workflow: the problem arrives where the workflow starts (its user's first message, the harness it starts at, or the board's ticket), each node's answer follows its arrows as in a run of yours, and the run's output is what the workflow gives back, with the files and tickets any node made. Nobody answers it, so it ends when no node works or the turn comes back to a user. From its two outputs it lists, once per problem, the parts of the work a person would check: the problem's **matters**.
 2. **The start is measured.** Your model does every problem several times with the agent as it is (reasoning on where the model reasons), or as the training it starts from left it, and the judge judges each run twice. How far the reference's two runs are apart, how much the judge changes its mind, and how much one run differs from the next are the **noise**. A difference smaller than the noise does not count as a gain.
 3. **Rounds.** In each round the adjuster reads what the problems trained on gave, makes one change to the agent and says why, and the change is measured on every problem. A change that does better on the problems kept aside, beyond the noise, is measured again on more runs; when it still does better, it becomes the best version. Every round starts from the best version.
 4. **The end.** The training stops after the rounds set, after the rounds without gain set, or when you press **Stop** (it stops after the run under way). Then a **closing measure** runs the start and the best version again on fresh runs of the problems kept aside: only if the gain holds there does the training apply.
@@ -108,7 +108,7 @@ Steps 1 and 2 are not done again when an earlier training of yours already did t
 
 | What is taken | When the earlier training had |
 |---|---|
-| The reference's two runs of a problem and its matters | the same workflow and agent, the same place (its harness, swarms, agents and prompt texts), the same problem (its text, its starting files, and how it arrives), and the same reference model at the same effort |
+| The reference's two runs of a problem and its matters | the same workflow and agent, the same place (the workflow's nodes and arrows, its harnesses, swarms, agents and prompt texts), the same problem (its text, its starting files, and how it arrives), and the same reference model at the same effort |
 | Version 0's runs of a problem, as many as the runs set (the missing ones are run) | besides that, the same model to train at the same effort, starting from the same training, and its step 2 ended |
 | The judgements of what is taken | besides that, the same judge model at the same effort; otherwise the runs are judged again |
 
@@ -133,15 +133,15 @@ Its buttons: **Train again** (a new training with the same set-up, which starts 
 
 ## When a training applies
 
-A finished training whose gain held applies from the next run of its workflow in which its agent runs on its model: the agent runs as trained, and the run's journal says so, such as `Architect runs as trained for <model> (training "3D SPA creation").` With any other model, the agent runs as it is. The agent, the workflow and its harness are never changed: the training is applied to the run alone.
+A finished training whose gain held applies from the next run of its workflow in which its agent runs on its model: the run is launched on the nodes and arrows the training left, each node opens on the harness, swarms and agents it left, and the run's journal says so, such as `Architect runs as trained for <model> (training "3D SPA creation").` With any other model, the workflow runs as saved. The workflow, its harnesses, swarms and agents are never changed: the training is applied to the run alone.
 
 Only one training applies to a workflow, an agent and a model: the newest finished one whose gain held. A training stops applying when:
 
 - a newer training of the same agent for the same model takes its place;
-- the agent's place changes: its harness, its swarms, its agents, or the text of a prompt they use. Its line then says `made on an earlier form of this place`; train it again;
+- the agent's place changes: the workflow's nodes or arrows, its harnesses, swarms or agents, or the text of a prompt they use. Its line then says `made on an earlier form of this place`; train it again;
 - it is deleted, or its workflow is.
 
-A trained version that no longer works with the place (a tool it gives is gone, say) is not applied, and the run's journal says why with a warning; the agent runs as it is.
+A trained version that no longer works with the place (a tool it gives is gone, say) is not applied, and the run's journal says why with a warning; the workflow runs as saved.
 
 ## The marks
 
@@ -186,15 +186,16 @@ A version that wins is measured again on as many more runs before it becomes the
 
 ### What the adjuster may change
 
-The whole node the agent works in is in the adjuster's hands, every agent of it alike: the agent trained and the agents it launches. Only what reaches the node and what it gives on stay as they are.
+The whole workflow the agent works in is in the adjuster's hands, every part of it alike: its nodes and arrows, each harness, swarm and agent, the agent trained among them. Only what the workflow receives and what it gives back stay as they are: its start, and its ends (users with no arrow out).
 
-The adjuster works in a folder of its own: the place as it is (the workflow, which agent is trained, every tool the node's agents are offered as the model reads it, a board's own tools included when the problems arrive on one, every option of the harness), the problems trained on with the reference's outputs and traces, and each round's runs with their judgements (each matter's text beside its class, and the judge's remark), failures and traces, the model's reasoning included. It edits the version: the node as a folder of files, each one lever, listed for it in its own README:
+The adjuster works in a folder of its own: the place as it is (`place/workflow.md` first: where the workflow starts and ends, which node and folder hold the agent trained, and each node with the folders of its harness, swarms and agents; every tool the workflow's agents are offered as the model reads it, a board's own tools included when the problems arrive on one; every option of a harness), the problems trained on with the reference's outputs and traces, and each round's runs with their judgements (each matter's text beside its class, and the judge's remark), failures and traces, each node's part of a trace under its name, the model's reasoning included. It edits the version: the workflow as a folder of files, each one lever, listed for it in its own README:
 
-- every option of the harness for the whole node, and which agents may be launched, how many at once and in all;
-- one folder per agent, the same files for each, whether the agent was there or is new: its whole prompt, as a text of its own (the prompt library is never changed); its name, what callers read about it, the tools it is given, its reasoning effort and sampling, its access to the swarm's memories, and its own values of the options set per agent; each tool's description and its parameters' descriptions as this agent reads them, reminders of its own at chosen moments, rules that clean what its model writes, and tools made to the model's measure that run one of its tools under another name (the harness features **Tool texts**, **Reminders**, **Output sanitizer**, and **Tool aliases**: [Harnesses](harnesses.md));
-- the node's shape: an agent's folder deleted takes it out, a folder added adds an agent, launched by the others, and an agent can be split into two that together do its work. An agent that starts with the node keeps its folder, since it takes the node's input and gives its output.
+- `workflow.json`: the nodes and arrows. A node can be added (between two, say), removed, or split in two, and the arrows rewired; every node must be reached by arrows from the start;
+- one folder per harness: its name, its swarms, and every option for all its agents;
+- one folder per swarm: its agents, which of them start with the node, their access to the swarm's memories, which may be launched, how many at once and in all;
+- one folder per agent, the same files for each, whether the agent was there or is new: its whole prompt, as a text of its own (the prompt library is never changed); its name, what callers read about it, the tools it is given, its reasoning effort and sampling, and its own values of the options set per agent; each tool's description and its parameters' descriptions as this agent reads them, reminders of its own at chosen moments, rules that clean what its model writes, and tools made to the model's measure that run one of its tools under another name (the harness features **Tool texts**, **Reminders**, **Output sanitizer**, and **Tool aliases**: [Harnesses](harnesses.md)).
 
-An agent whose files are left as they were runs as saved. The version applies only when the workflow runs the trained agent on the trained model; with another model every agent runs as saved. The workflow's other nodes and its arrows are not in the version.
+A folder added adds a harness, a swarm or an agent; a folder deleted takes it out. A part whose files are left as they were runs as saved. The version applies only when the workflow runs the trained agent on the trained model; with another model the workflow runs as saved.
 
 It keeps one conversation for the whole training: after each round it is called again with a note of what the round gave on the problems trained on. A change it judges necessary that no file can make, it writes down as what it wanted, and the sheet shows it.
 
@@ -205,8 +206,8 @@ A change may name the agent's job in its place, never the set's kind of work, on
 - the problems kept aside never reach the adjuster, and the version kept is the one that does best on them;
 - every change is checked before it is measured: a word of the problems or of the set's kind that neither the place's own texts nor LittleWhale's prompts, tools and guide use, or six words in a row copied from a problem or a reference's output, sends the change back with its words quoted;
 - the judge model also reads every change beside the problems, and a change it finds naming one sends it back the same way;
-- every change is checked as LittleWhale checks a saved agent and harness; a change that does not validate goes back to the adjuster with the reason.
+- every change is checked as LittleWhale checks a saved workflow, harness, swarm and agent, and every harness node is checked as the engine opens it; a change that does not validate, or that moves the start, takes out an end, or leaves a node no arrow reaches, goes back to the adjuster with the reason.
 
 ### Where a training is kept
 
-Each of your trainings is a folder in `~/.littlewhale/trainings/<id>/`: its sheet (`training.json`), the problem set and the place as they were when Train was pressed, the reference's runs, every version, one line per round (`rounds.jsonl`), every run with its output, trace and judgements, those taken from an earlier training included, and the closing measure. A reset deletes them with the rest of the home folder ([Data and settings on disk](data.md)).
+Each of your trainings is a folder in `~/.littlewhale/trainings/<id>/`: its sheet (`training.json`), the problem set and the workflow as they were when Train was pressed, the reference's runs, every version, one line per round (`rounds.jsonl`), every run with its output, trace (every node's part), the messages between its nodes (`run.json`) and judgements, those taken from an earlier training included, and the closing measure. A reset deletes them with the rest of the home folder ([Data and settings on disk](data.md)).

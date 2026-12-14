@@ -156,7 +156,7 @@ test("two rounds on the scripted model, the judge marking round 2 above the band
 
   // The next run of the workflow: with the trained model, the agent runs as trained; with another, as it is.
   const trainings = await trainingsThatApply(home, items);
-  const place = { workflow, nodeId: "h", agentId, harness: items.harnesses[0], swarms: items.swarms, agents: items.agents, prompts: items.prompts };
+  const place = { workflow, nodeId: "h", agentId, harnesses: items.harnesses, swarms: items.swarms, agents: items.agents, prompts: items.prompts };
   const problem = { title: "A third thing", text: "Name the parts of a third thing.", folder: null };
   const next = (modelId, name) =>
     runInPlace({ engine, engineHome, runtime, place, model: { providerId: provider.id, modelId, name, vendor: "Invented", providerName: "Scripted", effort: null }, trainings, problem, arrives: { on: "message" }, folder: join(home, "next", modelId), repeatIgnore: DEFAULT_REPEAT_IGNORE });

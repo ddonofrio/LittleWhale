@@ -82,11 +82,11 @@ const answer = { reason: "The model stops early.", expect: "More of the work is 
  * A trainer over a home with the lamps, its stand-ins recording every call. `adjust(input, call)` is the adjuster:
  * it edits `input.folder`'s version/ and answers.
  */
-async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () => ({ names: false, where: "" }), onRun = async () => {}, arrives, readBoard } = {}) {
+async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () => ({ names: false, where: "" }), onRun = async () => {}, arrives, readBoard, items: given = null } = {}) {
   const home = await mkdtemp(join(tmpdir(), "littlewhale-trainer-"));
   t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }));
   await writeSet(home, arrives);
-  const items = placeItems();
+  const items = given ?? placeItems();
   const calls = { place: [], roles: [], adjuster: [] };
   let trainer;
   const place = async (input) => {
@@ -97,7 +97,10 @@ async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () =
     const { folder } = input;
     await mkdir(join(folder, "files"), { recursive: true });
     await writeFile(join(folder, "output.md"), `# Answer\nscore ${scored}\n`);
-    await writeFile(join(folder, "trace.jsonl"), `${JSON.stringify({ sessionId: "s", type: "tool/call", data: { name: "read", arguments: "{}" } })}\n`);
+    // As a run of the whole workflow leaves it: each harness node's part of the trace, and the nodes that worked.
+    const worked = input.place.workflow.nodes.filter((node) => node.kind === "harness").map((node) => ({ id: node.id, label: node.label }));
+    await writeFile(join(folder, "trace.jsonl"), worked.map((node) => `${JSON.stringify({ node: node.id, sessionId: `s-${node.id}`, type: "tool/call", data: { name: "read", arguments: "{}" } })}\n`).join(""));
+    await writeFile(join(folder, "run.json"), JSON.stringify({ worked, messages: [] }));
     await writeFile(join(folder, "failures.json"), "[]\n");
     await writeFile(join(folder, "stats.json"), JSON.stringify({ cost: null, unanswered: { approvals: 0, questions: 0 } }));
     return { counted: true, stop: null };
@@ -218,6 +221,45 @@ test("the adjuster's folder holds no problem kept aside", async (t) => {
     assert.doesNotMatch(path, /porch/, path);
     assert.doesNotMatch(text, /porch/i, `${path} names nothing of the problem kept aside`);
   }
+});
+
+/** The lamps' items in a workflow of two harness nodes: Maker, whose answer goes to Checking, whose answer is the end's. */
+function chainItems() {
+  const items = placeItems();
+  const checker = { id: randomUUID(), name: "Lamp checker", description: "", toolDescription: "", models: [], prompts: [{ text: "You check the lamp." }], tools: ["vendor/deepseek-harness/files/read.json"] };
+  const memory = { fullContext: "none", compactedContext: "none", dialogue: "none", episodic: "none", plans: "none" };
+  const swarm = { id: randomUUID(), name: "Checks", agents: [{ agentId: checker.id, startOnLaunch: true, memory }], switchModel: false, switchEffort: false, subagents: { enabled: false, agentIds: [checker.id], parallel: 1, serial: 4 }, messaging: false };
+  const harness = { id: randomUUID(), name: "Checking", swarmIds: [swarm.id], options: {}, agentOptions: {} };
+  const [workflow] = items.workflows;
+  workflow.startId = "h";
+  workflow.nodes = [workflow.nodes[1], { id: "c", kind: "harness", harnessId: harness.id, label: "Check", x: 400, y: 0 }, { id: "e", kind: "user", label: "Done", x: 600, y: 0 }];
+  workflow.edges = [{ from: "h", to: "c" }, { from: "c", to: "e" }];
+  return { ...items, harnesses: [...items.harnesses, harness], swarms: [...items.swarms, swarm], agents: [...items.agents, checker] };
+}
+
+test("the adjuster's folder shows the whole workflow: an index of every node and where each part is, and every run's trace with each node's part", async (t) => {
+  let seen;
+  const s = await setUp(t, {
+    items: chainItems(),
+    setup: { rounds: 1 },
+    adjust: async (input) => {
+      seen = await allFiles(input.folder);
+      return { ...answer, wanted: "Nothing yet." };
+    },
+  });
+  await s.run();
+  assert.match(seen.get("README.md"), /`place\/workflow\.md`: start here/);
+  const workflow = seen.get("place/workflow.md");
+  assert.match(workflow, /It starts at Maker \(`h`\), where the problem arrives; it ends at Done \(`e`\), where its result goes\./);
+  assert.match(workflow, /Look first at the node Maker \(`h`\), the agent you train: version\/agents\/lamp-maker\//);
+  assert.match(workflow, /^- Maker \(`h`\): harnesses\/maker\/, swarms\/solo\/ \[lamp-maker \(starts\), lamp-tester\]\.$/m);
+  assert.match(workflow, /^- Check \(`c`\): harnesses\/checking\/, swarms\/checks\/ \[lamp-checker \(starts\)\]\.$/m);
+  assert.match(workflow, /^- Done \(`e`\): a user\.$/m);
+  assert.match(workflow, /^- Maker \(`h`\) → Check \(`c`\)$/m);
+  for (const path of ["version/workflow.json", "version/harnesses/maker/options.json", "version/harnesses/checking/harness.json", "version/swarms/checks/swarm.json", "version/agents/lamp-checker/prompt.md"]) assert.ok(seen.has(path), path);
+  const trace = seen.get("rounds/0/desk/1/trace.md");
+  assert.ok(trace.indexOf("# Node Maker") >= 0 && trace.indexOf("# Node Check") > trace.indexOf("# Node Maker"), trace);
+  assert.match(seen.get("problems/desk/reference-1/trace.md"), /# Node Check/);
 });
 
 test("the adjuster's first message names the model under training and the reference", async (t) => {

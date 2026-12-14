@@ -12,6 +12,7 @@ import { SOURCE_ROOT } from "./builtins.mjs";
 import { modelSettingsKey } from "./harness-definition.mjs";
 import { featuresOf } from "./public/harness-options.js";
 import { SIDES } from "./problem-sets.mjs";
+import { workflowItems } from "./training-version.mjs";
 
 /** The states of a training, from its set-up to its end. */
 export const STATES = ["set-up", "training", "stopping", "finished", "stopped"];
@@ -102,8 +103,8 @@ export function updateTraining(home, id, change) {
 
 /**
  * Press Train on a set-up: freeze its sheet. The problem set's directory is copied into problems/ (set.json and
- * problems/), the place into base/ (workflow.json, harness.json, swarms.json, agents.json, prompts.json and the
- * definition the reference runs on, definition.json), and `base` records the place's fingerprint over the engine's
+ * problems/), the place into base/ (workflow.json, harnesses.json, swarms.json, agents.json, prompts.json and the
+ * definitions the reference runs on, by node, definition.json), and `base` records the place's fingerprint over the engine's
  * option keys of now. The state becomes `training`, and from then on the set-up never changes. Refused (409) when the
  * set-up lacks one of its four models.
  * @param {{ workflow: object, place: ReturnType<typeof placeOf>, definition: object, problemSet: string,
@@ -126,7 +127,7 @@ export async function freezeTraining(home, id, { workflow, place, definition, pr
   await rm(base, { recursive: true, force: true });
   await mkdir(base, { recursive: true });
   await writeJson(join(base, "workflow.json"), workflow);
-  await writeJson(join(base, "harness.json"), place.harness);
+  await writeJson(join(base, "harnesses.json"), place.harnesses);
   await writeJson(join(base, "swarms.json"), place.swarms);
   await writeJson(join(base, "agents.json"), place.agents);
   await writeJson(join(base, "prompts.json"), Object.fromEntries(place.prompts));
@@ -212,36 +213,39 @@ export function optionKeysOf(registry) {
 }
 
 /**
- * The place of a training as the saved items have it now: the harness of the workflow's node, its swarms in the
- * harness's order, every agent of those swarms once in the swarms' order, and the text of each library prompt those
- * agents use (`prompts`, path → text, as harnessDefinition takes it), by path. Null when the node or its harness is gone.
+ * The place of a training as the saved items have it now: the whole workflow the trained agent is in. Its nodes and
+ * arrows (`workflow`, its id and name with them, without where they are drawn), the harness of each of its harness nodes once, their swarms in
+ * the harnesses' order, every agent of those swarms once in the swarms' order (training-version.mjs `workflowItems`),
+ * and the text of each library prompt those agents use (`prompts`, path → text, as harnessDefinition takes it), by
+ * path. Null when the trained node or its harness is gone.
  */
 export function placeOf({ workflow, nodeId, harnesses, swarms, agents, prompts }) {
   const node = workflow?.nodes?.find((each) => each.id === nodeId && each.kind === "harness");
-  const harness = node && harnesses.find((each) => each.id === node.harnessId);
-  if (!harness) return null;
-  const placeSwarms = harness.swarmIds.map((swarmId) => swarms.find((each) => each.id === swarmId)).filter(Boolean);
-  const placeAgents = [];
-  for (const swarm of placeSwarms) {
-    for (const member of swarm.agents) {
-      const agent = agents.find((each) => each.id === member.agentId);
-      if (agent && !placeAgents.includes(agent)) placeAgents.push(agent);
-    }
-  }
-  const paths = [...new Set(placeAgents.flatMap((agent) => agent.prompts.filter((prompt) => prompt.path !== undefined).map((prompt) => prompt.path)))].sort();
+  if (!node || !harnesses.some((each) => each.id === node.harnessId)) return null;
+  const items = workflowItems(workflow, { harnesses, swarms, agents });
+  const paths = [...new Set(items.agents.flatMap((agent) => agent.prompts.filter((prompt) => prompt.path !== undefined).map((prompt) => prompt.path)))].sort();
   return {
-    harness: undecorated(harness),
-    swarms: placeSwarms.map(undecorated),
-    agents: placeAgents.map(undecorated),
+    workflow: { id: workflow.id, name: workflow.name, startId: workflow.startId, nodes: workflow.nodes.map(({ id, kind, harnessId, label }) => ({ id, kind, ...(kind === "harness" ? { harnessId } : {}), label })), edges: structuredClone(workflow.edges) },
+    harnesses: items.harnesses.map(undecorated),
+    swarms: items.swarms.map(undecorated),
+    agents: items.agents.map(undecorated),
     prompts: new Map(paths.map((path) => [path, prompts.get(path) ?? null])),
   };
 }
 
+/** Whether an agent starts with a node of a place: a member, started on launch, of a swarm of the node's harness. */
+export function leadsNode(place, workflow, nodeId, agentId) {
+  const node = workflow?.nodes?.find((each) => each.id === nodeId && each.kind === "harness");
+  const harness = node && place?.harnesses.find((each) => each.id === node.harnessId);
+  return Boolean(harness) && harness.swarmIds.some((id) => place.swarms.find((swarm) => swarm.id === id)?.agents.some((member) => member.agentId === agentId && member.startOnLaunch === true));
+}
+
 /**
- * The SHA-256 of a place's canonical JSON: its harness's swarms, services, MCP servers, and the values of its options
- * and agent options over `optionKeys` (an option the engine gained since is not in it, one it lost changes it), its
- * swarms, its agents with each model by its key and effort (a provider's id is local to one home), and its prompt texts.
- * @param {{ harness: object, swarms: object[], agents: object[], prompts: Map<string, string | null> }} place
+ * The SHA-256 of a place's canonical JSON: its workflow's nodes and arrows; each harness's swarms, services, MCP
+ * servers, and the values of its options and agent options over `optionKeys` (an option the engine gained since is
+ * not in it, one it lost changes it); its swarms; its agents with each model by its key and effort (a provider's id is
+ * local to one home); and its prompt texts.
+ * @param {{ workflow: object, harnesses: object[], swarms: object[], agents: object[], prompts: Map<string, string | null> }} place
  * @param {string[]} optionKeys
  * @param {{ modelKey?: (model: object) => string }} [keys]  the model's key, as model settings use it
  */
@@ -255,15 +259,16 @@ export function fingerprintOf(place, optionKeys, { modelKey = (model) => modelSe
     }
     return kept;
   };
-  const { harness } = place;
   const value = {
-    harness: {
+    workflow: { startId: place.workflow.startId, nodes: place.workflow.nodes.map(({ id, kind, harnessId = null }) => ({ id, kind, harnessId })), edges: place.workflow.edges },
+    harnesses: place.harnesses.map((harness) => ({
+      id: harness.id,
       swarmIds: harness.swarmIds,
       services: harness.services ?? {},
       mcpServers: harness.mcpServers ?? [],
       options: pick(harness.options),
       agentOptions: Object.fromEntries(Object.entries(harness.agentOptions ?? {}).map(([agentId, options]) => [agentId, pick(options)])),
-    },
+    })),
     swarms: place.swarms.map(undecorated),
     agents: place.agents.map((agent) => ({ ...undecorated(agent), models: (agent.models ?? []).map((model) => ({ key: modelKey(model), effort: model.effort ?? null })) })),
     prompts: Object.fromEntries(place.prompts),

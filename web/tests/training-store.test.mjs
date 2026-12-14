@@ -177,7 +177,7 @@ test("Train freezes the sheet: the problem set and the place are copied, and the
   assert.ok(training.startedAt);
   assert.deepEqual((await readdir(join(dir, "problems"))).sort(), ["problems", "set.json"]);
   assert.equal(await readFile(join(dir, "problems", "problems", "rain", "folder", "start.txt"), "utf8"), "It rains.");
-  assert.deepEqual((await readdir(join(dir, "base"))).sort(), ["agents.json", "definition.json", "harness.json", "prompts.json", "swarms.json", "workflow.json"]);
+  assert.deepEqual((await readdir(join(dir, "base"))).sort(), ["agents.json", "definition.json", "harnesses.json", "prompts.json", "swarms.json", "workflow.json"]);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "base", "prompts.json"), "utf8")), { "littlewhale/agents/plan.md": "You plan the work." });
   assert.deepEqual(JSON.parse(await readFile(join(dir, "base", "agents.json"), "utf8")).map((agent) => agent.id), [LEAD, HELPER]);
   await writeFile(join(home, "problem-sets", "notes", "problems", "rain", "problem.md"), "# Rain\nChanged after Train.");

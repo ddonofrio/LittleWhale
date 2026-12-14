@@ -314,7 +314,7 @@ async function providerListings(ids) {
 }
 
 /**
- * What a harness's definition is built from: the saved harnesses, swarms, agents, and providers (with keys), the
+ * What a harness's definition is built from: the saved workflows, harnesses, swarms, agents, and providers (with keys), the
  * prompt texts and tool ids, the saved sampling settings, the environment (for keys no provider saved), the
  * providers' model listings, the workflows' options (the model a workflow's agents without one run on), and the
  * trainings that apply to the saved items (trained-versions.mjs), each with its kept version.
@@ -329,7 +329,7 @@ async function runtimeContext() {
     }
   }
   const trainings = await trainingsThatApply(home, { workflows, harnesses, swarms, agents, prompts });
-  return { harnesses, swarms, agents, providers, prompts, toolIds, modelSettings, env: process.env, listings: providerListings, mcpSecrets: await readMcpSecrets(), workflowOptions, trainings };
+  return { workflows, harnesses, swarms, agents, providers, prompts, toolIds, modelSettings, env: process.env, listings: providerListings, mcpSecrets: await readMcpSecrets(), workflowOptions, trainings };
 }
 
 async function serve(req, res) {

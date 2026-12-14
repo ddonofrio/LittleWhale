@@ -321,11 +321,11 @@ test("the adjuster's prompt sends to version/README.md for the levers and to wan
   assert.ok(first > 0 && second > first, "the two objectives, nearness first");
   assert.match(text, /never names one problem, its answer, or the kind of work this set holds/);
   assert.match(text, /kept aside/);
-  assert.match(text, /input and output stay as they are/);
+  assert.match(text, /What the workflow receives and gives back stays as it is: its start and its ends/);
   assert.match(text, /reasoning/);
   assert.match(text, /removing text/i);
   assert.match(text, /one change aimed at one cause/i);
-  for (const lever of ["whole node", "any agent's prompt", "tool", "option of the harness", "who may launch whom", "adding or removing an agent", "split", "reminder", "made to the model's measure", "anything else"]) assert.ok(text.includes(lever), `its power reaches ${lever}`);
+  for (const lever of ["whole workflow", "its nodes and arrows", "any agent's prompt", "tool", "option of a harness", "who may launch whom", "adding or removing an agent, a swarm or a node", "splitting an agent or a node in two", "rewiring the arrows", "reminder", "made to the model's measure", "anything else"]) assert.ok(text.includes(lever), `its power reaches ${lever}`);
 });
 
 test("the judge and the Matter Lister are each told their folder in their prompt, and answer through structured output", async () => {

@@ -5,10 +5,11 @@
 // and keeps the runtime. What the node's events say goes to the run's logs (trace-log.mjs) and to the callbacks:
 // each answer, the session to save, each interaction and its end, and each note or notice for the user. A message sent
 // `fresh` starts a new conversation: the node closes, its trace is set aside, and it opens on a new session. The
-// trainings that apply to the node's agents on the models they run on (the context's `trainings`) are applied in
-// memory as it opens (trained-versions.mjs): the run is told in notes, and the caller by `onTrainings`, which applied
-// and which were refused; a board's run then lays the board's options over them again, so no version undoes what a
-// board fixes. A run with a memory scope of its own
+// trainings that apply to the workflow's agents on the models they run on (the context's `trainings`) are applied in
+// memory (trained-versions.mjs): to the run's nodes and arrows when it is launched (`workflowOf`), and to the items
+// each node opens on, a harness a version added included; the run is told in notes, and the caller by `onTrainings`,
+// which applied and which were refused; a board's run then lays the board's options over them again, so no version
+// undoes what a board fixes. A run with a memory scope of its own
 // (`run.memoryScope`, a training's run) compiles its harnesses with it. A run a
 // board launched (`run.board`) compiles its harnesses with the board's memory scope, and the session it was launched
 // to resume (`run.resume`) opens as is or, with `fork`, on a branch of it, and offers its team the board's tools
@@ -21,6 +22,7 @@ import { compactionOf, harnessDefinition, leadAgentId } from "./harness-definiti
 import { planTargetsOf } from "./public/run.js";
 import { boardHarness } from "./runs-api.mjs";
 import { applyTrainings, refusalNote, runsOn, subagentModelOf, toolLibrary } from "./trained-versions.mjs";
+import { workflowItems } from "./training-version.mjs";
 import { indexKey } from "./training-store.mjs";
 import { CONVERSATIONS, UNTRACED, activityOfEvent, agentLine, setTraceAside, traceFile, traceLine } from "./trace-log.mjs";
 
@@ -67,16 +69,19 @@ export function cannotStart(problems) {
 }
 
 /**
- * The providers a harness's agents use, by id, with the provider of the workflow's model and of the harness's subagent
- * model when there is one: their listings name the vendor that makes a model's key (trained-versions.mjs).
+ * The providers the agents of a workflow's harnesses use, by id, with the provider of the workflow's model and of each
+ * harness's subagent model when there is one: their listings name the vendor that makes a model's key
+ * (trained-versions.mjs).
  */
-function providerIdsOf(harness, swarms, agents, workflowModel = null) {
-  const ids = new Set([workflowModel?.providerId, subagentModelOf(harness)?.providerId].filter(Boolean));
-  for (const swarm of swarms.filter((item) => harness.swarmIds.includes(item.id))) {
-    for (const member of swarm.agents) for (const model of agents.find((agent) => agent.id === member.agentId)?.models ?? []) ids.add(model.providerId);
-  }
+function providerIdsOf(workflow, { harnesses, swarms, agents }, workflowModel = null) {
+  const place = workflowItems(workflow, { harnesses, swarms, agents });
+  const ids = new Set([workflowModel?.providerId, ...place.harnesses.map((harness) => subagentModelOf(harness)?.providerId)].filter(Boolean));
+  for (const agent of place.agents) for (const model of agent.models ?? []) ids.add(model.providerId);
   return [...ids];
 }
+
+/** The saved workflow a run runs: the one the context gives by the run's workflow id, else the run's own copy. */
+const savedWorkflowOf = (saved, run) => saved.workflows?.find((item) => item.id === run.workflowId) ?? { ...run.workflow, id: run.workflowId };
 
 /** Why an opening fails when its run's nodes were closed meanwhile. */
 const CLOSED_WHILE_OPENING = "The run's harnesses were closed while this one opened.";
@@ -84,8 +89,8 @@ const CLOSED_WHILE_OPENING = "The run's harnesses were closed while this one ope
 /**
  * @param {object} options
  * @param {() => Promise<object>} options.engine  the server's engine; rejects when it cannot start
- * @param {(run: object) => Promise<object>} options.context  for the run whose node opens: the saved harnesses (as
- *   that run opens them), swarms, agents, providers (with keys), environments, prompts (path → text), toolIds
+ * @param {(run: object) => Promise<object>} options.context  for the run whose node opens: the saved workflows (the
+ *   run's is the one trainings apply to; without it, the run's own copy), harnesses (as that run opens them), swarms, agents, providers (with keys), environments, prompts (path → text), toolIds
  *   (path → id), modelSettings, env, `listings(providerIds)`, `workflowOptions` (workflow id → its options,
  *   whose `model` the agents without one run on), and `trainings`, the trainings that apply by `indexKey`
  *   (trained-versions.mjs `trainingsThatApply`, or a training's candidate); none when it gives none
@@ -144,37 +149,67 @@ export function createRunNodes({
   const heldRuns = new Set();
   const report = (promise) => promise.catch((error) => console.error("LittleWhale: could not record what a harness did.", error));
 
+  /**
+   * The trainings that apply to a run's workflow, applied in memory to copies of the saved items (trained-versions.mjs):
+   * null when the context gives none. Also what it took: the saved workflow, the workflow's model, the listings, and
+   * the client's tools.
+   */
+  async function trainedOf(run, saved, engine) {
+    const given = savedWorkflowOf(saved, run);
+    // The workflow's model, as kept when the node opens, or as a launch gives it: its agents without a model of their
+    // own run on it.
+    const workflowModel = run.launchModel ?? saved.workflowOptions?.[run.workflowId]?.model ?? null;
+    const listings = await saved.listings(providerIdsOf(given, saved, workflowModel));
+    // A board's run offers its team the board's tools; any other run opens as it always did. A version may name them,
+    // so its check knows them by the same declarations the node is offered.
+    const tools = run.board && clientTools ? await clientTools.declarations(run) : [];
+    const trainings = saved.trainings ?? new Map();
+    const trained = trainings.size
+      ? applyTrainings({ workflow: given, harnesses: saved.harnesses, swarms: saved.swarms, agents: saved.agents, toolIds: saved.toolIds, workflowModel, listings, trainings, library: await toolLibrary(), engine, clientTools: tools.map((tool) => tool.name), prompts: saved.prompts ?? new Map() })
+      : null;
+    return { given, workflowModel, listings, tools, trained, trainings };
+  }
+
+  /**
+   * The nodes and arrows a run of a workflow runs on, as it is launched: the workflow's, with the trainings that apply
+   * to it on the models its agents run on laid over them (trained-versions.mjs); the run's copy as it is when none
+   * applies. The saved workflow is never changed.
+   */
+  async function workflowOf(run) {
+    const engine = await getEngine();
+    const saved = await context(run);
+    if (!(saved.trainings ?? new Map()).size) return run.workflow;
+    const { trained } = await trainedOf(run, saved, engine);
+    if (!trained?.applied.length) return run.workflow;
+    return { ...run.workflow, startId: trained.workflow.startId, nodes: structuredClone(trained.workflow.nodes), edges: structuredClone(trained.workflow.edges) };
+  }
+
   /** What opening a run's harness node takes: the engine, the checked definition, and the request's parts. */
   async function prepare(run, workflowNode) {
     const engine = await getEngine();
     const saved = await context(run);
-    const harness = saved.harnesses.find((item) => item.id === workflowNode.harnessId);
-    if (!harness) throw new Error("This node's harness no longer exists.");
     const environment = saved.environments.find((item) => item.id === run.environmentId);
     if (!environment) throw new Error("This run's environment no longer exists.");
-    // The workflow's model, as kept when the node opens: its agents without a model of their own run on it.
-    const workflowModel = saved.workflowOptions?.[run.workflowId]?.model ?? null;
-    const listings = await saved.listings(providerIdsOf(harness, saved.swarms, saved.agents, workflowModel));
+    const { workflowModel, listings, tools, trained, trainings } = await trainedOf(run, saved, engine);
     const runnable = new Set(engine.tools().flatMap((family) => family.tools.map((tool) => tool.id)));
     // A run with a memory scope of its own (a training's run) keeps its swarms' memory apart from every other; a
     // board's run keeps it apart from the same swarms' on other boards and in the user's runs.
-    const build = (items) => harnessDefinition({ ...saved, ...items, runnable, features: engine.options(), listings, mcpSecrets: saved.mcpSecrets?.[harness.id] ?? {}, workflowModel, memoryScope: run.memoryScope ?? run.board?.id ?? null });
-    const asItIs = { harness, swarms: saved.swarms, agents: saved.agents, toolIds: saved.toolIds };
+    const build = (items) => harnessDefinition({ ...saved, ...items, runnable, features: engine.options(), listings, mcpSecrets: saved.mcpSecrets?.[items.harness.id] ?? {}, workflowModel, memoryScope: run.memoryScope ?? run.board?.id ?? null });
+    const savedHarness = saved.harnesses.find((item) => item.id === workflowNode.harnessId);
+    const asItIs = { harness: savedHarness, swarms: saved.swarms, agents: saved.agents, toolIds: saved.toolIds };
     const info = (built) => built.notes.map((text) => ({ level: "info", text }));
-    // The trainings that apply to the node's agents on the models they run on, applied in memory (trained-versions.mjs).
-    const trainings = saved.trainings ?? new Map();
-    // A board's run offers its team the board's tools; any other run opens as it always did. A version may name them,
-    // so its check knows them by the same declarations the node is offered.
-    const tools = run.board && clientTools ? await clientTools.declarations(run) : [];
-    const trained = trainings.size ? applyTrainings({ workflowId: run.workflowId, ...asItIs, workflowModel, listings, trainings, library: await toolLibrary(), engine, clientTools: tools.map((tool) => tool.name), prompts: saved.prompts ?? new Map() }) : null;
     const refused = trained?.refused ?? [];
-    if (trained?.applied.length) {
+    // The trainings that apply to the workflow's agents on the models they run on, applied in memory: this node opens
+    // on its harness as they leave it, a harness a version added included.
+    const harness = trained?.applied.length ? trained.harnesses.find((item) => item.id === workflowNode.harnessId) : null;
+    if (harness) {
       // A board's run opens its harness with the board's options, whatever a version says (runs-api.mjs).
-      const made = build({ ...trained, harness: run.board ? boardHarness(trained.harness) : trained.harness });
+      const made = build({ harness: run.board ? boardHarness(harness) : harness, swarms: trained.swarms, agents: trained.agents, toolIds: trained.toolIds });
       const built = { ...made, definition: trained.finish(made.definition) };
       const checked = engine.check(built.definition);
       if (checked.ok) return { engine, built, checked, environment, tools, notes: [...info(built), ...trained.notes], trainings: { applied: trained.applied, refused } };
-      // The engine refuses what the versions make: the agents run as they are, and each training applied says why.
+      // The engine refuses what the versions make: the node opens as saved, and each training applied says why.
+      if (!savedHarness) throw new Error(cannotStart(checked.problems));
       const why = checked.problems.map((problem) => `${problem.path ? `${problem.path}: ` : ""}${problem.message}`);
       const lead = "The engine refuses the definition it makes: ";
       const plain = checkedOrThrow(build(asItIs));
@@ -182,13 +217,15 @@ export function createRunNodes({
         const agent = saved.agents.find((item) => item.id === agentId);
         const { name } = trainings.get(indexKey(run.workflowId, agentId, modelKey)).training;
         const model = runsOn(agent, { ...asItIs, workflowModel, listings });
-        return { level: "warn", text: refusalNote(agent.name, name, model.name, why, lead) };
+        return { level: "warn", text: refusalNote(agent.name, name, model?.name ?? "its model", why, lead) };
       });
       const atOpen = trained.applied.map((item) => ({ ...item, problems: why.map((problem) => `${lead}${problem}`) }));
       return { ...plain, notes: [...info(plain.built), ...trained.notes.filter((note) => note.level === "warn"), ...notes], trainings: { applied: [], refused: [...refused, ...atOpen] } };
     }
+    if (!savedHarness) throw new Error("This node's harness no longer exists.");
     const plain = checkedOrThrow(build(asItIs));
-    return { ...plain, notes: [...info(plain.built), ...(trained?.notes ?? [])], trainings: { applied: [], refused } };
+    const told = trained?.applied.length ? trained.notes.filter((note) => note.level === "warn") : (trained?.notes ?? []);
+    return { ...plain, notes: [...info(plain.built), ...told], trainings: { applied: [], refused } };
 
     function checkedOrThrow(built) {
       const checked = engine.check(built.definition);
@@ -721,5 +758,5 @@ export function createRunNodes({
   /** Close every node of every run. */
   const closeAll = () => Promise.all([...new Set([...entries.keys(), ...activity.keys()].map((id) => id.split(":")[0]))].map(close));
 
-  return { send, steer, command, answer, live, sessionOf, interrupt, close, activityOf, busy, clearTraces, forgetConversations, closeAll, deliver, ensureOpen, nodeCommand, definitionOf, importTranscript, holdSchedules };
+  return { send, steer, command, answer, live, sessionOf, interrupt, close, activityOf, busy, clearTraces, forgetConversations, closeAll, deliver, ensureOpen, nodeCommand, definitionOf, importTranscript, holdSchedules, workflowOf };
 }

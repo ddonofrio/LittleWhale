@@ -47,7 +47,7 @@ import {
   prepareMattersFolder,
   withSchema,
 } from "./training-roles.mjs";
-import { ROLES as MODEL_ROLES, TrainingStoreError, appendRound, createTraining, fingerprintOf, freezeTraining, indexKey, listTrainings, optionKeysOf, placeOf, problemPrint, readRounds, readTraining, trainingDir, updateTraining } from "./training-store.mjs";
+import { ROLES as MODEL_ROLES, TrainingStoreError, appendRound, createTraining, fingerprintOf, freezeTraining, indexKey, leadsNode, listTrainings, optionKeysOf, placeOf, problemPrint, readRounds, readTraining, trainingDir, updateTraining } from "./training-store.mjs";
 import { takeInto, takenFor } from "./training-taken.mjs";
 import { checkVersion, diffVersions, folderIds, readVersion, startVersion, versionFiles, versionReadme, writeVersion } from "./training-version.mjs";
 
@@ -169,6 +169,60 @@ export function traceText(events) {
     }
   }
   return `${out.join("\n").trimEnd()}\n`;
+}
+
+/**
+ * A run of the workflow's trace written out for reading: each node's part, in the order the nodes first worked, under
+ * its label, as `traceText` writes it. Pure.
+ * @param {{ node?: string, sessionId: string, type: string, data: object }[]} events  trace.jsonl's, each with its node
+ * @param {{ worked: { id: string, label: string }[] } | null} run  run.json's
+ * @returns {string}
+ */
+export function workflowTraceText(events, run) {
+  const order = [...new Set([...(run?.worked ?? []).map((node) => node.id), ...events.map((event) => event.node)])].filter(Boolean);
+  if (!order.length) return traceText(events);
+  const label = (id) => run?.worked?.find((node) => node.id === id)?.label ?? id;
+  const parts = order.map((id) => `# Node ${label(id)}\n\n${traceText(events.filter((event) => event.node === id))}`);
+  return parts.join("\n");
+}
+
+/**
+ * The workflow of a version for the adjuster, in the fewest words: its start and ends, where the agent trained is, each
+ * node with the folders of its harness, swarms and agents, and the arrows. Pure.
+ * @param {object} version
+ * @param {{ nodeId: string, trainedFolder?: string }} trained  the node and the agent's folder trained
+ * @returns {string}
+ */
+export function workflowText(version, { nodeId, trainedFolder }) {
+  const { nodes, edges, startId } = version.workflow;
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const named = (id) => `${byId.get(id)?.label ?? id} (\`${id}\`)`;
+  const ends = nodes.filter((node) => node.kind === "user" && !edges.some((edge) => edge.from === node.id));
+  const out = [
+    "# The workflow",
+    "",
+    `It starts at ${named(startId)}, where the problem arrives; ${ends.length ? `it ends at ${ends.map((node) => named(node.id)).join(", ")}, where its result goes` : "its answer goes back to the user who asked"}. These stay; everything else is version/.`,
+    "",
+    `Look first at the node ${named(nodeId)}${trainedFolder ? `, the agent you train: version/agents/${trainedFolder}/` : ""}.`,
+    "",
+    "## Nodes",
+    "",
+  ];
+  for (const node of nodes) {
+    if (node.kind === "user") {
+      out.push(`- ${named(node.id)}: a user.`);
+      continue;
+    }
+    const harness = version.harnesses[node.harness];
+    const swarms = (harness?.harness.swarms ?? []).map((slug) => {
+      const swarm = version.swarms[slug]?.swarm;
+      const agents = (swarm?.agents ?? []).map((member) => `${member.agent}${member.starts ? " (starts)" : ""}`).join(", ");
+      return `swarms/${slug}/ [${agents}]`;
+    });
+    out.push(`- ${named(node.id)}: harnesses/${node.harness}/, ${swarms.join("; ") || "no swarm"}.`);
+  }
+  out.push("", "## Arrows", "", ...edges.map((edge) => `- ${named(edge.from)} → ${named(edge.to)}${edge.on === "plan" ? ", its plan" : ""}${edge.fresh ? ", each in a new conversation" : ""}`), "");
+  return out.join("\n");
 }
 
 const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -340,18 +394,25 @@ export function createTrainer({
     const trained = runModelOf(ctx.setup.models.trained);
     const listings = await served.listings([trained.providerId]);
     const library = await toolLibrary();
-    const { workflow, agentId, harness, swarms } = ctx.place;
+    const { workflow, agentId, harnesses, swarms } = ctx.place;
     const agents = ctx.place.agents.map((agent) => (agent.id === agentId ? { ...agent, models: [trained] } : agent));
     const toolIds = new Map(agents.flatMap((agent) => agent.tools.filter((path) => library.has(path)).map((path) => [path, library.get(path)])));
     const trainings = new Map([[indexKey(workflow.id, agentId, modelKey(trained.vendor, trained.modelId)), { training: { id: ctx.id, name: ctx.training.name }, version }]]);
-    const applied = applyTrainings({ workflowId: workflow.id, harness, swarms, agents, toolIds, workflowModel: trained, listings, trainings, library, engine, clientTools: clientToolsOf(ctx), prompts: ctx.place.prompts });
+    const applied = applyTrainings({ workflow, harnesses, swarms, agents, toolIds, workflowModel: trained, listings, trainings, library, engine, clientTools: clientToolsOf(ctx), prompts: ctx.place.prompts });
     if (applied.refused.length) return applied.refused.flatMap((item) => item.problems);
+    // Every harness node of the workflow as the version leaves it, built and checked by the engine as it would open.
     const runnable = new Set(engine.tools().flatMap((family) => family.tools.map((tool) => tool.id)));
-    const made = harnessDefinition({ harness: applied.harness, swarms: applied.swarms, agents: applied.agents, providers: served.providers ?? [], prompts: ctx.place.prompts, toolIds: applied.toolIds, runnable, features: engine.options(), listings, modelSettings: served.modelSettings ?? {}, env: served.env ?? {}, workflowModel: trained });
-    const problems = made.notes.filter((note) => /does not run/.test(note)).map((note) => `version/agents/: ${note}`);
-    const checked = engine.check(applied.finish(made.definition));
-    if (!checked.ok) problems.push(...checked.problems.map((problem) => `${problem.path ? `${problem.path}: ` : ""}${problem.message}`));
-    return problems;
+    const problems = [];
+    const nodes = applied.workflow.nodes.filter((node) => node.kind === "harness");
+    for (const harnessId of new Set(nodes.map((node) => node.harnessId))) {
+      const harness = applied.harnesses.find((item) => item.id === harnessId);
+      const label = nodes.find((node) => node.harnessId === harnessId).label;
+      const made = harnessDefinition({ harness, swarms: applied.swarms, agents: applied.agents, providers: served.providers ?? [], prompts: ctx.place.prompts, toolIds: applied.toolIds, runnable, features: engine.options(), listings, modelSettings: served.modelSettings ?? {}, env: served.env ?? {}, workflowModel: trained });
+      problems.push(...made.notes.filter((note) => /does not run/.test(note)).map((note) => `version/agents/: ${note}`));
+      const checked = engine.check(applied.finish(made.definition));
+      if (!checked.ok) problems.push(...checked.problems.map((problem) => `The node ${label}: ${problem.path ? `${problem.path}: ` : ""}${problem.message}`));
+    }
+    return [...new Set(problems)];
   }
 
   // ---- Train ------------------------------------------------------------------------------------------------
@@ -362,7 +423,7 @@ export function createTrainer({
     const workflow = setup.workflowId && saved.workflows.find((item) => item.id === setup.workflowId);
     if (!workflow) missing.push("Choose a workflow");
     const found = workflow && setup.nodeId && placeOf({ ...saved, workflow, nodeId: setup.nodeId });
-    const leads = found && found.swarms.some((swarm) => swarm.agents.some((member) => member.agentId === setup.agentId && member.startOnLaunch === true));
+    const leads = found && leadsNode(found, workflow, setup.nodeId, setup.agentId);
     if (workflow && !leads) missing.push("Choose the agent to train");
     const roleSentence = { trained: "Choose the model to train", reference: "Choose the reference model", judge: "Choose the judge model", adjuster: "Choose the adjuster model" };
     for (const name of MODEL_ROLES) if (!setup.models?.[name]) missing.push(roleSentence[name]);
@@ -484,7 +545,7 @@ export function createTrainer({
     const training = await readTraining(home, id, root);
     const set = await readSetFolder(join(dir, "problems"));
     const base = join(dir, "base");
-    const [workflow, harness, swarms, agents, prompts] = await Promise.all(["workflow", "harness", "swarms", "agents", "prompts"].map((name) => readJson(join(base, `${name}.json`))));
+    const [workflow, harnesses, swarms, agents, prompts] = await Promise.all(["workflow", "harnesses", "swarms", "agents", "prompts"].map((name) => readJson(join(base, `${name}.json`))));
     const { setup } = training;
     const all = set.problems.map((problem) => ({ ...problem, side: setup.sides[problem.dir] ?? problem.side }));
     const problems = all.filter((problem) => problem.side !== "out");
@@ -502,7 +563,7 @@ export function createTrainer({
       board,
       certainty: setup.certainty / 100,
       repeatIgnore: training.repeatIgnore ?? [...DEFAULT_REPEAT_IGNORE],
-      place: { workflow, nodeId: setup.nodeId, agentId: setup.agentId, harness, swarms, agents, prompts: new Map(Object.entries(prompts)) },
+      place: { workflow, nodeId: setup.nodeId, agentId: setup.agentId, harnesses, swarms, agents, prompts: new Map(Object.entries(prompts)) },
       vocabulary: null,
     };
   }
@@ -671,13 +732,13 @@ export function createTrainer({
         if (read.problems.length) throw new Halt(`The kept version of "${from.name}" does not read: ${read.problems[0]}`);
         version = read.version;
       } else {
-        const { agentId, harness, swarms, agents, prompts } = ctx.place;
+        const { workflow, agentId, harnesses, swarms, agents, prompts } = ctx.place;
         const trained = ctx.setup.models.trained;
         const served = await runtime();
         const provider = (served.providers ?? []).find((item) => item.id === trained.providerId);
         const listed = provider ? ((await served.listings([trained.providerId]))?.[trained.providerId] ?? []).find((item) => item.id === trained.modelId) : null;
         const effort = provider ? reasoningEffort(trained.effort ?? null, effortCapabilities(provider, trained.modelId, listed?.reasoning ?? null)) : (trained.effort ?? null);
-        version = startVersion({ agentId, harness, swarms, agents, prompts, effort });
+        version = startVersion({ workflow, harnesses, swarms, agents, prompts, agentId, effort });
       }
       await putVersion(folder, version);
     }
@@ -904,8 +965,8 @@ export function createTrainer({
       const engine = await getEngine();
       texts = [...repositoryTexts, JSON.stringify(engine.options()), [...(await toolLibrary()).keys()].join("\n")];
     }
-    const { workflow, harness, swarms, agents, prompts } = ctx.place;
-    texts = [...texts, versionReadme(), adjusterReadme(), JSON.stringify({ workflow, harness, swarms, agents }), ...prompts.values()].filter(Boolean);
+    const { workflow, harnesses, swarms, agents, prompts } = ctx.place;
+    texts = [...texts, versionReadme(), adjusterReadme(), JSON.stringify({ workflow, harnesses, swarms, agents }), ...prompts.values()].filter(Boolean);
     ctx.vocabulary = vocabulary(texts);
     return ctx.vocabulary;
   }
@@ -948,7 +1009,6 @@ export function createTrainer({
     let message = lines.at(-1).round === 0 ? adjusterFirstMessage({ agent: agent.name, workflow: workflow.name, model: trained, reference }) : await roundNote(ctx, lines);
     const refused = [];
     const flags = [];
-    const swarm = ctx.place.harness.swarmIds.map((id) => ctx.place.swarms.find((item) => item.id === id)).find((item) => item?.agents.some((member) => member.agentId === agentId));
     const toolPaths = new Set((await toolLibrary()).keys());
     let refusedAs = null;
     for (;;) {
@@ -962,7 +1022,7 @@ export function createTrainer({
       let problems = read.problems;
       const empty = !problems.length && JSON.stringify([...versionFiles(read.version)]) === JSON.stringify([...versionFiles(best)]);
       if (empty) return { none: change.wanted ? "it wanted a change no file of version/ expresses, and made none." : "version/ came back as the best version, with no change.", change, refused, flags };
-      if (!problems.length) problems = checkVersion(read.version, { toolPaths, swarm, agents, toolIds: await toolLibrary(), clientTools: clientToolsOf(ctx) });
+      if (!problems.length) problems = checkVersion(read.version, { toolPaths, workflow, toolIds: await toolLibrary(), clientTools: clientToolsOf(ctx) });
       if (!problems.length) problems = await checkItems({ ctx, version: read.version });
       let added = [];
       if (!problems.length) {
@@ -1006,13 +1066,13 @@ export function createTrainer({
       "",
       "Open an entry only when you need it.",
       "",
-      "- `version/`: the node you train, whole, which you edit: its harness's options, its swarm, and every agent of it alike in `version/agents/<name>/`, the one you train and the others; you may change, add, remove or split any of them. `version/README.md` lists its files.",
-      "- `place/agent.md`: which folder is the agent you train, the node's agents, and the models.",
-      "- `place/workflow.md`: the workflow's nodes and arrows, and which node is the place.",
-      "- `place/tools/<tool id>.md`: each tool the node's agents are offered, as the model reads it.",
-      "- `place/options.md`: every option of the harness, its value here, and what it does.",
-      "- `problems/<problem>/`: each problem trained on: `problem.md`, `folder/` (the files it starts from), `matters.md`, and the reference's two runs in `reference-1/` and `reference-2/` (`output.md`, `files/`, `trace.md`).",
-      "- `rounds/<n>/`: each round measured: `summary.md`, and each run in `<problem>/<i>/` (`output.md`, `files/`, `judgement.md`, `failures.md`, `trace.md`).",
+      "- `version/`: the workflow you train, whole, which you edit: its nodes and arrows, each harness, swarm and agent in a folder of its own, every one alike; you may change, add, remove or split any of them, but its start and its ends stay. `version/README.md` lists its files.",
+      "- `place/workflow.md`: start here: the workflow's nodes and arrows, the folder of each node's harness, swarms and agents, and the node of the agent you train.",
+      "- `place/agent.md`: the agent you train, its folder, and the models.",
+      "- `place/tools/<tool id>.md`: each tool the workflow's agents are offered, as the model reads it.",
+      "- `place/options.md`: every option of a harness, its value in the trained agent's harness, and what it does.",
+      "- `problems/<problem>/`: each problem trained on: `problem.md`, `folder/` (the files it starts from), `matters.md`, and the reference's two runs of the workflow in `reference-1/` and `reference-2/` (`output.md`, `files/`, `trace.md` with each node's part).",
+      "- `rounds/<n>/`: each round measured: `summary.md`, and each run of the workflow in `<problem>/<i>/` (`output.md`, `files/`, `judgement.md`, `failures.md`, `trace.md` with each node's part).",
       "",
     ].join("\n");
   }
@@ -1023,7 +1083,8 @@ export function createTrainer({
     await cp(join(from, "output.md"), join(to, "output.md")).catch(() => {});
     await cp(join(from, "files"), join(to, "files"), { recursive: true }).catch((error) => (error.code === "ENOENT" ? null : Promise.reject(error)));
     const events = ((await readText(join(from, "trace.jsonl"))) ?? "").split("\n").filter(Boolean).map((line) => JSON.parse(line));
-    await writeFile(join(to, "trace.md"), traceText(events));
+    const run = JSON.parse((await readText(join(from, "run.json"))) ?? "null");
+    await writeFile(join(to, "trace.md"), workflowTraceText(events, run));
     if (!judged) return;
     const failures = JSON.parse((await readText(join(from, "failures.json"))) ?? "[]");
     await writeFile(join(to, "failures.md"), failures.length ? failures.map((item) => `- ${item.kind}: ${item.tool ?? "the turn"}${item.arguments ? ` ${item.arguments}` : ""}${item.error ? ` → ${item.error}` : ""}`).join("\n") + "\n" : "No failure.\n");
@@ -1068,17 +1129,12 @@ export function createTrainer({
     await rm(folder, { recursive: true, force: true });
     await mkdir(join(folder, "place", "tools"), { recursive: true });
     await writeFile(join(folder, "README.md"), adjusterReadme());
-    const { workflow, nodeId, agentId, agents, harness, swarms } = ctx.place;
+    const { workflow, nodeId, agentId, agents } = ctx.place;
     const agent = agents.find((item) => item.id === agentId);
-    const label = (id) => workflow.nodes.find((node) => node.id === id)?.label ?? id;
-    await writeFile(
-      join(folder, "place", "workflow.md"),
-      [`# ${workflow.name}`, "", "Nodes:", ...workflow.nodes.map((node) => `- ${node.label} (${node.kind})`), "", "Arrows:", ...workflow.edges.map((edge) => `- ${label(edge.from)} → ${label(edge.to)}${edge.on ? ` (${edge.on})` : ""}`), "", `The place is the node ${label(nodeId)}, led by ${agent.name}.`, ""].join("\n"),
-    );
-    const swarm = harness.swarmIds.map((id) => swarms.find((item) => item.id === id)).find((item) => item?.agents.some((member) => member.agentId === agentId));
-    const ids = folderIds(best, { swarm, agents, trainingId: ctx.id });
-    const trainedFolder = [...ids].find(([, id]) => id === agentId)?.[0];
-    const starts = new Set(swarm.agents.filter((member) => member.startOnLaunch === true).map((member) => member.agentId));
+    const ids = folderIds(best, { ...ctx.place, trainingId: ctx.id });
+    const trainedFolder = [...ids.agents].find(([, id]) => id === agentId)?.[0];
+    const trainedNode = best.workflow.nodes.find((node) => node.id === nodeId);
+    await writeFile(join(folder, "place", "workflow.md"), workflowText(best, { nodeId, trainedFolder }));
     const { trained, reference } = ctx.setup.models;
     await writeFile(
       join(folder, "place", "agent.md"),
@@ -1087,14 +1143,12 @@ export function createTrainer({
         "",
         `The model under training: ${trained.name} (${trained.vendor}). The reference: ${reference.name} (${reference.vendor}).`,
         "",
-        `The agent you train is in version/agents/${trainedFolder}/. The node's agents, each in its folder of version/agents/:`,
-        "",
-        ...Object.entries(best.agents).map(([slug, entry]) => `- \`${slug}/\`: ${entry.agent.name}, ${starts.has(ids.get(slug)) ? "starts with the node" : "launched"}.`),
+        trainedFolder ? `The agent you train is in version/agents/${trainedFolder}/${trainedNode ? `, in the node ${trainedNode.label} (version/harnesses/${trainedNode.harness}/)` : ""}. Every agent of the workflow is in version/agents/, and place/workflow.md says which node runs which.` : "The agent you train is in no folder of version/agents/.",
         "",
       ].join("\n"),
     );
     for (const [id, text] of await toolPages(ctx, best)) await writeFile(join(folder, "place", "tools", `${id}.md`), text);
-    await writeFile(join(folder, "place", "options.md"), await optionsText(best, trainedFolder));
+    await writeFile(join(folder, "place", "options.md"), await optionsText(best, { trainedFolder, harness: trainedNode?.harness ?? Object.keys(best.harnesses)[0] }));
     await writeVersion(join(folder, "version"), best);
     for (const problem of ctx.problems.filter((item) => item.side === "train")) {
       const to = join(folder, "problems", problem.dir);
@@ -1130,16 +1184,20 @@ export function createTrainer({
     return `${out.join("\n").trimEnd()}\n`;
   }
 
-  /** Every option of the harness: its value here (the trained agent's own, else the node's), whether it is per agent, its kind and range, its help. */
-  async function optionsText(best, trainedFolder) {
+  /**
+   * Every option of a harness: its value in the trained agent's harness (the trained agent's own, else the harness's),
+   * whether it is per agent, its kind and range, its help.
+   */
+  async function optionsText(best, { trainedFolder, harness }) {
     const engine = await getEngine();
     const own = best.agents[trainedFolder]?.agent.options ?? {};
-    const out = ["# Options", "", "Set a value in version/options.json for the whole node, or in an agent's `options` in its agent.json for that agent only (options marked per agent). A value here is the trained agent's.", ""];
+    const options = best.harnesses[harness]?.options ?? {};
+    const out = ["# Options", "", `Set a value in a harness's version/harnesses/<folder>/options.json for all its agents, or in an agent's \`options\` in its agent.json for that agent only (options marked per agent). A value here is the trained agent's, in version/harnesses/${harness}/.`, ""];
     for (const feature of engine.options()) {
       out.push(`## ${feature.title ?? feature.id} (${feature.id})`, "");
       if (feature.summary) out.push(feature.summary, "");
       for (const option of feature.options) {
-        const value = own[feature.id]?.[option.id] ?? best.options?.[feature.id]?.[option.id];
+        const value = own[feature.id]?.[option.id] ?? options[feature.id]?.[option.id];
         const range = [option.min !== undefined ? `from ${option.min}` : null, option.max !== undefined ? `to ${option.max}` : null, option.choices ? `one of ${option.choices.map((choice) => choice.id ?? choice).join(", ")}` : null].filter(Boolean).join(" ");
         out.push(`- \`${option.id}\`: ${JSON.stringify(value ?? null)}; ${option.kind}${range ? `, ${range}` : ""}${option.perAgent ? "; per agent" : ""}. ${option.help ?? ""}`);
       }
