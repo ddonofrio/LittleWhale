@@ -1,0 +1,360 @@
+/* Agent training: the view's tiles, and a training's window, modelled on Unsloth's training screen: cards on the
+   left, each with a round icon, a title and one grey line; the preview on the right, outlined, which does not scroll
+   with the cards and ends in the one button. The palette is desktop.css's. */
+
+/* The view's tiles: the name with the training's line under it, and the status dot. */
+.training-tile-text {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.training-line {
+  color: var(--lw-muted);
+  font: 400 11.5px/1.35 var(--lw-font);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.finder-item[data-training-state="set-up"] .status-dot {
+  display: none;
+}
+.finder-item[data-training-state="running"] .status-dot,
+.finder-item[data-training-state="gain"] .status-dot {
+  background: #3ddc84;
+  box-shadow: 0 0 8px rgb(61 220 132 / 0.6);
+}
+.finder-item[data-training-state="running"] .status-dot {
+  animation: run-pulse 1.6s ease-in-out infinite;
+}
+.finder-item[data-training-state="no-gain"] .status-dot {
+  background: var(--lw-dark);
+  border-color: var(--lw-muted);
+}
+
+/* The window: wide enough for the cards and the preview side by side. */
+.window[data-window-id^="training-"] {
+  width: min(1100px, calc(100% - 64px));
+  height: min(760px, calc(100% - 80px));
+}
+.window-body.training-body {
+  overflow: auto;
+  padding: 18px;
+}
+.training {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
+  gap: 18px;
+  align-items: start;
+}
+.training.started {
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+}
+@media (max-width: 760px) {
+  .training,
+  .training.started {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The cards. */
+.training-cards {
+  display: grid;
+  gap: 14px;
+}
+.training-cards[inert] {
+  opacity: 0.85;
+}
+.training-card {
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--lw-panel);
+}
+.training-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.training-card-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.training-card-head h3 {
+  margin: 0;
+  font: 600 14px/1.3 var(--lw-font);
+}
+.training-card-head p {
+  margin: 2px 0 0;
+  color: var(--lw-muted);
+  font: 400 12px/1.35 var(--lw-font);
+}
+.training-card-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 50%;
+  background: rgb(59 33 160 / 0.45);
+  color: var(--lw-lilac);
+}
+.training-card-icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.training-card-body {
+  display: grid;
+  gap: 12px;
+}
+.training-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.training-field-label {
+  color: var(--lw-light);
+  font: 500 12.5px/1.3 var(--lw-font);
+}
+.training-field select,
+.training-field input[type="text"],
+.training-number input[type="number"] {
+  padding: 7px 10px;
+  border: 1px solid var(--lw-line);
+  border-radius: 8px;
+  background: var(--lw-inset);
+  color: var(--lw-light);
+  font: 13px/1.3 var(--lw-font);
+}
+.training-field .provider-form-note {
+  margin: 0;
+}
+.training-parameters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px 18px;
+}
+.training-parameters[hidden] {
+  display: none;
+}
+.training-number {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.training-number input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--lw-lilac);
+}
+.training-number input[type="number"] {
+  width: 72px;
+}
+
+/* The three other models, folded in one line; and every other fold of the window. */
+.training-fold > summary {
+  cursor: pointer;
+  color: var(--lw-light);
+  font: 500 13px/1.4 var(--lw-font);
+}
+.training-fold[open] > summary {
+  margin-bottom: 10px;
+}
+.training-fold-names {
+  margin-left: 6px;
+  color: var(--lw-muted);
+  font-weight: 400;
+}
+.training-fold > .training-field + .training-field {
+  margin-top: 10px;
+}
+
+/* The problems, one row each, with its side. */
+.training-problems {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.training-problems li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--lw-inset);
+}
+.training-problem {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--lw-light);
+  text-align: left;
+  font: 13px/1.3 var(--lw-font);
+  cursor: pointer;
+}
+.training-problem span {
+  color: var(--lw-muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.training-problem-text {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  color: var(--lw-muted);
+  font: 12px/1.45 var(--lw-mono);
+}
+.training-problems-count {
+  margin: 0;
+  color: var(--lw-muted);
+  font: 12px/1.3 var(--lw-font);
+}
+.training-configuration {
+  justify-content: flex-start;
+}
+
+/* The preview, the live panel, and the sheet. */
+.training-side {
+  position: sticky;
+  top: 0;
+  display: grid;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--lw-line);
+  border-radius: 14px;
+}
+.training-side hr {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--lw-line);
+}
+.training-side-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--lw-muted);
+  font: 12px/1.3 var(--lw-font);
+}
+.training-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--lw-inset);
+  color: var(--lw-muted);
+  font: 11px/1.5 var(--lw-font);
+}
+.training-pill[data-state="training"] {
+  color: #3ddc84;
+}
+.training-pill[data-state="finished"] {
+  color: var(--lw-lilac);
+}
+.training-heading {
+  margin: 4px 0 2px;
+  color: var(--lw-light);
+  font: 600 19px/1.25 var(--lw-font);
+  letter-spacing: -0.02em;
+}
+.training-rows {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px 12px;
+  margin: 0;
+  font: 12.5px/1.35 var(--lw-font);
+}
+.training-rows dt {
+  color: var(--lw-muted);
+}
+.training-rows dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.training-warning {
+  margin: 0;
+  color: #ffc27a;
+  font: 12px/1.4 var(--lw-font);
+}
+.training-button {
+  width: 100%;
+}
+.training-side-line,
+.training-now,
+.training-closing {
+  margin: 0;
+  font: 13px/1.45 var(--lw-font);
+}
+.training-now {
+  color: #3ddc84;
+}
+.training-closing {
+  color: var(--lw-light);
+  font-weight: 600;
+}
+.training-chart {
+  margin: 0;
+}
+.training-chart figcaption {
+  margin-bottom: 4px;
+  color: var(--lw-muted);
+  font: 12px/1.3 var(--lw-font);
+}
+.training-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.training-rounds {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.training-rounds li {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--lw-line);
+  border-radius: 6px;
+  background: var(--lw-inset);
+  font: 12.5px/1.4 var(--lw-font);
+}
+.training-rounds li[data-kept="true"] {
+  border-left-color: #3ddc84;
+}
+.training-rounds p {
+  margin: 0;
+}
+.training-marks {
+  color: var(--lw-muted);
+}
+.training-wanted,
+.training-flag {
+  color: #ffc27a;
+}
+.training-diff {
+  max-height: 320px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre;
+  color: var(--lw-muted);
+  font: 11.5px/1.45 var(--lw-mono);
+}
+.training-actions {
+  justify-content: flex-start;
+}

@@ -2,7 +2,7 @@
 export const DEFAULT_FAVORITES = ["providers", "models", "prompts", "tools", "agents", "swarms", "harnesses", "workflows", "runs", "kanban", "logs"];
 
 export const LOCATION_GROUPS = [
-  { label: "Build", ids: ["workflows", "kanban", "agents", "swarms", "harnesses"] },
+  { label: "Build", ids: ["workflows", "kanban", "training", "agents", "swarms", "harnesses"] },
   { label: "Library", ids: ["prompts", "tools"] },
   { label: "Connections", ids: ["providers", "models"] },
   { label: "Activity", ids: ["runs", "schedules", "logs"] },

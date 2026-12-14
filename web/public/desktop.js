@@ -3,7 +3,8 @@
 // progress adds an icon of its own in the next free place of the icon grid, filling down from the top left and
 // then right, that shows its state and opens its run window, the Workflow Wizard's runs included; the wizard's own icon
 // opens its dialog, or its run's canvas while it is in progress. The Self-Improvement icon opens the Self-Improvement
-// board, and says when it is at work (started and not paused), read from the boards at each look at the runs. A run that comes to need the user, or finishes with results,
+// board, and says when it is at work (started and not paused), read from the boards at each look at the runs. The
+// Agent training icon opens My Little Whale on Agent training. A run that comes to need the user, or finishes with results,
 // opens its canvas by itself; a wizard's run that built a workflow opens it.
 // A right click on an icon opens a menu with what the icon can do now: a run's icon offers its run window's buttons
 // that are on; My Little Whale's also offers Reset to Factory Defaults.
@@ -14,6 +15,7 @@ import { renderMyLittleWhale } from "/my-little-whale.js";
 import { isActive, userRuns } from "/run.js";
 import { elapsed, openRun, openRunView, playSvg, runStatus, watchRuns } from "/runs.js";
 import { openSelfImprovement, selfImprovementSvg, showSelfImprovementStatus } from "/self-improvement.js";
+import { openAgentTraining, trainingSvg } from "/trainings.js";
 import { openWindow } from "/window.js";
 import { WIZARD_WORKFLOW, openWizard, wizardSvg } from "/wizard.js";
 import { openWorkflowById } from "/workflows.js";
@@ -39,6 +41,13 @@ const ICONS = [
     svg: selfImprovementSvg(),
     detail: "Improve LittleWhale",
     open: () => openSelfImprovement(),
+  },
+  {
+    id: "agent-training",
+    label: "Agent training",
+    svg: trainingSvg(),
+    detail: "Train an agent for a model",
+    open: () => openAgentTraining(),
   },
 ];
 const DRAG_THRESHOLD = 4; // pixels the pointer must travel before a press becomes a drag
