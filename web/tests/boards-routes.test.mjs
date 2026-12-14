@@ -231,8 +231,10 @@ test("a started board whose folder holds files asks to make it a repository, and
     await call("POST", `/api/boards/${id}/actions`, { action: "create", ticketType: "story", title: "Story", column: "backlog" });
     assert.equal((await call("POST", `/api/boards/${id}/resume`)).status, 200);
     const pump = async () => (await call("GET", `/api/boards/${id}/tickets`)).body.pump;
+    // The wait is for the pump's own pass, which takes as long as the machine lets it: a busy one took more than the
+    // five seconds this loop once allowed, so the bound is a minute and the loop ends as soon as it happens.
     const until = async (check, what) => {
-      for (let n = 0; n < 200; n += 1) {
+      for (const end = Date.now() + 60_000; Date.now() < end; ) {
         const found = await pump();
         if (check(found)) return found;
         await new Promise((done) => setTimeout(done, 25));
