@@ -1,0 +1,129 @@
+// What a run's output is (web/training-output.mjs): the record the judge reads, built from the run's answer, the
+// board before and after the run when the problem arrives on a board, and the files the run added, changed and
+// deleted.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { outputRecord } from "../training-output.mjs";
+
+/** A ticket as the boards API reads it whole: machine fields and text. */
+const ticket = (fields) => ({ type: "story", title: "", column: "refinement", dependsOn: [], description: "", notes: [], createdAt: "2026-12-14T10:00:00.000Z", updatedAt: "2026-12-14T10:00:00.000Z", ...fields });
+
+const before = {
+  tickets: [ticket({ id: "T-1", title: "A house to walk through", notes: [{ at: "2026-12-14T10:00:00.000Z", actor: "human", kind: "note", text: "Make it small." }] })],
+};
+
+const after = {
+  tickets: [
+    ticket({
+      id: "T-1",
+      title: "A house to walk through",
+      column: "todo",
+      updatedAt: "2026-12-14T10:05:00.000Z",
+      notes: [
+        { at: "2026-12-14T10:00:00.000Z", actor: "human", kind: "note", text: "Make it small." },
+        { at: "2026-12-14T10:03:00.000Z", actor: "architect", kind: "note", text: "Split in two parts." },
+        { at: "2026-12-14T10:05:00.000Z", actor: "system", kind: "system", text: "T-1 waits for T-2." },
+        { at: "2026-12-14T10:05:00.000Z", actor: "architect", kind: "approval", text: "Ready." },
+      ],
+    }),
+    ticket({ id: "T-2", type: "development", title: "The walls", column: "todo", description: "Build the walls.\nThey stand.", createdAt: "2026-12-14T10:01:00.000Z", updatedAt: "2026-12-14T10:01:00.000Z" }),
+    ticket({ id: "T-3", type: "development", title: "The roof", column: "todo", dependsOn: ["T-2", "T-1"], description: "Put the roof on the walls.", createdAt: "2026-12-14T10:04:00.000Z", updatedAt: "2026-12-14T10:04:00.000Z" }),
+  ],
+};
+
+test("tickets created, notes and the verdict, in order", () => {
+  const record = outputRecord({ answer: "The story is split.", before, after, diff: [] });
+  assert.equal(
+    record,
+    [
+      "# Answer",
+      "The story is split.",
+      "",
+      "# On the board",
+      'Created T-2, development, "The walls", ended in todo:',
+      "Build the walls.",
+      "They stand.",
+      "Note on T-1 (note): Split in two parts.",
+      'Created T-3, development, "The roof", depends on T-2 and T-1, ended in todo:',
+      "Put the roof on the walls.",
+      "Note on T-1 (system): T-1 waits for T-2.",
+      "Note on T-1 (approval): Ready.",
+      "Moved T-1 from refinement to todo",
+      "",
+      "# Files",
+      "No file added, changed or deleted.",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("a verdict that does not move the ticket, and a created ticket taken back", () => {
+  const waited = {
+    tickets: [
+      ticket({
+        id: "T-1",
+        title: "A house to walk through",
+        dependsOn: ["T-2"],
+        updatedAt: "2026-12-14T10:02:00.000Z",
+        notes: [
+          ...before.tickets[0].notes,
+          { at: "2026-12-14T10:02:00.000Z", actor: "system", kind: "system", text: "T-1 waits for T-2, not in the branch yet: it went back to Refinement, and comes back to Architects when it is." },
+        ],
+      }),
+      ticket({ id: "T-2", type: "issue", title: "Fix", column: "todo", createdAt: "2026-12-14T10:01:00.000Z", updatedAt: "2026-12-14T10:01:00.000Z" }),
+      ticket({ id: "T-3", type: "development", title: "Walls", column: "cancelled", createdAt: "2026-12-14T10:01:30.000Z", updatedAt: "2026-12-14T10:03:00.000Z" }),
+    ],
+  };
+  const record = outputRecord({ answer: "Waiting.", before, after: waited, diff: [] });
+  assert.equal(
+    record.slice(record.indexOf("# On the board"), record.indexOf("\n\n# Files")),
+    [
+      "# On the board",
+      'Created T-2, issue, "Fix", ended in todo',
+      'Created T-3, development, "Walls", ended in cancelled',
+      "Note on T-1 (system): T-1 waits for T-2, not in the branch yet: it went back to Refinement, and comes back to Architects when it is.",
+      "T-1 now depends on T-2",
+    ].join("\n"),
+  );
+});
+
+test("a message arrival has no board section, and a board left as it was says so", () => {
+  const message = outputRecord({ answer: "Done.", before: null, after: null, diff: [] });
+  assert.ok(!message.includes("# On the board"));
+  assert.match(message, /# Files\nNo file added, changed or deleted\.\n$/);
+  const idle = outputRecord({ answer: "Nothing to do.", before, after: before, diff: [] });
+  assert.match(idle, /# On the board\nNothing changed on the board\.\n/);
+  assert.match(outputRecord({ answer: "", before: null, after: null, diff: [] }), /^# Answer\nNo answer\.\n/);
+});
+
+test("added and changed files with their counts", () => {
+  const record = outputRecord({
+    answer: "Built.",
+    before: null,
+    after: null,
+    diff: [
+      { path: "js/main.js", status: "changed", added: 12, removed: 3 },
+      { path: "index.html", status: "added", added: 212, removed: 0 },
+      { path: "old.txt", status: "deleted", added: 0, removed: 4 },
+      { path: "img/logo.png", status: "added", added: null, removed: null },
+      { path: "one.txt", status: "added", added: 1, removed: 0 },
+    ],
+  });
+  assert.equal(
+    record.slice(record.indexOf("# Files")),
+    ["# Files", "added   img/logo.png (binary)", "added   index.html (212 lines)", "changed js/main.js (+12 -3)", "deleted old.txt (4 lines)", "added   one.txt (1 line)", ""].join("\n"),
+  );
+});
+
+test("no model's name in the record", () => {
+  const model = "invented-model-7b";
+  const withModel = (value) => ({ ...value, model, provider: `${model}-provider` });
+  const record = outputRecord({
+    answer: "Built the walls.",
+    before: withModel({ tickets: before.tickets.map(withModel) }),
+    after: withModel({ tickets: after.tickets.map((item) => withModel({ ...item, calls: [{ run: "r1", actor: "architect", model }] })) }),
+    diff: [withModel({ path: "index.html", status: "added", added: 2, removed: 0 })],
+  });
+  assert.ok(record.includes("Created T-2"));
+  assert.ok(!record.includes(model));
+});

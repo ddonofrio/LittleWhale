@@ -1,0 +1,68 @@
+// What a run's output is: the text of a training run's `output.md`, the record the judge reads. It holds what the
+// place gave the outside, in the order it was given: the lead's last answer; when the problem arrives on a board,
+// what the run did there (the tickets it created and where they ended, the notes written, the dependencies added, the
+// tickets it moved); and the files it added, changed and deleted, with their counts. It is built from the run's data alone, and names no model: the judge
+// compares work, not who did it. Pure.
+
+/** The width a file's status is padded to, so the paths stand in one column. */
+const STATUS_WIDTH = "changed".length;
+
+const list = (items) => (items.length < 3 ? items.join(" and ") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`);
+const lines = (count) => `${count} ${count === 1 ? "line" : "lines"}`;
+
+/**
+ * What the run did on the board, from the board as it was when the run began and as it ended: the tickets that are
+ * new and the column each ended in, the notes that are new (the board's own included: they say what the run's acts
+ * did, such as a verdict that sends a ticket back to wait), and, for the tickets that were there, the dependencies
+ * added and the change of column. In the order of their times; at one time, in the board's order, each ticket's
+ * creation before its notes, its dependencies and its move.
+ * @param {{ tickets: object[] }} before
+ * @param {{ tickets: object[] }} after
+ * @returns {string[]}
+ */
+function boardLines(before, after) {
+  const old = new Map(before.tickets.map((ticket) => [ticket.id, ticket]));
+  const acts = [];
+  for (const ticket of after.tickets) {
+    const was = old.get(ticket.id);
+    if (!was) {
+      const depends = ticket.dependsOn?.length ? `, depends on ${list(ticket.dependsOn)}` : "";
+      const head = `Created ${ticket.id}, ${ticket.type}, ${JSON.stringify(ticket.title ?? "")}${depends}, ended in ${ticket.column}`;
+      acts.push({ at: ticket.createdAt, text: ticket.description ? `${head}:\n${ticket.description}` : head });
+    }
+    const known = was?.notes?.length ?? 0;
+    for (const note of (ticket.notes ?? []).slice(known)) acts.push({ at: note.at, text: `Note on ${ticket.id} (${note.kind}): ${note.text}` });
+    const added = was ? ticket.dependsOn.filter((id) => !was.dependsOn.includes(id)) : [];
+    if (added.length) acts.push({ at: ticket.updatedAt, text: `${ticket.id} now depends on ${list(added)}` });
+    if (was && was.column !== ticket.column) acts.push({ at: ticket.updatedAt, text: `Moved ${ticket.id} from ${was.column} to ${ticket.column}` });
+  }
+  // A stable sort: acts at one time, or with no time, keep the board's order.
+  acts.sort((a, b) => (a.at && b.at && a.at !== b.at ? (a.at < b.at ? -1 : 1) : 0));
+  return acts.length ? acts.map((act) => act.text) : ["Nothing changed on the board."];
+}
+
+/** One file of the diff: its status, its path, and its counts; a file with no line counts is binary. */
+function fileLine({ path, status, added, removed }) {
+  const counted = Number.isInteger(added) && Number.isInteger(removed);
+  const counts = !counted ? "binary" : status === "added" ? lines(added) : status === "deleted" ? lines(removed) : `+${added} -${removed}`;
+  return `${status.padEnd(STATUS_WIDTH)} ${path} (${counts})`;
+}
+
+/**
+ * The text of a run's `output.md`.
+ * - `answer`: the lead's last answer text.
+ * - `before`, `after`: the board when the run began and when it ended, `{ tickets }`, each ticket as the boards API
+ *   reads it whole (`id`, `type`, `title`, `column`, `dependsOn`, `description`, `notes` of `{at, actor, kind, text}`,
+ *   `createdAt`, `updatedAt`); both null when the problem arrives as a message.
+ * - `diff`: the files the run added, changed or deleted in its folder, `{ path, status, added, removed }`, `status`
+ *   one of `added`, `changed`, `deleted`, and the counts of lines added and removed, null for a binary file.
+ * @param {{ answer: string, before: { tickets: object[] } | null, after: { tickets: object[] } | null, diff: object[] }} run
+ * @returns {string}
+ */
+export function outputRecord({ answer, before, after, diff }) {
+  const parts = [["# Answer", answer?.trim() ? answer.trim() : "No answer."]];
+  if (before && after) parts.push(["# On the board", ...boardLines(before, after)]);
+  const files = [...diff].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  parts.push(["# Files", ...(files.length ? files.map(fileLine) : ["No file added, changed or deleted."])]);
+  return `${parts.map((part) => part.join("\n")).join("\n\n")}\n`;
+}
