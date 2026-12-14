@@ -1,0 +1,8 @@
+# Problem sets for Agent training
+
+Agent training was given problem sets to run an agent on: a directory a person can make by hand, each problem with its side, `train`, `aside` (kept aside, never shown to the adjuster), or `out`.
+
+- [`web/problem-sets.mjs`](../../web/problem-sets.mjs) was added. It read LittleWhale's sets under `problem-sets/littlewhale/` and a person's under the home's `problem-sets/`, LittleWhale's first. `listProblemSets(home)` gave each set's slug (its folder name), name, kind, arrival, side and title of each problem, and the first problem found when it did not read; `readProblemSet(home, slug)` added each problem's text, the folder it starts from and that folder's files; `readSetFolder(folder)` read one directory. A missing `folder/` was read as an empty folder; a person's set named as one of LittleWhale's was made not to read; a set linked from elsewhere by a symbolic link was listed as it read.
+- [`problem-sets/README.md`](../../problem-sets/README.md) was written to document the structure and how to make a set by hand from [`problem-sets/base/`](../../problem-sets/base/README.md), whose `set.json` was given an example name and kind so that the base itself reads.
+- The first trial's set, [`problem-sets/littlewhale/3d-spa-creation/`](../../problem-sets/littlewhale/3d-spa-creation/README.md), was added. It arrived as a story in Refinement of the Software development board: a 3D building to train on, a small 3D house kept aside.
+- The new folder was named in the root README's Repository layout table and in `AGENTS.md`'s. Nothing a person saw changed yet: the training window that lists the sets was left for later.

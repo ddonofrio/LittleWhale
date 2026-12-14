@@ -1,0 +1,8 @@
+{
+  "name": "An example set",
+  "kind": "One sentence that says what every problem of the set shares.",
+  "arrives": { "on": "message" },
+  "problems": [
+    { "dir": "example", "name": "An example", "side": "train" }
+  ]
+}

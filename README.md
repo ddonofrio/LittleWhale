@@ -109,6 +109,7 @@ It serves a desktop in the browser at `http://127.0.0.1:5173`. Add an inference 
 | [`harnesses/`](harnesses/README.md) | The predefined harnesses, each a preset with the changes its use needs. Go there to add or change a harness that comes with LittleWhale. |
 | [`workflows/`](workflows/README.md) | The predefined workflows, which put those harnesses on a canvas. Go there to add or change a workflow that comes with LittleWhale. |
 | [`boards/`](boards/README.md) | The predefined Kanban boards, and the rules a board gives a project with none of its own. Go there to add or change a board that comes with LittleWhale. |
+| [`problem-sets/`](problem-sets/README.md) | The problem sets Agent training runs an agent on, and the base structure a person copies to make one. Go there to make a set by hand or to change LittleWhale's. |
 | [`vendor/deepseek/`](vendor/deepseek/README.md) | DeepSeek Harness, the runtime underneath, as a self-contained pnpm workspace. Go there only to change the runtime itself, following its own instructions. |
 | [`vendor/kilo/`](vendor/kilo/VENDORED.md), [`vendor/unsloth/`](vendor/unsloth/VENDORED.md) | Kilo Code's and Unsloth Studio's sources, kept for reference. Go there to check how those projects behave. |
 | [`.agents/`](.agents/README.md) | The development log and the agent skills. Go there to add the log entry a change needs, or to find a skill. |

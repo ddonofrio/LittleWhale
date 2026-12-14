@@ -1,0 +1,9 @@
+{
+  "name": "3D SPA creation",
+  "kind": "A single-page application that draws a small 3D world a person walks through with the mouse and the keyboard, opened with a double click.",
+  "arrives": { "on": "board", "board": "1e0a0240-0000-4000-8000-000000000001", "column": "refinement", "type": "story" },
+  "problems": [
+    { "dir": "3d-building", "name": "A 3D building", "side": "train" },
+    { "dir": "3d-house", "name": "A small 3D house", "side": "aside" }
+  ]
+}
