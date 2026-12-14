@@ -65,7 +65,7 @@ export default {
     { id: "fork-turn-under-way", text: "A branch of a session whose node is in a turn carries the completed turns and leaves the turn under way out.", on: "scripted" },
     { id: "fork-own-cost", text: "engine.sessions counts a branch's own turns and cost only, not those it inherited, and the saved session keeps its own.", on: "scripted" },
     { id: "fork-origin-kept", text: "A branch's stored session names the session it was branched from (forkedFrom in engine.sessions and engine.session), after its node has closed.", on: "scripted" },
-    { id: "fork-no-subagents", text: "A branch does not take the saved session's subagents: a task_id of the saved conversation is refused as unknown, the saved subagent's log is unchanged, and the saved conversation's launches count against the swarm's limit in all.", on: "scripted" },
+    { id: "fork-no-subagents", text: "A branch does not take the saved session's subagents: a task_id of the saved conversation is refused as unknown, the saved subagent's log is unchanged, and the branch launches subagents of its own.", on: "scripted" },
   ],
   /**
    * The import plugin when transcripts may be imported; the other options are read by the host and the sessions

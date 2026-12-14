@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import feature, { leadModeNote } from "./feature.mjs";
-import { foldModelChoice, RECORD } from "./plugin.mjs";
+import { foldLaunched, foldModelChoice, RECORD } from "./plugin.mjs";
 import {
   agentCode,
   agentCodes,
@@ -129,6 +129,19 @@ test("the model choice a session records last wins, and other records leave it",
   assert.deepEqual(state, { provider: "p", model: "a" });
   assert.deepEqual(foldModelChoice(state, record({ provider: "p", model: "b", reasoningEffort: "high" })), { provider: "p", model: "b", reasoningEffort: "high" });
   assert.deepEqual(foldModelChoice(state, record({ provider: 1 })), state);
+});
+
+test("the launches a log records before a branch's fork are marked inherited, and those after are not", () => {
+  const launched = (session) => ({ type: RECORD, data: { kind: "launched", instance: { session, name: session } } });
+  const inheritedEnd = { type: "session/end-seed", data: { inherited: true } };
+  let state = foldLaunched([], launched("a"), { type: RECORD });
+  state = foldLaunched(state, null, inheritedEnd);
+  state = foldLaunched(state, launched("b"), { type: RECORD });
+  assert.deepEqual(state, [{ session: "a", name: "a", inherited: true }, { session: "b", name: "b" }]);
+  // A branch of a branch: everything before its own fork is inherited.
+  assert.deepEqual(foldLaunched(state, null, inheritedEnd).map((item) => item.inherited), [true, true]);
+  // A continued session's marker is not a fork's: its launches stay its own.
+  assert.deepEqual(foldLaunched(state, null, { type: "session/end-seed", data: {} }), state);
 });
 
 test("compile gives one root row with agents, swarms, lead, and the roots to start, and a note for a subagent-mode lead", () => {

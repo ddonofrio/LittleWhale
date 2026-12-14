@@ -124,6 +124,7 @@ export default {
     { id: "not-launchable-refused", text: "Launching an agent the swarm does not list is refused with AGENT_NOT_LAUNCHABLE, and no session starts.", on: "scripted" },
     { id: "depth-limit", text: "An agent at the maximum depth is not offered the launch tool, and a call to it is refused.", on: "scripted" },
     { id: "serial-limit", text: "A launch past the swarm's limit in all is refused, even after the earlier subagents finished.", on: "scripted" },
+    { id: "fork-counts-own-launches", text: "A branch of a saved session counts against the swarm's limit in all only the subagents launched after its fork, not those of the conversation it was cut from.", on: "scripted" },
     { id: "parallel-limit", text: "A launch past the swarm's limit at the same time is refused while the others run, and admitted once one ends.", on: "scripted" },
     { id: "parallel-per-swarm", text: "Two swarms with a limit of one at a time each run one subagent at the same time.", on: "scripted" },
     { id: "error-resume", text: "A subagent that fails is reported in an error state with a hint naming its id, and the launch tool with that task_id continues the same session.", on: "scripted" },

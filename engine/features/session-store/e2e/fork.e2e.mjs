@@ -213,7 +213,7 @@ test("a branch's stored session says which session it was branched from, after i
   assert.equal(listed.forkedFrom, node.session);
 });
 
-test("a branch does not take the saved session's subagents: a task_id of the saved conversation is refused, the saved subagent is left as it was, and the saved launches still count", async (t) => {
+test("a branch does not take the saved session's subagents: a task_id of the saved conversation is refused, the saved subagent is left as it was, and the branch launches its own", async (t) => {
   covers(t, "session-store#fork-no-subagents");
   const launch = (extra = {}) => call("subagent", { description: "fix the bug", prompt: "Fix it.", agent: "coder", ...extra });
   const h = await harness(t, {
@@ -222,7 +222,7 @@ test("a branch does not take the saved session's subagents: a task_id of the sav
     swarm: { subagents: { enabled: true, agentIds: ["coder"], parallel: 1, serial: 1, stopOthers: false } },
     script: {
       lead: [launch(), say("Done."), launch({ task_id: "coder-1", prompt: "Check it again." }), launch(), say("Done in the branch.")],
-      coder: [say("Fixed.")],
+      coder: [say("Fixed."), say("Fixed another.")],
     },
   });
   const saved = (await h.send("Get the bug fixed.")).session;
@@ -233,12 +233,14 @@ test("a branch does not take the saved session's subagents: a task_id of the sav
   await node.send({ text: "Have it checked, then fix another." });
   const results = toolResults(h.requests().at(-1)).map((result) => result.text);
   assert.match(results.at(-2), /No subagent you launched is named coder-1/);
-  // The launches of the copied conversation count against the swarm's limit in all, as they do when a session is
-  // continued: with a limit of one, the branch launches none.
-  assert.match(results.at(-1), /This swarm has launched its 1 subagent; it launches no more\./);
-  assert.equal(h.requests("coder").length, 1);
+  // The saved conversation's launches are not the branch's own: with a limit of one, the branch still launches one,
+  // under a name the copied conversation does not show.
+  assert.match(results.at(-1), /<task id="coder-2" state="completed">[\s\S]*Fixed another\./);
+  assert.equal(h.requests("coder").length, 2);
   assert.deepEqual(await readFile(await logFile(h, child)), childLog);
-  assert.deepEqual((await h.engine.session(node.session)).children, []);
+  const children = (await h.engine.session(node.session)).children;
+  assert.equal(children.length, 1);
+  assert.notEqual(children[0], child);
 });
 
 test("fork without a session is refused with INVALID_REQUEST", async (t) => {

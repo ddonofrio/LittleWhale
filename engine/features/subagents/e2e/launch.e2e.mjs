@@ -166,6 +166,34 @@ test("a launch past the swarm's limit in all is refused, though the earlier suba
   assert.equal(h.requests("coder").length, 2);
 });
 
+test("a branch counts only the subagents launched after its fork", async (t) => {
+  covers(t, "subagents#fork-counts-own-launches");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder" }],
+    swarm: { subagents: { ...SUBAGENTS, serial: 1 } },
+    script: {
+      lead: [launch(), say("Done."), launch(), say("Done in the branch."), launch(), launch(), say("Done in the second branch.")],
+      coder: [say("One."), say("Two."), say("Three.")],
+    },
+  });
+  const saved = (await h.send("Go.")).session;
+  await h.node.close();
+  // The saved conversation launched its one subagent; its branch counts from none.
+  const first = await h.open({ session: saved, fork: true });
+  t.after(() => first.close());
+  await first.send({ text: "Go on." });
+  assert.match(resultAt(h, 3), /<task id="coder-2" state="completed">[\s\S]*Two\./);
+  await first.close();
+  // A branch of the branch counts from its own fork too, and its own launches against the limit.
+  const second = await h.open({ session: first.session, fork: true });
+  t.after(() => second.close());
+  await second.send({ text: "Go on again." });
+  assert.match(resultAt(h, 5), /<task id="coder-3" state="completed">[\s\S]*Three\./);
+  assert.match(resultAt(h, 6), /This swarm has launched its 1 subagent; it launches no more\./);
+  assert.equal(h.requests("coder").length, 3);
+});
+
 test("a launch past the swarm's limit at the same time is refused while the other runs, and admitted after", async (t) => {
   covers(t, "subagents#parallel-limit", "subagents.parallelScope:swarm");
   // The first subagent answers only once the second launch of the batch has started, so it runs while that launch

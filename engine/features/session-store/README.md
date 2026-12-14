@@ -44,7 +44,7 @@ DeepSeek Harness's session, persistence, and resume run as they are: its JSONL b
 - [`plugin.mjs`](plugin.mjs), mounted when `transcriptImport` is on, answers the command `session-import`: it builds the log, has the session store check it by preparing a detached session from it, and stores it through `sessionPersistence`, as the agent loop stores a new session. `engine.importSession` opens a short-lived node of the definition to run it, and closes it.
 - `sessionSearch` is read by the sessions family's `compile`, which keeps its own in-memory index per agent (`openAt: never` when off): an index exists only for agents that have the tools.
 
-A subagent's launch counts and its `task_id` are restored when its root session is continued (the agent-definition and subagents features' records); a swarm's stopped agents are the swarm-shared-state feature's to keep.
+A subagent's launch counts and its `task_id` are restored when its root session is continued (the agent-definition and subagents features' records); a branch (made by `engine.open` with `fork` or by a revert) counts against the swarm's limit in all only the launches made after its fork, from the same start as its turns and cost (`ownStart`), and keeps the saved conversation's subagent names taken. A swarm's stopped agents are the swarm-shared-state feature's to keep.
 
 ## What it took from which project
 
@@ -57,7 +57,7 @@ A subagent's launch counts and its `task_id` are restored when its root session 
 - A session another process holds is not seen as held: removing or sweeping it there is not refused.
 - The sweep runs when a node of the folder opens; there is no timer.
 - Reading a session reads its whole log.
-- A branch copies the lead's log only. A subagent the saved conversation launched is not copied: continuing it from the branch by its `task_id` is refused as an unknown task, and the saved subagent's log is left as it was, though the copied conversation still shows the task and its resume hint. The launches the saved conversation made count against the swarm's limit in all, as in a continued session.
+- A branch copies the lead's log only. A subagent the saved conversation launched is not copied: continuing it from the branch by its `task_id` is refused as an unknown task, and the saved subagent's log is left as it was, though the copied conversation still shows the task and its resume hint.
 - The live totals of `node.command("cost")` fold a branch's whole log, the copied prefix with them; `engine.sessions` and each answer's `cost` count the branch's own.
 - Branching only reads the saved session: it does not keep it from the `retentionDays` sweep, which keeps only the session the opening node names. A session a client branches for longer than the retention must be in a folder without one, or the client sweeps with `engine.sweepSessions` itself.
 - The branch does not record the saved session in its header's `parentSession`, which means "subagent of" to the session tree; removing or sweeping the saved session leaves its branches.

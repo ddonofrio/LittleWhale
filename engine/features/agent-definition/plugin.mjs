@@ -7,6 +7,7 @@
 // are the subagents and agent-messaging features'; this plugin only names and records.
 import { randomUUID } from "node:crypto";
 import { importDsh } from "../../runtime/dsh.mjs";
+import { ownStart } from "../session-store/rules.mjs";
 import { instanceName, LEAD_NAME } from "./rules.mjs";
 
 /** Cordis plugin name. */
@@ -59,15 +60,20 @@ export function foldModelChoice(state, record) {
  * @property {string} tree  the session of its subagent tree's root
  * @property {string | null} label  the short description it was launched with
  * @property {boolean} [restored]  registered again from its tree root's log when that session was continued
+ * @property {boolean} [inherited]  launched in the conversation a branch was cut from, before the branch's fork
  */
 
 /**
- * The instances launched in a tree, as its root's log records them, folded from this feature's records.
+ * The instances launched in a tree, as its root's log records them, folded from this feature's records. At the
+ * marker a branch's own events start after (session-store's `ownStart`), every launch before it is marked
+ * inherited: it was the saved conversation's, not the branch's.
  * @param {Instance[]} state
- * @param {{ type: string, data?: any }} record  a plugin record, or null for another event
+ * @param {{ type: string, data?: any } | null} record  a plugin record, or null for another event
+ * @param {{ type: string, data?: any }} event  the log's event
  * @returns {Instance[]}
  */
-export function foldLaunched(state, record) {
+export function foldLaunched(state, record, event) {
+  if (ownStart([event]) === 1) return state.map((item) => ({ ...item, inherited: true }));
   if (record?.type !== RECORD || record.data?.kind !== "launched" || typeof record.data.instance?.session !== "string") return state;
   return [...state.filter((item) => item.session !== record.data.instance.session), record.data.instance];
 }
@@ -93,7 +99,7 @@ export async function apply(ctx, config) {
     stateVersion: 1,
     stateSchema: { parse: (value) => (Array.isArray(value) ? value.filter((item) => typeof item?.session === "string" && typeof item?.name === "string") : []) },
     init: () => [],
-    apply: (state, event) => foldLaunched(state, pluginRecordOf(event) ?? null),
+    apply: (state, event) => foldLaunched(state, pluginRecordOf(event) ?? null, event),
   });
 
   /** @type {Map<string, Instance>} the node's instances by session, running or finished */
@@ -178,11 +184,12 @@ export async function apply(ctx, config) {
       return instance;
     },
     /**
-     * The instances registered again from a continued root's log, of one swarm.
+     * The instances registered again from a continued root's log, of one swarm, launched in this conversation: a
+     * branch's own, without those of the conversation it was cut from.
      * @param {string} swarmId
      * @returns {Instance[]}
      */
-    restoredOf: (swarmId) => [...restored.values(), ...instances.values()].filter((instance) => instance.restored && instance.swarmId === swarmId),
+    restoredOf: (swarmId) => [...restored.values(), ...instances.values()].filter((instance) => instance.restored && !instance.inherited && instance.swarmId === swarmId),
     /**
      * A subagent a continued root's log records, by name, live or not: what a task_id names.
      * @param {string} instanceName_
