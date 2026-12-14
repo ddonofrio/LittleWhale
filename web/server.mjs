@@ -2,9 +2,10 @@
 // layout (icon positions and favorite locations) on disk behind /api/desktop, the inference providers behind /api/providers, and the
 // models those providers serve behind /api/models, the agents behind /api/agents, the swarms behind /api/swarms,
 // the harnesses behind /api/harnesses, the workflows behind /api/workflows with each one's options (the model its
-// agents without one run on, kept in workflow-options.json), their runs behind /api/runs (runs-api.mjs), Kanban boards behind /api/boards (boards-api.mjs), and the prompt and tool libraries behind /api/prompts and /api/tools.
+// agents without one run on, kept in workflow-options.json), their runs behind /api/runs (runs-api.mjs), Kanban boards behind /api/boards (boards-api.mjs),
+// Agent training's trainings and problem sets behind /api/trainings and /api/problem-sets (trainings-api.mjs), and the prompt and tool libraries behind /api/prompts and /api/tools.
 // The server starts one engine (engine/index.mjs) on the LittleWhale home folder, which runs the harnesses of every
-// run, and closes it when it stops.
+// run, and the trainer (trainer.mjs), which runs the trainings on it; it closes both when it stops.
 // POST /api/reset deletes all of it but the providers, which {"providers": true} deletes too.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -35,6 +36,10 @@ import { boardsApi } from "./boards-api.mjs";
 import { boardTools } from "./board-tools.mjs";
 import { boardPump, readRulesTemplate } from "./board-pump.mjs";
 import { GIT_MISSING, workspaces } from "./board-workspaces.mjs";
+import { trainedFor, trainingEntries, trainingsApi } from "./trainings-api.mjs";
+import { createTrainer } from "./trainer.mjs";
+import { trainingsThatApply } from "./trained-versions.mjs";
+import { deleteTrainingsOf } from "./training-store.mjs";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
 // The LittleWhale home folder and its state files, set by `startWebServer`.
@@ -90,6 +95,9 @@ let handleRuns;
 let handleWizard;
 let handleBoards;
 let pump;
+let handleTrainings;
+/** The trainer (trainer.mjs): it runs the person's trainings in this process, on the server's engine. */
+let trainer;
 
 /**
  * Start the server: the engine on the LittleWhale home folder, then HTTP on `host` and `port`. `clock` times the
@@ -190,6 +198,27 @@ export async function startWebServer(options = {}) {
     readWizardModel: async () => (await readWorkflowOptions())[WIZARD.workflowId]?.model ?? null,
     setWizardModel: (model) => keepWorkflowModel(WIZARD.workflowId, model),
   });
+  // Agent training (trainings-api.mjs): the routes of trainings and problem sets, and the trainer they start.
+  trainer = makeTrainer();
+  handleTrainings = trainingsApi({
+    home,
+    readJson,
+    json,
+    trainer: () => trainer,
+    readItems: savedItems,
+    readBoard: (id) => handleBoards.readBoard(id),
+    providerStatus: async (ids) => {
+      const providers = await readProviders();
+      return Object.fromEntries(
+        await Promise.all(
+          ids.map(async (id) => {
+            const provider = providers.find((each) => each.id === id);
+            return [id, provider ? { online: (await checkProvider(provider)).online, name: provider.name } : { online: false, name: null }];
+          }),
+        ),
+      );
+    },
+  });
   const server = createServer(serve);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -197,6 +226,8 @@ export async function startWebServer(options = {}) {
   });
   const url = `http://${host.includes(":") ? `[${host}]` : host}:${server.address().port}`;
   await pump.start().catch((error) => console.error("LittleWhale: the boards' pump could not start.", error));
+  // Trainings found running when the server stopped go on from their first unfinished step.
+  await trainer.resume().catch((error) => console.error("LittleWhale: the trainings that were running could not go on.", error));
   // Agents reach the API at this address: the Workflow Wizard, through its shell.
   process.env.LITTLEWHALE_URL = url;
   let closing = null;
@@ -208,10 +239,36 @@ export async function startWebServer(options = {}) {
       });
       // The pump first, and what its boards were doing: nothing launches once the runs' nodes are closed.
       await pump.stop().catch(() => {});
+      await trainer.close().catch(() => {});
       await handleRuns.closeAll().catch(() => {});
       await engine.then((started) => started.close(), () => {});
     })());
   return { url, close };
+}
+
+/** The trainer, on the server's engine and its saved items. */
+function makeTrainer() {
+  return createTrainer({ home, engine: () => engine, engineHome: home, runtime: runtimeContext, items: savedItems, readBoard: (id) => handleBoards.readBoard(id) });
+}
+
+/**
+ * The saved items a training is taken over, as the server lists them: the workflows, harnesses, swarms and agents,
+ * and the text of every library prompt the agents use (path → text).
+ */
+async function savedItems() {
+  const [workflows, harnesses, swarms, agents] = await Promise.all([listWorkflows(), listHarnesses(), listSwarms(), listAgents()]);
+  return { workflows, harnesses, swarms, agents, prompts: await promptTexts(agents) };
+}
+
+/** The text of every library prompt some agent uses, by path; a prompt the library lacks is empty. */
+async function promptTexts(agents) {
+  const prompts = new Map();
+  for (const agent of agents) {
+    for (const prompt of agent.prompts) {
+      if (prompt.path && !prompts.has(prompt.path)) prompts.set(prompt.path, (await readPrompt(prompt.path))?.text ?? "");
+    }
+  }
+  return prompts;
 }
 
 /**
@@ -259,21 +316,20 @@ async function providerListings(ids) {
 /**
  * What a harness's definition is built from: the saved harnesses, swarms, agents, and providers (with keys), the
  * prompt texts and tool ids, the saved sampling settings, the environment (for keys no provider saved), the
- * providers' model listings, and the workflows' options (the model a workflow's agents without one run on).
+ * providers' model listings, the workflows' options (the model a workflow's agents without one run on), and the
+ * trainings that apply to the saved items (trained-versions.mjs), each with its kept version.
  */
 async function runtimeContext() {
-  const [harnesses, swarms, agents, providers, modelSettings, workflowOptions] = await Promise.all([listHarnesses(), listSwarms(), listAgents(), readProviders(), readModelSettings(), readWorkflowOptions()]);
-  const prompts = new Map();
+  const [workflows, harnesses, swarms, agents, providers, modelSettings, workflowOptions] = await Promise.all([listWorkflows(), listHarnesses(), listSwarms(), listAgents(), readProviders(), readModelSettings(), readWorkflowOptions()]);
+  const prompts = await promptTexts(agents);
   const toolIds = new Map();
   for (const agent of agents) {
-    for (const prompt of agent.prompts) {
-      if (prompt.path && !prompts.has(prompt.path)) prompts.set(prompt.path, (await readPrompt(prompt.path))?.text ?? "");
-    }
     for (const path of agent.tools) {
       if (!toolIds.has(path)) toolIds.set(path, (await readTool(path))?.id ?? path);
     }
   }
-  return { harnesses, swarms, agents, providers, prompts, toolIds, modelSettings, env: process.env, listings: providerListings, mcpSecrets: await readMcpSecrets(), workflowOptions };
+  const trainings = await trainingsThatApply(home, { workflows, harnesses, swarms, agents, prompts });
+  return { harnesses, swarms, agents, providers, prompts, toolIds, modelSettings, env: process.env, listings: providerListings, mcpSecrets: await readMcpSecrets(), workflowOptions, trainings };
 }
 
 async function serve(req, res) {
@@ -352,6 +408,7 @@ async function api(req, res, path) {
     return;
   }
   if (path.startsWith("/api/boards") && (await handleBoards(req, res, path))) return;
+  if (await handleTrainings(req, res, path)) return;
   if (await handleWizard(req, res, path)) return;
   if (await handleRuns(req, res, path)) return;
   if (path.startsWith("/api/providers")) {
@@ -471,6 +528,9 @@ async function resetHome({ providers }) {
   // The pump is halted first, so that nothing it does meanwhile (a look the runs' stop below sets off, a work folder
   // being opened) leaves a work folder after the close below.
   pump.halt();
+  // The trainings' loops stop before their directories go; a new trainer takes the reset home.
+  await trainer.close().catch((error) => console.error("LittleWhale: the trainings could not be stopped.", error));
+  trainer = makeTrainer();
   await handleRuns.reset();
   // Each board's work folders are linked worktrees of the person's repository: closed through git first, so that the
   // repository keeps no record of a folder that is deleted below.
@@ -1234,17 +1294,19 @@ async function updateHarnesses(change) {
  *   GET    /api/workflows           {workflows: [...]}
  *   POST   /api/workflows           add one from {name, startId, nodes, edges}
  *   PUT    /api/workflows/<id>      replace one's fields
- *   DELETE /api/workflows/<id>      remove one, with its options
+ *   DELETE /api/workflows/<id>      remove one, with its options and the person's trainings of it: {deleted, trainings
+ *                                   (how many went)}; 409 while one of them runs
  *   PUT    /api/workflows/order     reorder from {ids: [...]}
  *   PUT    /api/workflows/<id>/options  keep its options from {model}: a model entry as an agent's, or null to forget
  *                                   it; answers the options. A predefined workflow has options too
  * Each listed workflow also says `agentsWithoutModel` (the names of its agents that have no model, each once) and
- * `options` ({model}: the model they run on, or null). A POST may name `optionsFrom`, a workflow whose options the
+ * `options` ({model}: the model they run on, or null), and GET and the order's answer add `trainings` (its trainings,
+ * trainings-api.mjs) and `trainedFor` (the keys of the models its trainings in use were made for). A POST may name `optionsFrom`, a workflow whose options the
  * new one takes a copy of, as a duplicate does. Options belong to the user, never to the workflow's definition.
  */
 async function workflowsApi(req, res, path) {
   if (path === "/api/workflows" && req.method === "GET") {
-    json(res, 200, { workflows: await listWorkflows() });
+    json(res, 200, { workflows: await withTrainings(await listWorkflows()) });
     return;
   }
   const optionsRoute = WORKFLOW_OPTIONS_ROUTE.exec(path);
@@ -1270,7 +1332,7 @@ async function workflowsApi(req, res, path) {
       return;
     }
     await updateWorkflows((workflows) => inOrder(workflows, ids));
-    json(res, 200, { workflows: await listWorkflows() });
+    json(res, 200, { workflows: await withTrainings(await listWorkflows()) });
     return;
   }
   const route = WORKFLOW_ROUTE.exec(path);
@@ -1309,9 +1371,18 @@ async function workflowsApi(req, res, path) {
     return;
   }
   if (route && req.method === "DELETE") {
+    // Its trainings go with it, none while one of them runs (training-store.mjs).
+    let trainings;
+    try {
+      trainings = await deleteTrainingsOf(home, route[1]);
+    } catch (error) {
+      if (!Number.isInteger(error?.status)) throw error;
+      json(res, error.status, { error: error.message });
+      return;
+    }
     await updateWorkflows((workflows) => workflows.filter((workflow) => workflow.id !== route[1]));
     await pruneWorkflowOptions();
-    json(res, 200, { deleted: route[1] });
+    json(res, 200, { deleted: route[1], trainings });
     return;
   }
   json(res, 404, { error: "Not found" });
@@ -1339,6 +1410,16 @@ async function listWorkflows() {
     const needs = workflowModelNeeds(workflow, harnesses, swarms, agents);
     return { ...workflow, agentsWithoutModel: needs.agents, needsModel: needs.needed, options: { model: options[workflow.id]?.model ?? null } };
   });
+}
+
+/**
+ * The workflows as GET /api/workflows gives them: each with its trainings (trainings-api.mjs `trainingEntries`,
+ * newest first, the predefined last) and `trainedFor`, the keys of the models its trainings in use were made for.
+ */
+async function withTrainings(workflows) {
+  const [harnesses, swarms, agents] = await Promise.all([listHarnesses(), listSwarms(), listAgents()]);
+  const entries = await trainingEntries(home, { workflows, harnesses, swarms, agents, prompts: await promptTexts(agents) });
+  return workflows.map((workflow) => ({ ...workflow, trainings: entries.filter((entry) => entry.workflowId === workflow.id), trainedFor: trainedFor(entries, workflow.id) }));
 }
 
 /**
