@@ -1317,6 +1317,30 @@ test("a version whose definition the engine refuses is not applied: the node ope
   assert.match(text, /^Coder runs as it is: its training "Coder training" for Tiny Coder does not apply\. The engine refuses the definition it makes: .*temperature/);
 });
 
+/** A training of the Coder whose version adds an alias that calls the board's board_read. */
+const trainingWithBoardAlias = () => trainingOfCoder({ aliases: [{ name: "look_at_board", description: "Look at the board.", parameters: { type: "object", properties: {} }, calls: "board_read", arguments: {}, replaces: false }] });
+
+test("a run a board launched opens on a version whose alias calls one of the board's tools", async (t) => {
+  const clientTools = standInClientTools();
+  const s = await setUp(t, { workflow: TEAM, clientTools, agents: [UNMODELLED], workflowOptions: modelOption(TRAINED_MODEL), trainings: trainingWithBoardAlias() });
+  const { id, node } = await launchTeam(s);
+  assert.equal(node.request.definition.agents[0].prompt, "You code, as trained.");
+  const run = await s.api.findRun(id);
+  assert.ok(!notices(run).some(([level]) => level === "warn"), JSON.stringify(notices(run)));
+});
+
+test("a run no board launched refuses that version: its alias calls a tool the agent lacks", async (t) => {
+  const clientTools = standInClientTools();
+  const s = await setUp(t, { clientTools, agents: [UNMODELLED], workflowOptions: modelOption(TRAINED_MODEL), trainings: trainingWithBoardAlias() });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
+  const node = await s.nodeOpened();
+  assert.equal(node.request.definition.agents[0].prompt, "You code.");
+  const run = await s.until((current) => notices(current).length === 1);
+  const [[level, text]] = notices(run);
+  assert.equal(level, "warn");
+  assert.match(text, /the tool alias "look_at_board" calls board_read, which the trained agent does not have/);
+});
+
 test("the saved items are unchanged after a run", async (t) => {
   const agents = [structuredClone(UNMODELLED)];
   const swarms = [structuredClone(SWARM)];

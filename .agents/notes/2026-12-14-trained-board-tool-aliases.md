@@ -1,0 +1,8 @@
+# A version's alias of a board tool is checked against the board's tools
+
+A trained version whose tool alias calls one of a board's tools (`board_read`, `ticket_create`, `ticket_note`, `ticket_ask`, `ticket_finish`) was refused as calling a tool the agent lacks when a board launched a person's run, because the board's tools come from the client, not the tool library, and the check was not told about them. The trainer refused the same change when its problems arrived on a board. Now all three places that apply or check a version agree on what a run is offered.
+
+- [`web/run-nodes.mjs`](../../web/run-nodes.mjs) asks the client tools for their declarations once, when a node is prepared, and passes their names to `applyTrainings`; the node is offered the same declarations. A run no board launched passes none, so the version is refused there with the sentence that says its target is lacking.
+- [`web/trainer.mjs`](../../web/trainer.mjs) passes the board's tool names (`TOOL_NAMES` of [`web/board-tools.mjs`](../../web/board-tools.mjs)) to `checkVersion` when it checks the adjuster's change and to `applyTrainings` in its engine check, when the set's problems arrive on a board.
+- [`web/training-place.mjs`](../../web/training-place.mjs) needed no change: its runs go through `createRunNodes` with the board's link and its tools, so they take the path above.
+- Tests: [`web/tests/runs-engine.test.mjs`](../../web/tests/runs-engine.test.mjs) (a board's run opens on such a version; a run with no board refuses it) and [`web/tests/trainer.test.mjs`](../../web/tests/trainer.test.mjs) (the change is taken for a board set and refused for a message set).

@@ -9,6 +9,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { basename, join, relative, sep } from "node:path";
 import { test } from "node:test";
+import { readBuiltins } from "../builtins.mjs";
+import { boardsApi } from "../boards-api.mjs";
 import { addedTexts, createTrainer, nowText, traceText } from "../trainer.mjs";
 import { NAMES_SCHEMA, adjusterFirstMessage } from "../training-roles.mjs";
 import { createTraining, readRounds, readTraining, trainingDir } from "../training-store.mjs";
@@ -42,14 +44,14 @@ function placeItems() {
 }
 
 /** A problem set of two lamps in the home: the desk lamp trained on, the porch lamp kept aside. */
-async function writeSet(home) {
+async function writeSet(home, arrives = { on: "message" }) {
   const folder = join(home, "problem-sets", "lamps");
   const problems = { desk: "# A desk lamp\nMake a desk lamp that lights a desk.", porch: "# A porch lamp\nMake a porch lamp that lights a porch at night." };
   for (const [dir, text] of Object.entries(problems)) {
     await mkdir(join(folder, "problems", dir), { recursive: true });
     await writeFile(join(folder, "problems", dir, "problem.md"), `${text}\n`);
   }
-  const set = { name: "Lamps", kind: "Lamps that light a room.", arrives: { on: "message" }, problems: [{ dir: "desk", name: "A desk lamp", side: "train" }, { dir: "porch", name: "A porch lamp", side: "aside" }] };
+  const set = { name: "Lamps", kind: "Lamps that light a room.", arrives, problems: [{ dir: "desk", name: "A desk lamp", side: "train" }, { dir: "porch", name: "A porch lamp", side: "aside" }] };
   await writeFile(join(folder, "set.json"), JSON.stringify(set));
 }
 
@@ -74,10 +76,10 @@ const answer = { reason: "The model stops early.", expect: "More of the work is 
  * A trainer over a home with the lamps, its stand-ins recording every call. `adjust(input, call)` is the adjuster:
  * it edits `input.folder`'s version/ and answers.
  */
-async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () => ({ names: false, where: "" }), onRun = async () => {} } = {}) {
+async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () => ({ names: false, where: "" }), onRun = async () => {}, arrives, readBoard } = {}) {
   const home = await mkdtemp(join(tmpdir(), "littlewhale-trainer-"));
   t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }));
-  await writeSet(home);
+  await writeSet(home, arrives);
   const items = placeItems();
   const calls = { place: [], roles: [], adjuster: [] };
   let trainer;
@@ -113,6 +115,7 @@ async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () =
     engineHome: home,
     runtime: async () => ({ providers: [], listings: async () => ({}), modelSettings: {}, env: {}, mcpSecrets: {} }),
     items: async () => items,
+    ...(readBoard ? { readBoard: (id) => readBoard(id, items) } : {}),
     place,
     role,
     checkDefinition: async () => [],
@@ -235,6 +238,40 @@ test("a refused change goes back on the same session", async (t) => {
   assert.deepEqual(line.flags, [{ type: "word", words: "porch" }]);
   assert.equal(line.refused.length, 1);
   assert.match(await readFile(join(s.dir, "versions", "1", "prompt.md"), "utf8"), /level 6/);
+});
+
+const SOFTWARE = "1e0a0240-0000-4000-8000-000000000001";
+const ARCHITECT_FLOW = "1e0a0230-0000-4000-8000-000000000002";
+/** The Software development board, its Architect running the lamps' workflow: a story in Refinement reaches node h. */
+async function softwareBoard(id, items) {
+  const home = await mkdtemp(join(tmpdir(), "littlewhale-trainer-board-"));
+  try {
+    const boards = boardsApi({ home, readJson: async () => null, json: () => {}, writeState: async () => {}, serialize: (job) => job(), readPredefined: () => readBuiltins("boards") });
+    const board = await boards.readBoard(id);
+    return { ...board, actors: board.actors.map((actor) => (actor.workflowId === ARCHITECT_FLOW ? { ...actor, workflowId: items.workflows[0].id } : actor)) };
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+/** An adjuster that gives the agent an alias of the board's board_read. */
+const boardAliasAdjuster = async (input) => {
+  const alias = { name: "look_at_board", description: "Look at the board.", parameters: { type: "object", properties: {} }, calls: "board_read", arguments: {}, replaces: false };
+  await writeFile(join(input.folder, "version", "tool-aliases.json"), JSON.stringify([alias]));
+  return answer;
+};
+
+test("a change whose alias calls a board's tool is taken when the problems arrive on a board, and refused when they arrive as a message", async (t) => {
+  const onBoard = await setUp(t, { setup: { rounds: 1 }, arrives: { on: "board", board: SOFTWARE, column: "refinement", type: "story" }, readBoard: softwareBoard, adjust: boardAliasAdjuster });
+  await onBoard.run();
+  assert.equal((await onBoard.training()).stop ?? null, null, JSON.stringify(await onBoard.training()));
+  const [, taken] = await onBoard.rounds();
+  assert.deepEqual(taken.refused, []);
+  assert.equal(taken.version, 1);
+  assert.equal(onBoard.calls.adjuster.length, 1);
+
+  const asMessage = await setUp(t, { setup: { rounds: 1 }, adjust: boardAliasAdjuster });
+  await asMessage.run();
+  assert.match(asMessage.calls.adjuster[1].message, /the tool alias "look_at_board" calls board_read, which the trained agent does not have/);
 });
 
 test("the same folder twice ends the round with no change", async (t) => {

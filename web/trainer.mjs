@@ -13,6 +13,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFile, cp, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
+import { TOOL_NAMES as BOARD_TOOLS } from "./board-tools.mjs";
 import { SOURCE_ROOT, readBuiltins } from "./builtins.mjs";
 import { harnessDefinition } from "./harness-definition.mjs";
 import { optionRegistry } from "./public/harness-options.js";
@@ -208,6 +209,8 @@ function limiter(size) {
 }
 
 /** A model of a sheet as a run's model. */
+/** The names of the tools a training's runs are offered by the client: a board's, when its problems arrive on one (training-place.mjs). */
+const clientToolsOf = (ctx) => (ctx.set.arrives.on === "board" ? BOARD_TOOLS : []);
 const runModelOf = (model) => ({ providerId: model.providerId, modelId: model.modelId, name: model.name || model.modelId, vendor: model.vendor ?? "", providerName: model.providerName ?? "", effort: model.effort ?? null });
 
 /**
@@ -337,7 +340,7 @@ export function createTrainer({
     const agents = ctx.place.agents.map((agent) => (agent.id === agentId ? { ...agent, models: [trained] } : agent));
     const toolIds = new Map(agents.flatMap((agent) => agent.tools.filter((path) => library.has(path)).map((path) => [path, library.get(path)])));
     const trainings = new Map([[indexKey(workflow.id, agentId, modelKey(trained.vendor, trained.modelId)), { training: { id: ctx.id, name: ctx.training.name }, version }]]);
-    const applied = applyTrainings({ workflowId: workflow.id, harness, swarms, agents, toolIds, workflowModel: trained, listings, trainings, library, engine });
+    const applied = applyTrainings({ workflowId: workflow.id, harness, swarms, agents, toolIds, workflowModel: trained, listings, trainings, library, engine, clientTools: clientToolsOf(ctx) });
     if (applied.refused.length) return applied.refused.flatMap((item) => item.problems);
     const runnable = new Set(engine.tools().flatMap((family) => family.tools.map((tool) => tool.id)));
     const made = harnessDefinition({ harness: applied.harness, swarms: applied.swarms, agents: applied.agents, providers: served.providers ?? [], prompts: ctx.place.prompts, toolIds: applied.toolIds, runnable, features: engine.options(), listings, modelSettings: served.modelSettings ?? {}, env: served.env ?? {}, workflowModel: trained });
@@ -929,7 +932,7 @@ export function createTrainer({
       let problems = read.problems;
       const empty = !problems.length && JSON.stringify([...versionFiles(read.version)]) === JSON.stringify([...versionFiles(best)]);
       if (empty) return { none: change.wanted ? "it wanted a change no file of version/ expresses, and made none." : "version/ came back as the best version, with no change.", change, refused, flags };
-      if (!problems.length) problems = checkVersion(read.version, { toolPaths, members: swarm.agents.map((member) => member.agentId) });
+      if (!problems.length) problems = checkVersion(read.version, { toolPaths, members: swarm.agents.map((member) => member.agentId), clientTools: clientToolsOf(ctx) });
       if (!problems.length) problems = await checkItems({ ctx, version: read.version });
       let added = [];
       if (!problems.length) {

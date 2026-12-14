@@ -163,14 +163,17 @@ export function createRunNodes({
     const info = (built) => built.notes.map((text) => ({ level: "info", text }));
     // The trainings that apply to the node's agents on the models they run on, applied in memory (trained-versions.mjs).
     const trainings = saved.trainings ?? new Map();
-    const trained = trainings.size ? applyTrainings({ workflowId: run.workflowId, ...asItIs, workflowModel, listings, trainings, library: await toolLibrary(), engine }) : null;
+    // A board's run offers its team the board's tools; any other run opens as it always did. A version may name them,
+    // so its check knows them by the same declarations the node is offered.
+    const tools = run.board && clientTools ? await clientTools.declarations(run) : [];
+    const trained = trainings.size ? applyTrainings({ workflowId: run.workflowId, ...asItIs, workflowModel, listings, trainings, library: await toolLibrary(), engine, clientTools: tools.map((tool) => tool.name) }) : null;
     const refused = trained?.refused ?? [];
     if (trained?.applied.length) {
       // A board's run opens its harness with the board's options, whatever a version says (runs-api.mjs).
       const made = build({ ...trained, harness: run.board ? boardHarness(trained.harness) : trained.harness });
       const built = { ...made, definition: trained.finish(made.definition) };
       const checked = engine.check(built.definition);
-      if (checked.ok) return { engine, built, checked, environment, notes: [...info(built), ...trained.notes], trainings: { applied: trained.applied, refused } };
+      if (checked.ok) return { engine, built, checked, environment, tools, notes: [...info(built), ...trained.notes], trainings: { applied: trained.applied, refused } };
       // The engine refuses what the versions make: the agents run as they are, and each training applied says why.
       const why = checked.problems.map((problem) => `${problem.path ? `${problem.path}: ` : ""}${problem.message}`);
       const lead = "The engine refuses the definition it makes: ";
@@ -190,7 +193,7 @@ export function createRunNodes({
     function checkedOrThrow(built) {
       const checked = engine.check(built.definition);
       if (!checked.ok) throw new Error(cannotStart(checked.problems));
-      return { engine, built, checked, environment };
+      return { engine, built, checked, environment, tools };
     }
   }
 
@@ -199,10 +202,8 @@ export function createRunNodes({
    * nodes were closed since (a stop, a restart, a deletion), the node just opened closes again and this rejects.
    */
   async function openEntry(run, workflowNode, { fresh = false, generation }) {
-    const { engine, built, checked, environment, notes: said, trainings } = await prepare(run, workflowNode);
+    const { engine, built, checked, environment, tools, notes: said, trainings } = await prepare(run, workflowNode);
     const notes = [...said];
-    // A board's run offers its team the board's tools; any other run opens as it always did.
-    const tools = run.board && clientTools ? await clientTools.declarations(run) : [];
     const request = { definition: built.definition, environment: { folder: environment.folder }, secrets: built.secrets, id: engineNodeId(run.id, workflowNode.id), client: tools.length ? { ...CLIENT, tools } : CLIENT };
     const sessionId = fresh ? null : run.sessions?.[workflowNode.id];
     // The session a run was launched to resume opens on a branch of its own when the launch asked for one (`fork`);
