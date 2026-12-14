@@ -21,7 +21,7 @@ import { NEW_NAME, trainingsApi } from "../trainings-api.mjs";
 import { TrainingStoreError, appendRound, createTraining, fingerprintOf, placeOf, readTraining, trainingDir } from "../training-store.mjs";
 import { startVersion, writeVersion } from "../training-version.mjs";
 
-const PREDEFINED = "1e0a0300-0000-4000-8000-000000000001";
+const PREDEFINED = "1e0a0400-0000-4000-8000-000000000001";
 const ARCHITECT_WORKFLOW = "1e0a0230-0000-4000-8000-000000000002";
 const ARCHITECT = "1e0a0200-0000-4000-8000-000000000004";
 const ONLINE = "11111111-1111-4111-8111-111111111111";

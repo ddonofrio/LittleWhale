@@ -300,7 +300,7 @@ test("an option the engine lost changes it", () => {
 
 test("the predefined training reads, in the LittleWhale folder", async () => {
   const trainings = await listTrainings(home);
-  const spa = trainings.find((training) => training.id === "1e0a0300-0000-4000-8000-000000000001");
+  const spa = trainings.find((training) => training.id === "1e0a0400-0000-4000-8000-000000000001");
   assert.ok(spa, "trainings/littlewhale/3d-spa-creation/training.json is listed");
   assert.equal(spa.builtin, true);
   assert.deepEqual(spa.folder, ["LittleWhale"]);
@@ -331,7 +331,7 @@ test("a workflow's trainings are deleted with it, once none of them runs", async
   assert.equal(await readTraining(home, first), null);
   assert.equal(await readTraining(home, second), null);
   assert.ok(await readTraining(home, elsewhere), "another workflow's trainings stay");
-  assert.ok(await readTraining(home, "1e0a0300-0000-4000-8000-000000000001"), "a predefined training is not the person's to delete");
+  assert.ok(await readTraining(home, "1e0a0400-0000-4000-8000-000000000001"), "a predefined training is not the person's to delete");
   assert.equal(await deleteTraining(home, elsewhere), undefined);
   assert.equal(await readTraining(home, elsewhere), null);
 });
