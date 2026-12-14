@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { KIND_TEXT } from "../board-messages.mjs";
-import { PUMP_LIMITS, PUMP_TEXT, boardPump, readRulesTemplate } from "../board-pump.mjs";
+import { PUMP_LIMITS, PUMP_TEXT, boardPump, launchInputs, readRulesTemplate } from "../board-pump.mjs";
 import { boardsApi } from "../boards-api.mjs";
 import { LIMITS, defaultBoard } from "../public/board.js";
 
@@ -2579,4 +2579,61 @@ test("another call's verdict does not shorten the wait of a call that failed for
   runs.errorAnswer(qaCalls()[1].run.id);
   await settle();
   assert.equal(pump.status(BOARD).waiting.until, new Date(clock.now() + 2 * PUMP_LIMITS.first).toISOString());
+});
+
+/**
+ * Runs whose launches are each compared, at the moment the pump launches, with what `launchInputs` answers for the
+ * call the test expects (`expect`: the item's kind, team and ticket, and the place the pump makes for it), read from
+ * the boards and the runs as they stand then, as another caller of `launchInputs` reads them.
+ */
+function comparingRuns(clock, rigRef) {
+  const runs = fakeRuns(clock);
+  const launch = runs.launch;
+  runs.compared = [];
+  runs.expect = null;
+  runs.launch = async (body) => {
+    if (runs.expect) {
+      const { boards } = rigRef;
+      const state = await boards.readState(BOARD);
+      const { kind, ticket: ticketId, actor, place } = runs.expect;
+      const item = { kind, ticket: ticketId, actor, arrival: state.tickets.find((entry) => entry.id === ticketId).arrival };
+      const answer = await launchInputs(await boards.readBoard(BOARD), state, item, { place, records: await runs.readBoardRuns(BOARD), ticket: (id) => boards.readTicket(BOARD, id), runs });
+      runs.compared.push({ body: structuredClone(body), answer });
+    }
+    return launch(body);
+  };
+  return runs;
+}
+
+/** The place the pump makes for a call on a story: the board's directory, on its base branch. */
+const DIRECTORY = { folder: "/project", branch: "main" };
+
+test("the pump's launch and launchInputs are equal for the same item", async () => {
+  const clock = fakeClock();
+  const rigRef = {};
+  const runs = comparingRuns(clock, rigRef);
+  runs.expect = { kind: "take", ticket: "T-1", actor: "viability", place: DIRECTORY };
+  Object.assign(rigRef, await rig({ clock, runs, board: withoutActors("pm") }));
+  await act(rigRef.boards, story("Orbits"));
+  await rigRef.settle();
+  assert.equal(runs.compared.length, 1);
+  const [{ body, answer }] = runs.compared;
+  assert.equal(body.board.start, "fresh");
+  assert.deepEqual(answer, body);
+});
+
+test("the pump's launch and launchInputs are equal for a call that resumes a saved context", async () => {
+  const clock = fakeClock();
+  const rigRef = {};
+  const runs = comparingRuns(clock, rigRef);
+  Object.assign(rigRef, await rig({ clock, runs, board: withoutActors("pm") }));
+  const design = await resolvedStory(rigRef);
+  runs.expect = { kind: "take", ticket: "T-1", actor: "architect", place: DIRECTORY };
+  await act(rigRef.boards, { type: "reopen", actor: "human", ticket: "T-1", note: "The planets are drawn inside the star." });
+  await rigRef.settle();
+  assert.equal(runs.compared.length, 1);
+  const [{ body, answer }] = runs.compared;
+  assert.equal(body.board.start, "resumed");
+  assert.deepEqual(body.session, { node: "lead", id: design.sessions.lead, fork: true });
+  assert.deepEqual(answer, body);
 });

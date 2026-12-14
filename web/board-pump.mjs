@@ -8,7 +8,8 @@
 // status, an item whose place cannot be made (git refused it, or the board's setup command failed in its work
 // folder, which it runs once in each work folder before a call works there, outside the board's queue, holding the
 // call's slot); it takes the ticket in the team's name, and launches the team's workflow with the message
-// board-messages.mjs composes, resumed on the actor's saved context when the ticket has one. When a run ends it
+// board-messages.mjs composes, resumed on the actor's saved context when the ticket has one (`launchInputs`, exported
+// so that a caller that wakes a team outside the pump sends what the pump would). When a run ends it
 // records the call, saves the team's context on every ticket the call created and every one it handed over (the
 // attention snapshot: whenever a ticket comes back to a team that created it or handed it over, the team is called on
 // that context), undoes what a call that may not commit left in its work folder, closes a folder made for that call
@@ -111,6 +112,103 @@ const leadSession = (run) => {
   const lead = run?.resume?.node ?? run?.workflow?.nodes?.find((node) => node.kind === "harness")?.id;
   return lead ? (run?.sessions?.[lead] ?? null) : null;
 };
+const ticketIn = (state, ticketId) => state.tickets.find((ticket) => ticket.id === ticketId) ?? null;
+/** The story a ticket is under: its topmost ancestor, itself when it has no parent. */
+const rootOf = (state, ticket) => {
+  let found = ticket;
+  for (let seen = 0; found?.parent && seen < 100; seen += 1) found = ticketIn(state, found.parent) ?? found;
+  return found;
+};
+
+/** The log group and environment a call's run is launched with: saved ones when they exist, else new ones. */
+async function placesOf(runs, board, item, folder) {
+  const groupName = `Board ${board.name}`.slice(0, 120);
+  const group = ((await runs.readLogGroups?.()) ?? []).find((entry) => entry.name === groupName);
+  const environment = ((await runs.readEnvironments?.()) ?? []).find((entry) => resolve(entry.folder) === resolve(folder));
+  return {
+    logGroup: group ? { id: group.id } : { name: groupName },
+    environment: environment ? { id: environment.id } : { name: `${board.name}${item.ticket ? ` ${item.ticket}` : ""}`.slice(0, 120), folder },
+  };
+}
+
+/**
+ * The node a saved session belongs to: in the run that saved it, the node whose session it is, else its first
+ * harness; when that run's record is gone, the first harness of the actor's workflow (the engine answers `fresh:
+ * unavailable` if the session is gone too).
+ */
+async function nodeOf(runs, run, session, workflowId) {
+  if (run) {
+    const own = Object.entries(run.sessions ?? {}).find(([, id]) => id === session)?.[0];
+    const node = own ?? run.workflow?.nodes?.find((item) => item.kind === "harness")?.id;
+    if (node) return node;
+  }
+  const workflow = workflowId && runs.readWorkflow ? await runs.readWorkflow(workflowId) : null;
+  return workflow?.nodes?.find((item) => item.kind === "harness")?.id ?? null;
+}
+
+/**
+ * What an actor's earlier calls on a ticket left, for a fresh call on it: `{ calls, created }`, or null for none.
+ * Only the calls that began after `since` (the ticket's last reopen) count: one before it gave its verdict.
+ */
+function earlierOf(state, records, item, since = null) {
+  const before = records.filter((record) => record.ticket === item.ticket && record.actor === item.actor && !record.active && (!since || (record.startedAt ?? "") > since));
+  if (!before.length) return null;
+  const runIds = new Set(before.map((record) => record.id));
+  const created = state.tickets.filter((ticket) => ticket.id !== item.ticket && ticket.creator === item.actor && runIds.has(ticket.createdIn));
+  return { calls: before.length, created };
+}
+
+/**
+ * What the pump launches a team with for an item of a board's queue (board.js `workFor`): the body of the runs API's
+ * `launch`, `{ workflowId, name, logGroup, environment, board, message, session? }`, with the first message and its
+ * context (board-messages.mjs `messageFor`), the board link (`board.start` "fresh" or "resumed"), and, when the ticket
+ * keeps the team's saved context and the call does not start `fresh`, the session it resumes. It reads, and changes
+ * nothing. `state` is the board's state the call starts on: for a `take`, after the take. `place` is the folder the
+ * call works in, as the pump makes it (`{ folder, branch, ... }`); `records` the board's runs (`readBoardRuns`);
+ * `ticket(id)` a ticket with its text (boards-api.mjs `readTicket`); `runs` the runs API's reads (`findRun`, and
+ * `readWorkflow`, `readLogGroups`, `readEnvironments` when it has them).
+ * @param {object} board
+ * @param {object} state
+ * @param {{ kind: "take" | "review" | "idle", ticket: string | null, actor: string, arrival: number | null }} item
+ * @param {{ place: { folder: string }, records: object[], fresh?: boolean, ticket: (id: string) => Promise<object | null>, runs: { findRun: Function, readWorkflow?: Function, readLogGroups?: Function, readEnvironments?: Function } }} reads
+ */
+export async function launchInputs(board, state, item, { place, records, fresh = false, ticket: readTicket, runs }) {
+  const actor = board.actors.find((entry) => entry.id === item.actor);
+  const read = (ticketId) => (ticketId ? readTicket(ticketId) : null);
+  // Resumed when the ticket keeps the actor's saved context.
+  let session = null;
+  let resume = null;
+  const snapshot = item.ticket ? ticketIn(state, item.ticket)?.snapshots?.[item.actor] : null;
+  if (snapshot && !fresh) {
+    const saved = snapshot.run ? await runs.findRun(snapshot.run) : null;
+    const node = await nodeOf(runs, saved, snapshot.session, actor.workflowId);
+    if (node) {
+      session = { node, id: snapshot.session, fork: true };
+      resume = { since: records.find((record) => record.id === snapshot.run)?.endedAt ?? saved?.endedAt ?? null };
+    }
+  }
+  const ticket = await read(item.ticket);
+  const parent = await read(ticket?.parent);
+  const root = ticket ? rootOf(state, ticket) : null;
+  const story = root && root.id !== ticket.id && root.id !== parent?.id ? await read(root.id) : null;
+  const children = [];
+  if (item.kind === "review") for (const child of state.tickets.filter((entry) => entry.parent === item.ticket).slice(0, 30)) children.push(await read(child.id));
+  // A ticket reopened since the actor's last call on it came back to it: a fresh call is told so, with the note.
+  const back = item.kind === "take" ? ((ticket?.notes ?? []).findLast((note) => note.kind === "reopen") ?? null) : null;
+  const reopened = back && !session && (ticket.calls ?? []).some((entry) => entry.actor === item.actor && typeof entry.at === "string" && entry.at < back.at) ? back : null;
+  // Calls before the ticket last went back to wait for what it depends on gave their verdict: they are not earlier calls.
+  const since = [back?.at, (ticket?.notes ?? []).findLast((note) => Array.isArray(note.waits))?.at].filter((at) => typeof at === "string").sort().at(-1) ?? null;
+  const earlier = item.kind === "take" && !session ? earlierOf(state, records, item, since) : null;
+  const message = messageFor(item, { board, state, ticket, parent, story, children, place: { ...place, commit: place.commit ? { author: place.commit.author, trailer: place.commit.trailer } : undefined }, resume, earlier, reopened });
+  return {
+    workflowId: actor.workflowId,
+    name: `${board.name}: ${item.ticket ?? "idle"} ${actor.name}`.slice(0, 120),
+    ...(await placesOf(runs, board, item, place.folder)),
+    board: { id: board.id, ticket: item.ticket, arrival: item.arrival, actor: item.actor, start: message.start },
+    message: { text: message.text, context: message.context },
+    ...(session ? { session } : {}),
+  };
+}
 
 /**
  * The files a project with no rules of its own is given (board-workspaces.mjs `prepare`): every file under `folder`
@@ -373,15 +471,8 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
     return data.prepared;
   }
 
-  const ticketIn = (state, ticketId) => state.tickets.find((ticket) => ticket.id === ticketId) ?? null;
   /** Whether a folder is one of the board's work folders, `<home>/boards/<board>/work/<ticket>`, never the directory. */
   const inWork = (id, folder) => Boolean(folder) && resolve(folder).startsWith(dirname(resolve(workspaces.workFolder(id, "T-0"))) + sep);
-  const rootOf = (state, ticket) => {
-    let found = ticket;
-    for (let seen = 0; found?.parent && seen < 100; seen += 1) found = ticketIn(state, found.parent) ?? found;
-    return found;
-  };
-
   /** Who authors the commits of a ticket's work: by the creator of its story (`authorFor`), as `{ author, trailer }`. */
   async function commitOf(board, state, ticket, folder) {
     const creator = rootOf(state, ticket)?.creator;
@@ -610,35 +701,6 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
 
   // Launching.
 
-  /** The log group and environment a call's run is launched with: saved ones when they exist, else new ones. */
-  async function placesOf(board, item, folder) {
-    const groupName = `Board ${board.name}`.slice(0, 120);
-    const group = ((await runs.readLogGroups?.()) ?? []).find((entry) => entry.name === groupName);
-    const environment = ((await runs.readEnvironments?.()) ?? []).find((entry) => resolve(entry.folder) === resolve(folder));
-    return {
-      logGroup: group ? { id: group.id } : { name: groupName },
-      environment: environment ? { id: environment.id } : { name: `${board.name}${item.ticket ? ` ${item.ticket}` : ""}`.slice(0, 120), folder },
-    };
-  }
-
-  /**
-   * The node a saved session belongs to: in the run that saved it, the node whose session it is, else its first
-   * harness; when that run's record is gone, the first harness of the actor's workflow (the engine answers `fresh:
-   * unavailable` if the session is gone too).
-   */
-  async function nodeOf(run, session, workflowId) {
-    if (run) {
-      const own = Object.entries(run.sessions ?? {}).find(([, id]) => id === session)?.[0];
-      const node = own ?? run.workflow?.nodes?.find((item) => item.kind === "harness")?.id;
-      if (node) return node;
-    }
-    const workflow = workflowId && runs.readWorkflow ? await runs.readWorkflow(workflowId) : null;
-    return workflow?.nodes?.find((item) => item.kind === "harness")?.id ?? null;
-  }
-
-  /** The ticket with its text, for the message; null for none. */
-  const read = (id, ticketId) => (ticketId ? boards.readTicket(id, ticketId) : null);
-
   /** Whether a deletion of the board is asked now, or was let through a moment ago: nothing new starts on it. */
   const deleting = (m) => m.asked > 0 || (m.deleting !== null && clock.now() - m.deleting < PUMP_LIMITS.deleting);
 
@@ -704,18 +766,6 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
     if (!session) return;
     const answer = await act(id, { type: "snapshot", ticket: ticketId, actor, session, run: runId });
     if (answer.refusal) log(`the pump could not save ${actor}'s context on ${ticketId}: ${answer.refusal}`);
-  }
-
-  /**
-   * What an actor's earlier calls on a ticket left, for a fresh call on it: `{ calls, created }`, or null for none.
-   * Only the calls that began after `since` (the ticket's last reopen) count: one before it gave its verdict.
-   */
-  function earlierOf(state, records, item, since = null) {
-    const before = records.filter((record) => record.ticket === item.ticket && record.actor === item.actor && !record.active && (!since || (record.startedAt ?? "") > since));
-    if (!before.length) return null;
-    const runIds = new Set(before.map((record) => record.id));
-    const created = state.tickets.filter((ticket) => ticket.id !== item.ticket && ticket.creator === item.actor && runIds.has(ticket.createdIn));
-    return { calls: before.length, created };
   }
 
   /**
@@ -884,19 +934,7 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
     };
     const state = await boards.readState(id);
     const records = await runs.readBoardRuns(id);
-    // Resumed when the ticket keeps the actor's saved context.
-    let session = null;
-    let resume = null;
     const fields = item.ticket ? ticketIn(state, item.ticket) : null;
-    const snapshot = fields?.snapshots?.[item.actor];
-    if (snapshot && !data.fresh.includes(`${keyOf(item.ticket, item.arrival)}@${item.actor}`)) {
-      const saved = snapshot.run ? await runs.findRun(snapshot.run) : null;
-      const node = await nodeOf(saved, snapshot.session, actor.workflowId);
-      if (node) {
-        session = { node, id: snapshot.session, fork: true };
-        resume = { since: records.find((record) => record.id === snapshot.run)?.endedAt ?? saved?.endedAt ?? null };
-      }
-    }
     let current = state;
     if (item.kind === "take") {
       const taken = await act(id, { type: "take", ticket: item.ticket, actor: item.actor });
@@ -907,20 +945,8 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
       }
       current = taken.state;
     }
-    const ticket = await read(id, item.ticket);
-    const parent = await read(id, ticket?.parent);
-    const root = ticket ? rootOf(current, ticket) : null;
-    const story = root && root.id !== ticket.id && root.id !== parent?.id ? await read(id, root.id) : null;
-    const children = [];
-    if (item.kind === "review") for (const child of current.tickets.filter((entry) => entry.parent === item.ticket).slice(0, 30)) children.push(await read(id, child.id));
-    // A ticket reopened since the actor's last call on it came back to it: a fresh call is told so, with the note.
-    const back = item.kind === "take" ? ((ticket?.notes ?? []).findLast((note) => note.kind === "reopen") ?? null) : null;
-    const reopened = back && !session && (ticket.calls ?? []).some((entry) => entry.actor === item.actor && typeof entry.at === "string" && entry.at < back.at) ? back : null;
-    // Calls before the ticket last went back to wait for what it depends on gave their verdict: they are not earlier calls.
-    const since = [back?.at, (ticket?.notes ?? []).findLast((note) => Array.isArray(note.waits))?.at].filter((at) => typeof at === "string").sort().at(-1) ?? null;
-    const earlier = item.kind === "take" && !session ? earlierOf(current, records, item, since) : null;
-    const message = messageFor(item, { board, state: current, ticket, parent, story, children, place: { ...place, commit: place.commit ? { author: place.commit.author, trailer: place.commit.trailer } : undefined }, resume, earlier, reopened });
-    const places = await placesOf(board, item, place.folder);
+    const fresh = data.fresh.includes(`${keyOf(item.ticket, item.arrival)}@${item.actor}`);
+    const inputs = await launchInputs(board, current, item, { place, records, fresh, ticket: (ticketId) => boards.readTicket(id, ticketId), runs });
     // A call that may not commit leaves a work folder as it found it: whether it was clean is recorded now.
     const mayCommit = item.kind === "take" && !CHECKS.includes(fields?.type);
     let clean = null;
@@ -930,14 +956,7 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
       clean = !before.error && before.count === 0 && before.halfway.length === 0;
     }
     live();
-    const launched = await runs.launch({
-      workflowId: actor.workflowId,
-      name: `${board.name}: ${item.ticket ?? "idle"} ${actor.name}`.slice(0, 120),
-      ...places,
-      board: { id, ticket: item.ticket, arrival: item.arrival, actor: item.actor, start: message.start },
-      message: { text: message.text, context: message.context },
-      ...(session ? { session } : {}),
-    });
+    const launched = await runs.launch(inputs);
     if (!launched?.run) {
       await abandon();
       await halt(id, PUMP_TEXT.launchRefused(actor.name, launched?.error ?? "no answer."));
@@ -950,7 +969,7 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
       await Promise.resolve(runs.stop(launched.run.id)).catch(() => {});
       throw error;
     }
-    data.running[launched.run.id] = { run: launched.run.id, ticket: item.ticket, arrival: item.arrival, actor: item.actor, kind: item.kind, start: message.start, since: new Date(clock.now()).toISOString(), folder: place.folder, stopping: null, reason: null, done: [], handed: [], commits: mayCommit, closeAfter: where.closeAfter ?? null, restore: clean };
+    data.running[launched.run.id] = { run: launched.run.id, ticket: item.ticket, arrival: item.arrival, actor: item.actor, kind: item.kind, start: inputs.board.start, since: new Date(clock.now()).toISOString(), folder: place.folder, stopping: null, reason: null, done: [], handed: [], commits: mayCommit, closeAfter: where.closeAfter ?? null, restore: clean };
     data.closing = data.closing.filter((ticketId) => ticketId !== where.closeAfter);
     await save(id);
     return "launched";
