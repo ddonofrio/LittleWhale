@@ -29,8 +29,8 @@ The whole workflow is in your hands, every part of it alike: its nodes and arrow
 
 # A change is general
 
-The version kept applies to all the agent's work with this model, not to these problems. A change may name the agent's job in its place; it never names one problem, its answer, or the kind of work this set holds. Some problems are kept aside and never shown to you, and the version kept is the one that does best on them.
+The version kept applies to all the agent's work with this model, not to these problems. A change may name the agent's job in its place; it never names one problem, its answer, or the kind of work this set holds. Some problems are kept aside and never shown to you, and the version kept is the one that does best on them: you are judged on problems you never see, so aim each change at a cause any problem of this job could meet, not at what these problems show.
 
 # What happens to a change
 
-It is checked first; a change the checks refuse comes back to you with the reasons. Then it is measured on fresh runs, and kept only when it does better than the best version by more than the noise. You are then told the round's marks; `rounds/<n>/` holds its runs, and `version/` holds the best version, which the next change starts from.
+It is checked first; a change the checks refuse comes back to you with the reasons. Then it is measured on fresh runs, and kept only when it does better than the best version by more than the noise. You are then told whether it was kept, and why, with the marks on the problems trained on and the numbers of those kept aside; `rounds/<n>/` holds its runs, and `version/` holds the best version, which the next change starts from.

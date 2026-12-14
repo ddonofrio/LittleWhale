@@ -511,7 +511,7 @@ test("the kept version of each training that applies is read from its directory"
     createdAt: endedAt,
     startedAt: endedAt,
     endedAt,
-    setup: { workflowId: WORKFLOW_ID, nodeId: "h", agentId: LEAD.id, models: { trained: { key: modelKey("Acme", OWN.modelId), ...OWN, effort: null }, reference: null, judge: null, adjuster: null }, problemSet: "set", sides: {}, rounds: 1, runs: 1, certainty: 50, patience: 1, atOnce: 1 },
+    setup: { workflowId: WORKFLOW_ID, nodeId: "h", agentId: LEAD.id, models: { trained: { key: modelKey("Acme", OWN.modelId), ...OWN, effort: null }, reference: null, judge: null, adjuster: null }, problemSet: "set", sides: {}, rounds: 1, runs: 1, certainty: 50, patience: 1, atOnce: 1, othersAtOnce: 4 },
     startedFrom: null,
     base: { fingerprint, optionKeys },
     copiedFrom: null,

@@ -46,7 +46,7 @@ export function trainingDir(home, id) {
 /** What is wrong with a set-up, as a sentence, or null. A set-up may lack its choices: Train asks for them. */
 export function setupProblem(setup) {
   if (!isObject(setup)) return "setup is an object";
-  const fields = ["workflowId", "nodeId", "agentId", "models", "problemSet", "sides", "rounds", "runs", "certainty", "patience", "atOnce"];
+  const fields = ["workflowId", "nodeId", "agentId", "models", "problemSet", "sides", "rounds", "runs", "certainty", "patience", "atOnce", "othersAtOnce"];
   for (const key of Object.keys(setup)) if (!fields.includes(key)) return `setup has no field ${key}`;
   for (const key of ["workflowId", "nodeId", "agentId", "problemSet"]) if (!(setup[key] === null || isText(setup[key]))) return `setup.${key} is null or a text that is not empty`;
   if (!isObject(setup.models)) return "setup.models is an object with trained, reference, judge and adjuster";
@@ -54,7 +54,7 @@ export function setupProblem(setup) {
   for (const role of ROLES) if (!(setup.models[role] === null || isModel(setup.models[role]))) return `setup.models.${role} is null or a model with its key, provider and id`;
   if (!isObject(setup.sides)) return "setup.sides is an object of each problem's side";
   for (const [problem, side] of Object.entries(setup.sides)) if (!SIDES.includes(side)) return `setup.sides.${problem} is train, aside, or out`;
-  for (const key of ["rounds", "runs", "patience", "atOnce"]) if (!(Number.isInteger(setup[key]) && setup[key] >= 1)) return `setup.${key} is a whole number of 1 or more`;
+  for (const key of ["rounds", "runs", "patience", "atOnce", "othersAtOnce"]) if (!(Number.isInteger(setup[key]) && setup[key] >= 1)) return `setup.${key} is a whole number of 1 or more`;
   if (!(typeof setup.certainty === "number" && setup.certainty >= 50 && setup.certainty <= 99)) return "setup.certainty is a number from 50 to 99";
   return null;
 }

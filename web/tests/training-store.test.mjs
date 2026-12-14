@@ -52,6 +52,7 @@ const setup = (more = {}) => ({
   certainty: 50,
   patience: 2,
   atOnce: 1,
+  othersAtOnce: 4,
   ...more,
 });
 
@@ -212,7 +213,9 @@ test("a set-up of the wrong shape is refused with its first problem", async () =
   assert.equal(setupProblem(setup({ certainty: 100 })), "setup.certainty is a number from 50 to 99");
   assert.equal(setupProblem(setup({ models: { ...setup().models, judge: { name: "x" } } })), "setup.models.judge is null or a model with its key, provider and id");
   assert.equal(setupProblem({ ...setup(), extra: 1 }), "setup has no field extra");
-  assert.equal(setupProblem(setup({ rounds: 1000, runs: 50, patience: 1000, atOnce: 64 })), null, "rounds, runs, patience and runs at once have no cap");
+  assert.equal(setupProblem(setup({ othersAtOnce: 0 })), "setup.othersAtOnce is a whole number of 1 or more");
+  assert.equal(setupProblem(setup({ othersAtOnce: undefined })), "setup.othersAtOnce is a whole number of 1 or more");
+  assert.equal(setupProblem(setup({ rounds: 1000, runs: 50, patience: 1000, atOnce: 64, othersAtOnce: 64 })), null, "rounds, runs, patience and the calls at once have no cap");
   await assert.rejects(createTraining(home, { name: "Plan", setup: setup({ runs: 0 }) }), (error) => error.status === 400 && error.message === "setup.runs is a whole number of 1 or more");
 });
 

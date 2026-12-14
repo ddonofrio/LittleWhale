@@ -410,7 +410,10 @@ function showTraining(win, training, context) {
     const advanced = document.createElement("div");
     advanced.className = "training-parameters";
     advanced.hidden = !state.advanced;
-    advanced.append(field("Runs at once", numberControl("atOnce"), { help: "A model served on one machine answers one call well at a time." }));
+    advanced.append(
+      field("Calls at once on the provider of the model under training", numberControl("atOnce"), { help: "Every model on that provider shares them. A model served on one machine answers one call well at a time." }),
+      field("Calls at once on each other provider", numberControl("othersAtOnce"), { help: "The reference's runs, its lists of matters and the judge's judgements, when their model is served elsewhere." }),
+    );
     grid.inert = advanced.inert = !editable();
     parameters.append(grid, advanced);
 
@@ -621,7 +624,7 @@ function showTraining(win, training, context) {
     head(finished ? "Training sheet" : "Training", { training: "Training", stopping: "Stopping", stopped: "Stopped", finished: "Finished" }[training.state], heading);
     line(stateLine(training));
     for (const text of takenLines(training)) line(text, "provider-form-note");
-    if (!finished) line(state.now, "training-now");
+    if (!finished) line(state.now?.text, "training-now");
     if (finished) {
       const closing = closingOf(training, set());
       line(closing.sentence, "training-closing");

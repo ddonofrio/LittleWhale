@@ -44,8 +44,9 @@ const readySetup = (models = MODELS) => ({
   certainty: 50,
   patience: 2,
   atOnce: 1,
+  othersAtOnce: 4,
 });
-const emptySetup = () => ({ workflowId: null, nodeId: null, agentId: null, models: { trained: null, reference: null, judge: null, adjuster: null }, problemSet: null, sides: {}, rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1 });
+const emptySetup = () => ({ workflowId: null, nodeId: null, agentId: null, models: { trained: null, reference: null, judge: null, adjuster: null }, problemSet: null, sides: {}, rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4 });
 
 /** A port no one listens on now. */
 const freePort = () =>

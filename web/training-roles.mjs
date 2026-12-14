@@ -195,17 +195,34 @@ export function adjusterFirstMessage({ agent, workflow, model, reference }) {
 }
 
 /**
- * The note that calls the adjuster again once round `round` is measured: the marks on the problems trained on. It
- * does not say whether the change was kept, which is decided on the problems kept aside.
+ * What a measured round tells the adjuster, line by line: whether its change was kept and why, the marks on the
+ * problems trained on, the numbers of the problems kept aside (how many, and nothing that tells one), and one sentence
+ * when the two sides disagree. `train` and `aside` are `{nearness, best, band, failures, bestFailures}`, `aside` with
+ * its `count`, or null when no problem is kept aside; `best` and `bestFailures` are the best version's before the round.
  */
-export function adjusterRoundMessage({ round, nearness, best, band, failures, bestFailures }) {
+export function roundFindings({ kept, better, confirmed, train, aside }) {
   const mark = (n) => n.toFixed(2);
   const count = (n) => String(Math.round(n * 100) / 100);
-  return [
-    `Round ${round} is measured.`,
-    `Problems trained on: nearness ${mark(nearness)} (the best before it: ${mark(best)}; the noise band: ${mark(band)}), tool failures ${count(failures)} (the best before it: ${count(bestFailures)}).`,
-    `rounds/${round}/ holds its runs. version/ holds the best version. Make the next change.`,
-  ].join("\n");
+  const numbers = (side) => `nearness ${mark(side.nearness)} (the best before it: ${mark(side.best)}; the noise band: ${mark(side.band)}), tool failures ${count(side.failures)} (the best before it: ${count(side.bestFailures)}).`;
+  const where = aside ? ", on the problems kept aside" : "";
+  const verdict = kept
+    ? `Its change was kept: it did better than the best version, beyond the noise${where}, and again on more runs.`
+    : better && confirmed === false
+      ? "Its change was not kept: it did better at first, but not again on more runs."
+      : `Its change was not kept: it did not do better than the best version, beyond the noise${where}.`;
+  const lines = [verdict, `Problems trained on: ${numbers(train)}`];
+  if (aside) {
+    lines.push(`The ${aside.count} ${aside.count === 1 ? "problem" : "problems"} kept aside, which you never see: ${numbers(aside)}`);
+    const rose = (side) => side.nearness > side.best;
+    if (rose(train) && !rose(aside)) lines.push("It helped the problems you can see and not the ones you cannot: the sign of a change that fits these problems rather than the work.");
+    else if (rose(aside) && !rose(train)) lines.push("It helped the problems you cannot see and not the ones you can.");
+  }
+  return lines;
+}
+
+/** The note that calls the adjuster again once round `round` is measured: what `roundFindings` says of it. */
+export function adjusterRoundMessage({ round, ...findings }) {
+  return [`Round ${round} is measured.`, ...roundFindings(findings), `rounds/${round}/ holds its runs. version/ holds the best version. Make the next change.`].join("\n");
 }
 
 /**

@@ -321,6 +321,8 @@ test("the adjuster's prompt sends to version/README.md for the levers and to wan
   assert.ok(first > 0 && second > first, "the two objectives, nearness first");
   assert.match(text, /never names one problem, its answer, or the kind of work this set holds/);
   assert.match(text, /kept aside/);
+  assert.match(text, /judged on problems you never see/);
+  assert.match(text, /whether it was kept, and why/);
   assert.match(text, /What the workflow receives and gives back stays as it is: its start and its ends/);
   assert.match(text, /reasoning/);
   assert.match(text, /removing text/i);
@@ -344,7 +346,7 @@ test("the adjuster's schema takes wanted", () => {
   assert.match(ADJUSTER_SCHEMA.properties.wanted.description, /no file of version\/ can express/);
 });
 
-test("the adjuster's messages: the first names the models, the next gives the round's marks and not whether the change was kept", () => {
+test("the adjuster's messages: the first names the models, the next whether the change was kept and why, with the numbers on both sides", () => {
   const first = adjusterFirstMessage({
     agent: "Lead",
     workflow: "Team",
@@ -352,9 +354,29 @@ test("the adjuster's messages: the first names the models, the next gives the ro
     reference: { name: "Large One", vendor: "Example" },
   });
   assert.equal(first, "You are training Lead, in its place in the workflow Team, for the model Small One (Example).\nThe reference is Large One (Example). Start with README.md.");
-  const next = adjusterRoundMessage({ round: 2, nearness: 0.61234, best: 0.5, band: 0.05, failures: 1.5, bestFailures: 2 });
-  assert.equal(next, "Round 2 is measured.\nProblems trained on: nearness 0.61 (the best before it: 0.50; the noise band: 0.05), tool failures 1.5 (the best before it: 2).\nrounds/2/ holds its runs. version/ holds the best version. Make the next change.");
-  assert.doesNotMatch(next, /kept|better|won/);
+  const train = { nearness: 0.31, best: 0.26, band: 0.02, failures: 2.1, bestFailures: 2.7 };
+  const aside = { count: 1, nearness: 0.25, best: 0.28, band: 0.03, failures: 10.3, bestFailures: 2.7 };
+  const lost = adjusterRoundMessage({ round: 1, kept: false, better: false, confirmed: null, train, aside });
+  assert.equal(
+    lost,
+    [
+      "Round 1 is measured.",
+      "Its change was not kept: it did not do better than the best version, beyond the noise, on the problems kept aside.",
+      "Problems trained on: nearness 0.31 (the best before it: 0.26; the noise band: 0.02), tool failures 2.1 (the best before it: 2.7).",
+      "The 1 problem kept aside, which you never see: nearness 0.25 (the best before it: 0.28; the noise band: 0.03), tool failures 10.3 (the best before it: 2.7).",
+      "It helped the problems you can see and not the ones you cannot: the sign of a change that fits these problems rather than the work.",
+      "rounds/1/ holds its runs. version/ holds the best version. Make the next change.",
+    ].join("\n"),
+  );
+  const kept = adjusterRoundMessage({ round: 2, kept: true, better: true, confirmed: true, train, aside: { ...aside, count: 2, nearness: 0.4 } });
+  assert.match(kept, /^Its change was kept: it did better than the best version, beyond the noise, on the problems kept aside, and again on more runs\.$/m);
+  assert.match(kept, /^The 2 problems kept aside, which you never see: nearness 0\.40 \(the best before it: 0\.28/m);
+  assert.doesNotMatch(kept, /fits these problems/, "both sides rose");
+  const fluke = adjusterRoundMessage({ round: 3, kept: false, better: true, confirmed: false, train, aside: { ...aside, nearness: 0.3 } });
+  assert.match(fluke, /^Its change was not kept: it did better at first, but not again on more runs\.$/m);
+  const alone = adjusterRoundMessage({ round: 4, kept: false, better: false, confirmed: null, train, aside: null });
+  assert.match(alone, /^Its change was not kept: it did not do better than the best version, beyond the noise\.$/m);
+  assert.doesNotMatch(alone, /kept aside, which/);
 });
 
 test("the judge's check of a change answers whether it names a problem, and where, in the subset the engine enforces", () => {

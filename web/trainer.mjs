@@ -37,6 +37,7 @@ import {
   ROLES as ROLE_ITEMS,
   adjusterFirstMessage,
   adjusterRoundMessage,
+  roundFindings,
   judgeMessage,
   judgeSchema,
   judgementFrom,
@@ -51,13 +52,14 @@ import { ROLES as MODEL_ROLES, TrainingStoreError, appendRound, createTraining, 
 import { takeInto, takenFor } from "./training-taken.mjs";
 import { checkVersion, diffVersions, folderIds, readVersion, startVersion, versionFiles, versionReadme, writeVersion } from "./training-version.mjs";
 
-/** What each role does, as the line of what is happening now says it. */
+/** Who does what, as the line of what is happening now says it, in the order the line names them. */
 const DOING = {
   trained: "the model under training",
   reference: "the reference",
   matters: "the reference listing the matters",
   taking: "taking what earlier trainings measured",
   judge: "the judge",
+  names: "the judge reading the change",
   adjuster: "the adjuster",
 };
 
@@ -65,13 +67,39 @@ const DOING = {
 class Halt extends Error {}
 /** The server closed: the loop writes nothing more. */
 class Closed extends Error {}
+/** A call not started, because its step failed or Stop was pressed. */
+class Skipped extends Error {}
+
+/** The run a call works on: `run 2 of 3`, or `the reference's run 1 of 2` for a judgement of a reference run. */
+const runWords = ({ run = null, of = null, reference = false }) => (run ? `${reference ? "the reference's run" : "run"} ${run} of ${of}` : null);
 
 /**
- * The sentence of what a training is doing now. Pure.
- * @param {{ round: number | "closing", problem?: string | null, run?: number | null, of?: number | null, role: string }} now
+ * The sentence of what a training is doing now, from the calls under way: one call as `Round 3 · A desk lamp · run 2
+ * of 3 · the model under training`; several as one clause per role, each naming its one problem and run or counting
+ * them. The same calls give the same sentence, whatever order they started in. Pure.
+ * @param {{ round: number | "closing", problem?: string | null, run?: number | null, of?: number | null, reference?: boolean, role: string }[]} calls
  */
-export function nowText({ round, problem = null, run = null, of = null, role }) {
-  return [round === "closing" ? "Closing measure" : `Round ${round}`, problem, run ? `run ${run} of ${of}` : null, DOING[role] ?? role].filter(Boolean).join(" · ");
+export function nowText(calls) {
+  const rounds = [...new Set(calls.map((call) => call.round))];
+  return rounds
+    .map((round) => {
+      const head = round === "closing" ? "Closing measure" : `Round ${round}`;
+      const here = calls.filter((call) => call.round === round);
+      if (here.length === 1) return [head, here[0].problem, runWords(here[0]), DOING[here[0].role] ?? here[0].role].filter(Boolean).join(" · ");
+      const clauses = [head];
+      for (const role of [...Object.keys(DOING), ...new Set(here.map((call) => call.role).filter((name) => !DOING[name]))]) {
+        const group = here.filter((call) => call.role === role);
+        if (!group.length) continue;
+        const who = DOING[role] ?? role;
+        const distinct = new Set(group.map((call) => JSON.stringify([call.problem ?? null, call.run ?? null, Boolean(call.reference)]))).size;
+        if (distinct === 1) {
+          const what = [group[0].problem, runWords(group[0])].filter(Boolean).join(", ");
+          clauses.push(what ? `${who} ${role === "matters" ? "of" : "on"} ${what}` : who);
+        } else clauses.push(role === "matters" ? `${who} of ${distinct} problems` : `${who} on ${distinct} runs at once`);
+      }
+      return clauses.join(" · ");
+    })
+    .join(" · ");
 }
 
 /** The string values of a JSON value, in order, every depth. */
@@ -250,20 +278,32 @@ async function textsUnder(folder) {
   return texts;
 }
 
-/** Runs tasks with at most `size` at a time. */
+/** Runs jobs with at most `size` at a time, in the order they asked; a job that ends hands its place to the next. */
 function limiter(size) {
   let active = 0;
   const waiting = [];
   return async (job) => {
     if (active >= size) await new Promise((resolve) => waiting.push(resolve));
-    active += 1;
+    else active += 1;
     try {
       return await job();
     } finally {
-      active -= 1;
-      waiting.shift()?.();
+      const next = waiting.shift();
+      if (next) next();
+      else active -= 1;
     }
   };
+}
+
+/**
+ * The settled ends of promises: waits for every one, then throws the first failure that is not a call skipped, else
+ * the first skipped. Answers their values.
+ */
+async function allEnded(promises) {
+  const results = await Promise.allSettled(promises);
+  const failed = results.find((result) => result.status === "rejected" && !(result.reason instanceof Skipped)) ?? results.find((result) => result.status === "rejected");
+  if (failed) throw failed.reason;
+  return results.map((result) => result.value);
 }
 
 /** A model of a sheet as a run's model. */
@@ -565,6 +605,8 @@ export function createTrainer({
       repeatIgnore: training.repeatIgnore ?? [...DEFAULT_REPEAT_IGNORE],
       place: { workflow, nodeId: setup.nodeId, agentId: setup.agentId, harnesses, swarms, agents, prompts: new Map(Object.entries(prompts)) },
       vocabulary: null,
+      slots: new Map(), // provider → its limiter of calls at once
+      doing: new Map(), // key → a call under way, as the live line names it
     };
   }
 
@@ -599,11 +641,82 @@ export function createTrainer({
     return count;
   }
 
-  const setNow = (ctx, value) => {
-    nows.set(ctx.id, { ...value, text: nowText(value) });
+  /** The live line from the calls under way: `{text, calls}`, or none while no call is under way. */
+  const showNow = (ctx) => {
+    const calls = [...ctx.doing.values()];
+    if (calls.length) nows.set(ctx.id, { text: nowText(calls), calls });
+    else nows.delete(ctx.id);
     changed(ctx.id);
   };
+  const begin = (ctx, call) => {
+    const key = Symbol("call");
+    ctx.doing.set(key, call);
+    showNow(ctx);
+    return key;
+  };
+  const end = (ctx, key) => {
+    ctx.doing.delete(key);
+    showNow(ctx);
+  };
   const isStopping = async (ctx) => (await readTraining(home, ctx.id, root))?.state === "stopping";
+
+  /**
+   * The calls of a model's provider at once: the set-up's `atOnce` on the provider of the model under training, which
+   * every role's model on that provider shares, and `othersAtOnce` on each other provider.
+   */
+  const slotOf = (ctx, model) => {
+    const provider = model.providerId;
+    if (!ctx.slots.has(provider)) ctx.slots.set(provider, limiter(provider === ctx.setup.models.trained.providerId ? ctx.setup.atOnce : ctx.setup.othersAtOnce));
+    return ctx.slots.get(provider);
+  };
+
+  /**
+   * A step of the loop whose calls go at once, each as soon as what it needs is done and its provider has room. Once a
+   * call fails no other starts, and, when `stoppable`, none starts once Stop was pressed; `settle` waits for every
+   * call under way.
+   */
+  const phaseOf = ({ stoppable }) => ({ stoppable, stopped: false, failed: false, tasks: [] });
+  /** A task of a phase: its promise, which fails the phase when it fails. */
+  const add = (phase, task) => {
+    const promise = task().catch((error) => {
+      if (!(error instanceof Skipped)) phase.failed = true;
+      throw error;
+    });
+    phase.tasks.push(promise);
+    return promise;
+  };
+  /** Waits for a phase's tasks: true, false when Stop ended it, or the first failure thrown. */
+  const settle = async (phase) => {
+    try {
+      await allEnded(phase.tasks);
+    } catch (error) {
+      if (!(error instanceof Skipped)) throw error;
+    }
+    return !phase.stopped;
+  };
+
+  /**
+   * One call of `model`, named by `call` in the live line, once its provider has room; skipped as its phase says, and
+   * not made when `done` answers that it already was. The calls of a provider start in the order they were asked for.
+   */
+  const gate = (ctx, model, call, phase = null, done = null) => (job) =>
+    slotOf(ctx, model)(async () => {
+      if (done && (await done())) return undefined;
+      if (phase?.failed) throw new Skipped();
+      if (phase?.stoppable && (phase.stopped || (await isStopping(ctx)))) {
+        phase.stopped = true;
+        throw new Skipped();
+      }
+      const key = begin(ctx, call);
+      try {
+        return await job();
+      } catch (error) {
+        if (phase && !(error instanceof Skipped)) phase.failed = true;
+        throw error;
+      } finally {
+        end(ctx, key);
+      }
+    });
 
   /** The folders of a training's runs. */
   const referenceFolder = (ctx, problem, index) => join(ctx.dir, "reference", problem.dir, String(index));
@@ -617,36 +730,40 @@ export function createTrainer({
     return trainingsThatApply(home, await items(), { root });
   }
 
-  /** One run of one problem, unless its folder already holds a finished one. */
-  async function runOne(ctx, { folder, model, version = null, reasoning = false, problem }) {
-    if (await exists(join(folder, "stats.json"))) return;
-    const result = await place({
-      engine: await getEngine(),
-      engineHome,
-      runtime,
-      place: ctx.place,
-      model: runModelOf(model),
-      reasoning,
-      trainings: version ? await othersIndex() : new Map(),
-      candidate: version ? { training: { id: ctx.id, name: ctx.training.name }, version } : null,
-      problem: { title: problem.title, text: problem.text, folder: problem.folder },
-      arrives: ctx.set.arrives,
-      board: ctx.board,
-      folder,
-      repeatIgnore: ctx.repeatIgnore,
-      id: randomUUID(),
+  /** One run of one problem, in its phase, unless its folder already holds a finished one. */
+  async function runOne(ctx, { folder, model, version = null, reasoning = false, problem, round: roundNumber, index, of, role: who }, phase) {
+    await gate(ctx, model, { round: roundNumber, problem: problem.name, run: index, of, role: who }, phase, () => exists(join(folder, "stats.json")))(async () => {
+      const result = await place({
+        engine: await getEngine(),
+        engineHome,
+        runtime,
+        place: ctx.place,
+        model: runModelOf(model),
+        reasoning,
+        trainings: version ? await othersIndex() : new Map(),
+        candidate: version ? { training: { id: ctx.id, name: ctx.training.name }, version } : null,
+        problem: { title: problem.title, text: problem.text, folder: problem.folder },
+        arrives: ctx.set.arrives,
+        board: ctx.board,
+        folder,
+        repeatIgnore: ctx.repeatIgnore,
+        id: randomUUID(),
+      });
+      alive();
+      if (!result.counted) throw new Halt(result.stop);
     });
-    alive();
-    if (!result.counted) throw new Halt(result.stop);
   }
 
-  /** A role asked, and asked once more when its turn ends without a fitting answer; a second such end stops. */
-  async function ask(ctx, name, { folder, message, schema, model, session = null, read = (answer) => answer, costKey = randomUUID() }) {
+  /**
+   * A role asked, and asked once more when its turn ends without a fitting answer; a second such end stops. Each call
+   * is named `call` in the live line and waits for room on its model's provider, in `phase` when one is given.
+   */
+  async function ask(ctx, name, { folder, message, schema, model, session = null, read = (answer) => answer, costKey = randomUUID(), call, phase = null }) {
     let last = null;
     let current = session;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const logs = join(ctx.dir, "roles", name === "adjuster" ? "adjuster" : costKey);
-      const result = await askRole({ role: name, folder, message, schema, model, session: current, id: name === "adjuster" ? ctx.id : randomUUID(), logs });
+      const result = await gate(ctx, model, call, phase)(() => askRole({ role: name, folder, message, schema, model, session: current, id: name === "adjuster" ? ctx.id : randomUUID(), logs }));
       alive();
       if (name !== "adjuster") await rm(logs, { recursive: true, force: true });
       if (result.cost) await appendFile(join(ctx.dir, "costs.jsonl"), `${JSON.stringify({ role: name === "matterLister" ? "reference" : name, key: name === "adjuster" ? result.session : `${costKey}-${attempt}`, cost: result.cost })}\n`);
@@ -664,58 +781,49 @@ export function createTrainer({
     throw new Halt(last ?? "A role did not answer.");
   }
 
-  /** A run judged `times` times against the references, unless it already was: `{judgements, nearness, failures}`. */
-  async function judgeOne(ctx, { folder, problem, references, times }) {
+  /**
+   * A run judged `times` times against the references, the judgements at once, unless it already was:
+   * `{judgements, nearness, failures}`, the judgements in their order whatever order they end in.
+   */
+  async function judgeOne(ctx, { folder, problem, references, times, call, phase }) {
     const file = join(folder, "judgements.json");
     if (await exists(file)) return readJson(file);
     const matters = await readJson(join(ctx.dir, "reference", problem.dir, "matters.json"));
-    const judgements = [];
-    for (let index = 0; index < times; index += 1) {
-      const scratch = join(ctx.dir, "scratch", randomUUID());
-      const { order } = await prepareJudgeFolder(scratch, { problem: problemText(problem), references, judged: folder, random });
-      const message = judgeMessage({ problem: problemText(problem), matters, references: references.length });
-      const { answer } = await ask(ctx, "judge", { folder: scratch, message, schema: judgeSchema(matters.length), model: ctx.setup.models.judge, read: (raw) => judgementFrom(raw, matters.length) });
-      await rm(scratch, { recursive: true, force: true });
-      judgements.push({ ...answer, order: order.map((path) => relative(ctx.dir, path).split(sep).join("/")), nearness: nearnessOf(answer, matters).nearness });
-    }
+    const judgements = await allEnded(
+      range(1, times).map(async () => {
+        const scratch = join(ctx.dir, "scratch", randomUUID());
+        const { order } = await prepareJudgeFolder(scratch, { problem: problemText(problem), references, judged: folder, random });
+        const message = judgeMessage({ problem: problemText(problem), matters, references: references.length });
+        try {
+          const { answer } = await ask(ctx, "judge", { folder: scratch, message, schema: judgeSchema(matters.length), model: ctx.setup.models.judge, read: (raw) => judgementFrom(raw, matters.length), call, phase });
+          return { ...answer, order: order.map((path) => relative(ctx.dir, path).split(sep).join("/")), nearness: nearnessOf(answer, matters).nearness };
+        } finally {
+          await rm(scratch, { recursive: true, force: true });
+        }
+      }),
+    );
     const failures = (await readJson(join(folder, "failures.json"))).length;
     const judged = { judgements, nearness: mean(judgements.map((item) => item.nearness)), failures };
     await writeJson(file, judged);
     return judged;
   }
 
+  /** The live line's name of a judgement of a task's run. */
+  const judging = (task) => ({ round: task.round, problem: task.problem.name, run: task.index, of: task.of, role: "judge" });
+
   /**
-   * Runs and judges a list of runs, `atOnce` runs at a time, judgements going on while later runs run. With
-   * `stoppable`, no run starts once Stop was pressed: answers false then, once the runs under way have ended.
+   * Runs and judges a list of runs, each judged as soon as it has run, every call going as soon as its provider has
+   * room. With `stoppable`, no call starts once Stop was pressed: answers false then, once the calls under way ended.
    */
   async function measure(ctx, tasks, { stoppable }) {
-    const runs = limiter(ctx.setup.atOnce);
-    const judges = limiter(ctx.setup.atOnce);
-    let stopped = false;
-    let broken = false;
-    const results = await Promise.allSettled(
-      tasks.map(async (task) => {
-        const ran = await runs(async () => {
-          if (broken) return false;
-          if (stopped || (stoppable && (await isStopping(ctx)))) {
-            stopped = true;
-            return false;
-          }
-          setNow(ctx, { round: task.round, problem: task.problem.name, run: task.index, of: task.of, role: task.role });
-          try {
-            await runOne(ctx, task);
-          } catch (error) {
-            broken = true;
-            throw error;
-          }
-          return true;
-        });
-        if (ran && task.times) await judges(() => judgeOne(ctx, { folder: task.folder, problem: task.problem, references: task.references, times: task.times }));
-      }),
-    );
-    const failed = results.find((result) => result.status === "rejected");
-    if (failed) throw failed.reason;
-    return !stopped;
+    const phase = phaseOf({ stoppable });
+    for (const task of tasks) {
+      add(phase, async () => {
+        await runOne(ctx, task, phase);
+        if (task.times) await judgeOne(ctx, { folder: task.folder, problem: task.problem, references: task.references, times: task.times, call: judging(task), phase });
+      });
+    }
+    return settle(phase);
   }
 
   /** The reference runs of a problem, as the judge reads them. */
@@ -753,46 +861,75 @@ export function createTrainer({
     await rename(ready, folder);
   }
 
-  /** Round 0: the references, the matters, the ceiling, version 0 judged twice, the noise. False when stopped. */
+  /** A problem's matters listed from the reference's two runs, unless they already were. */
+  async function listMatters(ctx, problem, phase) {
+    const file = join(ctx.dir, "reference", problem.dir, "matters.json");
+    if (await exists(file)) return;
+    const scratch = join(ctx.dir, "scratch", randomUUID());
+    await prepareMattersFolder(scratch, { problem: problemText(problem), references: referencesOf(ctx, problem) });
+    const read = (answer) => {
+      const ok = Array.isArray(answer?.matters) && answer.matters.length > 0 && answer.matters.every((matter) => typeof matter.text === "string" && matter.text.trim() && typeof matter.in1 === "boolean" && typeof matter.in2 === "boolean");
+      if (!ok) throw new Error("The Matter Lister answered no matter.");
+      return answer.matters.map(({ text, in1, in2 }) => ({ text: text.trim(), in1, in2 }));
+    };
+    try {
+      const { answer } = await ask(ctx, "matterLister", { folder: scratch, message: mattersMessage({ problem: problemText(problem) }), schema: MATTERS_SCHEMA, model: ctx.setup.models.reference, read, call: { round: 0, problem: problem.name, role: "matters" }, phase });
+      await writeJson(file, answer);
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * Round 0: the references, the matters, the ceiling, version 0 judged twice, the noise. False when stopped. Each
+   * problem's steps follow one another (its reference's two runs, its matters, then the judgements of its runs), and
+   * nothing else waits: the problems go at once, and the model under training runs version 0 meanwhile.
+   */
   async function roundZero(ctx) {
     const { problems, setup } = ctx;
     if (Object.keys(ctx.training.taken ?? {}).length) {
-      setNow(ctx, { round: 0, role: "taking" });
-      await takeInto(home, ctx.id, ctx.training.taken).catch((error) => {
-        throw new Halt(`What an earlier training measured could not be taken: ${error.message}`);
-      });
+      const key = begin(ctx, { round: 0, role: "taking" });
+      try {
+        await takeInto(home, ctx.id, ctx.training.taken).catch((error) => {
+          throw new Halt(`What an earlier training measured could not be taken: ${error.message}`);
+        });
+      } finally {
+        end(ctx, key);
+      }
     }
-    const references = problems.flatMap((problem) => [1, 2].map((index) => ({ round: 0, problem, index, of: 2, role: "reference", folder: referenceFolder(ctx, problem, index), model: setup.models.reference, reasoning: true })));
-    if (!(await measure(ctx, references, { stoppable: true }))) return false;
+    const version = await versionZero(ctx);
+    const phase = phaseOf({ stoppable: true });
+    const listed = new Map();
+    for (const problem of problems) {
+      const references = [1, 2].map((index) => ({ round: 0, problem, index, of: 2, role: "reference", folder: referenceFolder(ctx, problem, index), model: setup.models.reference, reasoning: true }));
+      const matters = add(phase, async () => {
+        await allEnded(references.map((task) => runOne(ctx, task, phase)));
+        await listMatters(ctx, problem, phase);
+      });
+      listed.set(problem.dir, matters);
+      for (const task of references) {
+        add(phase, async () => {
+          await matters;
+          await judgeOne(ctx, { folder: task.folder, problem, references: [referenceFolder(ctx, problem, 3 - task.index)], times: 1, call: { ...judging(task), reference: true }, phase });
+        });
+      }
+    }
+    for (const problem of problems) {
+      for (const index of range(1, setup.runs)) {
+        const task = versionTask(ctx, 0, version, problem, index, 2);
+        add(phase, async () => {
+          await runOne(ctx, task, phase);
+          await listed.get(problem.dir);
+          await judgeOne(ctx, { folder: task.folder, problem, references: task.references, times: task.times, call: judging(task), phase });
+        });
+      }
+    }
+    if (!(await settle(phase))) return false;
     const definition = join(ctx.dir, "base", "definition.json");
     if ((await readText(definition))?.trim() === "null") {
       const ran = await readText(join(referenceFolder(ctx, problems[0], 1), "definition.json"));
       if (ran) await writeFile(definition, ran);
     }
-    for (const problem of problems) {
-      const file = join(ctx.dir, "reference", problem.dir, "matters.json");
-      if (await exists(file)) continue;
-      setNow(ctx, { round: 0, problem: problem.name, role: "matters" });
-      const scratch = join(ctx.dir, "scratch", randomUUID());
-      await prepareMattersFolder(scratch, { problem: problemText(problem), references: referencesOf(ctx, problem) });
-      const read = (answer) => {
-        const ok = Array.isArray(answer?.matters) && answer.matters.length > 0 && answer.matters.every((matter) => typeof matter.text === "string" && matter.text.trim() && typeof matter.in1 === "boolean" && typeof matter.in2 === "boolean");
-        if (!ok) throw new Error("The Matter Lister answered no matter.");
-        return answer.matters.map(({ text, in1, in2 }) => ({ text: text.trim(), in1, in2 }));
-      };
-      const { answer } = await ask(ctx, "matterLister", { folder: scratch, message: mattersMessage({ problem: problemText(problem) }), schema: MATTERS_SCHEMA, model: setup.models.reference, read });
-      await rm(scratch, { recursive: true, force: true });
-      await writeJson(file, answer);
-    }
-    for (const problem of problems) {
-      for (const index of [1, 2]) {
-        setNow(ctx, { round: 0, problem: problem.name, run: index, of: 2, role: "judge" });
-        await judgeOne(ctx, { folder: referenceFolder(ctx, problem, index), problem, references: [referenceFolder(ctx, problem, 3 - index)], times: 1 });
-      }
-    }
-    const version = await versionZero(ctx);
-    const tasks = problems.flatMap((problem) => range(1, setup.runs).map((index) => versionTask(ctx, 0, version, problem, index, 2)));
-    if (!(await measure(ctx, tasks, { stoppable: true }))) return false;
     const marks = await marksOfVersion(ctx, 0);
     const noise = await poolOf(ctx, [0]);
     const pairs = [];
@@ -948,11 +1085,24 @@ export function createTrainer({
   async function roundNote(ctx, lines) {
     const last = lines.at(-1);
     if (last.version === null) return `Round ${last.round} made no change: ${last.noChange}\nversion/ holds the best version. Make the next change.`;
-    const before = lines.at(-2).best;
-    const markB = (await marksOfVersion(ctx, before)).train;
-    const markV = last.marks.train;
-    const { noiseN } = noiseFrom(last.noise);
-    return adjusterRoundMessage({ round: last.round, nearness: markV.nearness, best: markB.nearness, band: band(noiseN, ctx.certainty, markV, markB), failures: markV.failures, bestFailures: markB.failures });
+    return adjusterRoundMessage({ round: last.round, ...(await findingsOf(ctx, last, lines.at(-2).best)) });
+  }
+
+  /**
+   * What a measured round tells the adjuster (training-roles.mjs `roundFindings`): whether it was kept, and each
+   * side's numbers beside the best version's before it. Of the problems kept aside, their numbers and count only.
+   */
+  async function findingsOf(ctx, line, bestBefore) {
+    const before = await marksOfVersion(ctx, bestBefore);
+    const { noiseN } = noiseFrom(line.noise);
+    const side = (which) => {
+      const marks = line.marks[which];
+      const best = before[which];
+      if (!marks || !best) return null;
+      return { nearness: marks.nearness, best: best.nearness, band: band(noiseN, ctx.certainty, marks, best), failures: marks.failures, bestFailures: best.failures };
+    };
+    const aside = side("aside");
+    return { kept: line.best === line.round, better: line.better, confirmed: line.confirmed, train: side("train"), aside: aside && { ...aside, count: ctx.problems.filter((problem) => problem.side === "aside").length } };
   }
 
   /** The guard's general vocabulary: LittleWhale's own texts, and the place's and the adjuster's. */
@@ -1001,7 +1151,6 @@ export function createTrainer({
     const folder = join(ctx.dir, "adjuster", "folder");
     const sessionFile = join(ctx.dir, "adjuster", "session.json");
     let session = (await exists(sessionFile)) ? (await readJson(sessionFile)).session : null;
-    setNow(ctx, { round: k, role: "adjuster" });
     await buildAdjusterFolder(ctx, folder, lines, best);
     const { workflow, agentId, agents } = ctx.place;
     const agent = agents.find((item) => item.id === agentId);
@@ -1012,7 +1161,7 @@ export function createTrainer({
     const toolPaths = new Set((await toolLibrary()).keys());
     let refusedAs = null;
     for (;;) {
-      const asked = await ask(ctx, "adjuster", { folder, message, schema: ADJUSTER_SCHEMA, model: ctx.setup.models.adjuster, session });
+      const asked = await ask(ctx, "adjuster", { folder, message, schema: ADJUSTER_SCHEMA, model: ctx.setup.models.adjuster, session, call: { round: k, role: "adjuster" } });
       session = asked.session;
       await writeJson(sessionFile, { session });
       const { reason = "", expect = "", wanted = null } = asked.answer ?? {};
@@ -1034,16 +1183,14 @@ export function createTrainer({
         }
       }
       if (!problems.length && added.length) {
-        setNow(ctx, { round: k, role: "judge" });
         const scratch = join(ctx.dir, "scratch", randomUUID());
         await mkdir(scratch, { recursive: true });
         const readNames = (answer) => {
           if (typeof answer?.names !== "boolean") throw new Error("The judge did not say whether the change names a problem.");
           return { names: answer.names, where: typeof answer.where === "string" ? answer.where : "" };
         };
-        const { answer } = await ask(ctx, "judge", { folder: scratch, message: namesMessage({ change: added, problems: ctx.all.map(problemText) }), schema: NAMES_SCHEMA, model: ctx.setup.models.judge, read: readNames });
+        const { answer } = await ask(ctx, "judge", { folder: scratch, message: namesMessage({ change: added, problems: ctx.all.map(problemText) }), schema: NAMES_SCHEMA, model: ctx.setup.models.judge, read: readNames, call: { round: k, role: "names" } });
         await rm(scratch, { recursive: true, force: true });
-        setNow(ctx, { round: k, role: "adjuster" });
         if (answer.names) {
           const sentence = namesRefusal(answer.where, added);
           flags.push({ type: "judge", words: /'(.*?)'\. Name the agent/s.exec(sentence)?.[1] ?? "" });
@@ -1159,10 +1306,11 @@ export function createTrainer({
       await writeFile(join(to, "matters.md"), `${matters.map((matter, index) => `${index + 1}. ${matter.text}${matter.in1 && matter.in2 ? "" : " (in one reference run only)"}`).join("\n")}\n`);
       for (const index of [1, 2]) await copyRun(referenceFolder(ctx, problem, index), join(to, `reference-${index}`), { judged: false });
     }
-    for (const line of lines) {
+    for (const [index, line] of lines.entries()) {
       const to = join(folder, "rounds", String(line.round));
       await mkdir(to, { recursive: true });
-      await writeFile(join(to, "summary.md"), summaryText(line));
+      const findings = line.round > 0 && line.version !== null ? await findingsOf(ctx, line, lines[index - 1].best) : null;
+      await writeFile(join(to, "summary.md"), summaryText(line, findings, ctx.problems.filter((problem) => problem.side === "aside").length));
       if (line.version === null) continue;
       for (const problem of ctx.problems.filter((item) => item.side === "train")) {
         const matters = await readJson(join(ctx.dir, "reference", problem.dir, "matters.json"));
@@ -1171,15 +1319,24 @@ export function createTrainer({
     }
   }
 
-  /** A round's summary for the adjuster: the change, and the marks on the problems trained on only. */
-  function summaryText(line) {
+  /**
+   * A round's summary for the adjuster: the change, whether it was kept and why with the numbers of both sides
+   * (`findings`), and the marks of each problem trained on. Of the problems kept aside, their numbers and count only.
+   */
+  function summaryText(line, findings, asideCount) {
     const out = [`# Round ${line.round}`, ""];
     if (line.round === 0) out.push("Version 0, before any change.", "");
     else if (line.change) out.push(`Reason: ${line.change.reason}`, "", `Expected: ${line.change.expect}`, "", ...(line.change.wanted ? [`Wanted: ${line.change.wanted}`, ""] : []), ...(line.change.diff ? ["```diff", line.change.diff.trimEnd(), "```", ""] : []));
     if (line.version === null) out.push(`No change was made: ${line.noChange}`, "");
     else {
       const train = line.marks.train;
-      out.push(`Problems trained on: nearness ${train.nearness.toFixed(2)}, tool failures ${Math.round(train.failures * 100) / 100}.`, "", ...Object.entries(train.problems).map(([dir, problem]) => `- ${dir}: nearness ${problem.nearness.toFixed(2)} (runs ${problem.runs.map((value) => value.toFixed(2)).join(", ")}), failures ${problem.failures.join(", ")}`), "");
+      const count = (n) => Math.round(n * 100) / 100;
+      if (findings) out.push(...roundFindings(findings), "");
+      else {
+        out.push(`Problems trained on: nearness ${train.nearness.toFixed(2)}, tool failures ${count(train.failures)}.`, "");
+        if (line.marks.aside) out.push(`The ${asideCount} ${asideCount === 1 ? "problem" : "problems"} kept aside, which you never see: nearness ${line.marks.aside.nearness.toFixed(2)}, tool failures ${count(line.marks.aside.failures)}.`, "");
+      }
+      out.push(...Object.entries(train.problems).map(([dir, problem]) => `- ${dir}: nearness ${problem.nearness.toFixed(2)} (runs ${problem.runs.map((value) => value.toFixed(2)).join(", ")}), failures ${problem.failures.join(", ")}`), "");
     }
     return `${out.join("\n").trimEnd()}\n`;
   }

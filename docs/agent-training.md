@@ -56,7 +56,7 @@ The sides start as the set says; changing them here changes this training only. 
 
 ### Parameters
 
-*How long, and how sure.* **Simple** shows the first five; **Advanced** adds the last.
+*How long, and how sure.* **Simple** shows the first five; **Advanced** adds the last two.
 
 | Parameter | Starts at | What it is |
 |---|---|---|
@@ -65,9 +65,12 @@ The sides start as the set says; changing them here changes this training only. 
 | **Runs of each problem per round** | 3 | How many times the model under training does each problem to measure one version |
 | **Certainty wanted** | 50% | How sure a gain must be before it counts, from 50% to 99%: higher asks for a gain further out of the noise |
 | **Rounds without gain that stop it** | 2 | The training ends after this many rounds in a row that keep nothing |
-| **Runs at once** | 1 | How many runs go at the same time. A model served on one machine answers one call well at a time |
+| **Calls at once on the provider of the model under training** | 1 | How many calls go at the same time to the provider that serves the model under training: its runs, and those of every other role whose model that provider serves too. A model served on one machine answers one call well at a time |
+| **Calls at once on each other provider** | 4 | How many calls go at the same time to each other provider: the reference's runs and lists of matters, and the judge's judgements, when their models are served elsewhere. A hosted provider serves several requests at once; four keeps the reference's runs of two problems going together while staying well under what a key is commonly allowed |
 
 None of them has a limit of its own: more rounds and more runs cost more calls, which the preview counts.
+
+Calls that do not depend on each other and go to different providers do not wait for each other. The reference's runs of every problem go at once, each problem's matters are listed as soon as its two runs are done, and each run is judged as soon as it has run, while the model under training runs version 0 meanwhile. Each provider is asked for no more calls at once than its number above; a role whose model is on the provider of the model under training shares that provider's number, so a model served on your machine is never asked for more than you set.
 
 ### Configuration
 
@@ -75,7 +78,7 @@ None of them has a limit of its own: more rounds and more runs cost more calls, 
 
 ## The preview and the one button
 
-The **Training preview** sums up the set-up: a pill (**Not ready** or **Ready**), `<agent> for <model>` (or what is still pending), and the rows **Workflow**, **Problems**, **Rounds**, **Runs**, **Reference** (`· twice`), **Judge**, **Adjuster**, **Certainty**, **Starts from**, and **Calls**, the most calls the training can make of each kind, less what it will take from your earlier trainings (see [Measured once](#measured-once)). When it can take something, **Measure the reference and the start again** shows under the rows, not ticked; tick it to take nothing. **Starts from** says `the agent as it is`, or the name of the training in use for that workflow, agent and model, whose result the new one starts from. Two warnings may show: `A gain cannot be told from the case learnt: keep a problem aside.` when no problem is aside, and `With one run per problem the noise cannot be measured.` when runs is 1.
+The **Training preview** sums up the set-up: a pill (**Not ready** or **Ready**), `<agent> for <model>` (or what is still pending), and the rows **Workflow**, **Problems**, **Rounds**, **Runs**, **At once** (such as `at most 1 call on Lab box (the model under training), at most 4 on each other provider (the reference, the judge, the adjuster)`), **Reference** (`· twice`), **Judge**, **Adjuster**, **Certainty**, **Starts from**, and **Calls**, the most calls the training can make of each kind, less what it will take from your earlier trainings (see [Measured once](#measured-once)). When it can take something, **Measure the reference and the start again** shows under the rows, not ticked; tick it to take nothing. **Starts from** says `the agent as it is`, or the name of the training in use for that workflow, agent and model, whose result the new one starts from. Two warnings may show: `A gain cannot be told from the case learnt: keep a problem aside.` when no problem is aside, and `With one run per problem the noise cannot be measured.` when runs is 1.
 
 Under them is one button. It says **Train** when nothing is missing; otherwise it is disabled and names the first thing missing, and pointing at it lists them all, in this order:
 
@@ -98,9 +101,11 @@ The set-up is saved and frozen: from then on its cards are read-only, and the pr
 1. **The reference works.** The reference model does every problem not left out, twice, with the workflow as it is. A run of a problem is a run of the whole workflow: the problem arrives where the workflow starts (its user's first message, the harness it starts at, or the board's ticket), each node's answer follows its arrows as in a run of yours, and the run's output is what the workflow gives back, with the files and tickets any node made. Nobody answers it, so it ends when no node works or the turn comes back to a user. From its two outputs it lists, once per problem, the parts of the work a person would check: the problem's **matters**.
 2. **The start is measured.** Your model does every problem several times with the agent as it is (reasoning on where the model reasons), or as the training it starts from left it, and the judge judges each run twice. How far the reference's two runs are apart, how much the judge changes its mind, and how much one run differs from the next are the **noise**. A difference smaller than the noise does not count as a gain.
 3. **Rounds.** In each round the adjuster reads what the problems trained on gave, makes one change to the agent and says why, and the change is measured on every problem. A change that does better on the problems kept aside, beyond the noise, is measured again on more runs; when it still does better, it becomes the best version. Every round starts from the best version.
-4. **The end.** The training stops after the rounds set, after the rounds without gain set, or when you press **Stop** (it stops after the run under way). Then a **closing measure** runs the start and the best version again on fresh runs of the problems kept aside: only if the gain holds there does the training apply.
+4. **The end.** The training stops after the rounds set, after the rounds without gain set, or when you press **Stop** (it stops once the calls under way have ended, and starts no other). Then a **closing measure** runs the start and the best version again on fresh runs of the problems kept aside: only if the gain holds there does the training apply.
 
-While it trains, the preview becomes the live panel: what runs now (such as `Round 3 · A 3D building · run 2 of 3 · the model under training`), the charts, the rounds newest first, and **Stop**. A training that cannot go on (a provider refuses a key, a quota is spent, a role does not answer) stops with the reason on its sheet; **Continue** resumes it where it was. A training under way when the server stops goes on when it starts again.
+While it trains, the preview becomes the live panel: what is being done now and by whom, the charts, the rounds newest first, and **Stop**. A training that cannot go on (a provider refuses a key, a quota is spent, a role does not answer) stops with the reason on its sheet; **Continue** resumes it where it was, every step left unfinished at once included. A training under way when the server stops goes on when it starts again.
+
+The live line names every call under way. One call reads `Round 3 · A 3D building · run 2 of 3 · the model under training`; the judge reads `Round 0 · A 3D building · run 2 of 3 · the judge`, or `· the reference's run 1 of 2 · the judge` when it judges a reference run; the reference's lists read `Round 0 · A 3D building · the reference listing the matters`; the adjuster `Round 1 · the adjuster`, and the judge reading its change `Round 1 · the judge reading the change`; while it copies from an earlier training, `Round 0 · taking what earlier trainings measured`. Several calls at once read one clause per role, naming the one problem and run or counting them: `Round 0 · the reference on 2 runs at once · the judge on A 3D building, run 2 of 3`.
 
 ### Measured once
 
@@ -197,13 +202,13 @@ The adjuster works in a folder of its own: the place as it is (`place/workflow.m
 
 A folder added adds a harness, a swarm or an agent; a folder deleted takes it out. A part whose files are left as they were runs as saved. The version applies only when the workflow runs the trained agent on the trained model; with another model the workflow runs as saved.
 
-It keeps one conversation for the whole training: after each round it is called again with a note of what the round gave on the problems trained on. A change it judges necessary that no file can make, it writes down as what it wanted, and the sheet shows it.
+It keeps one conversation for the whole training: after each round it is called again with a note of what the round gave, which the round's `summary.md` in its folder repeats: whether its change was kept and why (it did better beyond the noise and held on more runs, it did better only at first, or it did not do better), the nearness and tool failures on the problems trained on beside the best version's before the round, and the same numbers for the problems kept aside, with how many there are and nothing else about them. When the two sides disagree it says so in one sentence: a change that helped the problems it could see and not those it could not is the sign of a change that fits the case rather than the work. A change it judges necessary that no file can make, it writes down as what it wanted, and the sheet shows it.
 
 ### Changes stay general
 
 A change may name the agent's job in its place, never the set's kind of work, one problem, or its answer: what is kept applies to all the agent's work with that model. This is held in four ways:
 
-- the problems kept aside never reach the adjuster, and the version kept is the one that does best on them;
+- the problems kept aside never reach the adjuster, only their numbers after each round, and the version kept is the one that does best on them;
 - every change is checked before it is measured: a word of the problems or of the set's kind that neither the place's own texts nor LittleWhale's prompts, tools and guide use, or six words in a row copied from a problem or a reference's output, sends the change back with its words quoted;
 - the judge model also reads every change beside the problems, and a change it finds naming one sends it back the same way;
 - every change is checked as LittleWhale checks a saved workflow, harness, swarm and agent, and every harness node is checked as the engine opens it; a change that does not validate, or that moves the start, takes out an end, or leaves a node no arrow reaches, goes back to the adjuster with the reason.

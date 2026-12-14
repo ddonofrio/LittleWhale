@@ -18,8 +18,13 @@ export const ROLES = ["trained", "reference", "judge", "adjuster"];
 export const ROLE_LABELS = { trained: "Model to train", reference: "Reference", judge: "Judge", adjuster: "Adjuster" };
 export const SIDES = ["train", "aside", "out"];
 export const SIDE_LABELS = { train: "Train", aside: "Aside", out: "Out" };
-/** The first numbers of a set-up (design, choice 24); the person changes each, and none is capped. */
-export const DEFAULTS = { rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1 };
+/**
+ * The first numbers of a set-up (design, choice 24); the person changes each, and none is capped. `atOnce` is the calls
+ * at once on the provider of the model under training, 1 for a model served on one machine; `othersAtOnce` the calls at
+ * once on each other provider, 4: a hosted provider serves several requests at once, and four keeps a problem's two
+ * reference runs and those of a second problem going together while staying well under what a key is commonly allowed.
+ */
+export const DEFAULTS = { rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4 };
 /** The reference runs each problem twice, fixed (design, choice 19). */
 const REFERENCE_RUNS = 2;
 
@@ -237,6 +242,24 @@ export function callsLine(setup, taken = {}) {
   ].join(", ");
 }
 
+/**
+ * The At once row of the preview: the calls at once on the provider of the model under training, with the roles whose
+ * model shares it, and the calls at once on each other provider, with theirs.
+ */
+export function atOnceLine(setup) {
+  const models = setup.models ?? {};
+  const trained = models.trained;
+  const names = { trained: "the model under training", reference: "the reference", judge: "the judge", adjuster: "the adjuster" };
+  if (!trained) return `at most ${plural(setup.atOnce, "call")} on the provider of the model under training, at most ${setup.othersAtOnce} on each other provider`;
+  const chosen = ROLES.filter((role) => models[role]);
+  const same = chosen.filter((role) => models[role].providerId === trained.providerId);
+  const others = chosen.filter((role) => !same.includes(role));
+  const here = `at most ${plural(setup.atOnce, "call")} on ${trained.providerName || trained.providerId}`;
+  if (same.length === ROLES.length) return `${here} (every model)`;
+  const list = (roles) => roles.map((role) => names[role]).join(", ");
+  return `${here} (${list(same)}), at most ${setup.othersAtOnce} on each other provider${others.length ? ` (${list(others)})` : ""}`;
+}
+
 /** The training in use for the set-up's workflow, agent and model, which a new training starts from. */
 export function startsFromOf(setup, trainings) {
   const key = setup.models?.trained?.key;
@@ -263,6 +286,7 @@ export function previewOf(training, context, { taken = {} } = {}) {
     ["Problems", problemsLine(setup)],
     ["Rounds", `at most ${setup.rounds}, stops after ${setup.patience} without gain`],
     ["Runs", `${setup.runs} of each problem per round`],
+    ["At once", atOnceLine(setup)],
     ["Reference", `${modelName(setup.models?.reference) ?? "pending"} · twice`],
     ["Judge", modelName(setup.models?.judge) ?? "pending"],
     ["Adjuster", modelName(setup.models?.adjuster) ?? "pending"],

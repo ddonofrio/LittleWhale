@@ -23,7 +23,7 @@ A predefined training is a set-up with no model chosen: `training.json` holds `i
 | `models` | `trained`, `reference`, `judge`, `adjuster`, each `null`. The person chooses them in the screen; Train makes the set-up the person's own training, with those models on its sheet. |
 | `problemSet` | The slug of a problem set, LittleWhale's or the person's. |
 | `sides` | Each problem's side: `train`, `aside` (never shown to the adjuster), or `out`. |
-| `rounds`, `runs`, `certainty`, `patience`, `atOnce` | At most how many rounds, runs of each problem per round, the certainty wanted (50 to 99), the rounds without gain that stop it, and the runs at once. None is capped. |
+| `rounds`, `runs`, `certainty`, `patience`, `atOnce`, `othersAtOnce` | At most how many rounds, runs of each problem per round, the certainty wanted (50 to 99), the rounds without gain that stop it, the calls at once on the provider of the model under training (shared by every role whose model it serves), and the calls at once on each other provider. None is capped. |
 
 A predefined training names no model: the models of a training are data on its own sheet, never something LittleWhale needs. It is read-only; a file that does not read is left out.
 

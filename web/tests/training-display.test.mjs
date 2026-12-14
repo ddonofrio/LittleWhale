@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
-  buttonOf, callCounts, costLine, dotOf, setupModel, unansweredLine, chartOf, closingOf, decidingSide, failuresChartOf, lastModels, lineOf, missingOf, newSetup, placesOf, previewOf, roundViews, sideCounts, sidesOf, takenLines,
+  DEFAULTS, buttonOf, callCounts, costLine, dotOf, setupModel, unansweredLine, chartOf, closingOf, decidingSide, failuresChartOf, lastModels, lineOf, missingOf, newSetup, placesOf, previewOf, roundViews, sideCounts, sidesOf, takenLines,
 } from "../public/training-display.js";
 
 const root = new URL("../../", import.meta.url);
@@ -53,7 +53,7 @@ function ready(change = {}) {
     workflowId: "w1", nodeId: "team", agentId: "a1",
     models: { trained: SMALL, reference: BIG, judge: JUDGE, adjuster: TUNER },
     problemSet: "tiny", sides: { one: "train", two: "aside" },
-    rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1,
+    rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4,
     ...change,
   };
 }
@@ -147,8 +147,9 @@ test("a new set-up takes the workflow and model it is opened with, the person's 
   assert.deepEqual(setup, {
     workflowId: "w1", nodeId: null, agentId: null,
     models: { trained: SMALL, reference: BIG, judge: JUDGE, adjuster: TUNER },
-    problemSet: null, sides: {}, rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1,
+    problemSet: null, sides: {}, rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4,
   });
+  assert.equal(DEFAULTS.othersAtOnce, 4);
   assert.deepEqual(sidesOf(SET), { one: "train", two: "aside" });
   assert.deepEqual(sideCounts(ready()), { train: 1, aside: 1, out: 0 });
 });
@@ -162,6 +163,7 @@ test("the preview's rows of a set-up", () => {
     ["Problems", "1 trained on · 1 kept aside"],
     ["Rounds", "at most 5, stops after 2 without gain"],
     ["Runs", "3 of each problem per round"],
+    ["At once", "at most 1 call on Lab box (the model under training, the reference, the judge), at most 4 on each other provider (the adjuster)"],
     ["Reference", "Big Nine · twice"],
     ["Judge", "Judge Two"],
     ["Adjuster", "Tuner Three"],
@@ -174,12 +176,15 @@ test("the preview's rows of a set-up", () => {
   const pending = previewOf({ name: "Tiny", state: "set-up", setup: ready({ agentId: null, nodeId: null, models: { ...ready().models, trained: null } }) }, context());
   assert.equal(pending.pill, "Not ready");
   assert.equal(pending.heading, "Agent pending · Model pending");
+  assert.deepEqual(pending.rows[4], ["At once", "at most 1 call on the provider of the model under training, at most 4 on each other provider"]);
+  const oneProvider = previewOf({ name: "Tiny", state: "set-up", setup: ready({ atOnce: 2, models: { ...ready().models, adjuster: JUDGE } }) }, context());
+  assert.deepEqual(oneProvider.rows[4], ["At once", "at most 2 calls on Lab box (every model)"]);
 
   const lonely = previewOf({ name: "Tiny", state: "set-up", setup: ready({ sides: { one: "train", two: "out" }, runs: 1 }) }, context());
   assert.deepEqual(lonely.warnings, ["A gain cannot be told from the case learnt: keep a problem aside.", "With one run per problem the noise cannot be measured."]);
 
   const earlier = { id: "t0", name: "Tiny before", workflowId: "w1", agentId: "a1", model: SMALL, state: "finished", applied: true, outdated: false, inUse: true };
-  assert.deepEqual(previewOf({ name: "Tiny", state: "set-up", setup: ready() }, context({ trainings: [earlier] })).rows[8], ["Starts from", "Tiny before"]);
+  assert.deepEqual(previewOf({ name: "Tiny", state: "set-up", setup: ready() }, context({ trainings: [earlier] })).rows[9], ["Starts from", "Tiny before"]);
   assert.equal(previewOf({ name: "Tiny", state: "training", setup: ready() }, context()).pill, "Training");
 });
 
