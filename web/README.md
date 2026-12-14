@@ -2,15 +2,25 @@
 
 LittleWhale opens on a desktop with an animated ASCII whale. Open **My Little Whale** to browse the workspace, follow runs, and review scheduled tasks. The **Workflow Wizard** also has its own desktop shortcut.
 
-Run it from the repository root:
+This README describes how the Web interface is built: its pieces and their files, what each view does, the server's API request by request, how runs work on the engine, and what the server saves. What a user sees and does is described in the [user guide](../docs/README.md).
 
-```sh
-npm run start:web
-```
+To change the Web interface, read [DEVELOPMENT.md](DEVELOPMENT.md): how to run it while working on it, its tests, and the steps some changes need.
 
-It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that. `npm test` runs the tests in [`tests/`](tests) with Node's test runner; `npm run test:e2e` also runs [`tests/e2e/`](tests/e2e), which launch a run on the real server and engine against the engine's scripted model.
+## Layout
 
-This README is for developers. What a user sees and does is described in the [user guide](../docs/README.md): a change to a view, a form, a button, or a default updates the matching page of the guide in the same commit ([which page](../docs/README.md#maintaining-this-guide)).
+| Folder or file | What it holds, and when to go there |
+|---|---|
+| [`public/`](public/README.md) | Everything the browser loads: the page, its styles, the artwork, and one module per view, window, or rule, some of them shared with the server. Go there to find the file that draws a view. |
+| `tests/` | The Web interface's unit tests, `<name>.test.mjs`, one file per module or behavior, and in `tests/e2e/` its end-to-end tests, `<name>.e2e.mjs`, which launch runs on the real server and engine against the engine's scripted model. Go there to find the test of a module; [DEVELOPMENT.md](DEVELOPMENT.md#tests) says how they run. |
+| `scripts/` | `gen-unsloth-sampling.py`, which turns the vendored Unsloth Studio files into `unsloth-sampling.generated.json`. Go there only when those files change ([DEVELOPMENT.md](DEVELOPMENT.md#data-kept-in-step-with-vendored-files)). |
+| `data/` | `unsloth-models-dev-reasoning.json`, the models.dev snapshot Unsloth Studio bundles, from which [`reasoning-effort.mjs`](reasoning-effort.mjs) reads which reasoning levels a model supports. Go there only when Unsloth Studio is updated in `vendor/unsloth` and the snapshot must follow it. |
+| [`server.mjs`](server.mjs) | The server: it serves `public/` at `/`, answers the API, and saves what the user makes in the LittleWhale home folder ([Saved layout](#saved-layout)). Go there to find where a request is answered. |
+| [`library.mjs`](library.mjs), [`prompt-library.mjs`](prompt-library.mjs), [`tool-library.mjs`](tool-library.mjs), [`tool-consolidation.mjs`](tool-consolidation.mjs), [`engine-tools.mjs`](engine-tools.mjs), [`builtins.mjs`](builtins.mjs) | Server side of the libraries and the predefined items: the prompt and tool libraries, the tools the engine runs, saved agents' tool paths moved to the tools kept now, and the agents, swarms, harnesses, workflows, and boards that come with LittleWhale. Go there to change what a library or a predefined item serves. |
+| [`model-listing.mjs`](model-listing.mjs), [`model-check.mjs`](model-check.mjs), [`unsloth-sampling.mjs`](unsloth-sampling.mjs) with `unsloth-sampling.generated.json`, [`reasoning-effort.mjs`](reasoning-effort.mjs) | Server side of providers and models: whether a provider is connected and what it lists, whether a model can run the wizard, a model's recommended sampling settings, and the reasoning levels it supports. Go there to change how a provider is checked or a model's defaults are found. |
+| [`runs-api.mjs`](runs-api.mjs), [`run-nodes.mjs`](run-nodes.mjs), [`harness-definition.mjs`](harness-definition.mjs), [`trace-log.mjs`](trace-log.mjs), [`wizard-api.mjs`](wizard-api.mjs) | Runs on the engine: runs, their log groups and environments, each harness node as an engine node, a saved harness turned into an engine definition, a node's trace, and the Workflow Creator Wizard's run ([Runs](#runs), [The runtime](#the-runtime)). Go there to change how a run drives the engine. |
+| [`boards-api.mjs`](boards-api.mjs), [`board-pump.mjs`](board-pump.mjs), [`board-messages.mjs`](board-messages.mjs), [`board-tools.mjs`](board-tools.mjs), [`board-workspaces.mjs`](board-workspaces.mjs) | Kanban boards on the server: where boards and tickets are kept, the pump that launches their teams, what a call is told, the board's tools for agents, and everything a board does with git ([Boards](#boards)). Go there to change what a board does on the server. |
+
+The [Desktop](#desktop) table below names the file of each piece of the interface.
 
 ## Desktop
 
@@ -73,7 +83,7 @@ Saved providers follow Add Provider in the view, in the order the user left them
 
 A provider is **online** only when a request that needs its key succeeds: its model listing (`GET <base URL>/models` with the protocol's key header), or, for providers whose listing is public or that have no fixed base URL (OpenRouter, Hugging Face, NVIDIA, Cloudflare), an endpoint that checks the key. Without a saved key, the server uses the provider's environment variable, such as `OPENAI_API_KEY`; a provider with neither is offline. Amazon Bedrock, Google Vertex AI, GitHub Copilot, OpenAI Codex, OpenCode, and Typesafe cannot be checked yet, so they always show offline, and hovering says so. A custom provider may have no key, for a local server, and is online when its model listing succeeds.
 
-The [catalog](public/provider-catalog.js) follows the pi-ai provider list in [`vendor/deepseek/packages/llm/llm-pi-ai/src/provider-data.generated.ts`](../vendor/deepseek/packages/llm/llm-pi-ai/src/provider-data.generated.ts); update both together. Provider icons are server racks with the provider's initials on top, not its logo; on an online provider their green and red lights pulse softly, each at its own pace (still when the system asks for reduced motion); a provider that is not online is a darker rack with gray lights that do not move.
+The [catalog](public/provider-catalog.js) follows the pi-ai provider list in [`vendor/deepseek/packages/llm/llm-pi-ai/src/provider-data.generated.ts`](../vendor/deepseek/packages/llm/llm-pi-ai/src/provider-data.generated.ts), and is kept in step with it ([DEVELOPMENT.md](DEVELOPMENT.md#data-kept-in-step-with-vendored-files)). Provider icons are server racks with the provider's initials on top, not its logo; on an online provider their green and red lights pulse softly, each at its own pace (still when the system asks for reduced motion); a provider that is not online is a darker rack with gray lights that do not move.
 
 ## Models
 
@@ -93,12 +103,7 @@ A click on a model (or Enter) opens its sampling settings: **temperature**, **to
 
 A model several providers serve takes the best match among its ids. The window says whether the defaults are the model's own, its family's, or the general ones. It opens just tall enough for its form, with the same margin below as above, and can be resized. A changed value is highlighted; **Confirm** or the close button saves, and **Reset to Default** puts back the defaults. Only the values that differ from the defaults are saved, in `~/.littlewhale/model-settings.json`, and the model's row then says "custom sampling".
 
-The Unsloth files come from [`vendor/unsloth`](../vendor/unsloth/VENDORED.md). [`scripts/gen-unsloth-sampling.py`](scripts/gen-unsloth-sampling.py) turns them into `unsloth-sampling.generated.json`; after updating them, run from the repository root:
-
-```sh
-python3 web/scripts/gen-unsloth-sampling.py
-python3 web/scripts/gen-unsloth-sampling.py --check
-```
+The Unsloth files come from [`vendor/unsloth`](../vendor/unsloth/VENDORED.md). [`scripts/gen-unsloth-sampling.py`](scripts/gen-unsloth-sampling.py) turns them into `unsloth-sampling.generated.json`; [DEVELOPMENT.md](DEVELOPMENT.md#data-kept-in-step-with-vendored-files) says when to run it.
 
 ## Prompts
 
@@ -449,11 +454,7 @@ The engine checks the definition before a node opens; a harness that cannot star
 
 [`run-nodes.mjs`](run-nodes.mjs) drives each harness node of a run as one engine node, with an id made from the run and the node. It declares that it answers approvals and questions and shows files, charts, and HTML pages. It opens on the node's first message (or on a command from the properties, or when a scheduled task comes due for it), in the run's environment folder, and continues the session the run saved, so a harness remembers the run's conversation and a restarted server goes on with it; a session that cannot be continued is replaced by a new one, and the run says so. A steered message and a message to one agent reach it at its next step. An interrupt stops the work and keeps the nodes and their conversations. Restart, Stop, and moving a run to another folder close its nodes; the next message opens them again. The client answers approvals and questions: the run holds each one until it is answered, and one left open when the server stops closes as withdrawn. The node's session events go to its trace, with a `littlewhale/agent` line for each session the engine names; its streaming makes the live view; and its notes and notices go to the chat ([`trace-log.mjs`](trace-log.mjs)).
 
-The runtime needs DeepSeek Harness built once, with Node 24 or later (the server runs on the same Node):
-
-```sh
-npm run setup
-```
+The runtime needs DeepSeek Harness built once, with Node 24 or later (the server runs on the same Node); [DEVELOPMENT.md](DEVELOPMENT.md#running-it) gives the command.
 
 The server keeps runs in `runs.json`, log groups in `log-groups.json`, and environments in `environments.json`:
 
