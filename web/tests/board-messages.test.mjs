@@ -589,3 +589,25 @@ test("no message names the old verdict: a team that does not go on asks its crea
   const feedback = messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: back, ticket: withText(back, "T-2"), place: { folder: "/project" } });
   for (const message of [work, review, idle, feedback]) assert.doesNotMatch(message.text, /reject|turned down/i, message.text);
 });
+
+test("a team that creates tickets is told that advance opens once it has created them", () => {
+  const value = board();
+  // A story the person created, approved by viability, taken by the team that designs it: nothing is under it yet.
+  const state = run(value, [
+    { type: "create", actor: "human", ticketType: "story", title: "A page", description: "Show a page." },
+    { type: "take", actor: "viability", ticket: "T-1" },
+    { type: "advance", actor: "viability", ticket: "T-1" },
+    { type: "take", actor: "architect", ticket: "T-1" },
+  ]);
+  const story = withText(state, "T-1");
+  const { text } = messageFor({ kind: "take", ticket: "T-1", actor: "architect" }, { board: value, state, ticket: story, story, place: {} });
+  const finish = text.slice(text.indexOf("## How you finish"));
+  assert.match(finish, /- `advance`, once you have created the tickets under T-1: /, "advance is named, with what opens it");
+  assert.match(finish, /- `return`/);
+  assert.ok(finish.indexOf("`advance`") < finish.indexOf("`return`"), "in the order of the verdicts");
+  // Once a ticket is under it, advance is open and is said as any other verdict.
+  const broken = run(value, [{ type: "create", actor: "architect", working: "T-1", parent: "T-1", ticketType: "development", title: "Build it", description: "Build the page." }], state);
+  const after = messageFor({ kind: "take", ticket: "T-1", actor: "architect" }, { board: value, state: broken, ticket: withText(broken, "T-1"), story: withText(broken, "T-1"), place: {} }).text;
+  assert.match(after, /- `advance`: you did what the ticket asks/);
+  assert.doesNotMatch(after, /once you have created/);
+});
