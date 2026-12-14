@@ -10,6 +10,7 @@ LittleWhale builds and runs agentic workflows whose nodes are whole agent harnes
 - **Keep the documentation a tree:** each folder's README is linked from the README above it, and the rules for changing a folder's code are in the `DEVELOPMENT.md` beside its README. A change that adds, moves, or renames a folder, or changes how its code is developed, keeps it so ([How the repository is documented](DEVELOPMENT.md#how-the-repository-is-documented)).
 - **Read [the maxims](docs/maxims.md) first** when you create or change an agent, a swarm, a harness, a workflow, a board, a prompt, or a tool's description.
 - **Version frozen at `1.0.0`:** no version bumps, release tags, or upgrade guides until the maintainer starts SemVer releases.
+- **No backward compatibility until then.** While the version is frozen, a change keeps nothing compatible with what an earlier state of the code saved or accepted: no migration, no reading of an old format or of an absent field, no alias kept for an old name, and no test of one. Write the change as if the past did not exist; saved data is reset, not converted.
 - **English only** for code, comments, documentation, records, and UI copy.
 - **Licenses stay with their code.** LittleWhale's own code is AGPL-3.0 ([LICENSE](LICENSE)). Each vendored tree keeps its own license file and notices; never relicense or strip them.
 

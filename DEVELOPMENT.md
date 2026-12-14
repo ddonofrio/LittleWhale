@@ -9,6 +9,7 @@ A pull request holds **one change**: one bug fixed, one gap closed, one behavior
 - Change only what the change needs. No refactor, rename, or reformatting on the way.
 - Never edit `vendor/`. Never edit a generated document by hand (`engine/docs/options.md`, `engine/docs/tools.md`, the counts table of `engine/README.md`, the lists of `engine/features/README.md` and `engine/tools/README.md`): run `npm run docs`.
 - A change that grows past a few files of code is two changes: publish the first, then the second.
+- Keep nothing compatible with the past. Until numbered releases start ([AGENTS.md](AGENTS.md#standing-orders)), a change has no migration, reads no old format and no absent field, and keeps no alias for an old name: what was saved before is reset, not converted.
 
 ## Test first
 
