@@ -1,6 +1,6 @@
 // What the Kanban windows ask of the server: a board and its tickets, followed by polling the tickets route with its
-// signature (one poll per board, shared by its board window and its tickets' windows), and the person's actions,
-// whose refusal is the rules' sentence. The answers are drawn by board-view.js and ticket-view.js.
+// signature (one poll per board, shared by its board window and its tickets' windows), the person's actions, whose
+// refusal is the rules' sentence, what a folder is before it is given to a board, and making it a repository. The answers are drawn by board-view.js and ticket-view.js.
 
 const POLL_MS = 3000;
 
@@ -126,6 +126,31 @@ export async function deleteBoard(boardId) {
   document.dispatchEvent(new Event("boards-changed"));
   document.dispatchEvent(new CustomEvent("board-deleted", { detail: { id: boardId } }));
   return null;
+}
+
+/**
+ * What a folder is, changing nothing, before it is given to a board: the workspaces' `inspect` (`{ kind, count?,
+ * more?, entries?, message? }`), or `{ error }`.
+ */
+export async function inspectFolder(folder) {
+  try {
+    const answer = await call("POST", "/api/boards/directory", { folder });
+    return answer.ok ? answer.body : { error: refusalOf(answer) };
+  } catch (error) {
+    return { error: `The folder could not be looked at (${error.message}).` };
+  }
+}
+
+/** Make a board's directory, a folder with files, a git repository, the person having said yes; answers null, or the sentence of a failure. */
+export async function makeRepository(boardId) {
+  try {
+    const answer = await call("POST", `${boardUrl(boardId)}/directory`, { make: true });
+    refreshBoard(boardId);
+    document.dispatchEvent(new Event("boards-changed"));
+    return answer.ok ? null : refusalOf(answer);
+  } catch (error) {
+    return `The folder could not be made a repository (${error.message}).`;
+  }
 }
 
 /** A ticket with its text (`{ ticket }`), or `{ error }`. */

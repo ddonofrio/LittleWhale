@@ -58,7 +58,8 @@
 .board-status[data-kind="problem"] .board-status-text::before { background: #ff8a8a; }
 .board-status .form-button,
 .board-buttons .form-button { min-width: 0; padding: 7px 12px; }
-.board-status-run[hidden] { display: none; }
+.board-status-runs { display: contents; }
+.board-status-make[hidden] { display: none; }
 /* What each waiting ticket waits for, one line each, under the status line. */
 .board-status-details {
   flex-basis: 100%;
@@ -250,6 +251,10 @@
 }
 .ticket-markdown > :first-child { margin-top: 0; }
 .ticket-markdown > :last-child { margin-bottom: 0; }
+/* A ticket's four parts, each under its label. */
+.ticket-parts { display: grid; gap: 8px; margin: 0; }
+.ticket-parts dt { color: var(--lw-muted); font: 650 12px/1.3 var(--lw-font); }
+.ticket-parts dd { margin: 0; }
 .ticket-link-row {
   display: flex;
   flex-wrap: wrap;
@@ -278,7 +283,6 @@
   border-left-color: #f5b74f;
   background: rgb(245 183 79 / 0.08);
 }
-.ticket-note.kind-rejection { border-left-color: #ff8a8a; }
 .ticket-note.kind-approval { border-left-color: #3ddc84; }
 .ticket-note-head {
   margin: 0 0 4px;

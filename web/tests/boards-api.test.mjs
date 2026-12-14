@@ -587,3 +587,29 @@ test("deleting a board asks first, then tells listeners", async () => {
     await close();
   }
 });
+
+test("a board the pump paused to ask about its folder is resumed once the folder is made a repository; any other stays paused", async () => {
+  let problem = { message: "The folder holds files and is not a git repository.", ask: "make", folder: "/tmp/site" };
+  const made = [];
+  const api = make({ pumpStatus: () => ({ problem }), makeRepository: async (board) => (made.push(board.source.folder), { made: true }) });
+  const id = await saveBoard({ source: { folder: "/tmp/site", base: "", setup: "" } });
+  await api.resume(id);
+  await api.pause(id);
+  const { call, close } = await serve(api);
+  try {
+    assert.deepEqual((await call("POST", `/api/boards/${id}/directory`, { make: true })).body, { made: true });
+    assert.deepEqual(made, ["/tmp/site"]);
+    assert.equal((await api.readState(id)).paused, false, "resumed: the pump's resume clears its problem");
+    // Paused for anything else, or never started: the board stays as the person left it.
+    await api.pause(id);
+    problem = "The workflow of Developer is gone.";
+    await call("POST", `/api/boards/${id}/directory`, { make: true });
+    assert.equal((await api.readState(id)).paused, true);
+    const fresh = await saveBoard({ id: "2e0a0b00-0000-4000-8000-000000000003", source: { folder: "/tmp/site", base: "", setup: "" } });
+    problem = { message: "The folder holds files and is not a git repository.", ask: "make", folder: "/tmp/site" };
+    await call("POST", `/api/boards/${fresh}/directory`, { make: true });
+    assert.deepEqual([(await api.readState(fresh)).paused, (await api.readState(fresh)).started], [true, false]);
+  } finally {
+    await close();
+  }
+});

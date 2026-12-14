@@ -1,6 +1,8 @@
 // A Kanban board's window: its columns in order (Feedback and Cancelled, which stand apart, last), each with its
-// cards; a status line (what runs now, which opens that run, a work folder being set up, or what the board waits for,
-// that it is paused, or its problem), with a line under it for each ticket that waits and why; New ticket, Pause or Resume, and Settings. A card shows its ticket's id, type, title, who has it, and a
+// cards; a status line (every call in progress, each with a button that opens its run, the work folders being set up,
+// or what the board waits for, that it is paused, or its problem, with "Make it a repository…" when its folder holds
+// files and is not one), with a line under it for each ticket that waits and why while a slot is free; New ticket,
+// whose form asks for a story's four parts, Pause or Resume, and Settings. A card shows its ticket's id, type, title, who has it, and a
 // mark when it waits for the person; a click opens the ticket's window. A card moves by the browser's own drag and
 // drop between columns, or by the button on the card, whose menu lists what the rules let the person do with it, so
 // touch and keyboard users can do all a drag does. A drop or a menu entry sends the action with the ticket's
@@ -10,9 +12,9 @@
 // workflow's option.
 // Everything the person may do comes from board.js through board-display.js; this file holds no rule.
 import { request } from "/api.js";
-import { boardUrl, call, refusalOf, setPaused, sendAction, watchBoard } from "/board-client.js";
-import { cardOf, columnsInOrder, dropAction, everyTeamModel, gateChange, modelGate, newTicketAction, pauseLabel, statusLine, teamsLackingModel, ticketActions, ticketsByColumn } from "/board-display.js";
-import { formDialog } from "/dialog.js";
+import { boardUrl, call, inspectFolder, makeRepository, refusalOf, setPaused, sendAction, watchBoard } from "/board-client.js";
+import { answerMakeQuestion, cardOf, columnsInOrder, dropAction, everyTeamModel, gateChange, modelGate, newTicketAction, pauseLabel, statusLine, teamsLackingModel, ticketActions, ticketsByColumn } from "/board-display.js";
+import { confirmDialog, formDialog } from "/dialog.js";
 import { openMenu } from "/menu.js";
 import { DEFS } from "/providers.js";
 import { openRunView } from "/run-view.js";
@@ -175,7 +177,7 @@ function showBoard(win, body, id) {
   body.classList.remove("provider-form-body");
   body.innerHTML = `
     <div class="board-bar">
-      <div class="board-status" role="status"><span class="board-status-text"></span><button type="button" class="form-button board-status-run" hidden>Open the run</button><ul class="board-status-details" hidden></ul></div>
+      <div class="board-status" role="status"><span class="board-status-text"></span><span class="board-status-runs"></span><button type="button" class="form-button board-status-make" hidden>Make it a repository…</button><ul class="board-status-details" hidden></ul></div>
       <div class="board-buttons">
         <button type="button" class="form-button primary" data-action="new">New ticket</button>
         <button type="button" class="form-button" data-action="pause">Pause</button>
@@ -186,7 +188,8 @@ function showBoard(win, body, id) {
     <div class="board-columns"></div>`;
   const columnsEl = body.querySelector(".board-columns");
   const statusText = body.querySelector(".board-status-text");
-  const statusRun = body.querySelector(".board-status-run");
+  const statusRuns = body.querySelector(".board-status-runs");
+  const statusMake = body.querySelector(".board-status-make");
   const statusDetails = body.querySelector(".board-status-details");
   const pauseButton = body.querySelector('[data-action="pause"]');
   const error = body.querySelector(".board-error");
@@ -310,8 +313,19 @@ function showBoard(win, body, id) {
     body.querySelector(".board-status").dataset.kind = status.kind;
     statusDetails.replaceChildren(...(status.details ?? []).map((line) => element("li", "", line)));
     statusDetails.hidden = !status.details?.length;
-    statusRun.hidden = !status.run;
-    statusRun.onclick = status.run ? () => openRunView(status.run) : null;
+    // One button per call in progress, kept while the same runs go on, so a redraw does not take the focus from it.
+    const runs = JSON.stringify(status.runs);
+    if (statusRuns.dataset.runs !== runs) {
+      statusRuns.dataset.runs = runs;
+      statusRuns.replaceChildren(...status.runs.map((entry) => {
+        const button = element("button", "form-button board-status-run", entry.label);
+        button.type = "button";
+        button.addEventListener("click", () => openRunView(entry.run));
+        return button;
+      }));
+    }
+    statusMake.hidden = status.ask !== "make";
+    statusMake.onclick = status.ask === "make" ? () => makeHere(status.folder) : null;
     pauseButton.textContent = pauseLabel(state);
     // The columns are drawn anew; while a card is dragged that waits for the drag's end, or the drag would lose its card.
     if (dragging) {
@@ -334,14 +348,22 @@ function showBoard(win, body, id) {
     }
   }
 
+  // The question the status line asks when the board's folder holds files and is not a repository: the settings' own.
+  async function makeHere(folder) {
+    error.textContent = await answerMakeQuestion(folder, id, { inspect: inspectFolder, confirm: confirmDialog, make: makeRepository });
+  }
+
   body.querySelector('[data-action="new"]').addEventListener("click", async () => {
     if (!view) return;
     const values = await formDialog({
       title: "New ticket",
-      text: "A story in Backlog: the teams take it from there.",
+      text: "A story in Backlog, written as a user story in four parts: the teams take it from there.",
       fields: [
         { name: "title", label: "Title", required: true, maxLength: LIMITS.title },
-        { name: "description", label: "Description (Markdown)", multiline: true, maxLength: LIMITS.description },
+        { name: "story", label: "Story: As <who>, I want <what>, so that <why>", multiline: true, required: true, maxLength: LIMITS.description },
+        { name: "builds", label: "Builds: which part of the story this ticket builds", multiline: true, maxLength: LIMITS.description },
+        { name: "untouched", label: "Not touched: what is not to be touched", multiline: true, maxLength: LIMITS.description },
+        { name: "accepted", label: "Accepted when: what the user can do or see when it is done", multiline: true, required: true, maxLength: LIMITS.description },
       ],
       confirm: "Create",
     });

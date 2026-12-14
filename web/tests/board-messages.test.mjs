@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { KIND_TEXT, MESSAGE_LIMITS, MESSAGE_TEXT, fit, messageFor } from "../board-messages.mjs";
+import { CHECKED_TEXT, KIND_TEXT, MESSAGE_LIMITS, MESSAGE_TEXT, cameBackAs, fit, messageFor, ticketText } from "../board-messages.mjs";
 import { apply, defaultBoard, emptyState } from "../public/board.js";
 
 const AT = (n) => `2026-12-13T12:00:${String(n).padStart(2, "0")}.000Z`;
@@ -104,7 +104,7 @@ test("a creator gets its own ticket back resolved, resumed: what came back, the 
   const message = messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: next, ticket, children: [withText(next, "T-3")], place: { folder: "/project", branch: "main", work: { branch: "kanban/T-2-gravity-step", folder: place.folder } }, resume: { since: AT(20) } });
   assert.equal(message.kind, "review");
   assert.equal(message.start, "resumed");
-  for (const part of ["\nA ticket you created came back resolved: T-2.", MESSAGE_TEXT.reviewHow, "Used Verlet instead of leapfrog.", "Peer review approved.", "Drift notes", `Work: ${place.folder}, on the branch kanban/T-2-gravity-step`, "`approve`", "`reopen`", "`cancel`", "The tickets under T-2:", "You may create tickets with ticket_create in To do"]) {
+  for (const part of ["\nA ticket you created came back resolved: T-2.", MESSAGE_TEXT.reviewHow, `\n${MESSAGE_TEXT.resumed}\n`, "The notes written since you last had it, oldest first:", "Used Verlet instead of leapfrog.", "Peer review approved.", "Drift notes", `Work: ${place.folder}, on the branch kanban/T-2-gravity-step`, "`approve`", "`reopen`", "`cancel`", "The tickets under T-2:", "You may create tickets with ticket_create in To do"]) {
     assert.ok(message.text.includes(part), `missing: ${part}`);
   }
   // What it already had in its context is not told again.
@@ -112,36 +112,41 @@ test("a creator gets its own ticket back resolved, resumed: what came back, the 
   assert.ok(!message.text.includes("Write the step function."));
 });
 
-test("a creator gets its ticket back in Feedback, resumed with the note (8a); without a saved context it is told the ticket whole, fresh", () => {
+test("a creator gets its ticket back in Feedback, resumed with the questions; without a saved context it is told the ticket whole, fresh", () => {
   const { value, state } = grooming();
-  const next = run(value, [{ type: "reject", actor: "developer", ticket: "T-2", note: "The step function already exists in physics.js." }], state);
+  const next = run(value, [{ type: "ask", actor: "developer", ticket: "T-2", note: "The step function already exists in physics.js." }], state);
   const ticket = withText(next, "T-2", { description: "Write the step function.", notes: [{ at: AT(40), actor: "developer", kind: "question", text: "The step function already exists in physics.js." }] });
   const resumed = messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: next, ticket, place: { folder: "/project" }, resume: { since: AT(20) } });
   assert.equal(resumed.start, "resumed");
-  assert.ok(resumed.text.includes("\nA ticket you created came back to Feedback: T-2."));
+  assert.equal(resumed.text.split("\n")[1], "A ticket you created came back to Feedback: T-2. Developer asks you questions and gives an opinion. Answer each point in a note, then reopen it; or cancel it.");
+  assert.equal(resumed.text.split("\n")[2], MESSAGE_TEXT.resumed);
   assert.ok(resumed.text.includes("The step function already exists in physics.js."));
   assert.ok(resumed.text.includes("`reopen`"));
   assert.ok(resumed.text.includes("`cancel`"));
   // Only a creator's verdicts: the assignee's would send the ticket back to itself.
-  for (const verdict of ["`approve`", "`reject`", "`return`", "`advance`"]) assert.ok(!resumed.text.includes(verdict), verdict);
+  for (const verdict of ["`approve`", "`return`", "`advance`"]) assert.ok(!resumed.text.includes(verdict), verdict);
   assert.ok(!resumed.text.includes("Write the step function."));
   const fresh = messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: next, ticket, parent: withText(next, "T-1", { description: "Simulate stars." }), place: { folder: "/project" } });
   assert.equal(fresh.start, "fresh");
+  assert.equal(fresh.text.split("\n")[1], resumed.text.split("\n")[1]);
+  assert.ok(!fresh.text.includes(MESSAGE_TEXT.resumed));
   assert.ok(fresh.text.includes("Write the step function."));
   assert.ok(fresh.text.includes("Simulate stars."));
 });
 
-test("a team getting back a ticket it asked about is resumed with the answer (8b)", () => {
+test("a team getting back a ticket it asked about is resumed with the answer", () => {
   const { value, state } = grooming();
   const next = run(value, [
-    { type: "reject", actor: "developer", ticket: "T-2", note: "Which units?" },
+    { type: "ask", actor: "developer", ticket: "T-2", note: "Which units?" },
     { type: "reopen", actor: "architect", ticket: "T-2", note: "Use SI units." },
   ], state);
-  const ticket = withText(next, "T-2", { notes: [{ at: AT(1), actor: "developer", kind: "question", text: "Which units?" }, { at: AT(50), actor: "architect", kind: "note", text: "Use SI units." }] });
+  const ticket = withText(next, "T-2", { notes: [{ at: AT(1), actor: "developer", kind: "question", text: "Which units?" }, { at: AT(50), actor: "architect", kind: "reopen", text: "Use SI units." }] });
   const message = messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state: next, ticket, place, resume: { since: AT(10) } });
   assert.equal(message.kind, "answered");
   assert.equal(message.start, "resumed");
-  assert.ok(message.text.includes(`\n${KIND_TEXT.answered({ id: "T-2" })}`));
+  assert.equal(message.text.split("\n")[1], KIND_TEXT.answered({ id: "T-2" }, "Architect"));
+  assert.equal(KIND_TEXT.answered({ id: "T-2" }, "Architect"), "Your questions on T-2 were answered by Architect: it came back to you. Go on with what the answers say.");
+  assert.equal(message.text.split("\n")[2], MESSAGE_TEXT.resumed);
   assert.ok(message.text.includes("Use SI units."));
   assert.ok(!message.text.includes("Which units?"));
   assert.ok(message.text.includes(place.folder));
@@ -157,7 +162,7 @@ test("an idle team is told it has nothing open, and the board in a few lines", (
   const message = messageFor({ kind: "idle", ticket: null, actor: "pm", arrival: null }, { board: value, state, place: { folder: "/project", branch: "main" } });
   assert.equal(message.kind, "idle");
   assert.equal(message.start, "fresh");
-  for (const part of ["You are Product manager", "\nNothing of yours is open", "create 1 to 3 tickets with ticket_create in Backlog", "Tickets per column: Backlog: 0", "Cancelled: 1", "T-1, story, Cancelled: Old idea", "board_read", "/project", MESSAGE_TEXT.idleEnds]) {
+  for (const part of ["You are Product manager", "\nNothing of yours is open", "\nLook at the project and decide what comes next: create 1 to 3 stories with ticket_create in Backlog. If nothing is worth doing now, create nothing.\n", "Tickets per column: Backlog: 0", "Cancelled: 1", "T-1, story, Cancelled: Old idea", "board_read", "/project", MESSAGE_TEXT.idleEnds]) {
     assert.ok(message.text.includes(part), `missing: ${part}`);
   }
 });
@@ -272,10 +277,10 @@ test("the second line names the kind of call in the prompts' words, and a review
   assert.equal(line(review), "A ticket to take: T-3, a review ticket. Do what it asks, and only that.");
   assert.ok(review.text.includes("\nBase: kanban/T-1-a-small-galaxy\n"));
   assert.ok(!review.text.includes("Author:"), "a reviewer commits nothing");
-  const rejected = run(value, [{ type: "reject", actor: "reviewer", ticket: "T-3", note: "The test asserts nothing." }], reviewing);
-  const back = messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state: rejected, ticket: withText(rejected, "T-2", { notes: [{ at: AT(50), actor: "reviewer", kind: "question", text: "Peer review T-3 asks: The test asserts nothing." }] }), place, resume: { since: AT(40) } });
+  const asked = run(value, [{ type: "ask", actor: "reviewer", ticket: "T-3", note: "The test asserts nothing." }], reviewing);
+  const back = messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state: asked, ticket: withText(asked, "T-2", { notes: [{ at: AT(50), actor: "reviewer", kind: "question", text: "Peer review T-3 asks: The test asserts nothing." }] }), place, resume: { since: AT(40) } });
   assert.equal(line(back), KIND_TEXT.reviewed({ id: "T-2" }));
-  assert.equal(line(back), "Your ticket came back to you after a review: T-2. Put right what the review's notes ask, on the work you had already done.");
+  assert.equal(line(back), "T-2 came back to you from its peer review, with questions and an opinion. Answer each point: put it right, or say in a note why it stays as it is; then advance it.");
   const story = withText(state, "T-1");
   const resolved = run(value, [{ type: "move", actor: "human", ticket: "T-1", column: "resolved" }], state);
   assert.equal(line(messageFor({ kind: "review", ticket: "T-1", actor: "pm" }, { board: value, state: resolved, ticket: { ...story, type: "story", column: "resolved" }, place: { folder: "/project", branch: "main", work: { branch: "kanban/T-1-a-small-galaxy", folder: null } } })).startsWith("A story you created came back resolved: T-1."), true);
@@ -320,7 +325,7 @@ test("a creator's review that works in the ticket's work is told so: it may read
   // Nothing of the old pointer elsewhere, and no commit lines: this call commits nothing.
   for (const gone of ["Work:", "git show", "read the branch", "Author:", "Trailer:"]) assert.ok(!resolved.text.includes(gone), gone);
   // In Feedback, the same place lines.
-  const back = run(value, [{ type: "reject", actor: "developer", ticket: "T-2", note: "Which units?" }], state);
+  const back = run(value, [{ type: "ask", actor: "developer", ticket: "T-2", note: "Which units?" }], state);
   const feedback = messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: back, ticket: withText(back, "T-2"), place: here, resume: { since: AT(20) } });
   assert.ok(feedback.text.includes(`Branch: kanban/T-2-gravity-step\n${MESSAGE_TEXT.verify("T-2")}`));
   // A merge ticket: the receiving branch, with the merged one in it.
@@ -359,9 +364,9 @@ test("a team resumed on a ticket reopened with a note is told it came back with 
   assert.equal(message.kind, "answered");
   assert.equal(message.start, "resumed");
   assert.ok(message.text.includes(`\n${KIND_TEXT.reopened(ticket, "the person")}`), message.text);
-  assert.ok(message.text.startsWith(`You are Architect on the board "Galaxy".\nA ticket to take: T-1, a story ticket. It came back to you with a note from the person`));
+  assert.ok(message.text.startsWith(`You are Architect on the board "Galaxy".\nT-1 came back to you, reopened by the person with a note: it is not new. Do what the note asks that is not done yet, and create no ticket that is already there.\n${MESSAGE_TEXT.resumed}\n`), message.text);
   assert.ok(message.text.includes("The planets are drawn inside the star."));
-  assert.ok(!message.text.includes(KIND_TEXT.answered(ticket)));
+  assert.ok(!message.text.includes(KIND_TEXT.answered(ticket, "the person")));
 });
 
 test("a team taking fresh a ticket it worked on before, reopened since, is told it came back, with the note", () => {
@@ -399,7 +404,7 @@ function checkedAgain() {
     { at: AT(20), actor: "qa", kind: "note", text: "Checked five things; the toolbar failed, filed as T-4." },
     { at: AT(21), actor: "system", kind: "system", text: "T-3 waits for T-4.", waits: ["T-4"] },
   ];
-  const ticket = withText(state, "T-3", { description: "Open the page.", notes, calls: [{ run: "r1", actor: "qa", start: "fresh", at: AT(22) }] });
+  const ticket = { ...withText(state, "T-3", { description: "Open the page.", notes, calls: [{ run: "r1", actor: "qa", start: "fresh", at: AT(22) }] }), snapshots: { qa: { session: "s1", run: "r1" } } };
   return { value, state, ticket };
 }
 
@@ -413,9 +418,10 @@ test("a team's ticket that came back once the issues it filed are in the branch 
   assert.equal(KIND_TEXT.checkAgain(ticket, ["T-4", "T-5"], false), "A ticket to take: T-3, a qa ticket. It came back to you: you worked on it before, and T-4 and T-5, which it waited for, are now in your branch. Check again what failed then, on the work as it is now; your notes below say what you found.");
   assert.ok(message.text.includes("Checked five things; the toolbar failed, filed as T-4."));
   assert.ok(message.text.includes(MESSAGE_TEXT.updated("forward", "kanban/T-1-a-small-galaxy")));
-  // Resumed on a context it saved before, it is told the same.
+  // Resumed on the context it handed the ticket over with, it is told what it waited for is in.
   const resumed = messageFor({ kind: "take", ticket: "T-3", actor: "qa" }, { board: value, state, ticket, place: qaPlace, resume: { since: AT(10) } });
-  assert.equal(resumed.text.split("\n")[1], KIND_TEXT.checkAgain(ticket, ["T-4"], true));
+  assert.equal(resumed.text.split("\n")[1], "What T-3 waited for is in its branch now: T-4. Check again what failed then, on the work as it is now.");
+  assert.equal(resumed.text.split("\n")[1], KIND_TEXT.waited(ticket, ["T-4"]));
   // A team that never worked on it, or whose issue is not in the branch yet, is not told it came back.
   assert.ok(!messageFor({ kind: "take", ticket: "T-3", actor: "qa" }, { board: value, state, ticket: { ...ticket, calls: [] }, place: qaPlace }).text.includes("came back"));
   const open = structuredClone(state);
@@ -469,4 +475,102 @@ test("no message to a call in a work folder names the person's directory, as a p
     assert.ok(!message.text.includes(directory), message.text);
     assert.ok(!/project's directory/.test(message.text), message.text);
   }
+});
+
+/** A ticket of `grooming`'s state with the given notes, its other fields as the rules left them. */
+const backWith = (state, id, notes, extra = {}) => withText(state, id, { notes, ...extra });
+
+test("cameBackAs names what came back since the saved context, by the newest event, with a fallback", () => {
+  const { value, state } = grooming();
+  const since = AT(10);
+  const t2 = (notes, extra) => backWith(state, "T-2", notes, extra);
+  const asked = { at: AT(1), actor: "developer", kind: "question", text: "Which units?" };
+  const cases = [
+    ["answered", t2([asked, { at: AT(50), actor: "architect", kind: "reopen", text: "Metres." }]), "developer", "Your questions on T-2 were answered by Architect: it came back to you. Go on with what the answers say."],
+    ["reopened", t2([{ at: AT(1), actor: "developer", kind: "note", text: "Done." }, { at: AT(50), actor: "human", kind: "reopen", text: "Not yet." }]), "developer", "T-2 came back to you, reopened by the person with a note: it is not new. Do what the note asks that is not done yet, and create no ticket that is already there."],
+    ["reviewed", t2([{ at: AT(50), actor: "reviewer", kind: "question", text: "Peer review T-3 asks: why?" }]), "developer", "T-2 came back to you from its peer review, with questions and an opinion. Answer each point: put it right, or say in a note why it stays as it is; then advance it."],
+    ["returned", t2([{ at: AT(50), actor: "architect", kind: "return", text: "Look again." }]), "developer", "T-2 came back to you: Architect returned it with a note. Read the note and go on."],
+    // The newest event says it: a review's question, then a reopen.
+    ["reopened", t2([{ at: AT(30), actor: "reviewer", kind: "question", text: "Why?" }, { at: AT(50), actor: "architect", kind: "reopen", text: "Again." }]), "developer", KIND_TEXT.reopened({ id: "T-2" }, "Architect")],
+    // Notes before the saved context are what the team had already.
+    ["back", t2([{ at: AT(5), actor: "architect", kind: "reopen", text: "Old." }]), "developer", "T-2 came back to you. The notes since you last had it say what happened."],
+    ["back", t2([{ at: AT(50), actor: "architect", kind: "note", text: "A note." }]), "developer", KIND_TEXT.back({ id: "T-2" })],
+  ];
+  for (const [kind, ticket, actor, text] of cases) assert.deepEqual(cameBackAs(value, state, ticket, actor, since), { kind, text }, text);
+  // A ticket created after the context it is resumed on carries it from the ticket before it: a new round of review.
+  const review = { id: "T-5", type: "review", column: "in-progress", creator: "developer", parent: "T-2", createdAt: AT(30), notes: [], calls: [] };
+  assert.deepEqual(cameBackAs(value, state, review, "reviewer", AT(20)), { kind: "reviewAgain", text: "T-5: T-2 came back to you for review, with Developer's answers. Check each point you made against the work as it is now." });
+  assert.equal(cameBackAs(value, state, { ...review, createdAt: AT(10) }, "reviewer", AT(20)).kind, "back");
+  // What it waited for is in its branch.
+  const { value: qaBoard, state: qaState, ticket: qa } = checkedAgain();
+  assert.deepEqual(cameBackAs(qaBoard, qaState, qa, "qa", AT(10)), { kind: "waited", text: "What T-3 waited for is in its branch now: T-4. Check again what failed then, on the work as it is now." });
+  // Its own advance wrote the note in the call whose context it is resumed on, and nobody else wrote since.
+  assert.equal(cameBackAs(qaBoard, qaState, qa, "qa", AT(30)).kind, "waited");
+  // A note of another team after it: it came back for that, not for what it waited for.
+  const later = { ...qa, notes: [...qa.notes, { at: AT(40), actor: "architect", kind: "note", text: "Later." }] };
+  assert.equal(cameBackAs(qaBoard, qaState, later, "qa", AT(30)).kind, "back");
+  // A note older than the saved context that no call of it is tied to: the context is another call's.
+  assert.equal(cameBackAs(qaBoard, qaState, { ...qa, snapshots: {} }, "qa", AT(30)).kind, "back");
+  // A later call checked again after the wait and handed the ticket over; it came back with no note (the person
+  // moved it): what it waited for was checked already, so it came back, no more.
+  const rechecked = {
+    ...qa,
+    notes: [...qa.notes, { at: AT(40), actor: "qa", kind: "note", text: "Checked again: all pass." }],
+    calls: [...qa.calls, { run: "r2", actor: "qa", start: "resumed", at: AT(46) }],
+    snapshots: { qa: { session: "s1", run: "r2" } },
+  };
+  assert.equal(cameBackAs(qaBoard, qaState, rechecked, "qa", AT(45)).kind, "back");
+  // A creator's own ticket in Resolved that waited for the issue it filed while it reviewed: what it waited for, first.
+  const reviewing = { ...qa, creator: "qa", column: "resolved" };
+  assert.equal(cameBackAs(qaBoard, qaState, reviewing, "qa", AT(10)).kind, "waited");
+  assert.equal(cameBackAs(qaBoard, qaState, { ...reviewing, notes: qa.notes.slice(0, 1) }, "qa", AT(10)).kind, "resolved");
+  // A creator's own ticket: resolved, a merge, Feedback with the asker named, Feedback with no question.
+  const resolved = { ...withText(state, "T-2"), column: "resolved", assignee: "architect" };
+  assert.deepEqual(cameBackAs(value, state, resolved, "architect", since), { kind: "resolved", text: "A ticket you created came back resolved: T-2." });
+  const merge = { ...withText(state, "T-2"), id: "T-9", type: "merge", column: "resolved", parent: "T-2" };
+  assert.deepEqual(cameBackAs(value, state, merge, "architect", since), { kind: "merge", text: "A merge ticket of your ticket came back resolved: T-9, the merge of T-2." });
+  const feedback = { ...withText(state, "T-2", { notes: [{ at: AT(50), actor: "developer", kind: "question", text: "Why?" }] }), column: "feedback" };
+  assert.deepEqual(cameBackAs(value, state, feedback, "architect", since), { kind: "feedback", text: "A ticket you created came back to Feedback: T-2. Developer asks you questions and gives an opinion. Answer each point in a note, then reopen it; or cancel it." });
+  const person = { ...withText(state, "T-1", { notes: [{ at: AT(50), actor: "human", kind: "question", text: "Smaller." }] }), type: "story", column: "feedback", creator: "pm" };
+  assert.equal(cameBackAs(value, state, person, "pm", since).text, "A story you created came back to Feedback: T-1. The person asks you questions and gives an opinion. Answer each point in a note, then reopen it; or cancel it.");
+  const emptied = { ...withText(state, "T-2", { notes: [{ at: AT(50), actor: "system", kind: "system", text: "Every ticket under T-2 was cancelled." }] }), column: "feedback" };
+  assert.deepEqual(cameBackAs(value, state, emptied, "architect", since), { kind: "feedback", text: "A ticket you created came back to Feedback: T-2. The notes say why." });
+});
+
+test("every resumed call says, after its line, that it is the conversation it handed the ticket over with; a fresh call does not", () => {
+  const { value, state } = grooming();
+  assert.equal(MESSAGE_TEXT.resumed, "This is the conversation you had when you last handed it over. Your helpers start anew: brief again whoever you need.");
+  const ticket = withText(state, "T-2", { notes: [{ at: AT(50), actor: "architect", kind: "return", text: "Look again." }] });
+  const resumed = messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state, ticket, place, resume: { since: AT(10) } });
+  assert.deepEqual(resumed.text.split("\n").slice(1, 3), [KIND_TEXT.returned(ticket, "Architect"), MESSAGE_TEXT.resumed]);
+  assert.ok(resumed.text.includes("The notes written since you last had it, oldest first:"));
+  const fresh = messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state, ticket, place });
+  assert.ok(!fresh.text.includes(MESSAGE_TEXT.resumed));
+});
+
+test("a ticket's four parts are written in order, each under its name, and a ticket that checks work says what is validated", () => {
+  const parts = { story: "As a stargazer, I want to see a galaxy turn, so that I can watch it.", builds: "The gravity step.", untouched: "The page's layout.", accepted: "The stars move each frame." };
+  assert.equal(ticketText(parts, false), "Story: As a stargazer, I want to see a galaxy turn, so that I can watch it.\nBuilds: The gravity step.\nNot touched: The page's layout.\nAccepted when: The stars move each frame.");
+  assert.equal(ticketText({ ...parts, evidence: "node step.mjs prints NaN" }, true), `${ticketText(parts, false)}\nEvidence: node step.mjs prints NaN\n${CHECKED_TEXT}`);
+  assert.equal(CHECKED_TEXT, "What is validated is that the functionality works as a person uses it, not only that its parts are there.");
+  // The team that takes it reads each part under its name, below the ticket's title.
+  const { value, state } = grooming();
+  const description = ticketText(parts, true);
+  const ticket = { ...withText(state, "T-2", { description }), type: "qa" };
+  const { text } = messageFor({ kind: "take", ticket: "T-2", actor: "qa" }, { board: value, state, ticket, place });
+  assert.ok(text.includes(`<board-text ticket="T-2">\nTitle: Gravity step\n${description}\n</board-text>`), text);
+});
+
+test("no message names the old verdict: a team that does not go on asks its creator, and a reviewer's points go back to the holder", () => {
+  const { value, state } = grooming();
+  const work = messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state, ticket: withText(state, "T-2"), place });
+  assert.ok(work.text.includes("\nIf you need its creator, Architect, to decide something, or the ticket should not go on as it is, call ticket_ask with your questions and your opinion: the ticket goes to them and comes back to you with the answer.\n"), work.text);
+  const reviewing = run(value, [{ type: "advance", actor: "developer", ticket: "T-2" }, { type: "take", actor: "reviewer", ticket: "T-3" }], state);
+  const review = messageFor({ kind: "take", ticket: "T-3", actor: "reviewer" }, { board: value, state: reviewing, ticket: withText(reviewing, "T-3"), parent: withText(reviewing, "T-2"), place: { folder: place.folder, branch: "kanban/T-2-gravity-step", review: true } });
+  assert.ok(review.text.includes("\nIf a point is not right, call ticket_ask with each point and what would put it right: the work goes back to Developer, who answers each one, and comes back to you.\n"), review.text);
+  const idle = messageFor({ kind: "idle", ticket: null, actor: "pm" }, { board: value, state, place: { folder: "/project", branch: "main" } });
+  assert.ok(idle.text.includes("(what was cancelled before, and why)"));
+  const back = run(value, [{ type: "ask", actor: "developer", ticket: "T-2", note: "Which units?" }], state);
+  const feedback = messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: back, ticket: withText(back, "T-2"), place: { folder: "/project" } });
+  for (const message of [work, review, idle, feedback]) assert.doesNotMatch(message.text, /reject|turned down/i, message.text);
 });

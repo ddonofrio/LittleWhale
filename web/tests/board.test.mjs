@@ -475,16 +475,6 @@ test("an assignee asks its creator, and the ticket goes to Feedback with a quest
   assert.deepEqual(events.find((event) => event.type === "note").note, { at: AT, actor: "developer", kind: "question", text: "1. The index already exists: use it? Opinion: reuse it." });
 });
 
-test("an action named reject is applied as an ask, for the tools that still say reject", () => {
-  const board = devBoard();
-  const state = run(board, groomed(board), { type: "take", ticket: "T-2", actor: "developer" }).state;
-  const asked = run(board, state, { type: "ask", ticket: "T-2", actor: "developer", note: "Why?" });
-  const rejected = run(board, state, { type: "reject", ticket: "T-2", actor: "developer", note: "Why?" });
-  assert.deepEqual(rejected, asked);
-  assert.equal(decide(board, state, ticket(state, "T-2"), "developer", { type: "reject", note: "Why?" }), null);
-  assert.ok(!ACTIONS.includes("reject"));
-});
-
 test("only the assignee asks or returns a ticket", () => {
   const board = devBoard();
   const state = run(board, groomed(board), { type: "take", ticket: "T-2", actor: "developer" }).state;

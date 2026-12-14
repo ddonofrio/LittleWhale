@@ -35,7 +35,7 @@ import { wizardApi } from "./wizard-api.mjs";
 import { boardsApi } from "./boards-api.mjs";
 import { boardTools } from "./board-tools.mjs";
 import { boardPump, readRulesTemplate } from "./board-pump.mjs";
-import { workspaces } from "./board-workspaces.mjs";
+import { GIT_MISSING, workspaces } from "./board-workspaces.mjs";
 
 const root = fileURLToPath(new URL("./public/", import.meta.url));
 // The LittleWhale home folder and its state files, set by `startWebServer`.
@@ -119,6 +119,11 @@ export async function startWebServer(options = {}) {
   await takeOverChosenModels().catch((error) => console.error("LittleWhale: could not take over the model the Workflow Wizard kept in an earlier version.", error));
   // Kanban boards (boards-api.mjs): definitions, tickets, and the one function every change to a board goes through.
   // Its pump, made below, says what each board is doing, and refuses the deletion of a board with a run in progress.
+  // The boards' git (board-workspaces.mjs) says what a folder is before it is given to a board, and makes a board's
+  // folder with files a repository once the person says yes, with the rules files a board writes; a board the pump
+  // paused to ask that question is resumed then, and one the person has not started stays as it is.
+  const boardWorkspaces = workspaces({ home });
+  const boardRules = () => readRulesTemplate(join(SOURCE_ROOT, "boards", "littlewhale", "rules"));
   handleBoards = boardsApi({
     home,
     readJson,
@@ -129,6 +134,14 @@ export async function startWebServer(options = {}) {
     readWorkflowIds: async () => new Set((await listWorkflows()).map((workflow) => workflow.id)),
     beforeDelete: (board) => pump.beforeDelete(board),
     pumpStatus: (id, board) => pump?.status(id, board) ?? null,
+    inspect: async (folder) => {
+      const found = await boardWorkspaces.inspect(folder, { rules: await boardRules() });
+      return found.kind === "no-git" ? { ...found, message: GIT_MISSING } : found;
+    },
+    makeRepository: async (board) => {
+      const made = await boardWorkspaces.prepare(board.source.folder, { rules: await boardRules(), make: true });
+      return made.refusal ? { refusal: made.refusal } : { made: true };
+    },
   });
   // The board's tools, which the runs a board launches offer their agents (board-tools.mjs). What a run left
   // uncommitted in its work folder is the pump's to say, made below: a run of a team that may not commit has nothing.
@@ -161,8 +174,8 @@ export async function startWebServer(options = {}) {
       readWorkflow: async (id) => (await listWorkflows()).find((workflow) => workflow.id === id) ?? null,
       stop: handleRuns.stop,
     },
-    workspaces: workspaces({ home }),
-    rules: () => readRulesTemplate(join(SOURCE_ROOT, "boards", "littlewhale", "rules")),
+    workspaces: boardWorkspaces,
+    rules: boardRules,
     home,
     writeState,
   });

@@ -33,16 +33,21 @@
 //   GET    /api/boards/<id>/tickets/<t>     {ticket, allowed}: machine fields and text, and the person's actions
 //   POST   /api/boards/<id>/actions         the person's action: {action, ticket?, revision?, ...}
 //   POST   /api/boards/<id>/pause|resume    {paused}
+//   POST   /api/boards/<id>/directory       {make: true}: make the board's directory, a folder with files, a git
+//                                           repository, the person having said yes: {made: true}, or 409 {refusal}
+//   POST   /api/boards/directory            {folder}: what the folder is, changing nothing, before it is given to a
+//                                           board (a new one has no id yet): the workspaces' `inspect`, `{kind, count?,
+//                                           more?, entries?, message?}`, `message` the sentence when git is missing
 import { createHash, randomUUID } from "node:crypto";
 import { appendFile, open, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { resolvePlace } from "../engine/features/pull-requests/settings.mjs";
-import { ACTIONS, CLOSED, allowedActions, emptyState, apply, normalizeBoard, roleOf } from "./public/board.js";
+import { ACTIONS, CLOSED, LIMITS, allowedActions, emptyState, apply, normalizeBoard, roleOf } from "./public/board.js";
 
 const UUID = /^[a-f0-9-]{36}$/;
 /** A ticket id as the rules make it (`T-<n>`): the only shape that becomes a file name. */
 export const TICKET_ID = /^T-[1-9][0-9]{0,8}$/;
-const BOARD_ROUTE = /^\/api\/boards\/([a-f0-9-]{36})(?:\/(settings|tickets|actions|pause|resume))?$/;
+const BOARD_ROUTE = /^\/api\/boards\/([a-f0-9-]{36})(?:\/(settings|tickets|actions|pause|resume|directory))?$/;
 const TICKET_ROUTE = /^\/api\/boards\/([a-f0-9-]{36})\/tickets\/([^/]{1,40})$/;
 export const BOARD_BODY_LIMITS = { definition: 256 * 1024, settings: 16 * 1024, action: 64 * 1024 };
 /** At most this many tickets answer a search, and this many closed tickets are read for one. */
@@ -72,11 +77,13 @@ const problemsError = (problems) => ({ error: problems.join(" "), problems });
  * The boards API. `readPredefined` answers the predefined boards (`readBuiltins("boards")`); `readWorkflowIds` the
  * ids of the workflows a team may run, to check a definition or settings the user sends; `beforeDelete(board)` is
  * awaited before a board is removed, outside `serialize` (a throw refuses the deletion); `pumpStatus(id)` what the
- * board's pump is doing (board-pump.mjs `status(id, board)`), given with its tickets; `now` the time of an act.
+ * board's pump is doing (board-pump.mjs `status(id, board)`), given with its tickets; `inspect(folder)` what a folder
+ * is (board-workspaces.mjs `inspect`); `makeRepository(board)` makes the board's directory, a folder with files, a git
+ * repository, answering `{ refusal }` when it cannot; `now` the time of an act.
  * Answers the route handler, which also carries the functions other modules call: `act`, `readBoards`, `readBoard`,
  * `readState`, `readTicket`, `searchTickets`, `pause`, `resume`, and `on` (or `onAct`).
  */
-export function boardsApi({ home, readJson, json, writeState, serialize, readPredefined = async () => [], readWorkflowIds = async () => null, beforeDelete = async () => {}, pumpStatus = () => null, now = () => new Date().toISOString(), sourceRoot = resolvePlace("<source>", { home }, home) }) {
+export function boardsApi({ home, readJson, json, writeState, serialize, readPredefined = async () => [], readWorkflowIds = async () => null, beforeDelete = async () => {}, pumpStatus = () => null, inspect = async () => ({ error: "Folders cannot be inspected here." }), makeRepository = async () => ({ refusal: "The board cannot make a repository here." }), now = () => new Date().toISOString(), sourceRoot = resolvePlace("<source>", { home }, home) }) {
   const files = { boards: join(home, "boards.json"), options: join(home, "board-options.json") };
   const folderOf = (id) => join(home, "boards", id);
   const stateFile = (id) => join(folderOf(id), "state.json");
@@ -586,6 +593,17 @@ export function boardsApi({ home, readJson, json, writeState, serialize, readPre
       }
       return false;
     }
+    if (path === "/api/boards/directory") {
+      if (req.method !== "POST") return false;
+      const body = await readJson(req, BOARD_BODY_LIMITS.settings);
+      const folder = typeof body?.folder === "string" ? body.folder.trim() : "";
+      if (!folder || folder.length > LIMITS.folder) json(res, 400, { error: `Send {"folder": "<a folder>"}, of 1 to ${LIMITS.folder} characters.` });
+      else {
+        const found = await inspect(folder === "<source>" ? sourceRoot : folder);
+        json(res, found.error ? 400 : 200, found);
+      }
+      return true;
+    }
     const ticketRoute = TICKET_ROUTE.exec(path);
     if (ticketRoute && req.method === "GET") {
       const [, id, ticketId] = ticketRoute;
@@ -626,6 +644,21 @@ export function boardsApi({ home, readJson, json, writeState, serialize, readPre
       const seen = new URL(req.url ?? "/", "http://x").searchParams.get("signature");
       json(res, 200, seen === signature ? { unchanged: true, signature } : { state, signature, pump });
     } else if (part === "actions" && req.method === "POST") answer(res, await personAction(id, await readJson(req, BOARD_BODY_LIMITS.action)));
+    else if (part === "directory" && req.method === "POST") {
+      const body = await readJson(req, BOARD_BODY_LIMITS.settings);
+      if (body?.make !== true) json(res, 400, { error: 'Send {"make": true}: the board makes its directory a git repository.' });
+      else if (!board.source.folder) json(res, 409, { error: "The board has no directory: give it one in its settings first." });
+      else {
+        const made = await makeRepository(board);
+        if (made.refusal) json(res, 409, { refusal: made.refusal });
+        else {
+          // A board the pump paused to ask this question goes on; one never started, or paused for anything else, stays.
+          const asked = pumpStatus(id, board)?.problem?.ask === "make" && (await readRaw(id)).started;
+          if (asked) await setPaused(id, false);
+          json(res, 200, { made: true });
+        }
+      }
+    }
     else if ((part === "pause" || part === "resume") && req.method === "POST") {
       const state = await setPaused(id, part === "pause");
       if (state) json(res, 200, { paused: state.paused });

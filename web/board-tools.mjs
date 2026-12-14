@@ -1,8 +1,9 @@
 // The board's tools for agents: the five client tools (engine/docs/api.md, "Client tools") the server offers the lead
 // of a team in a run a board launched, through which it reads the board and acts on its ticket. The server knows the
 // run, so the actor (`run.board.actor`) and the ticket worked on (`run.board.ticket`, the current ticket) are never
-// taken from the model: where a tool can address another ticket (`board_read` of one ticket, `ticket_note` on the
-// parent) that is a checked parameter. Every call's arguments are checked and bounded here; then the change goes
+// taken from the model: where a tool can address another ticket (`board_read` of one ticket, `ticket_note` and
+// `ticket_ask` on the parent) that is a checked parameter. A ticket a team creates is a user story in parts, each a
+// parameter of `ticket_create`, written as its description by board-messages.mjs `ticketText`. Every call's arguments are checked and bounded here; then the change goes
 // through the boards API's `act`, the one authority, whose rules (web/public/board.js) answer a refusal the model
 // reads as it is. A model pays for every word of a description in every call, and every optional parameter is a way
 // to go wrong, so both are kept few. The person is "the person" in every answer, whatever name the interface shows
@@ -13,11 +14,15 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { TICKET_ID } from "./boards-api.mjs";
+import { ticketText } from "./board-messages.mjs";
 import { ABORTS } from "./board-workspaces.mjs";
-import { CLOSED, LIMITS, PERSON, actorWords, decide, roleOf } from "./public/board.js";
+import { CLOSED, LIMITS, PERSON, actorWords, allowedActions, decide, roleOf, workOf } from "./public/board.js";
 
-/** The verdicts `ticket_finish` gives: the rules' actions that end a team's work on a ticket. */
-export const VERDICTS = ["advance", "reject", "return", "approve", "reopen", "cancel"];
+/**
+ * The verdicts `ticket_finish` gives: the rules' actions that end a team's work on a ticket. A team that does not go
+ * on asks the ticket's creator, with `ticket_ask`.
+ */
+export const VERDICTS = ["advance", "return", "approve", "reopen", "cancel"];
 /** The tools, in the order they are offered. */
 export const TOOL_NAMES = ["board_read", "ticket_create", "ticket_note", "ticket_finish", "ticket_ask"];
 /** How much of the board a read answers: characters of a description and of a note, notes of a ticket, lines of a list, and the whole. */
@@ -92,6 +97,10 @@ export function relativePaths(text, { directories = [], workRoots = [] } = {}) {
   return result;
 }
 
+/** The parts of a ticket `ticket_create` takes (board-messages.mjs `TICKET_PARTS`), and those it requires. */
+const PARTS = ["story", "builds", "untouched", "accepted", "evidence"];
+const REQUIRED_PARTS = PARTS.filter((part) => part !== "evidence");
+
 /** The tools' declarations as the engine takes them; `types` are the board's ticket types. */
 function declarationsFor(types) {
   const object = (properties, required = []) => ({ type: "object", properties, ...(required.length ? { required } : {}), additionalProperties: false });
@@ -104,8 +113,17 @@ function declarationsFor(types) {
     },
     {
       name: "ticket_create",
-      description: "Create a ticket in your own column, under your story. It answers the new ticket's id.",
-      parameters: object({ type: { type: "string", enum: types }, title: text("A short title."), description: text("What to do, and how it is known to be done."), dependsOn: { type: "array", items: ID_PROPERTY, description: "Tickets it waits for." } }, ["type", "title", "description"]),
+      description: "Create a ticket in your own column, under your story, written as a user story. It answers the new ticket's id.",
+      parameters: object({
+        type: { type: "string", enum: types },
+        title: text("A short title."),
+        story: text("The user story this ticket serves: As <who>, I want <what>, so that <why>."),
+        builds: text("Which part of the story this ticket builds; for a ticket that checks work, which part it checks."),
+        untouched: text("What is not to be touched."),
+        accepted: text("What the user can do or see when it is done."),
+        evidence: text("What was seen that shows why: a command and its output, a link, or how to see the fault."),
+        dependsOn: { type: "array", items: ID_PROPERTY, description: "Tickets it waits for." },
+      }, ["type", "title", ...REQUIRED_PARTS]),
     },
     {
       name: "ticket_note",
@@ -114,18 +132,17 @@ function declarationsFor(types) {
     },
     {
       name: "ticket_finish",
-      description: "Give your verdict on your ticket: this ends your work on it. Reject, return, and reopen need a note that says why. With cancel, also names other tickets you created to cancel too.",
+      description: "Give your verdict on your ticket: this ends your work on it. Return and reopen need a note that says why. With cancel, also names other tickets you created to cancel too.",
       parameters: object({
         verdict: { type: "string", enum: VERDICTS },
         note: text("Why, for whoever reads the ticket next."),
-        on: { type: "string", enum: ["parent"], description: "With reject: send your story back to its creator." },
         also: { type: "array", items: ID_PROPERTY, maxItems: FINISH_LIMITS.also, description: "Only with cancel: other tickets you created that are cancelled with this one." },
       }, ["verdict"]),
     },
     {
       name: "ticket_ask",
-      description: "Send your ticket back to its creator with a question, when it does not match what you find. The answer comes back to you later; stop after this call.",
-      parameters: object({ question: text("What you found, and what you need to know.") }, ["question"]),
+      description: "Send your ticket, or with on: parent the ticket it is under, to its creator with your questions and your opinion. The creator answers and sends it back to you, or cancels it. Stop after this call.",
+      parameters: object({ questions: text("Your questions, numbered, and your opinion with its reasons."), on: { type: "string", enum: ["parent"] } }, ["questions"]),
     },
   ];
 }
@@ -222,7 +239,7 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
     return board ? declarationsFor(board.types) : [];
   }
 
-  /** One call of a tool, `call` the engine's interaction (`tool`, `arguments`, `session`): `{ text, isError }`. */
+  /** One call of a tool, `call` the engine's interaction (`tool`, `arguments`): `{ text, isError }`. */
   async function answer(run, nodeId, call) {
     try {
       if (!run?.board?.id) refuse("This run is not on a board, so it has no board tools.");
@@ -237,7 +254,7 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
         const where = tool === "board_read" ? "" : context.ticket ? ` It always works on your current ticket, ${context.ticket.id}, as ${nameOf(context.board, context.actor)}.` : ` It always works as ${nameOf(context.board, context.actor)}.`;
         refuse(`${tool} takes only ${list(TAKES[tool])}.${where}`);
       }
-      const text = await TOOLS[tool](context, args, { run, session: typeof call.session === "string" && call.session ? call.session : null });
+      const text = await TOOLS[tool](context, args, { run });
       return { text, isError: false };
     } catch (error) {
       if (error instanceof Refused) return { text: error.message, isError: true };
@@ -261,7 +278,7 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
     const ticket = ticketId ? (state.tickets.find((item) => item.id === ticketId) ?? null) : null;
     if (ticketId && !ticket) refuse(`Your ticket ${ticketId} is no longer on the board. End your turn.`);
     const over = Boolean(ticket) && (ticket.arrival !== run.board.arrival || ticket.assignee !== actor || CLOSED.includes(roleOf(ticket.column)));
-    return { boardId: id, board, state, actor, ticket, over };
+    return { boardId: id, board, state, actor, ticket, over, run: typeof run.id === "string" ? run.id : null };
   }
 
   /** A path as it is given and as its real path, when it has one. */
@@ -288,9 +305,12 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
     return relative.length <= limit ? relative : value;
   };
 
-  /** Apply an action as the run's actor; a refusal is the rules' sentence. */
+  /**
+   * Apply an action as the run's actor, carrying the run, which the rules record on what it creates and approves; a
+   * refusal is the rules' sentence.
+   */
   async function act(context, action) {
-    const result = await api().act(context.boardId, { ...action, actor: context.actor });
+    const result = await api().act(context.boardId, { ...action, actor: context.actor, run: context.run });
     if (result.refusal) refuse(result.refusal);
     return result;
   }
@@ -372,7 +392,10 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
     async ticket_create(context, args) {
       const type = textArg(args, "type", LIMITS.id, true);
       const title = await written(context, textArg(args, "title", LIMITS.title, true), LIMITS.title);
-      const description = await written(context, textArg(args, "description", LIMITS.description, true), LIMITS.description);
+      const parts = Object.fromEntries(PARTS.map((part) => [part, textArg(args, part, LIMITS.description, REQUIRED_PARTS.includes(part))]));
+      const composed = ticketText(parts, workOf(type) === "checks");
+      if (composed.length > LIMITS.description) refuse(`A ticket's parts have at most ${LIMITS.description} characters in all; yours have ${composed.length}. Shorten them.`);
+      const description = await written(context, composed, LIMITS.description);
       let dependsOn = [];
       if (args.dependsOn !== undefined && args.dependsOn !== null) {
         if (!Array.isArray(args.dependsOn) || !args.dependsOn.every((id) => typeof id === "string" && TICKET_ID.test(id.trim()))) refuse('dependsOn is a list of ticket ids, such as ["T-3"].');
@@ -382,10 +405,15 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
       // No column: the rules give the actor's own. The current ticket gives the default parent, its story.
       const { state, events } = await act(context, { type: "create", ticketType: type, title, description, dependsOn, working: context.ticket?.id ?? null });
       const created = state.tickets.find((item) => item.id === events.find((event) => event.type === "created").ticket);
-      const said = `Created ${created.id} in ${columnName(context.board, created.column)}${created.parent ? `, under ${created.parent}` : ""}.`;
-      // An issue filed from the current ticket: the ticket now waits for it, and is still the team's to finish.
+      // An issue filed from the current ticket: the ticket now waits for it. A team that may advance it advances it
+      // to wait; any other (a creator reviewing its own ticket) ends its turn, and the ticket waits where it is.
       const working = context.ticket && events.some((event) => event.type === "dependency" && event.ticket === context.ticket.id);
-      return working ? `${said} Your ticket ${context.ticket.id} now waits for ${created.id}, and stays with you: go on (file any other fault as its own issue, write your note), and end with ticket_finish as always.` : said;
+      if (!working) return `Created ${created.id} in ${columnName(context.board, created.column)}${created.parent ? `, under ${created.parent}` : ""}.`;
+      const id = context.ticket.id;
+      const now = state.tickets.find((item) => item.id === id);
+      return allowedActions(context.board, state, now, context.actor).includes("advance")
+        ? `Created ${created.id}. Your ticket ${id} now waits for it and stays yours: file any other fault as its own issue, then advance ${id} with your note; it comes back to you when ${created.id} is in its branch.`
+        : `Created ${created.id}. Your ticket ${id} now waits for it: file any other fault as its own issue, then end your turn with one line; ${id} comes back to you, where you left it, when ${created.id} is in its branch.`;
     },
 
     async ticket_note(context, args) {
@@ -405,19 +433,11 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
 
     async ticket_finish(context, args, { run }) {
       const verdict = textArg(args, "verdict", 20, true);
-      if (!VERDICTS.includes(verdict)) refuse(`verdict is one of ${VERDICTS.join(", ")}.`);
+      if (!VERDICTS.includes(verdict)) refuse(`verdict is one of ${VERDICTS.join(", ")}; to ask the ticket's creator, call ticket_ask.`);
       const note = await written(context, textArg(args, "note", LIMITS.note, false), LIMITS.note);
       const ticket = needTicket(context);
       const also = idsArg(args, "also", FINISH_LIMITS.also);
       if (also && verdict !== "cancel") refuse("also is only for cancel: it names other tickets you created that are cancelled with this one.");
-      if (args.on !== undefined && args.on !== null) {
-        if (args.on !== "parent" || verdict !== "reject") refuse("on: parent is only for reject: it sends your story back to its creator.");
-        if (!ticket.parent) refuse(`${ticket.id} has no parent ticket to send back.`);
-        // A story passed up: the rules allow it to the ticket's holder, the team whose advance left it waiting.
-        const { state } = await act(context, { type: "reject", ticket: ticket.parent, ...(note ? { note } : {}) });
-        const parent = state.tickets.find((item) => item.id === ticket.parent);
-        return `${parent.id} is now in ${columnName(context.board, parent.column)}. ${STOP}`;
-      }
       const action = { type: verdict, ticket: ticket.id, ...(note ? { note } : {}) };
       if (verdict === "advance" && uncommitted) {
         // The rules first, so a verdict the actor may not give is told as the rules say it; then the work folder.
@@ -451,7 +471,7 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
         }
         let result;
         try {
-          result = await api().act(context.boardId, { type: "cancel", ticket: id, actor: context.actor, ...(note ? { note } : {}) });
+          result = await api().act(context.boardId, { type: "cancel", ticket: id, actor: context.actor, run: context.run, ...(note ? { note } : {}) });
         } catch (error) {
           console.error(`LittleWhale: cancelling ${id} with ${ticket.id} failed.`, error);
           result = null;
@@ -478,27 +498,19 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
       return lines.join("\n");
     },
 
-    async ticket_ask(context, args, { run, session }) {
-      const question = await written(context, textArg(args, "question", LIMITS.note, true), LIMITS.note);
-      const ticket = needTicket(context);
+    async ticket_ask(context, args) {
+      const questions = await written(context, textArg(args, "questions", LIMITS.note, true), LIMITS.note);
+      if (args.on !== undefined && args.on !== null && args.on !== "parent") refuse('on is "parent" or left out.');
+      const current = needTicket(context);
       const { board, state, actor } = context;
+      // On the parent: the ticket the caller's ticket is under, which the rules let its holder ask about.
+      if (args.on === "parent" && !current.parent) refuse(`${current.id} has no parent ticket. Leave out on to ask about ${current.id} itself.`);
+      const ticket = args.on === "parent" ? (state.tickets.find((item) => item.id === current.parent) ?? refuse(`There is no ticket ${current.parent} on this board.`)) : current;
       if (ticket.creator === actor) refuse(`You created ${ticket.id} yourself, so there is nobody to ask. Decide, and give your verdict with ticket_finish.`);
-      // The rejection is checked first, so a question that cannot be sent leaves nothing behind.
-      const creator = nameOf(board, ticket.creator);
-      const rejection = `A question for ${creator}, in the note before this one.`;
-      const decision = decide(board, state, ticket, actor, { type: "reject", note: rejection });
-      if (decision) refuse(decision.refusal);
-      // The caller's context, to resume it on when the ticket comes back answered.
-      if (session) await act(context, { type: "snapshot", ticket: ticket.id, session, run: run.id });
-      await act(context, { type: "note", ticket: ticket.id, kind: "question", note: question });
-      try {
-        await act(context, { type: "reject", ticket: ticket.id, note: rejection });
-      } catch (error) {
-        // Refused between the check and the send (the person moved the card): the question stays written.
-        if (error instanceof Refused) refuse(`Your question is written on ${ticket.id}, but the ticket could not be sent: ${error.message} Do not ask again: end your turn with one line.`);
-        throw error;
-      }
-      return `Your question is on ${ticket.id}, sent to ${creator}. The answer will come back to you later, in this conversation. End your turn now with one line.`;
+      // One action: the questions are its note, so a refused ask leaves nothing behind. The board saves the caller's
+      // context, once, when its call ends, on every ticket the call handed over, the parent included (board-pump.mjs).
+      await act(context, { type: "ask", ticket: ticket.id, note: questions });
+      return `Your questions are on ${ticket.id}, sent to ${nameOf(board, ticket.creator)}. When they answer, ${ticket.id} comes back to you in this conversation. End your turn now with one line.`;
     },
   };
 

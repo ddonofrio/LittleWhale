@@ -7,8 +7,8 @@
 //             ticket whole, its parent's text and notes, the story's design note, where it works, how it finishes;
 //             for a ticket it worked on before and that was reopened since, the note it came back with; for one that
 //             went back to wait for the issues it filed, that they are in its branch now and what to check again.
-//   answered  resumed: a team takes back a ticket it handed over (it asked, its work went to peer review, or it was
-//             reopened with a note). What came back since its context was saved, where it works, how it finishes.
+//   answered  resumed: a team takes back a ticket it created or handed over, on the context it had then. One line
+//             says what came back (`cameBackAs`), then the notes since, where it works, how it finishes.
 //   review    resumed: a creator gets its own ticket back in Resolved or Feedback. What came back, the notes since its
 //             context was saved, the drift notes, where the work is, what it may do. Without a saved context it is
 //             fresh, and carries the ticket whole instead (`review` with `start: "fresh"`).
@@ -21,13 +21,33 @@
 import { CLOSED, COLUMN_NAMES, PERSON, actorWords, allowedActions, isReady, roleOf } from "./public/board.js";
 
 /**
+ * The parts of a ticket a team creates, a user story: the parameter `ticket_create` takes for each, and the name it
+ * is written under in the description. `evidence` is the only one that may be left out.
+ */
+export const TICKET_PARTS = [["story", "Story"], ["builds", "Builds"], ["untouched", "Not touched"], ["accepted", "Accepted when"], ["evidence", "Evidence"]];
+/** The last line of a ticket that checks work (`workOf`, `checks`): it carries no steps, only what is validated. */
+export const CHECKED_TEXT = "What is validated is that the functionality works as a person uses it, not only that its parts are there.";
+
+/**
+ * A ticket's description from its parts, each on its line under its name, in order; a part left out is not written,
+ * and a ticket that `checks` work ends with `CHECKED_TEXT`.
+ * @param {{ story: string, builds: string, untouched: string, accepted: string, evidence?: string | null }} parts
+ * @param {boolean} checks
+ * @returns {string}
+ */
+export function ticketText(parts, checks) {
+  const lines = TICKET_PARTS.filter(([key]) => parts[key]).map(([key, name]) => `${name}: ${parts[key]}`);
+  return [...lines, ...(checks ? [CHECKED_TEXT] : [])].join("\n");
+}
+
+/**
  * The ceilings of a composed message. `bytes`: the whole text, well under the runs' first-message limit (run.js
  * `LIMITS.text`, 16,000 characters), so that a small model's window keeps room for its work. `context`: the hidden
  * line for the harnesses (run.js `LIMITS.context`, 4,000). `kept`: the least of a cut part that stays.
  */
 export const MESSAGE_LIMITS = { bytes: 12 * 1024, context: 1024, kept: 300, notes: 40, children: 30, closed: 5 };
 /** The verdicts a call may end with, in the order they are offered. */
-const VERDICTS = ["advance", "reject", "return", "approve", "reopen", "cancel"];
+const VERDICTS = ["advance", "return", "approve", "reopen", "cancel"];
 /** The verdicts of a creator reviewing what came back: the rest would send the ticket to itself. */
 const CREATOR_VERDICTS = ["approve", "reopen", "cancel"];
 const TAG = "board-text";
@@ -35,7 +55,6 @@ const TAG = "board-text";
 /** What each verdict does, as a model reads it; `review` and `merge` tickets say it their own way. */
 const VERDICT_TEXT = {
   advance: () => "`advance`: you did what the ticket asks; it goes on to the next step.",
-  reject: (ticket, board) => `\`reject\`, with a note saying why: the ticket cannot be done as it is written; it goes back to its creator, ${name(board, ticket.creator)}.`,
   return: () => "`return`, with a note: it goes back to an earlier column, to be looked at again.",
   approve: () => "`approve`, with a note if you like: what was done is what you asked for.",
   reopen: () => "`reopen`, with a note saying what to change: it goes back to be worked on again, the same ticket, with your note.",
@@ -43,7 +62,14 @@ const VERDICT_TEXT = {
 };
 const REVIEW_VERDICT_TEXT = {
   advance: () => "`advance`: the change is right and its tests are good; you approve it, and may add notes.",
-  reject: () => "`reject`, with notes saying what is wrong: the coder takes the ticket again and puts it right.",
+};
+/**
+ * How a call that does not go on with its ticket asks: its creator, or, for a review ticket, the holder of the work it
+ * reviews, who is its creator too.
+ */
+const ASK_TEXT = {
+  ticket: (creator) => `If you need its creator, ${creator}, to decide something, or the ticket should not go on as it is, call ticket_ask with your questions and your opinion: the ticket goes to them and comes back to you with the answer.`,
+  review: (holder) => `If a point is not right, call ticket_ask with each point and what would put it right: the work goes back to ${holder}, who answers each one, and comes back to you.`,
 };
 const MERGE_VERDICT_TEXT = {
   advance: () => "`advance`: the branch is merged and the merge is committed.",
@@ -58,6 +84,7 @@ export const MESSAGE_TEXT = {
   cut: (count, ticket) => (ticket ? `[Cut here: ${count} more characters. Read the whole text with board_read, ticket "${ticket}".]` : `[Cut here: ${count} more characters. Read the board with board_read.]`),
   ends: "Your call ends when you call ticket_finish (or ticket_ask). Do not stop before: an answer without one of them changes nothing on the board, and the ticket is given to you again.",
   idleEnds: "Your call ends with your answer. Create the tickets before you answer; an answer that creates none leaves the board as it is.",
+  resumed: "This is the conversation you had when you last handed it over. Your helpers start anew: brief again whoever you need.",
   reviewHow: "Verify the functionality, not the implementation: that what was built is what you asked for. Do not do the work again; read the branch or ask a helper to.",
   reviewHere: "Verify the functionality, not the implementation: that what was built is what you asked for. Do not do the work again; check it in the folder where you work, or ask a helper to.",
   verify: (ticket) => `This folder holds the work of ${ticket}, checked out on its branch: the files here are the work as it stands. ${VERIFY_RULES}`,
@@ -82,19 +109,88 @@ const ownVerb = (ticket) => (ticket?.type === "issue" ? "filed" : "created");
 
 /**
  * The kind of a call, as the first line after the greeting says it: the words each prompt's "What wakes you" section
- * waits for. Named, so that the prompts and the tests read the same sentences.
+ * waits for. Named, so that the prompts and the tests read the same sentences. `who` is a name as `actorWords` gives it.
+ * A resumed call's line is chosen by `cameBackAs`; a fresh call's by what it is given (`take`, `checkAgain`,
+ * `reopened`, `idle`).
  */
 export const KIND_TEXT = {
   take: (ticket) => `A ticket to take: ${ticket.id}, a ${ticket.type} ticket.`,
-  reviewed: (ticket) => `Your ticket came back to you after a review: ${ticket.id}. Put right what the review's notes ask, on the work you had already done.`,
-  answered: (ticket) => `The answer to your question: ${ticket.id} came back to you. Go on from where you asked, with what the answer says, on the work you had already done.`,
+  answered: (ticket, who) => `Your questions on ${ticket.id} were answered by ${who}: it came back to you. Go on with what the answers say.`,
+  reviewed: (ticket) => `${ticket.id} came back to you from its peer review, with questions and an opinion. Answer each point: put it right, or say in a note why it stays as it is; then advance it.`,
+  reviewAgain: (ticket, parent, who) => `${ticket.id}: ${parent} came back to you for review, with ${who}'s answers. Check each point you made against the work as it is now.`,
+  waited: (ticket, ids) => `What ${ticket.id} waited for is in its branch now: ${joined(ids)}. Check again what failed then, on the work as it is now.`,
   checkAgain: (ticket, ids, filed) => `A ticket to take: ${ticket.id}, a ${ticket.type} ticket. It came back to you: ${filed ? `you checked it before and filed ${joined(ids)}, which ${ids.length === 1 ? "is" : "are"} now fixed and in your branch` : `you worked on it before, and ${joined(ids)}, which it waited for, ${ids.length === 1 ? "is" : "are"} now in your branch`}. Check again what failed then, on the work as it is now; your notes below say what you found.`,
-  reopened: (ticket, who) => `A ticket to take: ${ticket.id}, a ${ticket.type} ticket. It came back to you with a note from ${who}: it was reopened, it is not new. Read the note, do what it asks that is not done yet, on the work already done, and create no ticket that is already there.`,
+  reopened: (ticket, who) => `${ticket.id} came back to you, reopened by ${who} with a note: it is not new. Do what the note asks that is not done yet, and create no ticket that is already there.`,
+  returned: (ticket, who) => `${ticket.id} came back to you: ${who} returned it with a note. Read the note and go on.`,
   resolved: (ticket) => `${article(ownNoun(ticket))} ${ownNoun(ticket)} you ${ownVerb(ticket)} came back resolved: ${ticket.id}.`,
   merge: (ticket, parent) => `A merge ticket of your ${ownNoun(parent)} came back resolved: ${ticket.id}${parent ? `, the merge of ${parent.id}` : ""}.`,
-  feedback: (ticket) => `${article(ownNoun(ticket))} ${ownNoun(ticket)} you ${ownVerb(ticket)} came back to Feedback: ${ticket.id}.`,
+  feedback: (ticket, who) => `${article(ownNoun(ticket))} ${ownNoun(ticket)} you ${ownVerb(ticket)} came back to Feedback: ${ticket.id}. ${who ? `${capital(who)} asks you questions and gives an opinion. Answer each point in a note, then reopen it; or cancel it.` : "The notes say why."}`,
+  back: (ticket) => `${ticket.id} came back to you. The notes since you last had it say what happened.`,
   idle: () => "Nothing of yours is open: no ticket of yours is being worked on or waits for you.",
 };
+
+const capital = (text) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+
+/**
+ * What came back to `actor` (an id) on `ticket` since its context was saved at `since` (null: every note is new): `{
+ * kind, text }`, `kind` a key of `KIND_TEXT`, `text` its line. First `waited`: the board's newest note that the ticket
+ * waits, when only the actor and the board wrote after it and all it waits for is in its branch (the note may be
+ * older than `since` when the actor's advance in the saved call wrote it: the call's record on the ticket says so,
+ * `writtenIn`). Then a creator's own ticket in Resolved is `resolved` (or `merge`), in Feedback `feedback`, naming
+ * whoever wrote the newest question. Otherwise the newest note since `since` that sends a ticket back says it: a
+ * reopen (`answered` when the actor's own last note before was a question, `reopened` otherwise), a question by
+ * neither the creator nor the actor (`reviewed`, a peer review), a return (`returned`). Then a ticket created after
+ * `since` carries a context from the ticket before it (`reviewAgain`, naming its parent and creator); anything else is
+ * `back`.
+ * @param {object} board
+ * @param {object | null} state
+ * @param {object} ticket a ticket with its notes (`readTicket`)
+ * @param {string} actor
+ * @param {string | null} since
+ * @returns {{ kind: string, text: string }}
+ */
+export function cameBackAs(board, state, ticket, actor, since) {
+  const said = (kind, ...args) => ({ kind, text: KIND_TEXT[kind](ticket, ...args) });
+  const notes = ticket.notes ?? [];
+  const after = notesSince(notes, since);
+  const role = roleOf(ticket.column);
+  // First, what it waited for. The board's note that the ticket waits is written after the call (it ended without a
+  // verdict) or in it (its advance): the newest one counts while nobody but the actor and the board wrote after it,
+  // and when it is older than `since`, only if the call it was written in is the saved one. In the branch by the
+  // rules' own test, the one the queue offers the ticket by.
+  const index = notes.findLastIndex((note) => Array.isArray(note.waits) && note.waits.length);
+  const ours = index >= 0 && (!since || notes[index].at > since || writtenIn(ticket, actor, notes[index].at));
+  const waits = ours && notes.slice(index + 1).every((note) => note.actor === actor || note.kind === "system") ? notes[index].waits : null;
+  if (waits && state && isReady(state, { dependsOn: waits })) return said("waited", waits);
+  if (ticket.creator === actor && role === "resolved") {
+    if (ticket.type !== "merge") return said("resolved");
+    return said("merge", (state?.tickets ?? []).find((item) => item.id === ticket.parent) ?? (ticket.parent ? { id: ticket.parent } : null));
+  }
+  if (ticket.creator === actor && role === "feedback") {
+    const asker = after.findLast((note) => note.kind === "question") ?? notes.findLast((note) => note.kind === "question");
+    return said("feedback", asker ? name(board, asker.actor) : null);
+  }
+  const last = after.findLast((note) => note.kind === "reopen" || note.kind === "return" || (note.kind === "question" && note.actor !== actor && note.actor !== ticket.creator));
+  if (last?.kind === "reopen") {
+    const before = notes.filter((note) => !after.includes(note));
+    return before.findLast((note) => note.actor === actor)?.kind === "question" ? said("answered", name(board, last.actor)) : said("reopened", name(board, last.actor));
+  }
+  if (last?.kind === "question") return said("reviewed");
+  if (last?.kind === "return") return said("returned", name(board, last.actor));
+  if (!last && since && ticket.parent && typeof ticket.createdAt === "string" && ticket.createdAt > since) return said("reviewAgain", ticket.parent, name(board, ticket.creator));
+  return said("back");
+}
+
+/**
+ * Whether a note written at `at` was written in the call whose context `actor` has saved on `ticket`: a call is
+ * recorded on its ticket when it ends, so the first call of the actor recorded after the note is the one it was
+ * written in.
+ */
+function writtenIn(ticket, actor, at) {
+  const run = ticket.snapshots?.[actor]?.run;
+  const first = (ticket.calls ?? []).filter((call) => call.actor === actor && typeof call.at === "string" && call.at > at).sort((a, b) => a.at.localeCompare(b.at))[0];
+  return Boolean(run) && first?.run === run;
+}
 
 const byteLength = (text) => new TextEncoder().encode(text).length;
 const joined = (items) => (items.length < 3 ? items.join(" and ") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`);
@@ -185,9 +281,13 @@ function header(board, ticket) {
   return parts.join("; ");
 }
 
-/** A ticket whole: its header, its title and description as board text, and its notes (all, or those after `since`). */
+/**
+ * A ticket whole: its header, its title and description as board text, and its notes (all, or those after `since`).
+ * The title is under its name, and the description as written: a ticket a team created holds its parts each under
+ * its name (`ticketText`).
+ */
 function ticketParts(board, ticket, { heading, notes = ticket.notes ?? [], notesHeading = `Notes on ${ticket.id}` } = {}) {
-  const parts = [plain(`## ${heading}\n${header(board, ticket)}.`), quoted("Its title and description:", ticket.id, `${ticket.title}\n\n${ticket.description ?? ""}`)];
+  const parts = [plain(`## ${heading}\n${header(board, ticket)}.`), quoted("Its title and description:", ticket.id, `Title: ${ticket.title}\n${ticket.description ?? ""}`)];
   if (notes.length) parts.push(quoted(`${notesHeading}, oldest first:`, ticket.id, notesText(board, notes)));
   return parts;
 }
@@ -240,12 +340,13 @@ function placeText(place, ticket) {
 
 /** How a call on a ticket finishes: the verdicts the actor may give as the ticket stands, asking, and creating. */
 function finishText(board, state, ticket, actor, { ask = true, verdicts = VERDICTS } = {}) {
-  const allowed = state ? allowedActions(board, state, state.tickets.find((item) => item.id === ticket.id) ?? ticket, actor.id).filter((type) => verdicts.includes(type)) : [];
+  const open = state ? allowedActions(board, state, state.tickets.find((item) => item.id === ticket.id) ?? ticket, actor.id) : [];
+  const allowed = open.filter((type) => verdicts.includes(type));
   const special = ticket.type === "review" ? REVIEW_VERDICT_TEXT : ticket.type === "merge" ? MERGE_VERDICT_TEXT : {};
   const lines = ["## How you finish", `End with ticket_finish on ${ticket.id}, with one verdict:`];
   for (const type of allowed) lines.push(`- ${(special[type] ?? VERDICT_TEXT[type])(ticket, board)}`);
   if (!allowed.length) lines.push("- (none is open to you as the ticket stands: read it again with board_read)");
-  if (ask && ticket.creator !== actor.id) lines.push(`If you need its creator, ${name(board, ticket.creator)}, to decide something, call ticket_ask with your question instead: the ticket goes to them and comes back to you with the answer.`);
+  if (ask && ticket.creator !== actor.id && (!state || open.includes("ask"))) lines.push((ticket.type === "review" ? ASK_TEXT.review : ASK_TEXT.ticket)(name(board, ticket.creator)));
   lines.push(...createText(board, actor));
   lines.push("Use ticket_note for what the next reader must know, and kind `drift` when you did something other than what was asked.");
   lines.push(MESSAGE_TEXT.ends);
@@ -260,6 +361,9 @@ function createText(board, actor) {
 
 /** The notes after `since` (all when null), or every note when `since` is undefined. */
 const notesSince = (notes, since) => (since ? notes.filter((note) => typeof note.at === "string" && note.at > since) : notes);
+
+/** The notes a resumed call did not have: those written since its context was saved. */
+const sinceText = (board, ticket, since) => (since.length ? quoted("The notes written since you last had it, oldest first:", ticket.id, notesText(board, since)) : plain("No note was written on it since you last had it."));
 
 /** The drift notes on a ticket and the tickets under it. */
 function driftParts(board, ticket, children) {
@@ -314,7 +418,7 @@ function boardPart(board, state) {
   const waiting = state.tickets.filter((ticket) => roleOf(ticket.column) === "user-review").length;
   if (waiting) lines.push(`${waiting} wait for the person in ${columnName(board, "user-review")}.`);
   if (closed.length) lines.push("Closed last:", ...closed.map((ticket) => `- ${ticket.id}, ${ticket.type}, ${columnName(board, ticket.column)}: ${oneLine(ticket.title)}`));
-  lines.push("Read more with board_read: a ticket whole with `ticket`, closed tickets by words with `search` (what was turned down before, and why).");
+  lines.push("Read more with board_read: a ticket whole with `ticket`, closed tickets by words with `search` (what was cancelled before, and why).");
   return quoted("## The board now", "board", lines.join("\n"));
 }
 
@@ -347,7 +451,7 @@ export function messageFor(item, { board, state = null, ticket = null, parent = 
     kind = "idle";
     const columns = actor.creates?.length ? actor.creates.map((role) => columnName(board, role)).join(" or ") : null;
     parts = [
-      plain(`${opening}\n${KIND_TEXT.idle()}\nLook at the project and decide what comes next${columns ? `: create 1 to 3 tickets with ticket_create in ${columns}, each with what, why, and the motivation written in it` : ""}. If nothing is worth doing now, create nothing.`),
+      plain(`${opening}\n${KIND_TEXT.idle()}\nLook at the project and decide what comes next${columns ? `: create 1 to 3 stories with ticket_create in ${columns}` : ""}. If nothing is worth doing now, create nothing.`),
       plain(MESSAGE_TEXT.boardText),
       state ? boardPart(board, state) : null,
       placeText(place, ticket),
@@ -355,16 +459,16 @@ export function messageFor(item, { board, state = null, ticket = null, parent = 
     ];
   } else if (item.kind === "review") {
     kind = "review";
-    const where = roleOf(ticket.column);
-    const came = where === "feedback"
-      ? `${KIND_TEXT.feedback(ticket)} It was turned down, or someone asks you something. Read the notes and decide: correct it and reopen it, add or split tickets under its parent, cancel it, or, when what was found changes what the story delivers, write that on the parent as drift.`
-      : `${ticket.type === "merge" ? KIND_TEXT.merge(ticket, parent) : KIND_TEXT.resolved(ticket)} The work you asked for is done. ${place?.verify && place.branch ? MESSAGE_TEXT.reviewHere : MESSAGE_TEXT.reviewHow}`;
+    // A creator's review is of its own ticket, back in Feedback or else in Resolved.
+    const back = cameBackAs(board, state, { ...ticket, creator: actor.id, column: roleOf(ticket.column) === "feedback" ? "feedback" : "resolved" }, actor.id, resume?.since ?? null);
+    const how = place?.verify && place.branch ? MESSAGE_TEXT.reviewHere : MESSAGE_TEXT.reviewHow;
+    const came = back.kind === "feedback" ? back.text : back.kind === "waited" ? `${back.text} ${how}` : `${back.text} The work you asked for is done. ${how}`;
     const since = resume ? notesSince(ticket.notes ?? [], resume.since) : null;
     parts = [
-      plain(`${opening}\n${came}`),
+      plain(`${opening}\n${came}${resume ? `\n${MESSAGE_TEXT.resumed}` : ""}`),
       plain(MESSAGE_TEXT.boardText),
       ...(resume
-        ? [plain(`## ${ticket.id}: what came back\n${header(board, ticket)}.`), since.length ? quoted(`The notes written since you created it, oldest first:`, ticket.id, notesText(board, since)) : plain("No note was written on it since you created it.")]
+        ? [plain(`## ${ticket.id}: what came back\n${header(board, ticket)}.`), sinceText(board, ticket, since)]
         : ticketParts(board, ticket, { heading: `The ticket ${ticket.id}` })),
       ...driftParts(board, ticket, children),
       childrenPart(board, ticket, children),
@@ -375,20 +479,11 @@ export function messageFor(item, { board, state = null, ticket = null, parent = 
   } else if (resume) {
     kind = "answered";
     const since = notesSince(ticket.notes ?? [], resume.since);
-    // A peer review's question is written by its reviewer, neither the ticket's creator nor the team called; an
-    // answer to a question by the ticket's creator, after the team's question, the last of its notes before its
-    // context was saved; any other reopen is a ticket that came back with a note.
-    const reviewed = since.some((note) => note.kind === "question" && note.actor !== ticket.creator && note.actor !== actor.id);
-    const before = resume.since ? (ticket.notes ?? []).filter((note) => !(typeof note.at === "string" && note.at > resume.since)) : [];
-    const asked = before.findLast((note) => note.actor === actor.id)?.kind === "question";
-    const back = since.findLast((note) => note.kind === "reopen");
-    const again = item.kind === "take" ? cameBack(state, ticket, actor.id) : null;
-    const line = again ? KIND_TEXT.checkAgain(ticket, again.ids, again.filed) : reviewed ? KIND_TEXT.reviewed(ticket) : !asked && back ? KIND_TEXT.reopened(ticket, name(board, back.actor)) : KIND_TEXT.answered(ticket);
     parts = [
-      plain(`${opening}\n${line}`),
+      plain(`${opening}\n${cameBackAs(board, state, ticket, actor.id, resume.since).text}\n${MESSAGE_TEXT.resumed}`),
       plain(MESSAGE_TEXT.boardText),
       plain(`## ${ticket.id}: what came back\n${header(board, ticket)}.`),
-      since.length ? quoted("The notes written since you handed it over, oldest first: the answer, or the review's notes.", ticket.id, notesText(board, since)) : plain("No note was written on it since you handed it over: read it again with board_read."),
+      sinceText(board, ticket, since),
       placeText(place, ticket),
       finishText(board, state, ticket, actor),
     ];

@@ -1,14 +1,16 @@
 // A board's settings window: the directory it works in (with the folder picker) and the command its work folders are
-// set up with, the human in the loop, the limit of stories waiting for the person, the limit of tries without a
-// verdict, and the workflow each team runs. A board of the user's own also has its name and its columns' names (a
-// column's role is fixed), and Delete; a new board is made from board.js's default columns and actors, and is created
-// by Confirm. A predefined board shows its definition
-// read-only, with Duplicate, and its settings stay the user's to change. The rules check the definition here first
-// (normalizeBoard), so their sentences show before anything is sent; the server checks it again.
+// set up with, how many teams it has at work at once, the human in the loop, the limit of stories waiting for the
+// person, the limit of tries without a verdict, and the workflow each team runs. A board of the user's own also has
+// its name and its columns' names (a column's role is fixed), and Delete; a new board starts from the predefined
+// Software development board (its columns, teams and their workflows, and settings), and is created by Create. A
+// predefined board shows its definition read-only, with Duplicate, and its settings stay the user's to change. The
+// rules check the definition here first (normalizeBoard), so their sentences show before anything is sent; the server
+// checks it again. The directory is looked at at every save: a folder with files that is not a repository is a
+// question (`saveWithFolder`), and the board makes it one only on yes; a computer without git is told so.
 import { request } from "/api.js";
 import { builtinNote } from "/boards.js";
-import { boardUrl, call, deleteBoard, refreshBoard, refusalOf } from "/board-client.js";
-import { boardFromSettings, newBoard, settingsFrom } from "/board-display.js";
+import { boardUrl, call, deleteBoard, inspectFolder, makeRepository, refreshBoard, refusalOf } from "/board-client.js";
+import { NEW_BOARD_FROM, boardFromSettings, newBoard, saveWithFolder, settingsFrom } from "/board-display.js";
 import { LIMITS, normalizeBoard } from "/board.js";
 import { confirmDialog } from "/dialog.js";
 import { folderField } from "/folder-picker.js";
@@ -54,7 +56,11 @@ export async function openBoardSettings(id) {
       const answer = await call("GET", boardUrl(id));
       if (!answer.ok) throw new Error(refusalOf(answer));
       board = answer.body;
-    } else board = newBoard();
+    } else {
+      const listed = await call("GET", "/api/boards");
+      if (!listed.ok) throw new Error(refusalOf(listed));
+      board = newBoard(listed.body.boards.find((item) => item.id === NEW_BOARD_FROM) ?? null);
+    }
     workflows = (await request("GET", "/api/workflows")).workflows;
   } catch (error) {
     delete body.dataset.loading;
@@ -87,7 +93,8 @@ function workflowSelect(workflows, value) {
   return select;
 }
 
-function showForm(win, body, board, workflows) {
+/** The form, with `notice`, lines said at once under it. */
+function showForm(win, body, board, workflows, notice = []) {
   const own = !board.builtin;
   const form = element("form", "provider-form board-settings");
   form.addEventListener("submit", (event) => event.preventDefault());
@@ -112,7 +119,7 @@ function showForm(win, body, board, workflows) {
   // Not a label: the field holds buttons too.
   const where = element("div", "board-field");
   folder.input.setAttribute("aria-label", "Directory");
-  where.append(element("span", "board-field-label", "Directory"), folder.element, element("span", "provider-form-note", "The repository the board works in: a folder with code of yours, or an empty one, which the board makes a repository. Teams work on branches of its checked-out branch."));
+  where.append(element("span", "board-field-label", "Directory"), folder.element, element("span", "provider-form-note", "The repository the board works in: a folder with code of yours, or an empty one, which the board makes a repository. A folder with files that is not a repository is made one only if you say so. Teams work on branches of its checked-out branch."));
   form.append(where);
   // The command every work folder is set up with, beside the directory it is run on.
   const setup = element("input");
@@ -124,13 +131,22 @@ function showForm(win, body, board, workflows) {
   const setupLabel = element("label", "", "Setup command");
   setupLabel.append(setup, element("span", "provider-form-note", "Run once in each work folder the board makes for a ticket, before the first team works there, such as npm ci. It runs with a shell, in that folder, as LittleWhale runs. It must change no file git lists: what it makes belongs in the project's .gitignore, or the folder is not used."));
   form.append(setupLabel);
+  // How many teams it calls at once.
+  const concurrency = element("input");
+  concurrency.type = "number";
+  concurrency.min = "1";
+  concurrency.max = String(LIMITS.concurrency);
+  concurrency.value = String(board.settings.concurrency);
+  const concurrencyLabel = element("label", "", "Teams at work at once");
+  concurrencyLabel.append(concurrency, element("span", "provider-form-note", `How many teams the board calls at the same time, from 1 to ${LIMITS.concurrency}. A model served by this computer may answer each more slowly when two ask at once.`));
+  form.append(concurrencyLabel);
 
   // The person.
   const loop = element("input");
   loop.type = "checkbox";
   loop.checked = board.settings.humanInTheLoop;
   const loopLabel = element("label", "swarm-check board-check");
-  loopLabel.append(loop, element("span", "", "Human in the loop: a story its creator approved waits in User review for you to approve or reject"));
+  loopLabel.append(loop, element("span", "", "Human in the loop: a story its creator approved waits in User review for you to approve or send back"));
   const reviewLimit = element("input");
   reviewLimit.type = "number";
   reviewLimit.min = "1";
@@ -145,7 +161,7 @@ function showForm(win, body, board, workflows) {
   retryLimit.placeholder = "No limit";
   retryLimit.value = board.settings.retryLimit === null ? "" : String(board.settings.retryLimit);
   const retryLabel = element("label", "", "Tries of a ticket without a verdict");
-  retryLabel.append(retryLimit, element("span", "provider-form-note", "Empty: tried again without limit. Past the limit, the ticket goes to Feedback."));
+  retryLabel.append(retryLimit, element("span", "provider-form-note", "Empty: tried again without limit. Past the limit, the ticket stays where it is, offered to no team, and the board says so."));
   const syncLoop = () => (reviewLimit.disabled = !loop.checked);
   loop.addEventListener("change", syncLoop);
   syncLoop();
@@ -203,6 +219,7 @@ function showForm(win, body, board, workflows) {
     humanInTheLoop: loop.checked,
     reviewLimit: reviewLimit.value,
     retryLimit: retryLimit.value,
+    concurrency: concurrency.value,
     folder: folder.input.value,
     setup: setup.value,
   });
@@ -225,16 +242,34 @@ function showForm(win, body, board, workflows) {
 
   form.addEventListener("submit", async () => {
     say([]);
-    let answer;
+    // The request, once the rules accept the definition here.
+    let request;
     if (own) {
       const definition = boardFromSettings(board, values());
       const checked = normalizeBoard(definition, { workflowIds: new Set(workflows.map((workflow) => workflow.id)) });
       if (!checked.board) return say(checked.problems);
-      answer = await call(board.id ? "PUT" : "POST", board.id ? boardUrl(board.id) : "/api/boards", definition).catch((error) => ({ ok: false, status: 0, body: { error: error.message } }));
-    } else {
-      answer = await call("PUT", `${boardUrl(board.id)}/settings`, settingsFrom(board, values())).catch((error) => ({ ok: false, status: 0, body: { error: error.message } }));
-    }
+      request = board.id ? ["PUT", boardUrl(board.id), definition] : ["POST", "/api/boards", definition];
+    } else request = ["PUT", `${boardUrl(board.id)}/settings`, settingsFrom(board, values())];
+    // The folder is asked about before anything is saved, and made a repository, on yes, once the board is saved.
+    const { stop, saved: answer, failure } = await saveWithFolder({
+      folder: folder.input.value,
+      id: board.id ?? null,
+      inspect: inspectFolder,
+      confirm: confirmDialog,
+      save: () => call(...request).catch((error) => ({ ok: false, status: 0, body: { error: error.message } })),
+      make: makeRepository,
+    });
+    if (stop) return say([stop]);
     if (!answer.ok) return say([refusalOf(answer)]);
+    if (failure) {
+      document.dispatchEvent(new Event("boards-changed"));
+      // A new board exists now: its form becomes the board's own, so that a second Create makes no second board.
+      if (!board.id) {
+        setWindowTitle(win, `Settings of ${answer.body.name}`);
+        showForm(win, body, answer.body, workflows, [failure]);
+      } else say([failure]);
+      return;
+    }
     document.dispatchEvent(new Event("boards-changed"));
     if (board.id) refreshBoard(board.id);
     closeWindow(win.dataset.windowId);
@@ -246,4 +281,5 @@ function showForm(win, body, board, workflows) {
 
   if (!own) builtinNote(form, board);
   body.replaceChildren(form);
+  say(notice);
 }

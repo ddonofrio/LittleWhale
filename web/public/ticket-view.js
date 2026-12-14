@@ -1,11 +1,13 @@
 // A ticket's window: its id, type, column, title, and who has it; the actions the rules let the person take on it as
-// buttons (Approve and Reject first when it waits in User review; a rejection asks for a note), with its moves in a
-// "Move to" menu; its description as Markdown; its parent, children, dependencies, and the tickets that wait for it
+// buttons, each saying where the ticket goes (Approve and "Send back to <creator>" first when it waits in User review;
+// a send-back asks for the person's questions and opinion, and the answer to a team's questions is "Answer"), with
+// its moves in a "Move to" menu; its description, its four parts (Story, Builds, Not touched, Accepted when, and the
+// Evidence) each under its label, and any other text as Markdown; its parent, children, dependencies, and the tickets that wait for it
 // as links that open their own windows; its notes in order, with who wrote each and when, a drift and a question
 // standing out; and its calls, each with its team, whether it started fresh or resumed, its tokens and cost, opening
 // its run. It follows its board (board-client.js), so it is drawn again whenever the board changes.
 import { readTicket, sendAction, watchBoard } from "/board-client.js";
-import { actionBody, callView, cardOf, columnName, noteView, ticketActions, ticketLinks } from "/board-display.js";
+import { actionBody, callView, cardOf, columnName, noteView, storyParts, ticketActions, ticketLinks } from "/board-display.js";
 import { confirmDialog, formDialog } from "/dialog.js";
 import { renderMarkdown } from "/markdown.js";
 import { openMenu } from "/menu.js";
@@ -34,10 +36,12 @@ export async function perform(boardId, ticket, entry, board) {
     if (!yes) return null;
   }
   if (entry.note) {
+    // An action that sends the ticket to someone says to whom in its own words (`entry.dialog`).
+    const words = entry.dialog ?? { title: `${entry.label}: ${ticket.id}`, text: entry.action === "note" ? `A note on “${ticket.title}”.` : `Say why, in a note on “${ticket.title}”: it is kept with the ticket.`, field: "Note" };
     const values = await formDialog({
-      title: `${entry.label}: ${ticket.id}`,
-      text: entry.action === "note" ? `A note on “${ticket.title}”.` : `Say why, in a note on “${ticket.title}”: ${entry.action === "user-reject" ? "it goes back to whoever created it" : `it is kept with the ticket`}.`,
-      fields: [{ name: "note", label: "Note", multiline: true, required: true, maxLength: LIMITS.note }],
+      title: words.title,
+      text: words.text,
+      fields: [{ name: "note", label: words.field, multiline: true, required: true, maxLength: LIMITS.note }],
       confirm: entry.label,
     });
     if (!values) return null;
@@ -93,7 +97,7 @@ export function openTicket(boardId, ticketId) {
     body.querySelector(".ticket-who").classList.toggle("waits", shown.waits);
 
     // The actions: buttons, the moves in one menu.
-    const entries = ticketActions(board, state, ticket);
+    const entries = ticketActions(board, state, ticket, text?.notes);
     const actions = body.querySelector(".ticket-actions");
     const buttons = entries.filter((entry) => entry.action !== "move").map((entry) => {
       const button = element("button", `form-button${entry.primary ? " primary" : ""}`, entry.label);
@@ -143,9 +147,21 @@ export function openTicket(boardId, ticketId) {
     const description = body.querySelector(".ticket-description");
     description.replaceChildren(element("h4", "", "Description"));
     if (text?.description) {
-      const markdown = element("div", "ticket-markdown");
-      markdown.append(renderMarkdown(text.description));
-      description.append(markdown);
+      const { before, parts } = storyParts(text.description);
+      if (before) {
+        const markdown = element("div", "ticket-markdown");
+        markdown.append(renderMarkdown(before));
+        description.append(markdown);
+      }
+      if (parts.length) {
+        const list = element("dl", "ticket-parts");
+        for (const part of parts) {
+          const value = element("dd", "ticket-markdown");
+          value.append(renderMarkdown(part.text));
+          list.append(element("dt", "", part.label), value);
+        }
+        description.append(list);
+      }
     } else description.append(element("p", "provider-form-note", text ? "No description." : "Loading…"));
     const notes = body.querySelector(".ticket-notes");
     notes.replaceChildren(...(text?.notes ?? []).map((note) => {

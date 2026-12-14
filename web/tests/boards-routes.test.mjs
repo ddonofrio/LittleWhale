@@ -1,13 +1,15 @@
 // The boards' routes (web/boards-api.mjs) as the server serves them, on a temporary home folder and a free port.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { defaultBoard } from "../public/board.js";
+import { NEW_BOARD_FROM, boardFromSettings, newBoard } from "../public/board-display.js";
 
 let home;
 let server;
@@ -149,6 +151,103 @@ test("a board is started, paused, and resumed, and the signature follows", async
   assert.equal((await ownBoards()).find((board) => board.id === id).summary.paused, true);
   assert.equal((await call("POST", `/api/boards/${id}/resume`)).body.paused, false);
   assert.equal((await call("POST", "/api/boards/00000000-0000-4000-8000-000000000000/pause")).status, 404);
+});
+
+test("a new board starts from the predefined Software development board and has every setting it has", async () => {
+  const predefined = (await call("GET", "/api/boards")).body.boards.find((board) => board.id === NEW_BOARD_FROM);
+  assert.ok(predefined?.builtin, "the predefined board a new board starts from");
+  const fresh = newBoard(predefined);
+  const values = { name: "From the form", workflows: {}, humanInTheLoop: true, reviewLimit: "5", retryLimit: "", concurrency: "3", folder: "", setup: "" };
+  const added = await call("POST", "/api/boards", boardFromSettings(fresh, values));
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  const made = (await call("GET", `/api/boards/${added.body.id}`)).body;
+  assert.deepEqual(Object.keys(made.settings).toSorted(), Object.keys(predefined.settings).toSorted());
+  assert.equal(made.settings.concurrency, 3);
+  assert.deepEqual(made.columns, predefined.columns);
+  assert.deepEqual(made.types, predefined.types);
+  assert.deepEqual(made.actors.map((actor) => [actor.id, actor.workflowId]), predefined.actors.map((actor) => [actor.id, actor.workflowId]), "every team with the predefined board's workflow");
+  assert.equal(made.source.folder, "");
+});
+
+/** A folder of the person's with files in it and no repository, in a temporary folder of its own. */
+async function folderWithFiles() {
+  const directory = join(await realpath(await mkdtemp(join(tmpdir(), "littlewhale-make-"))), "site");
+  await mkdir(join(directory, "src"), { recursive: true });
+  await writeFile(join(directory, "index.html"), "<p>Hi</p>\n");
+  await writeFile(join(directory, "src", "app.js"), "console.log(1);\n");
+  return directory;
+}
+const gitIn = (cwd, ...args) => execFileSync("git", args, { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }, encoding: "utf8" }).trim();
+
+test("a folder is inspected before it is given to a board: one with files says what it holds", async () => {
+  const directory = await folderWithFiles();
+  try {
+    const found = await call("POST", "/api/boards/directory", { folder: directory });
+    assert.equal(found.status, 200);
+    assert.deepEqual(found.body, { kind: "files", count: 2, entries: ["index.html", "src"] });
+    const empty = join(dirname(directory), "empty");
+    await mkdir(empty);
+    assert.deepEqual((await call("POST", "/api/boards/directory", { folder: empty })).body, { kind: "empty" });
+    assert.deepEqual((await call("POST", "/api/boards/directory", { folder: join(dirname(directory), "none") })).body, { kind: "missing" });
+    assert.equal((await call("POST", "/api/boards/directory", { folder: "" })).status, 400);
+    assert.equal((await call("POST", "/api/boards/directory", {})).status, 400);
+    assert.equal((await call("GET", "/api/boards/directory")).status, 404);
+  } finally {
+    await rm(dirname(directory), { recursive: true, force: true });
+  }
+});
+
+test("a board's folder with files is made a repository only when asked: its files the first commit, the rules the second", async () => {
+  const directory = await folderWithFiles();
+  try {
+    const id = (await call("POST", "/api/boards", { ...(await definition()), source: { folder: directory, base: "", setup: "" } })).body.id;
+    assert.equal((await call("POST", `/api/boards/${id}/directory`, {})).status, 400, "only make is asked for");
+    await assert.rejects(stat(join(directory, ".git")), { code: "ENOENT" }, "nothing is done before the person says yes");
+    const made = await call("POST", `/api/boards/${id}/directory`, { make: true });
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    assert.deepEqual(made.body, { made: true });
+    assert.deepEqual(gitIn(directory, "log", "--format=%s").split("\n").at(-1), "Start the repository with the files that were here");
+    const first = gitIn(directory, "rev-list", "--max-parents=0", "HEAD");
+    assert.deepEqual(gitIn(directory, "show", "--name-only", "--format=", first).split("\n").toSorted(), ["index.html", "src/app.js"]);
+    assert.equal(gitIn(directory, "rev-list", "--count", "HEAD"), "2", "the files, then the rules");
+    assert.equal(gitIn(directory, "branch", "--show-current"), "main");
+    assert.equal((await call("GET", `/api/boards/${id}/tickets`)).body.state.paused, true, "a board not started stays as it was");
+    const bare = (await call("POST", "/api/boards", await definition())).body.id;
+    const none = await call("POST", `/api/boards/${bare}/directory`, { make: true });
+    assert.equal(none.status, 409);
+    assert.match(none.body.error, /no directory/);
+  } finally {
+    await rm(dirname(directory), { recursive: true, force: true });
+  }
+});
+
+// The question as the server's pump asks it and the person answers it: Start finds a folder with files, the board
+// pauses with the question in its status, and making the repository through the board's route lets it go on.
+test("a started board whose folder holds files asks to make it a repository, and goes on once it is made", async () => {
+  const directory = await folderWithFiles();
+  try {
+    const id = (await call("POST", "/api/boards", { ...(await definition()), source: { folder: directory, base: "", setup: "" } })).body.id;
+    await call("POST", `/api/boards/${id}/actions`, { action: "create", ticketType: "story", title: "Story", column: "backlog" });
+    assert.equal((await call("POST", `/api/boards/${id}/resume`)).status, 200);
+    const pump = async () => (await call("GET", `/api/boards/${id}/tickets`)).body.pump;
+    const until = async (check, what) => {
+      for (let n = 0; n < 200; n += 1) {
+        const found = await pump();
+        if (check(found)) return found;
+        await new Promise((done) => setTimeout(done, 25));
+      }
+      assert.fail(`Timed out waiting for ${what}: ${JSON.stringify(await pump())}`);
+    };
+    const asked = await until((found) => found?.problem?.ask === "make", "the question");
+    assert.deepEqual(asked.problem, { message: `${directory} holds files and is not a git repository. Make it one, or choose another folder.`, ask: "make", folder: directory });
+    assert.equal(asked.paused, true);
+    assert.deepEqual((await call("POST", `/api/boards/${id}/directory`, { make: true })).body, { made: true });
+    assert.equal(gitIn(directory, "rev-list", "--count", "HEAD"), "2");
+    // Resumed: the question is gone, whatever the board meets next.
+    await until((found) => found?.problem?.ask !== "make", "the board to go on");
+  } finally {
+    await rm(dirname(directory), { recursive: true, force: true });
+  }
 });
 
 test("a copy of a board starts with no tickets, and a reset removes every board", async () => {

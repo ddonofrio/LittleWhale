@@ -35,11 +35,6 @@ export const NOTE_KINDS = ["note", "approval", "drift", "question", "answer", "r
 const WRITTEN_KINDS = ["note", "drift", "question", "answer"];
 /** The actions of actors: the architecture's table, and `move`, the human's drag of a card. */
 export const ACTIONS = ["create", "advance", "ask", "return", "approve", "reopen", "cancel", "note", "user-approve", "user-reject", "move"];
-/**
- * An action named `reject` is applied as an `ask`, only so that the tools, the pump, and the interface that still say
- * `reject` keep working until they say `ask`: this goes with the next change of those (wave 2 of the boards' maxims).
- */
-const asAsk = (action) => (action?.type === "reject" ? { ...action, type: "ask" } : action);
 /** The server's own actions: what follows by itself where the server must act. Never offered to agents. */
 export const SYSTEM_ACTIONS = ["take", "branch", "merge-done", "merge-ticket", "merge-held", "snapshot", "attempt", "call"];
 /** The ticket types that get a peer review when they advance. */
@@ -628,8 +623,7 @@ function decideSystem(board, state, ticket, actor, action) {
  * person decides on User review and moves a card by hand. A ticket's holder may also ask its creator (`holds`), and a
  * creator may not approve a ticket that waits for tickets not in its branch.
  */
-export function decide(board, state, ticket, actor, given) {
-  const action = asAsk(given);
+export function decide(board, state, ticket, actor, action) {
   const found = asActor(board, actor);
   const actorId = typeof actor === "string" ? actor : actor?.id;
   if (SYSTEM_ACTIONS.includes(action.type)) {
@@ -1094,9 +1088,8 @@ const VERDICTS = ["advance", "ask", "return", "approve", "reopen", "cancel", "us
  * `merge-done` or `merge-ticket`), `merge-waits` (a done ticket's parent has no branch yet: cut it and answer
  * `branch` on the parent), and `told`.
  */
-export function apply(board, state, given) {
-  if (!isObject(given) || typeof given.type !== "string") return { refusal: REFUSALS.malformed("board") };
-  const action = asAsk(given);
+export function apply(board, state, action) {
+  if (!isObject(action) || typeof action.type !== "string") return { refusal: REFUSALS.malformed("board") };
   const { type } = action;
   if (!ACTIONS.includes(type) && !SYSTEM_ACTIONS.includes(type)) return { refusal: REFUSALS.unknownAction(type) };
   // Every action a run acts carries the run (`run`, a run's id), which the tickets it creates record.
