@@ -18,6 +18,7 @@ import { importDsh } from "../../engine/runtime/dsh.mjs";
 import {
   ADJUSTER_SCHEMA,
   MATTERS_SCHEMA,
+  NAMES_SCHEMA,
   ROLES,
   adjusterFirstMessage,
   adjusterRoundMessage,
@@ -25,6 +26,8 @@ import {
   judgeSchema,
   judgementFrom,
   mattersMessage,
+  namesMessage,
+  namesRefusal,
   prepareJudgeFolder,
   prepareMattersFolder,
   withSchema,
@@ -352,4 +355,29 @@ test("the adjuster's messages: the first names the models, the next gives the ro
   const next = adjusterRoundMessage({ round: 2, nearness: 0.61234, best: 0.5, band: 0.05, failures: 1.5, bestFailures: 2 });
   assert.equal(next, "Round 2 is measured.\nProblems trained on: nearness 0.61 (the best before it: 0.50; the noise band: 0.05), tool failures 1.5 (the best before it: 2).\nrounds/2/ holds its runs. version/ holds the best version. Make the next change.");
   assert.doesNotMatch(next, /kept|better|won/);
+});
+
+test("the judge's check of a change answers whether it names a problem, and where, in the subset the engine enforces", () => {
+  assertObjectJsonSchema(NAMES_SCHEMA);
+  assert.deepEqual(NAMES_SCHEMA.required, ["names", "where"]);
+  assert.equal(validateJsonSchemaValue(NAMES_SCHEMA, { names: true, where: "a lantern" }).ok ?? true, true);
+  const message = namesMessage({ change: ["Check each file once."], problems: ["# A lantern\nMake a lantern."] });
+  assert.match(message, /What the change adds:\n<<<\nCheck each file once\.\n>>>/);
+  assert.match(message, /The problems:\n<<<\n# A lantern\nMake a lantern\.\n>>>/);
+  assert.match(message, /copy the change's own words/);
+});
+
+test("the judge's prompt says how to check a change for naming a problem", async () => {
+  const { text } = await readPrompt("littlewhale/agents/training/judge.md");
+  assert.match(text, /names one of the problems/);
+  assert.match(text, /`where`/);
+});
+
+test("the refusal of a change the judge flags quotes only the change's words", () => {
+  const change = ["Before you finish, build the Lantern with three wicks.", "Check every file you wrote."];
+  assert.equal(namesRefusal("the lantern with three wicks", change), "Your change names a particular problem or its answer: 'the Lantern with three wicks'. Name the agent's job in its place, never this set's kind of work, one problem or its answer.");
+  // The judge's words are not in the change (it quoted the problem): the change's own line that shares most with them.
+  const quoted = namesRefusal("a glass lantern of seven wicks", change);
+  assert.match(quoted, /'Before you finish, build the Lantern with three wicks\.'/);
+  assert.doesNotMatch(quoted, /glass|seven/);
 });

@@ -1,0 +1,509 @@
+// The trainer's loop (web/trainer.mjs), with a stand-in place and stand-in roles: round 0, the adjuster's folder and
+// session, a change refused and sent back, a win confirmed before it becomes the best, the stops, the closing measure,
+// and a training resumed at its first unfinished step. A run's output says a score; the stand-in judge marks that many
+// of eight matters whole. Every model is invented. The same loop on the engine and its scripted model is in
+// e2e/training.e2e.mjs.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join, relative, sep } from "node:path";
+import { test } from "node:test";
+import { addedTexts, createTrainer, nowText, traceText } from "../trainer.mjs";
+import { NAMES_SCHEMA, adjusterFirstMessage } from "../training-roles.mjs";
+import { createTraining, readRounds, readTraining, trainingDir } from "../training-store.mjs";
+
+const MATTERS = 8;
+const model = (id, name) => ({ key: `invented/${id}`, providerId: "invented", providerName: "Invented", modelId: id, name, vendor: "Invented", effort: null });
+const MODELS = { trained: model("small", "Invented Small"), reference: model("strong", "Invented Strong"), judge: model("judge", "Invented Judge"), adjuster: model("adjuster", "Invented Adjuster") };
+const FAKE_ENGINE = { options: () => [], presets: () => [], tools: () => [], check: () => ({ ok: true, problems: [] }), sessions: async () => [], removeSession: async () => {} };
+const GENERAL = ["You make what is asked in the folder you are given. Check every file you wrote before you finish. Make it better, at level 1 2 3 4 5 6 7 8. A fluke. Add a note."];
+
+/** The place's items: one agent leading its node, in a workflow from the user to it. */
+function placeItems() {
+  const agent = { id: randomUUID(), name: "Lamp maker", description: "", toolDescription: "Makes what is asked.", models: [], prompts: [{ text: "You make what is asked, in the folder you are given." }], tools: ["vendor/deepseek-harness/files/read.json"] };
+  const memory = { fullContext: "none", compactedContext: "none", dialogue: "none", episodic: "none", plans: "none" };
+  const swarm = { id: randomUUID(), name: "Solo", agents: [{ agentId: agent.id, startOnLaunch: true, memory }], switchModel: false, switchEffort: false, subagents: { enabled: false, agentIds: [], parallel: 1, serial: 4 }, messaging: false };
+  const harness = { id: randomUUID(), name: "Maker", swarmIds: [swarm.id], options: {}, agentOptions: {} };
+  const workflow = {
+    id: randomUUID(),
+    name: "Lamps",
+    startId: "u",
+    nodes: [
+      { id: "u", kind: "user", label: "User", x: 0, y: 0 },
+      { id: "h", kind: "harness", harnessId: harness.id, label: "Maker", x: 200, y: 0 },
+    ],
+    edges: [
+      { from: "u", to: "h" },
+      { from: "h", to: "u" },
+    ],
+  };
+  return { workflows: [workflow], harnesses: [harness], swarms: [swarm], agents: [agent], prompts: new Map() };
+}
+
+/** A problem set of two lamps in the home: the desk lamp trained on, the porch lamp kept aside. */
+async function writeSet(home) {
+  const folder = join(home, "problem-sets", "lamps");
+  const problems = { desk: "# A desk lamp\nMake a desk lamp that lights a desk.", porch: "# A porch lamp\nMake a porch lamp that lights a porch at night." };
+  for (const [dir, text] of Object.entries(problems)) {
+    await mkdir(join(folder, "problems", dir), { recursive: true });
+    await writeFile(join(folder, "problems", dir, "problem.md"), `${text}\n`);
+  }
+  const set = { name: "Lamps", kind: "Lamps that light a room.", arrives: { on: "message" }, problems: [{ dir: "desk", name: "A desk lamp", side: "train" }, { dir: "porch", name: "A porch lamp", side: "aside" }] };
+  await writeFile(join(folder, "set.json"), JSON.stringify(set));
+}
+
+/** The level a version's prompt asks for ("level N"), 2 when it names none. */
+const levelOf = (prompt) => Number(/level (\d)/.exec(prompt ?? "")?.[1] ?? 2);
+/** The index of a run, from its folder. */
+const indexOf = (folder) => Number(basename(folder));
+/** A run's score: the reference does every matter; a version its level, one more on every second run (the noise). */
+function defaultScore({ candidate, folder }) {
+  if (!candidate) return MATTERS;
+  return Math.min(MATTERS, levelOf(candidate.version.prompt) + (indexOf(folder) % 2 === 0 ? 1 : 0));
+}
+
+/** Writes the trained agent's prompt in the adjuster's version/. */
+async function edit(folder, prompt) {
+  await writeFile(join(folder, "version", "prompt.md"), prompt);
+}
+const BASE_PROMPT = "You make what is asked, in the folder you are given.";
+const answer = { reason: "The model stops early.", expect: "More of the work is done." };
+
+/**
+ * A trainer over a home with the lamps, its stand-ins recording every call. `adjust(input, call)` is the adjuster:
+ * it edits `input.folder`'s version/ and answers.
+ */
+async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () => ({ names: false, where: "" }), onRun = async () => {} } = {}) {
+  const home = await mkdtemp(join(tmpdir(), "littlewhale-trainer-"));
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }));
+  await writeSet(home);
+  const items = placeItems();
+  const calls = { place: [], roles: [], adjuster: [] };
+  let trainer;
+  const place = async (input) => {
+    calls.place.push(input);
+    await onRun(input, trainer);
+    const scored = score(input);
+    if (typeof scored === "object") return { counted: false, stop: scored.stop };
+    const { folder } = input;
+    await mkdir(join(folder, "files"), { recursive: true });
+    await writeFile(join(folder, "output.md"), `# Answer\nscore ${scored}\n`);
+    await writeFile(join(folder, "trace.jsonl"), `${JSON.stringify({ sessionId: "s", type: "tool/call", data: { name: "read", arguments: "{}" } })}\n`);
+    await writeFile(join(folder, "failures.json"), "[]\n");
+    await writeFile(join(folder, "stats.json"), JSON.stringify({ cost: null, unanswered: { approvals: 0, questions: 0 } }));
+    return { counted: true, stop: null };
+  };
+  const role = async (input) => {
+    calls.roles.push(input);
+    if (input.role === "matterLister") return { answer: { matters: Array.from({ length: MATTERS }, (_, index) => ({ text: `Matter ${index + 1}`, in1: true, in2: true })) }, error: null, session: "lister", cost: null };
+    if (input.role === "judge" && input.schema === NAMES_SCHEMA) return { answer: names(input), error: null, session: "names", cost: null };
+    if (input.role === "judge") {
+      const score = Number(/score (\d+)/.exec(await readFile(join(input.folder, "judged", "output.md"), "utf8"))[1]);
+      const matters = Object.fromEntries(Array.from({ length: MATTERS }, (_, index) => [String(index + 1), { has: index < score ? "whole" : "none", repeated: 0 }]));
+      return { answer: { matters, beyond: [], remark: "It does less." }, error: null, session: "judge", cost: null };
+    }
+    calls.adjuster.push(input);
+    const answered = await adjust(input, calls.adjuster.length);
+    return { answer: answered, error: null, session: input.session ?? "adjuster-session", cost: null };
+  };
+  trainer = createTrainer({
+    home,
+    engine: async () => FAKE_ENGINE,
+    engineHome: home,
+    runtime: async () => ({ providers: [], listings: async () => ({}), modelSettings: {}, env: {}, mcpSecrets: {} }),
+    items: async () => items,
+    place,
+    role,
+    checkDefinition: async () => [],
+    general: async () => GENERAL,
+    random: () => 0,
+  });
+  const [workflow] = items.workflows;
+  const training = await createTraining(home, {
+    name: "Lamps",
+    setup: { workflowId: workflow.id, nodeId: "h", agentId: items.agents[0].id, models: MODELS, problemSet: "lamps", sides: { desk: "train", porch: "aside" }, rounds: 2, runs: 2, certainty: 50, patience: 2, atOnce: 1, ...setup },
+  });
+  const run = async () => {
+    await trainer.start(training.id);
+    await trainer.whenIdle(training.id);
+  };
+  const dir = trainingDir(home, training.id);
+  return { home, id: training.id, dir, items, calls, trainer, run, rounds: () => readRounds(home, training.id), training: () => readTraining(home, training.id) };
+}
+
+const exists = (path) => readdir(path).then(() => true, () => false);
+const placeCalls = (calls, part) => calls.place.filter((input) => input.folder.split(sep).join("/").includes(part));
+
+/** Every file of a folder, path → text. */
+async function allFiles(folder) {
+  const files = new Map();
+  for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) files.set(relative(folder, join(entry.parentPath, entry.name)).split(sep).join("/"), await readFile(join(entry.parentPath, entry.name), "utf8"));
+  }
+  return files;
+}
+
+test("round 0 runs the reference twice and judges version 0 twice", async (t) => {
+  const s = await setUp(t, { setup: { rounds: 1 }, adjust: async () => ({ ...answer, wanted: "Nothing yet." }) });
+  await s.run();
+  const references = s.calls.place.filter((input) => input.candidate === null);
+  assert.equal(references.length, 4, "two runs of each problem");
+  assert.ok(references.every((input) => input.reasoning === true && input.model.modelId === "strong"));
+  assert.equal(s.calls.roles.filter((input) => input.role === "matterLister").length, 2, "the matters are listed once per problem");
+  for (const problem of ["desk", "porch"]) {
+    for (const index of [1, 2]) {
+      const judged = JSON.parse(await readFile(join(s.dir, "runs", "0", problem, String(index), "judgements.json"), "utf8"));
+      assert.equal(judged.judgements.length, 2, "each run of version 0 judged twice");
+      const ceiling = JSON.parse(await readFile(join(s.dir, "reference", problem, String(index), "judgements.json"), "utf8"));
+      assert.equal(ceiling.judgements.length, 1, "each reference run judged once, for the ceiling");
+    }
+  }
+  const [zero] = await s.rounds();
+  assert.equal(zero.round, 0);
+  assert.equal(zero.best, 0);
+  assert.ok(zero.noise.nearness > 0, "the noise is measured");
+  assert.equal(zero.judgeFlips, 0);
+  const training = await s.training();
+  assert.equal(training.summary.reference.agreement, 1);
+  assert.equal(training.summary.reference.aside, 1);
+});
+
+test("the adjuster's folder holds no problem kept aside", async (t) => {
+  let seen;
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    adjust: async (input) => {
+      seen = await allFiles(input.folder);
+      return { ...answer, wanted: "Nothing yet." };
+    },
+  });
+  await s.run();
+  assert.ok(seen.has("problems/desk/problem.md"));
+  assert.ok(seen.has("problems/desk/reference-1/output.md"));
+  assert.ok(seen.has("rounds/0/desk/1/judgement.md"));
+  assert.ok(seen.has("version/prompt.md"));
+  assert.ok(seen.has("place/agent.md"));
+  for (const [path, text] of seen) {
+    assert.doesNotMatch(path, /porch/, path);
+    assert.doesNotMatch(text, /porch/i, `${path} names nothing of the problem kept aside`);
+  }
+});
+
+test("the adjuster's first message names the model under training and the reference", async (t) => {
+  const s = await setUp(t, { setup: { rounds: 1 }, adjust: async () => ({ ...answer, wanted: "Nothing yet." }) });
+  await s.run();
+  assert.equal(s.calls.adjuster[0].message, adjusterFirstMessage({ agent: "Lamp maker", workflow: "Lamps", model: MODELS.trained, reference: MODELS.reference }));
+  assert.match(s.calls.adjuster[0].message, /Invented Small \(Invented\)[\s\S]*Invented Strong \(Invented\)/);
+});
+
+test("the round's note does not say whether the change was kept", async (t) => {
+  const s = await setUp(t, {
+    setup: { rounds: 3, patience: 5 },
+    adjust: async (input, call) => {
+      await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level ${call === 1 ? 7 : 1}.\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  const [, kept, lost] = s.calls.adjuster.map((input) => input.message);
+  const lines = await s.rounds();
+  assert.equal(lines[1].best, 1, "round 1 was kept");
+  assert.equal(lines[2].best, 1, "round 2 was not");
+  for (const [note, round] of [[kept, 1], [lost, 2]]) {
+    assert.match(note, new RegExp(`^Round ${round} is measured\\.\\nProblems trained on: nearness \\d\\.\\d\\d \\(the best before it: \\d\\.\\d\\d; the noise band: \\d\\.\\d\\d\\), tool failures 0 \\(the best before it: 0\\)\\.\\nrounds/${round}/ holds its runs\\. version/ holds the best version\\. Make the next change\\.$`));
+    assert.doesNotMatch(note, /kept|won|confirmed|aside/);
+  }
+});
+
+test("a refused change goes back on the same session", async (t) => {
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    adjust: async (input, call) => {
+      await edit(input.folder, call === 1 ? `${BASE_PROMPT}\nCheck the porch.\n` : `${BASE_PROMPT}\nMake it better, at level 6.\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  const [first, second] = s.calls.adjuster;
+  assert.equal(first.session, null);
+  assert.equal(second.session, "adjuster-session", "the refusal goes back on the session the change came from");
+  assert.match(second.message, /^Your change was not taken:\n- Your change names something particular to the problems: 'porch'/);
+  assert.doesNotMatch(second.message, /A porch lamp|at night/);
+  const [, line] = await s.rounds();
+  assert.equal(line.version, 1);
+  assert.deepEqual(line.flags, [{ type: "word", words: "porch" }]);
+  assert.equal(line.refused.length, 1);
+  assert.match(await readFile(join(s.dir, "versions", "1", "prompt.md"), "utf8"), /level 6/);
+});
+
+test("the same folder twice ends the round with no change", async (t) => {
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    adjust: async (input, call) => {
+      if (call === 1) await writeFile(join(input.folder, "version", "plan.md"), "A plan.\n");
+      return answer;
+    },
+  });
+  await s.run();
+  assert.equal(s.calls.adjuster.length, 2);
+  assert.match(s.calls.adjuster[1].message, /version\/ has no file plan\.md/);
+  const [, line] = await s.rounds();
+  assert.equal(line.version, null);
+  assert.equal(line.refused.length, 2);
+  assert.match(line.noChange, /as it was refused/);
+  assert.equal(await exists(join(s.dir, "versions", "1")), false);
+  assert.equal(placeCalls(s.calls, "runs/1/").length, 0, "nothing is measured");
+});
+
+test("an answer's wanted is on the round's line; with no edit it ends the round with no change", async (t) => {
+  const wanted = "A hook that runs the tests after every edit.";
+  const s = await setUp(t, { setup: { rounds: 1 }, adjust: async () => ({ ...answer, wanted }) });
+  await s.run();
+  const [, line] = await s.rounds();
+  assert.equal(line.version, null);
+  assert.equal(line.change.wanted, wanted);
+  assert.match(line.noChange, /wanted a change/);
+  assert.equal(placeCalls(s.calls, "runs/1/").length, 0);
+});
+
+test("a win becomes the best only once confirmed on more runs", async (t) => {
+  const s = await setUp(t, {
+    setup: { rounds: 2, patience: 5 },
+    // Round 1's version wins its first runs and loses on the runs that confirm; round 2's wins on both.
+    score: (input) => (input.candidate && /fluke/.test(input.candidate.version.prompt) && indexOf(input.folder) > 2 ? 0 : defaultScore(input)),
+    adjust: async (input, call) => {
+      await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level ${call === 1 ? "3. A fluke." : "7."}\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  const [, fluke, win] = await s.rounds();
+  assert.equal(fluke.better, true);
+  assert.equal(fluke.confirmed, false);
+  assert.equal(fluke.best, 0);
+  assert.equal(placeCalls(s.calls, "runs/1/porch/").length, 4, "the side that decides ran its runs again");
+  assert.equal(placeCalls(s.calls, "runs/1/desk/").length, 2, "the side trained on did not");
+  assert.equal(win.better, true);
+  assert.equal(win.confirmed, true);
+  assert.equal(win.best, 2);
+  assert.equal(win.anchor, 2);
+  assert.equal(Object.values(win.marks.aside.problems)[0].runs.length, 4, "its marks stand on every run of it");
+});
+
+test("every round starts from the best", async (t) => {
+  const versions = [];
+  const s = await setUp(t, {
+    setup: { rounds: 3, patience: 5 },
+    adjust: async (input, call) => {
+      versions.push(await readFile(join(input.folder, "version", "prompt.md"), "utf8"));
+      await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level ${[1, 7, 5][call - 1]}.\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  assert.equal(versions[0], BASE_PROMPT, "round 1 starts from version 0");
+  assert.equal(versions[1], BASE_PROMPT, "round 2 starts from version 0: round 1 lost");
+  assert.match(versions[2], /level 7/, "round 3 starts from round 2's version, the best");
+  assert.match(await readFile(join(s.dir, "versions", "1", "prompt.md"), "utf8"), /level 1/, "a candidate that lost stays in versions/");
+});
+
+test("it stops after the rounds without gain", async (t) => {
+  const s = await setUp(t, {
+    setup: { rounds: 9, patience: 2 },
+    adjust: async (input, call) => {
+      await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level 1. ${"A note. ".repeat(call)}\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  assert.equal((await s.rounds()).length, 3, "round 0 and two rounds without gain");
+  const training = await s.training();
+  assert.equal(training.state, "finished");
+  assert.equal(training.stopReason, "2 rounds in a row without gain.");
+  assert.equal(training.applied, false);
+});
+
+test("Stop ends after the run under way and runs the closing measure", async (t) => {
+  let stopped = false;
+  const s = await setUp(t, {
+    setup: { rounds: 5, patience: 5 },
+    onRun: async (input, trainer) => {
+      if (!stopped && input.folder.split(sep).join("/").includes("runs/2/")) {
+        stopped = true;
+        await trainer.stop(basename(join(input.folder, "..", "..", "..", "..")));
+      }
+    },
+    adjust: async (input, call) => {
+      await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level 7.${call > 1 ? " Add a note." : ""}\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  assert.equal(placeCalls(s.calls, "runs/2/").length, 1, "the run under way ended, and no other started");
+  assert.equal((await s.rounds()).length, 2, "the round under way is not counted");
+  const training = await s.training();
+  assert.equal(training.state, "finished");
+  assert.equal(training.stopReason, "Stopped by the person.");
+  assert.equal(placeCalls(s.calls, "closing/").length, 4, "the closing measure ran: version 0 and the best, twice on the problem kept aside");
+  assert.equal(training.applied, true);
+});
+
+test("best is version 0: no gain, nothing applied", async (t) => {
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    adjust: async (input) => {
+      await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level 1.\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  const training = await s.training();
+  assert.equal(training.state, "finished");
+  assert.equal(training.applied, false);
+  assert.equal(training.summary.closing.shown, false);
+  assert.equal(placeCalls(s.calls, "closing/").length, 0, "no fresh runs for version 0 against itself");
+});
+
+test("a gain that does not hold on fresh runs is not applied", async (t) => {
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    score: (input) => (input.folder.split(sep).join("/").includes("closing/") && input.candidate && /level 7/.test(input.candidate.version.prompt) ? 2 + (indexOf(input.folder) % 2 === 0 ? 1 : 0) : defaultScore(input)),
+    adjust: async (input) => {
+      await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level 7.\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  const lines = await s.rounds();
+  assert.equal(lines[1].best, 1, "it won in its round");
+  const training = await s.training();
+  assert.equal(training.applied, false);
+  assert.equal(training.summary.closing.shown, false);
+  assert.equal(placeCalls(s.calls, "closing/1/").length, 2);
+});
+
+test("a training stopped mid-round resumes at its first unfinished step, and a round whose version exists does not call the adjuster again", async (t) => {
+  let failed = false;
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    score: (input) => {
+      if (!failed && input.folder.split(sep).join("/").includes("runs/1/porch/1")) {
+        failed = true;
+        return { stop: "The provider of Invented Small failed: down" };
+      }
+      return defaultScore(input);
+    },
+    adjust: async (input) => {
+      await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level 7.\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  let training = await s.training();
+  assert.equal(training.state, "stopped");
+  assert.equal(training.stopReason, "The provider of Invented Small failed: down");
+  assert.equal(placeCalls(s.calls, "runs/1/porch/2").length, 0, "no run starts after the provider failed");
+  await s.trainer.continue(s.id);
+  await s.trainer.whenIdle(s.id);
+  training = await s.training();
+  assert.equal(training.state, "finished");
+  assert.equal(s.calls.adjuster.length, 1, "the round's version exists: the adjuster is not called again");
+  assert.equal(placeCalls(s.calls, "runs/1/desk/1").length, 1, "a finished run is kept");
+  assert.equal(placeCalls(s.calls, "runs/1/porch/1").length, 2, "the failed run runs again");
+  assert.equal(placeCalls(s.calls, "runs/0/").length, 4, "round 0 is not run again");
+});
+
+test("a closing measure under way runs again", async (t) => {
+  let failed = false;
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    score: (input) => {
+      if (!failed && input.folder.split(sep).join("/").includes("closing/1/porch/1")) {
+        failed = true;
+        return { stop: "The provider of Invented Small failed: down" };
+      }
+      return defaultScore(input);
+    },
+    adjust: async (input) => {
+      await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level 7.\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  assert.equal((await s.training()).state, "stopped");
+  assert.equal(placeCalls(s.calls, "closing/0/porch/1").length, 1);
+  await s.trainer.continue(s.id);
+  await s.trainer.whenIdle(s.id);
+  const training = await s.training();
+  assert.equal(training.state, "finished");
+  assert.equal(placeCalls(s.calls, "closing/0/porch/1").length, 2, "the closing measure ran again whole, on fresh runs");
+  assert.equal(training.applied, true);
+  assert.equal(training.summary.closing.shown, true);
+});
+
+test("a change the judge says names a problem goes back, quoting the change's words only", async (t) => {
+  let asked = 0;
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    names: () => (asked++ === 0 ? { names: true, where: "a porch lantern glowing at night" } : { names: false, where: "" }),
+    adjust: async (input, call) => {
+      await edit(input.folder, call === 1 ? `${BASE_PROMPT}\nAdd a glowing lantern near the door.\n` : `${BASE_PROMPT}\nMake it better, at level 6.\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  const names = s.calls.roles.filter((input) => input.schema === NAMES_SCHEMA);
+  assert.equal(names.length, 2, "the judge reads every change the guard let through");
+  assert.match(names[0].message, /Add a glowing lantern near the door\./);
+  assert.match(names[0].message, /A porch lamp/, "beside every problem's text, the one kept aside included");
+  const second = s.calls.adjuster[1];
+  assert.equal(second.session, "adjuster-session");
+  assert.match(second.message, /Your change names a particular problem or its answer: 'Add a glowing lantern near the door\.'/);
+  assert.doesNotMatch(second.message, /porch|night/);
+  const [, line] = await s.rounds();
+  assert.equal(line.version, 1);
+  assert.deepEqual(line.flags, [{ type: "judge", words: "Add a glowing lantern near the door." }]);
+});
+
+test("Train refuses a set-up that is not ready, naming what is missing in the button's order", async (t) => {
+  const s = await setUp(t, { adjust: async () => answer });
+  const { createTraining: make } = await import("../training-store.mjs");
+  const blank = await make(s.home, { name: "Blank", setup: { workflowId: null, nodeId: null, agentId: null, models: { trained: null, reference: null, judge: null, adjuster: null }, problemSet: null, sides: {}, rounds: 1, runs: 1, certainty: 50, patience: 1, atOnce: 1 } });
+  await assert.rejects(s.trainer.start(blank.id), (error) => {
+    assert.equal(error.status, 409);
+    assert.deepEqual(error.missing, ["Choose a workflow", "Choose the model to train", "Choose the reference model", "Choose the judge model", "Choose the adjuster model", "Choose a problem set"]);
+    return true;
+  });
+});
+
+test("status answers unchanged until something changes, and says what is happening now", async (t) => {
+  const s = await setUp(t, { setup: { rounds: 1 }, adjust: async () => ({ ...answer, wanted: "Nothing yet." }) });
+  const before = await s.trainer.status(s.id);
+  assert.equal(before.state, "set-up");
+  assert.deepEqual(await s.trainer.status(s.id, before.signature), { unchanged: true });
+  await s.run();
+  const after = await s.trainer.status(s.id, before.signature);
+  assert.equal(after.state, "finished");
+  assert.equal(after.rounds.length, 2);
+  assert.equal(after.now, null);
+  assert.equal(nowText({ round: 3, problem: "A desk lamp", run: 2, of: 3, role: "trained" }), "Round 3 · A desk lamp · run 2 of 3 · the model under training");
+});
+
+test("what a change adds: new prompt lines and new string values, not the files' keys", () => {
+  const base = { prompt: "One.\nTwo.", agent: { toolDescription: "Old.", tools: ["a"], effort: null, sampling: {} }, options: { agent: {}, place: {} }, swarm: { launches: [], parallel: 1, serial: 4, memory: {} }, helpers: {} };
+  const next = { ...base, prompt: "One.\nNew line.\nTwo.", agent: { ...base.agent, toolDescription: "New." }, options: { agent: {}, place: { notes: { text: "Said once." } } } };
+  assert.deepEqual(addedTexts(base, next), ["New line.", "New.", "Said once."]);
+  assert.deepEqual(addedTexts(base, base), []);
+});
+
+test("a trace written out for reading names each session, step, call and result", () => {
+  const text = traceText([
+    { sessionId: "a", type: "littlewhale/agent", data: { name: "Lamp maker" } },
+    { sessionId: "a", type: "step/start", data: {} },
+    { sessionId: "a", type: "assistant/message", data: { message: { content: [{ type: "reasoning", text: "I should read." }, { type: "text", text: "Reading." }] } } },
+    { sessionId: "a", type: "tool/call", data: { name: "read", arguments: '{"file_path":"a"}' } },
+    { sessionId: "a", type: "tool/result", data: { message: { isError: true, content: [{ type: "text", text: "No such file." }] } } },
+  ]);
+  assert.equal(text, '# Lamp maker\n\n## Step 1\n\nReasoning:\nI should read.\n\nText:\nReading.\n\nCall read: {"file_path":"a"}\n\nResult (error):\nNo such file.\n');
+});

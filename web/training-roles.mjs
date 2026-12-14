@@ -208,6 +208,71 @@ export function adjusterRoundMessage({ round, nearness, best, band, failures, be
   ].join("\n");
 }
 
+/**
+ * The judge's answer when it checks a change (design 4.6, item 7): whether the change names a particular problem or
+ * its answer, and where, in the change's own words.
+ */
+export const NAMES_SCHEMA = {
+  type: "object",
+  required: ["names", "where"],
+  properties: {
+    names: { type: "boolean", description: "Whether the change names one of the problems, or what one of them asks for or answers, rather than the agent's job." },
+    where: { type: "string", description: "The words of the change that do, copied from the change exactly; empty when it names none." },
+  },
+};
+
+/**
+ * The judge's message when it checks a change that the mechanical guard let through: the texts the change adds, and
+ * every problem's text, trained on and kept aside.
+ * @param {{ change: string[], problems: string[] }} input  the change's added texts; each problem's text, its title first
+ */
+export function namesMessage({ change, problems }) {
+  return [
+    "An agent was changed so that it does its job better. The change must stay general: it may name the agent's job, never one of the problems below nor what one of them asks for or answers.",
+    "",
+    "What the change adds:",
+    ...change.map((text) => `<<<\n${text.trim()}\n>>>`),
+    "",
+    "The problems:",
+    ...problems.map((text) => `<<<\n${text.trim()}\n>>>`),
+    "",
+    "Does the change name one of these problems, or what one of them asks for or answers? Answer names, and in where copy the change's own words that do; where is empty when it names none.",
+  ].join("\n");
+}
+
+/** Lower-cased words, for finding the judge's `where` in the change. */
+const wordsOf = (text) => String(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * The sentence the adjuster reads for a change the judge says names a problem. It quotes only the change's own words:
+ * the judge's `where` when the change holds it; otherwise the added text that shares the most words with it, so no
+ * word of a problem the change does not hold reaches the adjuster.
+ * @param {string} where  the judge's answer
+ * @param {string[]} change  the texts the change adds
+ * @returns {string}
+ */
+export function namesRefusal(where, change) {
+  const flat = (text) => wordsOf(text).join(" ");
+  const said = flat(where);
+  let quoted = said ? change.flatMap((text) => text.split("\n")).find((line) => flat(line).includes(said)) : undefined;
+  if (quoted !== undefined) {
+    // The judge's words as the change wrote them: the line's span from its first word to its last.
+    const first = wordsOf(where)[0];
+    const words = [...quoted.matchAll(/[\p{L}\p{N}]+/gu)];
+    const start = words.findIndex((word, index) => word[0].toLowerCase() === first && flat(words.slice(index, index + wordsOf(where).length).map((item) => item[0]).join(" ")) === said);
+    if (start >= 0) {
+      const last = words[start + wordsOf(where).length - 1];
+      quoted = quoted.slice(words[start].index, last.index + last[0].length);
+    }
+  } else {
+    const wanted = new Set(wordsOf(where));
+    const lines = change.flatMap((text) => text.split("\n")).filter((line) => line.trim());
+    const shared = (line) => wordsOf(line).filter((word) => wanted.has(word)).length;
+    quoted = lines.reduce((best, line) => (shared(line) > shared(best) ? line : best), lines[0] ?? "").trim();
+  }
+  return `Your change names a particular problem or its answer: '${quoted}'. Name the agent's job in its place, never this set's kind of work, one problem or its answer.`;
+}
+
 /** Copies a run's output.md and files/ (an empty files/ when it has none) into `to`; nothing else of the run. */
 async function copyOutput(from, to) {
   await mkdir(join(to, "files"), { recursive: true });
