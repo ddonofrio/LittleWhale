@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
-  buttonOf, callCounts, costLine, dotOf, setupModel, unansweredLine, chartOf, closingOf, decidingSide, failuresChartOf, lastModels, lineOf, missingOf, newSetup, placesOf, previewOf, roundViews, sideCounts, sidesOf,
+  buttonOf, callCounts, costLine, dotOf, setupModel, unansweredLine, chartOf, closingOf, decidingSide, failuresChartOf, lastModels, lineOf, missingOf, newSetup, placesOf, previewOf, roundViews, sideCounts, sidesOf, takenLines,
 } from "../public/training-display.js";
 
 const root = new URL("../../", import.meta.url);
@@ -199,6 +199,40 @@ test("the call counts in the preview", () => {
   assert.deepEqual(callCounts(ready({ sides: { one: "train", two: "out" }, runs: 1, rounds: 2 })), {
     referenceRuns: 2, matterLists: 1, runs: 1 + 2 * 2 + 2, judgements: 2 + 2 + 2 * 2 + 2, adjustments: 2,
   });
+});
+
+test("the call counts drop by what is taken from earlier trainings, and the preview counts only the calls it will make", () => {
+  const earlier = (count, judged) => ({
+    source: "t0",
+    reference: { id: "t0", name: "Tiny before", at: "2026-12-14T09:10:00.000Z" },
+    ceiling: judged ? { id: "t0", name: "Tiny before", at: "2026-12-14T09:20:00.000Z" } : null,
+    runs: count ? { id: "t0", name: "Tiny before", at: "2026-12-14T10:00:00.000Z", count } : null,
+    judgements: count && judged ? { id: "t0", name: "Tiny before", at: "2026-12-14T10:00:00.000Z", count } : null,
+  });
+  const whole = { one: earlier(3, true), two: earlier(3, true) };
+  // Round 0 whole is taken: no reference call, no run of the start, no judgement of round 0.
+  assert.deepEqual(callCounts(ready(), whole), { referenceRuns: 0, matterLists: 0, runs: 57 - 6, judgements: 67 - 4 - 12, adjustments: 5 });
+  // The reference only, on one problem; another judge: the runs taken are judged again.
+  assert.deepEqual(callCounts(ready(), { one: earlier(0, false) }), { referenceRuns: 2, matterLists: 1, runs: 57, judgements: 67, adjustments: 5 });
+  assert.deepEqual(callCounts(ready(), { one: earlier(2, false) }), { referenceRuns: 2, matterLists: 1, runs: 55, judgements: 67, adjustments: 5 });
+  // A problem left out takes nothing.
+  assert.deepEqual(callCounts(ready({ sides: { one: "train", two: "out" } }), whole), callCounts(ready({ sides: { one: "train", two: "out" } }), { one: whole.one }));
+  const preview = previewOf({ name: "Tiny", state: "set-up", setup: ready() }, context(), { taken: whole });
+  assert.deepEqual(preview.rows.at(-1), ["Calls", "0 runs and 0 lists of matters of the reference, up to 51 runs of the model under training, up to 51 judgements, up to 5 adjustments"]);
+});
+
+test("the sheet names what a training took and from which training, and when it was measured", () => {
+  const taken = {
+    one: { source: "t1", reference: { id: "t0", name: "Tiny first", at: "2026-12-13T08:00:00.000Z" }, ceiling: { id: "t1", name: "Tiny before", at: "2026-12-14T09:20:00.000Z" }, runs: { id: "t1", name: "Tiny before", at: "2026-12-14T10:00:00.000Z", count: 3 }, judgements: null },
+    two: { source: "t1", reference: { id: "t0", name: "Tiny first", at: "2026-12-13T08:00:00.000Z" }, ceiling: null, runs: null, judgements: null },
+  };
+  assert.deepEqual(takenLines({ taken }), [
+    "Taken from Tiny first, measured 2026-12-13 08:00: the reference's runs and matters of one and two.",
+    "Taken from Tiny before, measured 2026-12-14 09:20: the judgements of the reference's runs of one.",
+    "Taken from Tiny before, measured 2026-12-14 10:00: 3 runs of version 0 of one.",
+  ]);
+  assert.deepEqual(takenLines({ taken: {} }), []);
+  assert.deepEqual(takenLines({ taken: null }), []);
 });
 
 const FINISHED = {

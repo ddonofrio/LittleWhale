@@ -75,7 +75,7 @@ None of them has a limit of its own: more rounds and more runs cost more calls, 
 
 ## The preview and the one button
 
-The **Training preview** sums up the set-up: a pill (**Not ready** or **Ready**), `<agent> for <model>` (or what is still pending), and the rows **Workflow**, **Problems**, **Rounds**, **Runs**, **Reference** (`· twice`), **Judge**, **Adjuster**, **Certainty**, **Starts from**, and **Calls**, the most calls the training can make of each kind. **Starts from** says `the agent as it is`, or the name of the training in use for that workflow, agent and model, whose result the new one starts from. Two warnings may show: `A gain cannot be told from the case learnt: keep a problem aside.` when no problem is aside, and `With one run per problem the noise cannot be measured.` when runs is 1.
+The **Training preview** sums up the set-up: a pill (**Not ready** or **Ready**), `<agent> for <model>` (or what is still pending), and the rows **Workflow**, **Problems**, **Rounds**, **Runs**, **Reference** (`· twice`), **Judge**, **Adjuster**, **Certainty**, **Starts from**, and **Calls**, the most calls the training can make of each kind, less what it will take from your earlier trainings (see [Measured once](#measured-once)). When it can take something, **Measure the reference and the start again** shows under the rows, not ticked; tick it to take nothing. **Starts from** says `the agent as it is`, or the name of the training in use for that workflow, agent and model, whose result the new one starts from. Two warnings may show: `A gain cannot be told from the case learnt: keep a problem aside.` when no problem is aside, and `With one run per problem the noise cannot be measured.` when runs is 1.
 
 Under them is one button. It says **Train** when nothing is missing; otherwise it is disabled and names the first thing missing, and pointing at it lists them all, in this order:
 
@@ -102,11 +102,24 @@ The set-up is saved and frozen: from then on its cards are read-only, and the pr
 
 While it trains, the preview becomes the live panel: what runs now (such as `Round 3 · A 3D building · run 2 of 3 · the model under training`), the charts, the rounds newest first, and **Stop**. A training that cannot go on (a provider refuses a key, a quota is spent, a role does not answer) stops with the reason on its sheet; **Continue** resumes it where it was. A training under way when the server stops goes on when it starts again.
 
+### Measured once
+
+Steps 1 and 2 are not done again when an earlier training of yours already did them with the same inputs: the training takes them instead, problem by problem.
+
+| What is taken | When the earlier training had |
+|---|---|
+| The reference's two runs of a problem and its matters | the same workflow and agent, the same place (its harness, swarms, agents and prompt texts), the same problem (its text, its starting files, and how it arrives), and the same reference model at the same effort |
+| Version 0's runs of a problem, as many as the runs set (the missing ones are run) | besides that, the same model to train at the same effort, starting from the same training, and its step 2 ended |
+| The judgements of what is taken | besides that, the same judge model at the same effort; otherwise the runs are judged again |
+
+For each problem everything comes from one earlier training: the one that spares the most calls, the newest of those. What is taken is copied into the new training, so its sheet stands alone (its cost counts only what it ran), and the sheet says, for each part, the training that measured it and when, such as `Taken from 3D SPA creation, measured 2026-12-14 10:02: 3 runs of version 0 of 3d-building.` Nothing is taken from a step an earlier training left unfinished. The match covers your items, not LittleWhale itself: after an update of LittleWhale that changes what a team is told, tick **Measure the reference and the start again**.
+
 ## Reading the sheet
 
 A training that has ended shows its **Training sheet**: the set-up as it was on the left, and on the right:
 
 - **Where it stands**: `Finished: in use for this model.`, `Finished: no gain, nothing applies.`, `Finished: replaced by a newer training of this agent for this model.`, `Finished: made on an earlier form of this place, so it no longer applies.`, or why it stopped.
+- **What it took** from earlier trainings, one line each, when it took something ([Measured once](#measured-once)).
 - **The closing measure**, such as `nearness 0.66 against 0.48 at the start, band 0.05: the gain held on fresh runs of the problems kept aside (1)`, with the set's kind under it and the sentence that the measure says nothing about other kinds of work.
 - **The noise**: how often the reference agrees with itself, how often the judge changed its classes when asked twice, and how much one run's nearness moves by chance.
 - **Nearness to the reference, by round**: a chart with a line for the problems trained on, one for those kept aside, the reference's own line above them, and the band of noise around the best version. **Nearness** goes from 0 to 1: how much of the reference's work an output has, lowered by what it does beyond it. A line for the problems trained on that climbs while the line for those kept aside stays flat is the case learnt, not a better agent.
@@ -196,4 +209,4 @@ A change may name the agent's job in its place, never the set's kind of work, on
 
 ### Where a training is kept
 
-Each of your trainings is a folder in `~/.littlewhale/trainings/<id>/`: its sheet (`training.json`), the problem set and the place as they were when Train was pressed, the reference's runs, every version, one line per round (`rounds.jsonl`), every run with its output, trace and judgements, and the closing measure. A reset deletes them with the rest of the home folder ([Data and settings on disk](data.md)).
+Each of your trainings is a folder in `~/.littlewhale/trainings/<id>/`: its sheet (`training.json`), the problem set and the place as they were when Train was pressed, the reference's runs, every version, one line per round (`rounds.jsonl`), every run with its output, trace and judgements, those taken from an earlier training included, and the closing measure. A reset deletes them with the rest of the home folder ([Data and settings on disk](data.md)).

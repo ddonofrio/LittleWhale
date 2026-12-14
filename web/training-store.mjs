@@ -282,6 +282,17 @@ export function isOutdated(training, items, keys) {
   return !place || fingerprintOf(place, training.base.optionKeys, keys) !== training.base.fingerprint;
 }
 
+/**
+ * The SHA-256 of a problem as a training runs it: its title, its text, and each file of the folder its work starts
+ * from, by path and content. Two problems with one print are the same problem, whatever set holds them.
+ * @param {{ title: string, text: string, folder: string | null, files: string[] }} problem  as readSetFolder gives it
+ */
+export async function problemPrint(problem) {
+  const files = [];
+  for (const path of [...(problem.files ?? [])].sort()) files.push([path, createHash("sha256").update(await readFile(join(problem.folder, ...path.split("/")))).digest("hex")]);
+  return createHash("sha256").update(canonical({ title: problem.title, text: problem.text, files })).digest("hex");
+}
+
 /** The key of the index: a workflow, an agent, and a model's key. */
 export const indexKey = (workflowId, agentId, modelKey) => `${workflowId}\n${agentId}\n${modelKey}`;
 
@@ -322,7 +333,7 @@ async function readOwn(dir) {
 
 /** A training as a set-up is, before Train: every field of training.json but its id and createdAt. */
 function blank(name, setup) {
-  return { name, state: "set-up", stopReason: null, startedAt: null, endedAt: null, setup, startedFrom: null, base: null, copiedFrom: null, summary: null, applied: false };
+  return { name, state: "set-up", stopReason: null, startedAt: null, endedAt: null, setup, startedFrom: null, base: null, copiedFrom: null, taken: null, summary: null, applied: false };
 }
 
 const queues = new Map();
@@ -362,7 +373,7 @@ async function folders(dir) {
 }
 
 /** JSON with every object's keys sorted, so one value always gives one text. */
-function canonical(value) {
+export function canonical(value) {
   if (Array.isArray(value)) return `[${value.map((item) => canonical(item === undefined ? null : item)).join(",")}]`;
   if (isObject(value)) {
     const keys = Object.keys(value).filter((key) => value[key] !== undefined).sort();

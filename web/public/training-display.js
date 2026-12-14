@@ -167,8 +167,9 @@ const agentNameOf = (setup, context) => context.agents?.find((agent) => agent.id
  * How many calls a set-up makes at most (design 3.6 to 3.9): the reference's runs and lists of matters; the runs of
  * the model under training in round 0, in every round with its win confirmed, and in the closing measure; the
  * judgements of those runs, round 0's twice, with the reference's own runs judged once each; one adjustment a round.
+ * Less what it takes from earlier trainings (`taken`, by problem, as POST /api/trainings/taken answers).
  */
-export function callCounts(setup) {
+export function callCounts(setup, taken = {}) {
   const counts = sideCounts(setup);
   const problems = counts.train + counts.aside;
   const deciding = counts.aside || counts.train;
@@ -177,18 +178,57 @@ export function callCounts(setup) {
   const perRound = problems * runs + deciding * runs;
   const closing = 2 * deciding * runs;
   const referenceRuns = REFERENCE_RUNS * problems;
+  const spared = { references: 0, runs: 0, judgements: 0 };
+  for (const [dir, part] of Object.entries(taken ?? {})) {
+    if (!["train", "aside"].includes(setup.sides?.[dir]) || !part?.reference) continue;
+    spared.references += 1;
+    spared.runs += Math.min(part.runs?.count ?? 0, runs);
+    spared.judgements += (part.ceiling ? REFERENCE_RUNS : 0) + 2 * Math.min(part.judgements?.count ?? 0, runs);
+  }
   return {
-    referenceRuns,
-    matterLists: problems,
-    runs: start + rounds * perRound + closing,
-    judgements: 2 * start + referenceRuns + rounds * perRound + closing,
+    referenceRuns: referenceRuns - REFERENCE_RUNS * spared.references,
+    matterLists: problems - spared.references,
+    runs: start + rounds * perRound + closing - spared.runs,
+    judgements: 2 * start + referenceRuns + rounds * perRound + closing - spared.judgements,
     adjustments: rounds,
   };
 }
 
+const listed = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]);
+
+/**
+ * The sheet's lines of what a training took from earlier ones: one per training that measured it, the time it was
+ * measured, and the kind of thing, naming the problems. None when it took nothing.
+ */
+export function takenLines(training) {
+  const kinds = [
+    ["reference", () => "the reference's runs and matters"],
+    ["ceiling", () => "the judgements of the reference's runs"],
+    ["runs", (count) => `${plural(count, "run")} of version 0`],
+    ["judgements", (count) => `the judgements of ${plural(count, "run")} of version 0`],
+  ];
+  const lines = [];
+  for (const [kind, what] of kinds) {
+    const groups = new Map();
+    for (const [dir, part] of Object.entries(training.taken ?? {})) {
+      const origin = part?.[kind];
+      if (!origin) continue;
+      const key = `${origin.id}\n${origin.at}`;
+      const group = groups.get(key) ?? { origin, dirs: [], count: 0 };
+      group.dirs.push(dir);
+      group.count += origin.count ?? 0;
+      groups.set(key, group);
+    }
+    for (const { origin, dirs, count } of groups.values()) {
+      lines.push(`Taken from ${origin.name}, measured ${String(origin.at).slice(0, 16).replace("T", " ")}: ${what(count)} of ${listed(dirs)}.`);
+    }
+  }
+  return lines;
+}
+
 /** The Calls row of the preview. */
-export function callsLine(setup) {
-  const calls = callCounts(setup);
+export function callsLine(setup, taken = {}) {
+  const calls = callCounts(setup, taken);
   return [
     `${plural(calls.referenceRuns, "run")} and ${plural(calls.matterLists, "list")} of matters of the reference`,
     `up to ${plural(calls.runs, "run")} of the model under training`,
@@ -208,9 +248,9 @@ const PILLS = { training: "Training", stopping: "Stopping", stopped: "Stopped", 
 
 /**
  * The preview beside the cards (design 5.2): its pill, its heading ("<agent> for <model>", or what is pending), its
- * rows of label and value, and the warnings under them.
+ * rows of label and value, and the warnings under them. Its calls leave out what `taken` says is taken.
  */
-export function previewOf(training, context) {
+export function previewOf(training, context, { taken = {} } = {}) {
   const setup = training.setup;
   const agent = agentNameOf(setup, context);
   const model = modelName(setup.models?.trained);
@@ -228,7 +268,7 @@ export function previewOf(training, context) {
     ["Adjuster", modelName(setup.models?.adjuster) ?? "pending"],
     ["Certainty", `${setup.certainty}%`],
     ["Starts from", from?.name ?? (training.startedFrom ? "an earlier training" : "the agent as it is")],
-    ["Calls", callsLine(setup)],
+    ["Calls", callsLine(setup, taken)],
   ];
   const warnings = [];
   if (!counts.aside) warnings.push("A gain cannot be told from the case learnt: keep a problem aside.");

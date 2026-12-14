@@ -86,16 +86,22 @@ describe("the routes, with a stand-in trainer", () => {
   const calls = [];
   const online = { [ONLINE]: { online: true, name: "Acme Cloud" }, [OFFLINE]: { online: false, name: "Acme Local" } };
   let now = null;
+  let lastAgain;
 
   /** A stand-in of web/trainer.mjs, as trainer-interface.md says it answers. */
   const trainer = {
-    async start(id, { models } = {}) {
+    async start(id, { models, again } = {}) {
       calls.push(["start", id, models]);
+      lastAgain = again;
       const training = await readTraining(home, id);
       if (!training) throw new TrainingStoreError(404, "No training has this id.");
       if (training.state !== "set-up") throw new TrainingStoreError(409, "This training has started: its set-up is frozen on its sheet.");
       if (training.builtin) return { id: (await createTraining(home, { name: training.name, setup: { ...training.setup, models } })).id };
       return { id };
+    },
+    async takes(setup) {
+      calls.push(["takes", setup]);
+      return setup.models.reference ? { "3d-building": { source: "s", reference: { id: "s", name: "Earlier", at: "2026-12-14T09:00:00.000Z" }, ceiling: null, runs: null, judgements: null } } : {};
     },
     async stop(id) {
       calls.push(["stop", id]);
@@ -288,6 +294,25 @@ describe("the routes, with a stand-in trainer", () => {
     assert.deepEqual(calls.at(-1), ["start", id, undefined]);
     assert.deepEqual((await call("GET", `/api/trainings/${id}`)).body.models, MODELS);
     assert.equal((await call("POST", "/api/trainings/00000000-0000-4000-8000-000000000000/start", {})).status, 404);
+  });
+
+  test("start passes the choice to measure again to the trainer, false unless asked", async () => {
+    const { id } = (await call("POST", "/api/trainings", { setup: readySetup() })).body;
+    assert.equal((await call("POST", `/api/trainings/${id}/start`, { again: "yes" })).status, 400);
+    assert.equal((await call("POST", `/api/trainings/${id}/start`, {})).status, 200);
+    assert.equal(lastAgain, false);
+    const { id: other } = (await call("POST", "/api/trainings", { setup: readySetup() })).body;
+    assert.equal((await call("POST", `/api/trainings/${other}/start`, { again: true })).status, 200);
+    assert.equal(lastAgain, true);
+  });
+
+  test("what a set-up would take is the trainer's answer, for the preview", async () => {
+    const answer = await call("POST", "/api/trainings/taken", { setup: readySetup() });
+    assert.equal(answer.status, 200);
+    assert.deepEqual(Object.keys(answer.body.taken), ["3d-building"]);
+    assert.deepEqual(calls.at(-1), ["takes", readySetup()]);
+    assert.deepEqual((await call("POST", "/api/trainings/taken", { setup: emptySetup() })).body, { taken: {} }, "a set-up still being made is asked too");
+    assert.equal((await call("POST", "/api/trainings/taken", { setup: { ...readySetup(), runs: 0 } })).status, 400);
   });
 
   test("the trainer's refusal of a start comes back with what it says is missing", async () => {

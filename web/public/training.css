@@ -284,6 +284,20 @@
   text-align: right;
   overflow-wrap: anywhere;
 }
+.training-again {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--lw-light);
+  font: 12px/1.4 var(--lw-font);
+}
+.training-again input[type="checkbox"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--lw-lilac);
+}
 .training-warning {
   margin: 0;
   color: #ffc27a;

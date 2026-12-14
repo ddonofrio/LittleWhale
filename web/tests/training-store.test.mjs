@@ -20,6 +20,7 @@ import {
   listTrainings,
   optionKeysOf,
   placeOf,
+  problemPrint,
   readRounds,
   readTraining,
   saveSetup,
@@ -182,6 +183,25 @@ test("Train freezes the sheet: the problem set and the place are copied, and the
   await writeFile(join(home, "problem-sets", "notes", "problems", "rain", "problem.md"), "# Rain\nChanged after Train.");
   assert.equal(await readFile(join(dir, "problems", "problems", "rain", "problem.md"), "utf8"), "# Rain\nWrite on rain.", "a set changed later does not change the sheet");
   await writeFile(join(home, "problem-sets", "notes", "problems", "rain", "problem.md"), "# Rain\nWrite on rain.");
+});
+
+test("a problem's print is its title, text and starting folder: the same problem gives the same print, a change of any gives another", async () => {
+  const { readSetFolder } = await import("../problem-sets.mjs");
+  const folder = join(home, "problem-sets", "notes");
+  const read = async (dir) => (await readSetFolder(folder)).problems.find((problem) => problem.dir === dir);
+  const rain = await problemPrint(await read("rain"));
+  assert.match(rain, /^[a-f0-9]{64}$/);
+  assert.equal(await problemPrint(await read("rain")), rain);
+  assert.notEqual(await problemPrint(await read("snow")), rain);
+  await writeFile(join(folder, "problems", "rain", "folder", "start.txt"), "It pours.");
+  const poured = await problemPrint(await read("rain"));
+  await writeFile(join(folder, "problems", "rain", "folder", "start.txt"), "It rains.");
+  assert.notEqual(poured, rain, "a file of the starting folder changed");
+  await writeFile(join(folder, "problems", "rain", "problem.md"), "# Rain\nWrite on the rain.");
+  const reworded = await problemPrint(await read("rain"));
+  await writeFile(join(folder, "problems", "rain", "problem.md"), "# Rain\nWrite on rain.");
+  assert.notEqual(reworded, rain, "the text changed");
+  assert.equal(await problemPrint(await read("rain")), rain);
 });
 
 test("a set-up of the wrong shape is refused with its first problem", async () => {

@@ -1,6 +1,7 @@
 // The trainer of Agent training: it runs a training's loop in the server's process, on the server's engine (design
-// 3.3 to 3.9, 4.2 to 4.6, 5.6). Train freezes the sheet (training-store.mjs); then round 0 runs the reference twice on
-// every problem not left out, has the reference list each problem's matters once, judges each reference run against
+// 3.3 to 3.9, 4.2 to 4.6, 5.6). Train freezes the sheet (training-store.mjs) and, unless asked to measure again, takes
+// what the person's earlier trainings measured with the same inputs (training-taken.mjs), which round 0 copies in and
+// then finds done; then round 0 runs the reference twice on every problem not left out, has the reference list each problem's matters once, judges each reference run against
 // the other for the ceiling, and measures version 0, every run judged twice, which measures the noise. Each later round
 // calls the adjuster again on its one session, with a note of what the round before gave; its change, edited in the
 // version/ of a folder that holds no problem kept aside, is read back, checked, validated, and passed through the
@@ -46,7 +47,8 @@ import {
   prepareMattersFolder,
   withSchema,
 } from "./training-roles.mjs";
-import { ROLES as MODEL_ROLES, TrainingStoreError, appendRound, createTraining, freezeTraining, indexKey, listTrainings, optionKeysOf, placeOf, readRounds, readTraining, trainingDir, updateTraining } from "./training-store.mjs";
+import { ROLES as MODEL_ROLES, TrainingStoreError, appendRound, createTraining, fingerprintOf, freezeTraining, indexKey, listTrainings, optionKeysOf, placeOf, problemPrint, readRounds, readTraining, trainingDir, updateTraining } from "./training-store.mjs";
+import { takeInto, takenFor } from "./training-taken.mjs";
 import { checkVersion, diffVersions, folderIds, readVersion, startVersion, versionFiles, versionReadme, writeVersion } from "./training-version.mjs";
 
 /** What each role does, as the line of what is happening now says it. */
@@ -54,6 +56,7 @@ const DOING = {
   trained: "the model under training",
   reference: "the reference",
   matters: "the reference listing the matters",
+  taking: "taking what earlier trainings measured",
   judge: "the judge",
   adjuster: "the adjuster",
 };
@@ -378,7 +381,25 @@ export function createTrainer({
     return { missing, workflow, place: found, set };
   }
 
-  async function start(id, { models } = {}) {
+  /** The prints of a set's problems a set-up does not leave out, by folder. */
+  async function printsOf(set, setup) {
+    const prints = new Map();
+    for (const problem of set.problems) if ((setup.sides[problem.dir] ?? problem.side) !== "out") prints.set(problem.dir, await problemPrint(problem));
+    return prints;
+  }
+
+  /** What a set-up would take from the person's earlier trainings if Train were pressed now (training-taken.mjs). */
+  async function takes(setup) {
+    const saved = await items();
+    const { place: found, set } = await missingOf(setup, saved);
+    if (!found || !set || set.problem || !setup.models?.reference) return {};
+    const engine = await getEngine();
+    const fingerprint = fingerprintOf(found, optionKeysOf(optionRegistry(engine.options(), engine.presets())));
+    const startedFrom = setup.models.trained ? ((await trainingsThatApply(home, saved, { root })).get(indexKey(setup.workflowId, setup.agentId, setup.models.trained.key))?.training.id ?? null) : null;
+    return takenFor(home, { fingerprint, setup, startedFrom, arrives: set.arrives, prints: await printsOf(set, setup), root });
+  }
+
+  async function start(id, { models, again = false } = {}) {
     let training = await readTraining(home, id, root);
     if (!training) throw new TrainingStoreError(404, "No training has this id.");
     if (training.state !== "set-up") throw new TrainingStoreError(409, "This training has started: its set-up is frozen on its sheet.");
@@ -394,7 +415,11 @@ export function createTrainer({
     const { workflowId, agentId, models: chosen } = training.setup;
     const applies = (await trainingsThatApply(home, saved, { root })).get(indexKey(workflowId, agentId, chosen.trained.key));
     await freezeTraining(home, training.id, { workflow, place: found, definition: null, problemSet: set.folder, optionKeys, startedFrom: applies?.training.id ?? null }, { now: now() });
-    await updateTraining(home, training.id, (stored) => ({ ...stored, repeatIgnore: [...DEFAULT_REPEAT_IGNORE] }));
+    const frozen = await readTraining(home, training.id, root);
+    const frozenSet = await readSetFolder(join(trainingDir(home, training.id), "problems"));
+    const prints = again ? new Map() : await printsOf(frozenSet, frozen.setup);
+    const taken = await takenFor(home, { id: training.id, fingerprint: frozen.base.fingerprint, setup: frozen.setup, startedFrom: frozen.startedFrom, arrives: frozenSet.arrives, prints, root });
+    await updateTraining(home, training.id, (stored) => ({ ...stored, repeatIgnore: [...DEFAULT_REPEAT_IGNORE], taken }));
     changed(training.id);
     launch(training.id);
     return { id: training.id };
@@ -670,6 +695,12 @@ export function createTrainer({
   /** Round 0: the references, the matters, the ceiling, version 0 judged twice, the noise. False when stopped. */
   async function roundZero(ctx) {
     const { problems, setup } = ctx;
+    if (Object.keys(ctx.training.taken ?? {}).length) {
+      setNow(ctx, { round: 0, role: "taking" });
+      await takeInto(home, ctx.id, ctx.training.taken).catch((error) => {
+        throw new Halt(`What an earlier training measured could not be taken: ${error.message}`);
+      });
+    }
     const references = problems.flatMap((problem) => [1, 2].map((index) => ({ round: 0, problem, index, of: 2, role: "reference", folder: referenceFolder(ctx, problem, index), model: setup.models.reference, reasoning: true })));
     if (!(await measure(ctx, references, { stoppable: true }))) return false;
     const definition = join(ctx.dir, "base", "definition.json");
@@ -1196,9 +1227,15 @@ export function createTrainer({
   async function costsOf(ctx) {
     const by = { reference: [], trained: [], judge: [], adjuster: [] };
     const unanswered = { approvals: 0, questions: 0 };
+    // A run taken from an earlier training was paid for there.
+    const taken = new Set();
+    for (const [problem, part] of Object.entries(ctx.training.taken ?? {})) {
+      for (const index of [1, 2]) taken.add(join(ctx.dir, "reference", problem, String(index)));
+      for (const index of range(1, part.runs?.count ?? 0)) taken.add(join(ctx.dir, "runs", "0", problem, String(index)));
+    }
     const stats = async (folder, role) => {
       const entries = await readdir(folder, { recursive: true, withFileTypes: true }).catch(() => []);
-      for (const entry of entries.filter((item) => item.isFile() && item.name === "stats.json")) {
+      for (const entry of entries.filter((item) => item.isFile() && item.name === "stats.json" && !taken.has(item.parentPath))) {
         const value = JSON.parse(await readFile(join(entry.parentPath, entry.name), "utf8"));
         if (value.cost) by[role].push(value.cost);
         unanswered.approvals += value.unanswered?.approvals ?? 0;
@@ -1219,6 +1256,7 @@ export function createTrainer({
 
   return {
     start,
+    takes,
     stop,
     continue: resumeOne,
     status,

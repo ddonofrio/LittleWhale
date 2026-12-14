@@ -8,8 +8,10 @@
 //   POST   /api/trainings                              {name?, setup} or {from, name?}: 201 {id}; 400 the first problem
 //   PUT    /api/trainings/<id>                         {setup, name?}: {ok}; 409 once started; 403 for a predefined one
 //   DELETE /api/trainings/<id>                         {ok}; 409 while it runs; 403 for a predefined one
-//   POST   /api/trainings/<id>/start                   {models?}: {id} of the training that started (a new one of the
-//                                                      person's for a predefined set-up); 409 {error, missing} when not ready
+//   POST   /api/trainings/taken                        {setup}: {taken}: what Train would take from earlier trainings
+//   POST   /api/trainings/<id>/start                   {models?, again?}: {id} of the training that started (a new one of
+//                                                      the person's for a predefined set-up); 409 {error, missing} when
+//                                                      not ready; again: true takes nothing from earlier trainings
 //   POST   /api/trainings/<id>/stop                    {ok}: it stops after the run under way
 //   POST   /api/trainings/<id>/continue                {ok}: a stopped training goes on from its first unfinished step
 //   GET    /api/trainings/<id>/status?signature=<s>    {signature, state, now, summary, rounds}, or {unchanged: true,
@@ -47,6 +49,7 @@ import { diffVersions, readVersion } from "./training-version.mjs";
 const ID = "([a-f0-9-]{36})";
 const NUMBER = "(0|[1-9][0-9]{0,5})";
 const LIST_ROUTE = /^\/api\/trainings$/;
+const TAKEN_ROUTE = /^\/api\/trainings\/taken$/;
 const TRAINING_ROUTE = new RegExp(`^/api/trainings/${ID}$`);
 const ACTION_ROUTE = new RegExp(`^/api/trainings/${ID}/(start|stop|continue|status)$`);
 const ROUND_ROUTE = new RegExp(`^/api/trainings/${ID}/rounds/${NUMBER}$`);
@@ -212,6 +215,16 @@ export function trainingsApi({ home, root = SOURCE_ROOT, readJson, json, trainer
       json(res, 201, { id: made.id });
       return true;
     }
+    if (TAKEN_ROUTE.test(path) && req.method === "POST") {
+      const body = await readJson(req, BODY_LIMIT);
+      const problem = isObject(body) ? setupProblem(body.setup) : 'Expected {"setup": {...}}.';
+      if (problem) {
+        json(res, 400, { error: problem });
+        return true;
+      }
+      json(res, 200, { taken: await trainer().takes(body.setup) });
+      return true;
+    }
     const one = TRAINING_ROUTE.exec(path);
     if (one && req.method === "GET") {
       const entry = (await entries()).find((each) => each.id === one[1]);
@@ -284,6 +297,10 @@ export function trainingsApi({ home, root = SOURCE_ROOT, readJson, json, trainer
       json(res, 400, { error: `models is an object of some of ${ROLES.join(", ")}, each a model or null.` });
       return true;
     }
+    if (!(body.again === undefined || typeof body.again === "boolean")) {
+      json(res, 400, { error: "again is true or false." });
+      return true;
+    }
     if (training.state !== "set-up") {
       json(res, 409, { error: "This training has started: its set-up is frozen on its sheet." });
       return true;
@@ -301,7 +318,7 @@ export function trainingsApi({ home, root = SOURCE_ROOT, readJson, json, trainer
       return true;
     }
     try {
-      json(res, 200, { id: (await trainer().start(id, training.builtin ? { models: setup.models } : {})).id });
+      json(res, 200, { id: (await trainer().start(id, { ...(training.builtin ? { models: setup.models } : {}), again: body.again === true })).id });
     } catch (error) {
       if (!Array.isArray(error?.missing)) throw error;
       json(res, error.status ?? 409, { error: error.message, missing: error.missing });
