@@ -1,0 +1,10 @@
+# The store of Agent training
+
+Agent training was given its store, [`web/training-store.mjs`](../../web/training-store.mjs): a person's trainings in the home's `trainings/<id>/`, and LittleWhale's predefined ones in the repository's [`trainings/`](../../trainings/README.md).
+
+- A set-up was made to be created and saved with its choices still missing, and refused with its first problem when its shape was wrong. Rounds, runs, patience and runs at once were given no cap; the certainty was kept between 50 and 99.
+- Train was made to freeze the sheet: the problem set was copied into `problems/`, the place into `base/` with the definition, and `base` recorded the place's fingerprint over the engine's option keys of that moment. From then on every change of the set-up was refused (409), and so was a return to set-up; a set-up was made to start only by Train.
+- `rounds.jsonl` was written one whole line per finished round, numbered from 0; a last line a stop cut short was not read as a round, and was dropped before the next round was appended, so a training resumed after a stop still reads.
+- The index was made to give, for a workflow, an agent and a model's key, the newest finished training that showed its gain and whose place still had its fingerprint. The fingerprint was taken over the harness's swarms, services, MCP servers and the values of its options and agent options by the recorded keys, its swarms, its agents (each model by its key, not its provider), and the texts of the library prompts they use; what a server adds to a listed item was left out. The store reads no item itself: the caller gives the saved items and prompt texts.
+- A person's `training.json` of the wrong state or set-up was left out like one that does not parse, so one bad file cannot break the index. A workflow's trainings were made to be deleted with it, refused while one of them runs; a predefined training was made read-only.
+- The predefined set-up "3D SPA creation" was added with no model chosen, and `trainings/` was named in the root README's and `AGENTS.md`'s layout. Nothing a person sees changed yet: the routes and the window were left for later.

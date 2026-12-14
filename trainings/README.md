@@ -1,0 +1,40 @@
+# Trainings
+
+The trainings that come with LittleWhale, listed in Agent training after the person's own, in the LittleWhale folder. A training trains one agent, in its place in one workflow, for one model; the problems it runs on are a [problem set](../problem-sets/README.md). A person's trainings are kept in `~/.littlewhale/trainings/<id>/`, one directory each. The server reads both through [`web/training-store.mjs`](../web/training-store.mjs).
+
+```
+trainings/
+  littlewhale/
+    <name>/
+      training.json      a set-up: the place, the problem set, its sides, and the parameters
+```
+
+| Training | What it trains |
+|---|---|
+| [`littlewhale/3d-spa-creation/`](littlewhale/3d-spa-creation/training.json) | "3D SPA creation": the Architect of the Software development board, on a 3D building, with a small 3D house kept aside ([its problem set](../problem-sets/littlewhale/3d-spa-creation/README.md)). |
+
+## A predefined training
+
+A predefined training is a set-up with no model chosen: `training.json` holds `id` (fixed), `name`, `state` (`set-up`), and `setup`:
+
+| Field | What it holds |
+|---|---|
+| `workflowId`, `nodeId`, `agentId` | The place: the workflow, its harness node, and the agent that leads it. |
+| `models` | `trained`, `reference`, `judge`, `adjuster`, each `null`. The person chooses them in the screen; Train makes the set-up the person's own training, with those models on its sheet. |
+| `problemSet` | The slug of a problem set, LittleWhale's or the person's. |
+| `sides` | Each problem's side: `train`, `aside` (never shown to the adjuster), or `out`. |
+| `rounds`, `runs`, `certainty`, `patience`, `atOnce` | At most how many rounds, runs of each problem per round, the certainty wanted (50 to 99), the rounds without gain that stop it, and the runs at once. None is capped. |
+
+A predefined training names no model: the models of a training are data on its own sheet, never something LittleWhale needs. It is read-only; a file that does not read is left out.
+
+## A person's training
+
+```
+~/.littlewhale/trainings/<id>/
+  training.json      the sheet: the set-up, its state, and what came out (summary, applied)
+  problems/          the problem set as it was when Train was pressed
+  base/              the place as it was: workflow, harness, swarms, agents, prompt texts, definition
+  rounds.jsonl       one line per finished round, round 0 included
+```
+
+Once Train is pressed, the set-up never changes again, and a set or an item changed later does not change the sheet. A training applies to its workflow, agent and model when it is the newest finished one that showed its gain, and only while its place is as it was: `base.fingerprint` is taken over the place's harness, swarms, agents and prompt texts, and a change to any of them stops it applying. Deleting a workflow deletes its trainings, once none of them runs.
