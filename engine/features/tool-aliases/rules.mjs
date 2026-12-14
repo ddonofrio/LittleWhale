@@ -1,7 +1,9 @@
 // The tool-aliases feature's rules, as plain functions: reading an agent's alias rules (their parameters and
-// arguments texts parsed and checked, with a sentence for each problem), filling a call's target arguments from the
-// templates, and leaving the tools an alias replaces out of a request. It registers nothing and runs no tool
-// (plugin.mjs does), and does not decide which agent has which rules (feature.mjs does).
+// arguments texts parsed and checked, with a sentence for each problem), what each alias declares (its target and
+// templates), and leaving the tools an alias replaces out of a request. Filling a call's target arguments from the
+// templates is definition/arguments.mjs's `mapArguments`, which the permission features use too. It registers nothing
+// and runs no tool (plugin.mjs does), and does not decide which agent has which rules (feature.mjs does).
+import { PLACEHOLDER } from "../../definition/arguments.mjs";
 
 /** The request field the plugin sets for an agent whose aliases replace tools: `{ hide: string[] }`. */
 export const FIELD = "toolAliases";
@@ -11,12 +13,6 @@ export const TOOL_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
 /** The engine's own tool names an alias may not take beside the families' tools: the program tool and MCP tools. */
 const ENGINE_NAMES = [(name) => name === "run_code", (name) => name.startsWith("mcp__")];
-
-/** A placeholder of a template: `{name}`, a parameter of the alias. */
-const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_-]*)\}/g;
-
-/** A template that is one placeholder and nothing else, whose value keeps its type. */
-const WHOLE = /^\{([A-Za-z_][A-Za-z0-9_-]*)\}$/;
 
 /**
  * One alias of an agent, its texts parsed.
@@ -126,33 +122,13 @@ export function aliasesOf(rules, context) {
 }
 
 /**
- * The target's arguments for one call of an alias. A template that is one placeholder takes the call's value as it
- * is, whatever its type; a placeholder inside a longer text takes the value as text (JSON for an object); a value
- * that is not a string is a constant. A target argument whose template names an argument the call left out is left
- * out.
- * @param {Record<string, unknown>} templates
- * @param {Record<string, unknown>} args  the alias call's arguments
- * @returns {Record<string, unknown>}
+ * What an alias declares to the features that judge a call from its tool's declaration: that it is another name for
+ * its target, whose arguments its templates fill (definition/arguments.mjs's `callAsDeclared` reads it).
+ * @param {Alias} alias
+ * @returns {{ as: { tool: string, arguments: Record<string, unknown> } }}
  */
-export function mapArguments(templates, args) {
-  const given = isObject(args) ? args : {};
-  const has = (parameter) => Object.hasOwn(given, parameter) && given[parameter] !== undefined;
-  const out = {};
-  for (const [argument, template] of Object.entries(templates)) {
-    if (typeof template !== "string") {
-      out[argument] = structuredClone(template);
-      continue;
-    }
-    const whole = WHOLE.exec(template);
-    if (whole) {
-      if (has(whole[1])) out[argument] = structuredClone(given[whole[1]]);
-      continue;
-    }
-    const named = [...template.matchAll(PLACEHOLDER)].map((match) => match[1]);
-    if (!named.every(has)) continue;
-    out[argument] = template.replace(PLACEHOLDER, (_, parameter) => (typeof given[parameter] === "string" ? given[parameter] : JSON.stringify(given[parameter])));
-  }
-  return out;
+export function declarationOf(alias) {
+  return { as: { tool: alias.calls, arguments: structuredClone(alias.arguments) } };
 }
 
 /**

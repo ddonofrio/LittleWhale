@@ -65,12 +65,12 @@ export default {
   ],
   /**
    * The plugin's root row.
-   * @param {{ definition: object, options: Record<string, any>, optionsFor: (agent: object) => Record<string, any>, families?: object[] }} input
+   * @param {{ definition: object, options: Record<string, any>, optionsFor: (agent: object) => Record<string, any>, families?: object[], declarations: (agent: object) => Record<string, object> }} input
    */
-  compile({ definition, options, optionsFor, families = [] }) {
+  compile({ definition, options, optionsFor, families = [], declarations }) {
     const agents = Object.fromEntries(definition.agents.map((agent) => {
       const own = optionsFor(agent);
-      return [presetIdOf(agent.id), { commandBlocklist: own.commandBlocklist, codeSafetyScreen: own.codeSafetyScreen }];
+      return [presetIdOf(agent.id), { commandBlocklist: own.commandBlocklist, codeSafetyScreen: own.codeSafetyScreen, declarations: declarations(agent) }];
     }));
     return {
       root: [{ id: "littlewhale-shell-command-policy", name: PLUGIN, config: { agents, blockedCommands: [...options.blockedCommands], fallback: presetIdOf(definition.agents[0].id), tools: declaredTools(definition, families) } }],

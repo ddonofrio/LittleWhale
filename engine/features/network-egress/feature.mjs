@@ -82,9 +82,9 @@ export default {
   ],
   /**
    * The plugin's root row, and a note when the launcher is not mounted.
-   * @param {{ definition: object, optionsFor: (agent: object) => Record<string, any>, paths: { environment: string }, families?: object[] }} input
+   * @param {{ definition: object, optionsFor: (agent: object) => Record<string, any>, paths: { environment: string }, families?: object[], declarations: (agent: object) => Record<string, object> }} input
    */
-  compile({ definition, optionsFor, paths, families = [] }) {
+  compile({ definition, optionsFor, paths, families = [], declarations }) {
     const notes = definition.options?.["os-sandbox"] ? [] : [NO_LAUNCHER_NOTE];
     const agents = Object.fromEntries(definition.agents.map((agent) => {
       const own = optionsFor(agent);
@@ -94,6 +94,7 @@ export default {
         allowed: normalizeList(own.websiteAllowedDomains),
         blocked: normalizeList(own.websiteBlockedDomains),
         tools: [...agent.tools],
+        declarations: declarations(agent),
       }];
     }));
     return {

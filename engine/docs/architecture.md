@@ -75,8 +75,11 @@ export default {
   id, title, summary,
   options: [{ id, kind, min, max, unlimited, choices, perAgent, advanced, when: { option, is: [values] }, label, help, presets: { littlewhale, deepseek, kilo, unsloth }, from: { deepseek, kilo, unsloth } }],
   behaviors: [{ id, text, on: "scripted" | "live" }],
-  compile({ definition, options, optionsFor(agent), paths, families }) {   // families: the tool families, for their tools' declarations
-    return { root: [rows], preset(agent) { return [rows]; }, gateway: [transforms], notes: [] };
+  declareTools({ definition, optionsFor(agent), families, agent }) {   // optional: what each tool it registers for the agent declares
+    return { "<tool name>": { paths, urls, commands, readOnly } | { as: { tool, arguments } } };
+  },
+  compile({ definition, options, optionsFor(agent), paths, families, declarations(agent) }) {   // families: the tool families, for their tools' declarations
+    return { root: [rows], preset(agent) { return [rows]; }, tools(agent) { return { "<tool name>": { from } }; }, gateway: [transforms], notes: [] };
   },
 };
 
@@ -92,7 +95,9 @@ export default {
 
 `needs` says what must be there for compile to offer a tool: `binary`, a program on the PATH (or a list, any one of which will do); `platform`, `posix`, `win32`, or `darwin`; `provider`; `service`, a [service](#services-models-that-are-not-chat-models) the definition names; `client`, a client that answers `questions` or `approvals`; `shows`, a client whose `client.shows` names a kind of show event, such as `chart` or `html`. A tool whose need is missing is left out, and a note says which need and why.
 
-A tool declares what its arguments name, so that rules read it instead of keeping their own lists of argument names ([`definition/arguments.mjs`](../definition/arguments.mjs)): `paths` are the arguments that hold a path, each an argument name, a dotted path with `[]` for every item of a list (`files[].path`), or `{ arg, as }` with `as` one of `path`, `glob` (the fixed folder before the first wildcard is the path), or `patch` (the paths an `apply_patch` text names); `urls` the arguments that hold an address; `commands` those that hold a shell command's text; `readOnly` that the tool changes nothing. The environment, permission-rules, and risk-classifier features read them; a tool that names none is left out of their path and address checks.
+A tool declares what its arguments name, so that rules read it instead of keeping their own lists of argument names ([`definition/arguments.mjs`](../definition/arguments.mjs)): `paths` are the arguments that hold a path, each an argument name, a dotted path with `[]` for every item of a list (`files[].path`), or `{ arg, as }` with `as` one of `path`, `glob` (the fixed folder before the first wildcard is the path), or `patch` (the paths an `apply_patch` text names); `urls` the arguments that hold an address; `commands` those that hold a shell command's text; `readOnly` that the tool changes nothing. The environment, permission-rules, risk-classifier, shell-command-policy, network-egress, and plan-mode features read them; a tool that names none is left out of their path and address checks.
+
+A tool a feature registers declares itself the same way, with the feature's `declareTools`, or declares that it is another name for a tool: `{ as: { tool, arguments } }`, the tool a call of it runs and the templates that fill that tool's arguments ([`mapArguments`](../definition/arguments.mjs)), as a [tool alias](../features/tool-aliases/README.md) does. Compile reads every feature's declarations before any feature compiles, refuses one that takes the name of a tool the agent's families declare, and gives each feature `declarations(agent)`: the agent's library tools' and its feature tools', by name. Each feature that judges a call from its tool's declaration takes `declarations(agent)` for every agent, by preset, and reads a call through [`callAsDeclared`](../definition/arguments.mjs), which turns a call of a tool declared `as` another into the call of that tool with the arguments it receives: the permission rules with the risk classifier, the environment, the shell-command policy, network egress, and plan mode judge an alias's call as its target's call, and the permission rules refuse, when the node opens, a rule that names an alias by its own name. When an answer allows the alias's call, the approval-flow feature lets the target's call it makes through if that call asks the same (`passOn`).
 
 An option marked `advanced` is one few users change: a form shows it only when asked for every option. `when` names another option of the same feature and the values it must have for this one to matter; a form dims the option otherwise, and the engine reads it all the same.
 

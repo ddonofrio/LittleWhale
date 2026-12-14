@@ -107,7 +107,7 @@ What each group controls, feature by feature. The [option reference](../engine/d
 
 | Feature | Controls |
 |---|---|
-| Tool aliases | Tools an agent is offered under a name and parameters of their own, each running another of its tools with arguments filled from templates; it may replace the tool it runs. Set per agent; none in any preset |
+| Tool aliases | Tools an agent is offered under a name and parameters of their own, each running another of its tools with arguments filled from templates; it may replace the tool it runs. A call of an alias is allowed, asked about, refused, or hidden as the call of the tool it runs would be, by the permission rules, the environment folder, the shell-command policy, the network policy, and plan mode alike, and you are asked about it once. Set per agent; none in any preset |
 | Tool calls written as text | Runs tool calls a model wrote in its text, in the dialects of Hermes, Qwen, GLM, Gemma, Llama, Mistral, DeepSeek, Kimi, MiniMax, and LFM models |
 | Tool call repair | Fixes slightly wrong tool names, broken or cut arguments, missing call ids |
 | Output sanitizer | Rules that clean what the model writes before it is read: its text, a tool call's name, or its arguments, each by a pattern and its replacement; each change is recorded in the session. Set per agent; none in any preset |
@@ -183,7 +183,7 @@ Compaction strategies:
 | Feature | Controls |
 |---|---|
 | Permission mode | What an agent may do without asking (below) |
-| Permission rules | Rules that allow, ask about, or refuse a tool call by what it names; sensitive and protected paths |
+| Permission rules | Rules that allow, ask about, or refuse a tool call by what it names; sensitive and protected paths. A rule for a tool alias names the permission of the tool the alias runs, with a pattern of what that call names; a rule that names the alias itself is refused when the run starts |
 | Environment | What happens when a tool call reaches outside the run's folder |
 | Risk classifier | Which calls are risky enough to ask about in the Automatic mode |
 | Approvals | The answers offered when you are asked, how long "always" lasts, how long an approval waits, and what happens with nobody to answer |

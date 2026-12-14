@@ -1,14 +1,14 @@
 // The network-egress feature's Cordis plugin, at the root of a node. It provides `littlewhaleEgress`, which the
 // os-sandbox feature's launcher asks, for each launch, how the agent's processes reach the network: directly, or
 // through an egress proxy (proxy.mjs) that refuses what the agent's `shellNetwork` forbids, one proxy per agent,
-// started at its first launch and closed with the plugin. Before a web tool's call (`tools/pre-execute`) it applies
-// the website policy (rule.mjs) to the addresses the tool declares; it states the policy once in the system prompt of
-// an agent with any web tool, `web_search` included, and it hides the web tools from an agent whose network is
-// denied.
+// started at its first launch and closed with the plugin. Before a web tool's call (`tools/pre-execute`; a tool
+// alias's call as the call of its target it makes) it applies the website policy (rule.mjs) to the addresses the tool
+// declares; it states the policy once in the system prompt of an agent with any web tool, `web_search` included, and
+// it hides the web tools, and the aliases of them, from an agent whose network is denied.
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { presetOf } from "../provider-connections/agent-models.mjs";
-import { urlsOfCall } from "../../definition/arguments.mjs";
+import { callAsDeclared, urlsOfCall } from "../../definition/arguments.mjs";
 import { PRIVATE_TMP } from "../os-sandbox/rule.mjs";
 import { startProxy } from "./proxy.mjs";
 import { proxyEnvironment, RC_FILES, SEARCH_TOOLS, urlRefusal, websitePolicyPrompt } from "./rule.mjs";
@@ -24,14 +24,18 @@ export const SECTION = "littlewhale:website-policy";
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
- * @param {{ environment: string, agents: Record<string, { shellNetwork: string, allowedHosts: string[], allowed: string[], blocked: string[], tools: string[] }>,
+ * @param {{ environment: string, agents: Record<string, { shellNetwork: string, allowedHosts: string[], allowed: string[], blocked: string[], tools: string[], declarations: Record<string, object> }>,
  *   fallback: string, tools: Record<string, { urls: string[] }> }} config
  */
 export function apply(ctx, config) {
   const environment = realpathSync(config.environment);
   const entryOf = (preset) => config.agents[preset] ?? config.agents[config.fallback];
-  // The web tools: those that declare addresses, and the search tools, whose backend scopes their queries.
-  const webTools = new Set(Object.entries(config.tools ?? {}).filter(([id, declaration]) => declaration.urls?.length || SEARCH_TOOLS.includes(id)).map(([id]) => id));
+  /** The declarations of the tools of an agent's preset: its own, else those of the tools the agents have. */
+  const declarationsOf = (preset) => config.agents[preset]?.declarations ?? config.tools;
+  // A web tool declares addresses, or is a search tool, whose backend scopes its queries.
+  const isWeb = (name, declaration) => Boolean(declaration?.urls?.length) || SEARCH_TOOLS.includes(name);
+  // The web tools of the library.
+  const webTools = new Set(Object.entries(config.tools ?? {}).filter(([id, declaration]) => isWeb(id, declaration)).map(([id]) => id));
   /** Each agent's proxy, by preset, as a promise, so concurrent launches share one. */
   const proxies = new Map();
 
@@ -67,9 +71,13 @@ export function apply(ctx, config) {
   });
 
   ctx.on("tools/pre-execute", (exec, next) => {
-    if (!webTools.has(exec.name) || !exec.agent) return next();
-    const entry = entryOf(presetOf(ctx, exec.agent));
-    for (const url of urlsOfCall(config.tools[exec.name], exec.arguments ?? {})) {
+    if (!exec.agent) return next();
+    const preset = presetOf(ctx, exec.agent);
+    // A call of a tool declared as another (an alias) is judged as the call of that tool it makes.
+    const judged = callAsDeclared(declarationsOf(preset), exec.name, exec.arguments ?? {});
+    if (!isWeb(judged.name, judged.declaration)) return next();
+    const entry = entryOf(preset);
+    for (const url of urlsOfCall(judged.declaration, judged.args)) {
       const refusal = urlRefusal(url, { allowed: entry.allowed, blocked: entry.blocked });
       if (refusal) return { kind: "deny", reason: refusal };
     }
@@ -87,11 +95,18 @@ export function apply(ctx, config) {
     },
   });
 
-  // An agent whose network is denied is not offered the tools that need it (Kilo Code).
+  // An agent whose network is denied is not offered the tools that need it (Kilo Code), an alias with the tool it calls.
   ctx.on("agent/created", ({ agent }) => {
-    const entry = entryOf(presetOf(ctx, agent));
+    const preset = presetOf(ctx, agent);
+    const entry = entryOf(preset);
     if (entry.shellNetwork !== "deny") return;
-    for (const tool of entry.tools.filter((id) => webTools.has(id))) {
+    const declarations = declarationsOf(preset);
+    const tools = [...new Set([...entry.tools, ...Object.keys(declarations)])];
+    const needsNetwork = (id) => {
+      const judged = callAsDeclared(declarations, id, {});
+      return isWeb(judged.name, judged.declaration);
+    };
+    for (const tool of tools.filter(needsNetwork)) {
       try {
         agent.ctx.tools.restrict({ deny: [tool] });
       } catch {

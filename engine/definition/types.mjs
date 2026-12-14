@@ -212,6 +212,9 @@
  * @property {Option[]} options
  * @property {Behavior[]} [behaviors]
  * @property {(input: object) => Compiled} compile
+ * @property {(input: { definition: Definition, optionsFor: (agent: Agent) => Record<string, unknown>, families: ToolFamily[], agent: Agent }) => Record<string, import("./arguments.mjs").Declaration>} [declareTools]
+ *   what each tool the feature registers for an agent declares about its arguments, by name, as a family's tool
+ *   declares it; compile gives every feature these declarations beside the families' (compile/index.mjs)
  */
 
 /**

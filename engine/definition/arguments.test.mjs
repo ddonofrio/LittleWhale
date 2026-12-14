@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commandsOfCall, globRoot, patchPaths, pathsOfCall, problemsOfArguments, toolDeclarations, urlsOfCall, valuesAt } from "./arguments.mjs";
+import { callAsDeclared, commandsOfCall, globRoot, mapArguments, patchPaths, pathsOfCall, problemsOfArguments, toolDeclarations, urlsOfCall, valuesAt } from "./arguments.mjs";
 import { problemsOfFamily } from "./options.mjs";
 
 test("valuesAt reads a plain argument, a nested one, and every item of an array", () => {
@@ -56,4 +56,36 @@ test("a declaration with a malformed place, an unknown form, or a readOnly that 
 test("problemsOfFamily reports a tool's malformed argument declarations", () => {
   const family = { id: "f", title: "F", tools: [{ id: "t", classes: [{ id: "valid", on: "scripted" }], paths: [3] }], compile: () => ({}) };
   assert.deepEqual(problemsOfFamily(family).map((problem) => problem.path), ["tools[0].paths[0]"]);
+});
+
+test("a whole-value template keeps the argument's type; a template in a text puts the value in it", () => {
+  assert.deepEqual(mapArguments({ file_path: "pages/{title}.md", offset: "{line}", limit: 40 }, { title: "intro", line: 12 }), { file_path: "pages/intro.md", offset: 12, limit: 40 });
+  assert.deepEqual(mapArguments({ data: "{options}", note: "with {options}" }, { options: { deep: true } }), { data: { deep: true }, note: 'with {"deep":true}' });
+});
+
+test("a target argument whose template names an argument the call left out is left out", () => {
+  assert.deepEqual(mapArguments({ file_path: "pages/{title}.md", offset: "{line}" }, { title: "intro" }), { file_path: "pages/intro.md" });
+  assert.deepEqual(mapArguments({ file_path: "pages/{title}.md" }, {}), {});
+});
+
+test("a call of a tool declared as another is the call of that tool with the arguments it receives, with its declaration", () => {
+  const declarations = {
+    read: { paths: ["file_path"], urls: [], commands: [], readOnly: true },
+    open_page: { as: { tool: "read", arguments: { file_path: "pages/{title}.md" } } },
+  };
+  assert.deepEqual(callAsDeclared(declarations, "open_page", { title: "intro" }), { name: "read", args: { file_path: "pages/intro.md" }, declaration: declarations.read });
+  assert.deepEqual(callAsDeclared(declarations, "read", { file_path: "a.md" }), { name: "read", args: { file_path: "a.md" }, declaration: declarations.read });
+  assert.deepEqual(callAsDeclared(declarations, "unknown", { x: 1 }), { name: "unknown", args: { x: 1 }, declaration: undefined });
+});
+
+test("a tool declared as another that is declared as a third is the third's call, and a circle declares nothing", () => {
+  const declarations = {
+    bash: { paths: [], urls: [], commands: ["command"], readOnly: false },
+    run: { as: { tool: "bash", arguments: { command: "{line}" } } },
+    list: { as: { tool: "run", arguments: { line: "ls {folder}" } } },
+    a: { as: { tool: "b", arguments: {} } },
+    b: { as: { tool: "a", arguments: {} } },
+  };
+  assert.deepEqual(callAsDeclared(declarations, "list", { folder: "src" }), { name: "bash", args: { command: "ls src" }, declaration: declarations.bash });
+  assert.equal(callAsDeclared(declarations, "a", {}).declaration, undefined);
 });

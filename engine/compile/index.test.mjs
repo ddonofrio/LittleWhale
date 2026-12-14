@@ -296,3 +296,34 @@ test("a feature's compile is given the tool families, to read what each tool's a
   compile({ definition: checked(), features: [reader], families: [family], paths: PATHS, node: "n1", baseURLs: { s: "http://127.0.0.1:1/token/s" }, bridge: { address: "/tmp/lw.sock", token: "t" }, client: { questions: true }, platform: "darwin" });
   assert.deepEqual(seen, [family]);
 });
+
+test("a feature's compile is given each agent's tool declarations: its families' tools and the tools features declare for it, whatever their order", () => {
+  const kit = { ...family, tools: [{ ...family.tools[0], paths: ["file_path"], readOnly: true }, family.tools[1]] };
+  const seen = {};
+  const reader = { id: "reader", title: "Reader", options: [], compile: ({ definition, declarations }) => (definition.agents.forEach((agent) => (seen[agent.id] = declarations(agent))), {}) };
+  const declarer = {
+    id: "declarer",
+    title: "Declarer",
+    options: [],
+    declareTools: ({ agent }) => (agent.id === "lead" ? { strike: { as: { tool: "hammer", arguments: { file_path: "{nail}" } } } } : {}),
+    compile: () => ({ tools: (agent) => (agent.id === "lead" ? { strike: { from: "strike" } } : {}) }),
+  };
+  compiled({ features: [reader, declarer], families: [kit] });
+  assert.deepEqual(seen.lead, {
+    hammer: { paths: ["file_path"], urls: [], commands: [], readOnly: true },
+    ask: { paths: [], urls: [], commands: [], readOnly: false },
+    strike: { as: { tool: "hammer", arguments: { file_path: "{nail}" } } },
+  });
+  assert.deepEqual(seen.helper, { hammer: { paths: ["file_path"], urls: [], commands: [], readOnly: true } });
+});
+
+test("a feature's declareTools is given its options for the agent, and may not declare a tool a family declares for that agent", () => {
+  let given = null;
+  const declarer = { id: "watch2", title: "Watch", options: [], declareTools: ({ optionsFor, agent }) => ((given ??= { agent: agent.id, options: optionsFor(agent) }), {}), compile: () => ({}) };
+  compiled({ features: [declarer] });
+  assert.deepEqual(given, { agent: "lead", options: {} });
+  const clash = { id: "clash", title: "Clash", options: [], declareTools: () => ({ hammer: { as: { tool: "ask", arguments: {} } } }), compile: () => ({}) };
+  assert.throws(() => compiled({ features: [clash] }), /The feature "clash" declares the tool hammer for agent "lead", which the tool family "kit" declares\. Give the feature's tool another id\./);
+  const twice = { ...clash, id: "twice", declareTools: () => ({ strike: { as: { tool: "hammer", arguments: {} } } }) };
+  assert.throws(() => compiled({ features: [{ ...twice, id: "first" }, twice] }), /The feature "twice" declares the tool strike for agent "lead", which the feature "first" declares\. Give the feature's tool another id\./);
+});

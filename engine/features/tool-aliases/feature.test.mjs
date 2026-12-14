@@ -43,6 +43,13 @@ test("compile mounts the plugin and the alias for the agent that has it only, wi
   assert.deepEqual(compiled([]), {});
 });
 
+test("each alias of an agent is declared as its target with its templates, and another agent declares none", () => {
+  const declare = (agent) => toolAliases.declareTools({ definition: DEFINITION, optionsFor: (one) => ({ aliases: one.id === "lead" ? [ALIAS] : [] }), families: FAMILIES, agent });
+  const [lead, helper] = AGENTS;
+  assert.deepEqual(declare(lead), { open_page: { as: { tool: "read", arguments: { file_path: "{title}.md" } } } });
+  assert.deepEqual(declare(helper), {});
+});
+
 test("compile refuses a rule that does not read, naming the agent", () => {
   assert.throws(() => compiled([{ ...ALIAS, parameters: "not json" }]), /The tool alias "open_page" of Lead: its parameters are not JSON/);
 });

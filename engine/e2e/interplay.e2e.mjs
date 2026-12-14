@@ -2,8 +2,9 @@
 // and each test asserting the combined behavior the two features' READMEs promise. A tool error under nudges and
 // tool-result-notes; a repeated call under repeated-calls while step-limit counts steps; a subagent launched twice
 // with the same arguments under repeated-calls and the subagents limits; a tool an alias replaces, written as text
-// under text-tool-calls; an alias with texts of its own under tool-texts; a call whose name the output sanitizer
-// cleans, followed by a reminder for that tool.
+// under text-tool-calls; an alias with texts of its own under tool-texts; an alias's call under the automatic
+// permission mode and a person's rule, judged as its target's call; a call whose name the output sanitizer cleans,
+// followed by a reminder for that tool.
 import assert from "node:assert/strict";
 import { call, covers, harness, say, test, toolNames, toolResults } from "../testing/index.mjs";
 import { TOOL_ERROR_NUDGE } from "../features/nudges/rules.mjs";
@@ -11,6 +12,9 @@ import { duplicateNotice } from "../features/repeated-calls/rules.mjs";
 import { BUDGET_EXHAUSTED_NUDGE } from "../features/step-limit/rule.mjs";
 import { identicalResultNote } from "../features/tool-result-notes/rules.mjs";
 import { RECORD as SANITIZER_RECORD } from "../features/output-sanitizer/plugin.mjs";
+import { NO_ANSWERER_TEXT } from "../features/approval-flow/rules.mjs";
+import { RECORD as PERMISSION_RECORD } from "../features/permission-rules/plugin.mjs";
+import { deniedText } from "../features/permission-rules/rule.mjs";
 
 /** The whole harness under the littlewhale preset, with the spec's fields over it. */
 const whole = (t, spec) => harness(t, { features: "all", families: "all", preset: "littlewhale", ...spec });
@@ -126,9 +130,7 @@ test("a tool an alias replaces is not run when the model writes its call as text
 test("an alias with texts of its own is offered with them, and the texts of the tool it replaces reach no request", async (t) => {
   // tool-aliases: the lead is offered open_page in place of read, and a call of it runs read. tool-texts: a rule
   // names a tool by the name the request offers, so the alias takes its own texts; a rule for read, which the
-  // request does not offer, changes nothing. permission-rules: under the automatic mode an alias, which no tool
-  // family declares, is judged high-risk and asked about, so a rule of the person's allows it; read, the call it
-  // runs, is judged on its own.
+  // request does not offer, changes nothing.
   covers(t, "tool-texts#tool-description", "tool-texts#parameter-description", "tool-aliases#runs-target");
   const texts = [
     { tool: "open_page", parameter: "", text: "Open one page by its title; the title is the file name without .md." },
@@ -142,7 +144,6 @@ test("an alias with texts of its own is offered with them, and the texts of the 
       lead: {
         "tool-aliases": { aliases: [OPEN_PAGE] },
         "tool-texts": { toolTexts: texts },
-        "permission-rules": { permissionRules: [{ permission: "open_page", pattern: "*", action: "allow" }] },
       },
     },
     script: [call("open_page", { title: "intro" }), say("It is the first page.")],
@@ -157,6 +158,78 @@ test("an alias with texts of its own is offered with them, and the texts of the 
     assert.equal(offered(request, "read"), null);
     assert.doesNotMatch(JSON.stringify(request.body), /no request carries/);
   }
+});
+
+/** An alias rule of bash: a call runs the command the template makes of its folder. */
+const shellAlias = (name, command) => ({
+  name,
+  description: `Run ${command} on a folder.`,
+  parameters: JSON.stringify({ type: "object", properties: { folder: { type: "string" } }, required: ["folder"] }),
+  calls: "bash",
+  arguments: JSON.stringify({ command, description: "Act on a folder" }),
+  replaces: false,
+});
+
+/** The permission-rules feature's records of a session: the tool called, the action, and the reason given. */
+const decisions = (h) => h.sessionEvents(h.node.session).filter((event) => event.type === PERMISSION_RECORD).map((event) => ({ tool: event.data.tool, action: event.data.action, reason: event.data.reason }));
+
+test("under the automatic mode with nobody to approve, an alias whose target call is judged low-risk runs", async (t) => {
+  // tool-aliases: list_folder runs bash with "ls {folder}". permission-modes and risk-classifier: under auto, a
+  // call is classified, and the alias's call is judged as the call of bash its target receives, ls pages, which
+  // is low-risk, so it runs without asking anyone.
+  covers(t, "tool-aliases#judged-as-target", "permission-modes.permissionMode:auto");
+  const h = await whole(t, {
+    agents: [{ tools: ["bash"] }],
+    files: { "pages/intro.md": "The first page." },
+    agentOptions: { lead: { "tool-aliases": { aliases: [shellAlias("list_folder", "ls {folder}")] } } },
+    script: [call("list_folder", { folder: "pages" }), say("Listed.")],
+  });
+  const answer = await h.send("List the pages.");
+  assert.equal(answer.text, "Listed.");
+  const result = h.lastToolResult();
+  assert.equal(result.name, "list_folder");
+  assert.equal(result.error, false, result.text);
+  assert.match(result.text, /intro\.md/);
+  assert.deepEqual(decisions(h), []);
+});
+
+test("under the automatic mode with nobody to approve, an alias whose target call is judged high-risk is refused as that call is, for the same reason", async (t) => {
+  // tool-aliases: empty_folder runs bash with "find {folder} -delete". risk-classifier: find pages -delete is
+  // high-risk, so the call asks, and approval-flow refuses it, nobody being there to approve. The alias's call and
+  // the same call of bash are refused alike, each asked about for the same reason, and the folder keeps its page.
+  covers(t, "tool-aliases#judged-as-target", "risk-classifier#shell-commands");
+  const h = await whole(t, {
+    agents: [{ tools: ["bash"] }],
+    files: { "pages/intro.md": "The first page." },
+    agentOptions: { lead: { "tool-aliases": { aliases: [shellAlias("empty_folder", "find {folder} -delete")] } } },
+    script: [call("empty_folder", { folder: "pages" }), call("bash", { command: "find pages -delete", description: "Act on a folder" }), say("Not emptied.")],
+  });
+  await h.send("Empty the pages folder.");
+  const [alias, target] = lastResults(h);
+  assert.ok(alias.startsWith(NO_ANSWERER_TEXT), alias);
+  assert.ok(target.startsWith(NO_ANSWERER_TEXT), target);
+  assert.equal((await h.files())["pages/intro.md"], "The first page.");
+  const reason = "bash was judged high-risk: find pages -delete.";
+  assert.deepEqual(decisions(h), [{ tool: "empty_folder", action: "ask", reason }, { tool: "bash", action: "ask", reason }]);
+});
+
+test("a person's rule that denies a call of the target denies the same call made through an alias", async (t) => {
+  // permission-rules: the person's rule refuses reading pages/secret.md. tool-aliases: open_page with the title
+  // secret is that read, so the rule refuses it with the same text, and the page's text reaches no request.
+  covers(t, "tool-aliases#judged-as-target", "permission-rules#deny-continues");
+  const rule = { permission: "read", pattern: "pages/secret.md", action: "deny" };
+  const h = await whole(t, {
+    agents: [{ tools: ["read"] }],
+    files: { "pages/secret.md": "The secret page." },
+    agentOptions: { lead: { "tool-aliases": { aliases: [{ ...OPEN_PAGE, replaces: false }] }, "permission-rules": { permissionRules: [rule] } } },
+    script: [call("open_page", { title: "secret" }), call("read", { file_path: "pages/secret.md" }), say("Refused.")],
+  });
+  await h.send("Read the secret page.");
+  const [alias, target] = lastResults(h);
+  const denied = `Error: ${deniedText([rule])}`;
+  assert.ok(alias.startsWith(denied), alias);
+  assert.ok(target.startsWith(denied), target);
+  for (const request of h.requests()) assert.doesNotMatch(JSON.stringify(request.body), /The secret page\./);
 });
 
 test("a call whose name the output sanitizer cleans runs that tool, and the tool's reminder follows its result untouched by the rules", async (t) => {

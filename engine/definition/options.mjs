@@ -163,6 +163,9 @@ export function problemsOfFeature(feature) {
   }
 
   if (typeof feature.compile !== "function") report("compile", `Feature ${shown(feature.id)} has no compile function. Give it compile(input), which returns its rows.`);
+  if (feature.declareTools !== undefined && typeof feature.declareTools !== "function") {
+    report("declareTools", `Feature ${shown(feature.id)} gives declareTools that is not a function. Make it declareTools(input), which returns what each tool it registers for an agent declares.`);
+  }
   return problems;
 }
 

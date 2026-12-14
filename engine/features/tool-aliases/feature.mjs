@@ -1,10 +1,12 @@
 // The tool-aliases feature: tools made to the measure of how a model calls them. An alias is offered to an agent
 // under its own name, description and parameters, and a call of it runs another tool of the agent, the target, with
-// arguments filled from templates; with `replaces` the target is left out of what the agent is offered. The rules are
-// rules.mjs; plugin.mjs registers the aliases in the agent's preset and runs their targets; the gateway transform
-// here leaves replaced targets out of the agent's requests.
+// arguments filled from templates; with `replaces` the target is left out of what the agent is offered. Each alias
+// declares itself as its target (`declareTools`), so every feature that judges a call from its tool's declaration
+// judges an alias's call as its target's call. The rules are rules.mjs; plugin.mjs registers the aliases in the
+// agent's preset and runs their targets; the gateway transform here leaves replaced targets out of the agent's
+// requests.
 import { presetId } from "../../compile/baseline.mjs";
-import { aliasesOf, FIELD, hiddenOf, withoutTools } from "./rules.mjs";
+import { aliasesOf, declarationOf, FIELD, hiddenOf, withoutTools } from "./rules.mjs";
 
 /** The plugin's file URL, as the patch names it. */
 export const PLUGIN = new URL("./plugin.mjs", import.meta.url).href;
@@ -44,9 +46,19 @@ export default {
     { id: "runs-target", text: "A call of an alias runs the tool it calls, with that tool's arguments filled from the templates, and the target's result is the alias's.", on: "scripted" },
     { id: "replaces-hidden", text: "With replaces, the tool an alias calls is left out of the agent's requests, and the alias still runs it.", on: "scripted" },
     { id: "target-policy", text: "The target's approvals, policies and guards apply to a call of the alias with the mapped arguments.", on: "scripted" },
+    { id: "judged-as-target", text: "Every feature that judges a call from its tool's declaration (the permission rules with the mode's table and the risk classifier, the environment, the shell-command policy, network egress, plan mode) judges a call of an alias as the call of its target with the mapped arguments: it runs, asks, is refused or is hidden as that call would be, for the same reason, and a rule written for the target decides it.", on: "scripted" },
+    { id: "asked-once", text: "A call of an alias that asks is asked about once: the approval given to it lets through the target's call it makes when that call asks the same, and a later call asks again.", on: "scripted" },
     { id: "target-failure", text: "A call of the target that fails is the alias's error result.", on: "scripted" },
     { id: "not-json-refused", text: "A rule whose parameters or arguments text is not JSON, or not of its shape, is refused when the node opens.", on: "scripted" },
   ],
+  /**
+   * What each alias of an agent declares: that it is another name for its target.
+   * @param {{ optionsFor: (agent: object) => { aliases?: object[] }, families?: import("../../definition/types.mjs").ToolFamily[], agent: object }} input
+   */
+  declareTools({ optionsFor, families = [], agent }) {
+    const toolIds = families.flatMap((family) => family.tools.map((tool) => tool.id));
+    return Object.fromEntries(aliasesOf(optionsFor(agent).aliases ?? [], { agent, toolIds }).map((alias) => [alias.name, declarationOf(alias)]));
+  },
   /**
    * The preset row and the tools of each agent with aliases, and the transform that hides replaced targets.
    * @param {{ definition: import("../../definition/types.mjs").Definition, optionsFor: (agent: object) => { aliases?: object[] }, families?: import("../../definition/types.mjs").ToolFamily[] }} input

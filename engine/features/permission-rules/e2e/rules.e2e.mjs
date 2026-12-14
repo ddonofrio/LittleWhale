@@ -154,3 +154,21 @@ test("a classify rule asks about a high-risk call and runs another; without the 
   await bare.send("Clean.");
   assert.equal(bare.eventsOf("interaction").length, 2);
 });
+
+test("a rule that names a tool alias by its own name is refused when the node opens, with the permission to name instead", async (t) => {
+  covers(t, "permission-rules#alias-named-refused");
+  const openPage = {
+    name: "open_page",
+    description: "Open a page of the notes by its title.",
+    parameters: JSON.stringify({ type: "object", properties: { title: { type: "string" } }, required: ["title"] }),
+    calls: "read",
+    arguments: JSON.stringify({ file_path: "pages/{title}.md" }),
+    replaces: false,
+  };
+  const opened = run(t, [], {
+    features: ["tool-aliases", ...FEATURES],
+    rules: [rule("*", "*", "allow"), rule("open_page", "*", "deny")],
+    agentOptions: { lead: { "tool-aliases": { aliases: [openPage] } } },
+  });
+  await assert.rejects(opened, /The permission rule open_page \* deny of .+ names open_page, another name for read, and decides none of its calls: .+ Write the rule for the permission read instead, with a pattern of what that call names\./);
+});

@@ -6,7 +6,9 @@
 // the answer says (store.mjs); a rejection may reject the other approvals waiting in the agent's tree; a plain rejection in a
 // root agent may end its turn at the next step. On `tools/post-execute` it gives a call that was not allowed the
 // text the model reads (rules.mjs). It provides the `littlewhaleApprovals` service, through which the rules that ask
-// describe a call (`describe`) and learn whether saved approvals cover it (`allows`).
+// describe a call (`describe`) and learn whether saved approvals cover it (`allows`), and through which a call that
+// makes another on its behalf (a tool alias, its target's call) lets an answer that allowed it cover the same ask
+// of the call it makes (`passOn`).
 import { randomUUID } from "node:crypto";
 import { presetOf } from "../provider-connections/agent-models.mjs";
 import { importDsh } from "../../runtime/dsh.mjs";
@@ -24,6 +26,19 @@ export const RECORD = "plugin:littlewhale/approval-flow";
 
 /** The `info.name` DeepSeek Harness gives a call refused at approval. */
 const APPROVAL_ERROR_NAME = "ApprovalError";
+
+/**
+ * Whether an ask is the one a call was allowed for: the same permission and what it names when a rule described
+ * both, else the same reason.
+ * @param {{ meta: { permission: string, patterns: string[] } | null, reason: string | null }} grant
+ * @param {{ permission: string, patterns: string[] } | null} meta
+ * @param {string | null} reason
+ * @returns {boolean}
+ */
+function sameAsk(grant, meta, reason) {
+  if (grant.meta && meta) return covers(savedRules(grant.meta.permission, grant.meta.patterns), meta.permission, meta.patterns);
+  return !grant.meta && !meta && reason !== null && reason === grant.reason;
+}
 
 /** What a pending approval settles with when this plugin, not the client, decides it. */
 const ALLOWED = { outcome: "allowed-once", text: null, saves: "none", plainReject: false, cascade: false };
@@ -50,6 +65,10 @@ export async function apply(ctx, config) {
   const rest = new Set();
   /** Sessions whose turn ends at their next step, after a plain rejection. */
   const ending = new Set();
+  /** What each call allowed by an answer was asked about, by call id, until it has run: `{ session, meta, reason }`. */
+  const granted = new Map();
+  /** What a call made on behalf of an allowed call may be let through for, by the made call's id (passOn). */
+  const passed = new Map();
 
   const record = (agent, data) => {
     try {
@@ -90,6 +109,9 @@ export async function apply(ctx, config) {
     store.dropSession(id);
     rest.delete(id);
     ending.delete(id);
+    for (const table of [granted, passed]) {
+      for (const [callId, grant] of table) if (grant.session === id) table.delete(callId);
+    }
   });
 
   ctx.on(
@@ -101,12 +123,18 @@ export async function apply(ctx, config) {
       const meta = callId ? (described.get(callId) ?? null) : null;
       if (callId) described.delete(callId);
       const parent = agent.session.header?.parentSession ? String(agent.session.header.parentSession) : null;
+      const reason = req.reason ?? null;
       const finish = (outcome) => {
         if (callId && outcome.text) texts.set(callId, outcome.text);
         if (outcome.plainReject && !parent && (agentOf(agent)?.rejectEndsTurn ?? config.rejectEndsTurn)) ending.add(session);
+        if (callId && outcome.outcome === "allowed-once") granted.set(callId, { session, meta, reason });
         return outcome.outcome;
       };
 
+      // A call made on behalf of an allowed call, asking what that call was asked, runs on that answer.
+      const onBehalf = callId ? passed.get(callId) : undefined;
+      if (onBehalf) passed.delete(callId);
+      if (onBehalf && sameAsk(onBehalf, meta, reason)) return "allowed-once";
       if (parent && config.subagentApprovals === "reject") return finish({ ...ALLOWED, outcome: "rejected", text: SUBAGENT_TEXT });
       if (rest.has(session)) return "allowed-once";
       if (meta && covers(store.rulesFor(session), meta.permission, meta.patterns)) return "allowed-once";
@@ -185,6 +213,8 @@ export async function apply(ctx, config) {
   ctx.on("tools/post-execute", async (exec, result, next) => {
     const decision = await next();
     const callId = String(exec.callId);
+    granted.delete(callId);
+    passed.delete(callId);
     const refusedChild = config.subagentApprovals === "reject" && exec.agent?.session?.header?.parentSession ? SUBAGENT_TEXT : undefined;
     const text = texts.get(callId) ?? refusedChild;
     if (text === undefined) return decision;
@@ -213,6 +243,17 @@ export async function apply(ctx, config) {
     allows(agent, permission, subjects) {
       const session = String(agent.session.id);
       return rest.has(session) || covers(store.rulesFor(session), permission, subjects);
+    },
+    /**
+     * A call is about to make another on its behalf (a tool alias runs its target): when an answer allowed the first
+     * call, the second runs without asking if it asks the same, the same permission and what it names, or, when no
+     * rule described either, the same reason.
+     * @param {string} callId  the allowed call's
+     * @param {string} madeCallId  the call it makes
+     */
+    passOn(callId, madeCallId) {
+      const grant = granted.get(String(callId));
+      if (grant) passed.set(String(madeCallId), grant);
     },
   });
 }

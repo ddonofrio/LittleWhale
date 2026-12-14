@@ -1,8 +1,10 @@
 // What a tool's arguments are, as its family declares them (`tools[]` in a family.mjs): which arguments name files
 // or folders (`paths`), which name addresses (`urls`), which hold a command a shell runs (`commands`), and whether
-// the tool changes nothing (`readOnly`). This module checks those declarations and reads, from a call's arguments,
-// the values each declared argument holds. It decides nothing about them: the environment and permission features
-// do, from what it returns, so that no rule keeps a list of argument names of its own.
+// the tool changes nothing (`readOnly`); or, for a tool a feature registers as another name for a tool (an alias),
+// that tool and the templates its arguments are filled from (`as`). This module checks those declarations, reads,
+// from a call's arguments, the values each declared argument holds, and turns a call of a tool declared as another
+// into the call it makes. It decides nothing about them: the environment and permission features do, from what it
+// returns, so that no rule keeps a list of argument names of its own.
 import { isAbsolute } from "node:path";
 
 /**
@@ -117,6 +119,69 @@ export function urlsOfCall(tool, args = {}) {
  */
 export function commandsOfCall(tool, args = {}) {
   return (tool?.commands ?? []).flatMap((arg) => valuesAt(args, arg));
+}
+
+/** A placeholder of an argument template: `{name}`, an argument of the call the template is filled from. */
+export const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_-]*)\}/g;
+
+/** A template that is one placeholder and nothing else, whose value keeps its type. */
+const WHOLE = /^\{([A-Za-z_][A-Za-z0-9_-]*)\}$/;
+
+/**
+ * Arguments filled from templates. A template that is one placeholder takes the call's value as it is, whatever its
+ * type; a placeholder inside a longer text takes the value as text (JSON for an object); a value that is not a string
+ * is a constant. An argument whose template names an argument the call left out is left out.
+ * @param {Record<string, unknown>} templates  argument → template (a string) or a constant value
+ * @param {Record<string, unknown>} args  the call's arguments
+ * @returns {Record<string, unknown>}
+ */
+export function mapArguments(templates, args) {
+  const given = isObject(args) ? args : {};
+  const has = (parameter) => Object.hasOwn(given, parameter) && given[parameter] !== undefined;
+  const out = {};
+  for (const [argument, template] of Object.entries(templates)) {
+    if (typeof template !== "string") {
+      out[argument] = structuredClone(template);
+      continue;
+    }
+    const whole = WHOLE.exec(template);
+    if (whole) {
+      if (has(whole[1])) out[argument] = structuredClone(given[whole[1]]);
+      continue;
+    }
+    const named = [...template.matchAll(PLACEHOLDER)].map((match) => match[1]);
+    if (!named.every(has)) continue;
+    out[argument] = template.replace(PLACEHOLDER, (_, parameter) => (typeof given[parameter] === "string" ? given[parameter] : JSON.stringify(given[parameter])));
+  }
+  return out;
+}
+
+/**
+ * What a tool declares about its arguments: the arguments that name paths, addresses and commands, and whether it
+ * changes nothing; or, for a tool that is another name for a tool (an alias a feature registers), `as`: that tool,
+ * and the templates its arguments are filled from (`mapArguments`).
+ * @typedef {{ paths?: (string | { arg: string, as?: string })[], urls?: string[], commands?: string[], readOnly?: boolean } | { as: { tool: string, arguments: Record<string, unknown> } }} Declaration
+ */
+
+/**
+ * The call a tool call is judged as: a call of a tool declared as another (`as`) is the call of that tool with the
+ * arguments it receives, through every such step; any other call is itself. Its declaration is the judged tool's,
+ * and none when the steps go round in a circle, so that a rule that fails closed refuses it.
+ * @param {Record<string, Declaration>} declarations  the declarations of the calling agent's tools, by name
+ * @param {string} name
+ * @param {Record<string, unknown>} args
+ * @returns {{ name: string, args: Record<string, unknown>, declaration: Declaration | undefined }}
+ */
+export function callAsDeclared(declarations, name, args) {
+  const seen = new Set();
+  let call = { name, args };
+  while (declarations[call.name]?.as) {
+    if (seen.has(call.name)) return { ...call, declaration: undefined };
+    seen.add(call.name);
+    const { tool, arguments: templates } = declarations[call.name].as;
+    call = { name: tool, args: mapArguments(templates, call.args) };
+  }
+  return { ...call, declaration: declarations[call.name] };
 }
 
 /**

@@ -18,7 +18,7 @@ test("compile mounts nothing when no agent has plan mode, and the plugin with th
   const none = feature.compile({ definition, options: { planMode: false }, optionsFor: () => ({ planMode: false }), paths: { environment: FOLDER } });
   assert.deepEqual(none, {});
   const options = { planMode: true, planModeEnforcement: "restrict", planReminder: "every-turn", planExitChoices: ["here", "bogus", "here", "refine"] };
-  const out = feature.compile({ definition, options, optionsFor: () => options, paths: { environment: FOLDER } });
+  const out = feature.compile({ definition, options, optionsFor: () => options, paths: { environment: FOLDER }, declarations: () => ({}) });
   assert.equal(out.root[0].id, "littlewhale-plan-mode");
   assert.deepEqual(out.root[0].config.choices, ["here", "refine"]);
   assert.equal(out.root[0].config.planFolder, ".littlewhale/plans");

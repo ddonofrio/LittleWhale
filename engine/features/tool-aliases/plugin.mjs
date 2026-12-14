@@ -1,12 +1,14 @@
 // The tool-aliases feature's Cordis plugin, in the preset of each agent with aliases. It registers each alias with its
 // own name, description and parameters; a call of one runs the target through the agent's own tool executor, as if
 // the model had called the target with the mapped arguments, so the target's approvals, policies and guards apply to
-// it. The target's content is the alias's result, and the target's failure the alias's error. Around the agent's
-// requests it sets the request field that leaves the replaced targets out (feature.mjs's transform). State: each
-// running call's content, by call id, until its result is made.
+// it; an answer that allowed the alias's call covers the target's call when it asks the same (the approval-flow
+// feature's `passOn`). The target's content is the alias's result, and the target's failure the alias's error.
+// Around the agent's requests it sets the request field that leaves the replaced targets out (feature.mjs's
+// transform). State: each running call's content, by call id, until its result is made.
 import { importDsh } from "../../runtime/dsh.mjs";
 import { presetOf } from "../provider-connections/agent-models.mjs";
-import { FIELD, mapArguments } from "./rules.mjs";
+import { mapArguments } from "../../definition/arguments.mjs";
+import { FIELD } from "./rules.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-tool-aliases";
@@ -44,6 +46,8 @@ export async function apply(ctx, config) {
       },
       async execute(args, exec) {
         const id = `${String(exec.callId)}${TARGET_CALL_SUFFIX}`;
+        // The alias's call was judged as this call: an answer that allowed it lets this call through when it asks the same.
+        ctx.get("littlewhaleApprovals")?.passOn(exec.callId, id);
         const batch = await ctx.tools.execute({
           calls: [{ type: "tool-call", id, name: alias.calls, arguments: JSON.stringify(mapArguments(alias.arguments, args)) }],
           signal: exec.signal,

@@ -13,7 +13,7 @@
 // (packages/opencode/src/kilocode/permission/*). Shell commands are matched on their whole text, or, given the
 // shell-command-policy feature's reader (`split`), each command they run on its own.
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { commandsOfCall, pathsOfCall, urlsOfCall } from "../../definition/arguments.mjs";
+import { callAsDeclared, commandsOfCall, pathsOfCall, urlsOfCall } from "../../definition/arguments.mjs";
 
 /** The actions a rule may take. `classify` lets the risk classifier decide between allow and ask. */
 export const ACTIONS = ["allow", "ask", "deny", "classify"];
@@ -191,15 +191,48 @@ export function ignoreRules(text) {
 }
 
 /**
- * The tools a set of rules hides from the model: those whose permission's last matching rule denies everything
- * (`deny` with pattern `*`), as Kilo Code removes them from the tool list.
- * @param {string[]} tools
+ * Said when the node opens about a person's rule that names a tool declared as another (a tool alias) by its own
+ * name: a call of that tool is decided as the call of the other it makes, so the rule would decide none of its calls.
+ * @param {{ permission: string, pattern: string, action: string }} rule
+ * @param {string} agent  the agent's name
+ * @param {string} alias  the tool declared as another
+ * @param {string} target  the tool it is declared as
+ * @param {string} permission  the target's permission
+ * @returns {string}
+ */
+export function aliasRuleText(rule, agent, alias, target, permission) {
+  return `The permission rule ${rule.permission} ${rule.pattern} ${rule.action} of ${agent} names ${alias}, another name for ${target}, and decides none of its calls: a call of ${alias} is decided as the call of ${target} it makes. Write the rule for the permission ${permission} instead, with a pattern of what that call names.`;
+}
+
+/**
+ * The problems of an agent's rules with the tools its declarations give as others (tool aliases): one sentence for
+ * each rule whose permission matches such a tool's own name and not the permission of the tool it is declared as.
  * @param {{ permission: string, pattern: string, action: string }[]} rules
+ * @param {Record<string, object>} declarations  the agent's tools' declarations, by name
+ * @param {string} agent  the agent's name
  * @returns {string[]}
  */
-export function hiddenTools(tools, rules) {
+export function aliasRuleProblems(rules, declarations, agent) {
+  const aliases = Object.keys(declarations).filter((name) => declarations[name]?.as).map((name) => ({ name, target: callAsDeclared(declarations, name, {}).name }));
+  return rules.flatMap((rule) =>
+    aliases
+      .filter(({ name, target }) => wildcardMatch(name, rule.permission) && !wildcardMatch(permissionOf(target), rule.permission))
+      .map(({ name, target }) => aliasRuleText(rule, agent, name, target, permissionOf(target))),
+  );
+}
+
+/**
+ * The tools a set of rules hides from the model: those whose permission's last matching rule denies everything
+ * (`deny` with pattern `*`), as Kilo Code removes them from the tool list. A tool declared as another (an alias) has
+ * that tool's permission, so it is hidden with it.
+ * @param {string[]} tools
+ * @param {{ permission: string, pattern: string, action: string }[]} rules
+ * @param {Record<string, object>} [declarations]  the agent's tools' declarations, by name
+ * @returns {string[]}
+ */
+export function hiddenTools(tools, rules, declarations = {}) {
   return tools.filter((tool) => {
-    const permission = permissionOf(tool);
+    const permission = permissionOf(callAsDeclared(declarations, tool, {}).name);
     const last = rules.findLast((rule) => wildcardMatch(permission, rule.permission));
     return last?.action === "deny" && last.pattern === "*";
   });

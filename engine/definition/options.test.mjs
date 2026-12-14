@@ -133,6 +133,13 @@ test("a feature with a malformed id, no title, and no compile reports each", () 
   assert.match(problems[0].message, /letter.*letters, digits, hyphens, or underscores/);
 });
 
+test("a feature's declareTools, when it has one, is a function", () => {
+  assert.deepEqual(problemsOfFeature(feature({ declareTools: () => ({}) })), []);
+  assert.deepEqual(problemsOfFeature(feature({ declareTools: {} })), [
+    { path: "declareTools", message: 'Feature "sample" gives declareTools that is not a function. Make it declareTools(input), which returns what each tool it registers for an agent declares.' },
+  ]);
+});
+
 test("duplicate and malformed option ids are problems", () => {
   const problems = problemsOfFeature(feature({ options: [toggle, { ...toggle }, { ...toggle, id: "has:colon" }] }));
   assert.deepEqual(problems, [

@@ -94,10 +94,12 @@ test("the proxy answers a refused host with 403 and its reason", async () => {
   }
 });
 
-test("compile gives each agent its network and normalized lists, with a note when no launcher applies them", () => {
+test("compile gives each agent its network, normalized lists and its tools' declarations, with a note when no launcher applies them", () => {
   const definition = { agents: [{ id: "lead", tools: ["web_fetch"] }], options: {} };
   const own = { shellNetwork: "public-only", allowedHosts: [], websiteAllowedDomains: ["Docs.Python.org"], websiteBlockedDomains: [] };
-  const out = feature.compile({ definition, optionsFor: () => own, paths: { environment: "/w" } });
+  const declarations = { web_fetch: { paths: [], urls: ["url"], commands: [], readOnly: true }, fetch_doc: { as: { tool: "web_fetch", arguments: { url: "https://docs.python.org/{page}" } } } };
+  const out = feature.compile({ definition, optionsFor: () => own, paths: { environment: "/w" }, declarations: () => declarations });
   assert.deepEqual(out.notes, [NO_LAUNCHER_NOTE]);
   assert.deepEqual(out.root[0].config.agents["lw-lead"].allowed, ["docs.python.org"]);
+  assert.deepEqual(out.root[0].config.agents["lw-lead"].declarations, declarations);
 });

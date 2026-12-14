@@ -44,7 +44,7 @@ Behaviors: `enter-command`, `system-section`, `every-turn`, `restrict-outside`, 
 | `littlewhale.command("plan-mode")` | Records `plugin:littlewhale/plan-mode` `{ kind: "mode", active }` in the session's log, folded by a session projection, so the mode survives a resume |
 | `agent/pre-step` | Adds DeepSeek Harness's switch notice after the command, and under `every-turn` the reminder to the first step of each turn; both are messages the log holds |
 | `systemPrompt.section` | Under `system-section`, DeepSeek Harness's guidance while plan mode is on, and its "Plan mode is inactive" line after |
-| `tools/pre-execute` | Under `restrict`, refuses what `restrictDecision` refuses |
+| `tools/pre-execute` | Under `restrict`, refuses what `restrictDecision` refuses. A call of a [tool alias](../tool-aliases/README.md) is judged as the call of its target it makes, with the mapped arguments ([`callAsDeclared`](../../definition/arguments.mjs), from each agent's tool declarations that compile gives the feature by preset, `declarations(agent)`): an alias of `read` runs, and an alias of `write` is refused as that write is |
 
 It provides `littlewhalePlanMode` (`active`, `save`, `leave`, `followup`, `choices`), which the planning family's [`exit-plan-mode.mjs`](../../tools/planning/exit-plan-mode.mjs) uses. The review goes through DeepSeek Harness's user-questions service, which the host turns into an interaction.
 

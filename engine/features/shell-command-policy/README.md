@@ -28,6 +28,7 @@ Behaviors: `blocked-unisolated`, `plain-rm`, `pipeline`, `unsafe-python`, `parts
 
 - [`parse.mjs`](parse.mjs) reads a line into simple commands: lists and pipelines, quotes, `$(…)`, backticks, `<(…)`, heredocs (skipped as data), comments, assignments and redirections (dropped), keywords, `bash -c` and its kin (read to depth 3), `find -exec`, and wrappers (`env`, `sudo`, `xargs`, `timeout`, `nice`, `nohup`, …), whose started command is named too.
 - [`plugin.mjs`](plugin.mjs), at the root, provides `littlewhaleShellCommands` (`parse(text)`, `parts(text)`), and on `tools/pre-execute` of a tool that declares `commands` applies the blocklist and the screen. The screen runs [`screen.py`](screen.py) with `python3 -I`, which parses the code with Python's own `ast` and runs nothing; code that does not parse passes, so the interpreter reports its own SyntaxError.
+- A call of a [tool alias](../tool-aliases/README.md) is judged as the call of its target it makes, with the mapped arguments ([`callAsDeclared`](../../definition/arguments.mjs), from each agent's tool declarations that compile gives the feature by preset, `declarations(agent)`): an alias of `bash` making `rm -rf {path}` is refused by the blocklist before anyone is asked about it.
 - The permission rules' plugin and the risk classifier's look the service up when it is mounted.
 
 ## What it took from which project

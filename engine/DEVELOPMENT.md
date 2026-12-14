@@ -55,7 +55,7 @@ Tests are written first. A change without a failing test that it makes pass is n
 
 A feature is one harness behavior with its options: a folder under [`features/`](features/README.md).
 
-1. Write `feature.mjs`: the feature's id, title, summary, options (kind, range, the value each preset starts with, what each source project calls it), its behaviors, and `compile`, which turns a definition into the rows the runtime mounts.
+1. Write `feature.mjs`: the feature's id, title, summary, options (kind, range, the value each preset starts with, what each source project calls it), its behaviors, and `compile`, which turns a definition into the rows the runtime mounts. A feature that registers tools of its own declares what each tool's arguments name with `declareTools`, as a family declares its tools, so the permission features judge them as they judge a library tool ([architecture](docs/architecture.md)).
 2. Write the rule as plain functions, test-first.
 3. Write `plugin.mjs`, the Cordis plugin that applies the rule through hooks.
 4. Write the end-to-end tests, one or more per class.

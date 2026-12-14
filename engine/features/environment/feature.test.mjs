@@ -13,10 +13,12 @@ test("the presets set outside: littlewhale refuses, deepseek allows reads, kilo 
   assert.deepEqual(environment.options[0].presets, { littlewhale: "refuse", deepseek: "allow-reads", kilo: "ask", unsloth: "ask" });
 });
 
-test("compile mounts the plugin at the root with the folder, the option, and the declarations of the agents' tools", () => {
+test("compile mounts the plugin at the root with the folder, the option, the declarations of the agents' tools, and each agent's own by preset", () => {
   const families = [{ tools: [{ id: "read", paths: ["file_path"], readOnly: true }, { id: "bash", paths: ["workdir"], commands: ["command"] }] }];
-  const definition = { agents: [{ tools: ["read"] }] };
-  assert.deepEqual(environment.compile({ definition, options: { outside: "ask" }, paths: { environment: "/env" }, families }), {
-    root: [{ id: "littlewhale-environment", name: PLUGIN, config: { folder: "/env", outside: "ask", tools: { read: { paths: ["file_path"], urls: [], commands: [], readOnly: true } } } }],
+  const definition = { agents: [{ id: "lead", tools: ["read"] }] };
+  const read = { paths: ["file_path"], urls: [], commands: [], readOnly: true };
+  const own = { read, open_page: { as: { tool: "read", arguments: { file_path: "pages/{title}.md" } } } };
+  assert.deepEqual(environment.compile({ definition, options: { outside: "ask" }, paths: { environment: "/env" }, families, declarations: () => own }), {
+    root: [{ id: "littlewhale-environment", name: PLUGIN, config: { folder: "/env", outside: "ask", tools: { read }, agents: { "lw-lead": own } } }],
   });
 });

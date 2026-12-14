@@ -4,12 +4,15 @@
 // node opened; the approvals the approval-flow feature saved let a call through. A `classify` decision asks the
 // risk classifier's service (no classifier: ask); a refusal is Kilo Code's denial text; an ask is described to the
 // approval-flow feature (what the call names, what "always" saves) and goes to DeepSeek Harness's approval channel.
-// Each refusal and ask is recorded in the agent's log with the rules that decided it. It hides from each new agent
-// the tools whose permission its rules deny entirely.
+// A call of a tool its agent's declarations give as another (an alias, definition/arguments.mjs's `callAsDeclared`)
+// is decided, classified and described as the call of that tool it makes. Each refusal and ask is recorded in the
+// agent's log with the rules that decided it and the reason given. It hides from each new agent the tools whose
+// permission its rules deny entirely, an alias with the tool it calls.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { presetOf } from "../provider-connections/agent-models.mjs";
 import { importDsh } from "../../runtime/dsh.mjs";
+import { callAsDeclared } from "../../definition/arguments.mjs";
 import { askText, CLASSIFY_IF_UNISOLATED, decide, deniedText, hiddenTools, ignoreRules, riskText } from "./rule.mjs";
 
 /** Cordis plugin name. */
@@ -39,13 +42,13 @@ export function readIgnoreRules(folder, names) {
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
- * @param {{ folder: string, agents: Record<string, { agentId: string, rules: object[], tools: string[] }>, rules: object[], tools: Record<string, object>,
+ * @param {{ folder: string, agents: Record<string, { agentId: string, rules: object[], tools: Record<string, object> }>, rules: object[], tools: Record<string, object>,
  *   sensitivePaths: string[], protectedPaths: string[], ignoreFiles: string[] }} config
  */
 export async function apply(ctx, config) {
   const { appendPluginRecord } = await importDsh("core/session/lib/index.js");
   const ignore = readIgnoreRules(config.folder, config.ignoreFiles ?? []);
-  const entryOf = (agent) => config.agents[presetOf(ctx, agent)] ?? { rules: config.rules, tools: [] };
+  const entryOf = (agent) => config.agents[presetOf(ctx, agent)] ?? { rules: config.rules, tools: config.tools };
   const record = (agent, data) => {
     try {
       appendPluginRecord(agent.session, RECORD, data);
@@ -60,10 +63,12 @@ export async function apply(ctx, config) {
     const modes = ctx.get("littlewhalePermissionModes");
     const approvals = ctx.get("littlewhaleApprovals");
     const entry = entryOf(exec.agent);
+    // A call of a tool declared as another (an alias) is decided as the call of that tool it makes.
+    const judged = callAsDeclared(entry.tools, exec.name, exec.arguments ?? {});
     const decision = decide({
-      tool: exec.name,
-      args: exec.arguments ?? {},
-      declaration: config.tools[exec.name],
+      tool: judged.name,
+      args: judged.args,
+      declaration: judged.declaration,
       folder: config.folder,
       rules: [...(modes?.tableFor(exec.agent) ?? []), ...entry.rules],
       ignore,
@@ -74,32 +79,35 @@ export async function apply(ctx, config) {
       split: ctx.get("littlewhaleShellCommands")?.parts,
     });
     let action = decision.action;
-    let reason = askText(exec.name, decision.patterns);
-    if (action === CLASSIFY_IF_UNISOLATED) action = ctx.get("littlewhaleSandbox")?.isolated?.(exec) ? "allow" : "classify";
+    let reason = askText(judged.name, decision.patterns);
+    const call = { ...exec, name: judged.name, arguments: judged.args };
+    if (action === CLASSIFY_IF_UNISOLATED) action = ctx.get("littlewhaleSandbox")?.isolated?.(call) ? "allow" : "classify";
     if (action === "classify") {
       const classifier = ctx.get("littlewhaleRiskClassifier");
-      const high = classifier ? classifier.isHighRisk(exec) : true;
+      const high = classifier ? classifier.isHighRisk(call) : true;
       action = high ? "ask" : "allow";
-      if (high) reason = riskText(exec.name, decision.patterns);
+      if (high) reason = riskText(judged.name, decision.patterns);
     }
     const rules = decision.rules.map(({ permission, pattern, action: ruleAction, source }) => ({ permission, pattern, action: ruleAction, ...(source ? { source } : {}) }));
     if (action === "deny") {
-      record(exec.agent, { kind: "decision", call: String(exec.callId), tool: exec.name, action, rules });
-      return { kind: "deny", reason: deniedText(decision.rules.map(({ permission, pattern, action: ruleAction }) => ({ permission, pattern, action: ruleAction }))) };
+      const denial = deniedText(decision.rules.map(({ permission, pattern, action: ruleAction }) => ({ permission, pattern, action: ruleAction })));
+      record(exec.agent, { kind: "decision", call: String(exec.callId), tool: exec.name, action, rules, reason: denial });
+      return { kind: "deny", reason: denial };
     }
     if (action === "allow") return next();
     // The other rules decide first: a call they refuse is refused, not asked about.
     const inner = await next();
     if (inner.kind !== "allow") return inner;
-    record(exec.agent, { kind: "decision", call: String(exec.callId), tool: exec.name, action, rules, ...(decision.sensitive ? { sensitive: true } : {}) });
+    record(exec.agent, { kind: "decision", call: String(exec.callId), tool: exec.name, action, rules, reason, ...(decision.sensitive ? { sensitive: true } : {}) });
     approvals?.describe(exec.callId, { permission: decision.permission, patterns: decision.patterns, always: decision.always });
     return { kind: "ask", reason, displayReason: { en: reason } };
   });
 
   // A new agent is not offered the tools its rules deny entirely.
   ctx.on("agent/created", ({ agent }) => {
-    const entry = entryOf(agent);
-    for (const tool of hiddenTools(entry.tools, entry.rules)) {
+    const entry = config.agents[presetOf(ctx, agent)];
+    if (!entry) return;
+    for (const tool of hiddenTools(Object.keys(entry.tools), entry.rules, entry.tools)) {
       try {
         agent.ctx.tools.restrict({ deny: [tool] });
       } catch {

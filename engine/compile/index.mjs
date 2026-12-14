@@ -3,6 +3,7 @@
 // profile, the child's environment variables, the lead's route, the presets, notes for the user, and the gateway
 // transforms. It merges what each feature and tool family returns and knows none of them by name. It is pure: the
 // same input gives the same output, and it touches no file. Starting anything is the host's job (host/).
+import { toolDeclarations } from "../definition/arguments.mjs";
 import { leadOf } from "../definition/check.mjs";
 import { requestFieldsTransform } from "../gateway/request-fields.mjs";
 import { platformRows, presetId, presetRow, runtimeRows } from "./baseline.mjs";
@@ -98,6 +99,41 @@ function optionsFor(definition, featureId, agent) {
 }
 
 /**
+ * What each agent's tools declare about their arguments (definition/arguments.mjs), by agent id: the families' tools
+ * it has, and the tools features register for it and declare with `declareTools`, such as an alias declared as the
+ * tool it runs. Every feature reads them before any compiles, so a feature's tool is judged as a library tool is,
+ * whatever the order of the features.
+ * @param {Definition} definition
+ * @param {Feature[]} features
+ * @param {ToolFamily[]} families
+ * @returns {Map<string, Record<string, import("../definition/arguments.mjs").Declaration>>}
+ */
+export function agentDeclarations(definition, features, families) {
+  const library = toolDeclarations(families);
+  const table = new Map();
+  for (const agent of definition.agents) {
+    const own = {};
+    const owners = {};
+    for (const id of agent.tools) {
+      if (!library[id]) continue;
+      own[id] = library[id];
+      owners[id] = `the tool family "${families.find((family) => family.tools.some((tool) => tool.id === id)).id}"`;
+    }
+    for (const feature of features) {
+      if (typeof feature.declareTools !== "function") continue;
+      const declared = feature.declareTools({ definition, optionsFor: (one) => optionsFor(definition, feature.id, one), families, agent }) ?? {};
+      for (const [id, declaration] of Object.entries(declared)) {
+        if (Object.hasOwn(own, id)) throw new Error(`The feature "${feature.id}" declares the tool ${id} for agent "${agent.id}", which ${owners[id]} declares. Give the feature's tool another id.`);
+        own[id] = declaration;
+        owners[id] = `the feature "${feature.id}"`;
+      }
+    }
+    table.set(agent.id, own);
+  }
+  return table;
+}
+
+/**
  * Compile a checked definition.
  * @param {object} input
  * @param {Definition} input.definition  completed by checkDefinition
@@ -137,6 +173,7 @@ export function compile({ definition, features, families, paths, node, baseURLs,
   // service's limits: `{ id, config }`, applied after the platform baseline.
   const patch = rowSet("the platform rows");
   const perAgent = new Map(definition.agents.map((agent) => [agent.id, { rows: rowSet(`the preset of agent "${agent.id}"`), surface: {}, executor: {}, executorOwners: {}, featureTools: [] }]));
+  const declared = agentDeclarations(definition, features, families);
   for (const feature of features) {
     const out = feature.compile({
       definition,
@@ -149,6 +186,8 @@ export function compile({ definition, features, families, paths, node, baseURLs,
       baseURLs: { ...baseURLs },
       // The tool families' declarations, so a feature reads what a tool's arguments are (definition/arguments.mjs).
       families,
+      // What each agent's tools declare, its feature-registered tools' included, by name (agentDeclarations).
+      declarations: (agent) => structuredClone(declared.get(agent.id) ?? {}),
     }) ?? {};
     const owner = `The feature "${feature.id}"`;
     if (out.timeouts) {

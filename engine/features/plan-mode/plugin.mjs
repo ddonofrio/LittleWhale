@@ -2,11 +2,13 @@
 // session's log (`plugin:littlewhale/plan-mode`), folded by a session projection, so the mode survives a resume.
 // It answers the client's `plan-mode` command, adds DeepSeek Harness's switch notice to the next step, puts the
 // guidance where `planReminder` says (a system prompt section, or a message at the start of each turn), refuses
-// under `restrict` what rules.mjs refuses, and provides `littlewhalePlanMode`, through which the planning family's
+// under `restrict` what rules.mjs refuses (a tool alias's call as the call of its target it makes), and provides `littlewhalePlanMode`, through which the planning family's
 // exit_plan_mode reads the state, saves the plan, and leaves plan mode.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { importDsh } from "../../runtime/dsh.mjs";
+import { callAsDeclared } from "../../definition/arguments.mjs";
+import { presetOf } from "../provider-connections/agent-models.mjs";
 import { agentOptions } from "../token-budget/agents.mjs";
 import { ENTERED_TEXT, everyTurnText, foldPlanMode, INACTIVE_SECTION, LEFT_TEXT, planFileName, RECORD, restrictDecision, systemSection } from "./rules.mjs";
 
@@ -27,7 +29,7 @@ function refusal(message, code) {
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
  * @param {{ folder: string, planFolder: string, enforcement: string, reminder: string, choices: string[], table: { options: object, agents: Record<string, object> },
- *   tools: Record<string, { paths: unknown[], readOnly: boolean }> }} config
+ *   tools: Record<string, { paths: unknown[], readOnly: boolean }>, agents: Record<string, Record<string, object>> }} config
  */
 export async function apply(ctx, config) {
   const [{ createUserMessage }, { appendPluginRecord, pluginRecordOf }] = await Promise.all([importDsh("llm/llm/lib/index.js"), importDsh("core/session/lib/index.js")]);
@@ -120,7 +122,9 @@ export async function apply(ctx, config) {
   if (config.enforcement === "restrict") {
     ctx.on("tools/pre-execute", (exec, next) => {
       if (!exec.agent || !stateOf(exec.agent).active) return next();
-      const decision = restrictDecision({ tool: exec.name, args: exec.arguments ?? {}, declaration: config.tools[exec.name], folder: config.folder, planFolder: config.planFolder });
+      // A call of a tool declared as another (an alias) is decided as the call of that tool it makes.
+      const judged = callAsDeclared(config.agents[presetOf(ctx, exec.agent)] ?? config.tools, exec.name, exec.arguments ?? {});
+      const decision = restrictDecision({ tool: judged.name, args: judged.args, declaration: judged.declaration, folder: config.folder, planFolder: config.planFolder });
       return decision.allow ? next() : { kind: "deny", reason: decision.reason };
     });
   }

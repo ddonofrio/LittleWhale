@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aliasesOf, aliasProblems, hiddenOf, mapArguments, withoutTools } from "./rules.mjs";
+import { aliasesOf, aliasProblems, declarationOf, hiddenOf, withoutTools } from "./rules.mjs";
 
 /** An alias rule as the option holds it, with the given fields over a valid one. */
 const rule = (own = {}) => ({
@@ -66,16 +66,6 @@ test("an alias that calls itself or another alias is refused", () => {
   assert.match(aliasProblems([rule(), rule({ name: "page", calls: "open_page" })], { agent: AGENT, toolIds: [] })[0], /calls a tool alias/);
 });
 
-test("a whole-value template keeps the argument's type; a template in a text puts the value in it", () => {
-  assert.deepEqual(mapArguments({ file_path: "pages/{title}.md", offset: "{line}", limit: 40 }, { title: "intro", line: 12 }), { file_path: "pages/intro.md", offset: 12, limit: 40 });
-  assert.deepEqual(mapArguments({ data: "{options}", note: "with {options}" }, { options: { deep: true } }), { data: { deep: true }, note: 'with {"deep":true}' });
-});
-
-test("a target argument whose template names an argument the call left out is left out", () => {
-  assert.deepEqual(mapArguments({ file_path: "pages/{title}.md", offset: "{line}" }, { title: "intro" }), { file_path: "pages/intro.md" });
-  assert.deepEqual(mapArguments({ file_path: "pages/{title}.md" }, {}), {});
-});
-
 test("the tools an agent's aliases replace are hidden; others are not", () => {
   const aliases = aliasesOf([rule({ replaces: true }), rule({ name: "save", calls: "write", arguments: "{}", replaces: false })], { agent: AGENT, toolIds: ["read", "write"] });
   assert.deepEqual(hiddenOf(aliases), ["read"]);
@@ -87,4 +77,9 @@ test("a request leaves out the hidden tools, in OpenAI's and Anthropic's shapes"
   const anthropic = { tools: [{ name: "read", input_schema: {} }, { name: "open_page", input_schema: {} }] };
   assert.deepEqual(withoutTools(anthropic, ["read"]).tools.map((tool) => tool.name), ["open_page"]);
   assert.deepEqual(withoutTools({ messages: [] }, ["read"]), { messages: [] });
+});
+
+test("an alias declares itself as its target, with its templates", () => {
+  const [alias] = aliasesOf([rule()], { agent: AGENT, toolIds: ["read"] });
+  assert.deepEqual(declarationOf(alias), { as: { tool: "read", arguments: { file_path: "pages/{title}.md", offset: "{line}" } } });
 });

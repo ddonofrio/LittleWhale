@@ -5,7 +5,7 @@
 // by an "always" answer. The rule is rule.mjs; plugin.mjs applies it.
 import { declaredTools } from "../environment/feature.mjs";
 import { presetIdOf } from "../provider-connections/agent-models.mjs";
-import { ACTIONS } from "./rule.mjs";
+import { ACTIONS, aliasRuleProblems } from "./rule.mjs";
 
 /** The plugin's file URL, as the patch names it. */
 export const PLUGIN = new URL("./plugin.mjs", import.meta.url).href;
@@ -42,7 +42,7 @@ export default {
       label: "Rules",
       help: "Read in order after the mode's own table; the last rule that matches a call decides, and a call no rule matches asks. A pattern matches what the call names: a path relative to the folder, an address, or a shell command's whole text; * is any text, ? one character, and a trailing \" *\" is optional (\"git status *\" matches \"git status\"). A permission whose last rule denies * hides its tools from the model.",
       fields: [
-        { id: "permission", kind: "text", maxLength: 128, label: "Permission", help: "A tool id, * for every tool, or a name several share: edit (write, edit, apply_patch), bash (bash, pwsh), external_directory." },
+        { id: "permission", kind: "text", maxLength: 128, label: "Permission", help: "A tool id, * for every tool, or a name several share: edit (write, edit, apply_patch), bash (bash, pwsh), external_directory. A tool alias is named by the permission of the tool it calls, with a pattern of what that call names." },
         { id: "pattern", kind: "text", maxLength: 512, label: "Pattern", help: "What the call names: a path, an address, or a command; * for anything." },
         { id: "action", kind: "select", label: "Action", choices: ACTIONS.map((id) => ({ id, label: id === "classify" ? "Let the classifier decide" : id[0].toUpperCase() + id.slice(1) })), help: "allow runs, ask asks the user, deny refuses, classify asks only about a high-risk call." },
       ],
@@ -101,14 +101,19 @@ export default {
     { id: "ignore-file", text: "A .littlewhaleignore holding secrets/ and !secrets/ok.txt refuses reading secrets/a and allows secrets/ok.txt.", on: "scripted" },
     { id: "deny-continues", text: "A call a rule denies is answered with Kilo Code's denial text, and the turn goes on.", on: "scripted" },
     { id: "no-match-asks", text: "A call no rule matches asks.", on: "scripted" },
+    { id: "alias-named-refused", text: "A rule whose permission names a tool alias by its own name, and not the permission of the tool it calls, is refused when the node opens with a sentence naming the permission to write instead.", on: "scripted" },
     { id: "classify-asks-risky", text: "A call a classify rule decides asks when the risk classifier judges it high-risk, and runs otherwise; without the classifier it asks.", on: "scripted" },
   ],
   /**
-   * The root row of the plugin: each agent's rules and tools, by preset, and the node's paths options.
-   * @param {{ definition: { agents: { id: string, tools: string[] }[] }, options: Record<string, any>, optionsFor: (agent: object) => Record<string, any>, paths: { environment: string }, families?: object[] }} input
+   * The root row of the plugin: each agent's rules and its tools' declarations (its feature-registered tools'
+   * included), by preset, the declarations of every agent's library tools for an agent the node did not define, and
+   * the node's paths options. A rule that names a tool alias by its own name is refused (aliasRuleProblems).
+   * @param {{ definition: { agents: { id: string, tools: string[] }[] }, options: Record<string, any>, optionsFor: (agent: object) => Record<string, any>, paths: { environment: string }, families?: object[], declarations: (agent: object) => Record<string, object> }} input
    */
-  compile({ definition, options, optionsFor, paths, families = [] }) {
-    const agents = Object.fromEntries(definition.agents.map((agent) => [presetIdOf(agent.id), { agentId: agent.id, rules: optionsFor(agent).permissionRules.map((rule) => ({ ...rule, source: "agent" })), tools: [...agent.tools] }]));
+  compile({ definition, options, optionsFor, paths, families = [], declarations }) {
+    const problems = definition.agents.flatMap((agent) => aliasRuleProblems(optionsFor(agent).permissionRules, declarations(agent), agent.name ?? agent.id));
+    if (problems.length) throw new Error(problems.join("\n"));
+    const agents = Object.fromEntries(definition.agents.map((agent) => [presetIdOf(agent.id), { agentId: agent.id, rules: optionsFor(agent).permissionRules.map((rule) => ({ ...rule, source: "agent" })), tools: declarations(agent) }]));
     return {
       root: [
         {

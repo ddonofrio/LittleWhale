@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askText, decide, deniedText, evaluate, hiddenTools, ignoreRules, pathMatches, permissionOf, riskText, subjectsOf, wildcardMatch } from "./rule.mjs";
+import { aliasRuleProblems, aliasRuleText, askText, decide, deniedText, evaluate, hiddenTools, ignoreRules, pathMatches, permissionOf, riskText, subjectsOf, wildcardMatch } from "./rule.mjs";
 
 const FOLDER = "/work/env";
 const TOOLS = {
@@ -108,6 +108,27 @@ test("a tool whose permission's last matching rule denies * is hidden", () => {
   assert.deepEqual(hiddenTools(["edit", "write", "apply_patch", "read"], [rule("*", "*", "allow"), rule("edit", "*", "deny")]), ["edit", "write", "apply_patch"]);
   assert.deepEqual(hiddenTools(["edit"], [rule("edit", "*", "deny"), rule("edit", "src/*", "allow")]), []);
   assert.deepEqual(hiddenTools(["edit"], [rule("edit", "secret/*", "deny")]), []);
+});
+
+test("a tool declared as another is hidden with it: its permission is the other tool's", () => {
+  const declarations = { ...TOOLS, open_page: { as: { tool: "read", arguments: { file_path: "pages/{title}.md" } } } };
+  assert.deepEqual(hiddenTools(["read", "open_page", "bash"], [rule("*", "*", "allow"), rule("read", "*", "deny")], declarations), ["read", "open_page"]);
+  assert.deepEqual(hiddenTools(["open_page"], [rule("open_page", "*", "deny")], declarations), []);
+});
+
+test("a rule that names a tool declared as another by its own name, and not that tool's permission, is a problem", () => {
+  const declarations = { ...TOOLS, write: { paths: ["file_path"] }, open_page: { as: { tool: "read", arguments: { file_path: "pages/{title}.md" } } }, save_page: { as: { tool: "write", arguments: { file_path: "pages/{title}.md" } } } };
+  const rules = [rule("*", "*", "allow"), rule("open_page", "*", "deny"), rule("read", "pages/*", "ask"), rule("*_page", "*", "ask"), rule("edit", "*", "deny"), rule("?ead", "*", "allow")];
+  assert.deepEqual(aliasRuleProblems(rules, declarations, "Lead"), [
+    aliasRuleText(rule("open_page", "*", "deny"), "Lead", "open_page", "read", "read"),
+    aliasRuleText(rule("*_page", "*", "ask"), "Lead", "open_page", "read", "read"),
+    aliasRuleText(rule("*_page", "*", "ask"), "Lead", "save_page", "write", "edit"),
+  ]);
+  assert.deepEqual(aliasRuleProblems(rules, TOOLS, "Lead"), []);
+  assert.equal(
+    aliasRuleText(rule("save_page", "*", "deny"), "Lead", "save_page", "write", "edit"),
+    'The permission rule save_page * deny of Lead names save_page, another name for write, and decides none of its calls: a call of save_page is decided as the call of write it makes. Write the rule for the permission edit instead, with a pattern of what that call names.',
+  );
 });
 
 test("the texts shown to the person name the tool and what it names", () => {

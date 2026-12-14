@@ -6,6 +6,7 @@
 // agent's sessions in plan mode. The rules are rules.mjs; plugin.mjs keeps the state and applies them at the root of
 // a node.
 import { toolDeclarations } from "../../definition/arguments.mjs";
+import { presetIdOf } from "../provider-connections/agent-models.mjs";
 import { optionTable } from "../token-budget/agents.mjs";
 import { choicesOf, PLAN_FOLDER } from "./rules.mjs";
 
@@ -108,9 +109,9 @@ export default {
   ],
   /**
    * The root row that keeps each session's plan mode and applies the options, when some agent has plan mode.
-   * @param {{ definition: import("../../definition/types.mjs").Definition, options: Record<string, unknown>, optionsFor: (agent: object) => Record<string, unknown>, paths: { environment: string }, families?: object[] }} input
+   * @param {{ definition: import("../../definition/types.mjs").Definition, options: Record<string, unknown>, optionsFor: (agent: object) => Record<string, unknown>, paths: { environment: string }, families?: object[], declarations: (agent: object) => Record<string, object> }} input
    */
-  compile({ definition, options, optionsFor, paths, families = [] }) {
+  compile({ definition, options, optionsFor, paths, families = [], declarations }) {
     if (definition.agents.some((agent) => optionsFor(agent).planMode && optionsFor(agent).planModeAtStart)) throw new Error(NOT_IMPLEMENTED);
     if (!definition.agents.some((agent) => optionsFor(agent).planMode)) return {};
     const table = optionTable({ definition, options, optionsFor });
@@ -127,6 +128,8 @@ export default {
             choices: choicesOf(options.planExitChoices),
             table,
             tools: toolDeclarations(families),
+            // Each agent's tools' declarations by preset, its feature-registered tools' (an alias's) included.
+            agents: Object.fromEntries(definition.agents.map((agent) => [presetIdOf(agent.id), declarations(agent)])),
           },
         },
       ],
