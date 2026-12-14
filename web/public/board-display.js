@@ -339,26 +339,100 @@ export function gateChange(shown, lacking) {
   return lacking.every((item) => shown.includes(item.workflow.id)) ? "trim" : "draw";
 }
 
+/** Whether two kept models are the same model: the same model of the same provider, whatever its effort. */
+const sameModel = (a, b) => Boolean(a && b) && a.providerId === b.providerId && a.modelId === b.modelId;
+
 /**
- * The model step's fields, from `teamsLackingModel`'s `lacking`: `every`, when more than one workflow lacks a model,
- * the one field put first, "Model for every team", which keeps the model chosen for every listed workflow at once
- * (`workflows`, their ids); and `each`, a field per workflow, below it, for whoever wants them different.
+ * What the models form shows for a board: `{ top, items: [{ workflow, teams, override, model }] }`, one item per
+ * workflow, labelled with the names of the teams that run it, since a model belongs to the workflow. `model` is the
+ * workflow's kept model, or null. In the gate (`all` false) the items are the workflows that lack a model
+ * (`needs`, workflow-model.js), none overridden, and `top` is null. With `all`, for a board's settings, `board`'s teams
+ * as the form chose them: every team workflow whose agents include one without a model, `top` the model most of them
+ * keep, and an item overridden when it keeps another. `workflows` are as GET /api/workflows lists them.
  */
-export function modelGate(lacking) {
-  if (lacking.length < 2) return { every: null, each: lacking };
-  const teams = lacking.flatMap((item) => item.teams);
-  return {
-    every: { label: "Model for every team", note: `Kept for every workflow listed below, at once: ${andList(teams)}. Choose a model under a workflow to give it another.`, workflows: lacking.map((item) => item.workflow.id) },
-    each: lacking,
-  };
+export function modelChoices(board, workflows, needs, { all = false } = {}) {
+  if (!all) return { top: null, items: teamsLackingModel(board, workflows, needs).lacking.map(({ workflow, teams }) => ({ workflow, teams, override: false, model: null })) };
+  const byId = new Map(workflows.map((workflow) => [workflow.id, workflow]));
+  const grouped = new Map();
+  for (const actor of board.actors) {
+    const workflow = actor.kind === "team" ? byId.get(actor.workflowId) : null;
+    if (!workflow?.agentsWithoutModel?.length) continue;
+    if (!grouped.has(workflow.id)) grouped.set(workflow.id, { workflow, teams: [] });
+    grouped.get(workflow.id).teams.push(actor.name);
+  }
+  // The most shared model: the one most workflows keep, the first of them on a tie.
+  const counts = [];
+  for (const { workflow } of grouped.values()) {
+    const kept = workflow.options?.model;
+    if (!kept) continue;
+    const seen = counts.find((entry) => sameModel(entry.model, kept));
+    if (seen) seen.count += 1;
+    else counts.push({ model: kept, count: 1 });
+  }
+  const top = counts.reduce((best, entry) => (entry.count > (best?.count ?? 0) ? entry : best), null)?.model ?? null;
+  const items = [...grouped.values()].map(({ workflow, teams }) => {
+    const model = workflow.options?.model ?? null;
+    return { workflow, teams, override: Boolean(model) && !sameModel(model, top), model };
+  });
+  return { top, items };
 }
 
 /**
- * The workflows the field for every team keeps its model for, read when the person chooses it: those that lack a
- * model at that moment, so that a model already chosen for a workflow below is never overwritten.
+ * What pressing the models form's button keeps: `{ keep: [{ workflowId, model }], problems }`. Each item not
+ * overridden gets `top`, each overridden one (`own`, by workflow id, its model or null) its own model; a workflow that
+ * keeps that model already is left as it is, its effort with it. An item left with no model while its workflow cannot
+ * start without one is a problem, and then nothing is kept.
  */
-export function everyTeamModel(board, workflows, needs) {
-  return teamsLackingModel(board, workflows, needs).lacking.map((item) => item.workflow.id);
+export function modelsToKeep(choices, { top, own }) {
+  const keep = [];
+  const problems = [];
+  let lacksTop = false;
+  for (const item of choices.items) {
+    const overridden = Object.hasOwn(own, item.workflow.id);
+    const model = overridden ? own[item.workflow.id] : top;
+    if (!model) {
+      if (item.model || !item.workflow.needsModel) continue;
+      if (overridden) problems.push(`Choose a model for ${andList(item.teams)}, or untick Override the model.`);
+      else lacksTop = true;
+      continue;
+    }
+    if (!sameModel(model, item.model)) keep.push({ workflowId: item.workflow.id, model });
+  }
+  if (lacksTop) problems.unshift("Choose the model for every team.");
+  return problems.length ? { keep: [], problems } : { keep, problems };
+}
+
+/** Whether two choices of a model field say the same: both empty, or the same model. */
+const sameChoice = (a, b) => (!a && !b) || sameModel(a, b);
+
+/** Whether a workflow's entry in the form, `{ override, model }`, says the same as `item`, its kept state. */
+const sameEntry = (entry, item) => entry.override === item.override && (!entry.override || sameChoice(entry.model, item.model));
+
+/**
+ * What the models form shows on `choices` (`modelChoices`): `{ top, own }`, `own` by workflow id `{ override, model }`,
+ * the workflow's box and the model of its own field. Drawn the first time, it is what is kept. Drawn again on new
+ * `choices` (a team given another workflow, or a model kept elsewhere) after `before` showed `draft`, a choice the
+ * person made and has not kept stays; the rest, and a workflow listed now and not before, are as `choices` keep them.
+ */
+export function modelsDraft(choices, before = null, draft = null) {
+  const earlier = new Map((before?.items ?? []).map((item) => [item.workflow.id, item]));
+  const changedTop = Boolean(before && draft) && !sameChoice(draft.top, before.top);
+  const own = {};
+  for (const item of choices.items) {
+    const id = item.workflow.id;
+    const entry = draft?.own?.[id];
+    own[id] = entry && earlier.has(id) && !sameEntry(entry, earlier.get(id)) ? entry : { override: item.override, model: item.model };
+  }
+  return { top: changedTop ? draft.top : choices.top, own };
+}
+
+/** Whether the models form, showing `draft` on `choices`, holds a choice that is not kept. */
+export function modelsChanged(choices, draft) {
+  if (!sameChoice(draft.top, choices.top)) return true;
+  return choices.items.some((item) => {
+    const entry = draft.own[item.workflow.id];
+    return Boolean(entry) && !sameEntry(entry, item);
+  });
 }
 
 /** A ticket's links, as ticket ids: its parent, its children, what it depends on, and what depends on it. */
@@ -395,7 +469,7 @@ export const NEW_BOARD_FROM = "1e0a0240-0000-4000-8000-000000000001";
 export function newBoard(from) {
   if (!from) return defaultBoard();
   const { builtin, folder, summary, ...definition } = structuredClone(from);
-  return { ...definition, id: null, source: { folder: "", base: "", setup: "" } };
+  return { ...definition, id: null, source: { folder: "", setup: "" } };
 }
 
 const limit = (value) => (String(value ?? "").trim() === "" ? null : Number.isFinite(Number(value)) ? Number(value) : value);

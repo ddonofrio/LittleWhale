@@ -261,7 +261,6 @@
   },
   "source": {
     "folder": "<source>",
-    "base": "",
     "setup": "npm run setup"
   }
 }

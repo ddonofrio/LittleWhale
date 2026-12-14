@@ -106,7 +106,7 @@ async function started({ without = [], humanInTheLoop = false } = {}) {
   board.id = BOARD;
   board.name = "Galaxy";
   board.actors = board.actors.filter((actor) => !without.includes(actor.id)).map((actor) => (actor.kind === "team" ? { ...actor, workflowId: `wf-${actor.id}` } : actor));
-  board.source = { folder: "/project", base: "", setup: "" };
+  board.source = { folder: "/project", setup: "" };
   board.settings = { ...board.settings, humanInTheLoop, concurrency: 1 };
   await writeFile(join(home, "boards.json"), JSON.stringify({ boards: [board] }));
   const runs = fakeRuns();

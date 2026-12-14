@@ -319,7 +319,7 @@ test("a board begins paused and not started; resuming it starts it, and the flag
 });
 
 test("a board's <source> directory is the folder the server runs from, when the board is read", async () => {
-  const api = make({ readPredefined: async () => [{ ...predefined(), source: { folder: "<source>", base: "", setup: "" } }], sourceRoot: "/the/source" });
+  const api = make({ readPredefined: async () => [{ ...predefined(), source: { folder: "<source>", setup: "" } }], sourceRoot: "/the/source" });
   assert.equal((await api.readBoard(PREDEFINED_ID)).source.folder, "/the/source");
 });
 
@@ -361,7 +361,7 @@ test("a predefined board's definition is read-only, but its settings, source, an
     assert.equal((await call("DELETE", `/api/boards/${PREDEFINED_ID}`)).status, 403);
     const changed = await call("PUT", `/api/boards/${PREDEFINED_ID}/settings`, {
       settings: { reviewLimit: 2, humanInTheLoop: false },
-      source: { folder: "/tmp/project", base: "main" },
+      source: { folder: "/tmp/project" },
       workflows: { developer: "wf-other" },
     });
     assert.equal(changed.status, 200);
@@ -592,7 +592,7 @@ test("a board the pump paused to ask about its folder is resumed once the folder
   let problem = { message: "The folder holds files and is not a git repository.", ask: "make", folder: "/tmp/site" };
   const made = [];
   const api = make({ pumpStatus: () => ({ problem }), makeRepository: async (board) => (made.push(board.source.folder), { made: true }) });
-  const id = await saveBoard({ source: { folder: "/tmp/site", base: "", setup: "" } });
+  const id = await saveBoard({ source: { folder: "/tmp/site", setup: "" } });
   await api.resume(id);
   await api.pause(id);
   const { call, close } = await serve(api);
@@ -605,7 +605,7 @@ test("a board the pump paused to ask about its folder is resumed once the folder
     problem = "The workflow of Developer is gone.";
     await call("POST", `/api/boards/${id}/directory`, { make: true });
     assert.equal((await api.readState(id)).paused, true);
-    const fresh = await saveBoard({ id: "2e0a0b00-0000-4000-8000-000000000003", source: { folder: "/tmp/site", base: "", setup: "" } });
+    const fresh = await saveBoard({ id: "2e0a0b00-0000-4000-8000-000000000003", source: { folder: "/tmp/site", setup: "" } });
     problem = { message: "The folder holds files and is not a git repository.", ask: "make", folder: "/tmp/site" };
     await call("POST", `/api/boards/${fresh}/directory`, { make: true });
     assert.deepEqual([(await api.readState(fresh)).paused, (await api.readState(fresh)).started], [true, false]);

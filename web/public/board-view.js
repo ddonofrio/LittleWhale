@@ -8,19 +8,20 @@
 // touch and keyboard users can do all a drag does. A drop or a menu entry sends the action with the ticket's
 // revision, and the columns are drawn again from the server's answer, never moved by hand here. A refusal's sentence
 // shows at the top of the column the person is acting in. Opening a board whose teams' workflows need a model asks
-// for those models first: one field for every team, then each workflow's Model field, and keeps each choice as the
-// workflow's option.
+// for those models first, with the models form (board-models.js): one model for every team, and a box per workflow
+// to override it; Open the board keeps them as the workflows' options.
 // Everything the person may do comes from board.js through board-display.js; this file holds no rule.
 import { request } from "/api.js";
 import { boardUrl, call, inspectFolder, makeRepository, refusalOf, setPaused, sendAction, watchBoard } from "/board-client.js";
-import { answerMakeQuestion, cardOf, columnsInOrder, dropAction, everyTeamModel, gateChange, modelGate, newTicketAction, pauseLabel, statusLine, teamsLackingModel, ticketActions, ticketsByColumn } from "/board-display.js";
+import { answerMakeQuestion, cardOf, columnsInOrder, dropAction, gateChange, modelChoices, newTicketAction, pauseLabel, statusLine, ticketActions, ticketsByColumn } from "/board-display.js";
+import { modelsForm } from "/board-models.js";
 import { confirmDialog, formDialog } from "/dialog.js";
 import { openMenu } from "/menu.js";
 import { DEFS } from "/providers.js";
 import { openRunView } from "/run-view.js";
 import { openTicket, perform } from "/ticket-view.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
-import { keepModel, modelField, needsModel } from "/workflow-model.js";
+import { needsModel } from "/workflow-model.js";
 import { LIMITS } from "/board.js";
 
 const desktop = () => document.getElementById("desktop");
@@ -81,94 +82,41 @@ export function openBoard(id, name = "Board") {
     // Once the board shows, or a newer look was started, this answer has nothing left to do.
     if (closed || stop || mine !== latest) return;
     setWindowTitle(win, board.name);
-    const { lacking } = teamsLackingModel(board, workflows, needsModel);
-    const change = gateChange(shown, lacking);
+    const choices = modelChoices(board, workflows, needsModel);
+    const change = gateChange(shown, choices.items);
     if (change === "board") {
       document.removeEventListener("workflows-changed", gate);
       shown = null;
       stop = showBoard(win, body, id);
       return;
     }
-    if (change === "trim") trimGate(body, lacking);
-    else showGate(body, board, lacking);
-    shown = lacking.map((item) => item.workflow.id);
+    if (change === "trim") trimGate(body, choices.items);
+    else showGate(body, board, choices);
+    shown = choices.items.map((item) => item.workflow.id);
   }
   document.addEventListener("workflows-changed", gate);
   gate();
 }
 
-/** The model step drawn already: drop the fields of the workflows that have their model now. */
+/** The model step drawn already: drop the sections of the workflows that have their model now. */
 function trimGate(body, lacking) {
   const left = new Set(lacking.map((item) => item.workflow.id));
-  for (const section of body.querySelectorAll("[data-gate-workflow]")) if (!left.has(section.dataset.gateWorkflow)) section.remove();
-  const { every } = modelGate(lacking);
-  const field = body.querySelector("[data-gate-every]");
-  if (!every) field?.remove();
-  else if (field) field.querySelector(".provider-form-note").textContent = every.note;
+  for (const section of body.querySelectorAll("[data-models-workflow]")) if (!left.has(section.dataset.modelsWorkflow)) section.remove();
 }
 
-/** Keep one model for several workflows at once; the workflows are told changed once, when all are kept. */
-async function keepModels(workflowIds, model) {
-  try {
-    for (const workflowId of workflowIds) await request("PUT", `/api/workflows/${workflowId}/options`, { model });
-  } finally {
-    document.dispatchEvent(new Event("workflows-changed"));
-  }
-}
-
-/** The models a board's teams lack: one Model field per workflow that needs one, each kept as soon as it is chosen. */
-function showGate(body, board, lacking) {
+/**
+ * The models a board's teams lack, before the board: the models form, whose Open the board keeps them; the
+ * `workflows-changed` that follows shows the board.
+ */
+function showGate(body, board, choices) {
   body.classList.add("provider-form-body");
   const form = element("form", "provider-form board-gate");
   form.addEventListener("submit", (event) => event.preventDefault());
   form.append(
     element("h3", "run-title", `${board.name} needs models`),
-    element("p", "provider-form-note", "These teams run workflows whose agents have no model of their own. Choose one model for every team, or a model for each workflow; it is kept as that workflow's option, and the board opens once none is missing."),
+    element("p", "provider-form-note", "These teams run workflows whose agents have no model of their own. Choose one model for every team; to put a team on another, tick Override the model under it."),
+    modelsForm(choices, { button: "Open the board" }).element,
   );
-  const error = element("p", "run-error");
-  error.setAttribute("role", "alert");
-  const { every, each } = modelGate(lacking);
-  if (every) {
-    // The Model field of the first workflow, worded for all of them: its choice is kept for every one listed.
-    const section = element("section", "board-gate-workflow board-gate-every");
-    section.dataset.gateEvery = "";
-    const field = modelField({ ...each[0].workflow, options: {} }, {
-      onChange: async (model) => {
-        error.textContent = "";
-        if (!model) return;
-        try {
-          // Kept for the workflows that lack a model now, not those the step was drawn with: never over one chosen below.
-          const workflows = (await request("GET", "/api/workflows")).workflows;
-          await keepModels(everyTeamModel(board, workflows, needsModel), model);
-        } catch (failure) {
-          error.textContent = `The model could not be kept for every team (${failure.message}).`;
-        }
-      },
-    });
-    field.element.querySelector("legend").textContent = every.label;
-    field.element.querySelector(".provider-form-note").textContent = every.note;
-    section.append(field.element);
-    form.append(section);
-  }
-  for (const { workflow, teams } of each) {
-    const section = element("section", "board-gate-workflow");
-    section.dataset.gateWorkflow = workflow.id;
-    section.append(element("h4", "", `${workflow.name}`), element("p", "provider-form-note", `Run by: ${teams.join(", ")}.`));
-    const field = modelField(workflow, {
-      onChange: async (model) => {
-        error.textContent = "";
-        if (!model) return;
-        try {
-          await keepModel(workflow.id, model);
-        } catch (failure) {
-          error.textContent = `The model could not be kept (${failure.message}).`;
-        }
-      },
-    });
-    section.append(field.element);
-    form.append(section);
-  }
-  form.append(error);
   body.replaceChildren(form);
 }
 

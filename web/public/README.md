@@ -83,6 +83,7 @@ Each line is taken from the module's first comment, or from its code where it ha
 | [`board-view.js`](board-view.js) | A board's window: its columns and cards, its status line, and its bar |
 | [`ticket-view.js`](ticket-view.js) | A ticket's window: its fields, the actions the rules allow, its description, links, notes, and calls |
 | [`board-settings.js`](board-settings.js) | A board's settings window, and a new board's |
+| [`board-models.js`](board-models.js) | The form of a board's models: one model for every team, and Override the model per team; before a board whose teams lack one, and in its settings |
 | [`board-display.js`](board-display.js) | What the Kanban views show, as plain functions the tests check without a DOM; it decides nothing |
 | [`board-client.js`](board-client.js) | What the Kanban windows ask of the server, and the polling of a board's tickets |
 | [`self-improvement.js`](self-improvement.js) | The Self-Improvement desktop icon, which opens its board and says when the board is at work |

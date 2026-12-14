@@ -1,6 +1,8 @@
 // A board's settings window: the directory it works in (with the folder picker) and the command its work folders are
 // set up with, how many teams it has at work at once, the human in the loop, the limit of stories waiting for the
-// person, the limit of tries without a verdict, and the workflow each team runs. A board of the user's own also has
+// person, the limit of tries without a verdict, the workflow each team runs, and the models of those workflows (the
+// models form of board-models.js, on the workflows as chosen in the form, kept by its button or by Confirm, and drawn
+// again with the choices not kept yet when the workflows change). A board of the user's own also has
 // its name and its columns' names (a column's role is fixed), and Delete; a new board starts from the predefined
 // Software development board (its columns, teams and their workflows, and settings), and is created by Create. A
 // predefined board shows its definition read-only, with Duplicate, and its settings stay the user's to change. The
@@ -10,14 +12,18 @@
 import { request } from "/api.js";
 import { builtinNote } from "/boards.js";
 import { boardUrl, call, deleteBoard, inspectFolder, makeRepository, refreshBoard, refusalOf } from "/board-client.js";
-import { NEW_BOARD_FROM, boardFromSettings, newBoard, saveWithFolder, settingsFrom } from "/board-display.js";
+import { NEW_BOARD_FROM, boardFromSettings, modelChoices, modelsChanged, modelsDraft, newBoard, saveWithFolder, settingsFrom } from "/board-display.js";
+import { modelsForm } from "/board-models.js";
 import { LIMITS, normalizeBoard } from "/board.js";
 import { confirmDialog } from "/dialog.js";
 import { folderField } from "/folder-picker.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
+import { needsModel } from "/workflow-model.js";
 
 const desktop = () => document.getElementById("desktop");
 let newBoards = 0; // numbers the windows of boards not yet created, so several can be open
+/** Per settings window, what draws its Models section again when the workflows change. */
+const modelsRefresh = new WeakMap();
 
 function element(tag, className, text) {
   const el = document.createElement(tag);
@@ -41,13 +47,17 @@ export async function openBoardSettings(id) {
   const body = win.querySelector(".window-body");
   if (body.childElementCount || body.dataset.loading) return;
   body.dataset.loading = "true";
-  if (id) {
-    const deleted = (event) => {
-      if (event.detail?.id === id) closeWindow(`board-settings-${id}`);
-    };
-    document.addEventListener("board-deleted", deleted);
-    setWindowCloseHandler(win, () => document.removeEventListener("board-deleted", deleted));
-  }
+  const deleted = (event) => {
+    if (id && event.detail?.id === id) closeWindow(`board-settings-${id}`);
+  };
+  // A model kept elsewhere while the window is open shows in its Models section.
+  const changed = () => modelsRefresh.get(win)?.();
+  document.addEventListener("board-deleted", deleted);
+  document.addEventListener("workflows-changed", changed);
+  setWindowCloseHandler(win, () => {
+    document.removeEventListener("board-deleted", deleted);
+    document.removeEventListener("workflows-changed", changed);
+  });
   body.classList.add("provider-form-body");
   let board;
   let workflows = [];
@@ -184,6 +194,49 @@ function showForm(win, body, board, workflows, notice = []) {
   }
   form.append(teams);
 
+  // The models of the teams' workflows, as the selects above choose them; kept by their own button, and by Confirm.
+  // Drawn again when a team's workflow changes or a model is kept elsewhere, with the choices not kept yet.
+  const models = element("fieldset", "agent-field board-models-field");
+  let shownModels = null; // { choices, form }: what the section shows now
+  let said = "";
+  const drawModels = (sentence) => {
+    if (sentence !== undefined) said = sentence;
+    const chosen = { ...board, actors: board.actors.map((actor) => (selects[actor.id]?.value ? { ...actor, workflowId: selects[actor.id].value } : actor)) };
+    const choices = modelChoices(chosen, workflows, needsModel, { all: true });
+    const draft = modelsDraft(choices, shownModels?.choices, shownModels?.form.draft());
+    const modelsSection = modelsForm(choices, {
+      button: "Keep the models",
+      draft,
+      topNote: "Every team below runs on it, unless you override its model.",
+      said,
+      onKept: (keep) => {
+        const kept = new Map(keep.map((entry) => [entry.workflowId, entry.model]));
+        workflows = workflows.map((workflow) => (kept.has(workflow.id) ? { ...workflow, options: { ...workflow.options, model: kept.get(workflow.id) } } : workflow));
+        drawModels(keep.length ? "The models are kept." : "Nothing to change: every workflow keeps these models already.");
+      },
+    });
+    shownModels = { choices, form: modelsSection };
+    models.hidden = !choices.items.length;
+    models.replaceChildren(element("legend", "", "Models"), modelsSection.element);
+  };
+  for (const select of Object.values(selects)) select.addEventListener("change", () => drawModels(""));
+  drawModels();
+  form.append(models);
+  // The workflows read again, the latest answer only; a form taken off the page by a newer one is left alone.
+  let looks = 0;
+  modelsRefresh.set(win, async () => {
+    const mine = ++looks;
+    let fresh;
+    try {
+      fresh = (await request("GET", "/api/workflows")).workflows;
+    } catch {
+      return;
+    }
+    if (mine !== looks || !form.isConnected) return;
+    workflows = fresh;
+    drawModels();
+  });
+
   // The columns: names for a board of the user's own; the whole definition, read-only, for a predefined one.
   const columnInputs = {};
   if (own) {
@@ -250,6 +303,11 @@ function showForm(win, body, board, workflows, notice = []) {
       if (!checked.board) return say(checked.problems);
       request = board.id ? ["PUT", boardUrl(board.id), definition] : ["POST", "/api/boards", definition];
     } else request = ["PUT", `${boardUrl(board.id)}/settings`, settingsFrom(board, values())];
+    // Models chosen and not kept are kept first, or their sentence stops the save.
+    if (!models.hidden && modelsChanged(shownModels.choices, shownModels.form.draft())) {
+      const { problems: refused } = await shownModels.form.keep();
+      if (refused.length) return say(refused);
+    }
     // The folder is asked about before anything is saved, and made a repository, on yes, once the board is saved.
     const { stop, saved: answer, failure } = await saveWithFolder({
       folder: folder.input.value,

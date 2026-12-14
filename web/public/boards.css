@@ -204,8 +204,9 @@
 .board-card-menu:focus-visible,
 .board-card-open:hover { background: rgb(189 170 241 / 0.12); }
 
-/* The models a board's teams lack. */
+/* The models form: before a board whose teams lack a model, and in a board's settings. */
 .board-gate { width: min(560px, 100%); }
+.board-models { display: grid; gap: 10px; }
 .board-gate-workflow {
   display: grid;
   gap: 6px;
@@ -213,7 +214,9 @@
   border-top: 1px solid var(--lw-line);
 }
 .board-gate-workflow h4 { margin: 0; font-size: 15px; }
-.board-gate-every { border-top: 0; padding-top: 0; }
+.board-models-status:empty { display: none; }
+.board-models .agent-field[hidden],
+.board-models-field[hidden] { display: none; }
 
 /* A ticket's window. */
 .window-body.ticket-body {

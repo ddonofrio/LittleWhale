@@ -474,7 +474,7 @@ test("a creator's review in the work's folder names the branch the work started 
 
 test("no message to a call in a work folder names the person's directory, as a place to go or otherwise", () => {
   const directory = "/Users/ada/galaxy-project";
-  const value = { ...board(), source: { folder: directory, base: "main", setup: "" } };
+  const value = { ...board(), source: { folder: directory, setup: "" } };
   const { state } = grooming();
   const reviewing = run(value, [{ type: "advance", actor: "developer", ticket: "T-2" }, { type: "take", actor: "reviewer", ticket: "T-3" }], state);
   const resolved = run(value, [{ type: "advance", actor: "reviewer", ticket: "T-3" }], reviewing);

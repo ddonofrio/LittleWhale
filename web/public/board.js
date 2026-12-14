@@ -9,7 +9,7 @@
 // A column's role is what the machinery knows it as, and a role's column has the role as its id, so a ticket's
 // column says its role. Tickets record actors (the human, or a team, which is a workflow), never agents.
 
-export const LIMITS = { name: 80, id: 40, title: 200, description: 20000, note: 8000, columns: 32, actors: 32, types: 32, takes: 32, dependsOn: 32, reviewLimit: 100, retryLimit: 10, concurrency: 8, folder: 1024, base: 200, setup: 2000, branch: 200 };
+export const LIMITS = { name: 80, id: 40, title: 200, description: 20000, note: 8000, columns: 32, actors: 32, types: 32, takes: 32, dependsOn: 32, reviewLimit: 100, retryLimit: 10, concurrency: 8, folder: 1024, setup: 2000, branch: 200 };
 /** The roles the machinery knows a column as, in the order of the default board. One column per role. */
 export const ROLES = ["backlog", "refinement", "todo", "in-progress", "resolved", "user-review", "done", "merged", "feedback", "cancelled"];
 /** The role of a column the machinery knows nothing about. */
@@ -75,7 +75,7 @@ export const DEFAULT_ACTORS = [
 
 /** A new development board's definition, a fresh copy each time: the default columns, types, actors, and settings. */
 export function defaultBoard() {
-  return structuredClone({ id: null, name: "Software development", columns: DEFAULT_COLUMNS, types: TYPES, actors: DEFAULT_ACTORS, settings: DEFAULT_SETTINGS, source: { folder: "", base: "", setup: "" } });
+  return structuredClone({ id: null, name: "Software development", columns: DEFAULT_COLUMNS, types: TYPES, actors: DEFAULT_ACTORS, settings: DEFAULT_SETTINGS, source: { folder: "", setup: "" } });
 }
 
 /** A new board's state: no tickets, and its counters at zero. `idle` counts a whenIdle actor's runs that created nothing. */
@@ -467,7 +467,7 @@ export function normalizeBoard(value, known = {}) {
   if (keptSettings.retryLimit !== null && !whole(keptSettings.retryLimit, 0, LIMITS.retryLimit)) problems.push(`The retry limit is none, or a whole number from 0 to ${LIMITS.retryLimit}.`);
   if (!whole(keptSettings.concurrency, 1, LIMITS.concurrency)) problems.push(`How many teams a board has at work at once is a whole number from 1 to ${LIMITS.concurrency}.`);
   const keptSource = {};
-  for (const key of ["folder", "base", "setup"]) {
+  for (const key of ["folder", "setup"]) {
     const field = source[key] ?? "";
     if (typeof field !== "string" || field.length > LIMITS[key]) problems.push(`The source's ${key} is text of at most ${LIMITS[key]} characters.`);
     keptSource[key] = typeof field === "string" ? field.trim() : "";

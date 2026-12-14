@@ -186,7 +186,7 @@ function definition(fields = {}) {
   board.id = BOARD;
   board.name = "Galaxy";
   board.actors = board.actors.map((actor) => (actor.kind === "team" ? { ...actor, workflowId: `wf-${actor.id}` } : actor));
-  board.source = { folder: "/project", base: "", setup: "" };
+  board.source = { folder: "/project", setup: "" };
   // One call at a time, so that the order of the calls is the queue's; the tests of several calls set their own.
   board.settings = { ...board.settings, humanInTheLoop: false, concurrency: 1 };
   return { ...board, ...fields };
@@ -718,7 +718,7 @@ test("a paused board launches nothing until it is resumed; a directory refused p
 });
 
 test("a board whose directory is not an absolute path launches nothing, touches no folder, and says so", async () => {
-  const board = definition({ source: { folder: "projects/galaxy", base: "", setup: "" } });
+  const board = definition({ source: { folder: "projects/galaxy", setup: "" } });
   const { boards, runs, workspaces, pump, settle } = await rig({ board });
   await act(boards, story("Orbits"));
   await settle();
@@ -728,7 +728,7 @@ test("a board whose directory is not an absolute path launches nothing, touches 
 });
 
 test("a board with no directory launches nothing and says so", async () => {
-  const board = definition({ source: { folder: "", base: "", setup: "" } });
+  const board = definition({ source: { folder: "", setup: "" } });
   const { boards, runs, pump, settle } = await rig({ board });
   await act(boards, story("Orbits"));
   await settle();
@@ -1152,7 +1152,7 @@ test("a run in progress that the pump had not written down is picked up after a 
 });
 
 test("a board whose directory is not an absolute path runs no git for a merge", async () => {
-  const board = definition({ source: { folder: "relative/project", base: "", setup: "" } });
+  const board = definition({ source: { folder: "relative/project", setup: "" } });
   const { boards, workspaces, settle } = await rig({ board });
   await act(boards, story("Orbits"));
   await act(boards, { type: "branch", ticket: "T-1", branch: "kanban/T-1" });
@@ -1891,7 +1891,7 @@ function setupWorkspaces(answer = async () => ({ ran: true, output: "installed\n
 
 test("a board's setup command runs in each work folder before its call, never in the directory, and an empty one runs nothing", async () => {
   const workspaces = setupWorkspaces();
-  const board = { ...withoutActors("pm", "viability"), source: { folder: "/project", base: "", setup: "npm run setup" } };
+  const board = { ...withoutActors("pm", "viability"), source: { folder: "/project", setup: "npm run setup" } };
   const rigged = await rig({ board, workspaces });
   const { runs, logged } = rigged;
   await groomedInto(rigged, ["One"]);
@@ -1914,7 +1914,7 @@ test("a setup that fails passes its item over as blocked, with the command's wor
   let failing = true;
   const failure = 'The setup command "npm run setup" ended with exit code 1. Its last lines: npm ERR! missing script: setup';
   const workspaces = setupWorkspaces(async () => (failing ? { ran: true, error: failure, code: 1, output: "npm ERR! missing script: setup\n" } : { ran: true, output: "" }));
-  const board = { ...withoutActors("pm", "viability"), source: { folder: "/project", base: "", setup: "npm run setup" } };
+  const board = { ...withoutActors("pm", "viability"), source: { folder: "/project", setup: "npm run setup" } };
   const rigged = await rig({ board, workspaces, clock });
   const { runs, pump, settle } = rigged;
   await groomedInto(rigged, ["One"]);
@@ -1937,7 +1937,7 @@ test("while a work folder is set up, the pump's status says which ticket's", asy
     await held;
     return { ran: true, output: "" };
   });
-  const board = { ...withoutActors("pm", "viability"), source: { folder: "/project", base: "", setup: "npm ci" } };
+  const board = { ...withoutActors("pm", "viability"), source: { folder: "/project", setup: "npm ci" } };
   const rigged = await rig({ board, workspaces });
   const { boards, runs, pump, settle } = rigged;
   await act(boards, story("Orbits"));
@@ -1973,7 +1973,7 @@ async function heldSetup({ obey = true } = {}) {
     const how = await Promise.race([held.then(() => "released"), aborted.then(() => "aborted")]);
     return how === "aborted" ? { ran: true, aborted: true, error: 'The setup command "npm ci" was stopped by the board before it ended.', output: "" } : { ran: true, output: "" };
   });
-  const board = { ...withoutActors("pm", "viability"), source: { folder: "/project", base: "", setup: "npm ci" } };
+  const board = { ...withoutActors("pm", "viability"), source: { folder: "/project", setup: "npm ci" } };
   const rigged = await rig({ board, workspaces });
   const { boards, runs, pump } = rigged;
   await act(boards, story("Orbits"));
@@ -2115,7 +2115,7 @@ test("closing every board's work, as a reset does first, leaves the person's rep
   const opened = await spaces.open(directory, { boardId: BOARD, ticket: { id: "T-2", title: "Task" }, parentBranch: "main" });
   assert.equal(opened.error, undefined, opened.error);
   await writeFile(join(opened.folder, "left.txt"), "left\n");
-  const rigged = await rig({ board: definition({ source: { folder: directory, base: "", setup: "" }, actors: withoutActors("pm").actors }), workspaces: spaces, start: false });
+  const rigged = await rig({ board: definition({ source: { folder: directory, setup: "" }, actors: withoutActors("pm").actors }), workspaces: spaces, start: false });
   t.after(() => rigged.pump.stop());
   assert.equal(git(directory, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length, 2);
   await rigged.pump.closeAllWork();
@@ -2151,7 +2151,7 @@ test("a reset halts the pump before it closes the work: a folder being opened is
     await gate;
     return open(...args);
   };
-  const rigged = await rig({ board: definition({ source: { folder: directory, base: "", setup: "" }, actors: withoutActors("pm", "viability").actors }), workspaces: spaces });
+  const rigged = await rig({ board: definition({ source: { folder: directory, setup: "" }, actors: withoutActors("pm", "viability").actors }), workspaces: spaces });
   t.after(() => {
     release();
     return rigged.pump.stop();
@@ -2366,7 +2366,7 @@ test("the end of one call is handled while the other's work folder is set up, an
     if (folder.endsWith("/T-3")) await held;
     return { ran: true, output: "" };
   });
-  const board = { ...atOnce(2, "pm", "viability"), source: { folder: "/project", base: "", setup: "npm ci" } };
+  const board = { ...atOnce(2, "pm", "viability"), source: { folder: "/project", setup: "npm ci" } };
   const rigged = await rig({ board, workspaces, start: false });
   const { boards, runs, pump } = rigged;
   await pump.start();
@@ -2405,7 +2405,7 @@ test("a work folder being set up holds its slot: no third call starts while two 
     if (folder.endsWith("/T-3")) await held;
     return { ran: true, output: "" };
   });
-  const board = { ...atOnce(2, "pm", "viability"), source: { folder: "/project", base: "", setup: "npm ci" } };
+  const board = { ...atOnce(2, "pm", "viability"), source: { folder: "/project", setup: "npm ci" } };
   const rigged = await rig({ board, workspaces });
   const { boards, runs, pump } = rigged;
   await act(boards, story("Orbits"));

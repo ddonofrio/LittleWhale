@@ -120,7 +120,7 @@ test("a board is kept with its columns, actors, settings and source, and the typ
   assert.equal(board.columns.length, 10);
   assert.deepEqual(board.types, TYPES);
   assert.equal(board.settings.reviewLimit, 3);
-  assert.deepEqual(board.source, { folder: "", base: "", setup: "" });
+  assert.deepEqual(board.source, { folder: "", setup: "" });
   assert.equal(board.actors.find((actor) => actor.id === "developer").workflowId, "wf-developer");
 });
 

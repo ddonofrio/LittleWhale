@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { ACTIONS, DEFAULT_SETTINGS, LIMITS, allowedActions, apply, defaultBoard, emptyState, normalizeBoard, waitsOf } from "../public/board.js";
 import {
   ACTION_LABELS, NOT_MADE, actionBody, answerMakeQuestion, askToMake, saveWithFolder, boardFromSettings, boardSummary, callView, cardOf, columnsInOrder, dropAction, gateChange, makeQuestion, newBoard, newTicketAction,
-  everyTeamModel, modelGate, noteView, pauseLabel, settingsFrom, statusLine, storyDescription, storyParts, teamsLackingModel, ticketActions, ticketLinks, ticketsByColumn,
+  modelChoices, modelsChanged, modelsDraft, modelsToKeep, noteView, pauseLabel, settingsFrom, statusLine, storyDescription, storyParts, teamsLackingModel, ticketActions, ticketLinks, ticketsByColumn,
 } from "../public/board-display.js";
 
 const AT = "2026-12-13T10:00:00.000Z";
@@ -292,10 +292,10 @@ test("a note says who and its kind, and a drift and a question stand out; a call
 
 /** The Software development board as GET /api/boards gives it: predefined, its teams' workflows named, the person's folder. */
 function predefined() {
-  return { ...board({ concurrency: 3 }), id: "1e0a0240-0000-4000-8000-000000000001", name: "Software development", builtin: true, folder: ["LittleWhale"], summary: { tickets: 4 }, source: { folder: "/theirs", base: "", setup: "npm ci" } };
+  return { ...board({ concurrency: 3 }), id: "1e0a0240-0000-4000-8000-000000000001", name: "Software development", builtin: true, folder: ["LittleWhale"], summary: { tickets: 4 }, source: { folder: "/theirs", setup: "npm ci" } };
 }
 
-test("a new board starts from the predefined board's teams, workflows, and settings, with no folder of its own", () => {
+test("a new board starts from the Software development board's teams and workflows", () => {
   const from = predefined();
   const fresh = newBoard(from);
   assert.equal(fresh.id, null);
@@ -306,7 +306,7 @@ test("a new board starts from the predefined board's teams, workflows, and setti
   assert.deepEqual(fresh.columns, from.columns);
   assert.deepEqual(fresh.actors, from.actors, "its teams with their workflows");
   assert.deepEqual(fresh.settings, from.settings);
-  assert.deepEqual(fresh.source, { folder: "", base: "", setup: "" });
+  assert.deepEqual(fresh.source, { folder: "", setup: "" }, "no directory or setup command of its own");
   // Without the predefined board, the rules' default definition.
   assert.deepEqual(newBoard(null), defaultBoard());
 });
@@ -430,28 +430,127 @@ test("with nothing to run and open tickets left, the status line says what each 
   assert.deepEqual(statusLine(b, emptyState(), idle), { kind: "idle", text: "Nothing to do now.", runs: [] });
 });
 
-test("the model step puts one field for every team first when more than one workflow lacks a model", () => {
-  const lacking = [{ workflow: { id: "wf-a", name: "A" }, teams: ["Architect"] }, { workflow: { id: "wf-b", name: "B" }, teams: ["Developer", "QA"] }];
-  assert.deepEqual(modelGate(lacking), {
-    every: { label: "Model for every team", note: "Kept for every workflow listed below, at once: Architect, Developer, and QA. Choose a model under a workflow to give it another.", workflows: ["wf-a", "wf-b"] },
-    each: lacking,
-  });
-  assert.deepEqual(modelGate(lacking.slice(0, 1)), { every: null, each: lacking.slice(0, 1) });
+/** A model as a workflow keeps it, by its provider and id. */
+const model = (modelId, providerId = "p1") => ({ providerId, modelId, name: modelId, vendor: "V", providerName: "P", effort: null });
+const needsOf = (workflow) => Boolean(workflow.needsModel) && !workflow.options?.model;
+/** The board's team workflows as GET /api/workflows lists them, every one with agents of no model, `models` their kept models. */
+function teamWorkflows(b, models = {}) {
+  const ids = [...new Set(b.actors.filter((actor) => actor.kind === "team").map((actor) => actor.workflowId))];
+  return ids.map((id) => ({ id, name: id, needsModel: true, agentsWithoutModel: ["Lead"], options: { model: models[id] ?? null } }));
+}
+
+test("the gate lists only workflows that lack a model, none overridden", () => {
+  const b = board();
+  b.actors.find((actor) => actor.id === "qa").workflowId = "wf-developer";
+  const workflows = teamWorkflows(b, { "wf-viability": model("m1"), "wf-architect": model("m2") });
+  const choices = modelChoices(b, workflows, needsOf);
+  assert.equal(choices.top, null, "nothing is chosen for every team yet");
+  assert.deepEqual(choices.items.map((item) => [item.workflow.id, item.teams]), [
+    ["wf-developer", ["Developer", "QA"]], ["wf-reviewer", ["Peer reviewer"]], ["wf-designer", ["Designer"]], ["wf-security", ["Security"]], ["wf-writer", ["Technical writer"]], ["wf-merger", ["Merger"]],
+  ], "one item per workflow, labelled with its teams' names, and none that keeps a model");
+  assert.ok(choices.items.every((item) => item.override === false && item.model === null));
+  // A workflow whose agents all have a model of their own is not asked about.
+  const own = workflows.map((workflow) => (workflow.id === "wf-merger" ? { ...workflow, needsModel: false, agentsWithoutModel: [] } : workflow));
+  assert.ok(!modelChoices(b, own, needsOf).items.some((item) => item.workflow.id === "wf-merger"));
+  assert.deepEqual(modelChoices(b, teamWorkflows(b, Object.fromEntries(workflows.map((workflow) => [workflow.id, model("m1")]))), needsOf).items, []);
 });
 
-test("the field for every team keeps its model only for the workflows that lack one when it is chosen", () => {
+test("settings list every team workflow, overridden where its model differs from the most shared one", () => {
   const b = board();
-  const needs = (workflow) => Boolean(workflow.needsModel) && !workflow.options?.model;
-  const teams = [...new Set(b.actors.filter((actor) => actor.kind === "team").map((actor) => actor.workflowId))];
-  const workflows = teams.map((id) => ({ id, name: id, needsModel: true, options: {} }));
-  assert.deepEqual(everyTeamModel(b, workflows, needs), teams);
-  // A model was chosen for the developer's workflow meanwhile: it is not overwritten, nor named in the field's note.
-  const chosen = workflows.map((workflow) => (workflow.id === "wf-developer" ? { ...workflow, options: { model: { modelId: "m" } } } : workflow));
-  assert.deepEqual(everyTeamModel(b, chosen, needs), teams.filter((id) => id !== "wf-developer"));
-  const { every } = modelGate(teamsLackingModel(b, chosen, needs).lacking);
-  assert.ok(!every.workflows.includes("wf-developer"));
-  assert.doesNotMatch(every.note, /Developer/);
-  assert.deepEqual(everyTeamModel(b, workflows.map((workflow) => ({ ...workflow, options: { model: { modelId: "m" } } })), needs), []);
+  b.actors.find((actor) => actor.id === "qa").workflowId = "wf-developer";
+  const shared = model("shared");
+  const workflows = teamWorkflows(b, { "wf-viability": shared, "wf-architect": model("big", "p2"), "wf-developer": shared, "wf-reviewer": { ...shared, effort: "high" }, "wf-designer": model("shared", "p2") });
+  const choices = modelChoices(b, workflows, needsOf, { all: true });
+  assert.deepEqual(choices.top, shared, "the model kept by most workflows, the same model and provider counted as one");
+  assert.deepEqual(choices.items.map((item) => [item.workflow.id, item.override]), [
+    ["wf-viability", false], ["wf-architect", true], ["wf-developer", false], ["wf-reviewer", false], ["wf-designer", true], ["wf-security", false], ["wf-writer", false], ["wf-merger", false],
+  ], "another model, or the same one from another provider, is overridden; one with no model is not");
+  assert.deepEqual(choices.items.find((item) => item.workflow.id === "wf-architect").model, model("big", "p2"));
+  assert.deepEqual(choices.items.find((item) => item.workflow.id === "wf-developer").teams, ["Developer", "QA"]);
+  // The workflows as chosen in the form: a team moved to another workflow brings it in, and a workflow no team runs goes.
+  const moved = { ...b, actors: b.actors.map((actor) => (actor.id === "merger" ? { ...actor, workflowId: "wf-other" } : actor)) };
+  const listed = modelChoices(moved, [...workflows, { id: "wf-other", name: "Other", needsModel: false, agentsWithoutModel: ["Helper"], options: { model: null } }], needsOf, { all: true });
+  assert.ok(listed.items.some((item) => item.workflow.id === "wf-other" && item.teams.join() === "Merger"));
+  assert.ok(!listed.items.some((item) => item.workflow.id === "wf-merger"));
+  // Nothing kept anywhere: no model at the top, nothing overridden.
+  const none = modelChoices(b, teamWorkflows(b), needsOf, { all: true });
+  assert.equal(none.top, null);
+  assert.ok(none.items.every((item) => !item.override));
+});
+
+test("submit gives the top model to every workflow not overridden", () => {
+  const b = board();
+  const top = model("top");
+  const workflows = teamWorkflows(b, { "wf-architect": model("big", "p2"), "wf-developer": { ...top, effort: "high" } });
+  const choices = modelChoices(b, workflows, needsOf, { all: true });
+  const own = { "wf-architect": model("big", "p2"), "wf-qa": model("small") };
+  const { keep, problems } = modelsToKeep(choices, { top, own });
+  assert.deepEqual(problems, []);
+  assert.deepEqual(keep, [
+    { workflowId: "wf-viability", model: top },
+    { workflowId: "wf-reviewer", model: top },
+    { workflowId: "wf-qa", model: model("small") },
+    { workflowId: "wf-designer", model: top },
+    { workflowId: "wf-security", model: top },
+    { workflowId: "wf-writer", model: top },
+    { workflowId: "wf-merger", model: top },
+  ], "an override keeps its own model; a workflow that keeps its model already, its effort with it, is not sent again");
+  // In the gate: no model for every team, or an override with none, is said, and nothing is kept.
+  const gate = modelChoices(b, teamWorkflows(b), needsOf);
+  assert.deepEqual(modelsToKeep(gate, { top: null, own: {} }), { keep: [], problems: ["Choose the model for every team."] });
+  assert.deepEqual(modelsToKeep(gate, { top, own: { "wf-qa": null } }), { keep: [], problems: ["Choose a model for QA, or untick Override the model."] });
+  // Every workflow overridden, each with its model: the top one is not needed.
+  const each = Object.fromEntries(gate.items.map((item) => [item.workflow.id, model("m")]));
+  assert.equal(modelsToKeep(gate, { top: null, own: each }).keep.length, gate.items.length);
+  // In settings, a workflow that can start without a model may be left with none.
+  const optional = modelChoices(b, teamWorkflows(b).map((workflow) => ({ ...workflow, needsModel: false })), needsOf, { all: true });
+  assert.deepEqual(modelsToKeep(optional, { top: null, own: {} }), { keep: [], problems: [] });
+});
+
+test("drawn again, the models form keeps the choices not kept yet; a model kept since, and a workflow newly listed, show as kept", () => {
+  const b = board();
+  const shared = model("shared");
+  const workflows = teamWorkflows(b, { "wf-viability": shared, "wf-architect": shared, "wf-developer": model("big", "p2") });
+  const before = modelChoices(b, workflows, needsOf, { all: true });
+  const kept = modelsDraft(before);
+  assert.deepEqual(kept.top, shared, "first drawn, the form shows what is kept");
+  assert.deepEqual(kept.own["wf-developer"], { override: true, model: model("big", "p2") });
+  assert.deepEqual(kept.own["wf-qa"], { override: false, model: null });
+  // The person chooses X for every team and Y under Designer, then gives the Merger another workflow.
+  const draft = { top: model("x"), own: { ...kept.own, "wf-designer": { override: true, model: model("y") } } };
+  const moved = { ...b, actors: b.actors.map((actor) => (actor.id === "merger" ? { ...actor, workflowId: "wf-other" } : actor)) };
+  const listed = [...workflows, { id: "wf-other", name: "Other", needsModel: true, agentsWithoutModel: ["Helper"], options: { model: model("z") } }];
+  const after = modelChoices(moved, listed, needsOf, { all: true });
+  const again = modelsDraft(after, before, draft);
+  assert.deepEqual(again.top, model("x"), "the model chosen for every team stays");
+  assert.deepEqual(again.own["wf-designer"], { override: true, model: model("y") }, "a ticked box and its model stay");
+  assert.deepEqual(again.own["wf-developer"], { override: true, model: model("big", "p2") });
+  assert.deepEqual(again.own["wf-other"], { override: true, model: model("z") }, "a workflow newly listed shows as kept");
+  assert.equal(again.own["wf-merger"], undefined, "a workflow no team runs is gone");
+  // A model kept elsewhere meanwhile, for a workflow the person left as it was, shows: the form does not keep the top model over it.
+  const elsewhere = modelChoices(b, workflows.map((workflow) => (workflow.id === "wf-qa" ? { ...workflow, options: { model: model("w") } } : workflow)), needsOf, { all: true });
+  const fresh = modelsDraft(elsewhere, before, { ...draft, own: { ...draft.own, "wf-merger": { override: true, model: model("v") } } });
+  assert.deepEqual(fresh.own["wf-qa"], { override: true, model: model("w") });
+  assert.deepEqual(fresh.own["wf-merger"], { override: true, model: model("v") }, "a choice the person made stays over the new kept state");
+  // The top field left as it was follows the most shared model kept now.
+  const top = modelsDraft(elsewhere, before, kept);
+  assert.deepEqual(top.top, shared);
+});
+
+test("the models form holds a change when its top model, a box, or an overridden model differs from what is kept", () => {
+  const b = board();
+  const shared = model("shared");
+  const choices = modelChoices(b, teamWorkflows(b, { "wf-viability": shared, "wf-architect": shared, "wf-developer": model("big", "p2") }), needsOf, { all: true });
+  const kept = modelsDraft(choices);
+  assert.equal(modelsChanged(choices, kept), false, "as drawn, nothing is changed");
+  assert.equal(modelsChanged(choices, { ...kept, top: model("x") }), true);
+  assert.equal(modelsChanged(choices, { ...kept, own: { ...kept.own, "wf-qa": { override: true, model: null } } }), true, "a box ticked");
+  assert.equal(modelsChanged(choices, { ...kept, own: { ...kept.own, "wf-developer": { override: true, model: model("other") } } }), true);
+  assert.equal(modelsChanged(choices, { ...kept, own: { ...kept.own, "wf-qa": { override: false, model: model("unseen") } } }), false, "the model under an unticked box is not used");
+  assert.equal(modelsChanged(choices, { ...kept, own: { ...kept.own, "wf-developer": { override: true, model: { ...model("big", "p2"), effort: "high" } } } }), false, "the same model, whatever its effort");
+  // In the gate, nothing chosen yet is no change.
+  const gate = modelChoices(b, teamWorkflows(b), needsOf);
+  assert.equal(modelsChanged(gate, modelsDraft(gate)), false);
 });
 
 test("a note a ticket was reopened with is shown as such", () => {
@@ -462,10 +561,10 @@ test("the settings window's setup command goes into the board's source with its 
   const fresh = newBoard(null);
   const values = { workflows: {}, humanInTheLoop: true, reviewLimit: "5", retryLimit: "", folder: "/repo", setup: "  npm ci  " };
   assert.deepEqual(boardFromSettings(fresh, values).source, { ...fresh.source, folder: "/repo", setup: "npm ci" });
-  const b = { ...board(), source: { folder: "/old", base: "", setup: "make deps" }, builtin: true, folder: ["LittleWhale"] };
-  assert.deepEqual(settingsFrom(b, values).source, { folder: "/repo", base: "", setup: "npm ci" });
-  assert.deepEqual(settingsFrom(b, { ...values, setup: undefined }).source, { folder: "/repo", base: "", setup: "make deps" });
-  assert.deepEqual(settingsFrom(b, { ...values, setup: "" }).source, { folder: "/repo", base: "", setup: "" });
+  const b = { ...board(), source: { folder: "/old", setup: "make deps" }, builtin: true, folder: ["LittleWhale"] };
+  assert.deepEqual(settingsFrom(b, values).source, { folder: "/repo", setup: "npm ci" });
+  assert.deepEqual(settingsFrom(b, { ...values, setup: undefined }).source, { folder: "/repo", setup: "make deps" });
+  assert.deepEqual(settingsFrom(b, { ...values, setup: "" }).source, { folder: "/repo", setup: "" });
 });
 
 /** The folder's dependencies, recording what is called: `inspect` answers `found`, `confirm` the person's yes or no. */

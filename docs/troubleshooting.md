@@ -49,7 +49,7 @@ Read its status line, at the top of the board's window ([Kanban boards](boards.m
 - **`Waiting: the team's last answer was an error`**: the team's provider or model failed. Check the provider in Providers and the teams' models in **Workflows** → each team's **Options**; the board tries again by itself.
 - **`Nothing can run now.`**: the lines under it say what each open ticket waits for: you (look for **Waits for you** in Resolved, User review, and Feedback), the tickets it depends on, or the tickets under it. With `the place of each call could not be made`, each line gives the reason a ticket is blocked ([Failures](boards.md#failures)).
 - **`Setting up the work folder of T-4…`** for a long time: the board's setup command runs there, and may take up to fifteen minutes before it is stopped.
-- **The board's window asks for models**: a team's workflow has none. Choose one for each workflow, or, when several lack one, one **Model for every team**.
+- **The board's window asks for models**: a team's workflow has none. Choose one **Model for every team**, tick **Override the model** under a team you want on another, and click **Open the board**; nothing is kept before you click it. To change them later, use **Models** in the board's **Settings**.
 
 ## A board's setup command fails
 

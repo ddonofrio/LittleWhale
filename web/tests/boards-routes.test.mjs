@@ -166,7 +166,8 @@ test("a new board starts from the predefined Software development board and has 
   assert.deepEqual(made.columns, predefined.columns);
   assert.deepEqual(made.types, predefined.types);
   assert.deepEqual(made.actors.map((actor) => [actor.id, actor.workflowId]), predefined.actors.map((actor) => [actor.id, actor.workflowId]), "every team with the predefined board's workflow");
-  assert.equal(made.source.folder, "");
+  assert.ok(!made.actors.some((actor) => actor.id === "pm"), "no Product manager");
+  assert.deepEqual(made.source, { folder: "", setup: "" }, "no directory or setup command, and nothing else in the source");
 });
 
 /** A folder of the person's with files in it and no repository, in a temporary folder of its own. */
@@ -200,7 +201,7 @@ test("a folder is inspected before it is given to a board: one with files says w
 test("a board's folder with files is made a repository only when asked: its files the first commit, the rules the second", async () => {
   const directory = await folderWithFiles();
   try {
-    const id = (await call("POST", "/api/boards", { ...(await definition()), source: { folder: directory, base: "", setup: "" } })).body.id;
+    const id = (await call("POST", "/api/boards", { ...(await definition()), source: { folder: directory, setup: "" } })).body.id;
     assert.equal((await call("POST", `/api/boards/${id}/directory`, {})).status, 400, "only make is asked for");
     await assert.rejects(stat(join(directory, ".git")), { code: "ENOENT" }, "nothing is done before the person says yes");
     const made = await call("POST", `/api/boards/${id}/directory`, { make: true });
@@ -226,7 +227,7 @@ test("a board's folder with files is made a repository only when asked: its file
 test("a started board whose folder holds files asks to make it a repository, and goes on once it is made", async () => {
   const directory = await folderWithFiles();
   try {
-    const id = (await call("POST", "/api/boards", { ...(await definition()), source: { folder: directory, base: "", setup: "" } })).body.id;
+    const id = (await call("POST", "/api/boards", { ...(await definition()), source: { folder: directory, setup: "" } })).body.id;
     await call("POST", `/api/boards/${id}/actions`, { action: "create", ticketType: "story", title: "Story", column: "backlog" });
     assert.equal((await call("POST", `/api/boards/${id}/resume`)).status, 200);
     const pump = async () => (await call("GET", `/api/boards/${id}/tickets`)).body.pump;

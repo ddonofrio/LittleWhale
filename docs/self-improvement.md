@@ -13,7 +13,7 @@ It **spends tokens for as long as it runs**: every call of a team is a turn of a
 ## Starting it
 
 1. Click the **Self-Improvement** icon on the desktop, or **Open the board** on the Self-Improvement card of My Little Whale's [Workspace](desktop.md#workspace). Both open the board's window.
-2. The first time, the window asks for the models of the teams' workflows, as any board does ([Before the first start](boards.md#before-the-first-start)). The board shows once no team lacks one.
+2. The first time, the window asks for the teams' models, as any board does ([Before the first start](boards.md#before-the-first-start)): choose one **Model for every team**, tick **Override the model** under a team you want on another, and click **Open the board**.
 3. Click **Start**.
 
 Its directory is already set: LittleWhale's source folder. While the board is started and not paused, the desktop icon says **At work** under its name, also while it waits between its teams' calls.

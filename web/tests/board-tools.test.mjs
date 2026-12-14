@@ -808,7 +808,7 @@ test("what a team writes on the board through the tools is kept with its paths m
   await mkdir(directory);
   const link = join(await realpath(s0), "link");
   await symlink(directory, link);
-  const s = await setUp({ source: { folder: link, base: "", setup: "" } });
+  const s = await setUp({ source: { folder: link, setup: "" } });
   const work = join(s.home, "boards", BOARD, "work");
   await mkdir(join(work, "T-3"), { recursive: true });
   await qaAtWork(s);
@@ -826,14 +826,14 @@ test("what a team writes on the board through the tools is kept with its paths m
   assert.deepEqual(notes, ["Checked in the project's root and css/site.css.", "Ran test.mjs"]);
   assert.equal((await s.ticket("T-1")).notes.at(-1).text, "Also a.js");
   // A question too.
-  const s2 = await setUp({ source: { folder: directory, base: "", setup: "" } });
+  const s2 = await setUp({ source: { folder: directory, setup: "" } });
   await storyWithTask(s2);
   await s2.call(s2.runOf("developer", "T-2"), "ticket_ask", { questions: `Is ${directory}/notes.json the store?` });
   assert.equal((await s2.ticket("T-2")).notes[0].text, "Is notes.json the store?");
 });
 
 test("a text whose paths made relative would pass its limit is kept as the team wrote it, never refused or dropped for it", async () => {
-  const s = await setUp({ source: { folder: "/srv/a", base: "", setup: "" } });
+  const s = await setUp({ source: { folder: "/srv/a", setup: "" } });
   await qaAtWork(s);
   const run = s.runOf("qa", "T-3");
   const at = (limit) => `${"x".repeat(limit - " /srv/a".length)} /srv/a`;
