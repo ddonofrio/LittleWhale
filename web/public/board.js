@@ -9,21 +9,37 @@
 // A column's role is what the machinery knows it as, and a role's column has the role as its id, so a ticket's
 // column says its role. Tickets record actors (the human, or a team, which is a workflow), never agents.
 
-export const LIMITS = { name: 80, id: 40, title: 200, description: 20000, note: 8000, columns: 32, actors: 32, types: 32, takes: 32, dependsOn: 32, reviewLimit: 100, retryLimit: 10, folder: 1024, base: 200, setup: 2000, branch: 200 };
+export const LIMITS = { name: 80, id: 40, title: 200, description: 20000, note: 8000, columns: 32, actors: 32, types: 32, takes: 32, dependsOn: 32, reviewLimit: 100, retryLimit: 10, concurrency: 8, folder: 1024, base: 200, setup: 2000, branch: 200 };
 /** The roles the machinery knows a column as, in the order of the default board. One column per role. */
 export const ROLES = ["backlog", "refinement", "todo", "in-progress", "resolved", "user-review", "done", "merged", "feedback", "cancelled"];
 /** The role of a column the machinery knows nothing about. */
 export const NO_ROLE = "none";
 /** The ticket types the machinery knows. A board may add names of its own. */
 export const TYPES = ["story", "development", "issue", "review", "qa", "design", "security", "docs", "merge"];
+/**
+ * What a ticket of each type does to the work, the one place where the rules name types: it `checks` work that is
+ * built, `fixes` it, `closes` its story (the documentation, the last of it), or `builds` it, as any type a board adds
+ * does; `story` and `merge` are the machinery's own. The queue reads it (`workFor`), and readiness (`isReady`).
+ */
+export const WORK_OF = { story: "story", development: "builds", issue: "fixes", review: "checks", qa: "checks", design: "checks", security: "checks", docs: "closes", merge: "merge" };
+/** What a ticket does to the work, by its type (`WORK_OF`). */
+export const workOf = (type) => WORK_OF[type] ?? "builds";
 /** The roles of the columns where a ticket is closed. */
 export const CLOSED = ["done", "merged", "cancelled"];
-/** The kinds a ticket's note may have; `system` is the board's own, `reopen` the note a ticket is reopened with. */
-export const NOTE_KINDS = ["note", "approval", "rejection", "drift", "question", "answer", "reopen", "system"];
+/**
+ * The kinds a ticket's note may have; `system` is the board's own, `question` the note of an ask, `reopen` the note a
+ * ticket is reopened with, `return` the note it is returned with, so that every way back leaves a note told apart.
+ */
+export const NOTE_KINDS = ["note", "approval", "drift", "question", "answer", "reopen", "return", "system"];
 /** The kinds of note an actor writes with the `note` action. */
 const WRITTEN_KINDS = ["note", "drift", "question", "answer"];
 /** The actions of actors: the architecture's table, and `move`, the human's drag of a card. */
-export const ACTIONS = ["create", "advance", "reject", "return", "approve", "reopen", "cancel", "note", "user-approve", "user-reject", "move"];
+export const ACTIONS = ["create", "advance", "ask", "return", "approve", "reopen", "cancel", "note", "user-approve", "user-reject", "move"];
+/**
+ * An action named `reject` is applied as an `ask`, only so that the tools, the pump, and the interface that still say
+ * `reject` keep working until they say `ask`: this goes with the next change of those (wave 2 of the boards' maxims).
+ */
+const asAsk = (action) => (action?.type === "reject" ? { ...action, type: "ask" } : action);
 /** The server's own actions: what follows by itself where the server must act. Never offered to agents. */
 export const SYSTEM_ACTIONS = ["take", "branch", "merge-done", "merge-ticket", "merge-held", "snapshot", "attempt", "call"];
 /** The ticket types that get a peer review when they advance. */
@@ -31,7 +47,7 @@ const REVIEWED = ["development", "issue"];
 
 export const COLUMN_NAMES = { backlog: "Backlog", refinement: "Refinement", todo: "To do", "in-progress": "In progress", resolved: "Resolved", "user-review": "User review", done: "Done", merged: "Merged", feedback: "Feedback", cancelled: "Cancelled" };
 /** `retryLimit` null: a run that ended without a verdict is tried again without limit, the user's decision. */
-export const DEFAULT_SETTINGS = { humanInTheLoop: true, reviewLimit: 5, retryLimit: null, concurrency: 1 };
+export const DEFAULT_SETTINGS = { humanInTheLoop: true, reviewLimit: 5, retryLimit: null, concurrency: 2 };
 /** The roles of the columns a team creates tickets in, takes them from, and returns them to: where a ticket starts. */
 export const START_ROLES = ["backlog", "refinement", "todo"];
 /** Where no trigger sends a ticket: it gets there only through the board's own steps. */
@@ -45,8 +61,8 @@ const team = (id, name, fields) => ({ id, name, kind: "team", workflowId: null, 
 /**
  * The actors of a development board. Teams come without a workflow: the predefined boards name them. The development
  * board leaves out `pm`, whose part the human plays; Self-Improvement's keeps it. A team that takes tickets from the
- * column it would return them to has nowhere to return them (it would get them back), so it rejects them to their
- * creator instead: only the architect returns, a story to Backlog for viability to look at again.
+ * column it would return them to has nowhere to return them (it would get them back), so it asks their creator
+ * instead: only the architect returns, a story to Backlog for viability to look at again.
  */
 export const DEFAULT_ACTORS = [
   { id: "human", name: "You", kind: "human", workflowId: null, creates: ["backlog"], returnsTo: "backlog", takes: [], whenIdle: false },
@@ -75,9 +91,11 @@ export function emptyState() {
 // Texts a model or a person reads. Each refusal says why, and what the actor may do instead.
 
 const list = (items, last = "or") => (items.length < 3 ? items.join(` ${last} `) : `${items.slice(0, -1).join(", ")}, ${last} ${items.at(-1)}`);
-const PHRASES = { advance: "advance it", reject: "reject it", return: "return it", approve: "approve it", reopen: "reopen it", cancel: "cancel it", note: "add a note to it", "user-approve": "approve it as the person", "user-reject": "reject it as the person", move: "move it" };
-const PAST = { approve: "approved", reopen: "reopened", "user-approve": "approved as the person", "user-reject": "rejected as the person" };
-const NOTE_VERBS = { reject: "reject", "user-reject": "reject", return: "return", reopen: "reopen" };
+const PHRASES = { advance: "advance it", ask: "ask its creator", return: "return it", approve: "approve it", reopen: "reopen it", cancel: "cancel it", note: "add a note to it", "user-approve": "approve it as the person", "user-reject": "send it back as the person", move: "move it" };
+const PAST = { approve: "approved", reopen: "reopened", "user-approve": "approved as the person", "user-reject": "sent back as the person" };
+const NOTE_VERBS = { ask: "ask", "user-reject": "ask", return: "return", reopen: "reopen" };
+/** The second sentence of a refusal that leaves a team no way to send a ticket back but to its creator. */
+const ASK_INSTEAD = "Ask its creator instead, with your questions and your opinion.";
 
 export const REFUSALS = {
   malformed: (type) => `The ${type} action is missing a field, or has one of the wrong kind.`,
@@ -90,19 +108,19 @@ export const REFUSALS = {
   cannotCreateHere: (column, columns) => (columns.length ? `You may not create tickets in ${column}. You may create them in: ${columns.join(", ")}.` : "You may not create tickets."),
   stale: (ticket, seen) => `${ticket.id} changed since you read it (revision ${ticket.revision}, you saw ${seen}). Read it again and decide on what it is now.`,
   closed: (ticket, column) => `${ticket.id} is in ${column}: it is closed, and only a note may be added to it.`,
-  notAssignee: (ticket, type, assignee) => (ticket.assignee ? `Only ${assignee}, to whom ${ticket.id} is assigned, may ${type} it.` : `Only the actor ${ticket.id} is assigned to may ${type} it, and it is assigned to nobody.`),
+  notAssignee: (ticket, type, assignee) => (ticket.assignee ? `Only ${assignee}, to whom ${ticket.id} is assigned, may ${PHRASES[type]}.` : `Only the actor ${ticket.id} is assigned to may ${PHRASES[type]}, and it is assigned to nobody.`),
   notCreator: (ticket, type, creator) => `Only ${creator}, who created ${ticket.id}, may ${type} it.`,
   notInvolved: (ticket, assignee, creator) => `Only its assignee (${assignee}) or its creator (${creator}) may add a note to ${ticket.id}.`,
   humanOnly: (what) => `Only the person may ${what}.`,
   wrongColumn: (ticket, column, type, columns) => `${ticket.id} is in ${column}; it can be ${PAST[type]} only from ${list(columns)}.`,
-  needsNote: (type) => (type === "note" ? "A note needs text. Call again with the note." : `To ${type} a ticket, write a note that says why. Call again with the note.`),
+  needsNote: (type) => (type === "note" ? "A note needs text. Call again with the note." : type === "ask" ? "To send a ticket to its creator, write your questions and your opinion in the note. Call again with the note." : `To ${type} a ticket, write a note that says why. Call again with the note.`),
   noteKind: (kind) => `A note's kind is note, drift, question, or answer, not "${kind}".`,
   noNext: (ticket) => `${ticket.id} cannot be advanced from where it is: nothing on this board takes a ${ticket.type} ticket there. Move it by hand instead.`,
-  noReturn: () => "You have no column to send a ticket back to. Reject it with a note instead.",
+  noReturn: () => `You have no column to send a ticket back to. ${ASK_INSTEAD}`,
   returnTooFar: (ticket, column, limit) => `You may send ${ticket.id} back no further left than ${limit}, not to ${column}.`,
   returnForward: (ticket, column) => `A return sends ${ticket.id} back, not on to ${column}. To finish it, advance it.`,
-  returnNowhere: (ticket, column) => `No team takes ${ticket.type} tickets in ${column}, so ${ticket.id} would wait there for ever. Reject it with a note, to send it to its creator, instead.`,
-  returnToSelf: (ticket, column) => `You take ${ticket.type} tickets in ${column} yourself, so returning ${ticket.id} there would give it back to you. Reject it with a note, to send it to its creator, instead.`,
+  returnNowhere: (ticket, column) => `No team takes ${ticket.type} tickets in ${column}, so ${ticket.id} would wait there for ever. ${ASK_INSTEAD}`,
+  returnToSelf: (ticket, column) => `You take ${ticket.type} tickets in ${column} yourself, so returning ${ticket.id} there would give it back to you. ${ASK_INSTEAD}`,
   noChildren: (ticket) => `${ticket.id} has no tickets under it, so nothing would finish it in In progress. Create its tasks first, then advance it.`,
   createClosed: (column) => `A ticket cannot be created in ${column}: a ticket starts open, and gets there through the board's steps. Create it in Backlog or To do.`,
   moveInProgress: (ticket) => `A ticket enters In progress when a team takes it, so ${ticket.id} cannot be moved there by hand. Move it to the column a team takes it from instead.`,
@@ -110,6 +128,8 @@ export const REFUSALS = {
   noTrigger: (ticket, actor, column) => `${capital(actor)} does not take ${ticket.type} tickets in ${column}.`,
   takenByOther: (ticket, assignee) => `${ticket.id} is assigned to ${assignee}.`,
   notReady: (ticket, waits) => `${ticket.id} is not ready: it waits for ${waits.join(", ")}.`,
+  /** A creator that would approve a ticket that waits for the issues filed on it: it comes back when they are in. */
+  waitsToApprove: (ticket, ids) => `${ticket.id} waits for ${list(ids, "and")}: it comes back to you, where you left it, once ${ids.length === 1 ? "it is" : "they are"} in its branch. Give no verdict now; end your turn with one line.`,
   triedTooOften: (ticket) => `${ticket.id} was tried ${ticket.attempts} times without a verdict.`,
   notDone: (ticket) => `${ticket.id} is not in Done, so it cannot be merged.`,
   mergeOpen: (ticket, merge) => `${ticket.id} already has an open merge ticket, ${merge}.`,
@@ -121,7 +141,7 @@ export const REFUSALS = {
   dependencyAncestor: (id, dependency) => `${dependency} is an ancestor of ${id}, and a ticket may not depend on its own ancestor. Depend on the tickets beside it instead.`,
   dependencyCycle: (id, dependency) => `Depending on ${dependency} would make a cycle: ${dependency} already waits, directly or not, for ${id}. Remove that dependency.`,
   tooMany: (what, limit) => `A ticket has at most ${limit} ${what}.`,
-  userReviewOnly: (ticket) => `${ticket.id} waits for the person in User review: there the person approves it or rejects it, and may add a note.`,
+  userReviewOnly: (ticket) => `${ticket.id} waits for the person in User review: there the person approves it or sends it back, and may add a note.`,
 };
 /** A sentence's first letter in capitals: an actor's name may start one ("the person"). */
 const capital = (words) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
@@ -138,8 +158,8 @@ const toldDone = (ticket) => `${ticket.id} is done for you: the person decides o
  * branch yet (the issues its team filed): it went back to `column` to wait, and comes back to `team` when they are. The note carries `waits`, the ids.
  */
 export const WAIT_NOTE = (ticket, ids, column, team) => `${ticket.id} waits for ${list(ids, "and")}, not in the branch yet: it went back to ${column}, and comes back to ${team} when ${ids.length === 1 ? "it is" : "they are"}.`;
-/** The system note on a ticket whose runs kept ending without a verdict. */
-const triedNote = (ticket, actor, times) => `${capital(actor)} was called ${times} times on ${ticket.id} and ended without a verdict each time. Read its calls, then reopen the ticket or cancel it.`;
+/** The system note on a ticket whose runs kept ending without a verdict: it stays where it is, offered to nobody. */
+const triedNote = (ticket, actor, times) => `${capital(actor)} was called ${times} times on ${ticket.id} and ended without a verdict each time, so it is not offered again until the person moves it or cancels it.`;
 
 // Small readers.
 
@@ -272,18 +292,59 @@ export function wouldCycle(state, ticket, dependsOn) {
   return dependsOn.includes(id) || cycleIn(state, id, dependsOn) !== null;
 }
 
+/** The ids of the tickets a ticket depends on whose work is not in the branch (`inBranch`): missing ones included. */
+const unmetOf = (state, ticket) => ticket.dependsOn.filter((id) => {
+  const dependency = ticketOf(state, id);
+  return !dependency || !inBranch(dependency);
+});
+
+/** Every ticket under a ticket, at any depth. */
+function descendantsOf(state, id) {
+  const found = [];
+  for (let ids = [id]; ids.length;) {
+    const next = state.tickets.filter((ticket) => ids.includes(ticket.parent) && !found.includes(ticket));
+    found.push(...next);
+    ids = next.map((ticket) => ticket.id);
+  }
+  return found;
+}
+
+/**
+ * The ids of the tickets a ticket that closes its story (`WORK_OF`, documentation) waits for: every other ticket under
+ * its parent, at any depth, that is not finished, leaving out other tickets that close, tickets that depend on it
+ * (directly or not), and tickets under it, since those wait for it. None for any other ticket, or one without a parent.
+ */
+function storyWaitsOf(state, ticket) {
+  if (workOf(ticket.type) !== "closes" || !ticket.parent || !ticket.id) return [];
+  const waitsForIt = new Set([ticket.id, ...descendantsOf(state, ticket.id).map((item) => item.id)]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const item of state.tickets) {
+      if (waitsForIt.has(item.id) || !item.dependsOn.some((id) => waitsForIt.has(id))) continue;
+      waitsForIt.add(item.id);
+      grew = true;
+    }
+  }
+  return descendantsOf(state, ticket.parent)
+    .filter((item) => !waitsForIt.has(item.id) && workOf(item.type) !== "closes" && !finished(item))
+    .sort((a, b) => numberOf(a.id) - numberOf(b.id))
+    .map((item) => item.id);
+}
+
 /**
  * Whether a ticket (an id or a ticket) is ready: every ticket it depends on exists and its work is in the branch
- * (`inBranch`), so that a work folder cut for it has that work. A cancelled dependency is never met.
+ * (`inBranch`), so that a work folder cut for it has that work, and, for a ticket that closes its story, the rest of
+ * its story is finished (`storyWaitsOf`). A cancelled dependency is never met. Given `{ dependsOn }` alone, only the
+ * dependencies are looked at.
  */
 export function isReady(state, ticket) {
   const found = asTicket(state, ticket);
   if (!found) return false;
-  return found.dependsOn.every((id) => {
-    const dependency = ticketOf(state, id);
-    return Boolean(dependency) && inBranch(dependency);
-  });
+  return !unmetOf(state, found).length && !storyWaitsOf(state, found).length;
 }
+
+/** The ancestor of a ticket that is in Feedback, the nearest, or null: nothing is built under a question. */
+const questionAbove = (state, ticket) => ancestorsOf(state, ticket.parent).map((id) => ticketOf(state, id)).find((item) => item && roleOf(item.column) === "feedback") ?? null;
 
 /** The ids of the tickets that depend on a ticket (an id or a ticket). */
 export function dependents(state, ticket) {
@@ -409,7 +470,7 @@ export function normalizeBoard(value, known = {}) {
   if (typeof keptSettings.humanInTheLoop !== "boolean") problems.push("Human in the loop is on or off.");
   if (!whole(keptSettings.reviewLimit, 1, LIMITS.reviewLimit)) problems.push(`The review limit is a whole number from 1 to ${LIMITS.reviewLimit}.`);
   if (keptSettings.retryLimit !== null && !whole(keptSettings.retryLimit, 0, LIMITS.retryLimit)) problems.push(`The retry limit is none, or a whole number from 0 to ${LIMITS.retryLimit}.`);
-  if (keptSettings.concurrency !== 1) problems.push("A board runs one workflow at a time: its concurrency is 1.");
+  if (!whole(keptSettings.concurrency, 1, LIMITS.concurrency)) problems.push(`How many teams a board has at work at once is a whole number from 1 to ${LIMITS.concurrency}.`);
   const keptSource = {};
   for (const key of ["folder", "base", "setup"]) {
     const field = source[key] ?? "";
@@ -421,7 +482,7 @@ export function normalizeBoard(value, known = {}) {
   return {
     board: {
       id, name: name.trim() || "New board", columns: kept, types: keptTypes, actors: keptActors,
-      settings: { humanInTheLoop: keptSettings.humanInTheLoop, reviewLimit: keptSettings.reviewLimit, retryLimit: keptSettings.retryLimit, concurrency: 1 },
+      settings: { humanInTheLoop: keptSettings.humanInTheLoop, reviewLimit: keptSettings.reviewLimit, retryLimit: keptSettings.retryLimit, concurrency: keptSettings.concurrency },
       source: keptSource,
     },
     problems: [],
@@ -463,17 +524,12 @@ function parentFor(state, action) {
 }
 
 /**
- * Whether a team passes a story up: it rejects, to the story's creator, a ticket that waits In progress for the
- * tickets under it, when it is the team that broke it down: one that takes its type into In progress and created
- * some of its tasks, issues aside (the architect, when what it found means the story cannot be done as approved:
- * spec-notes, "When a ticket is wrong"). A team that only filed an issue under the story may not.
+ * Whether an actor holds a ticket: the team whose advance left it waiting In progress, unassigned, for the tickets
+ * under it (`holder`). Its holder may ask its creator about it, as its assignee may.
  */
-const passesUp = (state, ticket, actor, type) =>
-  type === "reject" && actor.kind === "team" && roleOf(ticket.column) === "in-progress" && ticket.assignee === null
-  && actor.takes.some((take) => take.type === ticket.type && roleOf(take.then) === "in-progress")
-  && childrenOf(state, ticket.id).some((child) => child.creator === actor.id && child.type !== "issue");
+const holds = (ticket, actor) => roleOf(ticket.column) === "in-progress" && ticket.assignee === null && ticket.holder === actor.id;
 
-/** The person's only actions on a ticket in User review: approve, reject, and a note (spec-notes, "Human in the loop"). */
+/** The person's only actions on a ticket in User review: approve, send back, and a note (spec-notes, "Human in the loop"). */
 const USER_REVIEW_ACTIONS = ["note", "user-approve", "user-reject"];
 
 /** Why `actor` may not do `action` on `ticket` as it stands, without the "instead" part; null when it may. */
@@ -500,9 +556,9 @@ function why(board, state, ticket, actor, action) {
   if (type === "user-approve" || type === "user-reject") {
     if (!human) return { text: REFUSALS.humanOnly(PHRASES[type]) };
     if (role !== "user-review") return { text: REFUSALS.wrongColumn(ticket, columnName(board, ticket.column), type, [columnName(board, "user-review")]), instead: true };
-  } else if (["advance", "reject", "return"].includes(type)) {
-    if (type === "reject" && role === "feedback") return { text: REFUSALS.alreadyThere(ticket, columnName(board, ticket.column)), instead: true };
-    if (!human && ticket.assignee !== actor.id && !passesUp(state, ticket, actor, type)) return { text: REFUSALS.notAssignee(ticket, type, actorWords(board, ticket.assignee)), instead: true };
+  } else if (["advance", "ask", "return"].includes(type)) {
+    if (type === "ask" && role === "feedback") return { text: REFUSALS.alreadyThere(ticket, columnName(board, ticket.column)), instead: true };
+    if (!human && ticket.assignee !== actor.id && !(type === "ask" && holds(ticket, actor))) return { text: REFUSALS.notAssignee(ticket, type, actorWords(board, ticket.assignee)), instead: true };
     if (type === "advance") {
       const take = human ? (triggerOf(actorOf(board, ticket.assignee), ticket) ?? takerOf(board, ticket)?.take) : triggerOf(actor, ticket);
       if (!take) return { text: REFUSALS.noNext(ticket) };
@@ -511,7 +567,7 @@ function why(board, state, ticket, actor, action) {
       if (!reviewed && roleOf(take.then) === "in-progress" && !childrenOf(state, ticket.id).length) return { text: REFUSALS.noChildren(ticket) };
     }
     if (type === "return") {
-      // A team with no column to return to rejects instead; a return goes only where another team picks the ticket up.
+      // A team with no column to return to asks instead; a return goes only where another team picks the ticket up.
       if (!human && actor.returnsTo === null) return { text: REFUSALS.noReturn() };
       const target = returnTarget(actor, action);
       if (!target) return { text: REFUSALS.noReturn() };
@@ -526,6 +582,9 @@ function why(board, state, ticket, actor, action) {
     if (!human && ticket.creator !== actor.id) return { text: REFUSALS.notCreator(ticket, type, actorWords(board, ticket.creator)), instead: true };
     const from = type === "approve" ? ["resolved"] : type === "reopen" ? ["resolved", "feedback"] : null;
     if (from && !from.includes(role)) return { text: REFUSALS.wrongColumn(ticket, columnName(board, ticket.column), type, from.map((id) => columnName(board, id))), instead: true };
+    // A ticket that waits for the issues filed on it comes back to its creator once they are in; the person may still decide.
+    const unmet = type === "approve" && !human ? unmetOf(state, ticket) : [];
+    if (unmet.length) return { text: REFUSALS.waitsToApprove(ticket, unmet) };
   }
   if (NOTE_VERBS[type] && !text(action.note, LIMITS.note)) return { text: REFUSALS.needsNote(NOTE_VERBS[type]) };
   if (action.note !== undefined && action.note !== null && (typeof action.note !== "string" || action.note.length > LIMITS.note)) return { text: REFUSALS.malformed(type) };
@@ -539,7 +598,7 @@ function decideSystem(board, state, ticket, actor, action) {
     if (!actor || !triggerOf(actor, ticket)) return REFUSALS.noTrigger(ticket, actorWords(board, action.actor), columnName(board, ticket.column));
     if (isClosed(ticket)) return REFUSALS.closed(ticket, columnName(board, ticket.column));
     if (ticket.assignee && ticket.assignee !== actor.id) return REFUSALS.takenByOther(ticket, actorWords(board, ticket.assignee));
-    if (!isReady(state, ticket)) return REFUSALS.notReady(ticket, ticket.dependsOn.filter((id) => !isReady(state, { dependsOn: [id] })));
+    if (!isReady(state, ticket)) return REFUSALS.notReady(ticket, [...unmetOf(state, ticket), ...storyWaitsOf(state, ticket)]);
     if (pastLimit(ticket.attempts, board.settings.retryLimit)) return REFUSALS.triedTooOften(ticket);
     return null;
   }
@@ -563,12 +622,14 @@ function decideSystem(board, state, ticket, actor, action) {
 /**
  * The permission part of an action alone: null when `actor` (an id or an actor) may do `action` on `ticket` (null
  * for `create`) as the board stands, or `{ refusal }`, a sentence that says why and what the actor may do instead.
- * The human may do anything an action allows, except in User review, where the person approves, rejects, or adds a
- * note, and nothing else; what binds teams is the architecture's table: the assignee advances, rejects, and returns;
- * the creator approves, reopens, and cancels; either adds notes; only the person decides on User review and moves a
- * card by hand. The team that broke a story down into tasks may also reject it while it waits for them (`passesUp`).
+ * The human may do anything an action allows, except in User review, where the person approves, sends back, or adds
+ * a note, and nothing else; what binds teams is the architecture's table: the assignee advances, asks its creator,
+ * and returns; the creator approves, reopens, and cancels, and only the creator cancels; either adds notes; only the
+ * person decides on User review and moves a card by hand. A ticket's holder may also ask its creator (`holds`), and a
+ * creator may not approve a ticket that waits for tickets not in its branch.
  */
-export function decide(board, state, ticket, actor, action) {
+export function decide(board, state, ticket, actor, given) {
+  const action = asAsk(given);
   const found = asActor(board, actor);
   const actorId = typeof actor === "string" ? actor : actor?.id;
   if (SYSTEM_ACTIONS.includes(action.type)) {
@@ -640,12 +701,13 @@ class Change {
     this.touched.add(ticket.id);
   }
 
-  /** The ticket enters a column: a new arrival, and the assignee and hold that column gives. */
+  /** The ticket enters a column: a new arrival, and the assignee and hold that column gives; it loses its holder when it leaves In progress. */
   enter(ticket, column, assignee = assigneeFor(this.board, ticket, column)) {
     const from = ticket.column;
     ticket.column = column;
     ticket.arrival = ++this.state.counters.arrival;
     ticket.held = roleOf(column) === "user-review" ? "user-review" : null;
+    if (roleOf(column) !== "in-progress") ticket.holder = null;
     // A ticket sent to Feedback remembers where it was, to go back there when it is reopened.
     if (from !== column && roleOf(column) === "feedback") ticket.feedbackFrom = from;
     this.event("moved", ticket.id, { from, to: column });
@@ -691,12 +753,16 @@ class Change {
     for (const child of childrenOf(this.state, ticket.id)) if (!isClosed(child)) this.enter(child, "cancelled");
   }
 
-  /** A new ticket in `column`: the next id and arrival, its creator, and its text in the event. */
-  create({ type, title, column, creator, parent = null, dependsOn = [], description = "" }) {
+  /**
+   * A new ticket in `column`: the next id and arrival, its creator, the call that created it (`createdIn`: the
+   * action's run, unless given), and its text in the event.
+   */
+  create({ type, title, column, creator, parent = null, dependsOn = [], description = "", createdIn = this.action.run ?? null, snapshots = {} }) {
     const id = `T-${++this.state.counters.ticket}`;
     const ticket = {
       id, type, title, column, creator, assignee: null, parent, dependsOn: [...dependsOn],
-      arrival: ++this.state.counters.arrival, revision: 0, attempts: 0, branch: null, held: null, snapshots: {}, createdAt: this.at, updatedAt: this.at,
+      arrival: ++this.state.counters.arrival, revision: 0, attempts: 0, branch: null, held: null, snapshots, createdAt: this.at, updatedAt: this.at,
+      createdIn, approvedIn: null, begun: false, holder: null,
     };
     this.state.tickets.push(ticket);
     this.event("created", id, { column, description });
@@ -759,36 +825,41 @@ class Change {
 /** Whether the board has a team that takes review tickets in To do, so that development and issues get peer review. */
 const hasReviewer = (board) => board.actors.some((actor) => actor.kind === "team" && actor.takes.some((take) => take.column === "todo" && take.type === "review"));
 
-/** The column a ticket first entered, the earlier rule: a story's Backlog, any other ticket's To do. */
-const firstColumn = (ticket) => (ticket.type === "story" ? "backlog" : "todo");
-
 /**
- * The column a ticket a team took into In progress is taken from: the column of the trigger that sends its type to In
- * progress (a story's Refinement, for the architect), else of one that takes it from To do (a task's), else null.
+ * The column a ticket's work is taken from: the column of the trigger that sends its type to In progress (where the
+ * team that breaks it down takes it), else of one that takes it from To do, else of any that takes its type, else To
+ * do. A ticket a team took into In progress goes back there; a ticket reopened from Resolved goes there too.
  */
 function takenFrom(board, ticket) {
   const takes = board.actors.filter((actor) => actor.kind === "team").flatMap((actor) => actor.takes).filter((take) => take.type === ticket.type);
-  return (takes.find((take) => roleOf(take.then) === "in-progress") ?? takes.find((take) => take.column === "todo"))?.column ?? null;
+  return (takes.find((take) => roleOf(take.then) === "in-progress") ?? takes.find((take) => take.column === "todo") ?? takes[0])?.column ?? "todo";
 }
 
 /**
- * Where a reopened ticket goes back to its work. From Resolved: a story to Refinement, where the team that turns it into
- * tasks reads the note and makes the tasks that are missing; any other ticket to To do. From Feedback: the column it
- * was in when it was sent there (`feedbackFrom`), so that the team that asked or rejected gets it back: a column where
- * tickets start, or one of the board's own; In progress gives the column a team took it from; User review or Resolved
- * gives the rule from Resolved. A ticket in Feedback that does not remember where it was (saved before this rule) goes
- * to the column it first entered.
+ * Where a reopened ticket goes back to its work, which is unfinished work, not a new request. From Resolved: the
+ * column it is taken from (`takenFrom`). From Feedback: the column it was in when it was sent there (`feedbackFrom`),
+ * so that the team that asked gets it back: a column where tickets start, or one of the board's own; else (In
+ * progress, User review, Resolved, a column the board no longer has, or none for a ticket created in Feedback) the
+ * column it is taken from.
  */
 function reopenTarget(board, ticket) {
-  const fromResolved = () => (ticket.type === "story" ? "refinement" : "todo");
-  if (roleOf(ticket.column) === "resolved") return fromResolved();
-  const was = ticket.feedbackFrom;
-  if (!was || columnIndex(board, was) < 0) return firstColumn(ticket);
-  const role = roleOf(was);
-  if (START_ROLES.includes(role) || role === NO_ROLE) return was;
-  if (role === "in-progress") return takenFrom(board, ticket) ?? firstColumn(ticket);
-  if (role === "user-review" || role === "resolved") return fromResolved();
-  return firstColumn(ticket);
+  const was = roleOf(ticket.column) === "feedback" ? ticket.feedbackFrom : null;
+  if (was && columnIndex(board, was) >= 0 && (START_ROLES.includes(roleOf(was)) || roleOf(was) === NO_ROLE)) return was;
+  return takenFrom(board, ticket);
+}
+
+/** A team other than the ticket's creator hands the ticket over: from then on it is work in flight (`begun`). */
+const handOver = (ticket, actor) => {
+  if (actor.kind === "team" && actor.id !== ticket.creator) ticket.begun = true;
+};
+
+/**
+ * The saved contexts a new peer review round carries: those on the newest closed review ticket of the same ticket,
+ * but for the new review's creator, whose context of the earlier round is not this one's.
+ */
+function carriedSnapshots(state, ticket, creator) {
+  const last = childrenOf(state, ticket.id).filter((child) => child.type === "review" && isClosed(child)).sort((a, b) => numberOf(b.id) - numberOf(a.id))[0];
+  return Object.fromEntries(Object.entries(last?.snapshots ?? {}).filter(([actor]) => actor !== creator).map(([actor, saved]) => [actor, { ...saved }]));
 }
 
 const EFFECTS = {
@@ -818,12 +889,13 @@ const EFFECTS = {
     const by = actor.kind === "human" ? (actorOf(board, ticket.assignee) ?? takerOf(board, ticket)?.actor) : actor;
     const take = triggerOf(by, ticket) ?? takerOf(board, ticket)?.take;
     const words = text(action.note, LIMITS.note);
+    handOver(ticket, actor);
     // A team's ticket that depends on tickets not in the branch yet (the issues it filed) does not go on: it goes back,
     // unassigned, to the column it was taken from, and comes back to the same team when they are in the branch.
-    const unmet = ticket.dependsOn.filter((id) => !isReady(state, { dependsOn: [id] }));
+    const unmet = unmetOf(state, ticket);
     const holder = actorOf(board, ticket.assignee);
     if (unmet.length && holder?.kind === "team") {
-      const back = roleOf(ticket.column) === "in-progress" ? (takenFrom(board, ticket) ?? firstColumn(ticket)) : ticket.column;
+      const back = roleOf(ticket.column) === "in-progress" ? takenFrom(board, ticket) : ticket.column;
       if (words) change.note(ticket, "note", words);
       change.note(ticket, "system", WAIT_NOTE(ticket, unmet, columnName(board, back), holder.name), "system", { waits: unmet });
       change.event("waits", ticket.id, { dependsOn: unmet });
@@ -843,28 +915,29 @@ const EFFECTS = {
     }
     if (words) change.note(ticket, "note", words);
     if (REVIEWED.includes(ticket.type) && hasReviewer(board)) {
-      // Peer review: the ticket waits In progress, unassigned, for a review ticket under it.
+      // Peer review: the ticket waits In progress, unassigned, held by the team that advanced it, for a review ticket
+      // under it; a new round carries the reviewer's context from the round before.
       if (roleOf(ticket.column) !== "in-progress") change.enter(ticket, "in-progress", null);
       else change.assign(ticket, null);
-      change.create({ type: "review", title: `Review ${ticket.id}: ${ticket.title}`.slice(0, LIMITS.title), column: "todo", creator: by?.id ?? actor.id, parent: ticket.id });
-      return null;
-    }
-    change.enter(ticket, take.then);
+      const creator = by?.id ?? actor.id;
+      change.create({ type: "review", title: `Review ${ticket.id}: ${ticket.title}`.slice(0, LIMITS.title), column: "todo", creator, parent: ticket.id, snapshots: carriedSnapshots(state, ticket, creator) });
+    } else change.enter(ticket, take.then);
+    if (roleOf(ticket.column) === "in-progress" && ticket.assignee === null) ticket.holder = by?.id ?? null;
     return null;
   },
-  reject(change, ticket, actor, action) {
+  ask(change, ticket, actor, action) {
     const words = text(action.note, LIMITS.note);
-    change.note(ticket, "rejection", words);
-    // A story passed up: the tickets under it that are still open are cancelled, and it goes to its creator.
-    if (passesUp(change.state, ticket, actor, "reject")) for (const child of childrenOf(change.state, ticket.id)) if (!isClosed(child)) change.enter(child, "cancelled", null);
+    change.note(ticket, "question", words);
+    handOver(ticket, actor);
     if (ticket.type === "review") {
-      // A rejected peer review is done, and its ticket returns to To do for the same team to take again.
+      // A peer review that asks is done, and the ticket it reviews goes back to its holder, where it was taken from,
+      // with the reviewer's points; it answers each one and advances it, which makes the next round.
       change.enter(ticket, "done", null);
       const parent = ticket.parent ? ticketOf(change.state, ticket.parent) : null;
       if (parent && roleOf(parent.column) === "in-progress" && parent.assignee === null) {
-        change.note(parent, "rejection", `Peer review ${ticket.id} rejected: ${words}`);
+        change.note(parent, "question", `Peer review ${ticket.id} asks: ${words}`);
         parent.attempts = 0;
-        change.enter(parent, "todo", null);
+        change.enter(parent, takenFrom(change.board, parent), null);
       }
       return null;
     }
@@ -872,13 +945,15 @@ const EFFECTS = {
     return null;
   },
   return(change, ticket, actor, action) {
-    change.note(ticket, "note", text(action.note, LIMITS.note));
+    change.note(ticket, "return", text(action.note, LIMITS.note));
+    handOver(ticket, actor);
     change.enter(ticket, returnTarget(actor, action), null);
     return null;
   },
   approve(change, ticket, actor, action) {
     const words = text(action.note, LIMITS.note);
     if (words) change.note(ticket, "approval", words);
+    ticket.approvedIn = action.run ?? null;
     // The human in the loop decides on what a team approved; what the person approves is decided already.
     if (change.board.settings.humanInTheLoop && !ticket.parent && actor.kind !== "human") {
       // The human in the loop: a ticket with no parent waits for the person, and its creator is done with it.
@@ -911,7 +986,7 @@ const EFFECTS = {
     return null;
   },
   "user-reject"(change, ticket, _actor, action) {
-    change.note(ticket, "rejection", text(action.note, LIMITS.note));
+    change.note(ticket, "question", text(action.note, LIMITS.note));
     change.enter(ticket, "feedback");
     return null;
   },
@@ -953,7 +1028,8 @@ const EFFECTS = {
     return null;
   },
   "merge-ticket"(change, ticket) {
-    change.create({ type: "merge", title: `Merge ${ticket.id}: ${ticket.title}`.slice(0, LIMITS.title), column: "todo", creator: ticket.creator, parent: ticket.id });
+    // The merge is a creation of the call that approved the ticket.
+    change.create({ type: "merge", title: `Merge ${ticket.id}: ${ticket.title}`.slice(0, LIMITS.title), column: "todo", creator: ticket.creator, parent: ticket.id, createdIn: ticket.approvedIn });
     return null;
   },
   snapshot(change, ticket, actor, action) {
@@ -976,34 +1052,35 @@ const EFFECTS = {
     }
     // A run that ended without a verdict, on a ticket still as it was when the run started; anything else changed nothing.
     if (ticket.assignee !== actor.id || ticket.arrival !== action.arrival || isClosed(ticket)) return null;
-    ticket.attempts += 1;
-    change.event("attempt", ticket.id, { of: actor.id, attempts: ticket.attempts });
-    const reviewing = ticket.creator === actor.id && ["resolved", "feedback"].includes(roleOf(ticket.column));
-    if (pastLimit(ticket.attempts, change.board.settings.retryLimit)) {
-      change.note(ticket, "system", triedNote(ticket, actorWords(change.board, actor.id), ticket.attempts), "system");
-      ticket.attempts = 0;
-      change.enter(ticket, "feedback", reviewing ? humanOf(change.board).id : ticket.creator);
-      return null;
-    }
-    if (reviewing) {
-      change.enter(ticket, ticket.column, actor.id);
-      return null;
-    }
-    const back = roleOf(ticket.column) === "in-progress" ? "todo" : ticket.column;
-    // A ticket that goes back depending on tickets not in the branch yet (the issues its team filed) waits for them,
-    // said as an advance says it: the team is told, when it comes back, that they are now in its branch.
-    const unmet = ticket.dependsOn.filter((id) => !isReady(change.state, { dependsOn: [id] }));
+    // A creator's review stays with it where it is; any other ticket goes back, unassigned, to where it was taken from.
+    const reviewing = ["resolved", "feedback"].includes(roleOf(ticket.column));
+    const back = roleOf(ticket.column) === "in-progress" ? takenFrom(change.board, ticket) : ticket.column;
+    // A ticket that waits for tickets not in the branch yet (the issues its call filed) is handed over, not tried: no
+    // attempt is counted, and it waits for them, said as an advance says it; it comes back to the same team when
+    // they are in its branch.
+    const unmet = unmetOf(change.state, ticket);
     if (unmet.length) {
+      ticket.begun = true;
       change.note(ticket, "system", WAIT_NOTE(ticket, unmet, columnName(change.board, back), actor.name), "system", { waits: unmet });
       change.event("waits", ticket.id, { dependsOn: unmet });
+      change.enter(ticket, back, reviewing ? actor.id : null);
+      return null;
     }
-    change.enter(ticket, back, null);
+    ticket.attempts += 1;
+    change.event("attempt", ticket.id, { of: actor.id, attempts: ticket.attempts });
+    if (pastLimit(ticket.attempts, change.board.settings.retryLimit)) {
+      // Tried too often: it stays where it is, with whoever has it, and is offered to nobody (`workFor`) until the
+      // person moves it or its creator decides; the board says so, here and in `waitsOf`.
+      change.note(ticket, "system", triedNote(ticket, actorWords(change.board, actor.id), ticket.attempts), "system");
+      return null;
+    }
+    change.enter(ticket, back, reviewing ? actor.id : null);
     return null;
   },
 };
 
 /** The verdicts: actions after which a ticket's count of runs without a verdict starts again. */
-const VERDICTS = ["advance", "reject", "return", "approve", "reopen", "cancel", "user-approve", "user-reject", "move"];
+const VERDICTS = ["advance", "ask", "return", "approve", "reopen", "cancel", "user-approve", "user-reject", "move"];
 
 /**
  * Every change to a board: `{ state, events }`, the new state (the one given is left as it is) and what happened,
@@ -1017,10 +1094,13 @@ const VERDICTS = ["advance", "reject", "return", "approve", "reopen", "cancel", 
  * `merge-done` or `merge-ticket`), `merge-waits` (a done ticket's parent has no branch yet: cut it and answer
  * `branch` on the parent), and `told`.
  */
-export function apply(board, state, action) {
-  if (!isObject(action) || typeof action.type !== "string") return { refusal: REFUSALS.malformed("board") };
+export function apply(board, state, given) {
+  if (!isObject(given) || typeof given.type !== "string") return { refusal: REFUSALS.malformed("board") };
+  const action = asAsk(given);
   const { type } = action;
   if (!ACTIONS.includes(type) && !SYSTEM_ACTIONS.includes(type)) return { refusal: REFUSALS.unknownAction(type) };
+  // Every action a run acts carries the run (`run`, a run's id), which the tickets it creates record.
+  if (action.run !== undefined && action.run !== null && (typeof action.run !== "string" || action.run.length > LIMITS.id)) return { refusal: REFUSALS.malformed(type) };
   const draft = structuredClone(state);
   let ticket = null;
   if (type !== "create" && !(type === "attempt" && action.ticket === null)) {
@@ -1045,45 +1125,59 @@ export function apply(board, state, action) {
 
 // The queue.
 
+/** The queue's last rank: tickets whose last call ended without a verdict, taken in turn by arrival. */
+const TRIED = 3;
+
 /**
- * The items that could run now, in order: `{ kind, ticket, actor, arrival }`. What finishes work is served before what
- * starts it, so that a task is reviewed and merged before the next is cut from a branch that lacks it: a creator's
- * `review` first, then a `take` of a merge or review ticket, then a `take` of a ticket a team already holds (In
- * progress), then a `take` of an issue (a fault in work already done is put right before more is started on top of
- * it), then any other `take`, each rank oldest arrival first, and last the idle triggers in the order of the
- * board's actors. `runs` are the board's runs, active and finished, as
- * `{ ticket, arrival, actor, active }`. Nothing while one is active. The three kinds:
+ * The items that could run now, in order: `{ kind, ticket, actor, arrival }`. One maxim orders them, finish before
+ * starting, read over what each ticket does to the work (`WORK_OF`): rank 0 is work in flight, a creator's `review`
+ * of a ticket that came back to it and a `take` of a ticket a team has handed over at least once (`begun`); rank 1 a
+ * `take` of work on what is built, a merge and a ticket that checks or fixes; rank 2 any other `take`. Within a rank,
+ * the oldest story first (the number of the ticket's root: ids are the order of creation), then the oldest arrival.
+ * A ticket whose last call ended without a verdict (`attempts`) is not finishing anything: it goes behind all of
+ * these, by arrival alone, so a ticket that never gets a verdict holds no other back, and no limit is needed for it.
+ * Last, the idle triggers in the order of the board's actors. `runs` are the board's runs, active and finished, as
+ * `{ ticket, arrival, actor, active }`; an item whose team or whose ticket has an active run is left out, so two
+ * calls never share a team or a ticket. The three kinds:
  * - `take`: a ticket in a column and of a type a team takes, ready, not assigned to another actor, with no run
  *   recorded for this arrival (a ticket a team took and that no run carried yet is offered to it again);
- * - `review`: a ticket in Resolved or Feedback assigned to the team that created it, with no run for this arrival;
+ * - `review`: a ticket in Resolved or Feedback assigned to the team that created it, ready, with no run for this arrival;
  * - `idle`: a whenIdle team with no open ticket of its own (one held in User review is no longer its own), unless,
  *   with the human in the loop, `reviewLimit` tickets wait in User review, or its idle runs that created nothing
  *   are more than `retryLimit`.
- * A ticket tried more than `retryLimit` times without a verdict is not offered; a null `retryLimit` is no limit.
+ * A ticket that waits is offered to nobody, its creator included: one not ready (`isReady`), one under a story in
+ * Feedback, and one tried more than `retryLimit` times without a verdict (a null `retryLimit` is no limit).
  */
 export function workFor(board, state, runs = []) {
-  if (runs.some((item) => item.active)) return [];
+  const active = runs.filter((item) => item.active);
+  const busy = (actor, ticket) => active.some((item) => item.actor === actor || (ticket !== null && item.ticket === ticket));
   const ran = new Set(runs.map((item) => `${item.ticket}@${item.arrival}`));
   const { retryLimit, reviewLimit, humanInTheLoop } = board.settings;
   const items = [];
-  const tickets = [...state.tickets].sort((a, b) => a.arrival - b.arrival);
-  for (const ticket of tickets) {
+  for (const ticket of state.tickets) {
     if (isClosed(ticket) || pastLimit(ticket.attempts, retryLimit) || ran.has(`${ticket.id}@${ticket.arrival}`)) continue;
+    if (!isReady(state, ticket) || questionAbove(state, ticket)) continue;
     const owner = actorOf(board, ticket.assignee);
+    const root = numberOf(ancestorsOf(state, ticket.parent).at(-1) ?? ticket.id);
+    let rank;
+    let item;
     if (["resolved", "feedback"].includes(roleOf(ticket.column)) && owner?.kind === "team" && ticket.assignee === ticket.creator) {
-      items.push({ rank: 0, item: { kind: "review", ticket: ticket.id, actor: owner.id, arrival: ticket.arrival } });
-      continue;
+      rank = 0;
+      item = { kind: "review", ticket: ticket.id, actor: owner.id, arrival: ticket.arrival };
+    } else {
+      const taker = takerOf(board, ticket);
+      if (!taker) continue;
+      const work = workOf(ticket.type);
+      rank = ticket.begun ? 0 : work === "merge" || work === "checks" || work === "fixes" ? 1 : 2;
+      item = { kind: "take", ticket: ticket.id, actor: taker.actor.id, arrival: ticket.arrival };
     }
-    if (!isReady(state, ticket)) continue;
-    const taker = takerOf(board, ticket);
-    const rank = ["merge", "review"].includes(ticket.type) ? 1 : roleOf(ticket.column) === "in-progress" ? 2 : ticket.type === "issue" ? 3 : 4;
-    if (taker) items.push({ rank, item: { kind: "take", ticket: ticket.id, actor: taker.actor.id, arrival: ticket.arrival } });
+    if (ticket.attempts > 0) rank = TRIED;
+    if (!busy(item.actor, item.ticket)) items.push({ rank, root, item });
   }
-  // The sort is stable, and the tickets were in arrival order: each rank keeps it.
-  const queue = items.sort((a, b) => a.rank - b.rank).map((entry) => entry.item);
+  const queue = items.sort((a, b) => a.rank - b.rank || (a.rank === TRIED ? 0 : a.root - b.root) || a.item.arrival - b.item.arrival).map((entry) => entry.item);
   const waiting = state.tickets.filter((ticket) => roleOf(ticket.column) === "user-review").length;
   for (const actor of board.actors) {
-    if (actor.kind !== "team" || !actor.whenIdle) continue;
+    if (actor.kind !== "team" || !actor.whenIdle || busy(actor.id, null)) continue;
     if (state.tickets.some((ticket) => ticket.creator === actor.id && !isClosed(ticket) && ticket.held === null)) continue;
     if (humanInTheLoop && waiting >= reviewLimit) continue;
     if (pastLimit(state.idle[actor.id] ?? 0, retryLimit)) continue;
@@ -1098,7 +1192,9 @@ export const WAIT_TEXT = {
   children: (ticket, ids) => `${ticket.id} waits for the tickets under it: ${list(ids, "and")}.`,
   person: (ticket, column) => `${ticket.id} waits for the person in ${column}.`,
   noTaker: (ticket, column) => `${ticket.id} waits in ${column}: no team takes ${ticket.type} tickets there.`,
-  tried: (ticket) => `${REFUSALS.triedTooOften(ticket)} Reopen it or cancel it.`,
+  tried: (ticket) => `${REFUSALS.triedTooOften(ticket)} Move it or cancel it.`,
+  story: (ticket, ids) => `${ticket.id} is the last of its story: it waits for ${list(ids, "and")}.`,
+  question: (ticket, story) => `${ticket.id} waits while ${story.id} is in Feedback, with questions for its creator.`,
 };
 
 /** The most ids a sentence of `waitsOf` names; the others are counted. */
@@ -1107,11 +1203,12 @@ const numberOf = (id) => Number(String(id).replace(/^\D+/, "")) || 0;
 const named = (ids) => (ids.length > WAIT_IDS ? [...ids.slice(0, WAIT_IDS), `${ids.length - WAIT_IDS} more`] : ids);
 
 /**
- * What each open ticket that no team can take now waits for, in the order of its id, as `{ ticket, text }`: the tickets it
- * depends on whose work is not in the branch yet (a cancelled or missing one named too), the tickets under it that are
- * not finished, the person (a ticket assigned to the human), a team to take it (no trigger names it where it is), or a
- * decision on a ticket tried too often. A ticket a team works on, holds for review, or could take now is left out:
- * it waits for nothing. The board's window says these when no call runs, so that a board never sits idle with open
+ * What each open ticket that no team can take now waits for, in the order of its id, as `{ ticket, text }`: the person
+ * (a ticket assigned to the human), a story above it that is in Feedback, the tickets it depends on whose work is not
+ * in the branch yet (a cancelled or missing one named too), the rest of its story (a ticket that closes it), a
+ * decision on a ticket tried too often, the tickets under it that are not finished, or a team to take it (no trigger
+ * names it where it is). A ticket a team works on, holds for review, or could take now is left out: it waits for
+ * nothing. Every open ticket the queue offers to nobody is said here, so that a board never sits idle with open
  * tickets and says nothing.
  */
 export function waitsOf(board, state) {
@@ -1120,25 +1217,23 @@ export function waitsOf(board, state) {
   for (const ticket of [...state.tickets].sort((a, b) => numberOf(a.id) - numberOf(b.id))) {
     if (isClosed(ticket)) continue;
     const say = (text) => found.push({ ticket: ticket.id, text });
-    const role = roleOf(ticket.column);
     const owner = actorOf(board, ticket.assignee);
     if (human && ticket.assignee === human.id) {
       say(WAIT_TEXT.person(ticket, columnName(board, ticket.column)));
       continue;
     }
-    if (owner?.kind === "team") continue;
-    if (role === "in-progress") {
+    const question = questionAbove(state, ticket);
+    const unmet = unmetOf(state, ticket);
+    const story = storyWaitsOf(state, ticket);
+    if (question) say(WAIT_TEXT.question(ticket, question));
+    else if (unmet.length) say(WAIT_TEXT.dependencies(ticket, named(unmet)));
+    else if (story.length) say(WAIT_TEXT.story(ticket, named(story)));
+    else if (pastLimit(ticket.attempts, board.settings.retryLimit)) say(WAIT_TEXT.tried(ticket));
+    else if (owner?.kind === "team") continue;
+    else if (roleOf(ticket.column) === "in-progress") {
       const open = childrenOf(state, ticket.id).filter((child) => !finished(child)).map((child) => child.id);
       if (open.length) say(WAIT_TEXT.children(ticket, named(open)));
-      continue;
-    }
-    if (!takerOf(board, ticket)) {
-      say(WAIT_TEXT.noTaker(ticket, columnName(board, ticket.column)));
-      continue;
-    }
-    const unmet = ticket.dependsOn.filter((id) => !isReady(state, { dependsOn: [id] }));
-    if (unmet.length) say(WAIT_TEXT.dependencies(ticket, named(unmet)));
-    else if (pastLimit(ticket.attempts, board.settings.retryLimit)) say(WAIT_TEXT.tried(ticket));
+    } else if (!takerOf(board, ticket)) say(WAIT_TEXT.noTaker(ticket, columnName(board, ticket.column)));
   }
   return found;
 }

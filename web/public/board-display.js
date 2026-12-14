@@ -12,7 +12,7 @@ export const APART = ["feedback", "cancelled"];
 /** What a menu or a button says for each action of the person. */
 export const ACTION_LABELS = {
   advance: "Advance",
-  reject: "Send to Feedback",
+  ask: "Send to Feedback",
   approve: "Approve",
   reopen: "Reopen",
   cancel: "Cancel",

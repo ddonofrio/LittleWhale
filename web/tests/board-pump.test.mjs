@@ -221,7 +221,7 @@ const move = async (boards, id, column) => act(boards, { type: "move", actor: "h
 const ticket = async (boards, id) => (await boards.readState(BOARD)).tickets.find((item) => item.id === id);
 const story = (title) => ({ type: "create", actor: "human", ticketType: "story", title, description: `${title}, described.` });
 
-test("one run per board at a time, whatever the storm of kicks, and the queue goes by arrival", async () => {
+test("one run per board at a time, whatever the storm of kicks, and the queue finishes before it starts", async () => {
   const { boards, runs, pump, settle } = await rig({ board: withoutActors("pm") });
   await act(boards, story("First"));
   await act(boards, story("Second"));
@@ -238,10 +238,10 @@ test("one run per board at a time, whatever the storm of kicks, and the queue go
   assert.equal(pump.status(BOARD).running.ticket, "T-1");
   runs.end(runs.last().run.id);
   await settle();
-  // T-1 went on to Refinement with a new arrival, after T-2's: T-2 is next.
+  // T-1 went on to Refinement, handed over: work in flight, of the oldest story, it goes ahead of T-2, not started.
   assert.equal(runs.launches.length, 2);
-  assert.deepEqual(runs.last().body.board, { id: BOARD, ticket: "T-2", arrival: 2, actor: "viability", start: "fresh" });
-  assert.equal(runs.last().body.workflowId, "wf-viability");
+  assert.deepEqual(runs.last().body.board, { id: BOARD, ticket: "T-1", arrival: 3, actor: "architect", start: "fresh" });
+  assert.equal(runs.last().body.workflowId, "wf-architect");
   assert.equal(runs.last().body.environment.folder, "/project");
   // The call was recorded on T-1 with its start and tokens.
   const text = await boards.readTicket(BOARD, "T-1");
@@ -281,11 +281,12 @@ test("every row of the context map launches the team it names, fresh or resumed,
   assert.doesNotMatch(call.body.message.text, /Planets orbit a star\./);
   await act(boards, { type: "reopen", actor: "pm", ticket: "T-1", note: "The eight planets of the solar system." });
   await finish();
-  // Reopened, the story goes back to Backlog, where it was rejected: viability takes it again on its context, with the note.
+  // Reopened, the story goes back to Backlog, where it was asked about: viability takes it again on its context, with
+  // the note, its creator's answer to the question its ask wrote.
   call = launched();
   assert.deepEqual([call.body.board.actor, call.body.board.start], ["viability", "resumed"]);
   assert.deepEqual(call.body.session, { node: "lead", id: viabilityRun.sessions.lead, fork: true });
-  assert.match(call.body.message.text, /It came back to you with a note from Product manager: it was reopened/);
+  assert.match(call.body.message.text, /\nThe answer to your question: T-1 came back to you\./);
   assert.match(call.body.message.text, /The eight planets of the solar system\./);
   await act(boards, { type: "advance", actor: "viability", ticket: "T-1" });
   await finish();
@@ -1786,7 +1787,8 @@ test("a team that rejected a ticket gets it back reopened on the context it reje
   const call = runs.last();
   assert.deepEqual([call.body.board.actor, call.body.board.ticket, call.body.board.start], ["viability", "T-1", "resumed"]);
   assert.equal((await ticket(boards, "T-1")).column, "backlog");
-  assert.match(call.body.message.text, /It came back to you with a note from the person/);
+  // A reject is an ask now, whose note is a question: the reopen is its creator's answer.
+  assert.match(call.body.message.text, /\nThe answer to your question: T-1 came back to you\./);
   assert.match(call.body.message.text, /The eight of the solar system\./);
 });
 

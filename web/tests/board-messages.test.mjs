@@ -56,7 +56,7 @@ test("a team taking a ticket it did not create is told the ticket whole, its par
   const message = messageFor({ kind: "take", ticket: "T-2", actor: "developer", arrival: ticket.arrival }, { board: value, state, ticket, parent, place });
   assert.equal(message.kind, "work");
   assert.equal(message.start, "fresh");
-  for (const part of ["You are Developer on the board \"Galaxy\".", "\nA ticket to take: T-2, a development ticket.", "Gravity step", "Write the step function.", "Use leapfrog integration.", "Its parent T-1", "Simulate stars.", "Worth doing.", `Folder: ${place.folder}\n`, "Branch: kanban/T-2-gravity-step, cut from kanban/T-1-a-small-galaxy\n", "Author: Ada <ada@example.com>\n", "Trailer: Co-authored-by: LittleWhale <agent@littlewhale.invalid>\n", 'git commit --author="Ada <ada@example.com>"', "End with ticket_finish on T-2", "`advance`", "`reject`", "ticket_ask", MESSAGE_TEXT.ends, MESSAGE_TEXT.boardText]) {
+  for (const part of ["You are Developer on the board \"Galaxy\".", "\nA ticket to take: T-2, a development ticket.", "Gravity step", "Write the step function.", "Use leapfrog integration.", "Its parent T-1", "Simulate stars.", "Worth doing.", `Folder: ${place.folder}\n`, "Branch: kanban/T-2-gravity-step, cut from kanban/T-1-a-small-galaxy\n", "Author: Ada <ada@example.com>\n", "Trailer: Co-authored-by: LittleWhale <agent@littlewhale.invalid>\n", 'git commit --author="Ada <ada@example.com>"', "End with ticket_finish on T-2", "`advance`", "ticket_ask", MESSAGE_TEXT.ends, MESSAGE_TEXT.boardText]) {
     assert.ok(message.text.includes(part), `missing: ${part}`);
   }
   // The creator's verdicts are not offered to the worker.
@@ -115,7 +115,7 @@ test("a creator gets its own ticket back resolved, resumed: what came back, the 
 test("a creator gets its ticket back in Feedback, resumed with the note (8a); without a saved context it is told the ticket whole, fresh", () => {
   const { value, state } = grooming();
   const next = run(value, [{ type: "reject", actor: "developer", ticket: "T-2", note: "The step function already exists in physics.js." }], state);
-  const ticket = withText(next, "T-2", { description: "Write the step function.", notes: [{ at: AT(40), actor: "developer", kind: "rejection", text: "The step function already exists in physics.js." }] });
+  const ticket = withText(next, "T-2", { description: "Write the step function.", notes: [{ at: AT(40), actor: "developer", kind: "question", text: "The step function already exists in physics.js." }] });
   const resumed = messageFor({ kind: "review", ticket: "T-2", actor: "architect" }, { board: value, state: next, ticket, place: { folder: "/project" }, resume: { since: AT(20) } });
   assert.equal(resumed.start, "resumed");
   assert.ok(resumed.text.includes("\nA ticket you created came back to Feedback: T-2."));
@@ -273,7 +273,7 @@ test("the second line names the kind of call in the prompts' words, and a review
   assert.ok(review.text.includes("\nBase: kanban/T-1-a-small-galaxy\n"));
   assert.ok(!review.text.includes("Author:"), "a reviewer commits nothing");
   const rejected = run(value, [{ type: "reject", actor: "reviewer", ticket: "T-3", note: "The test asserts nothing." }], reviewing);
-  const back = messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state: rejected, ticket: withText(rejected, "T-2", { notes: [{ at: AT(50), actor: "reviewer", kind: "rejection", text: "Peer review T-3 rejected: The test asserts nothing." }] }), place, resume: { since: AT(40) } });
+  const back = messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state: rejected, ticket: withText(rejected, "T-2", { notes: [{ at: AT(50), actor: "reviewer", kind: "question", text: "Peer review T-3 asks: The test asserts nothing." }] }), place, resume: { since: AT(40) } });
   assert.equal(line(back), KIND_TEXT.reviewed({ id: "T-2" }));
   assert.equal(line(back), "Your ticket came back to you after a review: T-2. Put right what the review's notes ask, on the work you had already done.");
   const story = withText(state, "T-1");
@@ -295,7 +295,7 @@ test("the person is called the person in what a team reads, never by the name th
   ]);
   const ticket = withText(state, "T-1", { description: "Simulate stars.", notes: [{ at: AT(3), actor: "human", kind: "note", text: "Keep it small." }] });
   const { text } = messageFor({ kind: "take", ticket: "T-1", actor: "viability" }, { board: value, state, ticket, place: { folder: "/project", branch: "main" } });
-  for (const part of ["T-1, a story ticket in Backlog; created by the person.", "- note, by the person, ", "it goes back to its creator, the person.", "If you need its creator, the person, to decide something"]) {
+  for (const part of ["T-1, a story ticket in Backlog; created by the person.", "- note, by the person, ", "If you need its creator, the person, to decide something"]) {
     assert.ok(text.includes(part), `missing: ${part}`);
   }
   assert.doesNotMatch(text, /(by |creator, )(You|human)\b/);

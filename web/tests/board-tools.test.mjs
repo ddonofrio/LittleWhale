@@ -122,7 +122,7 @@ test("ticket_finish gives each verdict for the run's actor on its own ticket, an
   const rejected = await s.call(s.runOf("viability", "T-1"), "ticket_finish", { verdict: "reject", note: "The project has it already." });
   assert.equal(rejected.isError, false);
   assert.deepEqual([(await s.ticket("T-1")).column, (await s.ticket("T-1")).assignee], ["feedback", "human"]);
-  assert.equal((await s.ticket("T-1")).notes.at(-1).kind, "rejection");
+  assert.equal((await s.ticket("T-1")).notes.at(-1).kind, "question");
 });
 
 test("ticket_finish: approve, reopen, and cancel are the creator's; each refusal is the rules' sentence", async () => {
@@ -133,8 +133,8 @@ test("ticket_finish: approve, reopen, and cancel are the creator's; each refusal
   // reject without a note. Each sentence says what it may do instead.
   assert.match((await s.call(developer, "ticket_finish", { verdict: "approve" })).text, /^Only Architect, who created T-2, may approve it\./);
   assert.match((await s.call(developer, "ticket_finish", { verdict: "cancel" })).text, /^Only Architect, who created T-2, may cancel it\./);
-  assert.deepEqual(await s.call(developer, "ticket_finish", { verdict: "return", note: "Not mine." }), { text: "You have no column to send a ticket back to. Reject it with a note instead.", isError: true });
-  assert.match((await s.call(developer, "ticket_finish", { verdict: "reject" })).text, /^To reject a ticket, write a note/);
+  assert.deepEqual(await s.call(developer, "ticket_finish", { verdict: "return", note: "Not mine." }), { text: "You have no column to send a ticket back to. Ask its creator instead, with your questions and your opinion.", isError: true });
+  assert.match((await s.call(developer, "ticket_finish", { verdict: "reject" })).text, /^To send a ticket to its creator, write your questions and your opinion in the note\./);
   // The developer advances its task: it waits In progress for a peer review, which the reviewer approves.
   assert.equal((await s.call(developer, "ticket_finish", { verdict: "advance" })).isError, false);
   await s.act({ type: "take", actor: "reviewer", ticket: "T-3" });
@@ -145,17 +145,17 @@ test("ticket_finish: approve, reopen, and cancel are the creator's; each refusal
   assert.deepEqual(await s.call(architect, "ticket_finish", { verdict: "reopen" }), { text: "To reopen a ticket, write a note that says why. Call again with the note.", isError: true });
   assert.equal((await s.call(architect, "ticket_finish", { verdict: "reopen", note: "The index misses titles." })).isError, false);
   assert.equal((await s.ticket("T-2")).column, "todo");
-  // approve, allowed: a docs task resolved and approved by the architect goes to Done (it has a parent).
-  await s.act({ type: "create", actor: "architect", working: "T-1", ticketType: "docs", title: "Document search", description: "Write it up." });
-  await s.act({ type: "take", actor: "writer", ticket: "T-4" });
-  assert.equal((await s.call(s.runOf("writer", "T-4"), "ticket_finish", { verdict: "advance" })).isError, false);
+  // approve, allowed: a design task resolved and approved by the architect goes to Done (it has a parent).
+  await s.act({ type: "create", actor: "architect", working: "T-1", ticketType: "design", title: "Check the search page", description: "Look at it." });
+  await s.act({ type: "take", actor: "designer", ticket: "T-4" });
+  assert.equal((await s.call(s.runOf("designer", "T-4"), "ticket_finish", { verdict: "advance" })).isError, false);
   const approved = await s.call(s.runOf("architect", "T-4"), "ticket_finish", { verdict: "approve", note: "Good." });
   assert.equal(approved.isError, false, approved.text);
   assert.equal((await s.ticket("T-4")).column, "done");
   // cancel, allowed: by its creator, on its review.
-  await s.act({ type: "create", actor: "architect", working: "T-1", ticketType: "docs", title: "Document export", description: "Write it up." });
-  await s.act({ type: "take", actor: "writer", ticket: "T-5" });
-  assert.equal((await s.call(s.runOf("writer", "T-5"), "ticket_finish", { verdict: "advance" })).isError, false);
+  await s.act({ type: "create", actor: "architect", working: "T-1", ticketType: "design", title: "Check the export page", description: "Look at it." });
+  await s.act({ type: "take", actor: "designer", ticket: "T-5" });
+  assert.equal((await s.call(s.runOf("designer", "T-5"), "ticket_finish", { verdict: "advance" })).isError, false);
   assert.equal((await s.call(s.runOf("architect", "T-5"), "ticket_finish", { verdict: "cancel", note: "Not needed." })).isError, false);
   assert.equal((await s.ticket("T-5")).column, "cancelled");
 });
@@ -288,7 +288,7 @@ test("ticket_ask saves the caller's context, writes the question, and sends the 
   assert.deepEqual(ticket.snapshots.developer, { session: "session-dev-7", run: run.id });
   assert.deepEqual(ticket.notes.map((note) => [note.actor, note.kind, note.text]), [
     ["developer", "question", "The notes have no ids. Which field is the key?"],
-    ["developer", "rejection", "A question for Architect, in the note before this one."],
+    ["developer", "question", "A question for Architect, in the note before this one."],
   ]);
   // Asked again, the ticket is no longer the developer's: refused, and nothing more is written.
   const again = await s.call(run, "ticket_ask", { question: "Still there?" }, "session-dev-8");
@@ -421,15 +421,16 @@ test("ticket_finish with on: parent passes the story up: the architect answering
   assert.deepEqual([refused.isError, refused.text], [true, "on: parent is only for reject: it sends your story back to its creator."]);
   const answered = await s.call(architect, "ticket_finish", { verdict: "reject", on: "parent", note: "The story cannot be done as approved: notes are not stored." });
   assert.equal(answered.isError, false, answered.text);
-  assert.equal(answered.text, "T-1 is now in Feedback, and its open tickets are cancelled. Your work on it is over: end your turn with one line.");
+  assert.equal(answered.text, "T-1 is now in Feedback. Your work on it is over: end your turn with one line.");
   assert.deepEqual([(await s.ticket("T-1")).column, (await s.ticket("T-1")).assignee], ["feedback", "human"]);
-  assert.deepEqual([(await s.ticket("T-2")).column, (await s.ticket("T-3")).column], ["cancelled", "cancelled"]);
+  // Only a ticket's creator cancels it: the tickets under the story stay as they are.
+  assert.deepEqual([(await s.ticket("T-2")).column, (await s.ticket("T-3")).column], ["feedback", "todo"]);
   // A developer, whose story it is not, cannot.
   const s2 = await setUp();
   await storyWithTask(s2);
   const developer = await s2.call(s2.runOf("developer", "T-2"), "ticket_finish", { verdict: "reject", on: "parent", note: "No." });
   assert.equal(developer.isError, true);
-  assert.match(developer.text, /may reject it/);
+  assert.match(developer.text, /may ask its creator/);
   assert.equal((await s2.ticket("T-1")).column, "in-progress");
 });
 
@@ -631,10 +632,10 @@ test("ticket_finish cancel with also cancels the other tickets, each by the rule
 
 test("ticket_finish cancel with also: a closed ticket is said closed, one fallen with another cancelled already, and one the board cannot write is said so, the others still reported", async (t) => {
   const s = await questionWithSiblings();
-  // T-7, a docs task the architect created and approved: Done.
-  await s.act({ type: "create", actor: "architect", working: "T-1", ticketType: "docs", title: "Document search", description: "Write it up." });
-  await s.act({ type: "take", actor: "writer", ticket: "T-7" });
-  await s.act({ type: "advance", actor: "writer", ticket: "T-7" });
+  // T-7, a design task the architect created and approved: Done. (Documentation would wait for the rest of its story.)
+  await s.act({ type: "create", actor: "architect", working: "T-1", ticketType: "design", title: "Check the look", description: "Look at it." });
+  await s.act({ type: "take", actor: "designer", ticket: "T-7" });
+  await s.act({ type: "advance", actor: "designer", ticket: "T-7" });
   await s.act({ type: "approve", actor: "architect", ticket: "T-7" });
   assert.equal((await s.ticket("T-7")).column, "done");
   // T-8, a task the architect created under T-3: it falls with T-3.

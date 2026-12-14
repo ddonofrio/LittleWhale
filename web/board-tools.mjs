@@ -413,10 +413,10 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
       if (args.on !== undefined && args.on !== null) {
         if (args.on !== "parent" || verdict !== "reject") refuse("on: parent is only for reject: it sends your story back to its creator.");
         if (!ticket.parent) refuse(`${ticket.id} has no parent ticket to send back.`);
-        // A story passed up: the rules allow it to the team that created the tickets it waits for, and cancel them.
+        // A story passed up: the rules allow it to the ticket's holder, the team whose advance left it waiting.
         const { state } = await act(context, { type: "reject", ticket: ticket.parent, ...(note ? { note } : {}) });
         const parent = state.tickets.find((item) => item.id === ticket.parent);
-        return `${parent.id} is now in ${columnName(context.board, parent.column)}, and its open tickets are cancelled. ${STOP}`;
+        return `${parent.id} is now in ${columnName(context.board, parent.column)}. ${STOP}`;
       }
       const action = { type: verdict, ticket: ticket.id, ...(note ? { note } : {}) };
       if (verdict === "advance" && uncommitted) {

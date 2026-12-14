@@ -375,10 +375,10 @@ export function messageFor(item, { board, state = null, ticket = null, parent = 
   } else if (resume) {
     kind = "answered";
     const since = notesSince(ticket.notes ?? [], resume.since);
-    // A peer review's rejection is written by its reviewer; an answer to a question by the ticket's creator, after
-    // the team's question, the last of its notes before its context was saved; any other reopen is a ticket that came
-    // back with a note.
-    const reviewed = since.some((note) => note.kind === "rejection" && note.actor !== ticket.creator);
+    // A peer review's question is written by its reviewer, neither the ticket's creator nor the team called; an
+    // answer to a question by the ticket's creator, after the team's question, the last of its notes before its
+    // context was saved; any other reopen is a ticket that came back with a note.
+    const reviewed = since.some((note) => note.kind === "question" && note.actor !== ticket.creator && note.actor !== actor.id);
     const before = resume.since ? (ticket.notes ?? []).filter((note) => !(typeof note.at === "string" && note.at > resume.since)) : [];
     const asked = before.findLast((note) => note.actor === actor.id)?.kind === "question";
     const back = since.findLast((note) => note.kind === "reopen");

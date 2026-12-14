@@ -104,6 +104,9 @@ test("a card's menu offers exactly the person's allowed actions, a move per allo
   const cancel = entries.find((entry) => entry.action === "cancel");
   assert.equal(cancel.note, false);
   assert.equal(entries.find((entry) => entry.action === "note").note, true);
+  // Every action the rules give has a label, the ask the rules put in place of reject included.
+  assert.deepEqual(entries.filter((entry) => entry.label === entry.action).map((entry) => entry.action), []);
+  assert.equal(entries.find((entry) => entry.action === "ask").label, "Send to Feedback");
 });
 
 test("in User review, Approve and Reject come first, and Reject asks for a note", () => {
@@ -187,7 +190,7 @@ test("a new board starts from the default columns and actors; the settings windo
   assert.equal(made.columns.find((column) => column.id === "todo").name, "Ready");
   assert.equal(made.columns.find((column) => column.id === "backlog").name, "Backlog", "an emptied name falls back to the role's");
   assert.deepEqual(made.columns.map((column) => column.role), fresh.columns.map((column) => column.role), "the roles are fixed");
-  assert.deepEqual(made.settings, { humanInTheLoop: false, reviewLimit: 3, retryLimit: null, concurrency: 1 });
+  assert.deepEqual(made.settings, { humanInTheLoop: false, reviewLimit: 3, retryLimit: null, concurrency: 2 });
   assert.equal(made.source.folder, "/tmp/x");
   assert.equal(made.actors.find((actor) => actor.id === "developer").workflowId, "wf-developer");
   assert.deepEqual(normalizeBoard(made).problems, []);
