@@ -623,6 +623,11 @@ test("status answers unchanged until something changes, and says what is happeni
   assert.equal(after.state, "finished");
   assert.equal(after.rounds.length, 2);
   assert.equal(after.now, null);
+  // The window lays the status over the training it shows: whether it applies and why it stopped come with it.
+  assert.equal(after.applied, false);
+  assert.equal(typeof after.stopReason, "string");
+  assert.equal(before.applied, false);
+  assert.equal(before.stopReason, null);
   assert.equal(nowText([{ round: 3, problem: "A desk lamp", run: 2, of: 3, role: "trained" }]), "Round 3 · A desk lamp · run 2 of 3 · the model under training");
 });
 

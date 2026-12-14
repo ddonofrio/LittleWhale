@@ -550,9 +550,11 @@ export function createTrainer({
     if (!training) throw new TrainingStoreError(404, "No training has this id.");
     const rounds = training.builtin ? [] : await readRounds(home, id);
     const doing = nows.get(id) ?? null;
-    const current = createHash("sha256").update(JSON.stringify([training.state, training.summary ?? null, rounds, doing])).digest("hex").slice(0, 16);
+    const applied = training.applied === true;
+    const stopReason = training.stopReason ?? null;
+    const current = createHash("sha256").update(JSON.stringify([training.state, applied, stopReason, training.summary ?? null, rounds, doing])).digest("hex").slice(0, 16);
     if (signature === current) return { unchanged: true };
-    return { signature: current, state: training.state, now: doing, summary: training.summary ?? null, rounds };
+    return { signature: current, state: training.state, applied, stopReason, now: doing, summary: training.summary ?? null, rounds };
   }
 
   async function resume() {
