@@ -11,6 +11,7 @@ import { CUSTOM, catalogEntry } from "./public/provider-catalog.js";
 import { SCALE, hasLevels } from "./public/reasoning-effort.js";
 import { effortCapabilities } from "./reasoning-effort.mjs";
 import { findOption, presetOptions, sameValue } from "./public/harness-options.js";
+import { modelKey } from "./public/model-key.js";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 
 /**
@@ -42,13 +43,13 @@ const SUMMARY_MIN_TOKENS = 256;
 const MAX_COMPACTION_ATTEMPTS = 10;
 
 /**
- * The key a model's saved sampling settings go by in model-settings.json: its vendor and its id without the
- * provider's prefixes, as GET /api/models makes it (web/server.mjs, listModels).
+ * The key a model's saved sampling settings go by in model-settings.json: the model's key (public/model-key.js), the
+ * one GET /api/models gives each model.
  * @param {string} vendor
  * @param {string} modelId
  */
 export function modelSettingsKey(vendor, modelId) {
-  return `${vendor}\n${modelId.replace(/^accounts\/[^/]+\/models\//, "").replace(/^[^/]+\//, "").toLowerCase()}`;
+  return modelKey(vendor, modelId);
 }
 
 /**
