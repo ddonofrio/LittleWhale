@@ -1,0 +1,19 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000025",
+  "name": "Value Checker",
+  "description": "Finds out whether a story is worth what it costs and what it risks: who would miss it, the places it would change, the callers that could break, and how other projects do it, with their links.",
+  "toolDescription": "Value Checker. Answers one question about a story: is it worth what it costs and what it risks? It names who would miss it, the places it would change, the callers that could break, and how other projects do it, with links. Give it the story and who it is for.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/value-checker.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/web/web-search.json",
+    "vendor/deepseek-harness/web/web-fetch.json"
+  ]
+}

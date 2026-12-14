@@ -1,8 +1,8 @@
 {
   "id": "1e0a0200-0000-4000-8000-000000000006",
   "name": "QA Planner",
-  "description": "Proposes the end-to-end QA tasks for a set of development tasks: each meets the feature from outside, as a person would, and never as a unit test. It changes nothing.",
-  "toolDescription": "QA Planner. Proposes the end-to-end QA tasks for a set of development tasks: each with what to do from outside, what should happen, and which development tasks it tests. Give it the story and the development tasks. Changes nothing.",
+  "description": "Says which checks a story needs: each a behaviour a person meets from outside, with the development tickets it needs and what the person can do or see when it works. QA writes the steps.",
+  "toolDescription": "QA Planner. Says which checks a story needs, each a behaviour a person meets from outside: the development tickets it needs, the part of the story it checks, and what a person does and sees when it works, with no steps. Give it the design note and the development tickets with their ids.",
   "models": [],
   "prompts": [
     {

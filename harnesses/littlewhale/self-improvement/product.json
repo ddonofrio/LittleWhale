@@ -607,6 +607,21 @@
         "maxSteps": 60,
         "stepsLeftNotice": 8
       }
+    },
+    "1e0a0200-0000-4000-8000-000000000022": {
+      "agent-definition": {
+        "agentMode": "subagent"
+      },
+      "step-limit": {
+        "maxSteps": 30,
+        "stepsLeftNotice": 6
+      },
+      "os-sandbox": {
+        "gitReadOnly": true
+      },
+      "browser-agent-policy": {
+        "browserFileScripts": "allow"
+      }
     }
   }
 }

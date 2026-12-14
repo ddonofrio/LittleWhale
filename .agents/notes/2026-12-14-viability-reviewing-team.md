@@ -1,0 +1,12 @@
+# Viability became a reviewing team of three checkers and a lead that gives an opinion
+
+The Viability team was rebuilt by the [maxims](../../docs/maxims.md), as decision D7 of the boards' design asks: of thirteen proposals discarded by hand, five were a problem nobody has, two a chosen behaviour called a bug, and six tests that protect nothing.
+
+- **Three collaborators, one question each**, each answering in a fixed short form with what it saw:
+  - [Problem Checker](../../prompts/littlewhale/agents/kanban/problem-checker.md) (read, glob, grep, bash): is the problem the story names one somebody has today? It tries it as that person meets it, after following how the value arrives.
+  - [Intent Checker](../../prompts/littlewhale/agents/kanban/intent-checker.md) (read, glob, grep): would the story change a behaviour chosen on purpose? It reads the tests that assert it, the documentation that states it, and, for ported code, the original, in three tool calls.
+  - [Value Checker](../../prompts/littlewhale/agents/kanban/value-checker.md) (read, glob, grep, web search and fetch): is it worth its cost and its risk? Who would miss it, the places it changes, the callers that could break, and how others do it.
+- **The lead** ([`viability-lead.md`](../../prompts/littlewhale/agents/kanban/viability-lead.md)) asks the three, briefs each with the story's text and what it needs, writes the team's opinion in one form (`Problem`, `Intent`, `Value` with the Value Checker's `worth it` or `not worth it`, `Before` for a cancelled ticket that asked the same, `Opinion`), and advances the story with it as the note, or asks the story's creator with it and one numbered question per line that does not favour the story. It cancels nothing. Woken again by the answers, or by a reopen when its conversation could not be resumed, it asks only the collaborator whose point an answer touches. It builds on the shared "Your board" and "Asking a collaborator" sections and repeats nothing of them.
+- **Gone:** the four questions in order, `reject`, Project Reader in this team (it stays the Architect's), and the Outside Researcher with its prompt, whose web search is now the Value Checker's.
+- **Around it:** the Viability harness gives the three checkers the subagent mode and step limit the old helpers had; the folder READMEs, the boards' table and the user guide's Viability paragraph name the three checkers.
+- **Left for later.** `web/tests/catalog.test.mjs` still maps the Outside Researcher's tools.

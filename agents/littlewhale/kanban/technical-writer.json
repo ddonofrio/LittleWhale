@@ -1,7 +1,7 @@
 {
   "id": "1e0a0200-0000-4000-8000-000000000017",
   "name": "Technical Writer",
-  "description": "A Kanban board's Documentation team, one agent. Woken for a documentation ticket once the code is done, it reads what was really built and writes what a user reads (the README, the guide) and the project's log entry if it keeps one, and commits on the ticket's branch.",
+  "description": "A Kanban board's Documentation team, one agent. Woken for a docs ticket, the last of its story, it writes from what was built the page that presents the whole story, which no single change owns, and commits it on the ticket's branch.",
   "toolDescription": "",
   "models": [],
   "prompts": [
@@ -11,10 +11,6 @@
     {
       "path": "littlewhale/agents/kanban/board-lead.md",
       "section": "Your board"
-    },
-    {
-      "path": "littlewhale/agents/kanban/board-lead.md",
-      "section": "Your team's logbook"
     }
   ],
   "tools": [

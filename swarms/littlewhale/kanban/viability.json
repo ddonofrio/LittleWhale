@@ -14,7 +14,7 @@
       }
     },
     {
-      "agentId": "1e0a0200-0000-4000-8000-000000000002",
+      "agentId": "1e0a0200-0000-4000-8000-000000000023",
       "startOnLaunch": false,
       "memory": {
         "fullContext": "none",
@@ -25,7 +25,18 @@
       }
     },
     {
-      "agentId": "1e0a0200-0000-4000-8000-000000000003",
+      "agentId": "1e0a0200-0000-4000-8000-000000000024",
+      "startOnLaunch": false,
+      "memory": {
+        "fullContext": "none",
+        "compactedContext": "none",
+        "dialogue": "none",
+        "episodic": "read",
+        "plans": "none"
+      }
+    },
+    {
+      "agentId": "1e0a0200-0000-4000-8000-000000000025",
       "startOnLaunch": false,
       "memory": {
         "fullContext": "none",
@@ -41,8 +52,9 @@
   "subagents": {
     "enabled": true,
     "agentIds": [
-      "1e0a0200-0000-4000-8000-000000000002",
-      "1e0a0200-0000-4000-8000-000000000003"
+      "1e0a0200-0000-4000-8000-000000000023",
+      "1e0a0200-0000-4000-8000-000000000024",
+      "1e0a0200-0000-4000-8000-000000000025"
     ],
     "parallel": 1,
     "serial": 30,

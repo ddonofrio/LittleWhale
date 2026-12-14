@@ -257,7 +257,7 @@
     "humanInTheLoop": true,
     "reviewLimit": 5,
     "retryLimit": null,
-    "concurrency": 1
+    "concurrency": 2
   },
   "source": {
     "folder": "<source>",

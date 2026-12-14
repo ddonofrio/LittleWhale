@@ -590,7 +590,7 @@
         "stepsLeftNotice": 5
       }
     },
-    "1e0a0200-0000-4000-8000-000000000002": {
+    "1e0a0200-0000-4000-8000-000000000023": {
       "agent-definition": {
         "agentMode": "subagent"
       },
@@ -599,7 +599,16 @@
         "stepsLeftNotice": 5
       }
     },
-    "1e0a0200-0000-4000-8000-000000000003": {
+    "1e0a0200-0000-4000-8000-000000000024": {
+      "agent-definition": {
+        "agentMode": "subagent"
+      },
+      "step-limit": {
+        "maxSteps": 20,
+        "stepsLeftNotice": 5
+      }
+    },
+    "1e0a0200-0000-4000-8000-000000000025": {
       "agent-definition": {
         "agentMode": "subagent"
       },

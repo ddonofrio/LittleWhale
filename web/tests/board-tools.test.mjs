@@ -102,6 +102,8 @@ test("the five tools are declared for a linked run only, short, each with the fe
   assert.deepEqual(Object.keys(byName.ticket_create.properties), ["type", "title", "story", "builds", "untouched", "accepted", "evidence", "dependsOn"]);
   assert.deepEqual(byName.ticket_create.required, ["type", "title", "story", "builds", "untouched", "accepted"]);
   assert.ok(byName.ticket_create.properties.type.enum.includes("development"));
+  // Measured: a small model put the id a ticket was about to get in its own dependsOn; the description says what may go there.
+  assert.equal(byName.ticket_create.properties.dependsOn.description, "The ids of tickets that already exist and must be merged first.");
   assert.deepEqual(Object.keys(byName.ticket_note.properties), ["text", "kind", "on"]);
   assert.deepEqual(byName.ticket_note.required, ["text"]);
   assert.deepEqual(byName.ticket_finish.properties.verdict.enum, ["advance", "return", "approve", "reopen", "cancel"]);

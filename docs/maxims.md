@@ -48,7 +48,7 @@ Read this page before you design or change an agent, a team, a board, a prompt, 
 
 **How LittleWhale applies it.**
 
-- On a board, a helper has only the tools of its task and no board tool ([the teams](../boards/littlewhale/README.md#the-teams)).
+- On a board, a collaborator has only the tools of its task and no board tool ([the teams](../boards/littlewhale/README.md#the-teams)).
 - The message that starts a team's call has a ceiling in bytes, so that a small model's window keeps room for its work ([`board-messages.mjs`](../web/board-messages.mjs)).
 - The prism is applied to a run's trace, which holds every model call of every agent ([Runs](runs.md)).
 - The pattern as one whole for small models, and the prism with its two sides as a method of review, we found published nowhere.
@@ -106,7 +106,7 @@ Read this page before you design or change an agent, a team, a board, a prompt, 
 
 **Against, and its limits.** That the one who asked judges best is LittleWhale's design bet. Evidence on judges that carry earlier history points the other way: they drift toward it, and the authors recommend a fresh context per judgement [[44]](#s44); the rest of that evidence is under [the attention snapshot](#the-attention-snapshot). One practitioner's board gives the closing sign-off to a reviewer, enforced by the server [[42]](#s42). No study we found tests the two keys.
 
-**How LittleWhale applies it.** On a board, a ticket turned down or asked about goes to Feedback, to its creator, who reopens it, answers it, or cancels it. With the person in the loop, a story a team created also waits in User review for the person to approve or reject it ([Kanban boards](boards.md)).
+**How LittleWhale applies it.** On a board, a team that does not go on with a ticket asks its creator, with its questions and its opinion: the ticket goes to Feedback, and its creator answers each point and sends it back, or cancels it. With the person in the loop, a story a team created also waits in User review for the person to approve it or send it back ([Kanban boards](boards.md)).
 
 ## The attention snapshot
 

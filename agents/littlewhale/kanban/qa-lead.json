@@ -1,7 +1,7 @@
 {
   "id": "1e0a0200-0000-4000-8000-000000000013",
   "name": "QA Lead",
-  "description": "The lead of a Kanban board's QA team. Woken for a QA ticket when the development it tests is done, it has the Test Writer write and run the end-to-end tests the ticket lists, files an issue for each failure that is the product's fault, and advances the ticket when all pass. It never fixes the product and never writes a unit test.",
+  "description": "The lead of a Kanban board's QA team. Woken for a QA ticket, it gives each of the ticket's \"Accepted when\" to the Test Writer, one at a time, weighs what comes back, and gives the verdict: advance when every criterion was seen met, with an issue filed for each one the product fails; it is called back on its own conversation when the issues are in.",
   "toolDescription": "",
   "models": [],
   "prompts": [
@@ -14,11 +14,7 @@
     },
     {
       "path": "littlewhale/agents/kanban/board-lead.md",
-      "section": "Your team's logbook"
-    },
-    {
-      "path": "littlewhale/agents/kanban/board-lead.md",
-      "section": "Asking a helper"
+      "section": "Asking a collaborator"
     }
   ],
   "tools": [

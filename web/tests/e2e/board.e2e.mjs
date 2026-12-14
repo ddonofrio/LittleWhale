@@ -39,7 +39,7 @@ const GIT = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTH
 const TRAILER = "Co-authored-by: LittleWhale <agent@littlewhale.invalid>";
 const DESIGN = "Design: two modules, greet.mjs with greet(name) and farewell.mjs with farewell(name), each with its unit test beside it.";
 const BOARD_MESSAGE = 'on the board "';
-/** The Project Reader, the Architect's helper that reads the project. */
+/** The Project Reader, the Architect's collaborator that reads the project. */
 const READER = "1e0a0200-0000-4000-8000-000000000003";
 /** The note the person reopens the resolved story with. */
 const REOPEN = "Check that a farewell is said once only, then send it back to me.";
@@ -114,7 +114,7 @@ function play(request) {
   const resolved = first.match(/A ticket you created came back resolved: (T-\d+)/)?.[1];
   if (/You are the Architect\b/.test(system) && TASKS[resolved]) {
     // It reads the work where it is: with a read tool of its own if it has one, else through its Project Reader. The
-    // Architect has no read tool today, so the Project Reader, a helper with a fresh session, reads; that its relative
+    // Architect has no read tool today, so the Project Reader, a collaborator with a fresh session, reads; that its relative
     // path resolves to the task's file shows the call works in the task's worktree, though not the forked lead's own
     // tools directly.
     const path = `${TASKS[resolved].file}.mjs`;
@@ -285,7 +285,7 @@ test("a story goes from Backlog to Merged through every team of the Software dev
   // Never two runs of the board at once.
   for (let index = 1; index < runs.length; index += 1) assert.ok(runs[index - 1].run.endedAt <= runs[index].run.startedAt, `${runs[index - 1].actor}'s run ended before ${runs[index].actor}'s began`);
 
-  // Each lead got the board's tools; the Coder, a helper, did not.
+  // Each lead got the board's tools; the Coder, a collaborator, did not.
   const leads = requests.filter((request) => /You are the (Viability Lead|Architect|Developer|Peer Reviewer)\b/.test(systemText(request)));
   // Each lead's first message is the board's, whole: never saved as a file and given in passages, though the story's
   // description alone is longer than the preset's limit for that.
@@ -313,7 +313,7 @@ test("a story goes from Backlog to Merged through every team of the Software dev
     assert.ok(!results.some((text) => /rejected permission|Nobody answers|Blocked command/.test(text)), `no Coder call was refused: ${JSON.stringify(results.map((text) => text.slice(0, 120)))}`);
     assert.ok(!git(directory, "log", "--all", "--name-only", "--format=").split("\n").some((path) => path.endsWith(".scratch.txt")), "no scratch file was committed");
   }
-  for (const request of coder) assert.ok(!toolNames(request).includes("ticket_finish"), "a helper is not offered the board's tools");
+  for (const request of coder) assert.ok(!toolNames(request).includes("ticket_finish"), "a collaborator is not offered the board's tools");
 
   // The reopened story reached the Architect with the person's note, told it came back, on the context it designed it in.
   const reopenedText = (request) => (request.body.messages ?? []).filter((message) => message.role === "user").map(textOf).find((text) => text.includes("T-1 came back to you, reopened by the person with a note: it is not new.")) ?? null;
@@ -362,7 +362,7 @@ test("a story goes from Backlog to Merged through every team of the Software dev
 // for is in, and its work folder, cut from the story's branch before the fix, is brought up to date first: the file
 // its Test Writer reads there has the fix, so QA advances instead of filing the same issue.
 
-/** The Test Writer, the QA Lead's helper. */
+/** The Test Writer, the QA Lead's collaborator. */
 const TEST_WRITER = "1e0a0200-0000-4000-8000-000000000014";
 /** What the greeting says before the fix, and after. */
 const WRONG = "Helo";

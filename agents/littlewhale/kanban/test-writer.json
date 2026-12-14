@@ -1,8 +1,8 @@
 {
   "id": "1e0a0200-0000-4000-8000-000000000014",
   "name": "Test Writer",
-  "description": "Checks a QA ticket's steps as a person would: a page in the engine's browser, step by step, a command in the shell; and commits an end-to-end test only where the project already has a runner that works in the ticket's folder. It never changes the product and never installs anything.",
-  "toolDescription": "Test Writer. Checks what a QA ticket says a person does and sees: opens a page of the folder in the browser tools and does each step, or runs a command as a person would, and reports what it saw after each step. Commits an end-to-end test only when you give it the project's end-to-end command. Give it the steps, what must be seen after each, and the page or command. Never changes the product or installs anything.",
+  "description": "Finds out whether a person can do one criterion of a QA ticket: decides the steps with the page in front of it and does them in the engine's browser, one script for each step, or runs a command in the shell; commits an end-to-end test only where the project's rules name a runner.",
+  "toolDescription": "Test Writer. Give it one criterion a person must be able to do or see, the page or command, and the design note's Opened line. It decides the steps with the page in front of it, does them in the browser tools, or runs the command, and answers met, not met, or blocked, with each step and what the page returned. Commits an end-to-end test only where the project's rules name a runner.",
   "models": [],
   "prompts": [
     {

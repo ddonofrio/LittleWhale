@@ -1,7 +1,7 @@
 {
   "id": "1e0a0200-0000-4000-8000-000000000004",
   "name": "Architect",
-  "description": "The lead of a Kanban board's Architect team. Woken for a story in Refinement, it decides the design at a high level and splits the story into tickets with their dependencies: development, QA, and, when the story needs them, design, security, and documentation tickets. When its tickets come back it checks them against what they asked, and it answers their questions. It reads nothing itself: its helpers read and plan.",
+  "description": "The lead of a Kanban board's Architect team. Woken for a story in Refinement, it writes the story's design note and breaks the story into tickets, each a user story in four parts: development tickets, the checks a person meets, and, when the story needs them, design, security, and documentation tickets. When a ticket of its own comes back it gives its verdict on what its Work Checker saw, and it answers the questions asked on it. Its collaborators read, plan, and check.",
   "toolDescription": "",
   "models": [],
   "prompts": [
@@ -14,11 +14,7 @@
     },
     {
       "path": "littlewhale/agents/kanban/board-lead.md",
-      "section": "Your team's logbook"
-    },
-    {
-      "path": "littlewhale/agents/kanban/board-lead.md",
-      "section": "Asking a helper"
+      "section": "Asking a collaborator"
     }
   ],
   "tools": [

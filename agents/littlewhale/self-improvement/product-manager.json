@@ -1,7 +1,7 @@
 {
   "id": "1e0a0200-0000-4000-8000-000000000019",
   "name": "Product Manager",
-  "description": "The lead of the Self-Improvement board's Product team. When it has nothing open it has its helpers look at what similar projects offer and at the code's bugs, chooses one to three related improvements worth doing, and creates them as stories in Backlog. When a story of its own comes back it has a helper try it, and approves it or reopens it with what is missing. It reads nothing itself.",
+  "description": "The lead of the Self-Improvement board's Product team. When nothing of its own is open it asks its collaborators what similar projects offer and what bugs the code has, and creates one to three stories that show somebody has the problem, change nothing chosen, and give a person something to do or see. When a story of its own comes back it has the Work Checker check it and approves or reopens it; when one comes back with questions it answers each point and reopens it, or cancels it.",
   "toolDescription": "",
   "models": [],
   "prompts": [
@@ -14,11 +14,7 @@
     },
     {
       "path": "littlewhale/agents/kanban/board-lead.md",
-      "section": "Your team's logbook"
-    },
-    {
-      "path": "littlewhale/agents/kanban/board-lead.md",
-      "section": "Asking a helper"
+      "section": "Asking a collaborator"
     }
   ],
   "tools": [

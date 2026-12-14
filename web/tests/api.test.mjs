@@ -9,10 +9,10 @@ import { fileURLToPath } from "node:url";
 import { createEngine } from "../../engine/index.mjs";
 import { WIZARD } from "../builtins.mjs";
 
-/** The predefined Product workflow, the Self-Improvement board's Product team, and its three agents. */
+/** The predefined Product workflow, the Self-Improvement board's Product team, and its four agents. */
 const PRODUCT = {
   workflowId: "1e0a0230-0000-4000-8000-000000000010",
-  agentIds: ["1e0a0200-0000-4000-8000-000000000019", "1e0a0200-0000-4000-8000-000000000020", "1e0a0200-0000-4000-8000-000000000021"],
+  agentIds: ["1e0a0200-0000-4000-8000-000000000019", "1e0a0200-0000-4000-8000-000000000020", "1e0a0200-0000-4000-8000-000000000021", "1e0a0200-0000-4000-8000-000000000022"],
 };
 
 const port = 20000 + Math.floor(Math.random() * 20000);
@@ -536,7 +536,7 @@ test("a workflow's options are kept, read back, forgotten, refused when malforme
 test("a predefined workflow keeps options without changing, and names its agents without a model", async () => {
   const before = await listedWorkflow(PRODUCT.workflowId);
   assert.ok(before.builtin);
-  assert.deepEqual(before.agentsWithoutModel, ["Product Manager", "Junior Product Manager", "Technical Product Manager"]);
+  assert.deepEqual(before.agentsWithoutModel, ["Product Manager", "Junior Product Manager", "Technical Product Manager", "Work Checker"]);
   const kept = await callRaw("PUT", `/api/workflows/${PRODUCT.workflowId}/options`, { model: QWEN });
   assert.equal(kept.status, 200);
   const after = await listedWorkflow(PRODUCT.workflowId);
@@ -573,7 +573,7 @@ test("a launch of a workflow whose agents need a model is refused without one, a
   await call("POST", `/api/runs/${again.body.id}/stop`);
 });
 
-test("a workflow whose lead has a model launches without the workflow's model; its helper is still named", async () => {
+test("a workflow whose lead has a model launches without the workflow's model; its collaborator is still named", async () => {
   const lead = (await call("POST", "/api/agents", { name: "Leader", models: [QWEN] })).body;
   const helper = (await call("POST", "/api/agents", { name: "Aide" })).body;
   const swarm = (await call("POST", "/api/swarms", { name: "Led", agents: [{ agentId: lead.id, startOnLaunch: true }, { agentId: helper.id }] })).body;
@@ -588,7 +588,7 @@ test("a workflow whose lead has a model launches without the workflow's model; i
   const launched = await call("POST", "/api/runs", { workflowId: workflow.id, name: "Led run", logGroup: { name: "Led" }, environment: { name: "Led" } });
   assert.equal(launched.status, 201, JSON.stringify(launched.body));
   await call("POST", `/api/runs/${launched.body.id}/stop`);
-  // The harness's own model for agents without one serves the helper: the workflow's model is not for it.
+  // The harness's own model for agents without one serves the collaborator: the workflow's model is not for it.
   await call("PUT", `/api/harnesses/${harness.id}`, { name: "Led", swarmIds: [swarm.id], options: { subagents: { subagentModel: `${QWEN.providerId}/spare` } } });
   assert.deepEqual((await listedWorkflow(workflow.id)).agentsWithoutModel, []);
   const needy = await listedWorkflow(PRODUCT.workflowId);

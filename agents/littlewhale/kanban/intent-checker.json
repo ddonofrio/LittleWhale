@@ -1,0 +1,17 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000024",
+  "name": "Intent Checker",
+  "description": "Finds out, by reading, whether a story would change a behaviour the project chose on purpose: a test that asserts it, a document that states it, or the original of ported code that does the same. Answers with each as path:line.",
+  "toolDescription": "Intent Checker. Answers one question about a story: would it change a behaviour the project chose on purpose? It reads the tests, the documentation, and the original of ported code, and answers with each as path:line. Give it the story and the behaviour it would change.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/intent-checker.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json"
+  ]
+}

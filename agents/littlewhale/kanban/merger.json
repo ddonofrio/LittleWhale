@@ -1,7 +1,7 @@
 {
   "id": "1e0a0200-0000-4000-8000-000000000018",
   "name": "Merger",
-  "description": "A Kanban board's Merge team, one agent. Woken for a merge ticket, it merges the named branch in the folder it is given, resolves each conflict by reading both sides and the tickets, never by taking one side blindly, runs the tests, and commits the merge. A conflict it cannot resolve without someone else's decision it asks about on the ticket.",
+  "description": "A Kanban board's Merge team, one agent. Woken for a merge ticket, it merges the named branch in the folder it is given, resolves each conflict by reading both sides and the tickets, never by taking one side blindly, runs the tests, and commits the merge. A conflict it cannot resolve without a decision about what to build, it asks the ticket's creator about, with its opinion.",
   "toolDescription": "",
   "models": [],
   "prompts": [
@@ -11,10 +11,6 @@
     {
       "path": "littlewhale/agents/kanban/board-lead.md",
       "section": "Your board"
-    },
-    {
-      "path": "littlewhale/agents/kanban/board-lead.md",
-      "section": "Your team's logbook"
     }
   ],
   "tools": [

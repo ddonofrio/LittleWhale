@@ -1,8 +1,8 @@
 {
   "id": "1e0a0200-0000-4000-8000-000000000005",
   "name": "Development Planner",
-  "description": "Proposes the development tasks for a design: each small enough for one developer's turn, with what it must do, what it must not touch, how it is known to be done, and what it depends on. It changes nothing.",
-  "toolDescription": "Development Planner. Reads the project and proposes the development tasks for a design: each with what it must do, the files, what it must not touch, how it is known to be done, and what it depends on. Give it the design and the story. Changes nothing.",
+  "description": "Cuts a story's design into development tickets, each one part of the story a developer builds and tests at once: what it builds, what it leaves untouched, when it is accepted, and the tickets whose code it uses.",
+  "toolDescription": "Development Planner. Reads the project and cuts a design into development tickets, each with what part of the story it builds, what is not touched, when it is accepted, and what it depends on. Give it the design note and the story.",
   "models": [],
   "prompts": [
     {

@@ -1,8 +1,8 @@
 {
   "id": "1e0a0200-0000-4000-8000-000000000007",
   "name": "Design Adviser",
-  "description": "Proposes the design of what a person will see of a story, after looking at how others do it and at what the project already shows. Called only when a story has something visual. It changes nothing.",
-  "toolDescription": "Design Adviser. Proposes the design of what a person sees of a story: layout, words, states, and how it fits what the project already shows, with the examples it looked at. Call it only when the story has something a person sees. Changes nothing.",
+  "description": "Proposes the design of what a person will see of a story, after looking at how others do it and at what the project already shows. Called only when a story has something a person sees or reads.",
+  "toolDescription": "Design Adviser. Proposes the design of what a person sees of a story: layout, words, states, how the page is opened, and how it fits what the project already shows, with the examples it looked at. Call it only when the story has something a person sees.",
   "models": [],
   "prompts": [
     {

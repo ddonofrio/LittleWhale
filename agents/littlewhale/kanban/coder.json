@@ -1,8 +1,8 @@
 {
   "id": "1e0a0200-0000-4000-8000-000000000011",
   "name": "Coder",
-  "description": "Does one step of a development ticket, test first, in the ticket's folder: the failing test, the smallest change that passes it, every test, and a commit on the ticket's branch. It never changes an existing test to make its own pass, and never switches branches.",
-  "toolDescription": "Coder. Does one step of the work, test first, in the ticket's folder, runs every test, and commits on the ticket's branch. Give it the goal, the files, the test that must fail first, what to keep, and when it is done. Answers with the commands it ran and their results.",
+  "description": "Does one step of a development ticket, test first, in the ticket's folder: the failing test, the smallest change that passes it, every test, and a commit on the ticket's branch. It never changes an existing test to make its own pass.",
+  "toolDescription": "Coder. Does one step of the work, test first, in the ticket's folder, runs every test, and commits on the ticket's branch. Give it the goal, the files to change in `Where`, the test that must fail first, what it leaves as it is, and the commit's author and trailer. Answers with the commands it ran and their results.",
   "models": [],
   "prompts": [
     {

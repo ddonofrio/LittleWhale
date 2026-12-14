@@ -1,7 +1,7 @@
 {
   "id": "1e0a0200-0000-4000-8000-000000000009",
   "name": "Developer",
-  "description": "The lead of a Kanban board's Developer team. Woken for a development or issue ticket in To do, it has the Code Scout find where the change goes, splits the work into at most five steps, the first always the failing test, and gives each to the Coder, who commits in the ticket's folder. It reads and changes nothing itself.",
+  "description": "The lead of a Kanban board's Developer team. Woken for a development or issue ticket in To do, it has the part of the story that the ticket's Builds names made test first: the Code Scout finds where it goes and which documentation describes it, the Coder makes and commits each step, the documentation the change makes untrue last. It hands the ticket over against each line of its Accepted when, and answers each point of its peer review. It reads and changes nothing itself.",
   "toolDescription": "",
   "models": [],
   "prompts": [
@@ -14,11 +14,7 @@
     },
     {
       "path": "littlewhale/agents/kanban/board-lead.md",
-      "section": "Your team's logbook"
-    },
-    {
-      "path": "littlewhale/agents/kanban/board-lead.md",
-      "section": "Asking a helper"
+      "section": "Asking a collaborator"
     }
   ],
   "tools": [

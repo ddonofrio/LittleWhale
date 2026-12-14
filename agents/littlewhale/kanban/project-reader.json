@@ -1,8 +1,8 @@
 {
   "id": "1e0a0200-0000-4000-8000-000000000003",
   "name": "Project Reader",
-  "description": "Reads the project for what it already has that bears on a question, and answers with the files and lines it saw. It changes nothing.",
-  "toolDescription": "Project Reader. Reads the project's files for what bears on one question, and answers with what it found, by file and line. Give it the question, where to look, and how long the answer may be. Changes nothing.",
+  "description": "Reads the project for what it already has that bears on a question, and answers with the files and lines it saw.",
+  "toolDescription": "Project Reader. Reads the project's files for what bears on one question, and answers with what it found, by file and line. Give it the question, where to look, and how long the answer may be.",
   "models": [],
   "prompts": [
     {

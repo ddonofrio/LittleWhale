@@ -1,0 +1,18 @@
+{
+  "id": "1e0a0200-0000-4000-8000-000000000023",
+  "name": "Problem Checker",
+  "description": "Finds out whether the problem a story names is one somebody has in the project today: finds where a person meets it and how the value arrives, tries it once, and answers yes or no with the command, its output, and path:line.",
+  "toolDescription": "Problem Checker. Answers one question about a story: is the problem it names one somebody has in this project today? It tries it as that person would and answers yes or no, with the command and its output, and path:line. Give it the story and who has the problem.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/kanban/problem-checker.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/shell/bash.json"
+  ]
+}

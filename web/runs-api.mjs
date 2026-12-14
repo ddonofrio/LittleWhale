@@ -139,7 +139,7 @@ const MESSAGE_SHAPE = `A first message is {"text": "<1 to ${LIMITS.text} charact
 /** What a board's run answers when the user would restart it. */
 export const NO_BOARD_RESTART = "A board's run cannot be restarted: its board launches a new run when the work needs one.";
 /**
- * What a board's run sets of its harnesses' options, whatever the harness says, for its lead and every helper: a
+ * What a board's run sets of its harnesses' options, whatever the harness says, for its lead and every collaborator: a
  * message is never saved as a file and given in passages (the board's messages have a ceiling of their own, and a
  * file would be written into the folder the team works in).
  */

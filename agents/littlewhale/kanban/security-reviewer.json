@@ -1,7 +1,7 @@
 {
   "id": "1e0a0200-0000-4000-8000-000000000016",
   "name": "Security Reviewer",
-  "description": "A Kanban board's Security Review team, one agent. Woken for a security ticket, it reviews the change for what the ticket names (input from outside, secrets, permissions) and checks that anything taken from another project keeps its licence and notice, and files an issue for each fault. It changes nothing of the product.",
+  "description": "A Kanban board's Security Review team, one agent. Woken for a security ticket, it checks what the story's work changed for what must hold (input from outside, secrets, permissions, licences), and files every fault it traced to a line as one issue with its evidence, or asks the ticket's creator. It fixes nothing itself.",
   "toolDescription": "",
   "models": [],
   "prompts": [
@@ -11,10 +11,6 @@
     {
       "path": "littlewhale/agents/kanban/board-lead.md",
       "section": "Your board"
-    },
-    {
-      "path": "littlewhale/agents/kanban/board-lead.md",
-      "section": "Your team's logbook"
     }
   ],
   "tools": [

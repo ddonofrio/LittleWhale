@@ -789,7 +789,7 @@ test("a linked run's swarms keep a memory of the board's own; the user's run kee
   assert.equal(theirs.request.definition.swarms[0].id, `${SWARM.id}.${BOARD}`);
 });
 
-test("a board's run never turns its message into a file: no limit for pasted text, for the lead and every helper; a user's run keeps the harness's", async (t) => {
+test("a board's run never turns its message into a file: no limit for pasted text, for the lead and every collaborator; a user's run keeps the harness's", async (t) => {
   const pasting = { ...HARNESS, options: { "attachments-in-context": { attachmentDelivery: "inlineWithPathNote", pastedTextAsFileOverChars: 4000, cutOversizedAttachments: true } } };
   const s = await setUp(t, { harness: pasting });
   await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });

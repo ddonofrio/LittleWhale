@@ -449,6 +449,21 @@ test("every kind says in one line whether the work folder was brought up to date
   assert.ok(!cases[3].text.includes("Your work folder"), "nothing is said when nothing was done");
 });
 
+test("a team that commits in a folder that could not be brought up to date is told what to do; a review only that it is so", () => {
+  const { value, state } = grooming();
+  const from = "kanban/T-1-a-small-galaxy";
+  for (const updated of ["conflict", "held"]) {
+    const message = messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state, ticket: withText(state, "T-2"), place: { ...place, updated } });
+    assert.ok(message.text.includes(`${MESSAGE_TEXT.updated(updated, from)} ${MESSAGE_TEXT.notUpdated[updated]}`), message.text);
+  }
+  assert.equal(MESSAGE_TEXT.notUpdated.conflict, "Ask the ticket's creator with ticket_ask, giving this line.");
+  assert.equal(MESSAGE_TEXT.notUpdated.held, "Have what it holds finished and committed, then go on; the next call brings it up to date.");
+  const reviewing = run(value, [{ type: "advance", actor: "developer", ticket: "T-2" }, { type: "take", actor: "reviewer", ticket: "T-3" }], state);
+  const review = messageFor({ kind: "take", ticket: "T-3", actor: "reviewer" }, { board: value, state: reviewing, ticket: withText(reviewing, "T-3"), parent: withText(reviewing, "T-2"), place: { folder: place.folder, branch: "kanban/T-2-gravity-step", from, review: true, updated: "conflict" } });
+  assert.ok(review.text.includes(MESSAGE_TEXT.updated("conflict", from)));
+  assert.ok(!review.text.includes(MESSAGE_TEXT.notUpdated.conflict), review.text);
+});
+
 test("a creator's review in the work's folder names the branch the work started from, to compare with", () => {
   const { value, state } = grooming();
   const resolved = run(value, [{ type: "advance", actor: "developer", ticket: "T-2" }, { type: "take", actor: "reviewer", ticket: "T-3" }, { type: "advance", actor: "reviewer", ticket: "T-3" }], state);
@@ -539,7 +554,7 @@ test("cameBackAs names what came back since the saved context, by the newest eve
 
 test("every resumed call says, after its line, that it is the conversation it handed the ticket over with; a fresh call does not", () => {
   const { value, state } = grooming();
-  assert.equal(MESSAGE_TEXT.resumed, "This is the conversation you had when you last handed it over. Your helpers start anew: brief again whoever you need.");
+  assert.equal(MESSAGE_TEXT.resumed, "This is the conversation you had when you last handed it over. A collaborator you ask now starts anew: give it the whole brief.");
   const ticket = withText(state, "T-2", { notes: [{ at: AT(50), actor: "architect", kind: "return", text: "Look again." }] });
   const resumed = messageFor({ kind: "take", ticket: "T-2", actor: "developer" }, { board: value, state, ticket, place, resume: { since: AT(10) } });
   assert.deepEqual(resumed.text.split("\n").slice(1, 3), [KIND_TEXT.returned(ticket, "Architect"), MESSAGE_TEXT.resumed]);

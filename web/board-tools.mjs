@@ -122,7 +122,7 @@ function declarationsFor(types) {
         untouched: text("What is not to be touched."),
         accepted: text("What the user can do or see when it is done."),
         evidence: text("What was seen that shows why: a command and its output, a link, or how to see the fault."),
-        dependsOn: { type: "array", items: ID_PROPERTY, description: "Tickets it waits for." },
+        dependsOn: { type: "array", items: ID_PROPERTY, description: "The ids of tickets that already exist and must be merged first." },
       }, ["type", "title", ...REQUIRED_PARTS]),
     },
     {

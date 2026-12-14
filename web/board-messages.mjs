@@ -84,9 +84,9 @@ export const MESSAGE_TEXT = {
   cut: (count, ticket) => (ticket ? `[Cut here: ${count} more characters. Read the whole text with board_read, ticket "${ticket}".]` : `[Cut here: ${count} more characters. Read the board with board_read.]`),
   ends: "Your call ends when you call ticket_finish (or ticket_ask). Do not stop before: an answer without one of them changes nothing on the board, and the ticket is given to you again.",
   idleEnds: "Your call ends with your answer. Create the tickets before you answer; an answer that creates none leaves the board as it is.",
-  resumed: "This is the conversation you had when you last handed it over. Your helpers start anew: brief again whoever you need.",
-  reviewHow: "Verify the functionality, not the implementation: that what was built is what you asked for. Do not do the work again; read the branch or ask a helper to.",
-  reviewHere: "Verify the functionality, not the implementation: that what was built is what you asked for. Do not do the work again; check it in the folder where you work, or ask a helper to.",
+  resumed: "This is the conversation you had when you last handed it over. A collaborator you ask now starts anew: give it the whole brief.",
+  reviewHow: "Verify the functionality, not the implementation: that what was built is what you asked for. Do not do the work again; read the branch, yourself or through a collaborator.",
+  reviewHere: "Verify the functionality, not the implementation: that what was built is what you asked for. Do not do the work again; check it in the folder where you work, yourself or through a collaborator.",
   verify: (ticket) => `This folder holds the work of ${ticket}, checked out on its branch: the files here are the work as it stands. ${VERIFY_RULES}`,
   verifyMerge: (branch, merged) => `This folder holds ${branch}, with ${merged} merged into it: the files here are the merge as it stands. ${VERIFY_RULES}`,
   compare: (from, branch) => `What the work changed: git diff ${from}...${branch}.`,
@@ -99,6 +99,11 @@ export const MESSAGE_TEXT = {
     if (updated === "conflict") return `Your work folder could not be brought up to date with ${from} (it conflicts with your commits); it is as you left it.`;
     if (updated === "held") return `Your work folder could not be brought up to date with ${from} (it holds changes not committed, or an operation left half way); it is as you left it.`;
     return null;
+  },
+  /** What a team that commits in its work folder does when `updated` could not bring it up to date. */
+  notUpdated: {
+    conflict: "Ask the ticket's creator with ticket_ask, giving this line.",
+    held: "Have what it holds finished and committed, then go on; the next call brings it up to date.",
   },
 };
 
@@ -293,12 +298,13 @@ function ticketParts(board, ticket, { heading, notes = ticket.notes ?? [], notes
 }
 
 /**
- * Where the call works, in lines a lead copies into a helper's brief: `Folder:`, `Branch:`, for a review `Base:` (the
+ * Where the call works, in lines a lead copies into a collaborator's brief: `Folder:`, `Branch:`, for a review `Base:` (the
  * branch to compare against), for a creator's review `Work:` (the folder the work is checked out in, while it is
  * open, else its branch), and, for every team that commits, `Author:` and `Trailer:`. A creator's review that works
  * in the ticket's work (`verify`) is told it is there, with `Base:` and how to see what the work changed, `Merged:`
  * for a merge ticket, and nothing of commits. A call in a work folder is told in one line whether the board brought
- * it up to date with the branch it was cut from (`MESSAGE_TEXT.updated`).
+ * it up to date with the branch it was cut from (`MESSAGE_TEXT.updated`), and, in a worktree it commits in, what to do
+ * when it could not be (`MESSAGE_TEXT.notUpdated`).
  */
 function placeText(place, ticket) {
   if (!place) return null;
@@ -327,7 +333,7 @@ function placeText(place, ticket) {
   } else if (place.branch) {
     lines.push(`Branch: ${place.branch}`, "This folder is the project's directory. Read it; do not commit there.");
   }
-  if (updated && place.branch && (place.review || place.worktree)) lines.push(updated);
+  if (updated && place.branch && (place.review || place.worktree)) lines.push(place.worktree && MESSAGE_TEXT.notUpdated[place.updated] ? `${updated} ${MESSAGE_TEXT.notUpdated[place.updated]}` : updated);
   if (place.work) {
     lines.push(place.work.folder ? `Work: ${place.work.folder}, on the branch ${place.work.branch}` : `Work: the branch ${place.work.branch}; its folder is closed, so read it with git show ${place.work.branch}:<path> or git diff`);
   }
