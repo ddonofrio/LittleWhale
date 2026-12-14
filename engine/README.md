@@ -1,5 +1,7 @@
 # Little Whale Harness
 
+To change the engine, read [DEVELOPMENT.md](DEVELOPMENT.md): its code rules, its tests and their commands, its documents, and the steps for adding a feature or a tool family.
+
 ## What it does
 
 Little Whale Harness is LittleWhale's engine: it runs a harness, the agents of its swarms, the loop each agent turns in, the tools they call, and what fills their context windows. A client gives it a definition (a plain JSON value that says everything about the harness) and a folder to work in, sends messages, and receives answers and events; the engine draws nothing and stores no definition. It is built for small models: each behavior that repairs, limits, or guides a model is a feature with options, and a preset sets them all at once, tuned for small models or reproducing DeepSeek Harness, Kilo Code, or Unsloth Studio.
@@ -78,23 +80,24 @@ await engine.close();
 | [docs/provenance.md](docs/provenance.md) | Where each tool and behavior came from |
 | [docs/testing.md](docs/testing.md) | Unit and end-to-end tests, equivalence classes, the scripted and live models |
 | [docs/manual-tests.md](docs/manual-tests.md) | The tests a person runs by hand: PowerShell, Jupyter, a visible browser, the desktop, Unreal Editor |
-| [docs/contributing.md](docs/contributing.md) | The rules for changing the engine |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | The rules for changing the engine, its test commands, and the steps for adding a feature or a tool family |
 | [definition/README.md](definition/README.md) | The rules a definition must follow |
 
 | Folder | Module |
 |---|---|
-| [`definition/`](definition/README.md) | Checks a definition and completes it from a preset |
-| [`compile/`](compile/README.md) | Turns a checked definition into the rows, environment, and routes a node starts with |
-| [`host/`](host/README.md) | Starts the runtime child, serves the bridge, and is the node the client holds |
-| [`gateway/`](gateway/README.md) | The local HTTP server between the runtime and the model providers |
-| [`runtime/`](runtime/README.md) | The engine's Cordis plugins inside the child |
-| [`features/`](features/index.mjs) | One folder per harness feature, each with its README ([docs/options.md](docs/options.md) links them) |
-| [`tools/`](tools/index.mjs) | One folder per tool family, each with its README ([docs/tools.md](docs/tools.md) links them) |
-| [`testing/`](testing/README.md) | The scripted model, the end-to-end helpers, and the coverage check |
-| [`e2e/`](e2e/) | The end-to-end tests of the whole harness, with every feature |
-| [`scripts/`](scripts/README.md) | `npm run docs`, which writes the generated documents, and the tests that keep the documents true |
+| [`definition/`](definition/README.md) | Checks a definition and completes it from a preset. Go there to change what a definition may say or how a preset fills it |
+| [`compile/`](compile/README.md) | Turns a checked definition into the rows, environment, and routes a node starts with. Go there to change what a node is given to start |
+| [`host/`](host/README.md) | Starts the runtime child, serves the bridge, and is the node the client holds. Go there to change how a node opens, takes turns, or answers the runtime's bridge requests |
+| [`gateway/`](gateway/README.md) | The local HTTP server between the runtime and the model providers. Go there to change how requests reach a provider or how a feature's transforms are applied |
+| [`runtime/`](runtime/README.md) | The engine's Cordis plugins inside the child, which every feature shares. Go there to change the bridge, the tool surface, the live stream, or another service the features rely on |
+| [`features/`](features/README.md) | One folder per harness feature, each with its README, listed by group; go there to read or change one behavior of the harness |
+| [`tools/`](tools/README.md) | One folder per tool family, each with its README; go there to read or change how a family's tools run |
+| [`testing/`](testing/README.md) | The scripted model, the end-to-end helpers, and the coverage check. Go there to write an end-to-end test or to find why the coverage check fails |
+| [`e2e/`](e2e/) | The end-to-end tests of the whole harness, with every feature and tool family mounted: each preset, features that touch the same thing, and the tool library against what a model receives. Go there when a change alters how features act together or what a model is given |
+| [`scripts/`](scripts/README.md) | `npm run docs`, which writes the generated documents, and the tests that keep the documents true. Go there when `npm run docs` or a document test fails |
+| `docs/` | The engine's reference documents: concepts, API, options, tools, architecture, provenance, testing, and manual tests. The Documents table above says when to read each, and is the folder's index |
 
-`npm test` runs the unit tests, `npm run test:e2e` the end-to-end tests on the scripted model (`LITTLEWHALE_E2E=live` or `all` adds the live ones), `npm run test:e2e:coverage` checks that every equivalence class has a test, and `npm run docs` writes the generated documents again after a feature or a tool changes.
+The commands that run the tests and write the generated documents are in [DEVELOPMENT.md](DEVELOPMENT.md#commands).
 
 ## How it works
 

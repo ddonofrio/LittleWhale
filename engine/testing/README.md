@@ -1,3 +1,13 @@
+# testing
+
+## What it does
+
+What the engine's end-to-end tests are built on: the helpers a test imports to open a node on a scripted or live model ([`index.mjs`](index.mjs), [`harness.mjs`](harness.mjs), [`mounts.mjs`](mounts.mjs), [`live.mjs`](live.mjs)), and the equivalence classes with the check that each has a test ([`covers.mjs`](covers.mjs), [`coverage.mjs`](coverage.mjs)). Go here to write an end-to-end test or to find why `npm run test:e2e:coverage` fails; [docs/testing.md](../docs/testing.md) gives the rules the tests follow. Nothing here is part of the engine's public interface.
+
+| Folder | What it holds |
+|---|---|
+| [`scripted-model/`](scripted-model/README.md) | The scripted model: a local server that speaks a provider's protocol and answers what each test scripts, and records the requests it receives. Go there to script a model's answer or to read what the runtime sent |
+
 ## Coverage
 
 Every option, behavior, tool, and preset is split into equivalence classes ([testing.md](../docs/testing.md#equivalence-classes)), and each class needs an end-to-end test that names it.

@@ -1,5 +1,5 @@
 // The harness's features, in the order a client shows them. A feature is one harness behavior with its options:
-// a folder here with a `feature.mjs` that declares it (see docs/contributing.md, "Adding a feature"). The option
+// a folder here with a `feature.mjs` that declares it (see engine/DEVELOPMENT.md, "Adding a feature"). The option
 // registry, the presets, the compiled runtime, and the list of equivalence classes are all drawn from this list.
 //
 // `FEATURE_GROUPS` is the only list to edit: a feature is added by listing its id under the group a client shows it

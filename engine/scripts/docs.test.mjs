@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { anchorOf, documents, kindText, needsText, ownerOf, README_BEGIN, README_END, REPOSITORY, valueText, withCounts } from "./docs.mjs";
+import { anchorOf, documents, kindText, needsText, ownerOf, README_BEGIN, README_END, renderFamilyIndex, renderFeatureIndex, REPOSITORY, valueText, withCounts, withGenerated } from "./docs.mjs";
 
 test("every generated document is what npm run docs writes", async () => {
   for (const document of await documents()) {
@@ -38,4 +38,55 @@ test("the counts replace what lies between the README's markers", () => {
   const readme = `before\n${README_BEGIN}\nold\n${README_END}\nafter\n`;
   assert.equal(withCounts(readme, `${README_BEGIN}\nnew\n${README_END}`), `before\n${README_BEGIN}\nnew\n${README_END}\nafter\n`);
   assert.throws(() => withCounts("no markers", "x"), /no "<!-- begin/);
+});
+
+test("npm run docs writes the folder lists of features/README.md and tools/README.md", async () => {
+  const paths = (await documents()).map((document) => document.path);
+  assert.ok(paths.includes("engine/features/README.md"));
+  assert.ok(paths.includes("engine/tools/README.md"));
+});
+
+test("the features' list links each folder's README by group, with the summary its feature declares", () => {
+  const features = [
+    { id: "b-two", title: "Two", summary: "What two does." },
+    { id: "a-one", title: "One", summary: "What one | does." },
+  ];
+  const text = renderFeatureIndex({ features, groups: [{ id: "g", title: "Group", features: ["b-two", "a-one", "missing"] }, { id: "e", title: "Empty", features: [] }] });
+  assert.equal(
+    text,
+    [
+      README_BEGIN,
+      "### Group",
+      "",
+      "| Folder | Feature | What it does |",
+      "|---|---|---|",
+      "| [`b-two/`](b-two/README.md) | Two | What two does. |",
+      "| [`a-one/`](a-one/README.md) | One | What one \\| does. |",
+      README_END,
+    ].join("\n"),
+  );
+});
+
+test("the families' list links each folder's README in alphabetical order, with the tools it runs", () => {
+  const families = [
+    { id: "shell", title: "Shell", tools: [{ id: "bash" }] },
+    { id: "files", title: "Files", tools: [{ id: "read" }, { id: "write" }] },
+  ];
+  assert.equal(
+    renderFamilyIndex({ families }),
+    [
+      README_BEGIN,
+      "| Folder | Family | Tools |",
+      "|---|---|---|",
+      "| [`files/`](files/README.md) | Files | `read`, `write` |",
+      "| [`shell/`](shell/README.md) | Shell | `bash` |",
+      README_END,
+    ].join("\n"),
+  );
+});
+
+test("a generated part replaces what lies between a file's markers, and a file without them is named", () => {
+  const text = `top\n${README_BEGIN}\nold\n${README_END}\n`;
+  assert.equal(withGenerated(text, `${README_BEGIN}\nnew\n${README_END}`, "engine/features/README.md"), `top\n${README_BEGIN}\nnew\n${README_END}\n`);
+  assert.throws(() => withGenerated("no markers", "x", "engine/tools/README.md"), /engine\/tools\/README\.md has no "<!-- begin/);
 });

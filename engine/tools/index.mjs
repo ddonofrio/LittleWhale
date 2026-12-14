@@ -1,5 +1,5 @@
 // The tool families the engine can run. A family is a set of tools that share an implementation: a folder here
-// with a `family.mjs` that declares it (see docs/contributing.md, "Adding a tool family"). A tool of the library
+// with a `family.mjs` that declares it (see engine/DEVELOPMENT.md, "Adding a tool family"). A tool of the library
 // that no family lists cannot be given to an agent.
 //
 // `FAMILY_IDS` is the only list to edit: a family is added by listing its id. An id whose folder does not exist yet
