@@ -18,6 +18,8 @@ You build them in this order (agents first, workflows last) and launch the resul
 
 A [Kanban board](boards.md) puts workflows to work as teams: each team is a workflow, and the board launches its runs itself, one at a time, for the tickets on its columns.
 
+[Agent training](agent-training.md) fits an agent to the model it runs on: in its place in one workflow, it adjusts everything around that model until the agent's work comes near a strong model's, and the result applies whenever that workflow runs the agent on that model.
+
 ## Glossary
 
 | Word | Meaning |
@@ -46,6 +48,7 @@ A [Kanban board](boards.md) puts workflows to work as teams: each team is a work
 | **Board** | A Kanban board: columns, the tickets on them, and the teams that take them, working in one git repository, its directory. See [Kanban boards](boards.md) |
 | **Ticket** | A card on a board: a story you or a team wrote, or one of the tasks it is broken into. Its column says what happens to it next; it keeps its notes and the calls of the teams that worked on it |
 | **Team** | A workflow a board calls for a ticket: it is given one message, does its part, gives its verdict with the board's tools, and its run ends |
+| **Training** | One agent trained in its place in one workflow for one model: its prompt, tools and harness options adjusted, never the model, until its output comes near a strong model's on a set of problems. It applies only when that workflow runs that agent on that model. See [Agent training](agent-training.md) |
 | **Predefined item** | An agent, swarm, harness, workflow, or board that comes with LittleWhale, such as the Workflow Wizard's, Little Coder's, or the Kanban boards' teams. It shows in the **LittleWhale** folder, or for another project's in **Vendor**, is read-only, and can be duplicated into one of your own. A predefined agent has no model: a predefined workflow runs as it is on the model you choose when you launch it, which stays chosen as the workflow's [option](workflows.md#options) |
 
 ## How a message travels

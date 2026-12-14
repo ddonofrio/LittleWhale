@@ -11,6 +11,7 @@ LittleWhale opens in the browser as a desktop: an animated ASCII whale on a dark
 | **My Little Whale** | The main window, where you manage providers, models, libraries, agents, swarms, harnesses, workflows, runs, and schedules |
 | **Workflow Wizard** | The wizard that builds a workflow from a goal ([Workflow Wizard](workflow-wizard.md)). While a wizard run is in progress, it opens that run instead |
 | **Self-Improvement** | The Self-Improvement board's window, the board on which LittleWhale's own teams improve its code ([Self-Improvement](self-improvement.md)). While one of its teams is at work, the icon says **At work** |
+| **Agent training** | My Little Whale on Agent training, where you train an agent of a workflow for a model ([Agent training](agent-training.md)) |
 | One icon per **run in progress** | That run's window. The icon shows the run's state and how long it has run. Runs' icons appear under My Little Whale. The runs a [Kanban board](boards.md) launches for its teams have none: they open from their ticket |
 
 - **Open** an icon with a click, a tap, Enter, or Space.
@@ -43,7 +44,7 @@ My Little Whale is a window with a sidebar of locations on the left, like a file
 |---|---|---|
 | **Workspace** | The overview (below) | Always at the top |
 | **Favorites** | Your shortcuts. By default: Providers, Models, Prompts, Tools, Agents, Swarms, Harnesses, Workflows, Runs, Kanban, Logs | Expanded |
-| **Build** | Workflows, Kanban, Agents, Swarms, Harnesses | Collapsed |
+| **Build** | Workflows, Kanban, Agent training, Agents, Swarms, Harnesses | Collapsed |
 | **Library** | Prompts, Tools | Collapsed |
 | **Connections** | Providers, Models | Collapsed |
 | **Activity** | Runs, Schedules, Logs | Collapsed |
@@ -80,6 +81,7 @@ The Workspace overview gathers what you use most:
 | **Harnesses** | Configure how swarms run | [Harnesses](harnesses.md) |
 | **Workflows** | Connect harnesses and users on a canvas | [Workflows](workflows.md) |
 | **Kanban** | Open a board, start it, create stories, and approve what its teams built | [Kanban boards](boards.md) |
+| **Agent training** | Train an agent of a workflow for a model, and read each training's sheet | [Agent training](agent-training.md) |
 | **Runs** | Launch a workflow or follow a run in progress | [Runs](runs.md) |
 | **Schedules** | Review tasks your agents scheduled | [Schedules and logs](schedules-and-logs.md#schedules) |
 | **Logs** | Points you to Runs, where each run's journal and trace are read | [Schedules and logs](schedules-and-logs.md#logs) |

@@ -1,0 +1,198 @@
+# Agent training
+
+Agent training trains one agent of a workflow, in its place there, for one model: it changes everything around the model (the agent's prompt, its tools, what it reads about them, the harness's options) and nothing in the model. A strong model does the agent's work first, as the reference, and the agent is adjusted round by round until the output of your model comes near it, with as few failures in the use of tools as it can.
+
+Why LittleWhale trains agents is in [the maxims](maxims.md#agent-training). This page says how: the first sections are what you need to train one agent, and [How the method works](#how-the-method-works) gives the detail.
+
+## Opening it
+
+Click the **Agent training** icon on the desktop (two weights on a bar), or open **My Little Whale** → **Agent training**, in the **Build** section of the sidebar. The view works like the other [collection views](desktop.md#collection-views):
+
+- **New Training** comes first and opens an empty set-up.
+- Your trainings follow, newest first, and LittleWhale's predefined ones are in the **LittleWhale** folder.
+- Each tile shows the training's name and, under it, its line: the agent and the model trained, every other model used, the rounds, the nearness reached, and where it stands (see [A workflow's trainings](#a-workflows-trainings)).
+- Its dot pulses green while it trains, is green once it finished with its gain shown, dark once it finished without, and grey while it is stopped.
+- Right-click a training for **Open**, **Duplicate**, and **Delete**. A predefined training, or one that is training, cannot be deleted.
+
+Each training opens in a window of its own, titled with its name: the cards of its set-up on the left, the **Training preview** on the right.
+
+## The set-up
+
+### What is trained
+
+*Choose the workflow, the agent, and the model to train.*
+
+| Field | What it is |
+|---|---|
+| **Workflow** | The workflow the agent works in |
+| **Agent** | An agent that leads a harness of the workflow, shown as `<agent> in <node>`. When the workflow has only one, it is chosen for you |
+| **Model to train** | The model the agent will run on. Choosing a workflow fills it with the workflow's [Model option](workflows.md#options); changing it here never changes the option |
+
+What a training makes applies to that workflow, that agent, and that model only.
+
+### Models
+
+*Who shows the work, who judges, who adjusts.* One folded line, **Reference, judge, adjuster**, opens to three model fields:
+
+| Field | What the model does |
+|---|---|
+| **Reference** | Does the agent's work on every problem, twice, in the agent's place. Its output is what the model under training is measured against. Choose a strong model |
+| **Judge** | Says, for each run of the model under training, how much of the reference's work its output has and what it has beyond it |
+| **Adjuster** | Reads the runs, their traces and the model's reasoning, and changes the agent |
+
+A new set-up takes these three from your newest training. Which models you choose is yours; they are recorded on the training's sheet.
+
+### Problems
+
+*The problems, and which are kept aside.* Choose a **Problem set**: LittleWhale's, or one of yours (see [Making a problem set](#making-a-problem-set)). The set's kind of work shows under it. Each problem is a row: click it to read its text, and set its side with **Train**, **Aside**, or **Out**:
+
+| Side | What it means |
+|---|---|
+| **Train** | The agent is trained on it: the adjuster reads its runs |
+| **Aside** | Kept aside: the adjuster never sees it. It is what shows whether a change helps beyond the problems trained on, and it decides which version is kept |
+| **Out** | Not used |
+
+The sides start as the set says; changing them here changes this training only. A line under the rows counts them, such as `1 trained on · 1 kept aside`.
+
+### Parameters
+
+*How long, and how sure.* **Simple** shows the first five; **Advanced** adds the last.
+
+| Parameter | Starts at | What it is |
+|---|---|---|
+| **Name** | the set's name | The training's name |
+| **Rounds** | 5 | At most this many changes, each measured |
+| **Runs of each problem per round** | 3 | How many times the model under training does each problem to measure one version |
+| **Certainty wanted** | 50% | How sure a gain must be before it counts, from 50% to 99%: higher asks for a gain further out of the noise |
+| **Rounds without gain that stop it** | 2 | The training ends after this many rounds in a row that keep nothing |
+| **Runs at once** | 1 | How many runs go at the same time. A model served on one machine answers one call well at a time |
+
+None of them has a limit of its own: more rounds and more runs cost more calls, which the preview counts.
+
+### Configuration
+
+*Save, duplicate, reset.* **Save** keeps the set-up (once saved, closing its window keeps what changed), **Duplicate** makes a copy in Agent training, and **Reset to defaults** puts the parameters and the sides back as they started.
+
+## The preview and the one button
+
+The **Training preview** sums up the set-up: a pill (**Not ready** or **Ready**), `<agent> for <model>` (or what is still pending), and the rows **Workflow**, **Problems**, **Rounds**, **Runs**, **Reference** (`· twice`), **Judge**, **Adjuster**, **Certainty**, **Starts from**, and **Calls**, the most calls the training can make of each kind. **Starts from** says `the agent as it is`, or the name of the training in use for that workflow, agent and model, whose result the new one starts from. Two warnings may show: `A gain cannot be told from the case learnt: keep a problem aside.` when no problem is aside, and `With one run per problem the noise cannot be measured.` when runs is 1.
+
+Under them is one button. It says **Train** when nothing is missing; otherwise it is disabled and names the first thing missing, and pointing at it lists them all, in this order:
+
+1. **Choose a workflow**
+2. **Choose the agent to train**
+3. **Choose the model to train**
+4. **Choose the reference model**
+5. **Choose the judge model**
+6. **Choose the adjuster model**
+7. **Choose a problem set**
+8. **Repair the problem set**: the set does not read; pointing at the button gives the first problem found
+9. **Choose a problem to train on**: no problem is on the **Train** side
+10. **This set does not reach this agent**: the set's problems arrive on a board where no team running this workflow takes them; pointing at the button says which board, column and type
+11. **Start <provider>**: a chosen model's provider is offline
+
+## When you press Train
+
+The set-up is saved and frozen: from then on its cards are read-only, and the problem set and the agent's place are copied into the training as they are, so changing them later does not change the training. Then:
+
+1. **The reference works.** The reference model does every problem not left out, twice, with the workflow as it is. From its two outputs it lists, once per problem, the parts of the work a person would check: the problem's **matters**.
+2. **The start is measured.** Your model does every problem several times with the agent as it is (reasoning on where the model reasons), or as the training it starts from left it, and the judge judges each run twice. How far the reference's two runs are apart, how much the judge changes its mind, and how much one run differs from the next are the **noise**. A difference smaller than the noise does not count as a gain.
+3. **Rounds.** In each round the adjuster reads what the problems trained on gave, makes one change to the agent and says why, and the change is measured on every problem. A change that does better on the problems kept aside, beyond the noise, is measured again on more runs; when it still does better, it becomes the best version. Every round starts from the best version.
+4. **The end.** The training stops after the rounds set, after the rounds without gain set, or when you press **Stop** (it stops after the run under way). Then a **closing measure** runs the start and the best version again on fresh runs of the problems kept aside: only if the gain holds there does the training apply.
+
+While it trains, the preview becomes the live panel: what runs now (such as `Round 3 · A 3D building · run 2 of 3 · the model under training`), the charts, the rounds newest first, and **Stop**. A training that cannot go on (a provider refuses a key, a quota is spent, a role does not answer) stops with the reason on its sheet; **Continue** resumes it where it was. A training under way when the server stops goes on when it starts again.
+
+## Reading the sheet
+
+A training that has ended shows its **Training sheet**: the set-up as it was on the left, and on the right:
+
+- **Where it stands**: `Finished: in use for this model.`, `Finished: no gain, nothing applies.`, `Finished: replaced by a newer training of this agent for this model.`, `Finished: made on an earlier form of this place, so it no longer applies.`, or why it stopped.
+- **The closing measure**, such as `nearness 0.66 against 0.48 at the start, band 0.05: the gain held on fresh runs of the problems kept aside (1)`, with the set's kind under it and the sentence that the measure says nothing about other kinds of work.
+- **The noise**: how often the reference agrees with itself, how often the judge changed its classes when asked twice, and how much one run's nearness moves by chance.
+- **Nearness to the reference, by round**: a chart with a line for the problems trained on, one for those kept aside, the reference's own line above them, and the band of noise around the best version. **Nearness** goes from 0 to 1: how much of the reference's work an output has, lowered by what it does beyond it. A line for the problems trained on that climbs while the line for those kept aside stays flat is the case learnt, not a better agent.
+- **Tool failures of a run, by round**: a chart of the second objective. A failure is a call that failed, a call that repeats one that already succeeded, or a turn that a run of broken calls, a full context, or a refused request ended.
+- **The rounds**, newest first: each round's change with its reason, what it expected, what it wanted beyond its levers, its marks on each side, whether it was kept, any flag the checks raised, and **The change** as a diff.
+- **What the adjuster wanted beyond its levers**: every change it judged necessary that nothing it may edit could make, round by round. It is where the training tells you what it would need.
+- **The kept version, as a change from the start**: everything the training changed, as a diff.
+- **Cost** by role (a model without a price says `unpriced`), and the approvals refused and questions cancelled because nobody was there to answer them.
+
+Its buttons: **Train again** (a new training with the same set-up, which starts from this one's result when it is in use), **Duplicate**, and **Delete**.
+
+## When a training applies
+
+A finished training whose gain held applies from the next run of its workflow in which its agent runs on its model: the agent runs as trained, and the run's journal says so, such as `Architect runs as trained for <model> (training "3D SPA creation").` With any other model, the agent runs as it is. The agent, the workflow and its harness are never changed: the training is applied to the run alone.
+
+Only one training applies to a workflow, an agent and a model: the newest finished one whose gain held. A training stops applying when:
+
+- a newer training of the same agent for the same model takes its place;
+- the agent's place changes: its harness, its swarms, its agents, or the text of a prompt they use. Its line then says `made on an earlier form of this place`; train it again;
+- it is deleted, or its workflow is.
+
+A trained version that no longer works with the place (a tool it gives is gone, say) is not applied, and the run's journal says why with a warning; the agent runs as it is.
+
+## The marks
+
+A small **dumbbell** says what is trained:
+
+- **In the text's colour**, on an agent's tile in **Agents** and under its name in its window: `Trained in <workflow> for <model>, <model>`, each model a link to its training. On a workflow's tile in **Workflows**: `Agents trained for <model>`.
+- **In yellow**, beside the model a workflow is about to run on when no training of it is in use for that model: in the [run window](runs.md#launching-a-run), in the workflow's [Options](workflows.md#options), and beside each team in a board's [models form](boards.md#before-the-first-start). Its title says `<workflow> has not been trained for <model>. It runs, untrained.` and which agents are trained for it. It blocks nothing: click it for **Train it for <model>**, which opens a new set-up with that workflow and that model. When the workflow is trained for the model, the same place shows the dumbbell in the text's colour.
+
+## A workflow's trainings
+
+A workflow's [Options](workflows.md#options) list its trainings under **Trainings**, one line each:
+
+```
+Architect for <model> · reference <model> · judge <model> · adjuster <model> · 4 rounds · nearness 0.66 kept aside (reference 0.95) · in use
+```
+
+The last part is one of `in use`, `no gain`, `made on an earlier form of this place`, `replaced by a newer training`, `training`, `stopped`, or `not started`. Click a line to open its sheet. **Train an agent of this workflow** opens a new set-up with the workflow and its model chosen. Deleting a workflow deletes your trainings of it, and asks first when it has some; it is refused while one of them is training.
+
+## Making a problem set
+
+A problem set is a folder: a `set.json` that names the set, says the kind of work its problems share and how they arrive at the agent, and lists them with their sides; and one folder per problem, with its text and the files the work starts from. Make yours in `~/.littlewhale/problem-sets/<folder>/` by copying the repository's `problem-sets/base/`: [problem-sets/README.md](../problem-sets/README.md) gives the structure and the steps. Keep at least one problem aside, of the same kind and size as those trained on. A set appears in **Problems** at once; one that does not read shows the first problem found, and cannot be chosen until it is repaired.
+
+## 3D SPA creation
+
+LittleWhale's predefined training, in the **LittleWhale** folder. It trains the **Architect** of the [Software development board](boards.md), in its place in the Architect team's workflow, on a story in Refinement: a single page that draws a 3D building to walk through, with a small 3D house of the same kind kept aside ([its problem set](../problem-sets/littlewhale/3d-spa-creation/README.md)). It comes with no model chosen: it opens read-only but for its four models; choose them and press **Train**, and it becomes your own training.
+
+## How the method works
+
+### The measure
+
+For each problem, the reference model lists the matters of its two outputs. A matter both outputs have weighs 1; a matter only one has weighs half, since there the reference disagrees with itself. The judge reads the output under test and, for each matter, says whether it has it whole, in part, or not at all, and how many more times than once; then it lists what the output has beyond the matters (not needed, wrong, or another good way of doing a matter). Where the output has tickets or files, a matter counts only where they carry it: the answer's text is not evidence of work. The judge gives no number. The training computes **nearness** as the share of the matters covered, divided by one plus what the output has that is not needed or wrong, or repeated, so that doing more than asked lowers it as doing less does.
+
+### The noise and the band
+
+Round 0 judges every run twice, so the judge's own changes of mind are counted, and runs each problem several times, so the spread of one run's mark is known; every later round adds its runs to that estimate. Two marks differ only when the difference is larger than the **band**: the spread scaled by how many runs each mark stands on and by the certainty you set. With one run per problem the spread cannot be measured and the band is 0.
+
+### Which version is better
+
+Nearness first: a version is better when its nearness is higher by more than the band. When the two are within the band, fewer tool failures decide, by more than their own band, as long as nearness stays within one band of the last version that won on nearness, so that wins on failures cannot add up to a loss of nearness. The problems kept aside decide whenever there are some; without them the problems trained on decide, and a gain cannot be told from the case learnt.
+
+A version that wins is measured again on as many more runs before it becomes the best, since a win on a few noisy runs is often luck. The closing measure then compares the best with the start on fresh runs, and the training applies only when the best is still better there.
+
+### What the adjuster may change
+
+The adjuster works in a folder of its own: the place as it is (the workflow, the agent, its helpers, its tools as the model reads them, every option of the harness), the problems trained on with the reference's outputs and traces, and each round's runs with their judgements, failures and traces, the model's reasoning included. It edits the version: a folder of files, each one lever, listed for it in its own README:
+
+- the agent's whole prompt, as a text of its own (the prompt library is never changed);
+- what callers read about the agent, the tools it is given, its reasoning effort and its sampling;
+- every option of the harness, for the whole place or for this agent alone;
+- which agents it may launch, how many at once and in all, and its access to the swarm's memories;
+- helpers it splits off: new agents of its swarm that it launches, while it stays the lead and its place keeps its input and its output;
+- each tool's description and its parameters' descriptions as this agent reads them, reminders of its own at chosen moments, rules that clean what the model writes, and tools made to the model's measure that run one of its tools under another name (the harness features **Tool texts**, **Reminders**, **Output sanitizer**, and **Tool aliases**: [Harnesses](harnesses.md)).
+
+It keeps one conversation for the whole training: after each round it is called again with a note of what the round gave on the problems trained on. A change it judges necessary that no file can make, it writes down as what it wanted, and the sheet shows it.
+
+### Changes stay general
+
+A change may name the agent's job in its place, never the set's kind of work, one problem, or its answer: what is kept applies to all the agent's work with that model. This is held in four ways:
+
+- the problems kept aside never reach the adjuster, and the version kept is the one that does best on them;
+- every change is checked before it is measured: a word of the problems or of the set's kind that neither the place's own texts nor LittleWhale's prompts, tools and guide use, or six words in a row copied from a problem or a reference's output, sends the change back with its words quoted;
+- the judge model also reads every change beside the problems, and a change it finds naming one sends it back the same way;
+- every change is checked as LittleWhale checks a saved agent and harness; a change that does not validate goes back to the adjuster with the reason.
+
+### Where a training is kept
+
+Each of your trainings is a folder in `~/.littlewhale/trainings/<id>/`: its sheet (`training.json`), the problem set and the place as they were when Train was pressed, the reference's runs, every version, one line per round (`rounds.jsonl`), every run with its output, trace and judgements, and the closing measure. A reset deletes them with the rest of the home folder ([Data and settings on disk](data.md)).

@@ -15,6 +15,8 @@ Click a workflow to open its **run window**:
 | **Log group** | Where the run logs. By default a new group named like the run; or choose a saved one. Changing the name of a saved group renames it |
 | **Environment** | The folder the agents work in. By default a new environment named like the run, in `~/.littlewhale/environments/<name>`. Type any folder or choose one with **Browse…**, or pick a saved environment. A missing folder is created |
 
+Beside the run's state, a small yellow dumbbell says when the workflow has no training in use for the chosen model. The run goes on untrained: the mark blocks nothing, and a click offers **Train it for <model>** ([Agent training](agent-training.md#the-marks)). When a trained agent runs, the journal says so.
+
 To let agents work on an existing project, point the environment at the project's folder.
 
 Buttons:

@@ -2,7 +2,7 @@
 
 A workflow is a canvas of nodes joined by arrows. Each node is a [harness](harnesses.md), with its own swarms, models, and options, or a **User**, a person. One node is the **start**. An arrow says where a node's answer goes.
 
-Open **My Little Whale** → **Workflows**. The view works like every [collection view](desktop.md#collection-views): **Add Workflow**, the **LittleWhale** folder of predefined workflows (with a folder each for the Workflow Wizard's, Little Coder's, the Kanban boards' teams, and Self-Improvement's Product team) and the **Vendor** folder of other projects', **Duplicate** and **Delete** on right click, drag to reorder, **Sort Alphabetically** on the empty view. A **green dot** marks a workflow with at least one harness and a start: one that can be launched. A workflow that cannot start without a [Model option](#options) (no agent that starts on launch has a model of its own) and has none yet says so when you point at it: `Needs a model: choose it when you launch`.
+Open **My Little Whale** → **Workflows**. The view works like every [collection view](desktop.md#collection-views): **Add Workflow**, the **LittleWhale** folder of predefined workflows (with a folder each for the Workflow Wizard's, Little Coder's, the Kanban boards' teams, and Self-Improvement's Product team) and the **Vendor** folder of other projects', **Duplicate** and **Delete** on right click, drag to reorder, **Sort Alphabetically** on the empty view. A **green dot** marks a workflow with at least one harness and a start: one that can be launched. A **dumbbell** marks a workflow with trained agents, and names the models they are trained for ([Agent training](agent-training.md)). A workflow that cannot start without a [Model option](#options) (no agent that starts on launch has a model of its own) and has none yet says so when you point at it: `Needs a model: choose it when you launch`.
 
 ## The canvas
 
@@ -109,7 +109,9 @@ A workflow's **options** are yours, not the workflow's: they are kept apart from
 |---|---|
 | **Model** | The model the workflow's agents run on when they have none of their own, one model of an online provider. The help under it names those agents. Agents with models of their own keep them. Agents that only run as subagents of a harness that sets its own **Model for agents without one** (the **Subagents** option of the [Agents](harnesses.md#agents) group) run on that model instead: it is the harness's choice for them. When an agent that starts on launch has a model of its own, the workflow can run without this option, and **Launch** does not wait for it. A change is kept as soon as you choose, and applies from the next conversation of each harness: a run in progress goes on. When every agent of the workflow has a model, the options say `Every agent of this workflow has a model of its own.` |
 
-You can also choose the model in the [run window](runs.md#launching-a-run) when you launch, which is where LittleWhale asks for it the first time. **Duplicate** gives the copy a copy of the options; deleting a workflow deletes its options, once a run of it still in progress has ended.
+Beside **Model**, a small yellow dumbbell says when no training of the workflow is in use for that model; it blocks nothing, and a click offers the training. Under it, **Trainings** lists the workflow's trainings, one line each, a click opening its sheet, and **Train an agent of this workflow** opens a new one ([Agent training](agent-training.md#a-workflows-trainings)).
+
+You can also choose the model in the [run window](runs.md#launching-a-run) when you launch, which is where LittleWhale asks for it the first time. **Duplicate** gives the copy a copy of the options; deleting a workflow deletes its options, once a run of it still in progress has ended, and your trainings of it: when it has some, the delete asks first and says how many go with it.
 
 ## Predefined workflows
 

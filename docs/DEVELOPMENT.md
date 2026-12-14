@@ -17,6 +17,7 @@ This guide describes the present: what a user sees and does now. A change to the
 | The workflow canvas, how a run follows arrows | [workflows.md](workflows.md) |
 | The Workflow Wizard | [workflow-wizard.md](workflow-wizard.md) |
 | The Kanban view, a board's window, its settings, a ticket's window, the predefined boards and their teams, what a board writes | [boards.md](boards.md) |
+| Agent training: its view, its window and the sheet, the marks of what is trained, a workflow's trainings, problem sets, the predefined trainings | [agent-training.md](agent-training.md) |
 | Self-Improvement: its board, its Product manager team, its desktop icon | [self-improvement.md](self-improvement.md) |
 | Internal pull requests: the pull request tools, their records and branches, the Pull requests feature's options | [pull-requests.md](pull-requests.md) |
 | The run window, the run canvas, the journal, properties, approvals, questions, what tools show | [runs.md](runs.md) |

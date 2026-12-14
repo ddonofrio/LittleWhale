@@ -19,6 +19,7 @@ To change the Web interface, read [DEVELOPMENT.md](DEVELOPMENT.md): how to run i
 | [`model-listing.mjs`](model-listing.mjs), [`model-check.mjs`](model-check.mjs), [`unsloth-sampling.mjs`](unsloth-sampling.mjs) with `unsloth-sampling.generated.json`, [`reasoning-effort.mjs`](reasoning-effort.mjs) | Server side of providers and models: whether a provider is connected and what it lists, whether a model can run the wizard, a model's recommended sampling settings, and the reasoning levels it supports. Go there to change how a provider is checked or a model's defaults are found. |
 | [`runs-api.mjs`](runs-api.mjs), [`run-nodes.mjs`](run-nodes.mjs), [`harness-definition.mjs`](harness-definition.mjs), [`trace-log.mjs`](trace-log.mjs), [`wizard-api.mjs`](wizard-api.mjs) | Runs on the engine: runs, their log groups and environments, each harness node as an engine node, a saved harness turned into an engine definition, a node's trace, and the Workflow Creator Wizard's run ([Runs](#runs), [The runtime](#the-runtime)). Go there to change how a run drives the engine. |
 | [`boards-api.mjs`](boards-api.mjs), [`board-pump.mjs`](board-pump.mjs), [`board-messages.mjs`](board-messages.mjs), [`board-tools.mjs`](board-tools.mjs), [`board-workspaces.mjs`](board-workspaces.mjs) | Kanban boards on the server: where boards and tickets are kept, the pump that launches their teams, what a call is told, the board's tools for agents, and everything a board does with git ([Boards](#boards)). Go there to change what a board does on the server. |
+| [`trainings-api.mjs`](trainings-api.mjs), [`trainer.mjs`](trainer.mjs), [`training-place.mjs`](training-place.mjs), [`trained-versions.mjs`](trained-versions.mjs), and the other `training-*.mjs`, [`problem-sets.mjs`](problem-sets.mjs), [`item-checks.mjs`](item-checks.mjs) | Agent training on the server: its routes, the trainer's rounds, one run in a training's place, a trained version applied when a node opens, the measure, the version folder, the guard, the store, and the problem sets ([Agent training](#agent-training)). Go there to change how an agent is trained or how a training applies. |
 
 The [Desktop](#desktop) table below names the file of each piece of the interface.
 
@@ -48,6 +49,7 @@ The [Desktop](#desktop) table below names the file of each piece of the interfac
 | Schedules | [`public/schedules.js`](public/schedules.js) | Lists tasks scheduled by agents and feeds the summary in Workspace. See [Schedules](#schedules) |
 | Kanban | [`public/boards.js`](public/boards.js), [`public/board-view.js`](public/board-view.js), [`public/ticket-view.js`](public/ticket-view.js), [`public/board-settings.js`](public/board-settings.js), [`public/board-models.js`](public/board-models.js), [`public/board-display.js`](public/board-display.js), [`public/board-client.js`](public/board-client.js) | The Kanban view, a board's window, a ticket's window, a board's settings, and the form of its teams' models. See [Kanban](#kanban) |
 | Workflow Creator Wizard | [`public/wizard.js`](public/wizard.js), [`wizard-api.mjs`](wizard-api.mjs) | The wizard's desktop icon and window, and the agent that builds a workflow. See [Workflow Creator Wizard](#workflow-creator-wizard) |
+| Agent training | [`public/trainings.js`](public/trainings.js), [`public/training-window.js`](public/training-window.js), [`public/training-display.js`](public/training-display.js), [`public/training-mark.js`](public/training-mark.js), [`public/training-mark-rule.js`](public/training-mark-rule.js) | The Agent training view and desktop icon, a training's window, and the dumbbell marks. See [Agent training](#agent-training) |
 | Self-Improvement | [`public/self-improvement.js`](public/self-improvement.js) | Its desktop icon, which opens the Self-Improvement board and says when the board is at work. See [Self-Improvement](#self-improvement) |
 | Model check | [`model-check.mjs`](model-check.mjs) | Server side: whether a model can run the wizard (tool calls and a smallest context window) |
 | Predefined items | [`builtins.mjs`](builtins.mjs), [`public/builtin-items.js`](public/builtin-items.js) | The agents, swarms, harnesses, and workflows that come with LittleWhale, from [`../agents`](../agents/README.md), [`../swarms`](../swarms/README.md), [`../harnesses`](../harnesses/README.md), and [`../workflows`](../workflows/README.md); LittleWhale's own under `littlewhale/` and other projects' under `vendor/<project>/`; the LittleWhale and Vendor folders that show them in their views |
@@ -385,6 +387,53 @@ The text's first line greets the team (`You are <team> on the board "<name>".`);
 | `state(folder, {branch, into})` | `{merged, ahead, behind, files}`, the files changed since the branches parted |
 | `authorFor(storyCreator, {folder})` | For a story the person created (`"human"` or an actor of kind `human`): the person as author, `TRAILER` (`Co-authored-by: LittleWhale <agent@littlewhale.invalid>`); for a team's, LittleWhale alone. The committer is LittleWhale. `{author, trailer, env, note}`, `env` the `GIT_AUTHOR_*` and `GIT_COMMITTER_*` variables to give the commits' commands |
 
+## Agent training
+
+Agent training trains one agent, in its place in one harness node of one workflow, for one model, by changing everything around the model and nothing in it; the user guide's [Agent training](../docs/agent-training.md) says what a person sees. The predefined trainings are in [`../trainings`](../trainings/README.md), the problem sets in [`../problem-sets`](../problem-sets/README.md), and the three roles a training calls (the Matter Lister, the judge, the adjuster) are predefined agents, swarms, harnesses and workflows of the group `training`, with their prompts in [`../prompts/littlewhale/agents/training`](../prompts/littlewhale/agents/training).
+
+| Module | What it is for |
+|---|---|
+| [`training-measure.mjs`](training-measure.mjs) | The measure, pure: nearness from the judge's classes, tool failures from a trace, the pooled noise, the band, `better` with its anchor, and the closing decision |
+| [`training-version.mjs`](training-version.mjs) | A version: the folder of files, one lever each, that the adjuster edits; read, checked, written, started from the place, applied to copies of the items, and diffed. Its README for the adjuster lists exactly the files it reads |
+| [`training-guard.mjs`](training-guard.mjs) | The guard, pure: flags a change whose added text holds a word or a six-word phrase particular to the problems or the set's kind, quoting only the change's words |
+| [`training-output.mjs`](training-output.mjs) | A run's `output.md`, pure: the lead's answer, what it did on the board, and the files it added, changed and deleted; it names no model |
+| [`training-store.mjs`](training-store.mjs) | The store: the person's trainings in the home and the predefined ones, the frozen sheet, `rounds.jsonl`, the fingerprint of a place, and the index of which training applies |
+| [`training-roles.mjs`](training-roles.mjs) | The three roles: their items' ids, their structured-output schemas, the messages they are sent, and the folders the Matter Lister and the judge read |
+| [`training-place.mjs`](training-place.mjs) | One run of one problem in the place, by message or as a ticket on a scratch board, in a folder of its own, with its output, trace, statistics and failures; nobody answers it, and its sessions are removed |
+| [`trainer.mjs`](trainer.mjs) | The trainer, in the server's process: round 0, the rounds, the adjuster's folder and session, validation, the guard and the judge's check, confirmation, Stop, the closing measure, and resuming from what the training's directory holds |
+| [`trained-versions.mjs`](trained-versions.mjs) | `applyTrainings`: the trainings that apply, applied in memory when a run's harness node opens ([`run-nodes.mjs`](run-nodes.mjs)), for the agent's model only; a person's runs and a training's runs go through it |
+| [`trainings-api.mjs`](trainings-api.mjs) | The routes below, each training given as an entry with its line, whether it is in use, and whether its place changed |
+| [`problem-sets.mjs`](problem-sets.mjs) | Reads the problem sets, LittleWhale's and the person's; a set that does not read is listed with its first problem |
+| [`item-checks.mjs`](item-checks.mjs) | The checks a saved agent and a harness's options pass (`toAgentFields`, `optionProblems`), shared by the server and the training's validation of a version |
+| [`public/model-key.js`](public/model-key.js) | A model's key, vendor and id without the provider: how a training is matched to its model, in the browser and on the server |
+
+**Routes.** Bodies are JSON, at most 64 KiB; a refusal is `{error}` with a sentence. A change of a training dispatches `trainings-changed` and `workflows-changed` in the browser.
+
+| Request | Effect |
+|---|---|
+| `GET /api/trainings` | `{trainings}`: the person's newest first, then the predefined; each its `training.json` with `builtin`, `folder`, `workflowId`, `nodeId`, `agentId`, `model`, `models`, `rounds`, `marks`, `agentName`, `workflowName`, `outdated`, `inUse`, and `line` |
+| `GET /api/trainings?workflow=<id>` | The same, of one workflow |
+| `GET /api/trainings/<id>` | The entry, with `matters` per problem and `versions` (numbers) |
+| `POST /api/trainings` | `{name?, setup}`, or `{from, name?}` to copy one as a new set-up: 201 `{id}`; 400 with the set-up's first problem |
+| `PUT /api/trainings/<id>` | `{setup, name?}`: `{ok}`; 409 once started; 403 for a predefined one |
+| `DELETE /api/trainings/<id>` | `{ok}`; 409 while it runs; 403 for a predefined one |
+| `POST /api/trainings/<id>/start` | `{models?}` (a predefined set-up takes its four models here): `{id}` of the training that started, a new one of the person's for a predefined set-up; 409 `{error, missing}` when not ready, in the order the window's button names them |
+| `POST /api/trainings/<id>/stop` | `{ok}`: it stops after the run under way, and the closing measure runs |
+| `POST /api/trainings/<id>/continue` | `{ok}`: a stopped training goes on from its first unfinished step |
+| `GET /api/trainings/<id>/status?signature=<s>` | `{signature, state, now, summary, rounds}`, or `{unchanged: true}` while nothing changed; the window asks every 3 s |
+| `GET /api/trainings/<id>/rounds/<n>` | A finished round's line, with each problem's runs |
+| `GET /api/trainings/<id>/versions/<n>` | `{files, diff}`: the version's files and its diff from version 0 |
+| `GET /api/trainings/<id>/runs/<round>/<problem>/<i>/trace` | `{events}` |
+| `GET /api/problem-sets` | `{sets}`: each with `slug`, `name`, `kind`, `arrives`, `builtin`, `folder`, its problems, and `problem`, the first problem of a set that does not read |
+| `GET /api/problem-sets/<slug>` | The set, with each problem's text and files |
+
+`GET /api/workflows` gives each workflow its `trainings` (their entries) and `trainedFor` (the keys of the models its trainings in use were made for). `DELETE /api/workflows/<id>` deletes the person's trainings of it, and is refused while one of them runs. The server starts the trainer with itself, resumes the trainings found running, and closes it when it stops or resets the home.
+
+**Storage**, in the LittleWhale home folder:
+
+- `trainings/<id>/`: one training. `training.json` is its sheet; once Train is pressed its set-up never changes. Beside it, `problems/` and `base/` (the problem set and the place as they were), `reference/` (the reference's runs and each problem's matters), `versions/<n>/`, `rounds.jsonl`, `runs/`, `adjuster/` (the adjuster's folder and session), and `closing/` with `closing.json` (the closing measure's runs and result).
+- `problem-sets/<folder>/`: the person's problem sets, with the structure [`../problem-sets/README.md`](../problem-sets/README.md) gives.
+
 ## Runs
 
 The Runs view lists the workflows, each with a green play button; a dot pulses green on a workflow with a run in progress, and turns amber while that run is paused. Opening a workflow shows its **run window**:
@@ -546,7 +595,7 @@ The server saves icon positions and ordered favorites in `~/.littlewhale/desktop
 | `PUT /api/harnesses/order` | Reorders the harnesses from `{"ids": [...]}` |
 | `GET /api/providers/status` | Returns `{"<id>": {"online", "models", "reason"}}`: `online` is `true` for a connected provider, `false` for one that is not, and `null` for one LittleWhale cannot check yet; `models` is how many models it lists, or `null`; `reason` says why it is not online (`no-key`, `no-url`, `key-rejected`, `http-<status>`, `unreachable`, `unchecked`), or `null` |
 
-Providers are stored in `~/.littlewhale/providers.json`, readable only by the user, because it holds the API keys in plain text. Agents are stored in `~/.littlewhale/agents.json`, swarms in `~/.littlewhale/swarms.json`, harnesses in `~/.littlewhale/harnesses.json`, and workflows in `~/.littlewhale/workflows.json`.
+Providers are stored in `~/.littlewhale/providers.json`, readable only by the user, because it holds the API keys in plain text. Agents are stored in `~/.littlewhale/agents.json`, swarms in `~/.littlewhale/swarms.json`, harnesses in `~/.littlewhale/harnesses.json`, and workflows in `~/.littlewhale/workflows.json`. Trainings are kept in `~/.littlewhale/trainings/` and the person's problem sets in `~/.littlewhale/problem-sets/` ([Agent training](#agent-training)).
 
 Positions are in pixels from the top-left corner. An icon that would fall outside a smaller viewport is shown at the nearest edge, and its saved position is kept.
 

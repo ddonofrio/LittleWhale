@@ -1,13 +1,13 @@
 # LittleWhale user guide
 
-This guide explains how to use LittleWhale from its Web interface: how to start it, connect a model, build a workflow (by hand or with the Workflow Wizard), run it, read what happened, and have teams of agents work a Kanban board. It is written for people who use LittleWhale. Developers who embed the engine or change the code should read [`engine/README.md`](../engine/README.md) and [`web/README.md`](../web/README.md) instead, and the rules for changing that code in [`engine/DEVELOPMENT.md`](../engine/DEVELOPMENT.md) and [`web/DEVELOPMENT.md`](../web/DEVELOPMENT.md).
+This guide explains how to use LittleWhale from its Web interface: how to start it, connect a model, build a workflow (by hand or with the Workflow Wizard), run it, read what happened, have teams of agents work a Kanban board, and train an agent for the model it runs on. It is written for people who use LittleWhale. Developers who embed the engine or change the code should read [`engine/README.md`](../engine/README.md) and [`web/README.md`](../web/README.md) instead, and the rules for changing that code in [`engine/DEVELOPMENT.md`](../engine/DEVELOPMENT.md) and [`web/DEVELOPMENT.md`](../web/DEVELOPMENT.md).
 
 To change this guide, read [DEVELOPMENT.md](DEVELOPMENT.md): which page a change updates, and how the guide is written.
 
 ## Start here
 
 1. [Quick start](quick-start.md): install, open the desktop, connect a provider, and run your first workflow in a few minutes.
-2. [Concepts](concepts.md): the words LittleWhale uses (prompt, tool, agent, swarm, harness, workflow, run, environment, board, ticket) and how they fit together.
+2. [Concepts](concepts.md): the words LittleWhale uses (prompt, tool, agent, swarm, harness, workflow, run, environment, board, ticket, training) and how they fit together.
 
 ## The interface, element by element
 
@@ -22,6 +22,7 @@ To change this guide, read [DEVELOPMENT.md](DEVELOPMENT.md): which page a change
 | [Workflows](workflows.md) | The canvas: harness and user nodes, the start, arrows, and end users |
 | [Workflow Wizard](workflow-wizard.md) | Building a complete workflow from a goal with an agent |
 | [Kanban boards](boards.md) | Boards whose teams take stories column by column: the Kanban view, the board's window, tickets, the teams, the human in the loop, settings, and what a board writes |
+| [Agent training](agent-training.md) | Training one agent of a workflow for one model: the set-up, the one button, what happens when you press Train, the sheet, when a training applies, its marks, and problem sets |
 | [Self-Improvement](self-improvement.md) | The predefined board on which LittleWhale's own teams improve its code, each story waiting for your approval |
 | [Pull requests](pull-requests.md) | Changes agents given the pull request tools publish for your review: where their branches and records are, how to review and merge them with git, how their states follow, and their options |
 | [Runs](runs.md) | Launching a run, its environment and log group, and the run canvas: journal, workflow, properties, approvals, questions, file changes |

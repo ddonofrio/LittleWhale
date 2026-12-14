@@ -15,6 +15,7 @@ Each line is taken from the module's first comment, or from its code where it ha
 | [`index.html`](index.html) | The page: the wallpaper's canvas, the desktop, the two stylesheets, and the two modules that start everything, `wallpaper.js` and `desktop.js` |
 | [`desktop.css`](desktop.css) | The palette ([Palette](../README.md#palette)) and the look of icons, windows, and views |
 | [`boards.css`](boards.css) | The look of the Kanban view, a board's window, a ticket's window, and a board's settings |
+| [`training.css`](training.css) | The look of the Agent training view and a training's window |
 | [`wallpaper.js`](wallpaper.js) | The desktop wallpaper: `assets/LittleWhale.svg` as animated ASCII on a canvas |
 | `assets/` | The LittleWhale artwork: the mascot and the logos ([Brand assets](../README.md#brand-assets)) |
 
@@ -88,6 +89,16 @@ Each line is taken from the module's first comment, or from its code where it ha
 | [`board-client.js`](board-client.js) | What the Kanban windows ask of the server, and the polling of a board's tickets |
 | [`self-improvement.js`](self-improvement.js) | The Self-Improvement desktop icon, which opens its board and says when the board is at work |
 
+### Agent training
+
+| File | What it holds |
+|---|---|
+| [`trainings.js`](trainings.js) | The Agent training view: New Training, the person's trainings, the predefined ones, each with its line and status dot; and the desktop icon's action |
+| [`training-window.js`](training-window.js) | A training's window: the cards of its set-up, the preview with the one button, the live panel while it trains, and the frozen sheet |
+| [`training-display.js`](training-display.js) | What the view and the window show, as plain functions without DOM: what the button says is missing, the preview, a training's line (which the server writes with it too), the charts, the rounds, and the sheet's sentences |
+| [`training-mark.js`](training-mark.js) | The dumbbell marks, drawn: what is trained, on tiles and in an agent's window, and the yellow one beside a model a workflow has no training for |
+| [`training-mark-rule.js`](training-mark-rule.js) | The rule of the marks, without DOM: whether a workflow is trained for a model, what an agent or a workflow is trained for, a workflow's trainings, and what its delete asks |
+
 ### Rules shared with the server
 
 These modules touch no page; [`../server.mjs`](../server.mjs) or its modules import them too.
@@ -104,6 +115,7 @@ These modules touch no page; [`../server.mjs`](../server.mjs) or its modules imp
 | [`board.js`](board.js) | A Kanban board's rules: a definition checked, and every change to its tickets decided by `apply` |
 | [`provider-catalog.js`](provider-catalog.js) | The inference providers DeepSeek Harness supports |
 | [`reasoning-effort.js`](reasoning-effort.js) | The scale of reasoning-effort levels and the level a model starts at |
+| [`model-key.js`](model-key.js) | A model's key, vendor and id without the provider: what makes two listed models one model, and matches a training to its model |
 | [`favorites.js`](favorites.js) | The locations that can be favorites, their groups, and the default favorites |
 
 ## Adding a module
