@@ -199,11 +199,11 @@ export function arrivalProblem({ board, arrives, workflow, nodeId }) {
 /** A version with the run's settings laid over its place options where it sets them, so it changes none of them. */
 function settledVersion(version) {
   if (!version) return version;
-  const place = structuredClone(version.options?.place ?? {});
+  const place = structuredClone(version.options ?? {});
   for (const [featureId, values] of Object.entries(RUN_SETTINGS)) {
     for (const [optionId, value] of Object.entries(values)) if (place[featureId] && Object.hasOwn(place[featureId], optionId)) place[featureId][optionId] = value;
   }
-  return { ...version, options: { ...version.options, place } };
+  return { ...version, options: place };
 }
 
 /** A harness with the run's settings over its options. */

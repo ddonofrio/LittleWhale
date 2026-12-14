@@ -166,7 +166,7 @@ export function createRunNodes({
     // A board's run offers its team the board's tools; any other run opens as it always did. A version may name them,
     // so its check knows them by the same declarations the node is offered.
     const tools = run.board && clientTools ? await clientTools.declarations(run) : [];
-    const trained = trainings.size ? applyTrainings({ workflowId: run.workflowId, ...asItIs, workflowModel, listings, trainings, library: await toolLibrary(), engine, clientTools: tools.map((tool) => tool.name) }) : null;
+    const trained = trainings.size ? applyTrainings({ workflowId: run.workflowId, ...asItIs, workflowModel, listings, trainings, library: await toolLibrary(), engine, clientTools: tools.map((tool) => tool.name), prompts: saved.prompts ?? new Map() }) : null;
     const refused = trained?.refused ?? [];
     if (trained?.applied.length) {
       // A board's run opens its harness with the board's options, whatever a version says (runs-api.mjs).

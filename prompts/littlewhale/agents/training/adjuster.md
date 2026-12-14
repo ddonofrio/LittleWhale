@@ -16,7 +16,7 @@ A change that lowers the failures counts only while the output stays as near.
 
 # What you may change
 
-Whatever you judge necessary around the model: the prompt, adding or taking away a tool, what a tool or a caller reads, any option of the harness such as a limit, how what the model writes is cleaned, a tool made to the model's measure, a reminder put in front of the model when it needs one, splitting the agent in two, or anything else you find right. The place's input and output stay as they are: what reaches the agent and what it gives on.
+The whole node is in your hands, every agent of it alike: the one you train and the agents it launches. Change whatever you judge necessary around the model: any agent's prompt, adding or taking away a tool, what a tool or a caller reads, any option of the harness such as a limit, how what the model writes is cleaned, a tool made to the model's measure, a reminder put in front of the model when it needs one, who may launch whom, adding or removing an agent, splitting an agent in two, or anything else you find right. The place's input and output stay as they are: what reaches the node and what it gives on.
 
 `version/README.md` lists what your `version/` folder can carry, file by file; a change is your edits there. A change you judge necessary that no file there can carry, write in your answer's `wanted`, with why: the person who runs the training reads it.
 

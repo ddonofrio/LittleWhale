@@ -173,14 +173,15 @@ A version that wins is measured again on as many more runs before it becomes the
 
 ### What the adjuster may change
 
-The adjuster works in a folder of its own: the place as it is (the workflow, the agent, its helpers, its tools as the model reads them, every option of the harness), the problems trained on with the reference's outputs and traces, and each round's runs with their judgements, failures and traces, the model's reasoning included. It edits the version: a folder of files, each one lever, listed for it in its own README:
+The whole node the agent works in is in the adjuster's hands, every agent of it alike: the agent trained and the agents it launches. Only what reaches the node and what it gives on stay as they are.
 
-- the agent's whole prompt, as a text of its own (the prompt library is never changed);
-- what callers read about the agent, the tools it is given, its reasoning effort and its sampling;
-- every option of the harness, for the whole place or for this agent alone;
-- which agents it may launch, how many at once and in all, and its access to the swarm's memories;
-- helpers it splits off: new agents of its swarm that it launches, while it stays the lead and its place keeps its input and its output;
-- each tool's description and its parameters' descriptions as this agent reads them, reminders of its own at chosen moments, rules that clean what the model writes, and tools made to the model's measure that run one of its tools under another name (the harness features **Tool texts**, **Reminders**, **Output sanitizer**, and **Tool aliases**: [Harnesses](harnesses.md)).
+The adjuster works in a folder of its own: the place as it is (the workflow, which agent is trained, every tool the node's agents are offered as the model reads it, a board's own tools included when the problems arrive on one, every option of the harness), the problems trained on with the reference's outputs and traces, and each round's runs with their judgements (each matter's text beside its class, and the judge's remark), failures and traces, the model's reasoning included. It edits the version: the node as a folder of files, each one lever, listed for it in its own README:
+
+- every option of the harness for the whole node, and which agents may be launched, how many at once and in all;
+- one folder per agent, the same files for each, whether the agent was there or is new: its whole prompt, as a text of its own (the prompt library is never changed); its name, what callers read about it, the tools it is given, its reasoning effort and sampling, its access to the swarm's memories, and its own values of the options set per agent; each tool's description and its parameters' descriptions as this agent reads them, reminders of its own at chosen moments, rules that clean what its model writes, and tools made to the model's measure that run one of its tools under another name (the harness features **Tool texts**, **Reminders**, **Output sanitizer**, and **Tool aliases**: [Harnesses](harnesses.md));
+- the node's shape: an agent's folder deleted takes it out, a folder added adds an agent, launched by the others, and an agent can be split into two that together do its work. An agent that starts with the node keeps its folder, since it takes the node's input and gives its output.
+
+An agent whose files are left as they were runs as saved. The version applies only when the workflow runs the trained agent on the trained model; with another model every agent runs as saved. The workflow's other nodes and its arrows are not in the version.
 
 It keeps one conversation for the whole training: after each round it is called again with a note of what the round gave on the problems trained on. A change it judges necessary that no file can make, it writes down as what it wanted, and the sheet shows it.
 

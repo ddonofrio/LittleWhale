@@ -200,7 +200,8 @@ test("a trained agent with its own model runs on the run's model, the reference 
   const place = messagePlace(provider, { tools: [TOOLS.read], ownModel: true });
   const problem = { title: "Work", text: "Do the work.", folder: null };
   const reference = await inPlace({ runtime: runtimeOf(provider), place, model: runModel(provider), reasoning: true, problem, arrives: message, folder: join(root, "reference", "1") });
-  const version = { ...startVersion({ agent: place.agents[0], swarm: place.swarms[0], harness: place.harness, prompts: place.prompts, model: null }), prompt: "You work, trained." };
+  const version = startVersion({ agentId: place.agents[0].id, ...place });
+  version.agents[Object.keys(version.agents)[0]].prompt = "You work, trained.";
   const training = { id: randomUUID(), name: "Invented training" };
   const trained = await inPlace({ runtime: runtimeOf(provider), place, model: runModel(provider), candidate: { training, version }, problem, arrives: message, folder: join(root, "runs", "1") });
   for (const result of [reference, trained]) {
@@ -208,7 +209,7 @@ test("a trained agent with its own model runs on the run's model, the reference 
   }
   assert.deepEqual(trained.trainings.applied.map((item) => item.trainingId), [training.id]);
   // What the trainer sets for every run, which no model reads, holds over a version that copied the place's value.
-  assert.equal(version.options.place["offline-wait"].offlineWait, 0);
+  assert.equal(version.options["offline-wait"].offlineWait, 0);
   for (const result of [reference, trained]) assert.equal(result.definition.options["offline-wait"].offlineWait, null, "a provider that goes away is waited for");
   assert.deepEqual(reference.trainings.applied, []);
   const models = conversation().map((request) => request.body.model);

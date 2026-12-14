@@ -21,11 +21,12 @@ const MODELS = { trained: model("small", "Invented Small"), reference: model("st
 const FAKE_ENGINE = { options: () => [], presets: () => [], tools: () => [], check: () => ({ ok: true, problems: [] }), sessions: async () => [], removeSession: async () => {} };
 const GENERAL = ["You make what is asked in the folder you are given. Check every file you wrote before you finish. Make it better, at level 1 2 3 4 5 6 7 8. A fluke. Add a note."];
 
-/** The place's items: one agent leading its node, in a workflow from the user to it. */
+/** The place's items: one agent leading its node, with a collaborator it launches, in a workflow from the user to it. */
 function placeItems() {
-  const agent = { id: randomUUID(), name: "Lamp maker", description: "", toolDescription: "Makes what is asked.", models: [], prompts: [{ text: "You make what is asked, in the folder you are given." }], tools: ["vendor/deepseek-harness/files/read.json"] };
+  const agent = { id: randomUUID(), name: "Lamp maker", description: "", toolDescription: "Makes what is asked.", models: [], prompts: [{ text: "You make what is asked, in the folder you are given." }], tools: ["vendor/deepseek-harness/files/read.json", "littlewhale/agents/subagent.json"] };
+  const tester = { id: randomUUID(), name: "Lamp tester", description: "", toolDescription: "Checks what was made.", models: [], prompts: [{ text: "You check what was made." }], tools: ["vendor/deepseek-harness/files/read.json"] };
   const memory = { fullContext: "none", compactedContext: "none", dialogue: "none", episodic: "none", plans: "none" };
-  const swarm = { id: randomUUID(), name: "Solo", agents: [{ agentId: agent.id, startOnLaunch: true, memory }], switchModel: false, switchEffort: false, subagents: { enabled: false, agentIds: [], parallel: 1, serial: 4 }, messaging: false };
+  const swarm = { id: randomUUID(), name: "Solo", agents: [{ agentId: agent.id, startOnLaunch: true, memory }, { agentId: tester.id, startOnLaunch: false, memory }], switchModel: false, switchEffort: false, subagents: { enabled: true, agentIds: [tester.id], parallel: 1, serial: 4 }, messaging: false };
   const harness = { id: randomUUID(), name: "Maker", swarmIds: [swarm.id], options: {}, agentOptions: {} };
   const workflow = {
     id: randomUUID(),
@@ -40,7 +41,7 @@ function placeItems() {
       { from: "h", to: "u" },
     ],
   };
-  return { workflows: [workflow], harnesses: [harness], swarms: [swarm], agents: [agent], prompts: new Map() };
+  return { workflows: [workflow], harnesses: [harness], swarms: [swarm], agents: [agent, tester], prompts: new Map() };
 }
 
 /** A problem set of two lamps in the home: the desk lamp trained on, the porch lamp kept aside. */
@@ -62,12 +63,17 @@ const indexOf = (folder) => Number(basename(folder));
 /** A run's score: the reference does every matter; a version its level, one more on every second run (the noise). */
 function defaultScore({ candidate, folder }) {
   if (!candidate) return MATTERS;
-  return Math.min(MATTERS, levelOf(candidate.version.prompt) + (indexOf(folder) % 2 === 0 ? 1 : 0));
+  return Math.min(MATTERS, levelOf(leadPrompt(candidate.version)) + (indexOf(folder) % 2 === 0 ? 1 : 0));
 }
 
-/** Writes the trained agent's prompt in the adjuster's version/. */
-async function edit(folder, prompt) {
-  await writeFile(join(folder, "version", "prompt.md"), prompt);
+/** The folders of the place's agents in a version. */
+const LEAD = "lamp-maker";
+const TESTER = "lamp-tester";
+/** The trained agent's prompt in a version. */
+const leadPrompt = (version) => version.agents[LEAD].prompt;
+/** Writes an agent's prompt, the trained agent's by default, in the adjuster's version/. */
+async function edit(folder, prompt, agent = LEAD) {
+  await writeFile(join(folder, "version", "agents", agent, "prompt.md"), prompt);
 }
 const BASE_PROMPT = "You make what is asked, in the folder you are given.";
 const answer = { reason: "The model stops early.", expect: "More of the work is done." };
@@ -185,7 +191,8 @@ test("the adjuster's folder holds no problem kept aside", async (t) => {
   assert.ok(seen.has("problems/desk/problem.md"));
   assert.ok(seen.has("problems/desk/reference-1/output.md"));
   assert.ok(seen.has("rounds/0/desk/1/judgement.md"));
-  assert.ok(seen.has("version/prompt.md"));
+  assert.ok(seen.has("version/agents/lamp-maker/prompt.md"));
+  assert.ok(seen.has("version/agents/lamp-tester/prompt.md"), "the collaborator's files are the adjuster's to edit");
   assert.ok(seen.has("place/agent.md"));
   for (const [path, text] of seen) {
     assert.doesNotMatch(path, /porch/, path);
@@ -237,7 +244,7 @@ test("a refused change goes back on the same session", async (t) => {
   assert.equal(line.version, 1);
   assert.deepEqual(line.flags, [{ type: "word", words: "porch" }]);
   assert.equal(line.refused.length, 1);
-  assert.match(await readFile(join(s.dir, "versions", "1", "prompt.md"), "utf8"), /level 6/);
+  assert.match(await readFile(join(s.dir, "versions", "1", "agents", LEAD, "prompt.md"), "utf8"), /level 6/);
 });
 
 const SOFTWARE = "1e0a0240-0000-4000-8000-000000000001";
@@ -256,7 +263,7 @@ async function softwareBoard(id, items) {
 /** An adjuster that gives the agent an alias of the board's board_read. */
 const boardAliasAdjuster = async (input) => {
   const alias = { name: "look_at_board", description: "Look at the board.", parameters: { type: "object", properties: {} }, calls: "board_read", arguments: {}, replaces: false };
-  await writeFile(join(input.folder, "version", "tool-aliases.json"), JSON.stringify([alias]));
+  await writeFile(join(input.folder, "version", "agents", LEAD, "tool-aliases.json"), JSON.stringify([alias]));
   return answer;
 };
 
@@ -271,7 +278,7 @@ test("a change whose alias calls a board's tool is taken when the problems arriv
 
   const asMessage = await setUp(t, { setup: { rounds: 1 }, adjust: boardAliasAdjuster });
   await asMessage.run();
-  assert.match(asMessage.calls.adjuster[1].message, /the tool alias "look_at_board" calls board_read, which the trained agent does not have/);
+  assert.match(asMessage.calls.adjuster[1].message, /the tool alias "look_at_board" calls board_read, which Lamp maker does not have/);
 });
 
 test("the same folder twice ends the round with no change", async (t) => {
@@ -308,7 +315,7 @@ test("a win becomes the best only once confirmed on more runs", async (t) => {
   const s = await setUp(t, {
     setup: { rounds: 2, patience: 5 },
     // Round 1's version wins its first runs and loses on the runs that confirm; round 2's wins on both.
-    score: (input) => (input.candidate && /fluke/.test(input.candidate.version.prompt) && indexOf(input.folder) > 2 ? 0 : defaultScore(input)),
+    score: (input) => (input.candidate && /fluke/.test(leadPrompt(input.candidate.version)) && indexOf(input.folder) > 2 ? 0 : defaultScore(input)),
     adjust: async (input, call) => {
       await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level ${call === 1 ? "3. A fluke." : "7."}\n`);
       return answer;
@@ -333,7 +340,7 @@ test("every round starts from the best", async (t) => {
   const s = await setUp(t, {
     setup: { rounds: 3, patience: 5 },
     adjust: async (input, call) => {
-      versions.push(await readFile(join(input.folder, "version", "prompt.md"), "utf8"));
+      versions.push(await readFile(join(input.folder, "version", "agents", LEAD, "prompt.md"), "utf8"));
       await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level ${[1, 7, 5][call - 1]}.\n`);
       return answer;
     },
@@ -342,7 +349,7 @@ test("every round starts from the best", async (t) => {
   assert.equal(versions[0], BASE_PROMPT, "round 1 starts from version 0");
   assert.equal(versions[1], BASE_PROMPT, "round 2 starts from version 0: round 1 lost");
   assert.match(versions[2], /level 7/, "round 3 starts from round 2's version, the best");
-  assert.match(await readFile(join(s.dir, "versions", "1", "prompt.md"), "utf8"), /level 1/, "a candidate that lost stays in versions/");
+  assert.match(await readFile(join(s.dir, "versions", "1", "agents", LEAD, "prompt.md"), "utf8"), /level 1/, "a candidate that lost stays in versions/");
 });
 
 test("it stops after the rounds without gain", async (t) => {
@@ -405,7 +412,7 @@ test("best is version 0: no gain, nothing applied", async (t) => {
 test("a gain that does not hold on fresh runs is not applied", async (t) => {
   const s = await setUp(t, {
     setup: { rounds: 1 },
-    score: (input) => (input.folder.split(sep).join("/").includes("closing/") && input.candidate && /level 7/.test(input.candidate.version.prompt) ? 2 + (indexOf(input.folder) % 2 === 0 ? 1 : 0) : defaultScore(input)),
+    score: (input) => (input.folder.split(sep).join("/").includes("closing/") && input.candidate && /level 7/.test(leadPrompt(input.candidate.version)) ? 2 + (indexOf(input.folder) % 2 === 0 ? 1 : 0) : defaultScore(input)),
     adjust: async (input) => {
       await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level 7.\n`);
       return answer;
@@ -527,10 +534,11 @@ test("status answers unchanged until something changes, and says what is happeni
   assert.equal(nowText({ round: 3, problem: "A desk lamp", run: 2, of: 3, role: "trained" }), "Round 3 · A desk lamp · run 2 of 3 · the model under training");
 });
 
-test("what a change adds: new prompt lines and new string values, not the files' keys", () => {
-  const base = { prompt: "One.\nTwo.", agent: { toolDescription: "Old.", tools: ["a"], effort: null, sampling: {} }, options: { agent: {}, place: {} }, swarm: { launches: [], parallel: 1, serial: 4, memory: {} }, helpers: {} };
-  const next = { ...base, prompt: "One.\nNew line.\nTwo.", agent: { ...base.agent, toolDescription: "New." }, options: { agent: {}, place: { notes: { text: "Said once." } } } };
-  assert.deepEqual(addedTexts(base, next), ["New line.", "New.", "Said once."]);
+test("what a change adds: new prompt lines of every agent and new string values, not the files' keys", () => {
+  const agent = (prompt, toolDescription) => ({ prompt, agent: { name: "A", toolDescription, tools: ["a"], effort: null, sampling: {}, memory: {}, options: {} }, toolTexts: {}, reminders: [], sanitizer: [], aliases: [] });
+  const base = { options: {}, swarm: { launches: [], parallel: 1, serial: 4 }, agents: { lead: agent("One.\nTwo.", "Old."), helper: agent("Help.", "Helps.") } };
+  const next = { ...base, options: { notes: { text: "Said once." } }, agents: { lead: agent("One.\nNew line.\nTwo.", "New."), helper: agent("Help.\nHelp well.", "Helps.") } };
+  assert.deepEqual(addedTexts(base, next), ["New line.", "Help well.", "Said once.", "New."]);
   assert.deepEqual(addedTexts(base, base), []);
 });
 
@@ -543,4 +551,87 @@ test("a trace written out for reading names each session, step, call and result"
     { sessionId: "a", type: "tool/result", data: { message: { isError: true, content: [{ type: "text", text: "No such file." }] } } },
   ]);
   assert.equal(text, '# Lamp maker\n\n## Step 1\n\nReasoning:\nI should read.\n\nText:\nReading.\n\nCall read: {"file_path":"a"}\n\nResult (error):\nNo such file.\n');
+});
+
+test("a round whose change touches only a collaborator's prompt is a change: it is measured, and its diff shows that file", async (t) => {
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    adjust: async (input) => {
+      await edit(input.folder, "You check what was made, twice: once as it was asked, once as it works.\n", TESTER);
+      return answer;
+    },
+  });
+  await s.run();
+  const [, line] = await s.rounds();
+  assert.equal(line.version, 1);
+  assert.equal(line.noChange, undefined);
+  assert.deepEqual(line.refused, []);
+  assert.match(line.change.diff, /^--- a\/agents\/lamp-tester\/prompt\.md\n\+\+\+ b\/agents\/lamp-tester\/prompt\.md\n/);
+  assert.doesNotMatch(line.change.diff, /lamp-maker/);
+  assert.equal(placeCalls(s.calls, "runs/1/").length, 4, "the change is measured");
+  assert.match(placeCalls(s.calls, "runs/1/")[0].candidate.version.agents[TESTER].prompt, /twice/);
+});
+
+test("a collaborator's change that names one problem is caught by the guard, as the trained agent's is", async (t) => {
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    adjust: async (input, call) => {
+      await edit(input.folder, call === 1 ? "You check what was made.\nCheck the porch.\n" : "You check what was made, twice.\n", TESTER);
+      return answer;
+    },
+  });
+  await s.run();
+  assert.match(s.calls.adjuster[1].message, /^Your change was not taken:\n- Your change names something particular to the problems: 'porch'/);
+  const [, line] = await s.rounds();
+  assert.deepEqual(line.flags, [{ type: "word", words: "porch" }]);
+  assert.equal(line.version, 1);
+});
+
+test("a collaborator's change that breaks an item check is refused with a sentence that names the collaborator", async (t) => {
+  const alias = { name: "run_lamp", description: "Run the lamp.", parameters: { type: "object", properties: {} }, calls: "bash", arguments: {}, replaces: false };
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    adjust: async (input, call) => {
+      if (call === 1) await writeFile(join(input.folder, "version", "agents", TESTER, "tool-aliases.json"), JSON.stringify([alias]));
+      return { ...answer, wanted: "Nothing more." };
+    },
+  });
+  await s.run();
+  assert.match(s.calls.adjuster[1].message, /version\/agents\/lamp-tester\/tool-aliases\.json: the tool alias "run_lamp" calls bash, which Lamp tester does not have/);
+});
+
+test("the adjuster's folder shows a board's tools as the model reads them, beside the library's", async (t) => {
+  let seen;
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    arrives: { on: "board", board: SOFTWARE, column: "refinement", type: "story" },
+    readBoard: softwareBoard,
+    adjust: async (input) => {
+      seen = await allFiles(input.folder);
+      return { ...answer, wanted: "Nothing yet." };
+    },
+  });
+  await s.run();
+  assert.ok(seen.has("place/tools/read.md"));
+  assert.ok(seen.has("place/tools/subagent.md"));
+  for (const tool of ["board_read", "ticket_create", "ticket_note", "ticket_finish", "ticket_ask"]) assert.ok(seen.has(`place/tools/${tool}.md`), tool);
+  const page = seen.get("place/tools/ticket_create.md");
+  assert.match(page, /^# ticket_create\n\nCreate a ticket in your own column, under your story, written as a user story\./);
+  assert.match(page, /"accepted": \{\n\s+"type": "string",\n\s+"description": "What the user can do or see when it is done\."/);
+});
+
+test("a run's judgement for the adjuster gives each matter's text beside its class, and the remark", async (t) => {
+  let seen;
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    adjust: async (input) => {
+      seen = await allFiles(input.folder);
+      return { ...answer, wanted: "Nothing yet." };
+    },
+  });
+  await s.run();
+  const judgement = seen.get("rounds/0/desk/1/judgement.md");
+  assert.match(judgement, /\n1\. whole: Matter 1\n/);
+  assert.match(judgement, /\n8\. none: Matter 8\n/);
+  assert.match(judgement, /Remark: It does less\./);
 });

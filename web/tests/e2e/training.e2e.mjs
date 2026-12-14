@@ -107,8 +107,8 @@ test("two rounds on the scripted model, the judge marking round 2 above the band
   const adjuster = (request) => {
     const { said, steps } = turnOf(request);
     const line = said.includes("Round 1 is measured") ? GAIN : NO_GAIN;
-    if (steps === 0) return call("read", { file_path: "version/prompt.md" });
-    if (steps === 1) return call("write", { file_path: "version/prompt.md", content: `${BASE_PROMPT}\n${line}\n` });
+    if (steps === 0) return call("read", { file_path: "version/agents/namer/prompt.md" });
+    if (steps === 1) return call("write", { file_path: "version/agents/namer/prompt.md", content: `${BASE_PROMPT}\n${line}\n` });
     return call("structured_output", { reason: "The model stops after a part or two.", expect: "It names more parts." });
   };
   const routes = { "invented-small": trained, "invented-other": () => say("Parts: A."), "invented-judge": judge, "invented-adjuster": adjuster };
@@ -152,7 +152,7 @@ test("two rounds on the scripted model, the judge marking round 2 above the band
   assert.equal(training.summary.best, 2);
   assert.equal(training.summary.closing.shown, true, "shown on fresh runs");
   assert.equal(training.applied, true);
-  assert.match(await readFile(join(home, "trainings", id, "versions", "2", "prompt.md"), "utf8"), new RegExp(GAIN));
+  assert.match(await readFile(join(home, "trainings", id, "versions", "2", "agents", "namer", "prompt.md"), "utf8"), new RegExp(GAIN));
 
   // The next run of the workflow: with the trained model, the agent runs as trained; with another, as it is.
   const trainings = await trainingsThatApply(home, items);

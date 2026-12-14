@@ -4,10 +4,12 @@
 // model's key (public/model-key.js) is looked up in the index of trainings that apply (training-store.mjs). Its
 // version (training-version.mjs) is applied to copies of the items: the saved items are never changed, and with any
 // other model nothing is found, so the agent runs as it is. A version that no longer validates is not applied, and a
-// warn note says why. Several trainings in one node each bring only what their version changes of the place (its
-// options, its swarm's launches and limits); a change another training applied first sets otherwise is refused. The
-// effort and sampling a version gives its agents are set on the definition by `finish`, for those agents only; the
-// version's tool texts, reminders, sanitizer rules and tool aliases are its agent's own options (`applyVersion`). A
+// warn note says why. A version holds the trained agent's node whole (training-version.mjs): it applies to the trained
+// agent and to each agent of its swarm it changes, adds or takes out, and leaves every other as saved. Several
+// trainings in one node each bring only what their version changes of the place (its options, its swarm's launches and
+// limits, its agents); a change another training applied first sets otherwise is refused. The effort and sampling a
+// version gives its agents are set on the definition by `finish`, for those agents only; the version's tool texts,
+// reminders, sanitizer rules and tool aliases are each agent's own options (`applyVersion`). A
 // person's runs and a training's runs go through this one path (run-nodes.mjs), so what was measured is what runs.
 // Every function here is pure but `trainingsThatApply` and `toolLibrary`, which read the home and the repository.
 import { join } from "node:path";
@@ -18,7 +20,7 @@ import { optionProblems, toAgentFields } from "./item-checks.mjs";
 import { modelKey } from "./public/model-key.js";
 import { allTools } from "./tool-library.mjs";
 import { indexKey, listTrainings, trainingDir, trainingIndex } from "./training-store.mjs";
-import { applyVersion, checkApplied, checkVersion, readVersion } from "./training-version.mjs";
+import { agentChanges, applyVersion, checkApplied, checkVersion, readVersion } from "./training-version.mjs";
 
 /**
  * The model an agent runs on in a harness, or null: its own first model; else, for an agent that never starts on
@@ -51,7 +53,7 @@ export function subagentModelOf(harness) {
 /**
  * The place's items with the trainings that apply to them: for each agent of the node's swarms, the training of
  * `(workflowId, agent, the key of the model it runs on)` in `trainings`, its version applied to copies of the items.
- * The trained agent's copy names the model it runs on, so its helpers run on it too. A version brings only what it
+ * The trained agent's copy names the model it runs on, so the agents a version adds run on it too. A version brings only what it
  * changes of the place as given: the place options whose values differ from the harness's, the launches it adds or
  * drops, and the swarm's limits it sets otherwise; what other trainings of the node applied before it stays. A
  * version whose entry has problems, that `checkVersion` refuses, that sets otherwise what a training applied before it
@@ -74,12 +76,14 @@ export function subagentModelOf(harness) {
  * @param {{ check: (definition: object) => { problems: object[] } }} input.engine  checks a version's options
  * @param {string[]} [input.clientTools]  the names of the tools the client offers the run, such as a board's: a tool
  *   alias of a version may call one
+ * @param {Map<string, string | null>} [input.prompts]  the prompt library's texts the agents use: an agent whose folder
+ *   holds what it has runs as saved
  * @returns {{ harness: object, swarms: object[], agents: object[], toolIds: Map<string, string>,
  *   finish: (definition: object) => object, notes: { level: string, text: string }[],
  *   applied: { trainingId: string, agentId: string, modelKey: string }[],
  *   refused: { trainingId: string, agentId: string, modelKey: string, problems: string[] }[] }}
  */
-export function applyTrainings({ workflowId, harness, swarms, agents, toolIds, workflowModel = null, listings = {}, trainings, library, engine, clientTools = [] }) {
+export function applyTrainings({ workflowId, harness, swarms, agents, toolIds, workflowModel = null, listings = {}, trainings, library, engine, clientTools = [], prompts = new Map() }) {
   const notes = [];
   const applied = [];
   const refused = [];
@@ -106,28 +110,27 @@ export function applyTrainings({ workflowId, harness, swarms, agents, toolIds, w
       continue;
     }
     const swarm = harness.swarmIds.map((id) => swarms.find((item) => item.id === id)).find((item) => item?.agents.some((member) => member.agentId === agent.id));
-    const versionProblems = checkVersion(found.version, { toolPaths, members: swarm.agents.map((member) => member.agentId), toolIds: library, clientTools });
+    const versionProblems = checkVersion(found.version, { toolPaths, swarm, agents, toolIds: library, clientTools });
     if (versionProblems.length) {
       refuse(versionProblems);
       continue;
     }
-    const changes = changesOf(found.version, { harness, swarm });
+    const given = { harness, swarms, agents };
+    const moved = agentChanges(found.version, { agentId: agent.id, ...given, prompts, trainingId: found.training.id });
+    const changes = changesOf(found.version, { harness, swarm, moved });
     const clashes = changes.flatMap((change) => {
       const before = set.get(change.key);
-      return before && !isDeepStrictEqual(before.value, change.value) ? [`version/${change.file}: ${change.says} to ${shown(change.value)}, which the training "${before.training}" of ${before.agent}, applied first, sets to ${shown(before.value)}.`] : [];
+      if (!before || isDeepStrictEqual(before.value, change.value)) return [];
+      if (change.key.startsWith("agent ")) return [`version/${change.file}: ${change.says}, which the training "${before.training}" of ${before.agent}, applied first, changes otherwise.`];
+      return [`version/${change.file}: ${change.says} to ${shown(change.value)}, which the training "${before.training}" of ${before.agent}, applied first, sets to ${shown(before.value)}.`];
     });
     if (clashes.length) {
       refuse(clashes);
       continue;
     }
     const named = agent.models.length ? items.agents : items.agents.map((item) => (item.id === agent.id ? { ...item, models: [{ providerId: model.providerId, modelId: model.modelId, name: model.name, vendor: model.vendor, providerName: model.providerName, effort: model.effort }] } : item));
-    const version = rebased(found.version, { given: swarm, current: items.swarms.find((item) => item.id === swarm.id), changes });
-    const next = applyVersion({ ...items, agents: named }, agent.id, version, { trainingId: found.training.id });
-    // The tool that launches is the trained agent's only when its own version launches: launches other trainings
-    // gave the swarm are theirs.
-    if (!found.version.swarm.launches.length && !Object.keys(found.version.helpers ?? {}).length) {
-      next.agents = next.agents.map((item) => (item.id === agent.id ? { ...item, tools: [...new Set(found.version.agent.tools)] } : item));
-    }
+    const version = rebased(found.version, { given: swarm, current: items.swarms.find((item) => item.id === swarm.id), changes, ids: moved.ids });
+    const next = applyVersion({ ...items, agents: named }, agent.id, version, { trainingId: found.training.id, given, prompts });
     const itemProblems = checkApplied(next, agent.id, checks);
     if (itemProblems.length) {
       refuse(itemProblems);
@@ -172,9 +175,12 @@ const launchable = (swarm) => (swarm.subagents?.enabled ? swarm.subagents.agentI
  * What a version changes of the place as given: each place option whose value differs from the harness's, and the
  * swarm's `parallel` and `serial` when they differ from the swarm's; each with the key two versions are compared by.
  */
-function changesOf(version, { harness, swarm }) {
+function changesOf(version, { harness, swarm, moved }) {
   const changes = [];
-  for (const [feature, options] of Object.entries(version.options.place ?? {})) {
+  const folderOf = new Map([...moved.ids].map(([slug, id]) => [id, slug]));
+  for (const id of moved.changed) changes.push({ key: `agent ${id}`, value: version.agents[folderOf.get(id)], file: `agents/${folderOf.get(id)}/`, says: "changes this agent" });
+  for (const id of moved.removed) changes.push({ key: `agent ${id}`, value: null, file: "agents/", says: `takes the agent ${id} out` });
+  for (const [feature, options] of Object.entries(version.options ?? {})) {
     for (const [option, value] of Object.entries(options ?? {})) {
       if (!isDeepStrictEqual(value, harness.options?.[feature]?.[option])) changes.push({ key: `place ${feature}.${option}`, feature, option, value, file: "options.json", says: `place sets ${feature}.${option}` });
     }
@@ -187,18 +193,18 @@ function changesOf(version, { harness, swarm }) {
 
 /**
  * The version as it applies over what the trainings before it applied: its place options only where it changes them,
- * its launches added to and dropped from the swarm's current ones, and the swarm's current limits where it keeps the
- * place's. With nothing applied before it, it applies as it is.
+ * its launches, as agent ids, added to and dropped from the swarm's current ones, and the swarm's current limits where
+ * it keeps the place's. With nothing applied before it, it applies as it is.
  */
-function rebased(version, { given, current, changes }) {
+function rebased(version, { given, current, changes, ids }) {
   const place = {};
   for (const { feature, option, value } of changes.filter((change) => change.feature)) (place[feature] ??= {})[option] = value;
   const before = launchable(given);
   const now = launchable(current);
-  const own = version.swarm.launches;
+  const own = version.swarm.launches.map((slug) => ids.get(slug) ?? slug);
   const launches = [...own.filter((id) => now.includes(id) || !before.includes(id)), ...now.filter((id) => !before.includes(id) && !own.includes(id))];
   const limit = (field) => (changes.some((change) => change.field === field) ? version.swarm[field] : current.subagents?.[field] ?? version.swarm[field]);
-  return { ...version, options: { ...version.options, place }, swarm: { ...version.swarm, launches, parallel: limit("parallel"), serial: limit("serial") } };
+  return { ...version, options: place, swarm: { ...version.swarm, launches, parallel: limit("parallel"), serial: limit("serial") } };
 }
 
 /**

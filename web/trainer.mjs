@@ -13,7 +13,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFile, cp, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { TOOL_NAMES as BOARD_TOOLS } from "./board-tools.mjs";
+import { TOOL_NAMES as BOARD_TOOLS, boardToolDeclarations } from "./board-tools.mjs";
 import { SOURCE_ROOT, readBuiltins } from "./builtins.mjs";
 import { harnessDefinition } from "./harness-definition.mjs";
 import { optionRegistry } from "./public/harness-options.js";
@@ -47,7 +47,7 @@ import {
   withSchema,
 } from "./training-roles.mjs";
 import { ROLES as MODEL_ROLES, TrainingStoreError, appendRound, createTraining, freezeTraining, indexKey, listTrainings, optionKeysOf, placeOf, readRounds, readTraining, trainingDir, updateTraining } from "./training-store.mjs";
-import { checkVersion, diffVersions, readVersion, startVersion, versionFiles, versionReadme, writeVersion } from "./training-version.mjs";
+import { checkVersion, diffVersions, folderIds, readVersion, startVersion, versionFiles, versionReadme, writeVersion } from "./training-version.mjs";
 
 /** What each role does, as the line of what is happening now says it. */
 const DOING = {
@@ -101,19 +101,20 @@ function newLines(before, after) {
 }
 
 /**
- * The texts a version adds to another: the new lines of every prompt (the agent's and each helper's), and every string
- * value of the other files that the version before does not hold. Keys are the files' shape, not text. Pure.
+ * The texts a version adds to another: the new lines of every agent's prompt, and every string value of the other
+ * files that the version before does not hold. Keys are the files' shape, not text. Pure.
  * @param {object} before
  * @param {object} after
  * @returns {string[]}
  */
 export function addedTexts(before, after) {
   const added = [];
-  const prompts = (version) => new Map([["prompt.md", version.prompt ?? ""], ...Object.entries(version.helpers ?? {}).map(([slug, helper]) => [`helpers/${slug}/prompt.md`, helper.prompt ?? ""])]);
+  const prompts = (version) => new Map(Object.entries(version.agents ?? {}).map(([slug, entry]) => [slug, entry.prompt ?? ""]));
   const was = prompts(before);
-  for (const [path, text] of prompts(after)) added.push(...newLines(was.get(path) ?? "", text));
-  const known = new Set(stringsOf({ ...before, prompt: null, helpers: Object.values(before.helpers ?? {}).map((helper) => ({ ...helper, prompt: null })) }));
-  const rest = stringsOf({ ...after, prompt: null, helpers: Object.values(after.helpers ?? {}).map((helper) => ({ ...helper, prompt: null })) });
+  for (const [slug, text] of prompts(after)) added.push(...newLines(was.get(slug) ?? "", text));
+  const withoutPrompts = (version) => ({ ...version, agents: Object.values(version.agents ?? {}).map((entry) => ({ ...entry, prompt: null })) });
+  const known = new Set(stringsOf(withoutPrompts(before)));
+  const rest = stringsOf(withoutPrompts(after));
   for (const text of rest) if (text.trim() && !known.has(text)) added.push(text.trim());
   return [...new Set(added)];
 }
@@ -340,11 +341,11 @@ export function createTrainer({
     const agents = ctx.place.agents.map((agent) => (agent.id === agentId ? { ...agent, models: [trained] } : agent));
     const toolIds = new Map(agents.flatMap((agent) => agent.tools.filter((path) => library.has(path)).map((path) => [path, library.get(path)])));
     const trainings = new Map([[indexKey(workflow.id, agentId, modelKey(trained.vendor, trained.modelId)), { training: { id: ctx.id, name: ctx.training.name }, version }]]);
-    const applied = applyTrainings({ workflowId: workflow.id, harness, swarms, agents, toolIds, workflowModel: trained, listings, trainings, library, engine, clientTools: clientToolsOf(ctx) });
+    const applied = applyTrainings({ workflowId: workflow.id, harness, swarms, agents, toolIds, workflowModel: trained, listings, trainings, library, engine, clientTools: clientToolsOf(ctx), prompts: ctx.place.prompts });
     if (applied.refused.length) return applied.refused.flatMap((item) => item.problems);
     const runnable = new Set(engine.tools().flatMap((family) => family.tools.map((tool) => tool.id)));
     const made = harnessDefinition({ harness: applied.harness, swarms: applied.swarms, agents: applied.agents, providers: served.providers ?? [], prompts: ctx.place.prompts, toolIds: applied.toolIds, runnable, features: engine.options(), listings, modelSettings: served.modelSettings ?? {}, env: served.env ?? {}, workflowModel: trained });
-    const problems = made.notes.filter((note) => /does not run/.test(note)).map((note) => `version/agent.json: ${note}`);
+    const problems = made.notes.filter((note) => /does not run/.test(note)).map((note) => `version/agents/: ${note}`);
     const checked = engine.check(applied.finish(made.definition));
     if (!checked.ok) problems.push(...checked.problems.map((problem) => `${problem.path ? `${problem.path}: ` : ""}${problem.message}`));
     return problems;
@@ -646,14 +647,12 @@ export function createTrainer({
         version = read.version;
       } else {
         const { agentId, harness, swarms, agents, prompts } = ctx.place;
-        const agent = agents.find((item) => item.id === agentId);
-        const swarm = swarms.find((item) => item.agents.some((member) => member.agentId === agentId));
         const trained = ctx.setup.models.trained;
         const served = await runtime();
         const provider = (served.providers ?? []).find((item) => item.id === trained.providerId);
         const listed = provider ? ((await served.listings([trained.providerId]))?.[trained.providerId] ?? []).find((item) => item.id === trained.modelId) : null;
         const effort = provider ? reasoningEffort(trained.effort ?? null, effortCapabilities(provider, trained.modelId, listed?.reasoning ?? null)) : (trained.effort ?? null);
-        version = startVersion({ agent, swarm, harness, prompts, model: { effort } });
+        version = startVersion({ agentId, harness, swarms, agents, prompts, effort });
       }
       await putVersion(folder, version);
     }
@@ -918,7 +917,7 @@ export function createTrainer({
     let message = lines.at(-1).round === 0 ? adjusterFirstMessage({ agent: agent.name, workflow: workflow.name, model: trained, reference }) : await roundNote(ctx, lines);
     const refused = [];
     const flags = [];
-    const swarm = ctx.place.swarms.find((item) => item.agents.some((member) => member.agentId === agentId));
+    const swarm = ctx.place.harness.swarmIds.map((id) => ctx.place.swarms.find((item) => item.id === id)).find((item) => item?.agents.some((member) => member.agentId === agentId));
     const toolPaths = new Set((await toolLibrary()).keys());
     let refusedAs = null;
     for (;;) {
@@ -932,7 +931,7 @@ export function createTrainer({
       let problems = read.problems;
       const empty = !problems.length && JSON.stringify([...versionFiles(read.version)]) === JSON.stringify([...versionFiles(best)]);
       if (empty) return { none: change.wanted ? "it wanted a change no file of version/ expresses, and made none." : "version/ came back as the best version, with no change.", change, refused, flags };
-      if (!problems.length) problems = checkVersion(read.version, { toolPaths, members: swarm.agents.map((member) => member.agentId), clientTools: clientToolsOf(ctx) });
+      if (!problems.length) problems = checkVersion(read.version, { toolPaths, swarm, agents, toolIds: await toolLibrary(), clientTools: clientToolsOf(ctx) });
       if (!problems.length) problems = await checkItems({ ctx, version: read.version });
       let added = [];
       if (!problems.length) {
@@ -976,20 +975,19 @@ export function createTrainer({
       "",
       "Open an entry only when you need it.",
       "",
+      "- `version/`: the node you train, whole, which you edit: its harness's options, its swarm, and every agent of it alike in `version/agents/<name>/`, the one you train and the others; you may change, add, remove or split any of them. `version/README.md` lists its files.",
+      "- `place/agent.md`: which folder is the agent you train, the node's agents, and the models.",
       "- `place/workflow.md`: the workflow's nodes and arrows, and which node is the place.",
-      "- `place/agent.md`: the agent you train, as the best version has it, and the models.",
-      "- `place/helpers.md`: the place's other agents; `place/helpers/<name>.md` their prompts.",
-      "- `place/tools/<tool id>.md`: each tool the agent has, as the model reads it.",
+      "- `place/tools/<tool id>.md`: each tool the node's agents are offered, as the model reads it.",
       "- `place/options.md`: every option of the harness, its value here, and what it does.",
-      "- `version/`: the best version, which you edit; `version/README.md` lists its files.",
       "- `problems/<problem>/`: each problem trained on: `problem.md`, `folder/` (the files it starts from), `matters.md`, and the reference's two runs in `reference-1/` and `reference-2/` (`output.md`, `files/`, `trace.md`).",
       "- `rounds/<n>/`: each round measured: `summary.md`, and each run in `<problem>/<i>/` (`output.md`, `files/`, `judgement.md`, `failures.md`, `trace.md`).",
       "",
     ].join("\n");
   }
 
-  /** A run's output and its reading files, copied for the adjuster. */
-  async function copyRun(from, to, { judged }) {
+  /** A run's output and its reading files, copied for the adjuster; `matters` are its problem's, for its judgement. */
+  async function copyRun(from, to, { judged, matters = [] }) {
     await mkdir(join(to, "files"), { recursive: true });
     await cp(join(from, "output.md"), join(to, "output.md")).catch(() => {});
     await cp(join(from, "files"), join(to, "files"), { recursive: true }).catch((error) => (error.code === "ENOENT" ? null : Promise.reject(error)));
@@ -999,16 +997,37 @@ export function createTrainer({
     const failures = JSON.parse((await readText(join(from, "failures.json"))) ?? "[]");
     await writeFile(join(to, "failures.md"), failures.length ? failures.map((item) => `- ${item.kind}: ${item.tool ?? "the turn"}${item.arguments ? ` ${item.arguments}` : ""}${item.error ? ` → ${item.error}` : ""}`).join("\n") + "\n" : "No failure.\n");
     const judgedFile = await readText(join(from, "judgements.json"));
-    if (judgedFile) await writeFile(join(to, "judgement.md"), judgementText(JSON.parse(judgedFile)));
+    if (judgedFile) await writeFile(join(to, "judgement.md"), judgementText(JSON.parse(judgedFile), matters));
   }
 
-  function judgementText(judged) {
+  /** The tools offered to the node's agents, as the model reads each: the tool library's, and a board's own. */
+  async function toolPages(ctx, best) {
+    const pages = new Map();
+    for (const path of new Set(Object.values(best.agents).flatMap((entry) => entry.agent.tools))) {
+      const tool = await readTool(path).catch(() => null);
+      if (!tool || pages.has(tool.id)) continue;
+      pages.set(tool.id, [`# ${tool.id}`, "", tool.prompt ?? tool.summary ?? "", "", ...(tool.guidance ? [String(tool.guidance), ""] : []), "Parameters:", "", "```json", JSON.stringify(tool.parameters ?? {}, null, 2), "```", ""].join("\n"));
+    }
+    if (ctx.set.arrives.on === "board") {
+      for (const tool of boardToolDeclarations(ctx.board?.types ?? [])) {
+        pages.set(tool.name, [`# ${tool.name}`, "", tool.description, "", "Offered by the board the problems arrive on.", "", "Parameters:", "", "```json", JSON.stringify(tool.parameters, null, 2), "```", ""].join("\n"));
+      }
+    }
+    return pages;
+  }
+
+  /**
+   * A run's judgements for the adjuster: each matter's class beside its text, then what the judge found beyond the
+   * matters, and its remark.
+   */
+  function judgementText(judged, matters = []) {
     const out = [`Nearness ${judged.nearness.toFixed(2)}, tool failures ${judged.failures}.`, ""];
     for (const [index, judgement] of judged.judgements.entries()) {
       if (judged.judgements.length > 1) out.push(`## Judgement ${index + 1}`, "");
-      out.push(...judgement.matters.map((mark, number) => `${number + 1}. ${mark.has}${mark.repeated ? `, ${mark.repeated} more times` : ""}`));
-      for (const item of judgement.beyond) out.push(`- beyond, ${item.kind}: ${item.what}`);
-      out.push("", judgement.remark, "");
+      out.push(...judgement.matters.map((mark, number) => `${number + 1}. ${mark.has}${mark.repeated ? `, ${mark.repeated} more times` : ""}${matters[number]?.text ? `: ${matters[number].text}` : ""}`));
+      if (judgement.beyond?.length) out.push("", "Beyond the matters:", ...judgement.beyond.map((item) => `- ${item.kind}: ${item.what}`));
+      if (judgement.remark) out.push("", `Remark: ${judgement.remark}`);
+      out.push("");
     }
     return `${out.join("\n").trimEnd()}\n`;
   }
@@ -1018,13 +1037,17 @@ export function createTrainer({
     await rm(folder, { recursive: true, force: true });
     await mkdir(join(folder, "place", "tools"), { recursive: true });
     await writeFile(join(folder, "README.md"), adjusterReadme());
-    const { workflow, nodeId, agentId, agents, harness } = ctx.place;
+    const { workflow, nodeId, agentId, agents, harness, swarms } = ctx.place;
     const agent = agents.find((item) => item.id === agentId);
     const label = (id) => workflow.nodes.find((node) => node.id === id)?.label ?? id;
     await writeFile(
       join(folder, "place", "workflow.md"),
       [`# ${workflow.name}`, "", "Nodes:", ...workflow.nodes.map((node) => `- ${node.label} (${node.kind})`), "", "Arrows:", ...workflow.edges.map((edge) => `- ${label(edge.from)} → ${label(edge.to)}${edge.on ? ` (${edge.on})` : ""}`), "", `The place is the node ${label(nodeId)}, led by ${agent.name}.`, ""].join("\n"),
     );
+    const swarm = harness.swarmIds.map((id) => swarms.find((item) => item.id === id)).find((item) => item?.agents.some((member) => member.agentId === agentId));
+    const ids = folderIds(best, { swarm, agents, trainingId: ctx.id });
+    const trainedFolder = [...ids].find(([, id]) => id === agentId)?.[0];
+    const starts = new Set(swarm.agents.filter((member) => member.startOnLaunch === true).map((member) => member.agentId));
     const { trained, reference } = ctx.setup.models;
     await writeFile(
       join(folder, "place", "agent.md"),
@@ -1033,41 +1056,14 @@ export function createTrainer({
         "",
         `The model under training: ${trained.name} (${trained.vendor}). The reference: ${reference.name} (${reference.vendor}).`,
         "",
-        "## What callers read",
+        `The agent you train is in version/agents/${trainedFolder}/. The node's agents, each in its folder of version/agents/:`,
         "",
-        best.agent.toolDescription || "(nothing)",
-        "",
-        "## Tools",
-        "",
-        ...best.agent.tools.map((path) => `- ${path}`),
-        "",
-        `Effort: ${best.agent.effort ?? "the model's own"}. Sampling: ${JSON.stringify(best.agent.sampling)}.`,
-        "",
-        "## Prompt",
-        "",
-        best.prompt,
-        "",
-        "The options are in version/options.json; place/options.md says what each does.",
+        ...Object.entries(best.agents).map(([slug, entry]) => `- \`${slug}/\`: ${entry.agent.name}, ${starts.has(ids.get(slug)) ? "starts with the node" : "launched"}.`),
         "",
       ].join("\n"),
     );
-    const others = agents.filter((item) => item.id !== agentId);
-    await mkdir(join(folder, "place", "helpers"), { recursive: true });
-    const helperLines = ["# The place's other agents", ""];
-    for (const other of others) {
-      const file = `${other.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || other.id}.md`;
-      helperLines.push(`- ${other.name} (id ${other.id}): ${other.toolDescription || "no description"}. Tools: ${other.tools.join(", ") || "none"}. Prompt: helpers/${file}`);
-      const prompt = other.prompts.map((item) => (item.path ? ctx.place.prompts.get(item.path) : item.text) ?? "").join("\n\n");
-      await writeFile(join(folder, "place", "helpers", file), `${prompt.trim()}\n`);
-    }
-    if (!others.length) helperLines.push("None.");
-    await writeFile(join(folder, "place", "helpers.md"), `${helperLines.join("\n")}\n`);
-    for (const path of best.agent.tools) {
-      const tool = await readTool(path).catch(() => null);
-      if (!tool) continue;
-      await writeFile(join(folder, "place", "tools", `${tool.id}.md`), [`# ${tool.id}`, "", tool.prompt ?? tool.summary ?? "", "", ...(tool.guidance ? [String(tool.guidance), ""] : []), "Parameters:", "", "```json", JSON.stringify(tool.parameters ?? {}, null, 2), "```", ""].join("\n"));
-    }
-    await writeFile(join(folder, "place", "options.md"), await optionsText(best, harness, agentId));
+    for (const [id, text] of await toolPages(ctx, best)) await writeFile(join(folder, "place", "tools", `${id}.md`), text);
+    await writeFile(join(folder, "place", "options.md"), await optionsText(best, trainedFolder));
     await writeVersion(join(folder, "version"), best);
     for (const problem of ctx.problems.filter((item) => item.side === "train")) {
       const to = join(folder, "problems", problem.dir);
@@ -1084,7 +1080,8 @@ export function createTrainer({
       await writeFile(join(to, "summary.md"), summaryText(line));
       if (line.version === null) continue;
       for (const problem of ctx.problems.filter((item) => item.side === "train")) {
-        for (let index = 1; await exists(runFolder(ctx, line.round, problem, index)); index += 1) await copyRun(runFolder(ctx, line.round, problem, index), join(to, problem.dir, String(index)), { judged: true });
+        const matters = await readJson(join(ctx.dir, "reference", problem.dir, "matters.json"));
+        for (let index = 1; await exists(runFolder(ctx, line.round, problem, index)); index += 1) await copyRun(runFolder(ctx, line.round, problem, index), join(to, problem.dir, String(index)), { judged: true, matters });
       }
     }
   }
@@ -1102,15 +1099,16 @@ export function createTrainer({
     return `${out.join("\n").trimEnd()}\n`;
   }
 
-  /** Every option of the harness: its value here, whether it is per agent, its kind and range, its help. */
-  async function optionsText(best, harness, agentId) {
+  /** Every option of the harness: its value here (the trained agent's own, else the node's), whether it is per agent, its kind and range, its help. */
+  async function optionsText(best, trainedFolder) {
     const engine = await getEngine();
-    const out = ["# Options", "", "Set a value in version/options.json: `place` for the whole place, `agent` for this agent only (options marked per agent).", ""];
+    const own = best.agents[trainedFolder]?.agent.options ?? {};
+    const out = ["# Options", "", "Set a value in version/options.json for the whole node, or in an agent's `options` in its agent.json for that agent only (options marked per agent). A value here is the trained agent's.", ""];
     for (const feature of engine.options()) {
       out.push(`## ${feature.title ?? feature.id} (${feature.id})`, "");
       if (feature.summary) out.push(feature.summary, "");
       for (const option of feature.options) {
-        const value = best.options.agent?.[feature.id]?.[option.id] ?? best.options.place?.[feature.id]?.[option.id] ?? harness.options?.[feature.id]?.[option.id] ?? harness.agentOptions?.[agentId]?.[feature.id]?.[option.id];
+        const value = own[feature.id]?.[option.id] ?? best.options?.[feature.id]?.[option.id];
         const range = [option.min !== undefined ? `from ${option.min}` : null, option.max !== undefined ? `to ${option.max}` : null, option.choices ? `one of ${option.choices.map((choice) => choice.id ?? choice).join(", ")}` : null].filter(Boolean).join(" ");
         out.push(`- \`${option.id}\`: ${JSON.stringify(value ?? null)}; ${option.kind}${range ? `, ${range}` : ""}${option.perAgent ? "; per agent" : ""}. ${option.help ?? ""}`);
       }

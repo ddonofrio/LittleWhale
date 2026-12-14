@@ -1245,10 +1245,18 @@ test("the runs handler stops a run as its Stop button does, and answers why it c
 const TRAINED_MODEL = { providerId: PROVIDER.id, modelId: "acme/Tiny-Coder-7B", name: "Tiny Coder", vendor: "Acme", providerName: "Local", effort: null };
 const OTHER_MODEL = { ...TRAINED_MODEL, modelId: "acme/other-model", name: "Other" };
 const UNMODELLED = { ...AGENT, models: [] };
-/** A training of the Coder for the trained model, whose version is `change` over the Coder as it is. */
-function trainingOfCoder(change = {}, agent = UNMODELLED, harness = HARNESS) {
-  const start = startVersion({ agent, swarm: SWARM, harness, prompts: new Map(), model: null });
-  const version = { ...start, prompt: "You code, as trained.", ...change, agent: { ...start.agent, ...change.agent } };
+/**
+ * A training of the Coder for the trained model, whose version is `change` over the node as it is: `agent` over the
+ * Coder's agent.json, `entry` over its folder, `options` for the node's, `agents` added beside it.
+ */
+function trainingOfCoder(change = {}, agent = UNMODELLED, harness = HARNESS, swarm = SWARM, others = []) {
+  const version = startVersion({ agentId: agent.id, harness, swarms: [swarm], agents: [agent, ...others], prompts: new Map() });
+  const coder = version.agents.coder;
+  coder.prompt = "You code, as trained.";
+  Object.assign(coder, change.entry ?? {});
+  Object.assign(coder.agent, change.agent ?? {});
+  if (change.options) version.options = change.options;
+  Object.assign(version.agents, change.agents ?? {});
   return new Map([[indexKey(WORKFLOW.id, AGENT.id, modelKey(TRAINED_MODEL.vendor, TRAINED_MODEL.modelId)), { training: { id: "77777777-7777-4777-8777-777777777777", name: "Coder training" }, version, problems: [] }]]);
 }
 const modelOption = (model) => ({ [WORKFLOW.id]: { model } });
@@ -1285,7 +1293,7 @@ test("the run shows which training applied", async (t) => {
 test("a version's effort and sampling reach only the trained agent's requests", async (t) => {
   const reviewer = { ...UNMODELLED, id: "66666666-6666-4666-8666-666666666666", name: "Reviewer", prompts: [{ text: "You review." }] };
   const pair = { ...SWARM, ...normalizeSwarm({ name: "Pair", agents: [{ agentId: AGENT.id, startOnLaunch: true }, { agentId: reviewer.id }] }, new Set([AGENT.id, reviewer.id])) };
-  const s = await setUp(t, { agents: [UNMODELLED, reviewer], swarms: [pair], workflowOptions: modelOption({ ...TRAINED_MODEL, effort: "low" }), trainings: trainingOfCoder({ agent: { effort: "high", sampling: { temperature: 0.2, topK: 20 } } }) });
+  const s = await setUp(t, { agents: [UNMODELLED, reviewer], swarms: [pair], workflowOptions: modelOption({ ...TRAINED_MODEL, effort: "low" }), trainings: trainingOfCoder({ agent: { effort: "high", sampling: { temperature: 0.2, topK: 20 } } }, UNMODELLED, HARNESS, pair, [reviewer]) });
   await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
   const node = await s.nodeOpened();
   const byName = Object.fromEntries(node.request.definition.agents.map((agent) => [agent.name, agent.models[0]]));
@@ -1304,7 +1312,7 @@ test("a version that no longer validates is not applied, with a warn note", asyn
   const node = await s.nodeOpened();
   assert.equal(node.request.definition.agents[0].prompt, "You code.");
   const run = await s.until((current) => notices(current).length === 1);
-  assert.deepEqual(notices(run), [["warn", 'Coder runs as it is: its training "Coder training" for Tiny Coder does not apply. version/agent.json: tools names "vendor/deepseek-harness/files/gone.json", which the tool library does not hold.']]);
+  assert.deepEqual(notices(run), [["warn", 'Coder runs as it is: its training "Coder training" for Tiny Coder does not apply. version/agents/coder/agent.json: tools names "vendor/deepseek-harness/files/gone.json", which the tool library does not hold.']]);
 });
 
 test("a version whose definition the engine refuses is not applied: the node opens on the agent as it is, with a warn note", async (t) => {
@@ -1320,7 +1328,7 @@ test("a version whose definition the engine refuses is not applied: the node ope
 });
 
 /** A training of the Coder whose version adds an alias that calls the board's board_read. */
-const trainingWithBoardAlias = () => trainingOfCoder({ aliases: [{ name: "look_at_board", description: "Look at the board.", parameters: { type: "object", properties: {} }, calls: "board_read", arguments: {}, replaces: false }] });
+const trainingWithBoardAlias = () => trainingOfCoder({ entry: { aliases: [{ name: "look_at_board", description: "Look at the board.", parameters: { type: "object", properties: {} }, calls: "board_read", arguments: {}, replaces: false }] } });
 
 test("a run a board launched opens on a version whose alias calls one of the board's tools", async (t) => {
   const clientTools = standInClientTools();
@@ -1340,14 +1348,15 @@ test("a run no board launched refuses that version: its alias calls a tool the a
   const run = await s.until((current) => notices(current).length === 1);
   const [[level, text]] = notices(run);
   assert.equal(level, "warn");
-  assert.match(text, /the tool alias "look_at_board" calls board_read, which the trained agent does not have/);
+  assert.match(text, /the tool alias "look_at_board" calls board_read, which Coder does not have/);
 });
 
 test("the saved items are unchanged after a run", async (t) => {
   const agents = [structuredClone(UNMODELLED)];
   const swarms = [structuredClone(SWARM)];
   const harness = structuredClone(HARNESS);
-  const trainings = trainingOfCoder({ options: { agent: { "step-limit": { maxSteps: 9 } }, place: {} }, helpers: { checker: { prompt: "You check.", agent: { name: "Checker", toolDescription: "Checks.", tools: ["vendor/deepseek-harness/files/write.json"], effort: null, sampling: {}, options: {} } } } });
+  const memory = { fullContext: "none", compactedContext: "none", dialogue: "none", episodic: "none", plans: "none" };
+  const trainings = trainingOfCoder({ agent: { options: { "step-limit": { maxSteps: 9 } } }, agents: { checker: { prompt: "You check.", agent: { name: "Checker", toolDescription: "Checks.", tools: ["vendor/deepseek-harness/files/write.json"], effort: null, sampling: {}, memory, options: {} }, toolTexts: {}, reminders: [], sanitizer: [], aliases: [] } } });
   const before = structuredClone({ agents, swarms, harness, trainings: [...trainings.values()] });
   const s = await setUp(t, { agents, swarms, harness, workflowOptions: modelOption(TRAINED_MODEL), trainings });
   await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
@@ -1363,7 +1372,7 @@ test("a board's run with a training applied still opens with the board's options
   const pasting = { ...HARNESS, options: { "attachments-in-context": { attachmentDelivery: "inlineWithPathNote", pastedTextAsFileOverChars: 4000, cutOversizedAttachments: true } } };
   // Version 0 holds the saved harness's value, as it holds every option of the place.
   const trainings = trainingOfCoder({}, UNMODELLED, pasting);
-  assert.equal([...trainings.values()][0].version.options.place["attachments-in-context"].pastedTextAsFileOverChars, 4000);
+  assert.equal([...trainings.values()][0].version.options["attachments-in-context"].pastedTextAsFileOverChars, 4000);
   const s = await setUp(t, { harness: pasting, workflow: TEAM, agents: [UNMODELLED], workflowOptions: modelOption(TRAINED_MODEL), trainings });
   const launched = await s.call("POST", "/api/runs", linked());
   const node = await eventually(() => s.engine.nodes.find((item) => item.request.id === engineNodeId(launched.value.id, "h")));

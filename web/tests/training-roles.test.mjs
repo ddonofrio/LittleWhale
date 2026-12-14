@@ -296,14 +296,14 @@ test("the adjuster may write only in version/ and read only its folder", async (
   const ids = await toolIdsOf(agent);
   assert.deepEqual(ids.sort(), ["edit", "glob", "grep", "read", "todo_write", "write"]);
   assert.deepEqual(hiddenTools(ids, harness.options["permission-rules"].permissionRules), []);
-  assert.equal(await verdict("adjuster", "write", { file_path: "version/prompt.md", content: "x" }), "allow");
-  assert.equal(await verdict("adjuster", "edit", { file_path: "version/helpers/checker/agent.json", old_string: "a", new_string: "b" }), "allow");
+  assert.equal(await verdict("adjuster", "write", { file_path: "version/agents/architect/prompt.md", content: "x" }), "allow");
+  assert.equal(await verdict("adjuster", "edit", { file_path: "version/agents/design-adviser/agent.json", old_string: "a", new_string: "b" }), "allow");
   assert.equal(await verdict("adjuster", "write", { file_path: "/work/role/version/options.json", content: "{}" }), "allow", "an absolute path inside version/");
   assert.equal(await verdict("adjuster", "write", { file_path: "version/README.md", content: "x" }), "deny", "the trainer's README is not editable");
   assert.equal(await verdict("adjuster", "write", { file_path: "README.md", content: "x" }), "deny");
   assert.equal(await verdict("adjuster", "edit", { file_path: "rounds/1/summary.md", old_string: "a", new_string: "b" }), "deny");
   assert.equal(await verdict("adjuster", "write", { file_path: "place/agent.md", content: "x" }), "deny");
-  assert.equal(await verdict("adjuster", "write", { file_path: "../version/prompt.md", content: "x" }), "deny", "a version/ outside the folder");
+  assert.equal(await verdict("adjuster", "write", { file_path: "../version/agents/architect/prompt.md", content: "x" }), "deny", "a version/ outside the folder");
   assert.equal(await verdict("adjuster", "read", { file_path: "problems/one/problem.md" }), "allow");
   assert.equal(await verdict("adjuster", "read", { file_path: "/etc/hosts" }), "deny");
   assert.equal(await verdict("adjuster", "grep", { pattern: "x", path: "../" }), "deny");
@@ -325,7 +325,7 @@ test("the adjuster's prompt sends to version/README.md for the levers and to wan
   assert.match(text, /reasoning/);
   assert.match(text, /removing text/i);
   assert.match(text, /one change aimed at one cause/i);
-  for (const lever of ["prompt", "tool", "option of the harness", "split", "reminder", "made to the model's measure", "anything else"]) assert.ok(text.includes(lever), `its power reaches ${lever}`);
+  for (const lever of ["whole node", "any agent's prompt", "tool", "option of the harness", "who may launch whom", "adding or removing an agent", "split", "reminder", "made to the model's measure", "anything else"]) assert.ok(text.includes(lever), `its power reaches ${lever}`);
 });
 
 test("the judge and the Matter Lister are each told their folder in their prompt, and answer through structured output", async () => {

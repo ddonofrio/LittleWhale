@@ -101,8 +101,8 @@ export function relativePaths(text, { directories = [], workRoots = [] } = {}) {
 const PARTS = ["story", "builds", "untouched", "accepted", "evidence"];
 const REQUIRED_PARTS = PARTS.filter((part) => part !== "evidence");
 
-/** The tools' declarations as the engine takes them; `types` are the board's ticket types. */
-function declarationsFor(types) {
+/** The tools' declarations as the engine takes them, and as a model reads them; `types` are the board's ticket types. */
+export function boardToolDeclarations(types) {
   const object = (properties, required = []) => ({ type: "object", properties, ...(required.length ? { required } : {}), additionalProperties: false });
   const text = (description) => ({ type: "string", description });
   return [
@@ -148,7 +148,7 @@ function declarationsFor(types) {
 }
 
 /** The parameters each tool takes, as said to a model that gave another. */
-const TAKES = Object.fromEntries(declarationsFor([]).map((tool) => [tool.name, Object.keys(tool.parameters.properties)]));
+const TAKES = Object.fromEntries(boardToolDeclarations([]).map((tool) => [tool.name, Object.keys(tool.parameters.properties)]));
 
 const list = (items) => (items.length < 3 ? items.join(" and ") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`);
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -236,7 +236,7 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
   async function declarations(run) {
     if (!run?.board?.id) return [];
     const board = await api().readBoard(run.board.id).catch(() => null);
-    return board ? declarationsFor(board.types) : [];
+    return board ? boardToolDeclarations(board.types) : [];
   }
 
   /** One call of a tool, `call` the engine's interaction (`tool`, `arguments`): `{ text, isError }`. */

@@ -370,9 +370,11 @@ describe("the routes, with a stand-in trainer", () => {
     assert.equal((await call("GET", `/api/trainings/${training.id}/versions/0`)).status, 404);
     const items = await ownItems();
     const place = placeOf({ ...items, workflow: items.workflows.find((workflow) => workflow.id === ARCHITECT_WORKFLOW), nodeId: "team" });
-    const zero = startVersion({ agent: place.agents.find((agent) => agent.id === ARCHITECT), swarm: place.swarms[0], harness: place.harness, prompts: new Map(), model: MODELS.trained });
+    const zero = startVersion({ agentId: ARCHITECT, ...place, effort: MODELS.trained.effort });
     await writeVersion(join(dir, "versions", "0"), zero);
-    await writeVersion(join(dir, "versions", "1"), { ...zero, prompt: `${zero.prompt}\nCheck every ticket once.` });
+    const one = structuredClone(zero);
+    one.agents.architect.prompt = `${zero.agents.architect.prompt}\nCheck every ticket once.`;
+    await writeVersion(join(dir, "versions", "1"), one);
     const first = await call("GET", `/api/trainings/${training.id}/versions/0`);
     assert.equal(first.status, 200);
     assert.equal(first.body.diff, "");
