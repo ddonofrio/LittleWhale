@@ -32,6 +32,9 @@
     "tool-presentation": {
       "toolPresentation": "ptc"
     },
+    "tool-aliases": {
+      "aliases": []
+    },
     "text-tool-calls": {
       "textToolCalls": false,
       "maxTextCallsPerStep": 8
@@ -39,6 +42,9 @@
     "tool-call-repair": {
       "repairToolNames": "off",
       "repairArguments": "fail-turn"
+    },
+    "output-sanitizer": {
+      "rules": []
     },
     "malformed-call-breaker": {
       "malformedCallLimit": null
@@ -247,6 +253,9 @@
       "groundingNudge": false,
       "compactionNudge": false
     },
+    "tool-texts": {
+      "toolTexts": []
+    },
     "skills": {
       "skillsEnabled": true,
       "skillRoots": [
@@ -276,6 +285,9 @@
     },
     "conversation-reminders": {
       "agentSwitchReminder": false
+    },
+    "reminders": {
+      "reminders": []
     },
     "untrusted-content": {
       "neutralizeControlMarkup": false

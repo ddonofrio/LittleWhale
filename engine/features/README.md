@@ -41,8 +41,10 @@ The list below is written by `npm run docs` from what each feature declares (its
 
 | Folder | Feature | What it does |
 |---|---|---|
+| [`tool-aliases/`](tool-aliases/README.md) | Tool aliases | Tools under the name and parameters a model calls them by, each running another tool of the agent. |
 | [`text-tool-calls/`](text-tool-calls/README.md) | Tool calls written as text | Tool calls a model writes in its text, in any of the dialects small models use, run as real tool calls. |
 | [`tool-call-repair/`](tool-call-repair/README.md) | Tool call repair | Tool names the model got slightly wrong, broken arguments, arguments cut off by the output limit, and missing call ids. |
+| [`output-sanitizer/`](output-sanitizer/README.md) | Output sanitizer | Rules that clean what a model writes before it is read: its text, a tool call's name, or its arguments. |
 | [`malformed-call-breaker/`](malformed-call-breaker/README.md) | Malformed call breaker | A turn ends after the model sends invalid tool arguments too many times in a row. |
 | [`repeated-calls/`](repeated-calls/README.md) | Repeated tool calls | What happens when an agent makes the same tool call again: a reminder, a question to the user, or the call skipped with a notice. |
 | [`tool-result-notes/`](tool-result-notes/README.md) | Tool result notes | Telling the model that a tool's result will not change, or that a result had no room in the context window. |
@@ -95,9 +97,11 @@ The list below is written by `npm run docs` from what each feature declares (its
 | [`date-time/`](date-time/README.md) | Date and time | Where an agent is told the date: first in its system prompt, in the environment block, or in clock messages. |
 | [`project-instructions/`](project-instructions/README.md) | Project instructions | The environment's instruction files, such as AGENTS.md, and the harness's global instructions, told to each agent. |
 | [`tool-guidance/`](tool-guidance/README.md) | Tool guidance | What the system prompt tells an agent about using its tools. |
+| [`tool-texts/`](tool-texts/README.md) | Tool texts | A tool's description, and its parameters' descriptions, as one agent reads them. |
 | [`skills/`](skills/README.md) | Skills and commands | Skills agents load when a task fits one, the catalog that lists them, and the slash commands a user types. |
 | [`memory/`](memory/README.md) | Memory | What agents remember across runs: the swarm's memory, told to each agent in its system prompt, and kept within a size. |
 | [`conversation-reminders/`](conversation-reminders/README.md) | Conversation reminders | A reminder in the conversation when the agent or model answering a session changes. |
+| [`reminders/`](reminders/README.md) | Reminders | Texts of your own put before an agent's model at a chosen moment. |
 | [`untrusted-content/`](untrusted-content/README.md) | Untrusted content | Chat-template control markup in files, pages, tool output, and messages is neutralized before the model reads it. |
 
 ### Permissions

@@ -1,0 +1,9 @@
+# The tool-texts engine feature: a tool's texts as one agent reads them
+
+Agent training may change what a model reads about each tool, but the tool library holds one text per tool for every agent. Added the engine feature [`tool-texts`](../../engine/features/tool-texts/README.md), whose per-agent option `toolTexts` holds rules `{ tool, parameter, text }`: the agent's model requests offer the tool with that description, or that parameter's description, while every other agent reads the library's.
+
+- A root plugin sets the request field `toolTexts` to the agent's preset id around each of that agent's own requests; a gateway transform rewrites the request's tool list with the agent's rules. The plugin keeps each agent's preset by session id and drops it on `agent/disposed`. Working at the gateway reaches the tools a client declares, such as a board's, as well as the library's, and every wire shape the gateway forwards (Chat Completions, Responses, Anthropic Messages, Gemini).
+- A parameter inside another is named with dots, through an array's items. A rule for a tool or a parameter the request does not offer changes nothing.
+- The feature was not registered in `engine/features/index.mjs`, and `npm run docs` was not run: the wave's last module registers it with the other new levers. Its end-to-end tests load it from its folder and check their classes with a `covers` that knows it.
+
+Tests: [`rules.test.mjs`](../../engine/features/tool-texts/rules.test.mjs), [`transforms.test.mjs`](../../engine/features/tool-texts/transforms.test.mjs) (through a real gateway, both request shapes), [`feature.test.mjs`](../../engine/features/tool-texts/feature.test.mjs), [`plugin.test.mjs`](../../engine/features/tool-texts/plugin.test.mjs) (marking, and the preset read again after disposal), and [`e2e/tool-texts.e2e.mjs`](../../engine/features/tool-texts/e2e/tool-texts.e2e.mjs) on the scripted model.

@@ -47,6 +47,9 @@
     "tool-presentation": {
       "toolPresentation": "native"
     },
+    "tool-aliases": {
+      "aliases": []
+    },
     "text-tool-calls": {
       "textToolCalls": true,
       "maxTextCallsPerStep": 8
@@ -54,6 +57,9 @@
     "tool-call-repair": {
       "repairToolNames": "fuzzy",
       "repairArguments": "heal"
+    },
+    "output-sanitizer": {
+      "rules": []
     },
     "malformed-call-breaker": {
       "malformedCallLimit": null
@@ -261,6 +267,9 @@
       "groundingNudge": true,
       "compactionNudge": true
     },
+    "tool-texts": {
+      "toolTexts": []
+    },
     "skills": {
       "skillsEnabled": true,
       "skillRoots": [
@@ -288,6 +297,9 @@
     },
     "conversation-reminders": {
       "agentSwitchReminder": false
+    },
+    "reminders": {
+      "reminders": []
     },
     "untrusted-content": {
       "neutralizeControlMarkup": true

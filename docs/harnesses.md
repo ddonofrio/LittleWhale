@@ -107,8 +107,10 @@ What each group controls, feature by feature. The [option reference](../engine/d
 
 | Feature | Controls |
 |---|---|
+| Tool aliases | Tools an agent is offered under a name and parameters of their own, each running another of its tools with arguments filled from templates; it may replace the tool it runs. Set per agent; none in any preset |
 | Tool calls written as text | Runs tool calls a model wrote in its text, in the dialects of Hermes, Qwen, GLM, Gemma, Llama, Mistral, DeepSeek, Kimi, MiniMax, and LFM models |
 | Tool call repair | Fixes slightly wrong tool names, broken or cut arguments, missing call ids |
+| Output sanitizer | Rules that clean what the model writes before it is read: its text, a tool call's name, or its arguments, each by a pattern and its replacement; each change is recorded in the session. Set per agent; none in any preset |
 | Malformed call breaker | Ends a turn after too many invalid calls in a row |
 | Repeated tool calls | What happens when the same call is made again: a reminder, a question to you, or the call skipped |
 | Tool result notes | Tells the model when a result will not change, or had no room |
@@ -169,9 +171,11 @@ Compaction strategies:
 | Date and time | Where the date is told |
 | Project instructions | Instruction files in the environment, such as `AGENTS.md`, and the harness's global instructions |
 | Tool guidance | What the system prompt says about using tools |
+| Tool texts | A tool's description, or one of its parameters', as one agent reads it in place of the library's. Set per agent; none in any preset |
 | Skills and commands | Skills agents load when a task fits, and the slash commands you type in the journal |
 | Memory | What agents remember across runs |
 | Conversation reminders | A reminder when the agent or model answering changes |
+| Reminders | Texts of your own the model reads at a moment: the start of the session, after a call of a tool, after a failed call, when steps are few, or when the context passes a share of the window. Set per agent; none in any preset |
 | Untrusted content | Neutralizes chat-template markup in files, pages, and tool output |
 
 ### Permissions

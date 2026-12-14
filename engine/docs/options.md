@@ -2,7 +2,7 @@
 
 # Options
 
-The harness has 84 features with 286 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
+The harness has 88 features with 290 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
 
 | Preset | What it is |
 |---|---|
@@ -14,10 +14,10 @@ The harness has 84 features with 286 options. Each feature is one behavior of th
 ## Contents
 
 - [Turns](#turns): [Turns](#turns-turn-lifecycle), [Step limit](#step-limit-step-limit), [Tool call caps](#tool-call-caps-tool-call-caps), [Parallel tool calls](#parallel-tool-calls-tool-call-parallelism), [Tool call time limit](#tool-call-time-limit-tool-call-timeout), [Tool presentation](#tool-presentation-tool-presentation)
-- [Tool calls](#tool-calls): [Tool calls written as text](#tool-calls-written-as-text-text-tool-calls), [Tool call repair](#tool-call-repair-tool-call-repair), [Malformed call breaker](#malformed-call-breaker-malformed-call-breaker), [Repeated tool calls](#repeated-tool-calls-repeated-calls), [Tool result notes](#tool-result-notes-tool-result-notes), [Nudges](#nudges-nudges)
+- [Tool calls](#tool-calls): [Tool aliases](#tool-aliases-tool-aliases), [Tool calls written as text](#tool-calls-written-as-text-text-tool-calls), [Tool call repair](#tool-call-repair-tool-call-repair), [Output sanitizer](#output-sanitizer-output-sanitizer), [Malformed call breaker](#malformed-call-breaker-malformed-call-breaker), [Repeated tool calls](#repeated-tool-calls-repeated-calls), [Tool result notes](#tool-result-notes-tool-result-notes), [Nudges](#nudges-nudges)
 - [Model](#model): [Sampling](#sampling-sampling), [Reasoning](#reasoning-reasoning), [Reply length](#reply-length-output-token-cap), [Cut replies](#cut-replies-output-cut-recovery), [Empty and blocked replies](#empty-and-blocked-replies-abnormal-finish), [Structured output](#structured-output-structured-output), [Model request retries](#model-request-retries-model-request-retry), [Answer time-outs](#answer-time-outs-stream-timeouts), [Offline wait](#offline-wait-offline-wait), [Provider connections](#provider-connections-provider-connections), [Auxiliary model](#auxiliary-model-auxiliary-model)
 - [Context](#context): [Token budget](#token-budget-token-budget), [Compaction triggers](#compaction-triggers-compaction-triggers), [Compaction strategy](#compaction-strategy-compaction-strategy), [Summary compaction](#summary-compaction-summary-compaction), [Rolling drop](#rolling-drop-rolling-drop), [Checkpoint reset](#checkpoint-reset-checkpoint-reset), [Verbatim tail](#verbatim-tail-verbatim-tail), [Instruction pins](#instruction-pins-instruction-pins), [Tool result limits](#tool-result-limits-tool-result-limits), [Tool result pruning](#tool-result-pruning-tool-result-pruning), [Tool argument receipts](#tool-argument-receipts-tool-argument-elision), [Compaction limits and refusals](#compaction-limits-and-refusals-compaction-limits-and-refusals), [Continue after compaction](#continue-after-compaction-continue-after-compaction), [Conversation archive](#conversation-archive-conversation-archive), [Images in context](#images-in-context-media-in-context), [Attachments in context](#attachments-in-context-attachments-in-context), [Knowledge injection](#knowledge-injection-knowledge-injection)
-- [Prompt](#prompt): [System prompt](#system-prompt-system-prompt-assembly), [Environment context](#environment-context-environment-context), [Date and time](#date-and-time-date-time), [Project instructions](#project-instructions-project-instructions), [Tool guidance](#tool-guidance-tool-guidance), [Skills and commands](#skills-and-commands-skills), [Memory](#memory-memory), [Conversation reminders](#conversation-reminders-conversation-reminders), [Untrusted content](#untrusted-content-untrusted-content)
+- [Prompt](#prompt): [System prompt](#system-prompt-system-prompt-assembly), [Environment context](#environment-context-environment-context), [Date and time](#date-and-time-date-time), [Project instructions](#project-instructions-project-instructions), [Tool guidance](#tool-guidance-tool-guidance), [Tool texts](#tool-texts-tool-texts), [Skills and commands](#skills-and-commands-skills), [Memory](#memory-memory), [Conversation reminders](#conversation-reminders-conversation-reminders), [Reminders](#reminders-reminders), [Untrusted content](#untrusted-content-untrusted-content)
 - [Permissions](#permissions): [Permission mode](#permission-mode-permission-modes), [Permission rules](#permission-rules-permission-rules), [Environment](#environment-environment), [Risk classifier](#risk-classifier-risk-classifier), [Approvals](#approvals-approval-flow)
 - [Safety](#safety): [OS sandbox](#os-sandbox-os-sandbox), [Shell command policy](#shell-command-policy-shell-command-policy), [Process environment](#process-environment-process-environment), [Network egress](#network-egress-network-egress), [Secret redaction](#secret-redaction-secret-redaction), [Read before edit](#read-before-edit-read-before-edit)
 - [Files](#files): [File history and revert](#file-history-and-revert-file-history-revert), [Edit feedback](#edit-feedback-edit-feedback), [Lifecycle hooks](#lifecycle-hooks-lifecycle-hooks), [Project folder](#project-folder-project-workspace)
@@ -97,6 +97,14 @@ Whether the model calls its tools directly, or writes programs that call them. [
 
 ## Tool calls
 
+### Tool aliases (`tool-aliases`)
+
+Tools under the name and parameters a model calls them by, each running another tool of the agent. [README](../features/tool-aliases/README.md)
+
+| Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
+|---|---|---|---|---|---|---|---|
+| Tool aliases | `aliases` | rules, each with `name`, `description`, `parameters`, `calls`, `arguments`, `replaces` | yes | none | none | none | none |
+
 ### Tool calls written as text (`text-tool-calls`)
 
 Tool calls a model writes in its text, in any of the dialects small models use, run as real tool calls. [README](../features/text-tool-calls/README.md)
@@ -114,6 +122,14 @@ Tool names the model got slightly wrong, broken arguments, arguments cut off by 
 |---|---|---|---|---|---|---|---|
 | Repair tool names | `repairToolNames` | select: `off` (Off), `case` (Letter case), `fuzzy` (Close match) |  | `fuzzy` | `off` | `case` | `fuzzy` |
 | Broken arguments | `repairArguments` | select: `fail-turn` (End the turn), `report` (Tell the model), `heal` (Repair) |  | `heal` | `fail-turn` | `report` | `heal` |
+
+### Output sanitizer (`output-sanitizer`)
+
+Rules that clean what a model writes before it is read: its text, a tool call's name, or its arguments. [README](../features/output-sanitizer/README.md)
+
+| Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
+|---|---|---|---|---|---|---|---|
+| Cleaning rules | `rules` | rules, each with `where`, `tool`, `match`, `replace` | yes | none | none | none | none |
 
 ### Malformed call breaker (`malformed-call-breaker`)
 
@@ -526,6 +542,14 @@ What the system prompt tells an agent about using its tools. [README](../feature
 | Ground answers in attached documents | `groundingNudge` | toggle: on or off | yes | on | off | off | on |
 | Say the conversation was compacted | `compactionNudge` | toggle: on or off | yes | on | off | off | on |
 
+### Tool texts (`tool-texts`)
+
+A tool's description, and its parameters' descriptions, as one agent reads them. [README](../features/tool-texts/README.md)
+
+| Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
+|---|---|---|---|---|---|---|---|
+| Tool texts | `toolTexts` | rules, each with `tool`, `parameter`, `text` | yes | none | none | none | none |
+
 ### Skills and commands (`skills`)
 
 Skills agents load when a task fits one, the catalog that lists them, and the slash commands a user types. [README](../features/skills/README.md)
@@ -565,6 +589,14 @@ A reminder in the conversation when the agent or model answering a session chang
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
 | Remind the model of a switch | `agentSwitchReminder` | toggle: on or off |  | on | off | on | off |
+
+### Reminders (`reminders`)
+
+Texts of your own put before an agent's model at a chosen moment. [README](../features/reminders/README.md)
+
+| Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
+|---|---|---|---|---|---|---|---|
+| Reminders | `reminders` | rules, each with `when`, `text`, `tool`, `percent` | yes | none | none | none | none |
 
 ### Untrusted content (`untrusted-content`)
 
