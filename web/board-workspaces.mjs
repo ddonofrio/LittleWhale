@@ -1,5 +1,6 @@
-// Everything a Kanban board does with git, for the server to call: the directory it is given made ready (a
-// repository, with working rules when it has none), a branch and a linked worktree per ticket that has work, in
+// Everything a Kanban board does with git, for the server to call: what a folder is (`inspect`), the directory it is
+// given made ready (a repository, with working rules when it has none; a folder with files only when the person said
+// yes), a branch and a linked worktree per ticket that has work, in
 // LittleWhale's home and never inside the person's directory, what a work folder holds uncommitted (listed, or
 // discarded, never committed), the worktree closed, a work folder brought up to date with the branch it was cut from
 // (`update`), fast-forwards, the folder a merger works in, a branch's state,
@@ -14,12 +15,12 @@
 // a slug), refs are passed as `refs/heads/<name>` or commit ids, and paths come after `--`, so nothing a model wrote
 // can be read as an option. Nothing here rewrites history; a branch is deleted only by `close` with `keepBranch:
 // false`, and only the ticket's own branch. Of the person's repository it changes only what the board made: its
-// branches, its worktrees under LittleWhale's home (a stale record of the person's own is never pruned), the rules
-// commit, fast-forwards, and the merge commits `update` makes on a ticket's own branch. What a work folder holds uncommitted is never committed by the board: `discard` and
+// branches, its worktrees under LittleWhale's home (a stale record of the person's own is never pruned), the first
+// commit of a folder the person let it make a repository, the rules commit, fast-forwards, and the merge commits `update` makes on a ticket's own branch. What a work folder holds uncommitted is never committed by the board: `discard` and
 // `close` throw it away (a merge, cherry-pick, revert, or rebase stopped half-way is aborted) and say what went,
 // and only ever in a board's work folder, never in the person's directory.
 import { execFile, spawn } from "node:child_process";
-import { lstat, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { slugOf } from "../engine/tools/pull-requests/naming.mjs";
 
@@ -33,6 +34,8 @@ export const DEFAULT_BRANCH = "main";
 export const INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
 /** Where a ticket's branch lives: `kanban/<ticket id>-<slug of its title>`. */
 export const BRANCH_PREFIX = "kanban/";
+/** Said wherever git is needed and the program is not there: at the board's preparation, and to every call after. */
+export const GIT_MISSING = "The program git is not installed, or not on the PATH of LittleWhale's server. A board needs Git: install it from https://git-scm.com, then restart LittleWhale.";
 /** How long one git command may take: a local branch, worktree, or commit takes seconds. */
 export const GIT_TIMEOUT = 2 * 60 * 1000;
 /** The most a git command may print, so a runaway output cannot fill memory. */
@@ -44,6 +47,18 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 
 const RULES_MESSAGE = "Add the project's working rules\n\nWritten by LittleWhale's Kanban board from its template, because the project had no AGENTS.md or CLAUDE.md.";
 const START_MESSAGE = "Start the repository";
+/** The first commit of a folder with files that the person let the board make a repository. */
+const FILES_MESSAGE = "Start the repository with the files that were here";
+/** How many of a folder's top-level names `inspect` gives, for the person to see what would be committed. */
+export const SHOWN_ENTRIES = 10;
+/** The most files `inspect` counts: a folder given by mistake (a home folder, `/`) is said as more, not walked whole. */
+export const COUNTED_FILES = 1000;
+/** The refusal of a folder with files and no repository, when the person has not said yes: it carries `ask: "make"`. */
+const notRepository = (dir) => `${dir} holds files and is not a git repository. Make it one, or choose another folder.`;
+/** The refusal of a repository with no commit whose files are in none, when the person has not said yes: `ask: "make"`. */
+const noCommit = (dir) => `${dir} holds files that are in no commit. Make its first commit of them, or choose another folder.`;
+/** The order of the names a person is shown: as a person reads them, whatever order the file system gives. */
+const BY_NAME = new Intl.Collator("en", { numeric: true });
 /** The engine's own folder in every folder a run works in (its tmp, its private home): never part of the project. */
 const ENGINE_FOLDER = ".littlewhale/";
 /** What a git folder holds while an operation is stopped half-way, and its name. */
@@ -162,10 +177,18 @@ function runShell(command, { cwd, timeout, signal = null }) {
   });
 }
 
-/** A failure with a sentence that says what is wrong and what to do; public functions answer it as a value. */
-class WorkspaceError extends Error {}
-const fail = (message) => {
-  throw new WorkspaceError(message);
+/**
+ * A failure with a sentence that says what is wrong and what to do; public functions answer it as a value, with
+ * `extra` (what can be asked) beside it.
+ */
+class WorkspaceError extends Error {
+  constructor(message, extra = {}) {
+    super(message);
+    this.extra = extra;
+  }
+}
+const fail = (message, extra) => {
+  throw new WorkspaceError(message, extra);
 };
 
 const checkId = (id) => (typeof id === "string" && ID.test(id) ? id : fail(`${JSON.stringify(id)} is not a valid id for a branch or a folder: use letters, digits, "-", and "_".`));
@@ -196,17 +219,30 @@ const withoutGit = () => Object.fromEntries(Object.entries(process.env).filter((
 /** The environment of every command: no configuration of the machine's or the user's, LittleWhale as the identity. */
 const cleanEnv = (extra = {}) => ({ ...withoutGit(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1", LC_ALL: "C", ...identityEnv(LITTLEWHALE), ...extra });
 
+/** Whether a path is a folder that exists. */
+const isFolder = (path) => stat(path).then((found) => found.isDirectory(), () => false);
+
 /**
- * Run git with an argument list, no shell, a timeout.
+ * Run git with an argument list, no shell, a timeout. A program that cannot be started in a folder that exists is a
+ * git that is not there (`missing`); in a folder that does not exist, it is that folder. `timedOut` when git was
+ * stopped at the timeout.
  * @param {string[]} args
  * @param {{ cwd: string, env: object, timeout: number }} options
- * @returns {Promise<{ code: number | null, stdout: string, stderr: string }>}
+ * @returns {Promise<{ code: number | null, stdout: string, stderr: string, missing?: true, timedOut?: true }>}
  */
 export function runGit(args, { cwd, env, timeout }) {
   return new Promise((done) => {
-    execFile("git", args, { cwd, env, timeout, killSignal: "SIGKILL", maxBuffer: GIT_OUTPUT_BYTES }, (error, stdout, stderr) => {
+    execFile("git", args, { cwd, env, timeout, killSignal: "SIGKILL", maxBuffer: GIT_OUTPUT_BYTES }, async (error, stdout, stderr) => {
+      if (error?.code === "ENOENT") {
+        done((await isFolder(cwd)) ? { code: null, missing: true, stdout: "", stderr: GIT_MISSING } : { code: null, stdout: "", stderr: `the folder ${cwd} does not exist` });
+        return;
+      }
       const code = error ? (typeof error.code === "number" ? error.code : null) : 0;
-      done({ code, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") || (error && code === null ? (error.killed ? `timed out after ${timeout} ms` : error.message) : "") });
+      const overflow = error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+      const timedOut = Boolean(error?.killed) && !overflow;
+      const stopped = overflow ? `printed more than ${GIT_OUTPUT_BYTES / 1024 / 1024} MiB and was stopped` : timedOut ? `timed out after ${timeout} ms` : error?.message;
+      const said = { code, stdout: String(stdout ?? ""), stderr: (!overflow && String(stderr ?? "")) || (error && code === null ? stopped : "") };
+      done(timedOut ? { ...said, timedOut: true } : said);
     });
   });
 }
@@ -221,9 +257,13 @@ async function real(path) {
   }
 }
 
-/** What a folder holds, or null when it does not exist. */
-const entriesOf = (folder) => readdir(folder).catch((error) => (error.code === "ENOENT" ? null : error.code === "ENOTDIR" ? fail(`${folder} is a file, not a folder.`) : Promise.reject(error)));
+/** What a folder holds, the engine's folder left out, or null when it does not exist. */
+const entriesOf = (folder) => readdir(folder).then(withoutEngine).catch((error) => (error.code === "ENOENT" ? null : error.code === "ENOTDIR" ? fail(`${folder} is a file, not a folder.`) : Promise.reject(error)));
 const present = (path) => lstat(path).then(() => true, () => false);
+/** Top-level names without the engine's folder, which is never part of the project. */
+const withoutEngine = (names) => names.filter((name) => `${name}/` !== ENGINE_FOLDER);
+/** A folder the server may not read, said so. */
+const unreadable = (dir, error) => fail(`LittleWhale's server cannot read ${dir} (${error.code ?? error.message}); give the board a folder it may read.`);
 
 /** The entries of a `git status --porcelain -z`, `{ code, path }`, a renamed or copied file under both names. */
 function statusEntries(stdout) {
@@ -262,9 +302,10 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
   /** Run git; a code outside `ok` is a failure with git's first line of error. */
   async function git(cwd, args, { env, ok = [0] } = {}) {
     const result = await run([...SETTINGS, ...args], { cwd, env: env ?? cleanEnv(), timeout });
+    if (result.missing) fail(GIT_MISSING);
     if (!ok.includes(result.code)) {
       const said = (result.stderr || result.stdout).trim().split("\n")[0] || `exit code ${result.code}`;
-      const lock = result.code === null ? "; git was stopped and may have left a lock file (index.lock, or a ref's .lock) in the repository's .git folder: remove it once no git command runs there" : "";
+      const lock = result.timedOut ? "; git was stopped and may have left a lock file (index.lock, or a ref's .lock) in the repository's .git folder: remove it once no git command runs there" : "";
       fail(`git ${args[0]} failed in ${cwd}: ${said}${lock}`);
     }
     return result;
@@ -282,13 +323,13 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
         tail.then(() => QUEUES.get(key) === tail && QUEUES.delete(key));
         return done;
       });
-    return mine.catch((error) => (error instanceof WorkspaceError ? answer(error.message) : Promise.reject(error)));
+    return mine.catch((error) => (error instanceof WorkspaceError ? answer(error.message, error.extra) : Promise.reject(error)));
   }
 
   /** The repository's top folder: `folder` itself, which must be one. */
   async function top(folder) {
     const dir = await real(resolve(folder));
-    const result = await git(dir, ["rev-parse", "--show-toplevel"], { ok: [0, 128] }).catch(() => ({ code: 128 }));
+    const result = await git(dir, ["rev-parse", "--show-toplevel"], { ok: [0, 128] }).catch((error) => (error.message === GIT_MISSING ? Promise.reject(error) : { code: 128 }));
     if (result.code !== 0) fail(`${dir} is not a git repository; the board prepares it first.`);
     const found = await real(result.stdout.trim());
     if (found !== dir) fail(insideSentence(dir, found));
@@ -346,37 +387,125 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     await git(dir, ["worktree", "add", "--quiet", "--", target, branch]);
   }
 
+  /** What git lists as not committed, ignored files and the engine's folder left out. */
+  const pendingIn = async (dir) => statusEntries((await git(dir, ["status", "--porcelain", "-z", "--untracked-files=all"])).stdout).filter((entry) => !entry.path.startsWith(ENGINE_FOLDER));
+
   /** Whether a repository has no commit yet and holds nothing but rules files with the template's text. */
   async function onlyRulesBegun(dir, base, files) {
     if (await sha(dir, base)) return false;
-    const changes = statusEntries((await git(dir, ["status", "--porcelain", "-z", "--untracked-files=all"])).stdout);
-    for (const entry of changes) {
+    for (const entry of await pendingIn(dir)) {
       const file = files.find((item) => item.path === entry.path);
       if (!file || (await readFile(join(dir, file.path), "utf8").catch(() => null)) !== file.text) return false;
     }
     return true;
   }
 
-  async function prepare(folder, { rules = [] } = {}) {
+  /** The nearest folder that exists at or above a path, for a git command that must run somewhere. */
+  async function nearestFolder(path) {
+    const up = dirname(path);
+    return (await isFolder(path)) || up === path ? path : nearestFolder(up);
+  }
+
+  /**
+   * How many files a folder holds, in every subfolder it may read, as `{ count }`, or `{ count: COUNTED_FILES, more:
+   * true }` past that many. The engine's folder and git folders are left out: neither is committed as files.
+   */
+  async function countFiles(dir) {
+    let count = 0;
+    const folders = [dir];
+    while (folders.length) {
+      const folder = folders.pop();
+      for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
+        if (entry.name === ".git" || (folder === dir && `${entry.name}/` === ENGINE_FOLDER)) continue;
+        if (entry.isDirectory()) folders.push(join(folder, entry.name));
+        else if (++count > COUNTED_FILES) return { count: COUNTED_FILES, more: true };
+      }
+    }
+    return { count };
+  }
+
+  /** A folder's answer as `files`: how many it holds, and its first top-level names. */
+  const filesOf = async (dir, names) => ({ kind: "files", ...(await countFiles(dir)), entries: [...names].sort(BY_NAME.compare).slice(0, SHOWN_ENTRIES) });
+
+  /** The rules files a .gitignore of the project leaves out: the board does not write them. */
+  async function ignoredOf(dir, files) {
+    if (!files.length) return [];
+    // check-ignore takes no literal pathspecs; the rules paths are checked by rulesPath, and give no magic.
+    const result = await git(dir, ["check-ignore", "--", ...files.map((file) => file.path)], { ok: [0, 1], env: cleanEnv({ GIT_LITERAL_PATHSPECS: "0" }) });
+    const said = new Set(result.stdout.split("\n"));
+    return files.map((file) => file.path).filter((path) => said.has(path));
+  }
+
+  /**
+   * What a folder is, changing nothing: `{ kind }`, one of `no-git` (the program is not there, whatever the folder),
+   * `missing`, `file`, `empty`, `files` (files in no commit: a folder that is no repository, or a repository with no
+   * commit whose files are not only `rules` of the template's text; with `count`, its files in every subfolder, `more`
+   * past `COUNTED_FILES`, and `entries`, its first `SHOWN_ENTRIES` top-level names), `inside` (a folder inside another
+   * repository), `detached` (a repository whose HEAD is detached), or `repository`. The engine's folder is neither
+   * counted nor named, and a folder that holds only it is empty.
+   */
+  async function inspect(folder, { rules = [] } = {}) {
     const dir = resolve(folder);
     const files = rules.map((rule) => ({ path: rulesPath(rule.path), text: String(rule.text) }));
+    const found = await stat(dir).catch((error) => (error.code === "ENOENT" || error.code === "ENOTDIR" ? null : unreadable(dir, error)));
+    if ((await run(["--version"], { cwd: await nearestFolder(dir), env: cleanEnv(), timeout })).missing) return { kind: "no-git" };
+    if (!found) return { kind: "missing" };
+    if (!found.isDirectory()) return { kind: "file" };
+    const names = withoutEngine(await readdir(dir).catch((error) => unreadable(dir, error)));
+    if (!names.length) return { kind: "empty" };
+    const result = await git(dir, ["rev-parse", "--show-toplevel"], { ok: [0, 128] });
+    if (result.code !== 0) return filesOf(dir, names);
+    if ((await real(result.stdout.trim())) !== (await real(dir))) return { kind: "inside" };
+    const head = await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"], { ok: [0, 1, 128] });
+    if (head.code !== 0) return { kind: "detached" };
+    const base = head.stdout.trim();
+    if (!(await sha(dir, base)) && !(files.length && (await onlyRulesBegun(dir, base, files))) && (await pendingIn(dir)).length) return filesOf(dir, names.filter((name) => name !== ".git"));
+    return { kind: "repository" };
+  }
+
+  async function prepare(folder, { rules = [], make = false } = {}) {
+    const dir = resolve(folder);
+    let files = rules.map((rule) => ({ path: rulesPath(rule.path), text: String(rule.text) }));
     const entries = await entriesOf(dir);
     let initialized = false;
+    // A repository made of nothing: its first commit is the rules.
+    let fresh = false;
     if (!entries?.length) {
       await mkdir(dir, { recursive: true });
       await git(dir, ["init", "--quiet", `--initial-branch=${DEFAULT_BRANCH}`]);
-      initialized = true;
+      initialized = fresh = true;
     } else {
       const result = await git(dir, ["rev-parse", "--show-toplevel"], { ok: [0, 128] });
-      if (result.code !== 0) fail(`${dir} holds files and is not a git repository; LittleWhale does not make a repository over them. Choose an empty folder, or run git init there yourself.`);
-      const found = await real(result.stdout.trim());
-      if (found !== (await real(dir))) fail(insideSentence(dir, found));
+      if (result.code !== 0) {
+        // A folder with files is the person's work: made a repository only when the person said yes.
+        if (!make) fail(notRepository(dir), { ask: "make" });
+        await git(dir, ["init", "--quiet", `--initial-branch=${DEFAULT_BRANCH}`]);
+        initialized = true;
+      } else {
+        const found = await real(result.stdout.trim());
+        if (found !== (await real(dir))) fail(insideSentence(dir, found));
+      }
     }
     const head = await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"], { ok: [0, 1, 128] });
     if (head.code !== 0) fail(`${dir} has no branch checked out (its HEAD is detached); check out the branch the board should work from.`);
     const base = head.stdout.trim();
+    // Files in no commit are the person's work, whoever ran git init: committed only when the person said yes.
+    const unborn = !fresh && !(await sha(dir, base)) && !(files.length && (await onlyRulesBegun(dir, base, files)));
+    const pending = unborn ? await pendingIn(dir) : [];
+    if (pending.length && !make) fail(noCommit(dir), { ask: "make" });
     await excludeEngineFolder(dir);
-    if (files.length && (initialized || (await onlyRulesBegun(dir, base, files)))) {
+    if (pending.length) {
+      // The person's files as they were, first and alone: what a .gitignore leaves out, and the engine's folder, stay
+      // out of it.
+      await git(dir, ["add", "--all"]);
+      const who = await person(dir);
+      await git(dir, ["commit", "--quiet", "-m", FILES_MESSAGE], { env: cleanEnv(identityEnv(who?.name && who?.email ? who : LITTLEWHALE)) });
+    }
+    // Rules files the project's .gitignore leaves out are not written: they could not be committed.
+    const ignored = await ignoredOf(dir, files);
+    const left = ignored.length ? `${ignored.join(", ")} ${ignored.length === 1 ? "is" : "are"} left out by the project's .gitignore; the board did not write ${ignored.length === 1 ? "it" : "them"}.` : null;
+    files = files.filter((file) => !ignored.includes(file.path));
+    if (files.length && (fresh || (await onlyRulesBegun(dir, base, files)))) {
       // A repository the board just made holds nothing to keep apart: its first commit is the rules. So does one it
       // made and left with no commit, holding only rules files of the template's text (a stop between the two).
       for (const file of files) {
@@ -385,7 +514,7 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
       }
       await git(dir, ["add", "--", ...files.map((file) => file.path)]);
       await git(dir, ["commit", "--quiet", "-m", RULES_MESSAGE]);
-      return { base, created: files.map((file) => file.path), initialized, note: null };
+      return { base, created: files.map((file) => file.path), initialized, note: left };
     }
     if (!(await sha(dir, base))) {
       // No commit yet: an empty one, made without the index, so nothing the person staged is committed.
@@ -396,7 +525,8 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     const answer = { base, created: [], initialized, note: null };
     // The project has rules when its last commit holds an instruction file, whatever the working tree holds.
     const committed = (await git(dir, ["ls-tree", "--name-only", "-z", "HEAD", "--", ...INSTRUCTION_FILES])).stdout.split("\0").filter(Boolean);
-    if (committed.length || !files.length) return answer;
+    if (committed.length) return answer;
+    if (!files.length) return { ...answer, note: left };
     // A rules file new to the repository whose text is the template's was written by a prepare that did not finish.
     const changes = statusEntries((await git(dir, ["status", "--porcelain", "-z", "--untracked-files=all", "--", ...files.map((file) => file.path)])).stdout);
     const resumed = new Set();
@@ -424,6 +554,7 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
       answer.created.push(file.path);
     }
     if (kept.length) answer.note = `${kept.join(", ")} ${kept.length === 1 ? "was" : "were"} kept as ${kept.length === 1 ? "it is" : "they are"}; the board wrote only what was missing.`;
+    if (left) answer.note = answer.note ? `${answer.note} ${left}` : left;
     if (answer.created.length) {
       await git(dir, ["add", "--", ...answer.created]);
       await git(dir, ["commit", "--quiet", "--only", "-m", RULES_MESSAGE, "--", ...answer.created]);
@@ -741,7 +872,8 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
     workFolder,
     setup: (folder, options) => setup(folder, options ?? {}).catch((error) => (error instanceof WorkspaceError ? { ran: false, error: error.message } : Promise.reject(error))),
     branchName,
-    prepare: (folder, options) => serial(folder, () => prepare(folder, options), (refusal) => ({ refusal })),
+    inspect: (folder, options) => serial(folder, () => inspect(folder, options ?? {})),
+    prepare: (folder, options) => serial(folder, () => prepare(folder, options), (refusal, extra) => ({ refusal, ...extra })),
     branch: (folder, options) => serial(folder, () => branchOnly(folder, options ?? {})),
     open: (folder, options) => serial(folder, () => open(folder, options)),
     close: (folder, options) => serial(folder, async () => closeIn(await top(folder), options)),

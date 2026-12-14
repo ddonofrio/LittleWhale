@@ -6,11 +6,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { DEFAULT_BRANCH, LITTLEWHALE, SETUP_TIMEOUT, TRAILER, branchName, runGit, workspaces } from "../board-workspaces.mjs";
+import { COUNTED_FILES, DEFAULT_BRANCH, GIT_MISSING, LITTLEWHALE, SETUP_TIMEOUT, TRAILER, branchName, runGit, workspaces } from "../board-workspaces.mjs";
 
 const PERSON = { name: "Pat Person", email: "pat@example.com" };
 // Every test's folders lie below the temporary folder; git looks no higher for a repository.
@@ -91,13 +91,26 @@ test("a repository the board made and left without a commit, as a crash between 
   assert.equal(answer.note, null);
   assert.equal(sh(dir, "log", "--format=%s"), "Add the project's working rules", "the rules are the only, first commit");
   assert.equal(sh(dir, "status", "--porcelain"), "");
-  // A repository with no commit and a file of the person's is not the board's: it starts with an empty commit.
-  const other = join(dir, "..", "other");
-  await mkdir(other);
-  sh(other, "init", "--quiet", `--initial-branch=${DEFAULT_BRANCH}`);
-  await writeFile(join(other, "notes.txt"), "mine\n");
-  await ws.prepare(other, { rules: RULES });
-  assert.equal(sh(other, "log", "--reverse", "--format=%s").split("\n")[0], "Start the repository");
+});
+
+test("a repository whose files are in no commit is asked about, after a stop as before one", async (t) => {
+  const { dir, ws } = await place(t);
+  // As a stop between git init and the first commit leaves it, or as a person who ran git init leaves it.
+  await mkdir(dir);
+  await writeFile(join(dir, "notes.txt"), "mine\n");
+  sh(dir, "init", "--quiet", `--initial-branch=${DEFAULT_BRANCH}`);
+  assert.deepEqual(await ws.inspect(dir, { rules: RULES }), { kind: "files", count: 1, entries: ["notes.txt"] });
+  const answer = await ws.prepare(dir, { rules: RULES });
+  assert.match(answer.refusal, /holds files that are in no commit/);
+  assert.equal(answer.ask, "make", "the next prepare without consent asks again");
+  shFails(dir, "rev-parse", "--verify", "HEAD");
+  assert.deepEqual((await readdir(dir)).sort(), [".git", "notes.txt"]);
+  // Rules files of the template's text, all a stop in an empty folder leaves, are not the person's files.
+  const begun = join(dir, "..", "begun");
+  await mkdir(begun);
+  sh(begun, "init", "--quiet", `--initial-branch=${DEFAULT_BRANCH}`);
+  await writeFile(join(begun, "AGENTS.md"), RULES[0].text);
+  assert.deepEqual(await ws.inspect(begun, { rules: RULES }), { kind: "repository" });
 });
 
 test("LittleWhale's own folder in a directory, .littlewhale, is left out of git's view, once, worktrees included", async (t) => {
@@ -139,15 +152,186 @@ test("an empty directory becomes a repository, and with no rules gets one empty 
   await mkdir(dir);
   assert.deepEqual(await ws.prepare(dir, { rules: [] }), { base: DEFAULT_BRANCH, created: [], initialized: true, note: null });
   assert.equal(sh(dir, "rev-list", "--count", "HEAD"), "1");
+  // Consent changes nothing for a folder with nothing in it.
+  const other = join(dir, "..", "other");
+  await mkdir(other);
+  await ws.prepare(other, { rules: [], make: true });
+  assert.equal(sh(other, "log", "--format=%s"), "Start the repository");
 });
 
-test("a directory with files and no repository is refused and left as it was", async (t) => {
+test("without consent it is left as it was", async (t) => {
   const { dir, ws } = await place(t);
   await mkdir(dir);
   await writeFile(join(dir, "notes.txt"), "mine\n");
   const answer = await ws.prepare(dir, { rules: RULES });
   assert.match(answer.refusal, /holds files and is not a git repository/);
+  assert.equal(answer.ask, "make", "the refusal carries what can be asked");
   assert.deepEqual(await readdir(dir), ["notes.txt"]);
+});
+
+test("a folder with files is inspected as files, with its count and names", async (t) => {
+  const { dir, ws } = await place(t);
+  await mkdir(join(dir, "src", "deep"), { recursive: true });
+  for (let index = 0; index < 11; index++) await writeFile(join(dir, `f${String(index).padStart(2, "0")}.txt`), "x\n");
+  await writeFile(join(dir, "src", "a.js"), "a\n");
+  await writeFile(join(dir, "src", "deep", "b.js"), "b\n");
+  // The engine's own folder is never committed, so it is neither counted nor named.
+  await mkdir(join(dir, ".littlewhale", "tmp"), { recursive: true });
+  await writeFile(join(dir, ".littlewhale", "tmp", "x"), "x");
+  const answer = await ws.inspect(dir);
+  assert.deepEqual(answer, { kind: "files", count: 13, entries: ["f00.txt", "f01.txt", "f02.txt", "f03.txt", "f04.txt", "f05.txt", "f06.txt", "f07.txt", "f08.txt", "f09.txt"] });
+  assert.equal(existsSync(join(dir, ".git")), false, "inspecting changes nothing");
+  // The names are in the order a person reads them, whatever order the file system gives.
+  const named = join(dir, "..", "named");
+  await mkdir(named);
+  for (const name of ["c10.md", "c9.md", "B.md", "a.md"]) await writeFile(join(named, name), "x\n");
+  assert.deepEqual((await ws.inspect(named)).entries, ["a.md", "B.md", "c9.md", "c10.md"]);
+});
+
+test("a folder with more files than are counted is said as more, and one it cannot read in part is counted as far as it can", async (t) => {
+  const { root, dir, ws } = await place(t);
+  await mkdir(join(dir, "many"), { recursive: true });
+  for (let index = 0; index <= COUNTED_FILES; index++) await writeFile(join(dir, "many", `${index}`), "");
+  assert.deepEqual(await ws.inspect(dir), { kind: "files", count: COUNTED_FILES, more: true, entries: ["many"] });
+  if (process.getuid?.() === 0) return;
+  const shut = join(root, "shut");
+  await mkdir(join(shut, "closed"), { recursive: true });
+  await writeFile(join(shut, "open.txt"), "x\n");
+  await writeFile(join(shut, "closed", "hidden.txt"), "x\n");
+  // Each mode is put back before the answer is checked, so the folder can be removed after a failure too.
+  await chmod(join(shut, "closed"), 0);
+  const inPart = await ws.inspect(shut);
+  await chmod(join(shut, "closed"), 0o755);
+  assert.deepEqual(inPart, { kind: "files", count: 1, entries: ["closed", "open.txt"] });
+  await chmod(shut, 0);
+  const notAtAll = await ws.inspect(shut);
+  await chmod(shut, 0o755);
+  assert.match(notAtAll.error, /cannot read .*shut/);
+});
+
+test("a folder that holds only the engine's folder is empty, and becomes a repository as an empty one does", async (t) => {
+  const { dir, ws } = await place(t);
+  await mkdir(join(dir, ".littlewhale", "tmp"), { recursive: true });
+  await writeFile(join(dir, ".littlewhale", "tmp", "x"), "x");
+  assert.deepEqual(await ws.inspect(dir), { kind: "empty" });
+  assert.deepEqual(await ws.prepare(dir, { rules: RULES }), { base: DEFAULT_BRANCH, created: ["AGENTS.md", "docs/DEVELOPMENT.md"], initialized: true, note: null });
+  assert.equal(sh(dir, "log", "--format=%s"), "Add the project's working rules");
+});
+
+test("a folder whose files a .gitignore all leaves out gets no commit of them, and rules it leaves out are said, not written", async (t) => {
+  const { root, dir, ws } = await place(t);
+  await mkdir(dir);
+  await writeFile(join(dir, ".gitignore"), "*\n");
+  await writeFile(join(dir, "secret.env"), "KEY=1\n");
+  const answer = await ws.prepare(dir, { rules: RULES, make: true });
+  assert.deepEqual(answer, { base: DEFAULT_BRANCH, created: [], initialized: true, note: "AGENTS.md, docs/DEVELOPMENT.md are left out by the project's .gitignore; the board did not write them." });
+  assert.equal(sh(dir, "log", "--format=%s"), "Start the repository");
+  assert.equal(existsSync(join(dir, "AGENTS.md")), false);
+  assert.deepEqual(await ws.prepare(dir, { rules: RULES }), { ...answer, initialized: false }, "and so on every later call");
+  // Without rules, the same folder gets one empty commit.
+  const other = join(root, "other");
+  await mkdir(other);
+  await writeFile(join(other, ".gitignore"), "*\n");
+  await writeFile(join(other, "secret.env"), "KEY=1\n");
+  await ws.prepare(other, { rules: [], make: true });
+  assert.equal(sh(other, "log", "--format=%s"), "Start the repository");
+  assert.equal(sh(other, "ls-tree", "-r", "--name-only", "HEAD"), "");
+});
+
+test("every other kind of folder is inspected as what it is, and nothing is changed", async (t) => {
+  const { root, dir, ws } = await place(t);
+  assert.deepEqual(await ws.inspect(dir), { kind: "missing" });
+  assert.equal(existsSync(dir), false);
+  await mkdir(dir);
+  assert.deepEqual(await ws.inspect(dir), { kind: "empty" });
+  await personRepo(dir);
+  assert.deepEqual(await ws.inspect(dir), { kind: "repository" });
+  await mkdir(join(dir, "sub"));
+  await writeFile(join(dir, "sub", "x.txt"), "x\n");
+  assert.deepEqual(await ws.inspect(join(dir, "sub")), { kind: "inside" });
+  assert.deepEqual(await ws.inspect(join(dir, "app.txt")), { kind: "file" });
+  sh(dir, "checkout", "--quiet", "--detach");
+  assert.deepEqual(await ws.inspect(dir), { kind: "detached" });
+  const unborn = join(root, "unborn");
+  await mkdir(unborn);
+  sh(unborn, "init", "--quiet");
+  assert.deepEqual(await ws.inspect(unborn), { kind: "repository" }, "a repository with no commit yet is one");
+});
+
+test("with consent, it becomes a repository whose first commit holds its files and whose second holds the rules", async (t) => {
+  const { dir, ws } = await place(t);
+  await mkdir(join(dir, "src"), { recursive: true });
+  await writeFile(join(dir, "index.html"), "<p>hi</p>\n");
+  await writeFile(join(dir, "src", "app.js"), "app\n");
+  await writeFile(join(dir, ".gitignore"), "secret.env\n");
+  await writeFile(join(dir, "secret.env"), "KEY=1\n");
+  await mkdir(join(dir, ".littlewhale", "tmp"), { recursive: true });
+  await writeFile(join(dir, ".littlewhale", "tmp", "x"), "x");
+  const answer = await ws.prepare(dir, { rules: RULES, make: true });
+  assert.deepEqual(answer, { base: DEFAULT_BRANCH, created: ["AGENTS.md", "docs/DEVELOPMENT.md"], initialized: true, note: null });
+  assert.equal(sh(dir, "branch", "--show-current"), DEFAULT_BRANCH);
+  assert.equal(sh(dir, "log", "--reverse", "--format=%an <%ae>|%cn|%s"), `${PERSON.name} <${PERSON.email}>|LittleWhale|Start the repository with the files that were here\nLittleWhale <agent@littlewhale.invalid>|LittleWhale|Add the project's working rules`);
+  assert.equal(sh(dir, "ls-tree", "-r", "--name-only", "HEAD~1"), ".gitignore\nindex.html\nsrc/app.js");
+  assert.equal(sh(dir, "show", "--name-only", "--format=", "HEAD"), "AGENTS.md\ndocs/DEVELOPMENT.md");
+  // What a .gitignore leaves out stays where it was, uncommitted; nothing is left to commit, and nothing is pushed.
+  assert.equal(await readFile(join(dir, "secret.env"), "utf8"), "KEY=1\n");
+  assert.equal(sh(dir, "status", "--porcelain"), "");
+  assert.equal(sh(dir, "remote"), "");
+  assert.deepEqual(await ws.inspect(dir), { kind: "repository" });
+  // With no identity of the person's, LittleWhale is the author of the first commit.
+  const other = join(dir, "..", "other");
+  await mkdir(other);
+  await writeFile(join(other, "notes.txt"), "mine\n");
+  const { home } = await place(t);
+  const anonymous = workspaces({ run: ceiled, home, identity: async () => null });
+  await anonymous.prepare(other, { rules: [], make: true });
+  assert.equal(sh(other, "log", "--format=%an|%s"), "LittleWhale|Start the repository with the files that were here");
+});
+
+test("a stop between init and the first commit is finished with the files, not an empty commit", async (t) => {
+  const { dir, ws } = await place(t);
+  // As a stop leaves it: the files, git init done, the exclusion written, no commit.
+  await mkdir(dir);
+  await writeFile(join(dir, "notes.txt"), "mine\n");
+  sh(dir, "init", "--quiet", `--initial-branch=${DEFAULT_BRANCH}`);
+  const answer = await ws.prepare(dir, { rules: RULES, make: true });
+  assert.deepEqual(answer.created, ["AGENTS.md", "docs/DEVELOPMENT.md"]);
+  assert.equal(sh(dir, "log", "--reverse", "--format=%s"), "Start the repository with the files that were here\nAdd the project's working rules");
+  assert.equal(sh(dir, "ls-tree", "--name-only", "HEAD~1"), "notes.txt");
+  assert.equal(sh(dir, "status", "--porcelain"), "");
+});
+
+test("a missing git is said without the lock hint", async (t) => {
+  const { root, dir, home } = await place(t);
+  const nowhere = join(root, "no-programs");
+  await mkdir(nowhere);
+  const result = await runGit(["--version"], { cwd: root, env: { PATH: nowhere }, timeout: 5000 });
+  assert.equal(result.code, null);
+  assert.equal(result.missing, true);
+  const ws = workspaces({ home, identity: PERSON, run: (args, options) => runGit(args, { ...options, env: { ...options.env, PATH: nowhere } }) });
+  await mkdir(dir);
+  await writeFile(join(dir, "notes.txt"), "mine\n");
+  const answer = await ws.prepare(dir, { rules: RULES, make: true });
+  assert.equal(answer.refusal, GIT_MISSING);
+  assert.equal(GIT_MISSING, "The program git is not installed, or not on the PATH of LittleWhale's server. A board needs Git: install it from https://git-scm.com, then restart LittleWhale.");
+  assert.doesNotMatch(answer.refusal, /lock/);
+  assert.deepEqual(await readdir(dir), ["notes.txt"]);
+  assert.deepEqual(await ws.inspect(dir), { kind: "no-git" });
+  assert.deepEqual(await ws.inspect(join(root, "absent")), { kind: "no-git" }, "whatever the folder is");
+  assert.equal((await ws.open(dir, { boardId: "dev", ticket: TICKET })).error, GIT_MISSING);
+});
+
+test("a missing folder is not taken for a missing git", async (t) => {
+  const { root, ws } = await place(t);
+  const absent = join(root, "absent");
+  const result = await runGit(["status"], { cwd: absent, env: ENV, timeout: 5000 });
+  assert.equal(result.code, null);
+  assert.equal(result.missing, undefined);
+  assert.match(result.stderr, /does not exist/);
+  assert.deepEqual(await ws.inspect(absent), { kind: "missing" });
+  const answer = await ws.open(absent, { boardId: "dev", ticket: TICKET });
+  assert.notEqual(answer.error, GIT_MISSING);
+  assert.match(answer.error, /is not a git repository/);
 });
 
 test("a folder inside another repository is refused with the repository's name", async (t) => {
@@ -781,15 +965,31 @@ test("a ticket that is missing or has a title that is not text is an error with 
   assert.throws(() => branchName({ id: "T-1", title: 7 }), /is not text/);
 });
 
-test("the runner stops a git command at its timeout, and a timeout names the lock git may leave", async (t) => {
+test("the runner stops a git command at its timeout, and only a timeout names the lock git may leave", async (t) => {
   const { root, dir, home } = await place(t);
   await personRepo(dir);
   const result = await runGit(["hash-object", "--stdin"], { cwd: root, env: ENV, timeout: 200 });
   assert.equal(result.code, null);
+  assert.equal(result.timedOut, true);
   assert.match(result.stderr, /timed out after 200 ms/);
-  const ws = workspaces({ home, identity: PERSON, run: (args, options) => (args.includes("update-ref") ? Promise.resolve({ code: null, stdout: "", stderr: "timed out after 1 ms" }) : runGit(args, options)) });
-  const answer = await ws.open(dir, { boardId: "dev", ticket: TICKET, parentBranch: null });
-  assert.match(answer.error, /timed out.*lock file/);
+  const ending = (answer) => workspaces({ home, identity: PERSON, run: (args, options) => (args.includes("update-ref") ? Promise.resolve(answer) : runGit(args, options)) });
+  const timedOut = await ending({ code: null, timedOut: true, stdout: "", stderr: "timed out after 1 ms" }).open(dir, { boardId: "dev", ticket: TICKET, parentBranch: null });
+  assert.match(timedOut.error, /timed out.*lock file/);
+  const stopped = await ending({ code: null, stdout: "", stderr: "stopped" }).open(dir, { boardId: "dev", ticket: TICKET, parentBranch: null });
+  assert.match(stopped.error, /git update-ref failed/);
+  assert.doesNotMatch(stopped.error, /lock/);
+});
+
+test("a git command stopped for printing too much is said as that, not as a timeout", async (t) => {
+  const { root, dir } = await place(t);
+  await mkdir(dir);
+  sh(dir, "init", "--quiet");
+  await writeFile(join(root, "big.bin"), Buffer.alloc(17 * 1024 * 1024, 120));
+  const blob = sh(dir, "hash-object", "-w", "--", join(root, "big.bin"));
+  const result = await runGit(["cat-file", "-p", blob], { cwd: dir, env: ENV, timeout: 60_000 });
+  assert.equal(result.code, null);
+  assert.equal(result.timedOut, undefined);
+  assert.match(result.stderr, /printed more than 16 MiB and was stopped/);
 });
 
 // A board's setup command, run once in each work folder it makes.
