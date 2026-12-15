@@ -20,7 +20,6 @@ import { normalizeSwarm } from "../../public/swarm.js";
 import { normalizeWorkflow } from "../../public/workflow.js";
 import { trainingsThatApply } from "../../trained-versions.mjs";
 import { createTrainer } from "../../trainer.mjs";
-import { DEFAULT_REPEAT_IGNORE } from "../../training-measure.mjs";
 import { runInPlace } from "../../training-place.mjs";
 import { createTraining, readRounds, readTraining } from "../../training-store.mjs";
 
@@ -140,6 +139,7 @@ test("two rounds on the scripted model, the judge marking round 2 above the band
   const training = await readTraining(home, id);
   assert.equal(training.stopReason, "It ran the 2 rounds set.", JSON.stringify(training.stopReason));
   assert.equal(training.state, "finished");
+  assert.equal(Object.hasOwn(training, "repeatIgnore"), false, "a training keeps no list of tools meant to repeat: its failures come from the trace alone");
   const [zero, first, second] = await readRounds(home, id);
   assert.equal(zero.best, 0);
   assert.equal(first.version, 1);
@@ -169,7 +169,7 @@ test("two rounds on the scripted model, the judge marking round 2 above the band
   const place = { workflow, nodeId: "h", agentId, harnesses: items.harnesses, swarms: items.swarms, agents: items.agents, prompts: items.prompts };
   const problem = { title: "A third thing", text: "Name the parts of a third thing.", folder: null };
   const next = (modelId, name) =>
-    runInPlace({ engine, engineHome, runtime, place, model: { providerId: provider.id, modelId, name, vendor: "Invented", providerName: "Scripted", effort: null }, trainings, problem, arrives: { on: "message" }, folder: join(home, "next", modelId), repeatIgnore: DEFAULT_REPEAT_IGNORE });
+    runInPlace({ engine, engineHome, runtime, place, model: { providerId: provider.id, modelId, name, vendor: "Invented", providerName: "Scripted", effort: null }, trainings, problem, arrives: { on: "message" }, folder: join(home, "next", modelId) });
   const withIt = await next("invented-small", "Invented Small");
   assert.deepEqual(withIt.trainings.applied.map((item) => item.trainingId), [id]);
   assert.ok(model.requestsFor("invented-small").at(-1) && systemText(model.requestsFor("invented-small").at(-1)).includes(GAIN));

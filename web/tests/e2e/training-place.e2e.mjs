@@ -27,7 +27,6 @@ import { completeAgentOptions, completeOptions, optionRegistry } from "../../pub
 import { normalizeSwarm } from "../../public/swarm.js";
 import { normalizeWorkflow } from "../../public/workflow.js";
 import { readProblemSet } from "../../problem-sets.mjs";
-import { DEFAULT_REPEAT_IGNORE } from "../../training-measure.mjs";
 import { runInPlace } from "../../training-place.mjs";
 import { modelKey } from "../../public/model-key.js";
 import { indexKey, placeOf } from "../../training-store.mjs";
@@ -131,7 +130,7 @@ function messagePlace(provider, { tools, options = {}, ownModel = false }) {
 const runModel = (provider, effort = null) => ({ providerId: provider.id, modelId: RUN_MODEL, name: "Invented Small", vendor: "Invented", providerName: "Scripted", effort });
 const message = { on: "message" };
 /** A run in a place; nobody answers the person's questions unless the test says how the person is played. */
-const inPlace = (fields) => runInPlace({ engine, engineHome, repeatIgnore: DEFAULT_REPEAT_IGNORE, person: { answer: "", answered: 1 }, ...fields });
+const inPlace = (fields) => runInPlace({ engine, engineHome, person: { answer: "", answered: 1 }, ...fields });
 
 test("a message problem reaches the lead as its first message", async (t) => {
   const { root, provider, conversation } = await setUp(t, (request) => (stepOf(request) === 0 ? call("write", { file_path: "hello.txt", content: "hello\n" }) : say("I wrote hello.txt.")));

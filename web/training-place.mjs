@@ -495,7 +495,6 @@ async function nodeEvents(logs, nodeId) {
  * @param {{ on: "message" } | { on: "board", board: string, column: string, type: string }} input.arrives
  * @param {object | null} [input.board]  for a board arrival, the named board as the boards API reads it
  * @param {string} input.folder  the run's folder, `runs/<round>/<problem>/<i>/`
- * @param {string[]} input.repeatIgnore  the sheet's tools meant to repeat (training-measure.mjs `failuresOf`)
  * @param {{ answer: string, answered: number }} input.person  how the person is played: the set-up's answer to a
  *   question, empty when nobody answers, and how many questions of the run it answers (`answersNext`)
  * @param {string} [input.id]  the run's id, its memory scope
@@ -508,7 +507,7 @@ async function nodeEvents(logs, nodeId) {
  *   the trained node's; `counted` false with `stop`, the sentence the training stops with, when the provider failed:
  *   nothing of the run is then measured, and `output.md`, `stats.json` and `failures.json` are not written
  */
-export async function runInPlace({ engine, engineHome, runtime, place, model, reasoning = false, trainings = new Map(), candidate = null, problem, arrives, board = null, folder, repeatIgnore, person, id = randomUUID() }) {
+export async function runInPlace({ engine, engineHome, runtime, place, model, reasoning = false, trainings = new Map(), candidate = null, problem, arrives, board = null, folder, person, id = randomUUID() }) {
   const { workflow, nodeId, agentId } = place;
   await mkdir(folder, { recursive: true });
   for (const name of WRITTEN) await rm(join(folder, name), { recursive: true, force: true });
@@ -763,7 +762,7 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
     await writeFile(target, after.get(change.path));
   }
   const output = outputRecord({ answer: final.text, before: arrival?.before ?? null, after: arrival ? await arrival.after() : null, diff, uncommitted: left.uncommitted, questions });
-  const failures = failuresOf(events, { repeatIgnore });
+  const failures = failuresOf(events);
   const repairs = repairsOf(notices.map((notice) => notice.text));
   const stats = { ...traceStats(events), cost: costs.length ? addCosts(costs) : null, repairs, unanswered, asked };
   await writeFile(join(folder, "output.md"), output);

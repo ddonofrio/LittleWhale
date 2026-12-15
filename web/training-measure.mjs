@@ -3,8 +3,6 @@
 // must clear before their difference counts; whether one version is better than another, nearness first and tool
 // failures second, held to an anchor; and whether the best version's gain holds in the closing measure. No file, no
 // network, no clock: the trainer gives every number and every trace.
-import repeatedCalls from "../engine/features/repeated-calls/feature.mjs";
-import { callKey, isWorkspaceTool, READS_ONLY, wildcard } from "../engine/features/repeated-calls/rules.mjs";
 import { failureKind } from "../engine/features/model-request-retry/rule.mjs";
 import { BREAKER_CODE } from "../engine/features/malformed-call-breaker/rule.mjs";
 import { healedNote, renamedNote } from "../engine/features/tool-call-repair/rules.mjs";
@@ -16,9 +14,6 @@ export const COVERS = { whole: 1, part: 0.5, none: 0 };
 
 /** The kinds of what an output has beyond the matters that count as extra; `another-way` counts nothing. */
 export const EXTRA_KINDS = ["not-needed", "wrong"];
-
-/** LittleWhale's default tools meant to repeat (`repeated-calls.repeatIgnore`), which a sheet copies when Train is pressed. */
-export const DEFAULT_REPEAT_IGNORE = Object.freeze([...repeatedCalls.options.find((option) => option.id === "repeatIgnore").presets.littlewhale]);
 
 /**
  * The weight of one matter: 1 when both reference runs have it, 0.5 when only one does.
@@ -87,16 +82,6 @@ function finishedCommand(tool, message) {
   return Object.hasOwn(SHELLS, tool) && NONZERO_EXIT.test(resultText(message));
 }
 
-/** The arguments of a call as an object to compare, or the raw text when they are not JSON. */
-function parsed(text) {
-  try {
-    return JSON.parse(text);
-  } catch {
-    // Arguments that are not JSON are compared as the text the model wrote.
-    return text;
-  }
-}
-
 /** How a turn that ended in an error counts: one failure of its kind, or none (the provider's own, which is not the run's). */
 function turnEndKind(failure) {
   if (failure?.code === BREAKER_CODE) return "breaker";
@@ -107,49 +92,26 @@ function turnEndKind(failure) {
 /**
  * The tool failures of one run, from its trace (every session of the node: the trained agent and its helpers):
  * 1. every result marked as an error, except a shell command that ran and exited with a status other than zero;
- * 2. every call identical to an earlier call of the same session that succeeded (same tool, arguments equal with
- *    keys in any order), except the tools meant to repeat; new work in the folder makes an earlier result of a
- *    workspace tool stale, as `repeated-calls` holds it, so a test run again after an edit is not a repeat;
- * 3. a turn ended by the malformed-call breaker, a context overflow, or a request the provider refused as malformed.
- * A call the harness repaired before it ran shows in the trace as repaired, and is not a failure.
+ * 2. a turn ended by the malformed-call breaker, a context overflow, or a request the provider refused as malformed.
+ * A call that succeeded is never a failure, however many times it is made. A call the harness repaired before it ran
+ * shows in the trace as repaired, and is not a failure.
  * @param {{ sessionId: string, type: string, data: object }[]} events  the node's `trace.jsonl`, in order
- * @param {{ repeatIgnore: string[] }} options  the sheet's tools meant to repeat, `*` a wildcard
- * @returns {{ sessionId: string, tool: string | null, arguments: string | null, error: string | null, kind: "error" | "repeat" | "breaker" | "overflow" | "bad-request" }[]}
+ * @returns {{ sessionId: string, tool: string | null, arguments: string | null, error: string | null, kind: "error" | "breaker" | "overflow" | "bad-request" }[]}
  */
-export function failuresOf(events, { repeatIgnore }) {
-  const ignore = repeatIgnore.map(wildcard);
-  const ignored = (tool) => ignore.some((pattern) => pattern.test(tool));
-  const sessions = new Map();
-  const sessionOf = (id) => {
-    if (!sessions.has(id)) sessions.set(id, { calls: new Map(), successes: new Map(), workRan: new Set(), novel: 0 });
-    return sessions.get(id);
-  };
+export function failuresOf(events) {
+  const calls = new Map();
   const failures = [];
   for (const { sessionId, type, data } of events) {
     if (type === "tool/call") {
-      sessionOf(sessionId).calls.set(data.callId, { tool: data.name, text: data.arguments });
+      calls.set(`${sessionId}\u0000${data.callId}`, { tool: data.name, text: data.arguments });
     } else if (type === "tool/result") {
-      const session = sessionOf(sessionId);
       const id = data.message?.toolCallId ?? data.message?.source?.callId;
-      const called = session.calls.get(id);
+      const called = calls.get(`${sessionId}\u0000${id}`);
       if (!called) continue;
       const { tool, text } = called;
-      const failed = Boolean(data.message?.isError) && !finishedCommand(tool, data.message);
-      const key = callKey(tool, parsed(text));
-      if (failed) {
+      if (data.message?.isError && !finishedCommand(tool, data.message)) {
         failures.push({ sessionId, tool, arguments: text, error: resultText(data.message) || data.error?.reason || null, kind: "error" });
-      } else if (!ignored(tool)) {
-        const earlier = session.successes.get(key);
-        if (earlier && (!isWorkspaceTool(tool) || earlier.novelAt === session.novel)) {
-          failures.push({ sessionId, tool, arguments: text, error: null, kind: "repeat" });
-        }
       }
-      if (ignored(tool)) continue;
-      if (isWorkspaceTool(tool) && !READS_ONLY.has(tool) && !session.workRan.has(key)) {
-        session.workRan.add(key);
-        session.novel += 1;
-      }
-      if (!failed) session.successes.set(key, { novelAt: session.novel });
     } else if (type === "turn/end" && data.reason?.kind === "error") {
       const kind = turnEndKind(data.reason.error);
       if (kind) failures.push({ sessionId, tool: null, arguments: null, error: data.reason.error?.message ?? null, kind });

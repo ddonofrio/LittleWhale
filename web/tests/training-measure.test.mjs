@@ -2,13 +2,13 @@
 // band, the comparison of two versions with its anchor, and the closing decision.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as measure from "../training-measure.mjs";
 import {
   anchorAfter,
   band,
   better,
   caseLearnt,
   closingDecision,
-  DEFAULT_REPEAT_IGNORE,
   decidingSide,
   failuresOf,
   judgeFlips,
@@ -82,7 +82,7 @@ const result = (sessionId, id, text, { isError = false, error } = {}) =>
 const turnEnd = (sessionId, reason) => event(sessionId, "turn/end", { turn: 1, reason });
 const kinds = (failures) => failures.map((failure) => failure.kind);
 
-test("a failure is an error result, a repeat of a success, and a breaker's, an overflow's or a bad request's end", () => {
+test("a failure is an error result, and a breaker's, an overflow's or a bad request's end, and a repeated success is none", () => {
   const events = [
     event("lead", "turn/start", { turn: 1 }),
     call("lead", "c1", "read", { path: "a.md" }),
@@ -95,15 +95,14 @@ test("a failure is an error result, a repeat of a success, and a breaker's, an o
     turnEnd("kid", { kind: "error", error: { code: "CONTEXT_WINDOW_EXCEEDED", message: "too long" } }),
     turnEnd("kid2", { kind: "error", error: { code: "INVALID_REQUEST", status: 400, message: "HTTP 400 bad field" } }),
   ];
-  const failures = failuresOf(events, { repeatIgnore: [] });
-  assert.deepEqual(kinds(failures), ["error", "repeat", "breaker", "overflow", "bad-request"]);
+  const failures = failuresOf(events);
+  assert.deepEqual(kinds(failures), ["error", "breaker", "overflow", "bad-request"]);
   assert.deepEqual(failures[0], { sessionId: "lead", tool: "read", arguments: '{"path":"a.md"}', error: "Error: no such file", kind: "error" });
-  assert.equal(failures[1].tool, "read");
-  assert.equal(failures[2].error, "Three calls of write in a row had invalid arguments.");
-  assert.equal(failures[2].tool, null);
+  assert.equal(failures[1].error, "Three calls of write in a row had invalid arguments.");
+  assert.equal(failures[1].tool, null);
 });
 
-test("the same call in another session, a call after an error, and a turn ended otherwise are not repeats nor ends", () => {
+test("a call that succeeds after an error, and a turn ended otherwise, are not failures", () => {
   const events = [
     call("lead", "c1", "grep", { pattern: "x" }),
     result("lead", "c1", "found"),
@@ -118,23 +117,31 @@ test("the same call in another session, a call after an error, and a turn ended 
     turnEnd("lead", { kind: "completed" }),
     turnEnd("kid", { kind: "error", error: { code: "AUTH", status: 401, message: "key refused" } }),
   ];
-  assert.deepEqual(kinds(failuresOf(events, { repeatIgnore: [] })), ["error", "error"]);
+  assert.deepEqual(kinds(failuresOf(events)), ["error", "error"]);
 });
 
-test("new work in the folder makes an earlier result of a workspace tool stale", () => {
+test("a call that succeeds two, three, or ten times is never a failure, whatever the tool", () => {
+  const times = (sessionId, name, args, count, prefix) => Array.from({ length: count }, (_, index) => [call(sessionId, `${prefix}${index}`, name, args), result(sessionId, `${prefix}${index}`, "ok")]).flat();
   const events = [
-    call("lead", "c1", "bash", { description: "Test", command: "npm test" }),
-    result("lead", "c1", "ok"),
-    call("lead", "c2", "edit", { path: "a.js", old: "x", new: "y" }),
-    result("lead", "c2", "edited"),
-    call("lead", "c3", "bash", { description: "Test", command: "npm test" }),
-    result("lead", "c3", "ok"),
-    call("lead", "c4", "bash", { description: "Test", command: "npm test" }),
-    result("lead", "c4", "ok"),
+    ...times("lead", "memory_write", { key: "plan", value: "v1" }, 2, "w"),
+    ...times("lead", "memory_read", { key: "plan" }, 3, "r"),
+    call("lead", "w9", "memory_write", { key: "plan", value: "v2" }),
+    result("lead", "w9", "ok"),
+    ...times("lead", "memory_read", { key: "plan" }, 2, "s"),
+    ...times("lead", "bash", { description: "Test", command: "npm test" }, 10, "b"),
+    ...times("lead", "wait_agent", { id: "k" }, 10, "k"),
   ];
-  const failures = failuresOf(events, { repeatIgnore: [] });
-  assert.deepEqual(kinds(failures), ["repeat"]);
-  assert.equal(failures[0].arguments, '{"description":"Test","command":"npm test"}');
+  assert.deepEqual(failuresOf(events), []);
+});
+
+test("a call that failed is a failure each time it fails, however often it is made", () => {
+  const events = Array.from({ length: 3 }, (_, index) => [call("lead", `m${index}`, "read", { path: "gone" }), result("lead", `m${index}`, "Error: gone", { isError: true })]).flat();
+  assert.deepEqual(kinds(failuresOf(events)), ["error", "error", "error"]);
+});
+
+test("the measure counts from the trace alone, with no list of tools meant to repeat", () => {
+  assert.equal(failuresOf.length, 1);
+  assert.equal("DEFAULT_REPEAT_IGNORE" in measure, false);
 });
 
 test("a finished command with a non-zero status is not a failure", () => {
@@ -149,7 +156,7 @@ test("a finished command with a non-zero status is not a failure", () => {
     result("lead", "c4", "Error: x\n[exit code: 1]", { isError: true }),
   ];
   assert.deepEqual(
-    failuresOf(events, { repeatIgnore: [] }).map((failure) => failure.tool),
+    failuresOf(events).map((failure) => failure.tool),
     ["bash", "read"],
   );
 });
@@ -167,23 +174,6 @@ test("a repaired call is not a failure", () => {
     "Something else.",
   ];
   assert.equal(repairsOf(notices), 6);
-});
-
-test("a repeat of a tool meant to repeat is not a failure", () => {
-  const events = [
-    call("lead", "c1", "wait_agent", { id: "k" }),
-    result("lead", "c1", "still running"),
-    call("lead", "c2", "wait_agent", { id: "k" }),
-    result("lead", "c2", "still running"),
-    call("lead", "c3", "browser_click", { ref: 1 }),
-    result("lead", "c3", "clicked"),
-    call("lead", "c4", "browser_click", { ref: 1 }),
-    result("lead", "c4", "clicked"),
-  ];
-  assert.deepEqual(failuresOf(events, { repeatIgnore: ["wait_agent", "browser_*"] }), []);
-  assert.deepEqual(kinds(failuresOf(events, { repeatIgnore: [] })), ["repeat", "repeat"]);
-  assert.ok(DEFAULT_REPEAT_IGNORE.includes("wait_agent"));
-  assert.ok(DEFAULT_REPEAT_IGNORE.includes("browser_*"));
 });
 
 test("the pooled noise of known groups", () => {

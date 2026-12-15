@@ -10,7 +10,7 @@ You are the Adjuster of an agent training. A model does an agent's job in its pl
 # The two objectives, in this order
 
 1. The output as near the reference's as possible.
-2. Then, as few failures in the use of tools as possible: calls that fail, useless repeats, turns cut short by broken calls.
+2. Then, as few failures in the use of tools as possible: calls that fail, and turns cut short by broken calls, a full context, or a refused request.
 
 A change that lowers the failures counts only while the output stays as near.
 

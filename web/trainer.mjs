@@ -30,7 +30,7 @@ import { addCosts, boardInteractionAnswer } from "./runs-api.mjs";
 import { readTool } from "./tool-library.mjs";
 import { applyTrainings, toolLibrary, trainingsThatApply } from "./trained-versions.mjs";
 import { guard as guardChange, vocabulary } from "./training-guard.mjs";
-import { DEFAULT_REPEAT_IGNORE, anchorAfter, band, better, closingDecision, decidingSide, judgeFlips, markOf, nearnessOf, pooledNoise } from "./training-measure.mjs";
+import { anchorAfter, band, better, closingDecision, decidingSide, judgeFlips, markOf, nearnessOf, pooledNoise } from "./training-measure.mjs";
 import { arrivalProblem, reasoningEffort, runInPlace } from "./training-place.mjs";
 import {
   ADJUSTER_SCHEMA,
@@ -566,7 +566,7 @@ export function createTrainer({
     const frozen = await readTraining(home, training.id, root);
     const frozenSet = await readSetFolder(join(trainingDir(home, training.id), "problems"));
     const taken = await takenFor(home, { id: training.id, fingerprint: frozen.base.fingerprint, reading: frozen.base.reading, setup: frozen.setup, startedFrom: frozen.startedFrom, arrives: frozenSet.arrives, problems: await problemsOf(frozenSet, frozen.setup), again, root });
-    await updateTraining(home, training.id, (stored) => ({ ...stored, repeatIgnore: [...DEFAULT_REPEAT_IGNORE], taken }));
+    await updateTraining(home, training.id, (stored) => ({ ...stored, taken }));
     changed(training.id);
     launch(training.id);
     return { id: training.id };
@@ -650,7 +650,6 @@ export function createTrainer({
       deciding,
       board,
       certainty: setup.certainty / 100,
-      repeatIgnore: training.repeatIgnore ?? [...DEFAULT_REPEAT_IGNORE],
       place: { workflow, nodeId: setup.nodeId, agentId: setup.agentId, harnesses, swarms, agents, prompts: new Map(Object.entries(prompts)) },
       vocabulary: null,
       slots: new Map(), // provider → its limiter of calls at once
@@ -796,7 +795,6 @@ export function createTrainer({
         arrives: ctx.set.arrives,
         board: ctx.board,
         folder,
-        repeatIgnore: ctx.repeatIgnore,
         person: { answer: ctx.setup.answer, answered: ctx.setup.answered },
         id: randomUUID(),
       });
