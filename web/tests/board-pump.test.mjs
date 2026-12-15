@@ -992,19 +992,28 @@ test("a board is not deleted while a launch is being prepared: the pass ends fir
   // The developer's worktree takes a while to open.
   let release;
   const slow = new Promise((done) => (release = done));
+  let opened;
+  const opening = new Promise((done) => (opened = done));
   const open = workspaces.open;
   workspaces.open = async (folder, options) => {
+    opened();
     await slow;
     return open(folder, options);
   };
   runs.end(runs.last().run.id);
-  await new Promise((done) => setTimeout(done, 20));
+  // The launch is being prepared once the pass has asked for the worktree, however busy the machine is.
+  await opening;
+  let received;
+  const asked = new Promise((done) => (received = done));
   const server = createServer(async (req, res) => {
+    received();
     if (!(await boards(req, res, new URL(req.url, "http://x").pathname))) json(res, 404, {});
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   try {
     const deleting = fetch(`http://127.0.0.1:${server.address().port}/api/boards/${BOARD}`, { method: "DELETE" });
+    // The deletion has reached the server, and waits for the pass, before the worktree opens.
+    await asked;
     await new Promise((done) => setTimeout(done, 20));
     release();
     const deleted = await deleting;
