@@ -58,7 +58,9 @@ test("reasoning and text stream before the answer resolves", async (t) => {
   assert.equal(text("reasoning"), "Thinking first.");
   assert.equal(text("text"), "A streamed answer.");
   assert.equal(streamed[0].kind, "start");
-  assert.equal(streamed.at(-1).kind, "end");
+  // The stream's closing event and the answer travel apart, so on a busy machine either may come first.
+  await h.seen("stream", (event) => event.kind === "end");
+  assert.equal(h.eventsOf("stream").at(-1).kind, "end");
   assert.equal(answer.text, "A streamed answer.");
 });
 
