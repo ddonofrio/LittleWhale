@@ -4,7 +4,7 @@
 // choice through the agent-definition feature's, so that continuing the session keeps it. `structured_output` is
 // not registered here: DeepSeek Harness registers it in a subagent launched with an output schema.
 import { importDsh } from "../../runtime/dsh.mjs";
-import { backgroundText, closestNames, taskText, unknownModelText } from "../../features/subagents/rules.mjs";
+import { backgroundText, closestNames, launchNeedsText, taskText, unknownModelText } from "../../features/subagents/rules.mjs";
 import { agentListText, describeInstance } from "../../features/agent-messaging/rules.mjs";
 import { effortSetText, libraryTool, MODEL_UNKNOWN_TEXT, modelSetText, notALevelText, notYourModelText, parametersOf, replaceAppendix, withEfforts, withModels } from "./texts.mjs";
 
@@ -30,6 +30,32 @@ export function subagentParameters(config) {
     if (parameter === "output_schema") return config.structured;
     return true;
   };
+}
+
+/** The launch tools' optional text parameters. A small model often fills one it means to leave out with "". */
+export const OPTIONAL_TEXTS = ["task_id", "name", "model"];
+
+/** The parameters a launch needs beyond the prompt, which the schema leaves optional because a continuation does not. */
+const LAUNCH_NEEDS = ["description", "agent"];
+
+/**
+ * The arguments with each of the named text parameters that is empty or only spaces left out, as if never sent.
+ * Any other value, such as "none", is kept: it is a name the model wrote.
+ * @param {Record<string, unknown>} args
+ * @param {string[]} [names]
+ * @returns {Record<string, unknown>}
+ */
+export function withoutBlanks(args, names = OPTIONAL_TEXTS) {
+  return Object.fromEntries(Object.entries(args).filter(([key, value]) => !(names.includes(key) && typeof value === "string" && !value.trim())));
+}
+
+/**
+ * The parameters a launch needs that a call left out, in the tool's order.
+ * @param {Record<string, unknown>} args
+ * @returns {string[]}
+ */
+export function missingForLaunch(args) {
+  return LAUNCH_NEEDS.filter((parameter) => args[parameter] === undefined);
 }
 
 /**
@@ -74,12 +100,16 @@ export async function apply(ctx, config) {
   const launchResult = (outcome) => (outcome.state === "running" ? backgroundText(outcome.taskId) : taskText(outcome));
 
   const run = {
-    async subagent(args, exec) {
+    async subagent(sent, exec) {
+      const args = withoutBlanks(sent);
       const background = inBackground(config.subagentResult, args.background);
+      // A continuation needs only task_id and the prompt; whatever else it carries is a launch's and is not read.
       if (args.task_id !== undefined) {
         if (!config.resumeChild) throw toolError("RESUME_DISABLED", "This harness does not let a finished subagent be continued; launch a new one.");
         return launchResult(await subagents.resume({ caller: exec.agent, taskId: args.task_id, prompt: args.prompt, background, signal: exec.signal }));
       }
+      const missing = missingForLaunch(args);
+      if (missing.length) throw toolError("INVALID_ARGS", launchNeedsText(missing, config.resumeChild));
       const target = config.launchable.find((entry) => entry.code === args.agent || entry.agentId === args.agent);
       if (!target) throw toolError("AGENT_NOT_LAUNCHABLE", "This swarm does not let that agent be launched as a subagent.");
       const fork = config.childContext === "fork";
@@ -97,7 +127,8 @@ export async function apply(ctx, config) {
       });
       return launchResult(outcome);
     },
-    async subagent_fork(args, exec) {
+    async subagent_fork(sent, exec) {
+      const args = withoutBlanks(sent);
       const outcome = await subagents.launch({
         caller: exec.agent,
         prompt: args.prompt,

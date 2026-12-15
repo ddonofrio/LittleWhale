@@ -9,6 +9,7 @@ import {
   depthText,
   distance,
   emptyResultText,
+  launchNeedsText,
   launchableOf,
   launchableText,
   noModelText,
@@ -87,6 +88,11 @@ test("stop reasons map to task states, and an empty answer is said", () => {
   assert.equal(emptyResultText("aborted"), "The subagent stopped (aborted) without writing an answer.");
   assert.match(noModelText("Coder"), /^Coder has no model/);
   assert.match(unknownTaskText("x"), /No subagent you launched is named x/);
+});
+
+test("a launch left without what it needs is told what a launch needs, and how to continue one instead", () => {
+  assert.equal(launchNeedsText(["description"], true), "A launch needs description, prompt, and agent; this call has no description. To continue a subagent you launched, give its name as task_id with the prompt; nothing else is needed.");
+  assert.equal(launchNeedsText(["description", "agent"], false), "A launch needs description, prompt, and agent; this call has no description and no agent.");
 });
 
 test("the subagent model option is provider id slash model id, or nothing", () => {

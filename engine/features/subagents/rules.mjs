@@ -60,6 +60,19 @@ export function unknownTaskText(taskId) {
 }
 
 /**
+ * Sent when a launch (a call without task_id) leaves out a parameter a launch needs. Where subagents may be
+ * continued, it also says what a continuation needs, since a call without description is often one.
+ * @param {string[]} missing  the parameters left out, in the tool's order
+ * @param {boolean} resumable  whether the harness lets a subagent be continued
+ * @returns {string}
+ */
+export function launchNeedsText(missing, resumable) {
+  const left = missing.map((parameter) => `no ${parameter}`).join(" and ");
+  const launch = `A launch needs description, prompt, and agent; this call has ${left}.`;
+  return resumable ? `${launch} To continue a subagent you launched, give its name as task_id with the prompt; nothing else is needed.` : launch;
+}
+
+/**
  * Sent when the caller asks for a model no launchable agent offers, with the closest names.
  * @param {string} model
  * @param {string[]} closest

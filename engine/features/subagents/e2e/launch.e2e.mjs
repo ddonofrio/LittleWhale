@@ -280,6 +280,84 @@ test("a failed subagent is reported with a resume hint, and the launch tool with
   assert.equal(new Set(h.eventsOf("agent").filter((event) => event.agentId === "coder").map((event) => event.session)).size, 1);
 });
 
+test("continuing a subagent needs only task_id and prompt, and continues the subagent named", async (t) => {
+  covers(t, "subagents#continue-with-prompt-only");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder" }],
+    swarm: { subagents: SUBAGENTS },
+    script: {
+      lead: [launch(), launch({ description: "second bug", prompt: "Fix the bug in b.txt." }), call("subagent", { agent: "coder", task_id: "coder-1", prompt: "Go on with the same step." }), say("Done.")],
+      coder: [say("Fixed a."), say("Fixed b."), say("Went on.")],
+    },
+  });
+  await h.send("Go.");
+  assert.equal(resultAt(h, 3), '<task id="coder-1" state="completed">\n<task_result>\nWent on.\n</task_result>\n</task>');
+  const last = h.requests("coder").at(-1);
+  assert.match(JSON.stringify(last.body.messages), /Fix the bug in a\.txt\..*Go on with the same step\./);
+  assert.doesNotMatch(JSON.stringify(last.body.messages), /b\.txt/);
+  assert.equal(new Set(h.eventsOf("agent").filter((event) => event.agentId === "coder").map((event) => event.session)).size, 2);
+});
+
+test("a launch without description or agent is refused with what a launch needs, and no session starts", async (t) => {
+  covers(t, "subagents#launch-needs-description-and-agent");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder" }],
+    swarm: { subagents: SUBAGENTS },
+    script: { lead: [call("subagent", { agent: "coder", prompt: "Fix it." }), call("subagent", { prompt: "Fix it." }), say("Refused.")], coder: [say("In.")] },
+  });
+  await h.send("Go.");
+  assert.equal(
+    resultAt(h, 1),
+    "Error: A launch needs description, prompt, and agent; this call has no description. To continue a subagent you launched, give its name as task_id with the prompt; nothing else is needed.",
+  );
+  assert.match(resultAt(h, 2), /this call has no description and no agent\./);
+  assert.equal(h.requests("coder").length, 0);
+  assert.equal((await h.node.agents()).length, 1);
+});
+
+test("an empty task_id, name, or model is read as left out: the call launches a new subagent on its agent's model", async (t) => {
+  covers(t, "subagents#empty-optional-is-absent");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder" }, { id: "helper" }],
+    swarm: { subagents: SUBAGENTS },
+    options: { subagents: { childModelChoice: "caller-may-pick" } },
+    script: { lead: [launch({ task_id: "", name: "", model: "" }), launch({ task_id: "  ", name: " " }), say("Done.")], coder: [say("First."), say("Second.")] },
+  });
+  await h.send("Go.");
+  assert.equal(resultAt(h, 1), '<task id="coder-1" state="completed">\n<task_result>\nFirst.\n</task_result>\n</task>');
+  assert.equal(resultAt(h, 2), '<task id="coder-2" state="completed">\n<task_result>\nSecond.\n</task_result>\n</task>');
+  assert.equal(h.requests("coder").length, 2);
+});
+
+test("a task_id that names no subagent the caller launched is refused, and nothing is launched", async (t) => {
+  covers(t, "subagents#unknown-task-refused");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder" }],
+    swarm: { subagents: SUBAGENTS },
+    script: { lead: [call("subagent", { prompt: "Go on.", task_id: "none" }), say("Refused.")], coder: [say("In.")] },
+  });
+  await h.send("Go.");
+  assert.equal(resultAt(h, 1), "Error: No subagent you launched is named none. Call list_agents for the names, or omit task_id to launch a new one.");
+  assert.equal(h.requests("coder").length, 0);
+});
+
+test("an empty name for a copy is read as left out", async (t) => {
+  covers(t, "subagents#empty-optional-is-absent");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent_fork"] }, { id: "coder" }],
+    swarm: { subagents: SUBAGENTS },
+    options: { subagents: { childContext: "model-chooses" } },
+    script: { lead: [call("subagent_fork", { description: "side", prompt: "Side task.", name: "" }), say("Fork answer."), say("Done.")] },
+  });
+  await h.send("Go.");
+  assert.match(resultAt(h, 2), /^<task id="lead-1" state="completed">\n<task_result>\nFork answer\./);
+});
+
 test("without resumeChild, the launch tool takes no task_id", async (t) => {
   covers(t, "subagents.resumeChild:off");
   const h = await harness(t, { features: FEATURES, agents: [{ tools: ["subagent"] }, { id: "coder" }], swarm: { subagents: SUBAGENTS }, options: { subagents: { resumeChild: false } }, script: [say("Ok.")] });

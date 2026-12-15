@@ -12,8 +12,8 @@
     {
       "name": "description",
       "type": "string",
-      "required": true,
-      "description": "A short (3-5 word) description of the task, for display."
+      "required": false,
+      "description": "Needed to launch: a short (3-5 word) description of the task, for display."
     },
     {
       "name": "prompt",
@@ -24,8 +24,8 @@
     {
       "name": "agent",
       "type": "string",
-      "required": true,
-      "description": "The agent to launch, one of those listed in this tool's description."
+      "required": false,
+      "description": "Needed to launch: the agent, one of those listed in this tool's description."
     },
     {
       "name": "name",
@@ -37,7 +37,7 @@
       "name": "task_id",
       "type": "string",
       "required": false,
-      "description": "The name of a subagent you launched before, to continue its conversation with this prompt instead of launching a new one."
+      "description": "To continue a subagent you launched before, even one that stopped with an error: its name. Continuing needs only task_id and prompt, which says what it should do next."
     },
     {
       "name": "model",

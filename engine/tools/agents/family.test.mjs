@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import family, { harnessModels, optionRefusal } from "./family.mjs";
-import { inBackground, subagentParameters } from "./plugin.mjs";
+import { inBackground, missingForLaunch, subagentParameters, withoutBlanks } from "./plugin.mjs";
 import { descriptionOf, LIBRARY, libraryTool, parametersOf, replaceAppendix, withEfforts, withModels } from "./texts.mjs";
 import { problemsOfFamily } from "../../definition/options.mjs";
 
@@ -74,6 +74,18 @@ test("the subagent tool keeps task_id, model, background, and output_schema only
   assert.equal(inBackground("foreground", true), false);
   assert.equal(inBackground("model-chooses", true), true);
   assert.equal(inBackground("model-chooses", undefined), false);
+});
+
+test("an optional text sent empty or blank is left out, and any other value is kept", () => {
+  assert.deepEqual(withoutBlanks({ prompt: "P", task_id: "", name: "  ", model: "\n" }), { prompt: "P" });
+  assert.deepEqual(withoutBlanks({ prompt: "", task_id: "none", name: "coder-2", model: "m" }), { prompt: "", task_id: "none", name: "coder-2", model: "m" });
+  assert.deepEqual(withoutBlanks({ description: "", name: "" }, ["name"]), { description: "" });
+});
+
+test("a launch needs description and agent; what a call left out is named in that order", () => {
+  assert.deepEqual(missingForLaunch({ prompt: "P" }), ["description", "agent"]);
+  assert.deepEqual(missingForLaunch({ prompt: "P", agent: "coder" }), ["description"]);
+  assert.deepEqual(missingForLaunch({ prompt: "P", agent: "", description: "" }), []);
 });
 
 test("the harness's options withhold the fork tool, the model list, and the launch tools at depth 0", () => {
