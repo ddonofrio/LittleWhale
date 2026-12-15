@@ -189,9 +189,13 @@ export function judgeMessage({ problem, matters, references }) {
   ].join("\n");
 }
 
-/** The adjuster's first message: the place, the model under training, and the reference, each `{name, vendor}`. */
-export function adjusterFirstMessage({ agent, workflow, model, reference }) {
-  return `You are training ${agent}, in its place in the workflow ${workflow}, for the model ${model.name} (${model.vendor}).\nThe reference is ${reference.name} (${reference.vendor}). Start with README.md.`;
+/**
+ * The adjuster's first message: the place, the model under training, and the models that made the references of the
+ * problems it trains on, each `{name, vendor}`.
+ */
+export function adjusterFirstMessage({ agent, workflow, model, references }) {
+  const names = references.map((reference) => `${reference.name} (${reference.vendor})`).join(" and ");
+  return `You are training ${agent}, in its place in the workflow ${workflow}, for the model ${model.name} (${model.vendor}).\nThe reference is ${names}. Start with README.md.`;
 }
 
 /**

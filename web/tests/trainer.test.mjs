@@ -5,7 +5,7 @@
 // e2e/training.e2e.mjs.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { basename, join, relative, sep } from "node:path";
@@ -20,6 +20,14 @@ const MATTERS = 8;
 const model = (id, name) => ({ key: `invented/${id}`, providerId: "invented", providerName: "Invented", modelId: id, name, vendor: "Invented", effort: null });
 const MODELS = { trained: model("small", "Invented Small"), reference: model("strong", "Invented Strong"), judge: model("judge", "Invented Judge"), adjuster: model("adjuster", "Invented Adjuster") };
 const FAKE_ENGINE = { options: () => [], presets: () => [], tools: () => [], check: () => ({ ok: true, problems: [] }), sessions: async () => [], removeSession: async () => {} };
+/** An engine with one option set for a whole harness and one set per agent. */
+const OPTIONS_ENGINE = {
+  ...FAKE_ENGINE,
+  options: () => [
+    { id: "pace", title: "Pace", options: [{ id: "wait", kind: "number", label: "Wait" }] },
+    { id: "texts", title: "Texts", options: [{ id: "note", kind: "text", label: "Note", perAgent: true }] },
+  ],
+};
 const GENERAL = ["You make what is asked in the folder you are given. Check every file you wrote before you finish. Make it better, at level 1 2 3 4 5 6 7 8. A fluke. Add a note."];
 
 /** The place's items: one agent leading its node, with a collaborator it launches, in a workflow from the user to it. */
@@ -83,7 +91,7 @@ const answer = { reason: "The model stops early.", expect: "More of the work is 
  * A trainer over a home with the lamps, its stand-ins recording every call. `adjust(input, call)` is the adjuster:
  * it edits `input.folder`'s version/ and answers.
  */
-async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () => ({ names: false, where: "" }), onRun = async () => {}, onRole = async () => {}, arrives, readBoard, items: given = null } = {}) {
+async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () => ({ names: false, where: "" }), onRun = async () => {}, onRole = async () => {}, arrives, readBoard, items: given = null, engine = FAKE_ENGINE, root = null } = {}) {
   const home = await mkdtemp(join(tmpdir(), "littlewhale-trainer-"));
   t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }));
   await writeSet(home, arrives);
@@ -122,8 +130,9 @@ async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () =
   };
   trainer = createTrainer({
     home,
-    engine: async () => FAKE_ENGINE,
+    engine: async () => engine,
     engineHome: home,
+    ...(root ? { root } : {}),
     runtime: async () => ({ providers: [], listings: async () => ({}), modelSettings: {}, env: {}, mcpSecrets: {} }),
     items: async () => items,
     ...(readBoard ? { readBoard: (id) => readBoard(id, items) } : {}),
@@ -271,7 +280,7 @@ test("the adjuster's folder shows the whole workflow: an index of every node and
 test("the adjuster's first message names the model under training and the reference", async (t) => {
   const s = await setUp(t, { setup: { rounds: 1 }, adjust: async () => ({ ...answer, wanted: "Nothing yet." }) });
   await s.run();
-  assert.equal(s.calls.adjuster[0].message, adjusterFirstMessage({ agent: "Lamp maker", workflow: "Lamps", model: MODELS.trained, reference: MODELS.reference }));
+  assert.equal(s.calls.adjuster[0].message, adjusterFirstMessage({ agent: "Lamp maker", workflow: "Lamps", model: MODELS.trained, references: [MODELS.reference] }));
   assert.match(s.calls.adjuster[0].message, /Invented Small \(Invented\)[\s\S]*Invented Strong \(Invented\)/);
 });
 
@@ -755,12 +764,13 @@ test("a second training of the same place, problems and models takes round 0 who
     assert.equal(await readFile(join(second.dir, path), "utf8"), await readFile(join(s.dir, path), "utf8"), `${path} is copied into the new training`);
   }
   const { taken } = await second.training();
-  const firstTraining = await s.training();
   const at = JSON.parse((await readFile(join(s.dir, "rounds.jsonl"), "utf8")).split("\n")[0]).endedAt;
   for (const problem of ["desk", "porch"]) {
-    assert.equal(taken[problem].reference.id, s.id, "the sheet names the training it came from");
-    assert.equal(taken[problem].reference.name, firstTraining.name);
+    assert.equal(taken[problem].reference.library, "own", "the reference comes from the person's library");
+    assert.equal(taken[problem].reference.entry, `${s.items.workflows[0].id}/lamps/${problem}`);
+    assert.deepEqual(taken[problem].reference.by, { key: MODELS.reference.key, modelId: "strong", name: "Invented Strong", vendor: "Invented", effort: null });
     assert.match(taken[problem].reference.at, /^\d{4}-\d\d-\d\dT/, "and when it was measured");
+    assert.equal(taken[problem].source, s.id, "the rest from the earlier training");
     assert.equal(taken[problem].ceiling.id, s.id);
     assert.deepEqual(taken[problem].runs, { id: s.id, name: "Lamps", at, count: 2 });
     assert.deepEqual(taken[problem].judgements, { id: s.id, name: "Lamps", at, count: 2 });
@@ -772,43 +782,75 @@ test("a second training of the same place, problems and models takes round 0 who
   assert.equal(third.judgements.length, 4, "and only they are judged, twice each");
   const thirdTaken = (await third.training()).taken;
   assert.equal(thirdTaken.desk.runs.id, s.id, "what was taken keeps the training that measured it");
-  assert.equal(thirdTaken.desk.reference.id, s.id);
 });
 
-test("with another judge, nothing is run and the runs taken are judged again", async (t) => {
+test("a training that measures a reference writes it to the person's library, and one that measures again replaces it", async (t) => {
   const s = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE });
   await s.run();
-  const second = await s.another({ setup: { models: { ...MODELS, judge: other("judge-2", "Invented Judge Two") } } });
-  assert.equal(second.place.length, 0, "no run");
+  const workflowId = s.items.workflows[0].id;
+  const entry = join(s.home, "references", workflowId, "lamps", "desk");
+  const record = JSON.parse(await readFile(join(entry, "record.json"), "utf8"));
+  assert.deepEqual(Object.keys(record).sort(), ["agentId", "arrives", "madeBy", "measuredAt", "problem", "problemSet", "reading", "workflow"]);
+  assert.deepEqual(record.workflow, { id: workflowId, name: "Lamps" });
+  assert.equal(record.reading, (await s.training()).base.reading);
+  assert.deepEqual(record.madeBy, { key: MODELS.reference.key, modelId: "strong", name: "Invented Strong", vendor: "Invented", effort: null }, "who made it, without its provider");
+  assert.deepEqual((await readdir(join(entry, "1"))).sort(), ["failures.json", "output.md", "run.json", "stats.json", "trace.jsonl"], "the first run whole (it made no file)");
+  assert.deepEqual((await readdir(join(entry, "2"))).sort(), ["failures.json", "output.md", "stats.json"], "the second for the measure: no trace");
+  assert.equal(await readFile(join(entry, "matters.json"), "utf8"), await readFile(join(s.dir, "reference", "desk", "matters.json"), "utf8"));
+  const again = await s.another({ again: true });
+  assert.equal(again.references.length, 4, "measure again calls the reference");
+  assert.equal(again.lists.length, 2);
+  const { taken } = await again.training();
+  assert.deepEqual([taken.desk.reference, taken.desk.measure, taken.desk.source], [null, "again", null]);
+  assert.notEqual(JSON.parse(await readFile(join(entry, "record.json"), "utf8")).measuredAt, undefined);
+  assert.deepEqual(await readdir(join(s.home, "references", workflowId, "lamps")), ["desk", "porch"], "one entry per workflow and problem, replaced");
+});
+
+test("the reference is taken whatever the harness's own options and the reference model the set-up names; version 0's runs only on the same whole place", async (t) => {
+  const s = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE, engine: OPTIONS_ENGINE });
+  await s.run();
+  s.items.harnesses[0].options = { pace: { wait: 9 } };
+  const second = await s.another({ setup: { models: { ...MODELS, reference: other("strong-2", "Invented Strong Two") } } });
+  assert.equal(second.references.length, 0, "no reference run");
   assert.equal(second.lists.length, 0);
-  assert.equal(second.judgements.length, 4 + 4 * 2, "each reference run once, each run of version 0 twice");
+  assert.equal(second.zero.length, 4, "the place's fingerprint moved: version 0 runs");
   const { taken } = await second.training();
-  assert.equal(taken.desk.ceiling, null);
-  assert.equal(taken.desk.judgements, null);
-  assert.equal(taken.desk.runs.count, 2);
+  assert.equal(taken.desk.reference.library, "own");
+  assert.equal(taken.desk.runs, null);
 });
 
-test("with another model under training, the reference is kept and version 0 runs", async (t) => {
-  const s = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE });
-  await s.run();
-  const second = await s.another({ setup: { models: { ...MODELS, trained: other("small-2", "Invented Small Two") } } });
-  assert.equal(second.references.length, 0);
-  assert.equal(second.lists.length, 0);
-  assert.equal(second.zero.length, 4, "version 0 runs on every problem");
-  assert.equal(second.judgements.length, 4 * 2, "only the new runs are judged: the reference's judgements are kept");
-  assert.equal((await second.training()).taken.desk.runs, null);
-});
+for (const [what, change] of [
+  ["a changed prompt text", (items) => (items.agents[1].prompts = [{ text: "You check what was made, closely." }])],
+  ["a changed per-agent option", (items) => (items.harnesses[0].agentOptions = { [items.agents[0].id]: { texts: { note: "Read twice." } } })],
+  ["an agent added", (items) => items.swarms[0].agents.push({ agentId: randomUUID(), startOnLaunch: false, memory: items.swarms[0].agents[0].memory })],
+  ["an arrow changed", (items) => (items.workflows[0].edges = [{ from: "u", to: "h" }])],
+]) {
+  test(`with ${what}, the person's reference is not taken: it is measured again and replaced`, async (t) => {
+    const s = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE, engine: OPTIONS_ENGINE });
+    await s.run();
+    change(s.items);
+    const second = await s.another();
+    assert.equal(second.references.length, 4);
+    assert.equal(second.lists.length, 2);
+    assert.equal(second.zero.length, 4);
+    const { taken, base } = await second.training();
+    assert.deepEqual([taken.desk.reference, taken.desk.measure], [null, "texts"], "the sheet says the workflow's texts changed");
+    const record = JSON.parse(await readFile(join(s.home, "references", s.items.workflows[0].id, "lamps", "desk", "record.json"), "utf8"));
+    assert.equal(record.reading, base.reading, "the person's entry now holds the new measure");
+  });
 
-test("with a changed prompt in the place, nothing is taken", async (t) => {
-  const s = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE });
-  await s.run();
-  s.items.agents[1].prompts = [{ text: "You check what was made, closely." }];
-  const second = await s.another();
-  assert.equal(second.references.length, 4);
-  assert.equal(second.lists.length, 2);
-  assert.equal(second.zero.length, 4);
-  assert.deepEqual((await second.training()).taken, {});
-});
+  test(`with ${what}, LittleWhale's reference is not taken`, async (t) => {
+    const made = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE, engine: OPTIONS_ENGINE });
+    await made.run();
+    const root = await libraryRoot(t, made);
+    const items = structuredClone(made.items);
+    change(items);
+    const s = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE, engine: OPTIONS_ENGINE, root, items });
+    await s.run();
+    assert.equal(s.calls.place.filter(isReference).length, 4);
+    assert.equal((await s.training()).taken.porch.measure, "texts");
+  });
+}
 
 test("with a changed problem text, nothing is taken for that problem and the other is taken", async (t) => {
   const s = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE });
@@ -818,7 +860,9 @@ test("with a changed problem text, nothing is taken for that problem and the oth
   assert.deepEqual(second.references.map((input) => input.problem.title), ["A desk lamp", "A desk lamp"]);
   assert.equal(second.lists.length, 1);
   assert.ok(second.zero.every((input) => input.folder.split(sep).join("/").includes("/runs/0/desk/")));
-  assert.deepEqual(Object.keys((await second.training()).taken), ["porch"]);
+  const { taken } = await second.training();
+  assert.deepEqual([taken.desk.reference, taken.desk.measure], [null, "problem"]);
+  assert.equal(taken.porch.reference.library, "own");
 });
 
 test("with the choice to measure again, nothing is taken", async (t) => {
@@ -827,7 +871,25 @@ test("with the choice to measure again, nothing is taken", async (t) => {
   const second = await s.another({ again: true });
   assert.equal(second.references.length, 4);
   assert.equal(second.zero.length, 4);
-  assert.deepEqual((await second.training()).taken, {});
+  const { taken } = await second.training();
+  assert.ok(Object.values(taken).every((part) => part.measure === "again" && !part.reference && !part.source));
+});
+
+test("version 0's runs and judgements are not taken from a training whose matters were other than the ones this training uses", async (t) => {
+  const s = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE });
+  await s.run();
+  const entry = join(s.home, "references", s.items.workflows[0].id, "lamps", "desk", "matters.json");
+  const matters = JSON.parse(await readFile(entry, "utf8"));
+  matters[0].text = "Matter 1, as a person corrected it";
+  await writeFile(entry, JSON.stringify(matters));
+  const second = await s.another();
+  assert.equal(second.references.length, 0, "the corrected entry is the reference");
+  const { taken } = await second.training();
+  assert.equal(taken.desk.reference.library, "own");
+  assert.deepEqual([taken.desk.source, taken.desk.runs, taken.desk.judgements, taken.desk.ceiling], [null, null, null, null]);
+  assert.equal(taken.porch.runs.count, 2, "the other problem's matters are the same: its runs are taken");
+  assert.deepEqual(second.zero.map((input) => path(input.folder).split("/runs/0/")[1]).sort(), ["desk/1", "desk/2"]);
+  assert.deepEqual(JSON.parse(await readFile(join(second.dir, "reference", "desk", "matters.json"), "utf8")), matters, "scored against the matters it took");
 });
 
 test("nothing is taken from a step left unfinished: a round 0 that stopped gives its reference, not its runs", async (t) => {
@@ -858,16 +920,84 @@ test("nothing is taken from a step left unfinished: a round 0 that stopped gives
   assert.equal(taken.desk.runs, null);
 });
 
-test("what a set-up would take, for the preview: the same as Train takes", async (t) => {
+test("what a set-up would take, for the preview: the same as Train takes, whatever reference model it names", async (t) => {
   const s = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE });
   await s.run();
   const { setup } = await s.training();
   const taken = await s.trainer.takes(setup);
   assert.deepEqual(Object.keys(taken).sort(), ["desk", "porch"]);
+  assert.equal(taken.desk.name, "A desk lamp");
   assert.equal(taken.desk.runs.count, 2);
   assert.equal(taken.desk.judgements.count, 2);
-  assert.deepEqual(await s.trainer.takes({ ...setup, models: { ...setup.models, reference: other("strong-2", "Invented Strong Two") } }), {});
-  assert.deepEqual(await s.trainer.takes({ ...setup, models: { ...setup.models, reference: null } }), {}, "a set-up still being made takes nothing");
+  assert.equal((await s.trainer.takes({ ...setup, models: { ...setup.models, reference: other("strong-2", "Invented Strong Two") } })).desk.reference.library, "own");
+  assert.equal((await s.trainer.takes({ ...setup, models: { ...setup.models, reference: null } })).desk.reference.library, "own");
+  assert.equal((await s.trainer.takes(setup, { again: true })).desk.measure, "again");
+  assert.deepEqual(await s.trainer.takes({ ...setup, workflowId: null }), {}, "a set-up still being made takes nothing");
+});
+
+// ---- LittleWhale's own references ----------------------------------------------------------------------------------
+
+/** A source root whose references/littlewhale/ holds the person's entries of a finished training's home. */
+async function libraryRoot(t, made) {
+  const root = await mkdtemp(join(tmpdir(), "littlewhale-root-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  await cp(join(made.home, "references"), join(root, "references", "littlewhale"), { recursive: true });
+  return root;
+}
+
+test("a training whose problems have LittleWhale's reference calls no reference model, judges the runs it took, and the adjuster reads the example run", async (t) => {
+  const made = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE });
+  await made.run();
+  const root = await libraryRoot(t, made);
+  const matters = Array.from({ length: MATTERS }, (_, index) => ({ text: `Carried matter ${index + 1}`, in1: true, in2: index !== 7 }));
+  for (const problem of ["desk", "porch"]) await writeFile(join(root, "references", "littlewhale", made.items.workflows[0].id, "lamps", problem, "matters.json"), JSON.stringify(matters));
+  const s = await setUp(t, { setup: { rounds: 1, models: { ...MODELS, reference: null } }, adjust: NO_CHANGE, root, items: made.items });
+  await s.run();
+  const training = await s.training();
+  assert.equal(training.state, "finished", training.stopReason);
+  assert.equal(s.calls.place.filter(isReference).length, 0, "no call to the reference model");
+  assert.equal(s.calls.roles.filter((input) => input.role === "matterLister").length, 0, "nor to list matters");
+  assert.equal(s.calls.roles.filter((input) => input.role === "judge" && input.schema !== NAMES_SCHEMA && path(input.folder).includes("/scratch/")).length, 4 + 8, "the judge reads the runs taken, once each, and version 0's runs twice each");
+  const ceiling = JSON.parse(await readFile(join(s.dir, "reference", "desk", "2", "judgements.json"), "utf8"));
+  assert.equal(ceiling.judgements.length, 1);
+  assert.deepEqual(JSON.parse(await readFile(join(s.dir, "reference", "desk", "matters.json"), "utf8")), matters, "version 0 is scored against the matters taken");
+  const zero = JSON.parse(await readFile(join(s.dir, "runs", "0", "desk", "1", "judgements.json"), "utf8"));
+  assert.equal(zero.judgements[0].matters.length, MATTERS);
+  for (const problem of ["desk", "porch"]) {
+    assert.equal(training.taken[problem].reference.library, "littlewhale");
+    assert.equal(training.taken[problem].reference.by.name, "Invented Strong");
+  }
+  assert.deepEqual(await readdir(join(s.home, "references")).catch(() => []), [], "nothing measured, nothing written to the person's library");
+  const first = s.calls.adjuster[0];
+  assert.match(first.message, /The reference is Invented Strong \(Invented\)\./, "the adjuster is told who made the reference it reads");
+  assert.match(await readFile(join(first.folder, "problems", "desk", "matters.md"), "utf8"), /^1\. Carried matter 1\n[\s\S]*8\. Carried matter 8 \(in one reference run only\)/);
+  assert.match(await readFile(join(first.folder, "problems", "desk", "reference-1", "trace.md"), "utf8"), /# Node Maker/, "the example run whole, its trace included");
+  assert.match(await readFile(join(first.folder, "problems", "desk", "reference-2", "trace.md"), "utf8"), /^This run is kept for its measure only/, "the other run says how it is kept");
+  assert.match(await readFile(join(first.folder, "README.md"), "utf8"), /a run kept for its measure only says so/);
+});
+
+test("a person's own entry is taken before LittleWhale's, and measuring again with no reference model is refused", async (t) => {
+  const made = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE });
+  await made.run();
+  const root = await libraryRoot(t, made);
+  const s = await setUp(t, { setup: { rounds: 1, models: { ...MODELS, reference: null } }, adjust: NO_CHANGE, root, items: made.items });
+  await cp(join(made.home, "references"), join(s.home, "references"), { recursive: true });
+  const taken = await s.trainer.takes((await s.training()).setup);
+  assert.equal(taken.desk.reference.library, "own");
+  await assert.rejects(s.trainer.start(s.id, { again: true }), (error) => {
+    assert.deepEqual(error.missing, ["Choose the reference model"]);
+    return true;
+  });
+});
+
+test("a person's copy of a predefined training finds LittleWhale's reference by its keys", async (t) => {
+  const made = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE });
+  await made.run();
+  const root = await libraryRoot(t, made);
+  const s = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE, root, items: made.items });
+  const copy = await createTraining(s.home, { name: "My lamps", setup: { ...(await s.training()).setup } });
+  const taken = await s.trainer.takes((await readTraining(s.home, copy.id)).setup);
+  assert.equal(taken.desk.reference.library, "littlewhale");
 });
 
 // ---- Calls at once ------------------------------------------------------------------------------------------------
@@ -1084,6 +1214,6 @@ test("the live line with several calls at once says each, in the fewest words", 
     ]),
     "Round 0 · the model under training on A desk lamp, run 3 of 3 · the reference listing the matters of 2 problems · the judge on A porch lamp, the reference's run 1 of 2",
   );
-  assert.equal(nowText([{ round: 0, role: "taking" }]), "Round 0 · taking what earlier trainings measured");
+  assert.equal(nowText([{ round: 0, role: "taking" }]), "Round 0 · taking what was measured before");
   assert.equal(nowText([{ round: "closing", problem: "A porch lamp", run: 1, of: 2, role: "trained" }]), "Closing measure · A porch lamp · run 1 of 2 · the model under training");
 });

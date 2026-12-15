@@ -88,6 +88,8 @@ describe("the routes, with a stand-in trainer", () => {
   const online = { [ONLINE]: { online: true, name: "Acme Cloud" }, [OFFLINE]: { online: false, name: "Acme Local" } };
   let now = null;
   let lastAgain;
+  /** Whether the stand-in trainer finds every problem's reference in the library. */
+  let library = true;
 
   /** A stand-in of web/trainer.mjs, as trainer-interface.md says it answers. */
   const trainer = {
@@ -100,9 +102,11 @@ describe("the routes, with a stand-in trainer", () => {
       if (training.builtin) return { id: (await createTraining(home, { name: training.name, setup: { ...training.setup, models } })).id };
       return { id };
     },
-    async takes(setup) {
-      calls.push(["takes", setup]);
-      return setup.models.reference ? { "3d-building": { source: "s", reference: { id: "s", name: "Earlier", at: "2026-12-14T09:00:00.000Z" }, ceiling: null, runs: null, judgements: null } } : {};
+    async takes(setup, { again = false } = {}) {
+      calls.push(["takes", setup, again]);
+      const dirs = Object.entries(setup.sides ?? {}).filter(([, side]) => side !== "out").map(([dir]) => dir);
+      const reference = { library: "littlewhale", entry: `${setup.workflowId}/${setup.problemSet}/3d-building`, by: { key: "acme\nlarge-1", modelId: "large-1", name: "large-1", vendor: "acme", effort: null }, at: "2026-12-14T09:00:00.000Z" };
+      return Object.fromEntries(dirs.map((dir) => [dir, { name: dir, reference: library && !again ? reference : null, measure: library && !again ? null : again ? "again" : "none", source: null, ceiling: null, runs: null, judgements: null }]));
     },
     async stop(id) {
       calls.push(["stop", id]);
@@ -272,7 +276,7 @@ describe("the routes, with a stand-in trainer", () => {
     const before = (await call("GET", "/api/trainings")).body.trainings.length;
     const lacking = await call("POST", `/api/trainings/${PREDEFINED}/start`, { models: { trained: MODELS.trained } });
     assert.equal(lacking.status, 409);
-    assert.deepEqual(lacking.body.missing, ["Choose the reference model", "Choose the judge model", "Choose the adjuster model"]);
+    assert.deepEqual(lacking.body.missing, ["Choose the judge model", "Choose the adjuster model"], "its references are in the library: no reference model is asked for");
     assert.equal((await call("GET", "/api/trainings")).body.trainings.length, before, "nothing is made when it is not ready");
 
     const answer = await call("POST", `/api/trainings/${PREDEFINED}/start`, { models: MODELS });
@@ -310,10 +314,26 @@ describe("the routes, with a stand-in trainer", () => {
   test("what a set-up would take is the trainer's answer, for the preview", async () => {
     const answer = await call("POST", "/api/trainings/taken", { setup: readySetup() });
     assert.equal(answer.status, 200);
-    assert.deepEqual(Object.keys(answer.body.taken), ["3d-building"]);
-    assert.deepEqual(calls.at(-1), ["takes", readySetup()]);
+    assert.deepEqual(Object.keys(answer.body.taken).sort(), Object.keys(readySetup().sides).filter((dir) => readySetup().sides[dir] !== "out").sort());
+    assert.deepEqual(calls.at(-1), ["takes", readySetup(), false]);
+    assert.equal((await call("POST", "/api/trainings/taken", { setup: readySetup(), again: true })).body.taken["3d-building"].measure, "again");
+    assert.deepEqual(calls.at(-1), ["takes", readySetup(), true], "the choice to measure again is passed on");
     assert.deepEqual((await call("POST", "/api/trainings/taken", { setup: emptySetup() })).body, { taken: {} }, "a set-up still being made is asked too");
     assert.equal((await call("POST", "/api/trainings/taken", { setup: { ...readySetup(), runs: 0 } })).status, 400);
+    assert.equal((await call("POST", "/api/trainings/taken", { setup: readySetup(), again: "yes" })).status, 400);
+  });
+
+  test("the reference model is not asked for when every problem's reference is in the library, and is to measure again or when one is not", async () => {
+    const noReference = readySetup({ ...MODELS, reference: null });
+    const { id } = (await call("POST", "/api/trainings", { setup: noReference })).body;
+    assert.deepEqual((await call("POST", `/api/trainings/${id}/start`, { again: true })).body.missing, ["Choose the reference model"]);
+    library = false;
+    try {
+      assert.deepEqual((await call("POST", `/api/trainings/${id}/start`, {})).body.missing, ["Choose the reference model"]);
+    } finally {
+      library = true;
+    }
+    assert.deepEqual(await call("POST", `/api/trainings/${id}/start`, {}), { status: 200, body: { id } });
   });
 
   test("the trainer's refusal of a start comes back with what it says is missing", async () => {

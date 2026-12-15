@@ -13,7 +13,7 @@ import { confirmDialog } from "/dialog.js";
 import { createSearchSelect } from "/search-select.js";
 import {
   DEFAULTS, ROLE_LABELS, SIDES, SIDE_LABELS, buttonOf, chartOf, closingOf, costLine, failuresChartOf, lastModels, modelName, newSetup, noiseLine, placesOf, previewOf,
-  problemsLine, roundViews, setupModel, sidesOf, stateLine, takenLines, unansweredLine, wantedOf,
+  problemsLine, referenceLines, roundViews, setupModel, sidesOf, stateLine, takenLines, unansweredLine, wantedOf,
 } from "/training-display.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
@@ -534,7 +534,10 @@ function showTraining(win, training, context) {
     return p;
   }
 
-  /** Asks what Train would take from earlier trainings, once per form of the set-up, and draws the preview again. */
+  /**
+   * Asks what Train would take (each problem's reference from the library, or why it is measured, and what earlier
+   * trainings measured), once per form of the set-up, and draws the preview again.
+   */
   async function refreshTaken() {
     const key = JSON.stringify(setup);
     if (state.takenFor === key) return;
@@ -547,7 +550,7 @@ function showTraining(win, training, context) {
 
   function drawPreview() {
     refreshTaken();
-    const preview = previewOf(state.training, context, { taken: state.again ? {} : state.taken });
+    const preview = previewOf(state.training, context, { taken: state.taken, again: state.again });
     head("Training preview", preview.pill, preview.heading);
     const rows = document.createElement("dl");
     rows.className = "training-rows";
@@ -559,11 +562,12 @@ function showTraining(win, training, context) {
       rows.append(dt, dd);
     }
     side.append(rows);
-    if (Object.keys(state.taken).length) {
+    for (const text of preview.references) line(text, "provider-form-note");
+    if (Object.values(state.taken).some((part) => part.reference || part.source)) {
       const again = document.createElement("label");
       again.className = "swarm-check training-again";
       again.innerHTML = `<input type="checkbox"><span>Measure the reference and the start again</span>`;
-      again.title = "Earlier trainings measured them with the same inputs; ticked, they are measured again.";
+      again.title = "The reference library, or earlier trainings, hold them for these inputs; ticked, they are measured again, and your reference library keeps the new measure.";
       const box = again.querySelector("input");
       box.checked = state.again;
       box.addEventListener("change", () => {
@@ -574,7 +578,7 @@ function showTraining(win, training, context) {
     }
     for (const warning of preview.warnings) line(warning, "training-warning");
     side.append(document.createElement("hr"));
-    const choice = buttonOf(setup, context);
+    const choice = buttonOf(setup, context, { taken: state.taken, again: state.again });
     const button = document.createElement("button");
     button.type = "button";
     button.className = "form-button primary training-button";
@@ -623,7 +627,7 @@ function showTraining(win, training, context) {
     const heading = `${agentName() ?? "The agent"} for ${modelName(setup.models.trained) ?? "its model"}`;
     head(finished ? "Training sheet" : "Training", { training: "Training", stopping: "Stopping", stopped: "Stopped", finished: "Finished" }[training.state], heading);
     line(stateLine(training));
-    for (const text of takenLines(training)) line(text, "provider-form-note");
+    for (const text of [...referenceLines(training.taken, { reference: setup.models.reference, done: true }), ...takenLines(training)]) line(text, "provider-form-note");
     if (!finished) line(state.now?.text, "training-now");
     if (finished) {
       const closing = closingOf(training, set());

@@ -1,0 +1,9 @@
+[
+  {
+    "sessionId": "ee3609db-c4e3-4cb2-b860-97c1e389ecfb",
+    "tool": "web_search",
+    "arguments": "{\"queries\":[\"three.js PointerLockControls example blocker instructions \\\"Click to play\\\"\",\"three.js file:// ES modules CORS local file importmap does not work\",\"first person web walkthrough building WebGL controls WASD mouse look floor indicator\"]}",
+    "error": "Error: Search failed: the search engines are rate limiting this machine. Wait a minute before searching again, or read a known page directly with web_fetch.\n\nThe tool call encountered an issue. Please try a different approach or rephrase your request.",
+    "kind": "error"
+  }
+]

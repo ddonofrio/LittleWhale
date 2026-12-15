@@ -22,6 +22,7 @@ LittleWhale keeps everything you create in its home folder, `~/.littlewhale`. Se
 | `boards/<board id>/` | One board's tickets (`state.json`), their text, notes, and calls (`tickets/`), its history (`events.jsonl`), what it is doing (`pump.json`), its teams' ended runs (`runs/`), and each ticket's work folder (`work/<ticket>/`, a git worktree of the board's directory) ([What a board writes](boards.md#what-a-board-writes-and-where)) |
 | `trainings/<id>/` | One [training](agent-training.md): its sheet (`training.json`), the problem set and the agent's place as they were when it started, the reference's runs, every version, its rounds (`rounds.jsonl`), and every run with its output, trace, and judgements |
 | `problem-sets/<folder>/` | Your [problem sets](agent-training.md#making-a-problem-set) |
+| `references/<workflow id>/<problem set>/<problem>/` | Your [reference library](agent-training.md#measured-once): the reference each of your trainings measured, one per workflow and problem, with nothing of your machine in it |
 | `desktop.json` | Icon positions and Favorites |
 | `dsh/` | The agents' sessions (conversations) |
 | `schedules.json` | Tasks agents scheduled |
@@ -30,7 +31,7 @@ LittleWhale keeps everything you create in its home folder, `~/.littlewhale`. Se
 | `file-history/` | What each turn changed, for **Changes by turn** and revert |
 | `nodes/`, `engine/` | The engine's working files |
 
-Predefined agents, swarms, harnesses, workflows, boards, trainings, and problem sets are not in the home folder: they are in the repository's `agents/`, `swarms/`, `harnesses/`, `workflows/`, `boards/`, `trainings/`, and `problem-sets/` folders. The prompt and tool libraries are the repository's `prompts/` and `tools/` folders.
+Predefined agents, swarms, harnesses, workflows, boards, trainings, problem sets, and references are not in the home folder: they are in the repository's `agents/`, `swarms/`, `harnesses/`, `workflows/`, `boards/`, `trainings/`, `problem-sets/`, and `references/` folders. The prompt and tool libraries are the repository's `prompts/` and `tools/` folders.
 
 ## Backing up
 

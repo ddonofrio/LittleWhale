@@ -1,0 +1,28 @@
+{
+  "workflow": {
+    "id": "1e0a0230-0000-4000-8000-000000000002",
+    "name": "Architect"
+  },
+  "agentId": "1e0a0200-0000-4000-8000-000000000004",
+  "problemSet": "3d-spa-creation",
+  "problem": {
+    "dir": "3d-house",
+    "name": "A small 3D house",
+    "print": "5f38707b5697a3b6d09f98b2325a168d6807389858e75d2b8363dbbe350179c0"
+  },
+  "arrives": {
+    "on": "board",
+    "board": "1e0a0240-0000-4000-8000-000000000001",
+    "column": "refinement",
+    "type": "story"
+  },
+  "reading": "2c39f1793253eee8bb34fee3fa83553d05e9c178999bf5d1ee239d57563dd42e",
+  "madeBy": {
+    "key": "Anthropic\nclaude-opus-5-5",
+    "modelId": "claude-opus-5-5",
+    "name": "Claude Opus 5.5",
+    "vendor": "Anthropic",
+    "effort": null
+  },
+  "measuredAt": "2026-12-15T10:42:09.351Z"
+}

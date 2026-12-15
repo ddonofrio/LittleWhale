@@ -1,0 +1,197 @@
+[
+  {
+    "text": "A design note on the story covering the story, design, parts, what is out of scope, how it opens, what it shows, its words and its states",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Page opened by double click from file:// with plain classic scripts only: no modules, no fetch, no server, no network",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "three.js copied into the project as a classic global build, with its MIT licence kept beside it",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "A check that the chosen three.js release really loads when the page is opened from disk (version flagged as unverified)",
+    "in1": false,
+    "in2": true
+  },
+  {
+    "text": "The building's plan as data: three floors of the same plan, a hall with rooms off it through open doorways, and a switchback stair between floors",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Each floor told apart by its own colour",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Rooms told apart from one another, each with a ceiling light and a window showing sky",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Floor number painted large at the stair landings",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Name signs over each room doorway",
+    "in1": true,
+    "in2": false
+  },
+  {
+    "text": "Railings along the stairs and around the stairwell openings",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Keyboard movement with W A S D and the arrow keys",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Movement at one steady pace, with diagonal moves no faster than straight ones, stopping when keys are released",
+    "in1": false,
+    "in2": true
+  },
+  {
+    "text": "Running by holding Shift",
+    "in1": true,
+    "in2": false
+  },
+  {
+    "text": "Looking around with the mouse through pointer lock",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Looking up and down limited so the view stops at straight up or down",
+    "in1": false,
+    "in2": true
+  },
+  {
+    "text": "Walls and railings stop the person, who slides along them at an angle, and doorways are wide enough to walk through",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Eye height following the steps up and down the stairs between all three floors, with no way to fall or leave the building",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "A label showing where the person is: which floor, or which flight of stairs",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Label naming the room the person is in, not just the floor",
+    "in1": true,
+    "in2": false
+  },
+  {
+    "text": "Loading state before the building is ready, with no start action available until then",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "A start card over the dimmed building, with a title, the controls and a click-to-start action",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Start button reachable by Tab and pressed with Enter",
+    "in1": false,
+    "in2": true
+  },
+  {
+    "text": "First view standing in the ground-floor hall, facing the stairs",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "On-screen display while walking: a centre marker, the place label at top left, and a pause hint at bottom left",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Pausing with Esc and resuming from the same place and facing, with keys doing nothing while paused",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Pausing when the window loses focus or the tab changes",
+    "in1": true,
+    "in2": false
+  },
+  {
+    "text": "A message when the mouse could not be captured, asking the person to click again",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "A message when the browser cannot show 3D (no WebGL)",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "A message when the 3D library or other files beside the page are missing",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "A message when there is no mouse and keyboard (touch device or no pointer lock)",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Exact wording for the tab title, card, controls, labels and messages",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Building plan and movement rules tested with Node's built-in test runner, and the AGENTS.md test-command table filled in",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Development tickets splitting the work in build order, with dependencies between them",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Hands-on QA check tickets for each part as a person uses it",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "A design check ticket comparing what the person sees and reads against the design note",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "README describing how to open the page, the controls, the building, the tests and the licence, finished in a docs ticket at the end",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Reason recorded for not asking for a security review",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Story moved from refinement to in progress",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Reply to the user explaining the main design choices: file:// limits, the 3D library and the tests",
+    "in1": false,
+    "in2": true
+  }
+]

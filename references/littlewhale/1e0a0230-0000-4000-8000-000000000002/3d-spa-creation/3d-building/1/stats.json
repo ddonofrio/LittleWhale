@@ -1,0 +1,56 @@
+{
+  "agents": 5,
+  "turns": 5,
+  "steps": 28,
+  "calls": 28,
+  "toolCalls": 44,
+  "toolErrors": 1,
+  "tokens": {
+    "prompt": 509387,
+    "input": 66,
+    "cacheRead": 439686,
+    "cacheWrite": 69635,
+    "output": 45479,
+    "reasoning": 13680,
+    "text": 11899,
+    "tools": 19900,
+    "total": 554866,
+    "estimated": true
+  },
+  "times": {
+    "firstToken": 1698,
+    "call": 6681,
+    "generation": 377003,
+    "model": 429634,
+    "tools": 237162,
+    "tool": 28.5,
+    "tokensPerSecond": 120.63299231040601,
+    "wall": 432920
+  },
+  "models": {
+    "claude-opus-5-5": {
+      "calls": 28,
+      "prompt": 509387,
+      "output": 45479
+    }
+  },
+  "tools": {
+    "todo_write": 5,
+    "memory_read": 1,
+    "subagent": 4,
+    "glob": 4,
+    "read": 5,
+    "web_search": 1,
+    "web_fetch": 4,
+    "ticket_note": 1,
+    "ticket_create": 17,
+    "memory_write": 1,
+    "ticket_finish": 1
+  },
+  "cost": null,
+  "repairs": 0,
+  "unanswered": {
+    "approvals": 0,
+    "questions": 0
+  }
+}

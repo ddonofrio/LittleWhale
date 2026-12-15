@@ -1,6 +1,6 @@
 # Developing LittleWhale
 
-How a change to LittleWhale is made and published, so that every pull request reads the same whoever wrote it: a person, a coding agent, or the teams of LittleWhale's own [Self-Improvement](docs/self-improvement.md) board. [AGENTS.md](AGENTS.md) holds the standing orders and the commit attribution. A folder with development rules of its own has a `DEVELOPMENT.md` beside its README: [engine/DEVELOPMENT.md](engine/DEVELOPMENT.md) for the engine, [web/DEVELOPMENT.md](web/DEVELOPMENT.md) for the Web interface, and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the user guide. This page is about the change itself and its pull request.
+How a change to LittleWhale is made and published, so that every pull request reads the same whoever wrote it: a person, a coding agent, or the teams of LittleWhale's own [Self-Improvement](docs/self-improvement.md) board. [AGENTS.md](AGENTS.md) holds the standing orders and the commit attribution. A folder with development rules of its own has a `DEVELOPMENT.md` beside its README: [engine/DEVELOPMENT.md](engine/DEVELOPMENT.md) for the engine, [web/DEVELOPMENT.md](web/DEVELOPMENT.md) for the Web interface, [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the user guide, and [references/DEVELOPMENT.md](references/DEVELOPMENT.md) for the reference entries LittleWhale carries. This page is about the change itself and its pull request.
 
 ## One change
 

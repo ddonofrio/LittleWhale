@@ -154,6 +154,16 @@ test("two rounds on the scripted model, the judge marking round 2 above the band
   assert.equal(training.applied, true);
   assert.match(await readFile(join(home, "trainings", id, "versions", "2", "agents", "namer", "prompt.md"), "utf8"), new RegExp(GAIN));
 
+  // The reference it measured is in the person's reference library, with nothing of the machine, and a training of the
+  // same workflow and problems takes it without a reference model.
+  const entry = join(home, "references", workflow.id, "parts", "first");
+  const record = JSON.parse(await readFile(join(entry, "record.json"), "utf8"));
+  assert.equal(record.madeBy.name, "Invented Strong");
+  for (const file of ["1/trace.jsonl", "1/run.json", "1/output.md", "2/output.md"]) {
+    const text = await readFile(join(entry, file), "utf8");
+    assert.ok(!text.includes(home) && !text.includes(engineHome), `${file} holds no path of the home`);
+  }
+
   // The next run of the workflow: with the trained model, the agent runs as trained; with another, as it is.
   const trainings = await trainingsThatApply(home, items);
   const place = { workflow, nodeId: "h", agentId, harnesses: items.harnesses, swarms: items.swarms, agents: items.agents, prompts: items.prompts };
@@ -166,4 +176,13 @@ test("two rounds on the scripted model, the judge marking round 2 above the band
   const withOther = await next("invented-other", "Invented Other");
   assert.deepEqual(withOther.trainings.applied, []);
   assert.ok(!systemText(model.requestsFor("invented-other").at(-1)).includes(GAIN));
+
+  // A training of the same workflow and problems takes the person's reference, and calls no reference model.
+  const strong = model.requestsFor("invented-strong").length;
+  const again = await createTraining(home, { name: "Parts again", setup: { ...set.setup, models: { ...models, reference: null }, rounds: 1 } });
+  const { id: againId } = await trainer.start(again.id);
+  await trainer.whenIdle(againId);
+  const taken = (await readTraining(home, againId)).taken;
+  assert.deepEqual([taken.first.reference.library, taken.second.reference.library], ["own", "own"]);
+  assert.equal(model.requestsFor("invented-strong").length, strong, "no call to the reference model");
 });

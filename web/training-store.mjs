@@ -105,17 +105,18 @@ export function updateTraining(home, id, change) {
  * Press Train on a set-up: freeze its sheet. The problem set's directory is copied into problems/ (set.json and
  * problems/), the place into base/ (workflow.json, harnesses.json, swarms.json, agents.json, prompts.json and the
  * definitions the reference runs on, by node, definition.json), and `base` records the place's fingerprint over the engine's
- * option keys of now. The state becomes `training`, and from then on the set-up never changes. Refused (409) when the
- * set-up lacks one of its four models.
+ * option keys of now and its reading print over the engine's per-agent options of now (`readingPrintOf`). The state
+ * becomes `training`, and from then on the set-up never changes. Refused (409) when the set-up lacks one of the
+ * `required` models: all four, but the reference when every problem's reference is taken from the library.
  * @param {{ workflow: object, place: ReturnType<typeof placeOf>, definition: object, problemSet: string,
- *   optionKeys: string[], startedFrom: string | null, modelKey?: Function }} frozen
+ *   optionKeys: string[], perAgentKeys: string[], startedFrom: string | null, modelKey?: Function, required?: string[] }} frozen
  */
-export async function freezeTraining(home, id, { workflow, place, definition, problemSet, optionKeys, startedFrom = null, modelKey }, { now = new Date() } = {}) {
+export async function freezeTraining(home, id, { workflow, place, definition, problemSet, optionKeys, perAgentKeys, startedFrom = null, modelKey, required = ROLES }, { now = new Date() } = {}) {
   const training = await readTraining(home, id);
   if (!training) throw new TrainingStoreError(404, "No training has this id.");
   if (training.builtin) throw new TrainingStoreError(403, "A predefined training cannot be changed: Train makes it your own.");
   if (training.state !== "set-up") throw new TrainingStoreError(409, "This training has started: its set-up is frozen on its sheet.");
-  for (const role of ROLES) if (!training.setup.models[role]) throw new TrainingStoreError(409, `setup.models.${role} is not chosen`);
+  for (const role of required) if (!training.setup.models[role]) throw new TrainingStoreError(409, `setup.models.${role} is not chosen`);
   if (!place) throw new TrainingStoreError(409, "The place to train is not in its workflow.");
   const dir = trainingDir(home, id);
   const problems = join(dir, "problems");
@@ -134,7 +135,7 @@ export async function freezeTraining(home, id, { workflow, place, definition, pr
   await writeJson(join(base, "definition.json"), definition);
   return updateTraining(home, id, (stored) => {
     if (stored.state !== "set-up") throw new TrainingStoreError(409, "This training has started: its set-up is frozen on its sheet.");
-    return { ...stored, state: "training", startedAt: now.toISOString(), startedFrom, base: { fingerprint: fingerprintOf(place, optionKeys, { modelKey }), optionKeys: [...optionKeys] } };
+    return { ...stored, state: "training", startedAt: now.toISOString(), startedFrom, base: { fingerprint: fingerprintOf(place, optionKeys, { modelKey }), optionKeys: [...optionKeys], reading: readingPrintOf(place, perAgentKeys, { agentId: stored.setup.agentId, modelKey }) } };
   });
 }
 
@@ -249,31 +250,59 @@ export function leadsNode(place, workflow, nodeId, agentId) {
  * @param {string[]} optionKeys
  * @param {{ modelKey?: (model: object) => string }} [keys]  the model's key, as model settings use it
  */
-export function fingerprintOf(place, optionKeys, { modelKey = (model) => modelSettingsKey(model.vendor ?? "", model.modelId) } = {}) {
-  const pick = (options) => {
+export function fingerprintOf(place, optionKeys, { modelKey = defaultModelKey } = {}) {
+  return createHash("sha256").update(canonical(placeValue(place, { harnessKeys: optionKeys, agentKeys: optionKeys, modelKey }))).digest("hex");
+}
+
+/**
+ * The SHA-256 of what a model reads and may do in a place, the part of the fingerprint a reference depends on: the
+ * workflow's nodes and arrows; each harness's swarms, services and MCP servers; the values of the options the engine
+ * sets per agent (`perAgentKeys`), set on a harness for all its agents or on one agent (tool texts, reminders, the
+ * sanitizer, aliases, step limits and the rest); its swarms; its agents; and its prompt texts. Not the values of the
+ * options the engine sets for a whole harness (how it guards and paces a run), which a change to the engine moves
+ * without changing what a model reads. An agent's models count as the model it runs on: the trained agent's are
+ * replaced by the run's model, as an agent with none runs on the workflow's model, which a run sets to its own; another
+ * agent with models of its own runs on them.
+ * @param {{ workflow: object, harnesses: object[], swarms: object[], agents: object[], prompts: Map<string, string | null> }} place
+ * @param {string[]} perAgentKeys  the engine's per-agent options, as `<feature>.<option>` (`perAgentKeysOf`)
+ * @param {{ agentId: string, modelKey?: (model: object) => string }} keys  the trained agent; the model's key
+ */
+export function readingPrintOf(place, perAgentKeys, { agentId, modelKey = defaultModelKey }) {
+  return createHash("sha256").update(canonical(placeValue(place, { harnessKeys: perAgentKeys, agentKeys: perAgentKeys, modelKey, runModelFor: agentId }))).digest("hex");
+}
+
+/** The options of an engine that it sets per agent, as `<feature>.<option>`, from its features (engine.options()). */
+export function perAgentKeysOf(features) {
+  return features.flatMap((feature) => feature.options.filter((option) => option.perAgent).map((option) => `${feature.id}.${option.id}`));
+}
+
+const defaultModelKey = (model) => modelSettingsKey(model.vendor ?? "", model.modelId);
+
+/** A place as the fingerprint and the reading print hash it: each harness's options over `harnessKeys`, its agents' over `agentKeys`. */
+function placeValue(place, { harnessKeys, agentKeys, modelKey, runModelFor = null }) {
+  const pick = (options, keys) => {
     const kept = {};
-    for (const key of optionKeys) {
+    for (const key of keys) {
       const dot = key.indexOf(".");
       const [feature, option] = [key.slice(0, dot), key.slice(dot + 1)];
       if (Object.hasOwn(options?.[feature] ?? {}, option)) kept[key] = options[feature][option];
     }
     return kept;
   };
-  const value = {
+  return {
     workflow: { startId: place.workflow.startId, nodes: place.workflow.nodes.map(({ id, kind, harnessId = null }) => ({ id, kind, harnessId })), edges: place.workflow.edges },
     harnesses: place.harnesses.map((harness) => ({
       id: harness.id,
       swarmIds: harness.swarmIds,
       services: harness.services ?? {},
       mcpServers: harness.mcpServers ?? [],
-      options: pick(harness.options),
-      agentOptions: Object.fromEntries(Object.entries(harness.agentOptions ?? {}).map(([agentId, options]) => [agentId, pick(options)])),
+      options: pick(harness.options, harnessKeys),
+      agentOptions: Object.fromEntries(Object.entries(harness.agentOptions ?? {}).map(([agentId, options]) => [agentId, pick(options, agentKeys)])),
     })),
     swarms: place.swarms.map(undecorated),
-    agents: place.agents.map((agent) => ({ ...undecorated(agent), models: (agent.models ?? []).map((model) => ({ key: modelKey(model), effort: model.effort ?? null })) })),
+    agents: place.agents.map((agent) => ({ ...undecorated(agent), models: agent.id === runModelFor ? [] : (agent.models ?? []).map((model) => ({ key: modelKey(model), effort: model.effort ?? null })) })),
     prompts: Object.fromEntries(place.prompts),
   };
-  return createHash("sha256").update(canonical(value)).digest("hex");
 }
 
 /**

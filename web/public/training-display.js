@@ -125,10 +125,20 @@ export function reachOf(set, setup, { boards = [], workflows = [] } = {}) {
 }
 
 /**
- * What a set-up still lacks before Train, in the order the one button names it (design 5.2): each {label, detail?}.
- * Empty when it lacks nothing.
+ * Whether Train would call the reference model: unless the person measures again, not when every problem it runs takes
+ * its reference from the library (`taken`, as POST /api/trainings/taken answers; not known yet when empty).
  */
-export function missingOf(setup, context) {
+export function needsReference(setup, { taken = {}, again = false } = {}) {
+  if (again) return true;
+  const running = Object.entries(setup?.sides ?? {}).filter(([, side]) => side === "train" || side === "aside").map(([dir]) => dir);
+  return !running.length || running.some((dir) => !taken?.[dir]?.reference);
+}
+
+/**
+ * What a set-up still lacks before Train, in the order the one button names it (design 5.2): each {label, detail?}.
+ * Empty when it lacks nothing. The reference model is asked for only when Train would call it (`needsReference`).
+ */
+export function missingOf(setup, context, { taken = {}, again = false } = {}) {
   const missing = [];
   const add = (label, detail) => missing.push(detail ? { label, detail } : { label });
   const workflow = context.workflows?.find((each) => each.id === setup.workflowId);
@@ -136,7 +146,7 @@ export function missingOf(setup, context) {
   const placed = workflow && placesOf(workflow, context).some((place) => place.nodeId === setup.nodeId && place.agentId === setup.agentId);
   if (!placed) add("Choose the agent to train");
   if (!setup.models?.trained) add("Choose the model to train");
-  if (!setup.models?.reference) add("Choose the reference model");
+  if (!setup.models?.reference && needsReference(setup, { taken, again })) add("Choose the reference model");
   if (!setup.models?.judge) add("Choose the judge model");
   if (!setup.models?.adjuster) add("Choose the adjuster model");
   const set = context.sets?.find((each) => each.slug === setup.problemSet);
@@ -160,8 +170,8 @@ export function missingOf(setup, context) {
 }
 
 /** The one button: Train when nothing is missing; otherwise disabled, its label the first thing missing, its title all. */
-export function buttonOf(setup, context) {
-  const missing = missingOf(setup, context);
+export function buttonOf(setup, context, reference = {}) {
+  const missing = missingOf(setup, context, reference);
   if (!missing.length) return { label: "Train", disabled: false, title: `Train ${agentNameOf(setup, context) ?? "the agent"} for ${modelName(setup.models.trained)}` };
   return { label: missing[0].label, disabled: true, title: missing.map((each) => (each.detail ? `${each.label}: ${each.detail}` : each.label)).join("\n") };
 }
@@ -201,13 +211,43 @@ export function callCounts(setup, taken = {}) {
 
 const listed = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]);
 
+/** A time of a record as the screen shows it: `2026-12-15 10:34`. */
+const when = (at) => String(at).slice(0, 16).replace("T", " ");
+
+/** Why a reference is measured rather than taken from the library, by `measure` (POST /api/trainings/taken). */
+const MEASURE_REASONS = {
+  none: "the reference library has no reference of this workflow for this problem",
+  texts: "the workflow's texts changed since its reference in the library was made",
+  problem: "the problem changed since its reference in the library was made",
+  again: "you chose to measure it again",
+};
+
+/**
+ * One line per problem of where its reference comes from (`taken`, by problem): `A 3D building: LittleWhale's
+ * reference, made by <model> on 2026-12-15 10:34.`, or `your reference`, or that it is measured by the reference model
+ * and why. `done` words it as a sheet does, once it was measured; `reference` is the set-up's reference model.
+ */
+export function referenceLines(taken, { reference = null, done = false } = {}) {
+  const lines = [];
+  for (const part of Object.values(taken ?? {})) {
+    if (!part?.name) continue;
+    if (part.reference) {
+      const whose = part.reference.library === "littlewhale" ? "LittleWhale's reference" : "your reference";
+      lines.push(`${part.name}: ${whose}, made by ${modelName(part.reference.by)} on ${when(part.reference.at)}.`);
+    } else {
+      const by = modelName(reference) ?? "the reference model";
+      lines.push(`${part.name}: ${done ? "measured" : "measured now"} by ${by}: ${MEASURE_REASONS[part.measure] ?? MEASURE_REASONS.none}.`);
+    }
+  }
+  return lines;
+}
+
 /**
  * The sheet's lines of what a training took from earlier ones: one per training that measured it, the time it was
  * measured, and the kind of thing, naming the problems. None when it took nothing.
  */
 export function takenLines(training) {
   const kinds = [
-    ["reference", () => "the reference's runs and matters"],
     ["ceiling", () => "the judgements of the reference's runs"],
     ["runs", (count) => `${plural(count, "run")} of version 0`],
     ["judgements", (count) => `the judgements of ${plural(count, "run")} of version 0`],
@@ -225,7 +265,7 @@ export function takenLines(training) {
       groups.set(key, group);
     }
     for (const { origin, dirs, count } of groups.values()) {
-      lines.push(`Taken from ${origin.name}, measured ${String(origin.at).slice(0, 16).replace("T", " ")}: ${what(count)} of ${listed(dirs)}.`);
+      lines.push(`Taken from ${origin.name}, measured ${when(origin.at)}: ${what(count)} of ${listed(dirs)}.`);
     }
   }
   return lines;
@@ -273,7 +313,7 @@ const PILLS = { training: "Training", stopping: "Stopping", stopped: "Stopped", 
  * The preview beside the cards (design 5.2): its pill, its heading ("<agent> for <model>", or what is pending), its
  * rows of label and value, and the warnings under them. Its calls leave out what `taken` says is taken.
  */
-export function previewOf(training, context, { taken = {} } = {}) {
+export function previewOf(training, context, { taken = {}, again = false } = {}) {
   const setup = training.setup;
   const agent = agentNameOf(setup, context);
   const model = modelName(setup.models?.trained);
@@ -287,18 +327,19 @@ export function previewOf(training, context, { taken = {} } = {}) {
     ["Rounds", `at most ${setup.rounds}, stops after ${setup.patience} without gain`],
     ["Runs", `${setup.runs} of each problem per round`],
     ["At once", atOnceLine(setup)],
-    ["Reference", `${modelName(setup.models?.reference) ?? "pending"} · twice`],
+    ["Reference", needsReference(setup, { taken, again }) ? `${modelName(setup.models?.reference) ?? "pending"} · twice` : "from the reference library"],
     ["Judge", modelName(setup.models?.judge) ?? "pending"],
     ["Adjuster", modelName(setup.models?.adjuster) ?? "pending"],
     ["Certainty", `${setup.certainty}%`],
     ["Starts from", from?.name ?? (training.startedFrom ? "an earlier training" : "the agent as it is")],
-    ["Calls", callsLine(setup, taken)],
+    ["Calls", callsLine(setup, again ? {} : taken)],
   ];
   const warnings = [];
   if (!counts.aside) warnings.push("A gain cannot be told from the case learnt: keep a problem aside.");
   if (setup.runs === 1) warnings.push("With one run per problem the noise cannot be measured.");
-  const pill = PILLS[training.state] ?? (missingOf(setup, context).length ? "Not ready" : "Ready");
-  return { pill, heading: pending.length ? pending.join(" · ") : `${agent} for ${model}`, rows, warnings };
+  const pill = PILLS[training.state] ?? (missingOf(setup, context, { taken, again }).length ? "Not ready" : "Ready");
+  const references = training.state === "set-up" ? referenceLines(again ? Object.fromEntries(Object.entries(taken).map(([dir, part]) => [dir, { name: part.name, reference: null, measure: "again" }])) : taken, { reference: setup.models?.reference }) : [];
+  return { pill, heading: pending.length ? pending.join(" · ") : `${agent} for ${model}`, rows, warnings, references };
 }
 
 /** The last word of a training's line: where it stands. */
@@ -319,7 +360,8 @@ export function standingOf(training) {
 export function lineOf(training) {
   const setup = training.setup ?? {};
   const models = setup.models ?? {};
-  const name = (role) => modelName(models[role]) ?? "no model chosen";
+  const makers = [...new Set(Object.values(training.taken ?? {}).map((part) => modelName(part?.reference?.by)).filter(Boolean))];
+  const name = (role) => modelName(models[role]) ?? (role === "reference" && makers.length ? makers.join(" and ") : "no model chosen");
   const parts = [`${training.agentName || "The agent"} for ${name("trained")}`];
   for (const role of ROLES.slice(1)) parts.push(`${role} ${name(role)}`);
   const summary = training.summary ?? {};

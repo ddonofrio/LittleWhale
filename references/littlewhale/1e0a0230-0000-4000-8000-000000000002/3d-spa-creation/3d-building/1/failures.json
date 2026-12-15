@@ -1,0 +1,9 @@
+[
+  {
+    "sessionId": "e0d5e522-b8ce-4114-a084-97af000d38c4",
+    "tool": "web_search",
+    "arguments": "{\"queries\":[\"three.js pointerlock controls example \\\"Click to play\\\" WASD\",\"MDN pointer lock API first person demo Esc release\"]}",
+    "error": "Error: Search failed: the search engines are rate limiting this machine. Wait a minute before searching again, or read a known page directly with web_fetch.\n\nThe tool call encountered an issue. Please try a different approach or rephrase your request.",
+    "kind": "error"
+  }
+]

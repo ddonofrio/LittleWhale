@@ -1,7 +1,9 @@
 // The trainer of Agent training: it runs a training's loop in the server's process, on the server's engine (design
 // 3.3 to 3.9, 4.2 to 4.6, 5.6). Train freezes the sheet (training-store.mjs) and, unless asked to measure again, takes
-// what the person's earlier trainings measured with the same inputs (training-taken.mjs), which round 0 copies in and
-// then finds done; then round 0 runs the reference twice on every problem not left out, has the reference list each problem's matters once, judges each reference run against
+// each problem's reference from the reference library and what the person's earlier trainings measured with the same
+// inputs (training-taken.mjs), which round 0 copies in and then finds done; then round 0 runs the reference twice on
+// every problem whose reference it did not take, has the reference list its matters once and writes that reference to
+// the person's library (training-references.mjs), judges each reference run against
 // the other for the ceiling, and measures version 0, every run judged twice, which measures the noise. Each later round
 // calls the adjuster again on its one session, with a note of what the round before gave; its change, edited in the
 // version/ of a folder that holds no problem kept aside, is read back, checked, validated, and passed through the
@@ -48,7 +50,8 @@ import {
   prepareMattersFolder,
   withSchema,
 } from "./training-roles.mjs";
-import { ROLES as MODEL_ROLES, TrainingStoreError, appendRound, createTraining, fingerprintOf, freezeTraining, indexKey, leadsNode, listTrainings, optionKeysOf, placeOf, problemPrint, readRounds, readTraining, trainingDir, updateTraining } from "./training-store.mjs";
+import { ROLES as MODEL_ROLES, TrainingStoreError, appendRound, createTraining, fingerprintOf, freezeTraining, indexKey, leadsNode, listTrainings, optionKeysOf, perAgentKeysOf, placeOf, problemPrint, readRounds, readTraining, readingPrintOf, trainingDir, updateTraining } from "./training-store.mjs";
+import { keptWhole, madeByOf, writeReference } from "./training-references.mjs";
 import { takeInto, takenFor } from "./training-taken.mjs";
 import { checkVersion, diffVersions, folderIds, readVersion, startVersion, versionFiles, versionReadme, writeVersion } from "./training-version.mjs";
 
@@ -57,7 +60,7 @@ const DOING = {
   trained: "the model under training",
   reference: "the reference",
   matters: "the reference listing the matters",
-  taking: "taking what earlier trainings measured",
+  taking: "taking what was measured before",
   judge: "the judge",
   names: "the judge reading the change",
   adjuster: "the adjuster",
@@ -306,9 +309,14 @@ async function allEnded(promises) {
   return results.map((result) => result.value);
 }
 
-/** A model of a sheet as a run's model. */
+/** What a reference run kept for its measure only says in place of its trace, for the one who reads it. */
+const KEPT_FOR_MEASURE = "This run is kept for its measure only: its output, the files it made and its numbers are here; its trace is not kept. The other reference run is kept whole.\n";
+
 /** The names of the tools a training's runs are offered by the client: a board's, when its problems arrive on one (training-place.mjs). */
 const clientToolsOf = (ctx) => (ctx.set.arrives.on === "board" ? BOARD_TOOLS : []);
+/** Models named for a person, with their vendors: `A (V)`, `A (V) and B (W)`. */
+const modelsText = (models) => models.map((model) => `${model.name || model.modelId} (${model.vendor})`).join(" and ");
+/** A model of a sheet as a run's model. */
 const runModelOf = (model) => ({ providerId: model.providerId, modelId: model.modelId, name: model.name || model.modelId, vendor: model.vendor ?? "", providerName: model.providerName ?? "", effort: model.effort ?? null });
 
 /**
@@ -458,7 +466,7 @@ export function createTrainer({
   // ---- Train ------------------------------------------------------------------------------------------------
 
   /** What a set-up lacks before Train, in the order of the button's sentences (design 5.2). */
-  async function missingOf(setup, saved) {
+  async function missingOf(setup, saved, { reference = true } = {}) {
     const missing = [];
     const workflow = setup.workflowId && saved.workflows.find((item) => item.id === setup.workflowId);
     if (!workflow) missing.push("Choose a workflow");
@@ -466,7 +474,7 @@ export function createTrainer({
     const leads = found && leadsNode(found, workflow, setup.nodeId, setup.agentId);
     if (workflow && !leads) missing.push("Choose the agent to train");
     const roleSentence = { trained: "Choose the model to train", reference: "Choose the reference model", judge: "Choose the judge model", adjuster: "Choose the adjuster model" };
-    for (const name of MODEL_ROLES) if (!setup.models?.[name]) missing.push(roleSentence[name]);
+    for (const name of MODEL_ROLES) if (!setup.models?.[name] && (name !== "reference" || reference)) missing.push(roleSentence[name]);
     const set = setup.problemSet ? await readProblemSet(home, setup.problemSet, root) : null;
     if (!setup.problemSet) missing.push("Choose a problem set");
     else if (!set) missing.push(`Repair the problem set: there is no set ${setup.problemSet}`);
@@ -482,23 +490,36 @@ export function createTrainer({
     return { missing, workflow, place: found, set };
   }
 
-  /** The prints of a set's problems a set-up does not leave out, by folder. */
-  async function printsOf(set, setup) {
-    const prints = new Map();
-    for (const problem of set.problems) if ((setup.sides[problem.dir] ?? problem.side) !== "out") prints.set(problem.dir, await problemPrint(problem));
-    return prints;
+  /** The problems of a set a set-up does not leave out, each with its folder, name and print. */
+  async function problemsOf(set, setup) {
+    const problems = [];
+    for (const problem of set.problems) if ((setup.sides[problem.dir] ?? problem.side) !== "out") problems.push({ dir: problem.dir, name: problem.name, print: await problemPrint(problem) });
+    return problems;
   }
 
-  /** What a set-up would take from the person's earlier trainings if Train were pressed now (training-taken.mjs). */
-  async function takes(setup) {
+  /** The engine's option keys and per-agent option keys of now. */
+  async function engineKeys() {
+    const engine = await getEngine();
+    return { optionKeys: optionKeysOf(optionRegistry(engine.options(), engine.presets())), perAgentKeys: perAgentKeysOf(engine.options()) };
+  }
+
+  /**
+   * What a set-up would take if Train were pressed now (training-taken.mjs): each problem's reference from the
+   * library, or why it is measured, and what earlier trainings measured. Empty while its place or its set is missing.
+   */
+  async function takes(setup, { again = false } = {}) {
     const saved = await items();
     const { place: found, set } = await missingOf(setup, saved);
-    if (!found || !set || set.problem || !setup.models?.reference) return {};
-    const engine = await getEngine();
-    const fingerprint = fingerprintOf(found, optionKeysOf(optionRegistry(engine.options(), engine.presets())));
-    const startedFrom = setup.models.trained ? ((await trainingsThatApply(home, saved, { root })).get(indexKey(setup.workflowId, setup.agentId, setup.models.trained.key))?.training.id ?? null) : null;
-    return takenFor(home, { fingerprint, setup, startedFrom, arrives: set.arrives, prints: await printsOf(set, setup), root });
+    if (!found || !set || set.problem) return {};
+    const { optionKeys, perAgentKeys } = await engineKeys();
+    const fingerprint = fingerprintOf(found, optionKeys);
+    const reading = readingPrintOf(found, perAgentKeys, { agentId: setup.agentId });
+    const startedFrom = setup.models?.trained ? ((await trainingsThatApply(home, saved, { root })).get(indexKey(setup.workflowId, setup.agentId, setup.models.trained.key))?.training.id ?? null) : null;
+    return takenFor(home, { fingerprint, reading, setup, startedFrom, arrives: set.arrives, problems: await problemsOf(set, setup), again, root });
   }
+
+  /** Whether a training would call the reference model: it measures some problem's reference, or cannot tell yet. */
+  const callsReference = (taken) => !Object.keys(taken).length || Object.values(taken).some((part) => !part.reference);
 
   async function start(id, { models, again = false } = {}) {
     let training = await readTraining(home, id, root);
@@ -509,17 +530,17 @@ export function createTrainer({
       training = await createTraining(home, { name: training.name, setup: { ...training.setup, models: chosen } }, { now: now() });
     }
     const saved = await items();
-    const { missing, workflow, place: found, set } = await missingOf(training.setup, saved);
+    const reference = callsReference(await takes(training.setup, { again }));
+    const { missing, workflow, place: found, set } = await missingOf(training.setup, saved, { reference });
     if (missing.length) throw Object.assign(new TrainingStoreError(409, missing[0]), { missing });
-    const engine = await getEngine();
-    const optionKeys = optionKeysOf(optionRegistry(engine.options(), engine.presets()));
+    const { optionKeys, perAgentKeys } = await engineKeys();
     const { workflowId, agentId, models: chosen } = training.setup;
     const applies = (await trainingsThatApply(home, saved, { root })).get(indexKey(workflowId, agentId, chosen.trained.key));
-    await freezeTraining(home, training.id, { workflow, place: found, definition: null, problemSet: set.folder, optionKeys, startedFrom: applies?.training.id ?? null }, { now: now() });
+    const required = MODEL_ROLES.filter((name) => name !== "reference" || reference);
+    await freezeTraining(home, training.id, { workflow, place: found, definition: null, problemSet: set.folder, optionKeys, perAgentKeys, startedFrom: applies?.training.id ?? null, required }, { now: now() });
     const frozen = await readTraining(home, training.id, root);
     const frozenSet = await readSetFolder(join(trainingDir(home, training.id), "problems"));
-    const prints = again ? new Map() : await printsOf(frozenSet, frozen.setup);
-    const taken = await takenFor(home, { id: training.id, fingerprint: frozen.base.fingerprint, setup: frozen.setup, startedFrom: frozen.startedFrom, arrives: frozenSet.arrives, prints, root });
+    const taken = await takenFor(home, { id: training.id, fingerprint: frozen.base.fingerprint, reading: frozen.base.reading, setup: frozen.setup, startedFrom: frozen.startedFrom, arrives: frozenSet.arrives, problems: await problemsOf(frozenSet, frozen.setup), again, root });
     await updateTraining(home, training.id, (stored) => ({ ...stored, repeatIgnore: [...DEFAULT_REPEAT_IGNORE], taken }));
     changed(training.id);
     launch(training.id);
@@ -883,30 +904,58 @@ export function createTrainer({
   }
 
   /**
+   * The reference a training measured for a problem, written to the person's library (training-references.mjs),
+   * replacing the entry of the workflow and problem; when it was measured is when its matters were listed.
+   */
+  async function toLibrary(ctx, problem) {
+    const from = join(ctx.dir, "reference", problem.dir);
+    const { workflow, agentId } = ctx.place;
+    const record = {
+      workflow: { id: workflow.id, name: workflow.name },
+      agentId,
+      problemSet: ctx.setup.problemSet,
+      problem: { dir: problem.dir, name: problem.name, print: await problemPrint(problem) },
+      arrives: ctx.set.arrives,
+      reading: ctx.training.base.reading,
+      madeBy: madeByOf(ctx.setup.models.reference),
+      measuredAt: (await stat(join(from, "matters.json"))).mtime.toISOString(),
+    };
+    await writeReference(home, from, record).catch((error) => {
+      throw new Halt(`The reference of ${problem.name} could not be written to your reference library: ${error.message}`);
+    });
+  }
+
+  /**
    * Round 0: the references, the matters, the ceiling, version 0 judged twice, the noise. False when stopped. Each
    * problem's steps follow one another (its reference's two runs, its matters, then the judgements of its runs), and
    * nothing else waits: the problems go at once, and the model under training runs version 0 meanwhile.
    */
   async function roundZero(ctx) {
     const { problems, setup } = ctx;
-    if (Object.keys(ctx.training.taken ?? {}).length) {
+    const taken = ctx.training.taken ?? {};
+    if (Object.values(taken).some((part) => part.reference)) {
       const key = begin(ctx, { round: 0, role: "taking" });
       try {
-        await takeInto(home, ctx.id, ctx.training.taken).catch((error) => {
-          throw new Halt(`What an earlier training measured could not be taken: ${error.message}`);
+        await takeInto(home, ctx.id, taken, root).catch((error) => {
+          throw new Halt(`What was measured before could not be taken: ${error.message}`);
         });
       } finally {
         end(ctx, key);
       }
     }
+    const unmeasured = [];
+    for (const problem of problems) if (!(await exists(join(ctx.dir, "reference", problem.dir, "matters.json")))) unmeasured.push(problem.name);
+    if (unmeasured.length && !setup.models.reference) throw new Halt(`No reference model is chosen, and the reference of ${unmeasured.join(" and ")} is to be measured.`);
     const version = await versionZero(ctx);
     const phase = phaseOf({ stoppable: true });
     const listed = new Map();
     for (const problem of problems) {
       const references = [1, 2].map((index) => ({ round: 0, problem, index, of: 2, role: "reference", folder: referenceFolder(ctx, problem, index), model: setup.models.reference, reasoning: true }));
       const matters = add(phase, async () => {
+        if (taken[problem.dir]?.reference) return;
         await allEnded(references.map((task) => runOne(ctx, task, phase)));
         await listMatters(ctx, problem, phase);
+        await toLibrary(ctx, problem);
       });
       listed.set(problem.dir, matters);
       for (const task of references) {
@@ -1156,8 +1205,8 @@ export function createTrainer({
     await buildAdjusterFolder(ctx, folder, lines, best);
     const { workflow, agentId, agents } = ctx.place;
     const agent = agents.find((item) => item.id === agentId);
-    const { trained, reference } = ctx.setup.models;
-    let message = lines.at(-1).round === 0 ? adjusterFirstMessage({ agent: agent.name, workflow: workflow.name, model: trained, reference }) : await roundNote(ctx, lines);
+    const { trained } = ctx.setup.models;
+    let message = lines.at(-1).round === 0 ? adjusterFirstMessage({ agent: agent.name, workflow: workflow.name, model: trained, references: referenceModels(ctx) }) : await roundNote(ctx, lines);
     const refused = [];
     const flags = [];
     const toolPaths = new Set((await toolLibrary()).keys());
@@ -1208,6 +1257,19 @@ export function createTrainer({
     }
   }
 
+  /**
+   * The models that made the references of the problems trained on, each once: the library entry's maker where the
+   * reference was taken, the set-up's reference model where it was measured.
+   */
+  function referenceModels(ctx) {
+    const models = [];
+    for (const problem of ctx.problems.filter((item) => item.side === "train")) {
+      const model = ctx.training.taken?.[problem.dir]?.reference?.by ?? ctx.setup.models.reference;
+      if (model && !models.some((known) => known.key === model.key && (known.effort ?? null) === (model.effort ?? null))) models.push(model);
+    }
+    return models;
+  }
+
   /** The adjuster's README, the index of its folder. */
   function adjusterReadme() {
     return [
@@ -1220,7 +1282,7 @@ export function createTrainer({
       "- `place/agent.md`: the agent you train, its folder, and the models.",
       "- `place/tools/<tool id>.md`: each tool the workflow's agents are offered, as the model reads it.",
       "- `place/options.md`: every option of a harness, its value in the trained agent's harness, and what it does.",
-      "- `problems/<problem>/`: each problem trained on: `problem.md`, `folder/` (the files it starts from), `matters.md`, and the reference's two runs of the workflow in `reference-1/` and `reference-2/` (`output.md`, `files/`, `trace.md` with each node's part).",
+      "- `problems/<problem>/`: each problem trained on: `problem.md`, `folder/` (the files it starts from), `matters.md`, and the reference's two runs of the workflow in `reference-1/` and `reference-2/` (`output.md`, `files/`, `trace.md` with each node's part; a run kept for its measure only says so in its `trace.md`).",
       "- `rounds/<n>/`: each round measured: `summary.md`, and each run of the workflow in `<problem>/<i>/` (`output.md`, `files/`, `judgement.md`, `failures.md`, `trace.md` with each node's part).",
       "",
     ].join("\n");
@@ -1231,9 +1293,12 @@ export function createTrainer({
     await mkdir(join(to, "files"), { recursive: true });
     await cp(join(from, "output.md"), join(to, "output.md")).catch(() => {});
     await cp(join(from, "files"), join(to, "files"), { recursive: true }).catch((error) => (error.code === "ENOENT" ? null : Promise.reject(error)));
-    const events = ((await readText(join(from, "trace.jsonl"))) ?? "").split("\n").filter(Boolean).map((line) => JSON.parse(line));
-    const run = JSON.parse((await readText(join(from, "run.json"))) ?? "null");
-    await writeFile(join(to, "trace.md"), workflowTraceText(events, run));
+    if (!judged && !(await keptWhole(from))) await writeFile(join(to, "trace.md"), KEPT_FOR_MEASURE);
+    else {
+      const events = ((await readText(join(from, "trace.jsonl"))) ?? "").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+      const run = JSON.parse((await readText(join(from, "run.json"))) ?? "null");
+      await writeFile(join(to, "trace.md"), workflowTraceText(events, run));
+    }
     if (!judged) return;
     const failures = JSON.parse((await readText(join(from, "failures.json"))) ?? "[]");
     await writeFile(join(to, "failures.md"), failures.length ? failures.map((item) => `- ${item.kind}: ${item.tool ?? "the turn"}${item.arguments ? ` ${item.arguments}` : ""}${item.error ? ` → ${item.error}` : ""}`).join("\n") + "\n" : "No failure.\n");
@@ -1284,13 +1349,13 @@ export function createTrainer({
     const trainedFolder = [...ids.agents].find(([, id]) => id === agentId)?.[0];
     const trainedNode = best.workflow.nodes.find((node) => node.id === nodeId);
     await writeFile(join(folder, "place", "workflow.md"), workflowText(best, { nodeId, trainedFolder }));
-    const { trained, reference } = ctx.setup.models;
+    const { trained } = ctx.setup.models;
     await writeFile(
       join(folder, "place", "agent.md"),
       [
         `# ${agent.name}`,
         "",
-        `The model under training: ${trained.name} (${trained.vendor}). The reference: ${reference.name} (${reference.vendor}).`,
+        `The model under training: ${trained.name} (${trained.vendor}). The reference: ${modelsText(referenceModels(ctx))}.`,
         "",
         trainedFolder ? `The agent you train is in version/agents/${trainedFolder}/${trainedNode ? `, in the node ${trainedNode.label} (version/harnesses/${trainedNode.harness}/)` : ""}. Every agent of the workflow is in version/agents/, and place/workflow.md says which node runs which.` : "The agent you train is in no folder of version/agents/.",
         "",
@@ -1447,7 +1512,7 @@ export function createTrainer({
     // A run taken from an earlier training was paid for there.
     const taken = new Set();
     for (const [problem, part] of Object.entries(ctx.training.taken ?? {})) {
-      for (const index of [1, 2]) taken.add(join(ctx.dir, "reference", problem, String(index)));
+      if (part.reference) for (const index of [1, 2]) taken.add(join(ctx.dir, "reference", problem, String(index)));
       for (const index of range(1, part.runs?.count ?? 0)) taken.add(join(ctx.dir, "runs", "0", problem, String(index)));
     }
     const stats = async (folder, role) => {

@@ -19,10 +19,12 @@ import {
   isOutdated,
   listTrainings,
   optionKeysOf,
+  perAgentKeysOf,
   placeOf,
   problemPrint,
   readRounds,
   readTraining,
+  readingPrintOf,
   saveSetup,
   setupProblem,
   trainingIndex,
@@ -100,6 +102,11 @@ function fingerprint(saved, optionKeys) {
   return fingerprintOf(placeOf({ ...saved, workflow: saved.workflows.find((each) => each.id === WORKFLOW), nodeId: "team" }), optionKeys);
 }
 
+/** The reading print of the place of `setup()` in some items, over the per-agent options of FEATURES. */
+function reading(saved, agentId = LEAD) {
+  return readingPrintOf(placeOf({ ...saved, workflow: saved.workflows.find((each) => each.id === WORKFLOW), nodeId: "team" }), perAgentKeysOf(FEATURES), { agentId });
+}
+
 /** A training as it is once ended: finished or stopped, with or without its gain shown, made on a place. */
 function ended({ id, endedAt, applied = true, state = "finished", modelId = "small-1", base }) {
   return { id, name: "Plan", state, stopReason: null, createdAt: "2026-12-01T00:00:00.000Z", startedAt: "2026-12-01T00:00:00.000Z", endedAt, setup: setup({ models: { ...setup().models, trained: model(modelId) } }), startedFrom: null, base, copiedFrom: null, summary: null, applied };
@@ -128,6 +135,7 @@ async function started(more = {}) {
     definition: { agents: [] },
     problemSet: join(home, "problem-sets", "notes"),
     optionKeys: optionKeysOf(registry(FEATURES)),
+    perAgentKeys: perAgentKeysOf(FEATURES),
     startedFrom: null,
   });
   return id;
@@ -175,6 +183,7 @@ test("Train freezes the sheet: the problem set and the place are copied, and the
   const training = await readTraining(home, id);
   assert.equal(training.base.fingerprint, fingerprint(items(), optionKeysOf(registry(FEATURES))));
   assert.deepEqual(training.base.optionKeys, ["step-limit.maxSteps", "step-limit.stepsLeftNotice", "tool-result-pruning.pruneToolResults"]);
+  assert.equal(training.base.reading, reading(items()), "and the print of what a model reads in it");
   assert.ok(training.startedAt);
   assert.deepEqual((await readdir(join(dir, "problems"))).sort(), ["problems", "set.json"]);
   assert.equal(await readFile(join(dir, "problems", "problems", "rain", "folder", "start.txt"), "utf8"), "It rains.");
@@ -357,4 +366,41 @@ test("a workflow's trainings are deleted with it, once none of them runs", async
   assert.ok(await readTraining(home, "1e0a0400-0000-4000-8000-000000000001"), "a predefined training is not the person's to delete");
   assert.equal(await deleteTraining(home, elsewhere), undefined);
   assert.equal(await readTraining(home, elsewhere), null);
+});
+
+test("the engine's per-agent options are those it marks so", () => {
+  assert.deepEqual(perAgentKeysOf(FEATURES), ["step-limit.maxSteps"]);
+});
+
+test("the reading print stays with other values of a harness's own options, and the fingerprint moves", () => {
+  const saved = items();
+  const changed = items();
+  changed.harnesses[0].options["step-limit"].stepsLeftNotice = 9;
+  changed.harnesses[0].options["tool-result-pruning"].pruneToolResults = "on";
+  assert.equal(reading(changed), reading(saved));
+  assert.notEqual(fingerprint(changed, optionKeysOf(registry(FEATURES))), fingerprint(saved, optionKeysOf(registry(FEATURES))));
+});
+
+test("the reading print moves with a prompt text, a per-agent option on an agent or on the harness, an agent added, an arrow changed", () => {
+  const base = reading(items());
+  assert.notEqual(reading(items(registry(FEATURES), { prompt: "You plan the work, step by step." })), base, "a prompt text");
+  const agentOption = items();
+  agentOption.harnesses[0].agentOptions[LEAD]["step-limit"].maxSteps = 61;
+  assert.notEqual(reading(agentOption), base, "a per-agent option of one agent");
+  const harnessWide = items();
+  harnessWide.harnesses[0].options["step-limit"].maxSteps = 41;
+  assert.notEqual(reading(harnessWide), base, "a per-agent option set on the harness for all its agents");
+  const added = items();
+  added.swarms[0].agents.push({ agentId: "99999999-9999-4999-8999-999999999999", startOnLaunch: false, memory: NONE });
+  assert.notEqual(reading(added), base, "an agent added to the place");
+  const arrow = items();
+  arrow.workflows[0].edges = [{ from: "user", to: "team" }];
+  assert.notEqual(reading(arrow), base, "an arrow changed");
+});
+
+test("the reading print counts the trained agent as running on the run's model, and another agent's own model as its own", () => {
+  const own = items();
+  own.agents[0].models = [{ providerId: PROVIDER, modelId: "large-1", vendor: "acme" }];
+  assert.equal(reading(own), reading(items()), "the trained agent's own model is replaced by the run's");
+  assert.notEqual(reading(own, HELPER), reading(items(), HELPER), "an agent that is not trained runs on its own model");
 });

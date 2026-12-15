@@ -1,0 +1,137 @@
+[
+  {
+    "text": "Design note on the story: story line, design, parts, what is out of scope",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Page opens by double click from file:// with no server, build, network or third-party library",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "House described as data: a few named rooms, front door, inner doorways, windows, roof, floor, ceiling, ground, colours",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "House shapes turned into coloured, lit triangles, with each room's own wall colour on its side of a shared wall",
+    "in1": false,
+    "in2": true
+  },
+  {
+    "text": "House drawn in 3D from a start view outside facing the door, filling the window and following resizes",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Looking around with the mouse, pitch stopped short of straight up or down",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Moving with W A S D and arrow keys relative to view, at walking speed, on the ground, no faster with two keys",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Walls stop the person with sliding; doorways passable, windows not; edge of the ground stops them",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "A long frame cannot carry the person through a wall",
+    "in1": false,
+    "in2": true
+  },
+  {
+    "text": "Name of the room the person is in shown on screen",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Start overlay over the still house, with heading, action and key lines",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Mouse capture (Pointer Lock) on click, with centre mark and help line while walking",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Pause on Esc with overlay back and resume from the same place",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Pause when the window loses focus, with held keys let go so there is no drift",
+    "in1": true,
+    "in2": false
+  },
+  {
+    "text": "Message when the browser refuses the mouse lock, and retry",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Message when the browser cannot capture the mouse at all",
+    "in1": false,
+    "in2": true
+  },
+  {
+    "text": "Message in place of the house when WebGL is missing",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Overlay wraps and stays centred on a narrow window",
+    "in1": true,
+    "in2": false
+  },
+  {
+    "text": "Exact words of the page set out (title, buttons, key lines, messages)",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Logic tested with Node's built-in runner and AGENTS.md test table filled in",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "README telling how to open the page and the keys",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Dedicated docs ticket for the README as one whole page, including how to run the tests and what to do on failures",
+    "in1": false,
+    "in2": true
+  },
+  {
+    "text": "Development tickets in order with dependencies, each with what it builds, what it leaves alone and acceptance",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "QA tickets checking each behaviour as a person uses it",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Design check ticket for what a person sees and reads",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Decision on asking the Security Adviser, with reason",
+    "in1": true,
+    "in2": true
+  },
+  {
+    "text": "Story ticket moved forward to in progress",
+    "in1": true,
+    "in2": true
+  }
+]

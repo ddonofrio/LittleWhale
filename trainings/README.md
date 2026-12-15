@@ -27,6 +27,8 @@ A predefined training is a set-up with no model chosen: `training.json` holds `i
 
 A predefined training names no model: the models of a training are data on its own sheet, never something LittleWhale needs. It is read-only; a file that does not read is left out.
 
+A predefined training carries no reference of its own: the reference of each of its problems is looked for in the [reference library](../references/README.md), by its workflow and problem, like any training's. LittleWhale's entry for "3D SPA creation" is there, so a training of it measures nothing with the reference model unless the person asks to measure again.
+
 ## A person's training
 
 ```
@@ -34,6 +36,7 @@ A predefined training names no model: the models of a training are data on its o
   training.json      the sheet: the set-up, its state, and what came out (summary, applied)
   problems/          the problem set as it was when Train was pressed
   base/              the place as it was: workflow, harness, swarms, agents, prompt texts, definition
+  reference/         each problem's reference as the training used it: taken from the library, or measured
   rounds.jsonl       one line per finished round, round 0 included
 ```
 

@@ -36,7 +36,7 @@ What a training makes applies to that workflow, that agent, and that model only.
 
 | Field | What the model does |
 |---|---|
-| **Reference** | Does the agent's work on every problem, twice, in the agent's place. Its output is what the model under training is measured against. Choose a strong model |
+| **Reference** | Does the agent's work on every problem, twice, in the agent's place, when the [reference library](#measured-once) holds no reference of that problem for the workflow as it is. Its output is what the model under training is measured against. Choose a strong model. When every problem's reference is in the library, it is not called and need not be chosen |
 | **Judge** | Says, for each run of the model under training, how much of the reference's work its output has and what it has beyond it |
 | **Adjuster** | Reads the runs, their traces and the model's reasoning, and changes the agent |
 
@@ -78,14 +78,19 @@ Calls that do not depend on each other and go to different providers do not wait
 
 ## The preview and the one button
 
-The **Training preview** sums up the set-up: a pill (**Not ready** or **Ready**), `<agent> for <model>` (or what is still pending), and the rows **Workflow**, **Problems**, **Rounds**, **Runs**, **At once** (such as `at most 1 call on Lab box (the model under training), at most 4 on each other provider (the reference, the judge, the adjuster)`), **Reference** (`· twice`), **Judge**, **Adjuster**, **Certainty**, **Starts from**, and **Calls**, the most calls the training can make of each kind, less what it will take from your earlier trainings (see [Measured once](#measured-once)). When it can take something, **Measure the reference and the start again** shows under the rows, not ticked; tick it to take nothing. **Starts from** says `the agent as it is`, or the name of the training in use for that workflow, agent and model, whose result the new one starts from. Two warnings may show: `A gain cannot be told from the case learnt: keep a problem aside.` when no problem is aside, and `With one run per problem the noise cannot be measured.` when runs is 1.
+The **Training preview** sums up the set-up: a pill (**Not ready** or **Ready**), `<agent> for <model>` (or what is still pending), and the rows **Workflow**, **Problems**, **Rounds**, **Runs**, **At once** (such as `at most 1 call on Lab box (the model under training), at most 4 on each other provider (the reference, the judge, the adjuster)`), **Reference** (`· twice`), **Judge**, **Adjuster**, **Certainty**, **Starts from**, and **Calls**, the most calls the training can make of each kind, less what it will take instead (see [Measured once](#measured-once)). **Reference** says `from the reference library` when every problem's reference is taken from it. Under the rows, one line per problem says where its reference comes from, before you press Train:
+
+- `A 3D building: LittleWhale's reference, made by <model> on 2026-12-15 10:41.`, or `your reference`, from your own library;
+- `A 3D building: measured now by <model>:` and why: `the reference library has no reference of this workflow for this problem`, `the workflow's texts changed since its reference in the library was made`, `the problem changed since its reference in the library was made`, or `you chose to measure it again`.
+
+When it can take something, **Measure the reference and the start again** shows under the lines, not ticked; tick it to take nothing. **Starts from** says `the agent as it is`, or the name of the training in use for that workflow, agent and model, whose result the new one starts from. Two warnings may show: `A gain cannot be told from the case learnt: keep a problem aside.` when no problem is aside, and `With one run per problem the noise cannot be measured.` when runs is 1.
 
 Under them is one button. It says **Train** when nothing is missing; otherwise it is disabled and names the first thing missing, and pointing at it lists them all, in this order:
 
 1. **Choose a workflow**
 2. **Choose the agent to train**
 3. **Choose the model to train**
-4. **Choose the reference model**
+4. **Choose the reference model**: asked for only when Train would measure some problem's reference
 5. **Choose the judge model**
 6. **Choose the adjuster model**
 7. **Choose a problem set**
@@ -98,33 +103,46 @@ Under them is one button. It says **Train** when nothing is missing; otherwise i
 
 The set-up is saved and frozen: from then on its cards are read-only, and the problem set and the agent's place are copied into the training as they are, so changing them later does not change the training. Then:
 
-1. **The reference works.** The reference model does every problem not left out, twice, with the workflow as it is. A run of a problem is a run of the whole workflow: the problem arrives where the workflow starts (its user's first message, the harness it starts at, or the board's ticket), each node's answer follows its arrows as in a run of yours, and the run's output is what the workflow gives back, with the files and tickets any node made. Nobody answers it, so it ends when no node works or the turn comes back to a user. From its two outputs it lists, once per problem, the parts of the work a person would check: the problem's **matters**.
+1. **The reference works.** Each problem's reference is taken from the [reference library](#measured-once) when it holds one for the workflow as it is; otherwise the reference model does the problem, twice, with the workflow as it is. A run of a problem is a run of the whole workflow: the problem arrives where the workflow starts (its user's first message, the harness it starts at, or the board's ticket), each node's answer follows its arrows as in a run of yours, and the run's output is what the workflow gives back, with the files and tickets any node made. Nobody answers it, so it ends when no node works or the turn comes back to a user. From its two outputs it lists, once per problem, the parts of the work a person would check: the problem's **matters**. What it measured goes to your reference library, in place of the one there was for that workflow and problem.
 2. **The start is measured.** Your model does every problem several times with the agent as it is (reasoning on where the model reasons), or as the training it starts from left it, and the judge judges each run twice. How far the reference's two runs are apart, how much the judge changes its mind, and how much one run differs from the next are the **noise**. A difference smaller than the noise does not count as a gain.
 3. **Rounds.** In each round the adjuster reads what the problems trained on gave, makes one change to the agent and says why, and the change is measured on every problem. A change that does better on the problems kept aside, beyond the noise, is measured again on more runs; when it still does better, it becomes the best version. Every round starts from the best version.
 4. **The end.** The training stops after the rounds set, after the rounds without gain set, or when you press **Stop** (it stops once the calls under way have ended, and starts no other). Then a **closing measure** runs the start and the best version again on fresh runs of the problems kept aside: only if the gain holds there does the training apply.
 
 While it trains, the preview becomes the live panel: what is being done now and by whom, the charts, the rounds newest first, and **Stop**. A provider that goes away while a run works is waited for without limit, and the run goes on when it is back: one whose address cannot be reached, and one that answers it is not serving now, as a model server on your machine does while it restarts (shutting down, loading its model, no model loaded). Such an answer is never counted as a run of the version under training. A training that cannot go on (a provider refuses a key, a quota is spent, a role does not answer) stops with the reason on its sheet; **Continue** resumes it where it was, every step left unfinished at once included. A training under way when the server stops goes on when it starts again.
 
-The live line names every call under way. One call reads `Round 3 · A 3D building · run 2 of 3 · the model under training`; the judge reads `Round 0 · A 3D building · run 2 of 3 · the judge`, or `· the reference's run 1 of 2 · the judge` when it judges a reference run; the reference's lists read `Round 0 · A 3D building · the reference listing the matters`; the adjuster `Round 1 · the adjuster`, and the judge reading its change `Round 1 · the judge reading the change`; while it copies from an earlier training, `Round 0 · taking what earlier trainings measured`. Several calls at once read one clause per role, naming the one problem and run or counting them: `Round 0 · the reference on 2 runs at once · the judge on A 3D building, run 2 of 3`.
+The live line names every call under way. One call reads `Round 3 · A 3D building · run 2 of 3 · the model under training`; the judge reads `Round 0 · A 3D building · run 2 of 3 · the judge`, or `· the reference's run 1 of 2 · the judge` when it judges a reference run; the reference's lists read `Round 0 · A 3D building · the reference listing the matters`; the adjuster `Round 1 · the adjuster`, and the judge reading its change `Round 1 · the judge reading the change`; while it copies what it takes, `Round 0 · taking what was measured before`. Several calls at once read one clause per role, naming the one problem and run or counting them: `Round 0 · the reference on 2 runs at once · the judge on A 3D building, run 2 of 3`.
 
 ### Measured once
 
-Steps 1 and 2 are not done again when an earlier training of yours already did them with the same inputs: the training takes them instead, problem by problem.
+A training measures its agent against a yardstick: each problem's matters, and the reference's two runs they were listed from. The yardstick is kept in the **reference library**, one reference per workflow and problem, so that it stays the same from one training to the next: a training today and one next month, of this model or another, are measured against the same matters, and the reference model is not called again.
+
+For each problem, Train looks for the reference in this order:
+
+1. **Measure the reference and the start again** ticked: the reference model measures it now, and it replaces your reference for that workflow and problem.
+2. **Your reference**, in your library, when it was made on the workflow as it is now and on the same problem.
+3. **LittleWhale's reference**, which comes with LittleWhale ([references](../references/README.md)), on the same conditions.
+4. Otherwise the reference model measures it now, and it goes to your library.
+
+"The workflow as it is now" means what a model reads and may do in it: its nodes and arrows, its harnesses' swarms, services and MCP servers, the options set per agent (on an agent, or on a harness for all its agents), its swarms, its agents and the text of every prompt they use. A change to any of them, a prompt's text say, measures the reference again by itself. The options a harness sets for itself (how the engine paces and guards a run) do not count: a new engine option keeps the reference and its matters. "The same problem" means its text, its starting files, and how it arrives. Which reference model your set-up names does not count either: a reference records who made it, and is taken whoever that was.
+
+The rest of round 0 is taken from an earlier training of yours, problem by problem, only when the problem's reference is taken from the library:
 
 | What is taken | When the earlier training had |
 |---|---|
-| The reference's two runs of a problem and its matters | the same workflow and agent, the same place (the workflow's nodes and arrows, its harnesses, swarms, agents and prompt texts), the same problem (its text, its starting files, and how it arrives), and the same reference model at the same effort |
-| Version 0's runs of a problem, as many as the runs set (the missing ones are run) | besides that, the same model to train at the same effort, starting from the same training, and its step 2 ended |
-| The judgements of what is taken | besides that, the same judge model at the same effort; otherwise the runs are judged again |
+| Version 0's runs of a problem, as many as the runs set (the missing ones are run) | the same workflow and agent, the same place as a whole (its harnesses' own options included), the same problem, the same matters for it as the reference taken, the same model to train at the same effort, starting from the same training, and its step 2 ended |
+| Their judgements | besides that, the same judge model at the same effort; otherwise the runs are judged again |
+| The judgements of the reference's runs | the same judge model at the same effort, and the same reference runs |
 
-For each problem everything comes from one earlier training: the one that spares the most calls, the newest of those. What is taken is copied into the new training, so its sheet stands alone (its cost counts only what it ran), and the sheet says, for each part, the training that measured it and when, such as `Taken from 3D SPA creation, measured 2026-12-14 10:02: 3 runs of version 0 of 3d-building.` Nothing is taken from a step an earlier training left unfinished. The match covers your items, not LittleWhale itself: after an update of LittleWhale that changes what a team is told, tick **Measure the reference and the start again**.
+For each problem the runs come from one earlier training: the one that spares the most calls, the newest of those. What is taken is copied into the new training, so its sheet stands alone (its cost counts only what it ran), and the sheet says where each part came from. Nothing is taken from a step an earlier training left unfinished.
+
+Measuring again is your choice, and it has a cost: the reference model's calls, and a new yardstick. Its matters are listed anew, so the nearness of trainings measured before no longer compares with those measured after, even for the same agent on the same model. Your library keeps only the newest reference of each workflow and problem.
 
 ## Reading the sheet
 
 A training that has ended shows its **Training sheet**: the set-up as it was on the left, and on the right:
 
 - **Where it stands**: `Finished: in use for this model.`, `Finished: no gain, nothing applies.`, `Finished: replaced by a newer training of this agent for this model.`, `Finished: made on an earlier form of this place, so it no longer applies.`, or why it stopped.
-- **What it took** from earlier trainings, one line each, when it took something ([Measured once](#measured-once)).
+- **Where each problem's reference came from**, one line each: `A 3D building: LittleWhale's reference, made by <model> on 2026-12-15 10:41.`, `your reference`, or `measured by <model>:` and why; then **what it took** from earlier trainings, one line each, such as `Taken from 3D SPA creation, measured 2026-12-14 10:02: 3 runs of version 0 of 3d-building.` ([Measured once](#measured-once)).
 - **The closing measure**, such as `nearness 0.66 against 0.48 at the start, band 0.05: the gain held on fresh runs of the problems kept aside (1)`, with the set's kind under it and the sentence that the measure says nothing about other kinds of work.
 - **The noise**: how often the reference agrees with itself, how often the judge changed its classes when asked twice, and how much one run's nearness moves by chance.
 - **Nearness to the reference, by round**: a chart with a line for the problems trained on, one for those kept aside, the reference's own line above them, and the band of noise around the best version. **Nearness** goes from 0 to 1: how much of the reference's work an output has, lowered by what it does beyond it. A line for the problems trained on that climbs while the line for those kept aside stays flat is the case learnt, not a better agent.
@@ -171,7 +189,7 @@ A problem set is a folder: a `set.json` that names the set, says the kind of wor
 
 ## 3D SPA creation
 
-LittleWhale's predefined training, in the **LittleWhale** folder. It trains the **Architect** of the [Software development board](boards.md), in its place in the Architect team's workflow, on a story in Refinement: a single page that draws a 3D building to walk through, with a small 3D house of the same kind kept aside ([its problem set](../problem-sets/littlewhale/3d-spa-creation/README.md)). It comes with no model chosen: it opens read-only but for its four models; choose them and press **Train**, and it becomes your own training.
+LittleWhale's predefined training, in the **LittleWhale** folder. It trains the **Architect** of the [Software development board](boards.md), in its place in the Architect team's workflow, on a story in Refinement: a single page that draws a 3D building to walk through, with a small 3D house of the same kind kept aside ([its problem set](../problem-sets/littlewhale/3d-spa-creation/README.md)). It comes with no model chosen: it opens read-only but for its four models; choose them and press **Train**, and it becomes your own training. LittleWhale's reference library holds the reference of both its problems, so it calls no reference model unless you measure again, and its yardstick is the same for every training of it.
 
 ## How the method works
 
@@ -193,7 +211,7 @@ A version that wins is measured again on as many more runs before it becomes the
 
 The whole workflow the agent works in is in the adjuster's hands, every part of it alike: its nodes and arrows, each harness, swarm and agent, the agent trained among them. Only what the workflow receives and what it gives back stay as they are: its start, and its ends (users with no arrow out).
 
-The adjuster works in a folder of its own: the place as it is (`place/workflow.md` first: where the workflow starts and ends, which node and folder hold the agent trained, and each node with the folders of its harness, swarms and agents; every tool the workflow's agents are offered as the model reads it, a board's own tools included when the problems arrive on one; every option of a harness), the problems trained on with the reference's outputs and traces, and each round's runs with their judgements (each matter's text beside its class, and the judge's remark), failures and traces, each node's part of a trace under its name, the model's reasoning included. It edits the version: the workflow as a folder of files, each one lever, listed for it in its own README:
+The adjuster works in a folder of its own: the place as it is (`place/workflow.md` first: where the workflow starts and ends, which node and folder hold the agent trained, and each node with the folders of its harness, swarms and agents; every tool the workflow's agents are offered as the model reads it, a board's own tools included when the problems arrive on one; every option of a harness), the problems trained on with their matters and the reference's outputs and traces (a reference taken from the library keeps the trace of its first run only, and the second says so), and each round's runs with their judgements (each matter's text beside its class, and the judge's remark), failures and traces, each node's part of a trace under its name, the model's reasoning included. It edits the version: the workflow as a folder of files, each one lever, listed for it in its own README:
 
 - `workflow.json`: the nodes and arrows. A node can be added (between two, say), removed, or split in two, and the arrows rewired; every node must be reached by arrows from the start;
 - one folder per harness: its name, its swarms, and every option for all its agents;
@@ -215,4 +233,4 @@ A change may name the agent's job in its place, never the set's kind of work, on
 
 ### Where a training is kept
 
-Each of your trainings is a folder in `~/.littlewhale/trainings/<id>/`: its sheet (`training.json`), the problem set and the workflow as they were when Train was pressed, the reference's runs, every version, one line per round (`rounds.jsonl`), every run with its output, trace (every node's part), the messages between its nodes (`run.json`) and judgements, those taken from an earlier training included, and the closing measure. A reset deletes them with the rest of the home folder ([Data and settings on disk](data.md)).
+Each of your trainings is a folder in `~/.littlewhale/trainings/<id>/`: its sheet (`training.json`), the problem set and the workflow as they were when Train was pressed, the reference's runs as it used them, every version, one line per round (`rounds.jsonl`), every run with its output, trace (every node's part), the messages between its nodes (`run.json`) and judgements, those taken from an earlier training included, and the closing measure. Your reference library is `~/.littlewhale/references/<workflow id>/<problem set>/<problem>/`: for each, the matters, the first run whole (output, files, trace, numbers, tool failures), the second for the measure (no trace), and who made it and when, with nothing of your machine in it (no path of yours, no provider, no cost) and no text from outside (what a web tool fetched or found is replaced by a note of what was asked and how much came back), so that it can be shared as it is. A reset deletes them with the rest of the home folder ([Data and settings on disk](data.md)).

@@ -351,9 +351,11 @@ test("the adjuster's messages: the first names the models, the next whether the 
     agent: "Lead",
     workflow: "Team",
     model: { name: "Small One", vendor: "Example" },
-    reference: { name: "Large One", vendor: "Example" },
+    references: [{ name: "Large One", vendor: "Example" }],
   });
   assert.equal(first, "You are training Lead, in its place in the workflow Team, for the model Small One (Example).\nThe reference is Large One (Example). Start with README.md.");
+  const two = adjusterFirstMessage({ agent: "Lead", workflow: "Team", model: { name: "Small One", vendor: "Example" }, references: [{ name: "Large One", vendor: "Example" }, { name: "Large Two", vendor: "Other" }] });
+  assert.match(two, /The reference is Large One \(Example\) and Large Two \(Other\)\. /, "the models that made the references, each once");
   const train = { nearness: 0.31, best: 0.26, band: 0.02, failures: 2.1, bestFailures: 2.7 };
   const aside = { count: 1, nearness: 0.25, best: 0.28, band: 0.03, failures: 10.3, bestFailures: 2.7 };
   const lost = adjusterRoundMessage({ round: 1, kept: false, better: false, confirmed: null, train, aside });

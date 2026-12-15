@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
-  DEFAULTS, buttonOf, callCounts, costLine, dotOf, setupModel, unansweredLine, chartOf, closingOf, decidingSide, failuresChartOf, lastModels, lineOf, missingOf, newSetup, placesOf, previewOf, roundViews, sideCounts, sidesOf, takenLines,
+  DEFAULTS, buttonOf, callCounts, costLine, dotOf, setupModel, unansweredLine, chartOf, closingOf, decidingSide, failuresChartOf, lastModels, lineOf, missingOf, needsReference, newSetup, placesOf, previewOf, referenceLines, roundViews, sideCounts, sidesOf, takenLines,
 } from "../public/training-display.js";
 
 const root = new URL("../../", import.meta.url);
@@ -208,8 +208,10 @@ test("the call counts in the preview", () => {
 
 test("the call counts drop by what is taken from earlier trainings, and the preview counts only the calls it will make", () => {
   const earlier = (count, judged) => ({
-    source: "t0",
-    reference: { id: "t0", name: "Tiny before", at: "2026-12-14T09:10:00.000Z" },
+    name: "One",
+    source: count || judged ? "t0" : null,
+    reference: { library: "own", entry: "w1/tiny/one", by: BIG, at: "2026-12-14T09:10:00.000Z" },
+    measure: null,
     ceiling: judged ? { id: "t0", name: "Tiny before", at: "2026-12-14T09:20:00.000Z" } : null,
     runs: count ? { id: "t0", name: "Tiny before", at: "2026-12-14T10:00:00.000Z", count } : null,
     judgements: count && judged ? { id: "t0", name: "Tiny before", at: "2026-12-14T10:00:00.000Z", count } : null,
@@ -227,12 +229,12 @@ test("the call counts drop by what is taken from earlier trainings, and the prev
 });
 
 test("the sheet names what a training took and from which training, and when it was measured", () => {
+  const library = { library: "littlewhale", entry: "w1/tiny/one", by: BIG, at: "2026-12-13T08:00:00.000Z" };
   const taken = {
-    one: { source: "t1", reference: { id: "t0", name: "Tiny first", at: "2026-12-13T08:00:00.000Z" }, ceiling: { id: "t1", name: "Tiny before", at: "2026-12-14T09:20:00.000Z" }, runs: { id: "t1", name: "Tiny before", at: "2026-12-14T10:00:00.000Z", count: 3 }, judgements: null },
-    two: { source: "t1", reference: { id: "t0", name: "Tiny first", at: "2026-12-13T08:00:00.000Z" }, ceiling: null, runs: null, judgements: null },
+    one: { name: "One", source: "t1", reference: library, measure: null, ceiling: { id: "t1", name: "Tiny before", at: "2026-12-14T09:20:00.000Z" }, runs: { id: "t1", name: "Tiny before", at: "2026-12-14T10:00:00.000Z", count: 3 }, judgements: null },
+    two: { name: "Two", source: null, reference: library, measure: null, ceiling: null, runs: null, judgements: null },
   };
   assert.deepEqual(takenLines({ taken }), [
-    "Taken from Tiny first, measured 2026-12-13 08:00: the reference's runs and matters of one and two.",
     "Taken from Tiny before, measured 2026-12-14 09:20: the judgements of the reference's runs of one.",
     "Taken from Tiny before, measured 2026-12-14 10:00: 3 runs of version 0 of one.",
   ]);
@@ -344,4 +346,53 @@ test("a chosen model becomes a set-up's model with its key, and a training's cos
   assert.equal(unansweredLine({ unanswered: { approvals: 2, questions: 0 } }), "Nobody was there to answer: 2 approvals refused, 0 questions cancelled.");
   assert.equal(unansweredLine({ unanswered: { approvals: 0, questions: 0 } }), null);
   assert.deepEqual([{ state: "training" }, { state: "stopped" }, { state: "finished", applied: true }, { state: "finished", applied: false }, { state: "set-up" }].map(dotOf), ["running", "stopped", "gain", "no-gain", null]);
+});
+
+// ---- The reference library ----------------------------------------------------------------------------------------
+
+const fromLibrary = (name, library = "littlewhale") => ({ name, reference: { library, entry: `w1/tiny/${name.toLowerCase()}`, by: BIG, at: "2026-12-15T10:34:00.000Z" }, measure: null, source: null, ceiling: null, runs: null, judgements: null });
+const measured = (name, measure) => ({ name, reference: null, measure, source: null, ceiling: null, runs: null, judgements: null });
+
+test("the reference model is not asked for when every problem's reference comes from the library, unless the person measures again", () => {
+  const noReference = ready({ models: { ...ready().models, reference: null } });
+  const all = { one: fromLibrary("One"), two: fromLibrary("Two", "own") };
+  assert.equal(needsReference(noReference, { taken: all }), false);
+  assert.deepEqual(missingOf(noReference, context(), { taken: all }), []);
+  assert.equal(buttonOf(noReference, context(), { taken: all }).label, "Train");
+  assert.equal(firstMissing(noReference), "Choose the reference model", "not known yet: asked for");
+  assert.equal(missingOf(noReference, context(), { taken: { one: fromLibrary("One"), two: measured("Two", "none") } })[0].label, "Choose the reference model", "one problem to measure");
+  assert.equal(missingOf(noReference, context(), { taken: all, again: true })[0].label, "Choose the reference model", "measure again");
+  assert.equal(needsReference(ready({ sides: { one: "train", two: "out" } }), { taken: { one: fromLibrary("One") } }), false, "a problem left out needs none");
+});
+
+test("the preview says, per problem, which entry of the library it takes, or that the reference measures it and why", () => {
+  const taken = { one: fromLibrary("One"), two: measured("Two", "texts") };
+  const preview = previewOf({ name: "Tiny", state: "set-up", setup: ready() }, context(), { taken });
+  assert.deepEqual(preview.references, [
+    "One: LittleWhale's reference, made by Big Nine on 2026-12-15 10:34.",
+    "Two: measured now by Big Nine: the workflow's texts changed since its reference in the library was made.",
+  ]);
+  assert.deepEqual(preview.rows[5], ["Reference", "Big Nine · twice"]);
+  const all = previewOf({ name: "Tiny", state: "set-up", setup: ready({ models: { ...ready().models, reference: null } }) }, context(), { taken: { one: fromLibrary("One"), two: fromLibrary("Two", "own") } });
+  assert.equal(all.pill, "Ready");
+  assert.deepEqual(all.rows[5], ["Reference", "from the reference library"]);
+  assert.deepEqual(all.references[1], "Two: your reference, made by Big Nine on 2026-12-15 10:34.");
+  assert.match(all.rows.at(-1)[1], /^0 runs and 0 lists of matters of the reference/);
+  const again = previewOf({ name: "Tiny", state: "set-up", setup: ready() }, context(), { taken, again: true });
+  assert.deepEqual(again.references, ["One: measured now by Big Nine: you chose to measure it again.", "Two: measured now by Big Nine: you chose to measure it again."]);
+  assert.match(again.rows.at(-1)[1], /^4 runs and 2 lists of matters/);
+  assert.deepEqual(referenceLines({ one: measured("One", "none"), two: measured("Two", "problem") }, { reference: null }), [
+    "One: measured now by the reference model: the reference library has no reference of this workflow for this problem.",
+    "Two: measured now by the reference model: the problem changed since its reference in the library was made.",
+  ]);
+});
+
+test("the sheet says where each problem's reference came from, and a training's line names who made a reference it took", () => {
+  const taken = { one: fromLibrary("One"), two: measured("Two", "none") };
+  assert.deepEqual(referenceLines(taken, { reference: BIG, done: true }), [
+    "One: LittleWhale's reference, made by Big Nine on 2026-12-15 10:34.",
+    "Two: measured by Big Nine: the reference library has no reference of this workflow for this problem.",
+  ]);
+  const line = lineOf({ ...FINISHED, setup: ready({ models: { ...ready().models, reference: null } }), taken: { one: fromLibrary("One"), two: fromLibrary("Two") } });
+  assert.match(line, / · reference Big Nine · judge Judge Two · /);
 });

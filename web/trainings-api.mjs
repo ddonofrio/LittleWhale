@@ -8,10 +8,12 @@
 //   POST   /api/trainings                              {name?, setup} or {from, name?}: 201 {id}; 400 the first problem
 //   PUT    /api/trainings/<id>                         {setup, name?}: {ok}; 409 once started; 403 for a predefined one
 //   DELETE /api/trainings/<id>                         {ok}; 409 while it runs; 403 for a predefined one
-//   POST   /api/trainings/taken                        {setup}: {taken}: what Train would take from earlier trainings
+//   POST   /api/trainings/taken                        {setup, again?}: {taken}: by problem, the reference Train would take
+//                                                      from the library or why it would measure it, and what it would
+//                                                      take from earlier trainings
 //   POST   /api/trainings/<id>/start                   {models?, again?}: {id} of the training that started (a new one of
 //                                                      the person's for a predefined set-up); 409 {error, missing} when
-//                                                      not ready; again: true takes nothing from earlier trainings
+//                                                      not ready; again: true takes nothing, and measures every reference
 //   POST   /api/trainings/<id>/stop                    {ok}: it stops after the run under way
 //   POST   /api/trainings/<id>/continue                {ok}: a stopped training goes on from its first unfinished step
 //   GET    /api/trainings/<id>/status?signature=<s>    {signature, state, now, summary, rounds}, or {unchanged: true,
@@ -113,10 +115,11 @@ export function trainedFor(entries, workflowId) {
  * What a set-up lacks before Train, as the sentences of the training window's button, in its order (design 5.2):
  * empty when it is ready.
  * @param {object} setup
+ * The reference model is asked for only when `reference` is true: Train would measure some problem's reference.
  * @param {{ items: object, readSet: (slug: string) => Promise<object | null>, readBoard: (id: string) => Promise<object | null>,
- *   providerStatus: (ids: string[]) => Promise<Record<string, { online: boolean | null, name: string | null }>> }} context
+ *   providerStatus: (ids: string[]) => Promise<Record<string, { online: boolean | null, name: string | null }>>, reference?: boolean }} context
  */
-export async function missingOf(setup, { items, readSet, readBoard, providerStatus }) {
+export async function missingOf(setup, { items, readSet, readBoard, providerStatus, reference = true }) {
   const missing = [];
   const workflow = setup.workflowId ? items.workflows.find((each) => each.id === setup.workflowId) : null;
   if (!workflow) missing.push("Choose a workflow");
@@ -124,7 +127,7 @@ export async function missingOf(setup, { items, readSet, readBoard, providerStat
   const leads = leadsNode(place, workflow, setup.nodeId, setup.agentId);
   if (!leads) missing.push("Choose the agent to train");
   const labels = { trained: "Choose the model to train", reference: "Choose the reference model", judge: "Choose the judge model", adjuster: "Choose the adjuster model" };
-  for (const role of ROLES) if (!setup.models[role]) missing.push(labels[role]);
+  for (const role of ROLES) if (!setup.models[role] && (role !== "reference" || reference)) missing.push(labels[role]);
   const set = setup.problemSet ? await readSet(setup.problemSet) : null;
   if (!set) missing.push("Choose a problem set");
   else if (set.problem) missing.push(`Repair the problem set: ${set.problem}`);
@@ -218,12 +221,12 @@ export function trainingsApi({ home, root = SOURCE_ROOT, readJson, json, trainer
     }
     if (TAKEN_ROUTE.test(path) && req.method === "POST") {
       const body = await readJson(req, BODY_LIMIT);
-      const problem = isObject(body) ? setupProblem(body.setup) : 'Expected {"setup": {...}}.';
+      const problem = !isObject(body) ? 'Expected {"setup": {...}}.' : (setupProblem(body.setup) ?? (body.again === undefined || typeof body.again === "boolean" ? null : "again is true or false."));
       if (problem) {
         json(res, 400, { error: problem });
         return true;
       }
-      json(res, 200, { taken: await trainer().takes(body.setup) });
+      json(res, 200, { taken: await trainer().takes(body.setup, { again: body.again === true }) });
       return true;
     }
     const one = TRAINING_ROUTE.exec(path);
@@ -313,7 +316,9 @@ export function trainingsApi({ home, root = SOURCE_ROOT, readJson, json, trainer
       return true;
     }
     if (!training.builtin && body.models) await saveSetup(home, id, { setup });
-    const missing = await missingOf(setup, { items: await readItems(), readSet, readBoard, providerStatus });
+    const taken = await trainer().takes(setup, { again: body.again === true });
+    const reference = !Object.keys(taken).length || Object.values(taken).some((part) => !part.reference);
+    const missing = await missingOf(setup, { items: await readItems(), readSet, readBoard, providerStatus, reference });
     if (missing.length) {
       json(res, 409, { error: missing[0], missing });
       return true;
