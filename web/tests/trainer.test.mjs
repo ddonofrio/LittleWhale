@@ -10,6 +10,11 @@ import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { basename, join, relative, sep } from "node:path";
 import { test } from "node:test";
+import { checkDefinition } from "../../engine/definition/check.mjs";
+import { PRESETS, presetValues } from "../../engine/definition/presets.mjs";
+import { features } from "../../engine/features/index.mjs";
+import { families } from "../../engine/tools/index.mjs";
+import { descriptionOf } from "../../engine/tools/library.mjs";
 import { readBuiltins } from "../builtins.mjs";
 import { boardsApi } from "../boards-api.mjs";
 import { addedTexts, createTrainer, nowText, traceText } from "../trainer.mjs";
@@ -91,7 +96,7 @@ const answer = { reason: "The model stops early.", expect: "More of the work is 
  * A trainer over a home with the lamps, its stand-ins recording every call. `adjust(input, call)` is the adjuster:
  * it edits `input.folder`'s version/ and answers.
  */
-async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () => ({ names: false, where: "" }), onRun = async () => {}, onRole = async () => {}, arrives, readBoard, items: given = null, engine = FAKE_ENGINE, root = null, asked = () => ({ answered: 0, endedOnQuestion: false }) } = {}) {
+async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () => ({ names: false, where: "" }), onRun = async () => {}, onRole = async () => {}, arrives, readBoard, items: given = null, engine = FAKE_ENGINE, runtime = null, root = null, asked = () => ({ answered: 0, endedOnQuestion: false }) } = {}) {
   const home = await mkdtemp(join(tmpdir(), "littlewhale-trainer-"));
   t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }));
   await writeSet(home, arrives);
@@ -133,7 +138,7 @@ async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () =
     engine: async () => engine,
     engineHome: home,
     ...(root ? { root } : {}),
-    runtime: async () => ({ providers: [], listings: async () => ({}), modelSettings: {}, env: {}, mcpSecrets: {} }),
+    runtime: runtime ?? (async () => ({ providers: [], listings: async () => ({}), modelSettings: {}, env: {}, mcpSecrets: {} })),
     items: async () => items,
     ...(readBoard ? { readBoard: (id) => readBoard(id, items) } : {}),
     place,
@@ -760,9 +765,30 @@ test("a collaborator's change that breaks an item check is refused with a senten
   assert.match(s.calls.adjuster[1].message, /version\/agents\/lamp-tester\/tool-aliases\.json: the tool alias "run_lamp" calls bash, which Lamp tester does not have/);
 });
 
-test("the adjuster's folder shows a board's tools as the model reads them, beside the library's", async (t) => {
+/** An engine stand-in with the engine's own options, presets, tools and check, which opens nothing. */
+const REGISTRY_ENGINE = {
+  ...FAKE_ENGINE,
+  options: () => features.map((feature) => ({ id: feature.id, title: feature.title, summary: feature.summary, options: feature.options, behaviors: feature.behaviors ?? [] })),
+  presets: () => PRESETS.map((preset) => ({ ...preset, values: presetValues(features, preset.id) })),
+  tools: () => families.map((family) => ({ id: family.id, title: family.title, tools: family.tools.map((tool) => ({ id: tool.id, needs: tool.needs ?? {} })) })),
+  check: (definition) => checkDefinition(definition, { features, families }),
+};
+/** The server's runtime, holding the invented models' provider. */
+const INVENTED_RUNTIME = async () => ({ providers: [{ id: "invented", kind: "custom", api: "openai", name: "Invented", baseURL: "http://127.0.0.1:9/v1", apiKey: "" }], listings: async () => ({}), modelSettings: {}, env: {}, mcpSecrets: {} });
+/** A tool's description in the prompt library, as its prompt file gives it. */
+const libraryDescription = async (prompt) => descriptionOf(await readFile(join(import.meta.dirname, "..", "..", "prompts", prompt), "utf8"));
+
+test("each tool's sheet in the adjuster's folder holds what each agent's model reads: the library's text filled in as a run fills it, an agent's own text over it, a board's tools; no text is an object or undefined", async (t) => {
+  const items = placeItems();
+  const [lead, tester] = items.agents;
+  lead.tools.push("vendor/deepseek-harness/files/glob.json", "vendor/deepseek-harness/planning/todo-write.json");
+  items.swarms[0].agents[0].memory = { ...items.swarms[0].agents[0].memory, plans: "readwrite" };
+  items.harnesses[0].agentOptions = { [tester.id]: { "tool-texts": { toolTexts: [{ tool: "read", parameter: "", text: "Open one lamp's file." }, { tool: "read", parameter: "file_path", text: "The lamp's file." }] } } };
   let seen;
   const s = await setUp(t, {
+    items,
+    engine: REGISTRY_ENGINE,
+    runtime: INVENTED_RUNTIME,
     setup: { rounds: 1 },
     arrives: { on: "board", board: SOFTWARE, column: "refinement", type: "story" },
     readBoard: softwareBoard,
@@ -772,12 +798,37 @@ test("the adjuster's folder shows a board's tools as the model reads them, besid
     },
   });
   await s.run();
-  assert.ok(seen.has("place/tools/read.md"));
-  assert.ok(seen.has("place/tools/subagent.md"));
+  for (const [path, text] of seen) {
+    assert.doesNotMatch(text, /\[object Object\]/, `${path} prints an object as text`);
+    assert.doesNotMatch(text, /\bundefined\b/, `${path} prints undefined as text`);
+  }
+
+  // An engine tool with a plain description: the library's text; the agent with a text of its own reads that.
+  const read = seen.get("place/tools/read.md");
+  assert.ok(read.includes(`## As Lamp maker (the agent you train) reads it\n\nDescription:\n\n${await libraryDescription("vendor/deepseek-harness/tools/read.md")}\n`), read);
+  assert.match(read, /- `file_path` \(string, required\): Path to read, resolved by the filesystem backend\./);
+  assert.match(read, /## As Lamp tester reads it\n\nDescription:\n\nOpen one lamp's file\.\n\nParameters:\n\n- `file_path` \(string, required\): The lamp's file\./);
+
+  // subagent: the list of the agents it may launch, as the engine appends it for this swarm, and only the parameters
+  // this harness offers.
+  const subagent = seen.get("place/tools/subagent.md");
+  assert.match(subagent, /^# subagent\n\n## As Lamp maker \(the agent you train\) reads it\n\nDescription:\n\nLaunch another agent of your swarm/);
+  assert.match(subagent, /\n\nAvailable agent types and the tools they have access to:\n- lamp-tester: Checks what was made\.\n/);
+  assert.doesNotMatch(subagent, /The harness appends/);
+  assert.match(subagent, /- `agent` \(string, required\): The agent to launch/);
+  assert.doesNotMatch(subagent, /`output_schema`/, "no agent it launches has structured_output");
+
+  // Parts the engine fills in from its settings: glob's cap and over-cap wording, todo_write's clause.
+  const glob = seen.get("place/tools/glob.md");
+  assert.match(glob, /Returns up to 100 paths in modification-time order; a larger result keeps the first paths and reports where the complete list was saved\./);
+  assert.doesNotMatch(glob, /\{\{|## When/);
+  assert.match(seen.get("place/tools/todo_write.md"), /Add one todo per concrete step before you start\. While work remains, keep exactly one todo `in_progress`\. Mark each todo `completed`/);
+
+  // The board's tools, as the board declares them to the agent it gives them to.
   for (const tool of ["board_read", "ticket_create", "ticket_note", "ticket_finish", "ticket_ask"]) assert.ok(seen.has(`place/tools/${tool}.md`), tool);
-  const page = seen.get("place/tools/ticket_create.md");
-  assert.match(page, /^# ticket_create\n\nCreate a ticket in your own column, under your story, written as a user story\./);
-  assert.match(page, /"accepted": \{\n\s+"type": "string",\n\s+"description": "What the user can do or see when it is done\."/);
+  const create = seen.get("place/tools/ticket_create.md");
+  assert.match(create, /^# ticket_create\n\n## As Lamp maker \(the agent you train\) reads it\n\nOffered by the board the problems arrive on\.\n\nDescription:\n\nCreate a ticket in your own column, under your story, written as a user story\./);
+  assert.match(create, /- `accepted` \(string, required\): What the user can do or see when it is done\./);
 });
 
 test("a run's judgement for the adjuster gives each matter's text beside its class, and the remark", async (t) => {

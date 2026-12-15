@@ -154,6 +154,14 @@ test("two rounds on the scripted model, the judge marking round 2 above the band
   assert.equal(training.applied, true);
   assert.match(await readFile(join(home, "trainings", id, "versions", "2", "agents", "namer", "prompt.md"), "utf8"), new RegExp(GAIN));
 
+  // The adjuster's sheet of a tool holds what the model under training received for it in its runs.
+  const received = model.requestsFor("invented-small").flatMap((request) => request.body.tools ?? []).find((tool) => tool.function?.name === "read")?.function;
+  assert.ok(received, "the model under training was offered read");
+  const sheet = await readFile(join(home, "trainings", id, "adjuster", "folder", "place", "tools", "read.md"), "utf8");
+  assert.ok(sheet.includes(`## As Namer (the agent you train) reads it\n\nDescription:\n\n${received.description}\n\nParameters:\n`), sheet);
+  for (const [name, schema] of Object.entries(received.parameters.properties)) assert.ok(sheet.includes(`- \`${name}\` (`) && sheet.includes(`: ${schema.description}`), `${name} as the model read it`);
+  assert.doesNotMatch(sheet, /Not known/);
+
   // The reference it measured is in the person's reference library, with nothing of the machine, and a training of the
   // same workflow and problems takes it without a reference model.
   const entry = join(home, "references", workflow.id, "parts", "first");

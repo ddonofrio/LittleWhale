@@ -30,12 +30,13 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { BREAKER_CODE } from "../engine/features/malformed-call-breaker/rule.mjs";
 import { failureKind } from "../engine/features/model-request-retry/rule.mjs";
 import { SOURCE_ROOT } from "./builtins.mjs";
 import { callPlaces, gaveVerdict, handedBy, launchInputs, leadSession, mayCommit, readRulesTemplate, savedOn } from "./board-pump.mjs";
-import { boardTools } from "./board-tools.mjs";
+import { boardToolDeclarations, boardTools } from "./board-tools.mjs";
 import { workspaces } from "./board-workspaces.mjs";
 import { boardsApi } from "./boards-api.mjs";
 import { apply, emptyState, roleOf, workFor } from "./public/board.js";
@@ -372,6 +373,73 @@ function settledHarness(harness) {
 }
 
 /**
+ * What a run of the place opens its nodes on: the run's model, as applyTrainings resolves it, and `context`, the
+ * run nodes' context (run-nodes.mjs) for a run in `environment`, on a board or not.
+ */
+async function placeOpening({ runtime, place, model, reasoning = false, trainings = new Map(), candidate = null }) {
+  const { workflow, agentId } = place;
+  const served = await runtime();
+  const providers = served.providers ?? [];
+  const listings = served.listings;
+  const listed = ((await listings([model.providerId]))?.[model.providerId] ?? []).find((item) => item.id === model.modelId) ?? null;
+  const provider = providers.find((item) => item.id === model.providerId);
+  const effort = reasoning && provider ? reasoningEffort(model.effort ?? null, effortCapabilities(provider, model.modelId, listed?.reasoning ?? null)) : (model.effort ?? null);
+  const runModel = { providerId: model.providerId, modelId: model.modelId, name: model.name || listed?.name || model.modelId, vendor: model.vendor || listed?.vendor || "", providerName: model.providerName ?? provider?.name ?? "", effort };
+  const index = new Map([...trainings].map(([key, entry]) => [key, { ...entry, version: settledVersion(entry.version) }]));
+  if (candidate) index.set(indexKey(workflow.id, agentId, modelKey(runModel.vendor, runModel.modelId)), { training: candidate.training, version: settledVersion(candidate.version) });
+  const agents = place.agents.map((agent) => (agent.id === agentId ? { ...agent, models: [runModel] } : agent));
+  const toolIds = await toolLibrary();
+  const context = ({ onBoard, environment }) => ({
+    workflows: [workflow],
+    harnesses: place.harnesses.map((harness) => (onBoard ? boardHarness(settledHarness(harness)) : settledHarness(harness))),
+    swarms: place.swarms,
+    agents,
+    providers,
+    prompts: place.prompts,
+    toolIds,
+    modelSettings: served.modelSettings ?? {},
+    env: served.env ?? {},
+    listings,
+    mcpSecrets: served.mcpSecrets ?? {},
+    workflowOptions: { [workflow.id]: { model: runModel } },
+    environments: [environment],
+    trainings: index,
+  });
+  return { runModel, context };
+}
+
+/**
+ * What each harness node of a run of the place opens on, without running it: the checked definition and the client,
+ * made by the path a run takes (`runInPlace`, run-nodes.mjs), with `candidate` laid over the trained agent and the
+ * board's tools offered when the problems arrive on a board. A node the engine refuses has `problem`, its sentence,
+ * in place of them. The same inputs as `runInPlace`, but the problem, the folder and the person.
+ * @returns {Promise<{ nodeId: string, label: string, definition?: object, client?: object, problem?: string }[]>}
+ */
+export async function placeDefinitions({ engine, runtime, place, model, trainings = new Map(), candidate = null, arrives, board = null }) {
+  const opening = await placeOpening({ runtime, place, model, trainings, candidate });
+  const onBoard = arrives.on === "board";
+  const id = randomUUID();
+  const nodes = createRunNodes({
+    engine: async () => engine,
+    clientTools: onBoard ? { declarations: async () => boardToolDeclarations(board?.types ?? []), answer: async () => ({ text: "", isError: true }) } : null,
+    logFolder: async () => tmpdir(),
+    context: async () => opening.context({ onBoard, environment: { id, folder: tmpdir() } }),
+    onAnswer: async () => {},
+  });
+  const run = { id, workflowId: place.workflow.id, workflow: place.workflow, environmentId: id, sessions: {}, memoryScope: id, ...(onBoard ? { board: { id: arrives.board } } : {}) };
+  const launched = await nodes.workflowOf(run);
+  const made = [];
+  for (const node of launched.nodes.filter((item) => item.kind === "harness")) {
+    try {
+      made.push({ nodeId: node.id, label: node.label, ...(await nodes.definitionFor({ ...run, workflow: launched }, node.id)) });
+    } catch (error) {
+      made.push({ nodeId: node.id, label: node.label, problem: error.message });
+    }
+  }
+  return made;
+}
+
+/**
  * A board's API in a folder of its own, holding one board: the named board's definition, working in `work`.
  * Nothing of the person's boards is read or written.
  */
@@ -519,15 +587,8 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
   const real = await realpath(work);
 
   // The run's model, and its key, as applyTrainings resolves them.
-  const served = await runtime();
-  const providers = served.providers ?? [];
-  const listings = served.listings;
-  const listed = ((await listings([model.providerId]))?.[model.providerId] ?? []).find((item) => item.id === model.modelId) ?? null;
-  const provider = providers.find((item) => item.id === model.providerId);
-  const effort = reasoning && provider ? reasoningEffort(model.effort ?? null, effortCapabilities(provider, model.modelId, listed?.reasoning ?? null)) : (model.effort ?? null);
-  const runModel = { providerId: model.providerId, modelId: model.modelId, name: model.name || listed?.name || model.modelId, vendor: model.vendor || listed?.vendor || "", providerName: model.providerName ?? provider?.name ?? "", effort };
-  const index = new Map([...trainings].map(([key, entry]) => [key, { ...entry, version: settledVersion(entry.version) }]));
-  if (candidate) index.set(indexKey(workflow.id, agentId, modelKey(runModel.vendor, runModel.modelId)), { training: candidate.training, version: settledVersion(candidate.version) });
+  const opening = await placeOpening({ runtime, place, model, reasoning, trainings, candidate });
+  const { runModel } = opening;
 
   // The problem's input: a message, or a ticket on a scratch board.
   const arrival = arrives.on === "board" ? await boardArrival({ home: join(folder, "home"), work: real, board, arrives, problem, workflow, nodeId }) : null;
@@ -536,9 +597,6 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
   const workIn = arrival ? await realpath(arrival.at.place.folder) : real;
   const cutAt = arrival?.at.place.worktree ? await headOf(workIn) : null;
   const before = cutAt ? null : await snapshot(real);
-  const harnesses = place.harnesses.map((harness) => (arrival ? boardHarness(settledHarness(harness)) : settledHarness(harness)));
-  const agents = place.agents.map((agent) => (agent.id === agentId ? { ...agent, models: [runModel] } : agent));
-  const toolIds = await toolLibrary();
 
   const unanswered = { approvals: 0, questions: 0 };
   /** The questions put to the person: how many the set-up answered, and whether the run ended on one. */
@@ -561,22 +619,7 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
     engine: async () => engine,
     clientTools: arrival ? boardTools({ boards: arrival.boards, home: join(folder, "home"), uncommitted: arrival.uncommitted }) : null,
     logFolder: async () => logs,
-    context: async () => ({
-      workflows: [workflow],
-      harnesses,
-      swarms: place.swarms,
-      agents,
-      providers,
-      prompts: place.prompts,
-      toolIds,
-      modelSettings: served.modelSettings ?? {},
-      env: served.env ?? {},
-      listings,
-      mcpSecrets: served.mcpSecrets ?? {},
-      workflowOptions: { [workflow.id]: { model: runModel } },
-      environments: [{ id, folder: workIn }],
-      trainings: index,
-    }),
+    context: async () => opening.context({ onBoard: Boolean(arrival), environment: { id, folder: workIn } }),
     // A node's answer goes along the workflow's arrows, as in a person's run; the run ends when no node works.
     onAnswer: async (_runId, answering, answer) => {
       if (stopped) return;

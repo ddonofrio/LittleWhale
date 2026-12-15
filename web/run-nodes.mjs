@@ -637,6 +637,18 @@ export function createRunNodes({
   const definitionOf = (runId, nodeId) => entries.get(key(runId, nodeId))?.definition ?? null;
 
   /**
+   * What a harness node of a run would open on, without opening it: the checked definition and the client, made as
+   * opening makes them (`prepare`), the trainings that apply laid over it. Rejects as opening would.
+   * @returns {Promise<{ definition: object, client: object }>}
+   */
+  async function definitionFor(run, nodeId) {
+    const workflowNode = (await workflowOf(run)).nodes.find((node) => node.id === nodeId);
+    if (!workflowNode || workflowNode.kind !== "harness") throw new Error(`The run has no harness node ${nodeId}.`);
+    const { checked, tools } = await prepare(run, workflowNode);
+    return { definition: checked.definition, client: tools.length ? { ...CLIENT, tools } : CLIENT };
+  }
+
+  /**
    * Stop what the working nodes of a run are doing; their runtimes stay open and their answers are dropped.
    * Returns the session of each node stopped, {nodeId: sessionId}.
    */
@@ -758,5 +770,5 @@ export function createRunNodes({
   /** Close every node of every run. */
   const closeAll = () => Promise.all([...new Set([...entries.keys(), ...activity.keys()].map((id) => id.split(":")[0]))].map(close));
 
-  return { send, steer, command, answer, live, sessionOf, interrupt, close, activityOf, busy, clearTraces, forgetConversations, closeAll, deliver, ensureOpen, nodeCommand, definitionOf, importTranscript, holdSchedules, workflowOf };
+  return { send, steer, command, answer, live, sessionOf, interrupt, close, activityOf, busy, clearTraces, forgetConversations, closeAll, deliver, ensureOpen, nodeCommand, definitionOf, definitionFor, importTranscript, holdSchedules, workflowOf };
 }

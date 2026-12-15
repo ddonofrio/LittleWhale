@@ -16,7 +16,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFile, cp, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { TOOL_NAMES as BOARD_TOOLS, boardToolDeclarations } from "./board-tools.mjs";
+import { TOOL_NAMES as BOARD_TOOLS } from "./board-tools.mjs";
 import { SOURCE_ROOT, readBuiltins } from "./builtins.mjs";
 import { harnessDefinition } from "./harness-definition.mjs";
 import { optionRegistry } from "./public/harness-options.js";
@@ -28,10 +28,11 @@ import { effortCapabilities } from "./reasoning-effort.mjs";
 import { createRunNodes, engineNodeId } from "./run-nodes.mjs";
 import { addCosts, boardInteractionAnswer } from "./runs-api.mjs";
 import { readTool } from "./tool-library.mjs";
+import { nodeTools, toolSheets } from "./tool-sheets.mjs";
 import { applyTrainings, toolLibrary, trainingsThatApply } from "./trained-versions.mjs";
 import { guard as guardChange, vocabulary } from "./training-guard.mjs";
 import { anchorAfter, band, better, closingDecision, decidingSide, judgeFlips, markOf, nearnessOf, pooledNoise } from "./training-measure.mjs";
-import { arrivalProblem, reasoningEffort, runInPlace } from "./training-place.mjs";
+import { arrivalProblem, placeDefinitions, reasoningEffort, runInPlace } from "./training-place.mjs";
 import {
   ADJUSTER_SCHEMA,
   MATTERS_SCHEMA,
@@ -1306,7 +1307,7 @@ export function createTrainer({
       "- `version/`: the workflow you train, whole, which you edit: its nodes and arrows, each harness, swarm and agent in a folder of its own, every one alike; you may change, add, remove or split any of them, but its start and its ends stay. `version/README.md` lists its files.",
       "- `place/workflow.md`: start here: the workflow's nodes and arrows, the folder of each node's harness, swarms and agents, and the node of the agent you train.",
       "- `place/agent.md`: the agent you train, its folder, and the models.",
-      "- `place/tools/<tool id>.md`: each tool the workflow's agents are offered, as the model reads it.",
+      "- `place/tools/<tool id>.md`: each tool the workflow's agents are offered: its description and parameters as each agent's model reads them in a run of the best version, an agent's own texts (`tool-texts.json`) included; what only a run knows is said there, and an agent given the tool but not offered it is named with why.",
       "- `place/options.md`: every option of a harness, its value in the trained agent's harness, and what it does.",
       "- `problems/<problem>/`: each problem trained on: `problem.md`, `folder/` (the files it starts from), `matters.md`, and the reference's two runs of the workflow in `reference-1/` and `reference-2/` (`output.md`, `files/`, `trace.md` with each node's part; a run kept for its measure only says so in its `trace.md`).",
       "- `rounds/<n>/`: each round measured: `summary.md`, and each run of the workflow in `<problem>/<i>/` (`output.md`, `files/`, `judgement.md`, `failures.md`, `trace.md` with each node's part, and `asked.md` when it asked the person something).",
@@ -1334,20 +1335,22 @@ export function createTrainer({
     if (judgedFile) await writeFile(join(to, "judgement.md"), judgementText(JSON.parse(judgedFile), matters));
   }
 
-  /** The tools offered to the node's agents, as the model reads each: the tool library's, and a board's own. */
+  /**
+   * The tools the workflow's agents are offered in a run of `best`, as each agent's model reads them (tool-sheets.mjs):
+   * each harness node made as a run of the trained model opens it, `best` laid over the trained agent.
+   */
   async function toolPages(ctx, best) {
-    const pages = new Map();
-    for (const path of new Set(Object.values(best.agents).flatMap((entry) => entry.agent.tools))) {
-      const tool = await readTool(path).catch(() => null);
-      if (!tool || pages.has(tool.id)) continue;
-      pages.set(tool.id, [`# ${tool.id}`, "", tool.prompt ?? tool.summary ?? "", "", ...(tool.guidance ? [String(tool.guidance), ""] : []), "Parameters:", "", "```json", JSON.stringify(tool.parameters ?? {}, null, 2), "```", ""].join("\n"));
-    }
-    if (ctx.set.arrives.on === "board") {
-      for (const tool of boardToolDeclarations(ctx.board?.types ?? [])) {
-        pages.set(tool.name, [`# ${tool.name}`, "", tool.description, "", "Offered by the board the problems arrive on.", "", "Parameters:", "", "```json", JSON.stringify(tool.parameters, null, 2), "```", ""].join("\n"));
-      }
-    }
-    return pages;
+    const nodes = await placeDefinitions({
+      engine: await getEngine(),
+      runtime,
+      place: ctx.place,
+      model: runModelOf(ctx.setup.models.trained),
+      trainings: await othersIndex(),
+      candidate: { training: { id: ctx.id, name: ctx.training.name }, version: best },
+      arrives: ctx.set.arrives,
+      board: ctx.board,
+    });
+    return toolSheets(nodeTools(nodes), { nodeId: ctx.place.nodeId, agentId: ctx.place.agentId });
   }
 
   /**
