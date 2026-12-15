@@ -66,6 +66,8 @@ test("under promote a reply that only thought answers with its thought", async (
   assert.deepEqual([answer.reason, answer.text], ["completed", "The answer is 4."]);
   const message = h.sessionEvents().findLast((event) => event.type === "assistant/message").data.message;
   assert.deepEqual(message.content.map((block) => block.type), ["reasoning", "text"]);
+  // The notice and the answer travel apart: on a busy machine the answer can resolve first.
+  await h.seen("notice", (event) => event.feature === "abnormal-finish");
   assert.deepEqual(h.eventsOf("notice").filter((event) => event.feature === "abnormal-finish").map((event) => event.text), [PROMOTED_NOTICE]);
 });
 
