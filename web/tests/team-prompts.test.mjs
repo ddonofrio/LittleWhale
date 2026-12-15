@@ -570,3 +570,124 @@ test("the boards' guide says what the checkers' browser is, and what the teams c
   // What each does with a line found, as its prompt says (FILE_PAGE_CHECKERS' `fault`, and the QA Lead's weighing).
   assert.match(guide, /Each line found is a fault of the product: the Test Writer answers its point not met, and QA files it as an issue; the Designer puts it in the issue it files; the Work Checker answers it as a point not met to the creator that asked it, which reopens the task\./);
 });
+
+// What the runs of another team, read closely, showed of how a lead and its collaborators read each other's texts: a
+// collaborator answers in its own form, at its form's length and in its form's slots, and skips what a sentence beside
+// the form asks; a collaborator that is not told what it hands back takes its job to be making what it was asked about.
+
+/** The lengths an answer form may state, in words. */
+const NUMBER_WORDS = { ten: 10, fifteen: 15, twenty: 20, "twenty-five": 25, thirty: 30 };
+
+/** Each team of the boards, from its swarm: the lead, launched first, and the collaborators it may ask. */
+async function teams() {
+  const byId = new Map((await teamAgents()).map((item) => [item.agent.id, item]));
+  const found = [];
+  for (const dir of ["kanban", "self-improvement"]) {
+    for (const name of await readdir(new URL(`swarms/littlewhale/${dir}/`, root))) {
+      const file = `swarms/littlewhale/${dir}/${name}`;
+      const swarm = JSON.parse(await read(file));
+      const lead = byId.get(swarm.agents.find((entry) => entry.startOnLaunch)?.agentId);
+      if (!lead?.lead) continue;
+      found.push({ file, lead, collaborators: (swarm.subagents?.agentIds ?? []).map((id) => byId.get(id)).filter(Boolean) });
+    }
+  }
+  return found;
+}
+
+/** The longest answer a collaborator's form allows, in lines: Infinity when it takes the length its brief gives. */
+function answerCap(text) {
+  const answer = promptSection(text, "Your answer") ?? "";
+  if (/the length the brief gives/.test(answer)) return Infinity;
+  const match = /at most ([\w-]+) lines/i.exec(answer);
+  return match ? (NUMBER_WORDS[match[1].toLowerCase()] ?? Number(match[1])) : Infinity;
+}
+
+/** A lead's own text cut into its items: a numbered or bulleted line, or a paragraph, with the lines indented under it. */
+function items(text) {
+  const found = [];
+  for (const line of text.split("\n")) {
+    if (/^\S/.test(line) || !found.length) found.push(line);
+    else found[found.length - 1] += `\n${line}`;
+  }
+  return found;
+}
+
+/** The briefs a lead's text gives: each item whose first line speaks of a brief or its length and names a collaborator. */
+function briefs(lead, collaborators) {
+  return items(lead.own).flatMap((item) => {
+    const first = item.split("\n")[0];
+    if (!/\bbrief\b|\bLength\b/.test(first)) return [];
+    return collaborators.filter(({ agent }) => first.includes(agent.name)).map((collaborator) => ({ item, collaborator }));
+  });
+}
+
+/** The slots a brief's form gives: the shared brief's, and each `Name: <...>` line of the item's own forms. */
+async function briefSlots(item) {
+  const shared = /```([\s\S]*?)```/.exec(promptSection(await kanban("board-lead"), "Asking a collaborator"))[1];
+  const forms = [shared, ...[...item.matchAll(/```([\s\S]*?)```/g)].map((match) => match[1])];
+  return new Set(forms.flatMap((form) => [...form.matchAll(/^\s*([A-Z][\w ]*): /gm)].map((match) => match[1])));
+}
+
+/** The slots a collaborator's text reads from its brief by name. */
+function slotsRead(text) {
+  const patterns = [/the brief's `([A-Z][^`]*)`/g, /the brief's ([A-Z]\w+)/g, /the `([A-Z][^`]*)` line of your brief/g, /\bits `([A-Z][a-z]+(?: [a-z]+)*)`/g];
+  return new Set(patterns.flatMap((pattern) => [...text.matchAll(pattern)].map((match) => match[1])));
+}
+
+test("no collaborator's answer form caps its length below the length its lead's brief asks of it", async () => {
+  let asked = 0;
+  for (const { lead, collaborators } of await teams()) {
+    for (const { item, collaborator } of briefs(lead, collaborators)) {
+      const length = /`?Length`?:? at most (\d+) lines/.exec(item);
+      if (!length) continue;
+      asked += 1;
+      const cap = answerCap(collaborator.own);
+      assert.ok(cap >= Number(length[1]), `${lead.file} asks ${collaborator.agent.name} for at most ${length[1]} lines; its answer form allows ${cap}`);
+    }
+  }
+  assert.ok(asked >= 6, `${asked} briefs state a length`);
+});
+
+test("the Developer team's lead gives each collaborator its brief in a form: a length, and every slot the collaborator reads", async () => {
+  const team = (await teams()).find(({ file }) => file.endsWith("kanban/developer.json"));
+  assert.ok(team, "the Developer team");
+  const asked = briefs(team.lead, team.collaborators);
+  for (const { agent, own } of team.collaborators) {
+    const mine = asked.filter(({ collaborator }) => collaborator.agent === agent);
+    assert.ok(mine.length, `the Developer asks ${agent.name}`);
+    for (const { item } of mine) {
+      assert.match(item, /Length: at most \d+ lines/, `the Developer's brief to ${agent.name} states its length`);
+      const slots = await briefSlots(item);
+      for (const slot of slotsRead(own)) assert.ok(slots.has(slot), `${agent.name} reads its brief's \`${slot}\`, which the Developer's brief to it has no line for`);
+    }
+  }
+  // What a slot holds is said in the slot, never in a sentence beside the form.
+  const prose = team.lead.own.replace(/```[\s\S]*?```/g, "");
+  assert.doesNotMatch(prose, /`(Goal|Ticket|Where|Bring back|Length)` (names|holds|says|is)\b/, "a sentence beside the form says what a slot holds");
+  // What the Developer asks Code Scout to find, each part has its slot in Code Scout's form.
+  const scout = promptSection(await kanban("code-scout"), "Your answer");
+  assert.match(promptSection(team.lead.own, "How you work"), /\*\*Ask Code Scout\*\*[^\n]*the test files beside them, the command that runs the tests, and the documentation/);
+  assert.match(scout, /^Tests: <[^>\n]*the test files[^>\n]*the command that runs them/m);
+  assert.match(scout, /^Documentation: </m);
+});
+
+test("a collaborator that may answer blocked has a slot for what blocked it", async () => {
+  let blockable = 0;
+  for (const { file, own, lead } of await teamAgents()) {
+    if (lead) continue;
+    const form = /```([\s\S]*?)```/.exec(promptSection(own, "Your answer") ?? "")?.[1] ?? "";
+    if (!/\bblocked\b/.test(form)) continue;
+    blockable += 1;
+    assert.match(form, /^Blocked: <[^\n]+\| none$/m, `${file}: its answer form says what blocked it`);
+  }
+  assert.ok(blockable >= 2, `${blockable} collaborators may answer blocked`);
+});
+
+test("every collaborator of the Developer team says what it hands back, and one with no tool that writes says it changes no file", async () => {
+  const team = (await teams()).find(({ file }) => file.endsWith("kanban/developer.json"));
+  for (const { file, agent, own } of team.collaborators) {
+    assert.match(promptSection(own, "Your answer") ?? "", /```\n[A-Z][\w ]*: </, `${file}: its answer form`);
+    const opening = own.trim().split("\n\n")[0];
+    if (!WRITERS.some((path) => agent.tools.includes(path))) assert.match(opening, /\b[Yy]ou change no file\b/, `${file}: its opening says it changes no file`);
+  }
+});

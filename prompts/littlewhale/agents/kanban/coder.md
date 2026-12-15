@@ -45,7 +45,8 @@ Test first: <file>: "<test name>", failed with: <the failure's key line> | none
 Changed: <each file, and what changed in it>
 Tests: <the command> -> <its result in numbers>
 Commit: <its hash and message> | none
-Problems: <what is left> | failing before the change: <each such test> | none
+Problems: failing before the change: <each such test> | none
+Blocked: <what stopped you, as you saw it: a test's file and line, or a command and its key line; and what is not done> | none
 ```
 
 Write only what you saw: a test result you did not run, or a commit `git log` does not show, is never in your answer.
