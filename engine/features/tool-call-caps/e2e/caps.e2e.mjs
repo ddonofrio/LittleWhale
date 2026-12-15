@@ -77,6 +77,18 @@ test("after two steps whose calls were all refused, the last result gets the bud
   assert.ok(last.includes(BUDGET_EXHAUSTED_NUDGE), last);
 });
 
+test("under littlewhale, two steps whose calls were all refused do not end the use of tools, and the third does", async (t) => {
+  covers(t, "tool-call-caps#fruitless-forces-final-pass", "preset:littlewhale");
+  const h = await harness(t, { features: REFUSING, preset: "littlewhale", agents: [{ tools: ["read", "write"] }], script: [away(1), away(2), away(3), say("I could not read them.")] });
+  const answer = await h.send("Read those files.");
+  assert.equal(answer.text, "I could not read them.");
+  const requests = h.requests();
+  assert.deepEqual(requests.map((request) => request.body.tool_choice ?? null), [null, null, null, "none"]);
+  const [first, second, third] = requests.slice(1).map((request) => toolResults(request).at(-1).text);
+  assert.ok(!first.includes(BUDGET_EXHAUSTED_NUDGE) && !second.includes(BUDGET_EXHAUSTED_NUDGE), second);
+  assert.ok(third.includes(BUDGET_EXHAUSTED_NUDGE), third);
+});
+
 test("with one refused step allowed, the first fruitless step forces the final pass", async (t) => {
   covers(t, "tool-call-caps.maxFruitlessSteps:min");
   const h = await capped(t, { maxFruitlessSteps: 1 }, [away(1), say("Refused.")], REFUSING);

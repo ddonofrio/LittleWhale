@@ -57,22 +57,24 @@ test("a failing call repeated three times gets the tool-error nudge each time, a
   assert.equal(third.length, own.length + note.length + TOOL_ERROR_NUDGE.length);
 });
 
-test("a failing call made a third time is denied and takes its tool; denied again, two refused steps bring the final pass", async (t) => {
+test("a failing call made a third time is denied and takes its tool; denied twice more, three refused steps bring the final pass", async (t) => {
   // repeated-calls: the 1st and 2nd identical failing reads run (with nudges' tool-error nudge), the 3rd is denied
-  // with the taken notice, a harness notice that gets no nudge, and so is the 4th, of a taken tool. tool-call-caps:
-  // those two steps had every call refused, maxFruitlessSteps (2), so the next request is step-limit's final pass;
-  // the denial is no skipped repeat, so repeated-calls itself forces nothing.
+  // with the taken notice, a harness notice that gets no nudge, and so are the 4th and 5th, of a taken tool.
+  // tool-call-caps: the steps of the 3rd, 4th, and 5th calls had every call refused, maxFruitlessSteps (3), so the
+  // take-away acts first, and the 6th request is the first that lets the model call no tool: step-limit's final
+  // pass. The denial is no skipped repeat, so repeated-calls itself forces nothing.
   covers(t, "repeated-calls#failing-loop-taken", "nudges#notice-not-nudged", "tool-call-caps#fruitless-forces-final-pass");
   const missing = call("read", { file_path: "index.html" });
-  const h = await whole(t, { agents: [{ tools: ["read", "glob"] }], script: [missing, missing, missing, missing, say("index.html does not exist yet.")] });
+  const h = await whole(t, { agents: [{ tools: ["read", "glob"] }], script: [missing, missing, missing, missing, missing, say("index.html does not exist yet.")] });
   const answer = await h.send("Look at index.html.");
   assert.equal(answer.text, "index.html does not exist yet.");
-  const [first, second, third, fourth] = lastResults(h);
+  const [first, second, third, fourth, fifth] = lastResults(h);
   assert.ok(first.endsWith(TOOL_ERROR_NUDGE), first);
   assert.ok(second.startsWith("Error: cannot read"), second);
   assert.equal(third, takenNotice("read", 3, "until-another-tool"));
   assert.equal(fourth, takenNotice("read", 3, "until-another-tool"));
-  assert.deepEqual(h.requests().map((request) => request.body.tool_choice ?? null), [null, null, null, null, "none"]);
+  assert.ok(fifth.startsWith(takenNotice("read", 3, "until-another-tool")), fifth);
+  assert.deepEqual(h.requests().map((request) => request.body.tool_choice ?? null), [null, null, null, null, null, "none"]);
   assert.equal(h.sessionEvents().filter((event) => event.type === "plugin:littlewhale/repeated-calls" && event.data.kind === "force-final").length, 0);
 });
 

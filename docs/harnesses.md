@@ -98,7 +98,7 @@ What each group controls, feature by feature. The [option reference](../engine/d
 |---|---|
 | Turns | How a turn ends; what a message sent during a turn does (join the turn, wait for the next, or replace it); what stopping keeps |
 | Step limit | How many steps a turn may take, whether the model is warned a few steps before they run out (LittleWhale warns at 5 left), and how it is brought to answer when they do. The number of steps and the warning may differ per agent, so a coordinator can stop after ten while a coder takes a hundred; each agent, a subagent too, counts its own |
-| Tool call caps | How many times a tool may run in one turn |
+| Tool call caps | How many times a tool may run in one turn, and how many steps in a row whose calls were all refused bring the model to answer without tools (**Refused steps before an answer**; LittleWhale: 3, so two such steps end nothing and the third does) |
 | Parallel tool calls | How many of a step's tool calls run at once |
 | Tool call time limit | How long one tool call may run |
 | Tool presentation | Whether the model calls tools directly or writes programs that call them |

@@ -9,7 +9,7 @@ Caps how many times a tool may run in one turn, answers a call past its cap with
 | Option | Kind | `littlewhale` | `deepseek` | `kilo` | `unsloth` |
 |---|---|---|---|---|---|
 | `toolCaps` | rules `{ tools: [pattern], max: 1–1000, then: "notice" \| "final-answer" }` | Unsloth Studio's caps | `[]` | `[]` | Unsloth Studio's caps |
-| `maxFruitlessSteps` (advanced) | number 1–100, or `null` for no limit | 2 | no limit | no limit | 2 |
+| `maxFruitlessSteps` (advanced) | number 1–100, or `null` for no limit | 3 | no limit | no limit | 2 |
 
 Unsloth Studio's caps are `{ tools: ["render_html"], max: 1, then: "final-answer" }` and `{ tools: ["knowledge_search"], max: 3, then: "notice" }`: Unsloth Studio caps its `search_knowledge_base` and `search_conversation` together, which are `knowledge_search`'s two scopes here. The engine has no `render_html` yet, so that cap waits for it.
 
@@ -39,7 +39,7 @@ The final pass is step-limit's: the plugin injects `littlewhaleFinalPass` and ca
 
 ## What it took from which project
 
-Unsloth Studio (AGPL-3.0): the `render_html` one-shot and its text (`studio/backend/core/inference/tool_loop_controller.py`), the knowledge-base search cap of 3 per turn and its text (`tool_call_parser.py`), and the provider loop's `_MAX_FRUITLESS_TURNS = 2` (`studio_tool_loop.py`). Neither DeepSeek Harness nor Kilo Code caps tools; their presets have no caps.
+Unsloth Studio (AGPL-3.0): the `render_html` one-shot and its text (`studio/backend/core/inference/tool_loop_controller.py`), the knowledge-base search cap of 3 per turn and its text (`tool_call_parser.py`), and the provider loop's `_MAX_FRUITLESS_TURNS = 2` (`studio_tool_loop.py`), which the `unsloth` preset keeps; the `littlewhale` preset allows 3, so nothing ends an agent's use of tools before its third refused step in a row. Neither DeepSeek Harness nor Kilo Code caps tools; their presets have no caps.
 
 ## Limits
 

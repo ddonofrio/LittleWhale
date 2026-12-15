@@ -11,12 +11,22 @@ test("the tool-call-caps feature is a sound declaration whose choices are the ru
   assert.deepEqual(caps.options[0].fields[2].choices.map((choice) => choice.id), THEN);
 });
 
-test("the presets: littlewhale and unsloth take Unsloth Studio's caps and two refused steps; deepseek and kilo none", () => {
+test("the presets: littlewhale and unsloth take Unsloth Studio's caps; littlewhale allows three refused steps, unsloth two, deepseek and kilo no limit", () => {
   const [toolCaps, fruitless] = caps.options;
   assert.deepEqual(toolCaps.presets.littlewhale, UNSLOTH_CAPS);
   assert.deepEqual(toolCaps.presets.unsloth, UNSLOTH_CAPS);
   assert.deepEqual([toolCaps.presets.deepseek, toolCaps.presets.kilo], [[], []]);
-  assert.deepEqual(fruitless.presets, { littlewhale: 2, deepseek: null, kilo: null, unsloth: 2 });
+  assert.deepEqual(fruitless.presets, { littlewhale: 3, deepseek: null, kilo: null, unsloth: 2 });
+});
+
+test("under littlewhale's preset, two refused steps in a row force nothing and the third forces the final pass", () => {
+  const limit = caps.options.find((option) => option.id === "maxFruitlessSteps").presets.littlewhale;
+  let fruitless = 0;
+  const forced = [1, 2, 3].map(() => {
+    fruitless = nextFruitless(fruitless, { calls: 1, ran: false });
+    return fruitlessForcesFinal(fruitless, limit);
+  });
+  assert.deepEqual(forced, [false, false, true]);
 });
 
 test("compile mounts the plugin at the root with both options", () => {

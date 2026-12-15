@@ -44,7 +44,7 @@ export default {
       advanced: true,
       label: "Refused steps before an answer",
       help: "How many steps in a row may call tools and have every call refused before the model is made to answer without tools. No limit lets a model whose calls keep being refused go on until the step limit.",
-      presets: { littlewhale: 2, deepseek: null, kilo: null, unsloth: 2 },
+      presets: { littlewhale: 3, deepseek: null, kilo: null, unsloth: 2 },
       from: { deepseek: "none", kilo: "none", unsloth: "_MAX_FRUITLESS_TURNS = 2 (provider loop)" },
     },
   ],

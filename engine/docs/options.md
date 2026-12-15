@@ -57,7 +57,7 @@ How many times a tool may run in one turn, and how many steps of refused calls e
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
 | Caps per tool | `toolCaps` | rules, each with `tools`, `max`, `then` |  | 2 rules (below) | none | none | 2 rules (below) |
-| Refused steps before an answer | `maxFruitlessSteps` | number: 1 to 100, or no limit |  | 2 | no limit | no limit | 2 |
+| Refused steps before an answer | `maxFruitlessSteps` | number: 1 to 100, or no limit |  | 3 | no limit | no limit | 2 |
 
 The rules of `toolCaps` each preset starts with:
 

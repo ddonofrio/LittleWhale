@@ -35,7 +35,7 @@
           "then": "notice"
         }
       ],
-      "maxFruitlessSteps": 2
+      "maxFruitlessSteps": 3
     },
     "tool-call-parallelism": {
       "maxParallelToolCalls": 4,
