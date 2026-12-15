@@ -48,7 +48,7 @@ const TASKS = { "T-2": { file: "greet", fn: "greet", says: "Hello" }, "T-3": { f
 /** The four parts of a ticket a team creates (`ticket_create`), for the story the tests build. */
 const parts = (builds, accepted, more = {}) => ({ story: "As a person, I want to be greeted by name, so that I feel welcome.", builds, untouched: "Everything else.", accepted, ...more });
 /** What a tool answers a team that gives the verdict `reject`, which it may read in a prompt not yet changed. */
-const NO_REJECT = "verdict is one of advance, return, approve, reopen, cancel; to ask the ticket's creator, call ticket_ask.";
+const NO_REJECT = 'verdict "reject" is not one of advance, return, approve, reopen, cancel; to ask the ticket\'s creator, call ticket_ask.';
 /** The story's description: longer than the 4,000 characters over which the LittleWhale preset saves a message as a file. */
 const DESCRIPTION = `A person can be greeted by name, and bid farewell. ${"Each word of this story matters to the team that reads it whole. ".repeat(80)}`;
 
