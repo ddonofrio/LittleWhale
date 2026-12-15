@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { KIND_TEXT } from "../board-messages.mjs";
-import { PUMP_LIMITS, PUMP_TEXT, boardPump, launchInputs, readRulesTemplate } from "../board-pump.mjs";
+import { PUMP_LIMITS, PUMP_TEXT, boardPump, endActs, launchInputs, readRulesTemplate } from "../board-pump.mjs";
 import { boardsApi } from "../boards-api.mjs";
 import { LIMITS, defaultBoard } from "../public/board.js";
 
@@ -559,6 +559,18 @@ test("a run that ends without a verdict counts one attempt, and so does one that
   assert.equal(runs.stopped.length, 1);
   assert.equal((await ticket(boards, "T-1")).attempts, 2);
   assert.equal(runs.launches.length, 3);
+});
+
+test("the end of a call is its acts: the call recorded, the context saved on what it handed over, an attempt when no verdict counts one", () => {
+  const state = { tickets: [{ id: "T-1", column: "in-progress", assignee: "developer", arrival: 3, dependsOn: [], creator: "human", createdIn: null }, { id: "T-2", column: "todo", assignee: null, arrival: 4, dependsOn: [], creator: "developer", createdIn: "r1" }] };
+  const running = { run: "r1", ticket: "T-1", arrival: 3, actor: "developer", handed: [] };
+  const types = (acts) => acts.map((item) => `${item.action.type}${item.action.type === "snapshot" ? `:${item.action.ticket}` : ""}`);
+  const none = endActs(state, running, { verdict: false, session: "s1", start: "fresh", attempt: true });
+  assert.deepEqual(types(none), ["call", "snapshot:T-2", "attempt"]);
+  assert.deepEqual(none.at(-1), { key: "attempt", action: { type: "attempt", ticket: "T-1", actor: "developer", arrival: 3, run: "r1" } });
+  assert.deepEqual(none[0].action, { type: "call", ticket: "T-1", actor: "developer", run: "r1", start: "fresh", cost: null });
+  assert.deepEqual(types(endActs(state, running, { verdict: true, session: "s1", start: "resumed", attempt: true })), ["call", "snapshot:T-2", "snapshot:T-1"], "a verdict saves the context on its ticket, and counts no attempt");
+  assert.deepEqual(types(endActs(state, running, { verdict: false, session: null, start: "fresh", attempt: false })), ["call"], "a failure for a while saves nothing and counts nothing");
 });
 
 test("a resumed launch that fell back to a new conversation is stopped and launched again fresh, with the fresh message", async () => {

@@ -168,6 +168,29 @@ export function handedBy(running, events) {
   return events.some((event) => event.ticket === ticket && (event.type === "moved" || event.type === "assigned")) ? ticket : null;
 }
 
+/**
+ * The board's acts at the end of a call, in their order, each with the key it is written down as done by: the call
+ * recorded on the ticket it worked on (`call`); the team's context saved on every ticket `savedOn` names, when the
+ * call has a session to save (`snapshot`); and, when the team gave no verdict and the end counts one, an attempt
+ * (`attempt`), which the rules turn into the ticket going back, staying tried too often, or waiting for the tickets
+ * the call filed. The pump's end of a call (`finish`) and anything that ends a call as the board does
+ * (training-place.mjs) write these. Pure.
+ * @param {object} state  the board when the call ended, before these acts
+ * @param {{ run: string, ticket: string | null, arrival: number | null, actor: string, handed: string[] }} running
+ * @param {{ verdict: boolean, session: string | null, start: "fresh" | "resumed", attempt: boolean, tokens?: object, cost?: number | null }} end
+ *   `verdict` as `gaveVerdict` judged it; `session` the team's lead session (`leadSession`), null to save none;
+ *   `start` how the call began; `attempt` whether an end without a verdict counts one; `tokens` and `cost` the call's
+ * @returns {{ key: string, action: object }[]}
+ */
+export function endActs(state, running, { verdict, session, start, attempt, tokens = null, cost = null }) {
+  const worked = running.ticket ? ticketIn(state, running.ticket) : null;
+  const acts = [];
+  if (worked) acts.push({ key: "call", action: { type: "call", ticket: running.ticket, actor: running.actor, run: running.run, start, ...(tokens ? { tokens } : {}), cost } });
+  if (session) for (const ticket of savedOn(state, running, worked, verdict)) acts.push({ key: `snapshot:${ticket}`, action: { type: "snapshot", ticket, actor: running.actor, session, run: running.run } });
+  if (!verdict && attempt) acts.push({ key: "attempt", action: { type: "attempt", ticket: running.ticket, actor: running.actor, arrival: running.arrival, run: running.run } });
+  return acts;
+}
+
 /** The log group and environment a call's run is launched with: saved ones when they exist, else new ones. */
 async function placesOf(runs, board, item, folder) {
   const groupName = `Board ${board.name}`.slice(0, 120);
@@ -1152,14 +1175,11 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
       await save(id);
     }
     const verdict = running.verdict;
-    if (worked) {
-      const call = { type: "call", ticket: running.ticket, actor: running.actor, run: running.run, start: run?.board?.start ?? running.start, ...(record?.tokens ? { tokens: record.tokens } : {}), cost: record?.cost ?? null };
-      await once("call", call, `could not record the call of ${running.run}`);
-    }
-    const session = leadSession(run);
-    if (session && running.stopping !== "fresh") {
-      for (const ticket of savedOn(state, running, worked, verdict)) await once(`snapshot:${ticket}`, { type: "snapshot", ticket, actor: running.actor, session, run: running.run }, `could not save ${running.actor}'s context on ${ticket}`);
-    }
+    // A temporary failure and a fall back to a new conversation are tried again, counting no attempt; a fall back
+    // saves no context.
+    const failures = { call: `could not record the call of ${running.run}`, snapshot: (action) => `could not save ${running.actor}'s context on ${action.ticket}`, attempt: `could not count an attempt of ${running.actor}` };
+    const ends = endActs(state, running, { verdict, session: running.stopping === "fresh" ? null : leadSession(run), start: run?.board?.start ?? running.start, attempt: running.stopping !== "temporary" && running.stopping !== "fresh", tokens: record?.tokens ?? null, cost: record?.cost ?? null });
+    for (const { key, action } of ends) await once(key, action, typeof failures[action.type] === "function" ? failures[action.type](action) : failures[action.type]);
     // A temporary failure is the team's: its items wait, the doubling count kept with it, and only its own next end
     // with a verdict or an attempt starts the count again. Other teams' calls go on meanwhile.
     if (verdict) delete data.waits[running.actor];
@@ -1172,10 +1192,7 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
         data.skip.push(keyOf(running.ticket, running.arrival));
         data.fresh.push(`${keyOf(running.ticket, running.arrival)}@${running.actor}`);
       }
-    } else {
-      await once("attempt", { type: "attempt", ticket: running.ticket, actor: running.actor, arrival: running.arrival, run: running.run }, `could not count an attempt of ${running.actor}`);
-      delete data.waits[running.actor];
-    }
+    } else delete data.waits[running.actor];
     // What a call that may not commit changed in its work folder is undone; a folder made for this call is closed.
     const tidy = async (key, work) => {
       if (running.done.includes(key)) return;

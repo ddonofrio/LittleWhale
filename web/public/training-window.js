@@ -792,9 +792,9 @@ function showTraining(win, training, context) {
     if (!state.training.id || !win.isConnected) return;
     const answer = await call("GET", `/api/trainings/${state.training.id}/status?signature=${encodeURIComponent(state.signature ?? "")}`);
     if (!answer.ok || answer.body.unchanged) return;
-    const { signature, state: now, stopReason, applied, summary, rounds } = answer.body;
+    const { signature, state: now, closingCause, stopReason, applied, summary, rounds } = answer.body;
     const ended = now === "finished" && state.training.state !== "finished";
-    Object.assign(state.training, { state: now, stopReason, applied, summary });
+    Object.assign(state.training, { state: now, closingCause, stopReason, applied, summary });
     state.signature = signature;
     state.rounds = rounds ?? [];
     state.now = answer.body.now ?? null;

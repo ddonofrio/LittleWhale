@@ -141,7 +141,7 @@ export async function freezeTraining(home, id, { workflow, place, definition, pr
   await writeJson(join(base, "definition.json"), definition);
   return updateTraining(home, id, (stored) => {
     if (stored.state !== "set-up") throw new TrainingStoreError(409, "This training has started: its set-up is frozen on its sheet.");
-    return { ...stored, state: "training", startedAt: now.toISOString(), startedFrom, base: { fingerprint: fingerprintOf(place, optionKeys, { modelKey }), optionKeys: [...optionKeys], reading: readingPrintOf(place, perAgentKeys, { agentId: stored.setup.agentId, modelKey }) } };
+    return { ...stored, state: "training", closingCause: null, startedAt: now.toISOString(), startedFrom, base: { fingerprint: fingerprintOf(place, optionKeys, { modelKey }), optionKeys: [...optionKeys], reading: readingPrintOf(place, perAgentKeys, { agentId: stored.setup.agentId, modelKey }) } };
   });
 }
 
@@ -214,6 +214,14 @@ export async function readRounds(home, id) {
   return lines.filter((line) => line.trim()).map((line) => JSON.parse(line));
 }
 
+/**
+ * The form of the place: how a run of it goes with the same items (training-place.mjs). It is raised when a run of the
+ * same place goes otherwise, so that what was trained and measured on an earlier form neither applies nor is taken:
+ * the fingerprint holds it. Form 2: on a board, the team is called again for as long as the board offers it the run's
+ * ticket, a call without a verdict included.
+ */
+export const PLACE_FORM = 2;
+
 /** Every option id an engine has, as `<feature>.<option>`, in its registry's order: what a fingerprint is taken over. */
 export function optionKeysOf(registry) {
   return featuresOf(registry).flatMap((feature) => feature.options.map((option) => `${feature.id}.${option.id}`));
@@ -248,16 +256,17 @@ export function leadsNode(place, workflow, nodeId, agentId) {
 }
 
 /**
- * The SHA-256 of a place's canonical JSON: its workflow's nodes and arrows; each harness's swarms, services, MCP
+ * The SHA-256 of a place's canonical JSON with the form of the place (`PLACE_FORM`): its workflow's nodes and arrows; each harness's swarms, services, MCP
  * servers, and the values of its options and agent options over `optionKeys` (an option the engine gained since is
  * not in it, one it lost changes it); its swarms; its agents with each model by its key and effort (a provider's id is
  * local to one home); and its prompt texts.
  * @param {{ workflow: object, harnesses: object[], swarms: object[], agents: object[], prompts: Map<string, string | null> }} place
  * @param {string[]} optionKeys
- * @param {{ modelKey?: (model: object) => string }} [keys]  the model's key, as model settings use it
+ * @param {{ modelKey?: (model: object) => string, form?: number }} [keys]  the model's key, as model settings use it;
+ *   the form of the place, `PLACE_FORM` unless a test says otherwise
  */
-export function fingerprintOf(place, optionKeys, { modelKey = defaultModelKey } = {}) {
-  return createHash("sha256").update(canonical(placeValue(place, { harnessKeys: optionKeys, agentKeys: optionKeys, modelKey }))).digest("hex");
+export function fingerprintOf(place, optionKeys, { modelKey = defaultModelKey, form = PLACE_FORM } = {}) {
+  return createHash("sha256").update(canonical({ form, ...placeValue(place, { harnessKeys: optionKeys, agentKeys: optionKeys, modelKey }) })).digest("hex");
 }
 
 /**
@@ -375,7 +384,7 @@ async function readOwn(dir) {
 
 /** A training as a set-up is, before Train: every field of training.json but its id and createdAt. */
 function blank(name, setup) {
-  return { name, state: "set-up", stopReason: null, startedAt: null, endedAt: null, setup, startedFrom: null, base: null, copiedFrom: null, taken: null, summary: null, applied: false };
+  return { name, state: "set-up", stopReason: null, closingCause: null, startedAt: null, endedAt: null, setup, startedFrom: null, base: null, copiedFrom: null, taken: null, summary: null, applied: false };
 }
 
 const queues = new Map();

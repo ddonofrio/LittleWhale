@@ -553,6 +553,68 @@ test("Stop ends after the run under way and runs the closing measure", async (t)
   assert.equal(training.applied, true);
 });
 
+test("Stop pressed during the closing measure ends each run after its call under way, and nothing applies", async (t) => {
+  let stopped = false;
+  const closingCalls = new Map();
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    // In the closing measure the team never gives a verdict, on a board with no limit: it is called until Stop.
+    onRun: async (input, trainer) => {
+      if (!input.folder.split(sep).join("/").includes("closing/")) return;
+      for (let number = 1; ; number += 1) {
+        input.onCall(number);
+        closingCalls.set(input.folder, number);
+        if (!stopped && number === 3) {
+          stopped = true;
+          await trainer.stop(basename(join(input.folder, "..", "..", "..", "..")));
+        }
+        if (await input.stopping()) return;
+        assert.ok(number < 50, "Stop reaches the run");
+      }
+    },
+    adjust: async (input) => {
+      await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level 7.\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  assert.equal(stopped, true, "the closing measure ran");
+  assert.deepEqual([...closingCalls.values()], [3], "the run under way ended after its call under way, and no other run started");
+  const training = await s.training();
+  assert.equal(training.state, "finished");
+  assert.equal(training.applied, false, "the best does not come into use");
+  assert.equal(training.stopReason, "Stopped by the person during the closing measure, so nothing applies.");
+  assert.equal(training.summary.closing.stopped, true);
+  assert.equal(JSON.parse(await readFile(join(s.dir, "closing.json"), "utf8")).stopped, true);
+});
+
+test("a training stopped before its closing measure runs it whole, and the person can stop it there", async (t) => {
+  let stopped = 0;
+  const s = await setUp(t, {
+    setup: { rounds: 5, patience: 5 },
+    onRun: async (input, trainer) => {
+      const where = input.folder.split(sep).join("/");
+      const id = basename(join(input.folder, "..", "..", "..", ".."));
+      if (stopped === 0 && where.includes("runs/2/")) {
+        stopped = 1;
+        await trainer.stop(id);
+      } else if (where.includes("closing/")) {
+        assert.equal(await input.stopping(), false, "the earlier Stop does not cut the closing measure");
+        assert.equal((await trainer.status(id)).state, "training", "Stop can be pressed again");
+      }
+    },
+    adjust: async (input, call) => {
+      await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level 7.${call > 1 ? " Add a note." : ""}\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  assert.equal(placeCalls(s.calls, "closing/").length, 4, "the closing measure ran whole");
+  const training = await s.training();
+  assert.equal(training.stopReason, "Stopped by the person.");
+  assert.equal(training.summary.closing.stopped, false);
+});
+
 test("best is version 0: no gain, nothing applied", async (t) => {
   const s = await setUp(t, {
     setup: { rounds: 1 },
@@ -1321,4 +1383,44 @@ test("the live line with several calls at once says each, in the fewest words", 
   );
   assert.equal(nowText([{ round: 0, role: "taking" }]), "Round 0 · taking what was measured before");
   assert.equal(nowText([{ round: "closing", problem: "A porch lamp", run: 1, of: 2, role: "trained" }]), "Closing measure · A porch lamp · run 1 of 2 · the model under training");
+});
+
+test("the live line names the call of the team a run on a board is on", () => {
+  assert.equal(nowText([{ round: 3, problem: "A desk lamp", run: 2, of: 3, call: 4, role: "trained" }]), "Round 3 · A desk lamp · run 2 of 3 · the team's call 4 · the model under training");
+  assert.equal(
+    nowText([
+      { round: 1, problem: "A desk lamp", run: 1, of: 2, call: 2, role: "trained" },
+      { round: 1, problem: "A desk lamp", run: 1, of: 2, role: "judge" },
+    ]),
+    "Round 1 · the model under training on A desk lamp, run 1 of 2, the team's call 2 · the judge on A desk lamp, run 1 of 2",
+  );
+});
+
+test("a run that goes round on a board shows its call in the live line, and is told Stop once it is pressed", async (t) => {
+  const seen = [];
+  let stopped = false;
+  const s = await setUp(t, {
+    setup: { rounds: 5, patience: 5 },
+    onRun: async (input, trainer) => {
+      const id = basename(join(input.folder, "..", "..", "..", ".."));
+      if (input.folder.split(sep).join("/").includes("runs/2/") && !stopped) {
+        input.onCall(2);
+        seen.push((await trainer.status(id)).now.text);
+        seen.push(await input.stopping());
+        await trainer.stop(id);
+        stopped = true;
+        seen.push(await input.stopping());
+      }
+    },
+    adjust: async (input, call) => {
+      await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level 7.${call > 1 ? " Add a note." : ""}\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  assert.match(seen[0], /^Round 2 · A desk lamp · run 1 of 2 · the team's call 2 · the model under training$/);
+  assert.deepEqual(seen.slice(1), [false, true], "Stop is told to the run under way");
+  const closing = placeCalls(s.calls, "closing/");
+  assert.ok(closing.length > 0);
+  for (const input of closing) assert.equal(await input.stopping(), false, "the closing measure, which Stop does not cut, is never told it");
 });

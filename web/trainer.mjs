@@ -76,12 +76,15 @@ class Skipped extends Error {}
 
 /** The run a call works on: `run 2 of 3`, or `the reference's run 1 of 2` for a judgement of a reference run. */
 const runWords = ({ run = null, of = null, reference = false }) => (run ? `${reference ? "the reference's run" : "run"} ${run} of ${of}` : null);
+/** The call of the team a run on a board is on: `the team's call 4`. */
+const callWords = ({ call = null }) => (call ? `the team's call ${call}` : null);
 
 /**
  * The sentence of what a training is doing now, from the calls under way: one call as `Round 3 · A desk lamp · run 2
- * of 3 · the model under training`; several as one clause per role, each naming its one problem and run or counting
- * them. The same calls give the same sentence, whatever order they started in. Pure.
- * @param {{ round: number | "closing", problem?: string | null, run?: number | null, of?: number | null, reference?: boolean, role: string }[]} calls
+ * of 3 · the model under training`, with the call of the team a run on a board is on (`the team's call 4`); several
+ * as one clause per role, each naming its one problem and run (and call) or counting them. The same calls give the
+ * same sentence, whatever order they started in. Pure.
+ * @param {{ round: number | "closing", problem?: string | null, run?: number | null, of?: number | null, call?: number | null, reference?: boolean, role: string }[]} calls
  */
 export function nowText(calls) {
   const rounds = [...new Set(calls.map((call) => call.round))];
@@ -89,7 +92,7 @@ export function nowText(calls) {
     .map((round) => {
       const head = round === "closing" ? "Closing measure" : `Round ${round}`;
       const here = calls.filter((call) => call.round === round);
-      if (here.length === 1) return [head, here[0].problem, runWords(here[0]), DOING[here[0].role] ?? here[0].role].filter(Boolean).join(" · ");
+      if (here.length === 1) return [head, here[0].problem, runWords(here[0]), callWords(here[0]), DOING[here[0].role] ?? here[0].role].filter(Boolean).join(" · ");
       const clauses = [head];
       for (const role of [...Object.keys(DOING), ...new Set(here.map((call) => call.role).filter((name) => !DOING[name]))]) {
         const group = here.filter((call) => call.role === role);
@@ -97,7 +100,7 @@ export function nowText(calls) {
         const who = DOING[role] ?? role;
         const distinct = new Set(group.map((call) => JSON.stringify([call.problem ?? null, call.run ?? null, Boolean(call.reference)]))).size;
         if (distinct === 1) {
-          const what = [group[0].problem, runWords(group[0])].filter(Boolean).join(", ");
+          const what = [group[0].problem, runWords(group[0]), callWords(group[0])].filter(Boolean).join(", ");
           clauses.push(what ? `${who} ${role === "matters" ? "of" : "on"} ${what}` : who);
         } else clauses.push(role === "matters" ? `${who} of ${distinct} problems` : `${who} on ${distinct} runs at once`);
       }
@@ -599,9 +602,10 @@ export function createTrainer({
     const doing = nows.get(id) ?? null;
     const applied = training.applied === true;
     const stopReason = training.stopReason ?? null;
-    const current = createHash("sha256").update(JSON.stringify([training.state, applied, stopReason, training.summary ?? null, rounds, doing])).digest("hex").slice(0, 16);
+    const { closingCause } = training;
+    const current = createHash("sha256").update(JSON.stringify([training.state, closingCause, applied, stopReason, training.summary ?? null, rounds, doing])).digest("hex").slice(0, 16);
     if (signature === current) return { unchanged: true };
-    return { signature: current, state: training.state, applied, stopReason, now: doing, summary: training.summary ?? null, rounds };
+    return { signature: current, state: training.state, closingCause, applied, stopReason, now: doing, summary: training.summary ?? null, rounds };
   }
 
   async function resume() {
@@ -662,6 +666,9 @@ export function createTrainer({
     let ctx;
     try {
       ctx = await contextOf(id);
+      // A closing measure under way when the server stopped, or when the training stopped on an error, goes on.
+      const cause = (await readTraining(home, id, root)).closingCause;
+      if (cause) return await closing(ctx, cause);
       if (!(await readRounds(home, id)).length) {
         if (!(await roundZero(ctx))) return await closing(ctx, "stop");
       }
@@ -780,9 +787,13 @@ export function createTrainer({
     return trainingsThatApply(home, await items(), { root });
   }
 
-  /** One run of one problem, in its phase, unless its folder already holds a finished one. */
+  /**
+   * One run of one problem, in its phase, unless its folder already holds a finished one. A run on a board names in the
+   * live line the call of its team it is on, and in a phase Stop cuts, is told Stop to end after its call under way.
+   */
   async function runOne(ctx, { folder, model, version = null, reasoning = false, problem, round: roundNumber, index, of, role: who }, phase) {
-    await gate(ctx, model, { round: roundNumber, problem: problem.name, run: index, of, role: who }, phase, () => exists(join(folder, "stats.json")))(async () => {
+    const live = { round: roundNumber, problem: problem.name, run: index, of, role: who };
+    await gate(ctx, model, live, phase, () => exists(join(folder, "stats.json")))(async () => {
       const result = await place({
         engine: await getEngine(),
         engineHome,
@@ -798,6 +809,11 @@ export function createTrainer({
         folder,
         person: { answer: ctx.setup.answer, answered: ctx.setup.answered },
         id: randomUUID(),
+        stopping: async () => Boolean(phase?.stoppable) && (await isStopping(ctx)),
+        onCall: (number) => {
+          live.call = number;
+          showNow(ctx);
+        },
       });
       alive();
       if (!result.counted) throw new Halt(result.stop);
@@ -1473,12 +1489,22 @@ export function createTrainer({
     return `${out.join("\n").trimEnd()}\n`;
   }
 
-  /** The closing measure (3.9), then the end: fresh runs of version 0 and of the best decide whether the best applies. */
+  /**
+   * The closing measure (3.9), then the end: fresh runs of version 0 and of the best decide whether the best applies.
+   * Its start is written on the sheet (`closingCause`, why the training is closing) with the state set back to
+   * `training`, so that a Stop pressed before it does not cut it and the person can press Stop again during it. Stop
+   * pressed during it (the state `stopping` once it began) ends every run under way after its call under way and
+   * starts no other: a closing measure cut short measured nothing, so it decides nothing and nothing applies.
+   */
   async function closing(ctx, cause) {
     const lines = await readRounds(home, ctx.id);
     const bestNumber = lines.at(-1)?.best ?? 0;
-    let closed_ = { start: null, kept: null, band: null, gain: 0, shown: false };
+    let closed_ = { start: null, kept: null, band: null, gain: 0, shown: false, stopped: false };
     if (bestNumber !== 0) {
+      const sheet = await readTraining(home, ctx.id, root);
+      const cutBefore = sheet.closingCause !== null && sheet.state === "stopping";
+      if (sheet.closingCause === null) await updateTraining(home, ctx.id, (stored) => ({ ...stored, state: "training", closingCause: cause }));
+      changed(ctx.id);
       await rm(join(ctx.dir, "closing"), { recursive: true, force: true });
       const deciders = ctx.problems.filter((problem) => problem.side === ctx.deciding);
       const versions = [0, bestNumber];
@@ -1487,17 +1513,23 @@ export function createTrainer({
         const version = (await readVersion(versionFolder(ctx, number))).version;
         for (const problem of deciders) for (const index of range(1, ctx.setup.runs)) tasks.push({ ...versionTask(ctx, "closing", version, problem, index, 1, closingFolder(ctx, number, problem, index)) });
       }
-      await measure(ctx, tasks, { stoppable: false });
+      const measured = !cutBefore && (await measure(ctx, tasks, { stoppable: true }));
+      if (!measured) return await finish(ctx, "closingStopped", bestNumber, { ...closed_, stopped: true });
       const folderOf = (number) => (problem, index) => closingFolder(ctx, number, problem, index);
       const zero = (await marksOfVersion(ctx, 0, folderOf(0)))[ctx.deciding];
       const kept = (await marksOfVersion(ctx, bestNumber, folderOf(bestNumber)))[ctx.deciding];
       const pool = await poolOf(ctx, measuredVersions(lines));
       const decision = closingDecision({ bestVersion: bestNumber, best: kept, zero, ...pool, certainty: ctx.certainty });
-      closed_ = { start: zero.nearness, kept: kept.nearness, band: band(pool.noiseN, ctx.certainty, kept, zero), gain: decision.gain, shown: decision.applied, on: decision.on, failures: { start: zero.failures, kept: kept.failures }, problems: deciders.length, side: ctx.deciding };
+      closed_ = { start: zero.nearness, kept: kept.nearness, band: band(pool.noiseN, ctx.certainty, kept, zero), gain: decision.gain, shown: decision.applied, on: decision.on, failures: { start: zero.failures, kept: kept.failures }, problems: deciders.length, side: ctx.deciding, stopped: false };
     }
+    return finish(ctx, cause, bestNumber, closed_);
+  }
+
+  /** The end of a training: the closing measure's result written, the sheet finished with why, the adjuster's session removed. */
+  async function finish(ctx, cause, bestNumber, closed_) {
     alive();
     await writeJson(join(ctx.dir, "closing.json"), { best: bestNumber, ...closed_ });
-    const reasons = { stop: "Stopped by the person.", rounds: `It ran the ${ctx.setup.rounds} rounds set.`, patience: `${ctx.setup.patience} rounds in a row without gain.` };
+    const reasons = { stop: "Stopped by the person.", rounds: `It ran the ${ctx.setup.rounds} rounds set.`, patience: `${ctx.setup.patience} rounds in a row without gain.`, closingStopped: "Stopped by the person during the closing measure, so nothing applies." };
     await writeSummary(ctx, { closing: closed_ });
     await updateTraining(home, ctx.id, (stored) => ({ ...stored, state: "finished", stopReason: reasons[cause], endedAt: now().toISOString(), applied: closed_.shown }));
     const sessionFile = join(ctx.dir, "adjuster", "session.json");

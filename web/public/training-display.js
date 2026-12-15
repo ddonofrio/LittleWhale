@@ -379,6 +379,7 @@ export function standingOf(training) {
   if (training.state === "training" || training.state === "stopping") return "training";
   if (training.state === "stopped") return "stopped";
   if (training.state === "set-up") return "not started";
+  if (training.summary?.closing?.stopped) return "stopped in the closing measure";
   if (!training.applied) return "no gain";
   if (training.outdated) return "made on an earlier form of this place";
   return training.inUse ? "in use" : "replaced by a newer training";
@@ -494,12 +495,13 @@ export function closingOf(training, set) {
 /** The sheet's state line: where the training stands, and why it stopped. */
 export function stateLine(training) {
   if (training.state === "finished") {
+    if (training.summary?.closing?.stopped) return "Finished: stopped during the closing measure, so nothing applies.";
     if (!training.applied) return "Finished: no gain, nothing applies.";
     if (training.outdated) return "Finished: made on an earlier form of this place, so it no longer applies.";
     return training.inUse ? "Finished: in use for this model." : "Finished: replaced by a newer training of this agent for this model.";
   }
   if (training.state === "stopped") return `Stopped: ${training.stopReason ?? "no reason recorded"}. Continue resumes it.`;
-  if (training.state === "stopping") return "Stopping after the run under way; the closing measure runs next.";
+  if (training.state === "stopping") return training.closingCause ? "Stopping during the closing measure, after the calls under way; nothing will apply." : "Stopping after the run under way; the closing measure runs next.";
   if (training.state === "training") return "Training.";
   return "Not started.";
 }

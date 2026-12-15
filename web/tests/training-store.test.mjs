@@ -9,6 +9,7 @@ import { after, before, test } from "node:test";
 import { DEFAULT_PRESET, completeAgentOptions, completeOptions } from "../public/harness-options.js";
 import { DEFAULTS } from "../public/training-display.js";
 import {
+  PLACE_FORM,
   TrainingStoreError,
   appendRound,
   createTraining,
@@ -338,6 +339,17 @@ test("a changed prompt text changes the fingerprint, and the training stops appl
   const gone = items();
   gone.workflows[0].nodes = gone.workflows[0].nodes.filter((node) => node.id !== "team");
   assert.equal(isOutdated(training, gone), true, "a place that no longer exists has changed");
+});
+
+test("the fingerprint holds the form of the place, so a training made on an earlier form no longer applies", () => {
+  const keys = optionKeysOf(registry(FEATURES));
+  const saved = items();
+  const place = placeOf({ ...saved, workflow: saved.workflows.find((each) => each.id === WORKFLOW), nodeId: "team" });
+  assert.equal(typeof PLACE_FORM, "number");
+  assert.notEqual(fingerprintOf(place, keys, { form: PLACE_FORM - 1 }), fingerprintOf(place, keys));
+  const earlier = ended({ id: "a", endedAt: "2026-12-02T00:00:00.000Z", base: { fingerprint: fingerprintOf(place, keys, { form: PLACE_FORM - 1 }), optionKeys: keys } });
+  assert.equal(isOutdated(earlier, saved), true);
+  assert.equal(trainingIndex([earlier], saved).size, 0);
 });
 
 test("a new engine option at its default leaves the fingerprint unchanged", () => {

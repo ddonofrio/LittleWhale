@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
-  DEFAULTS, QUESTION_FIELDS, askedLine, buttonOf, callCounts, costLine, dotOf, setupModel, unansweredLine, chartOf, closingOf, decidingSide, failuresChartOf, lastModels, lineOf, missingOf, needsReference, newSetup, placesOf, previewOf, referenceLines, roundViews, sideCounts, sidesOf, takenLines,
+  DEFAULTS, QUESTION_FIELDS, askedLine, buttonOf, callCounts, costLine, dotOf, setupModel, unansweredLine, chartOf, closingOf, decidingSide, failuresChartOf, lastModels, lineOf, missingOf, needsReference, newSetup, placesOf, previewOf, referenceLines, roundViews, sideCounts, sidesOf, stateLine, standingOf, takenLines,
 } from "../public/training-display.js";
 
 const root = new URL("../../", import.meta.url);
@@ -414,4 +414,15 @@ test("the sheet says where each problem's reference came from, and a training's 
   ]);
   const line = lineOf({ ...FINISHED, setup: ready({ models: { ...ready().models, reference: null } }), taken: { one: fromLibrary("One"), two: fromLibrary("Two") } });
   assert.match(line, / · reference Big Nine · judge Judge Two · /);
+});
+
+test("a training stopped during its closing measure says so: on its sheet, in its line, and while it stops", () => {
+  const stopped = { state: "finished", applied: false, summary: { closing: { start: null, kept: null, band: null, gain: 0, shown: false, stopped: true } } };
+  assert.equal(stateLine(stopped), "Finished: stopped during the closing measure, so nothing applies.");
+  assert.equal(standingOf(stopped), "stopped in the closing measure");
+  const measured = { state: "finished", applied: false, summary: { closing: { ...stopped.summary.closing, stopped: false } } };
+  assert.equal(stateLine(measured), "Finished: no gain, nothing applies.");
+  assert.equal(standingOf(measured), "no gain");
+  assert.equal(stateLine({ state: "stopping", closingCause: "rounds" }), "Stopping during the closing measure, after the calls under way; nothing will apply.");
+  assert.equal(stateLine({ state: "stopping", closingCause: null }), "Stopping after the run under way; the closing measure runs next.");
 });

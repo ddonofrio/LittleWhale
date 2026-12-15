@@ -16,10 +16,15 @@
 // answered as on a board (runs-api.mjs `boardInteractionAnswer`), each refusal counted; a turn that comes back to a
 // user ends the run. The person is played by the set-up (`person`): asking the person is a legitimate end of an agent's
 // work, and the set-up's answer comes by the same acts and messages a person's does. A question in a run not on a
-// board is answered in the run; on a board, a team that asked its ticket's creator, the person, has its ticket
-// answered and sent back by the boards' own act, and is called again on the conversation it asked in with the board's
-// own message (board-pump.mjs `savedOn`, `launchInputs`). Past the questions the set-up answers, or with no answer, the
-// run ends on the question, and its numbers say so (`asked`). When it ends the run leaves `output.md` and
+// board is answered in the run. On a board the run is what the board does with its ticket: each call of the team ends
+// as the pump ends one (board-pump.mjs `endActs`: the call recorded, the team's context saved, an attempt counted
+// when it gave no verdict); a team that asked its ticket's creator, the person, has its ticket answered and sent back
+// by the boards' own act; and the team is called again, with the board's own message (`launchInputs`), for as long as
+// the board's queue offers it the run's ticket: after an answer, on the conversation it asked in, and after a call
+// without a verdict, as often as the board's `retryLimit` lets it (no limit when it has none). Stop ends it between
+// two calls. Its numbers say how many calls the team was given and how the run ended (`teamCalls`). Past the questions the
+// set-up answers, or with no answer, the run ends on the question, and its numbers say so (`asked`). When it ends the
+// run leaves `output.md` and
 // `files/` (training-output.mjs), `trace.jsonl` (every node's events, each with its node), `run.json` (the messages
 // between the nodes), `definition.json` (each node's definition), `stats.json` and `failures.json`
 // (training-measure.mjs), and removes its engine sessions, its swarm memory and its nodes' folders. A failure of the
@@ -35,11 +40,11 @@ import { dirname, join, relative, sep } from "node:path";
 import { BREAKER_CODE } from "../engine/features/malformed-call-breaker/rule.mjs";
 import { failureKind } from "../engine/features/model-request-retry/rule.mjs";
 import { SOURCE_ROOT } from "./builtins.mjs";
-import { callPlaces, gaveVerdict, handedBy, launchInputs, leadSession, mayCommit, readRulesTemplate, savedOn } from "./board-pump.mjs";
+import { callPlaces, endActs, gaveVerdict, handedBy, launchInputs, leadSession, mayCommit, readRulesTemplate } from "./board-pump.mjs";
 import { boardToolDeclarations, boardTools } from "./board-tools.mjs";
 import { workspaces } from "./board-workspaces.mjs";
 import { boardsApi } from "./boards-api.mjs";
-import { apply, emptyState, roleOf, workFor } from "./public/board.js";
+import { apply, emptyState, pastLimit, roleOf, waitsOf, workFor } from "./public/board.js";
 import { modelKey } from "./public/model-key.js";
 import { defaultLevel, hasLevels } from "./public/reasoning-effort.js";
 import { harnessAnswer, inputMessageFor, interactionResponse, openInteraction, sendFromUser, startState } from "./public/run.js";
@@ -70,6 +75,30 @@ export const ENDED_ON_QUESTION = "The run ended on a question to the person.";
  * @param {number} answered  the questions of the run answered so far
  */
 export const answersNext = (person, answered) => person.answer.trim() !== "" && answered < person.answered;
+
+/**
+ * How a run on a board ended, when the board offered its tickets to the team no more or the run was cut: `verdict`,
+ * the team's verdict handed the ticket on; `person`, it waits for the person past the questions the set-up answers;
+ * `tried`, it was tried past the board's `retryLimit` without a verdict; `waits`, it waits for other tickets (those
+ * its calls filed); `stopped`, Stop was pressed and the run ended after its call under way; `error`, the team's call
+ * ended in an error.
+ */
+export const CALL_ENDINGS = ["verdict", "person", "tried", "waits", "stopped", "error"];
+
+/**
+ * Why the board offers a run's ticket to its team no more, once its last call ended: the team's verdict, else the
+ * ticket tried past the board's `retryLimit`, else it waits (for other tickets). Pure.
+ * @param {object} board
+ * @param {object} state  the board after the call's end
+ * @param {string} ticketId  the ticket the last call worked on
+ * @param {boolean} verdict  whether that call gave the team's verdict (board-pump.mjs `gaveVerdict`)
+ * @returns {"verdict" | "tried" | "waits"}
+ */
+export function endingOf(board, state, ticketId, verdict) {
+  if (verdict) return "verdict";
+  const ticket = state.tickets.find((entry) => entry.id === ticketId);
+  return ticket && pastLimit(ticket.attempts, board.settings.retryLimit) ? "tried" : "waits";
+}
 
 /** What a run writes in its folder; a run done again starts by removing them. */
 const WRITTEN = ["work", "home", "logs", "files", "output.md", "trace.jsonl", "run.json", "definition.json", "stats.json", "failures.json"];
@@ -566,16 +595,20 @@ async function nodeEvents(logs, nodeId) {
  * @param {{ answer: string, answered: number }} input.person  how the person is played: the set-up's answer to a
  *   question, empty when nobody answers, and how many questions of the run it answers (`answersNext`)
  * @param {string} [input.id]  the run's id, its memory scope
+ * @param {() => Promise<boolean>} [input.stopping]  whether Stop was pressed: on a board, looked at after each call of
+ *   the team that the board would follow with another, which is then not made
+ * @param {(call: number) => void} [input.onCall]  told, on a board, the number of each call of the team as it starts
  * @returns {Promise<{ id: string, counted: boolean, stop: string | null, answer: string, output: string | null,
  *   failures: object[], repairs: number, unanswered: { approvals: number, questions: number },
- *   asked: { answered: number, endedOnQuestion: boolean }, stats: object | null,
+ *   asked: { answered: number, endedOnQuestion: boolean }, teamCalls: { count: number, ended: string } | null, stats: object | null,
  *   trainings: { applied: object[], refused: object[] }, nodes: string[], definitions: Record<string, object>,
  *   definition: object | null }>}
  *   `nodes` the nodes that worked, in the order they first did; `definitions` each one's, by node, and `definition`
- *   the trained node's; `counted` false with `stop`, the sentence the training stops with, when the provider failed:
+ *   the trained node's; `teamCalls`, on a board, how many calls the team was given and how the run ended
+ *   (`CALL_ENDINGS`), null for a message; `counted` false with `stop`, the sentence the training stops with, when the provider failed:
  *   nothing of the run is then measured, and `output.md`, `stats.json` and `failures.json` are not written
  */
-export async function runInPlace({ engine, engineHome, runtime, place, model, reasoning = false, trainings = new Map(), candidate = null, problem, arrives, board = null, folder, person, id = randomUUID() }) {
+export async function runInPlace({ engine, engineHome, runtime, place, model, reasoning = false, trainings = new Map(), candidate = null, problem, arrives, board = null, folder, person, id = randomUUID(), stopping = async () => false, onCall = () => {} }) {
   const { workflow, nodeId, agentId } = place;
   await mkdir(folder, { recursive: true });
   for (const name of WRITTEN) await rm(join(folder, name), { recursive: true, force: true });
@@ -603,12 +636,14 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
   const asked = { answered: 0, endedOnQuestion: false };
   /** The questions put to the person in the run itself, each with its answer or null, for the output. */
   const questions = [];
+  /** On a board: how many calls the team was given, how the run ended, the ticket of its last call, and what that waits for. */
+  const teamCalls = { count: 0, ended: null, ticket: null, waits: null };
   const notices = [];
   const opened = { applied: [], refused: [] };
   /** Each node's answers, in the order they came; the nodes that worked, in the order they first did. */
   const answers = [];
   const worked = [];
-  /** The run's calls, one each time the workflow is set working: `{ id, sessions, workflow, resume, ticket, actor, startedAt, endedAt }`. */
+  /** The run's calls, one each time the workflow is set working: `{ id, sessions, workflow, resume, ticket, actor, arrival, startedAt, endedAt }`. */
   const calls = [];
   const definitions = {};
   let ended = () => {};
@@ -701,36 +736,60 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
 
   if (!arrival) await runCall({});
   else {
-    // On a board, a call that asked its ticket's creator, the person, ended there, rightly. The person is played by
-    // the set-up: the board keeps the team's conversation with what it handed over, as the pump does at a call's end;
-    // the person answers each question on its ticket and sends it back, by the boards' own act; and the team the
-    // rules give it to is called again on that conversation with the board's own message, as the pump calls it. Past
-    // the questions the set-up answers, or with no answer set, the run ends on the question, the ticket waiting for
-    // the person.
+    // On a board, each call ends as the board ends one (board-pump.mjs `endActs`): the call recorded on its ticket,
+    // the team's context saved on what it handed over, and an attempt counted when it gave no verdict, which the
+    // rules turn into the ticket going back to be taken again, staying put tried too often (the board's `retryLimit`),
+    // or waiting for the tickets the call filed. Then the person's part: a ticket the team sent to its creator, the
+    // person, is answered by the set-up and sent back by the boards' own act, past the questions it answers the run
+    // ends on the question. Then whatever the board's queue (`workFor`) offers this team of the run's tickets is taken
+    // as the pump takes it and called with the board's own message, resumed where the board would resume it
+    // (`launchInputs`). The run ends when the board offers its tickets to the team no more, when the team's call
+    // ended in an error, or, between two calls, once Stop was pressed.
+    // Work the board offers other teams is not run: the training runs one node of the workflow.
     const { boards, board: scratch, human } = arrival;
-    let running = { run: id, ticket: arrival.item.ticket, arrival: arrival.item.arrival, actor: arrival.item.actor, handed: [] };
+    /** The run's tickets: the problem's, and each one the person answered. */
+    const ours = new Set([arrival.item.ticket]);
+    let running = { run: id, ticket: arrival.item.ticket, arrival: arrival.item.arrival, actor: arrival.item.actor, start: arrival.link.start, handed: [] };
+    const records = () => calls.map((made) => ({ id: made.id, ticket: made.ticket, actor: made.actor, arrival: made.arrival, startedAt: made.startedAt, endedAt: made.endedAt, active: false }));
+    const offered = (now) => workFor(scratch, now, records()).find((entry) => entry.actor === running.actor && ours.has(entry.ticket)) ?? null;
     const unlisten = boards.on((boardId, events) => {
       const ticket = boardId === scratch.id ? handedBy(running, events) : null;
       if (ticket) running.handed.push(ticket);
     });
     try {
       for (;;) {
-        await runCall({ ticket: running.ticket, actor: running.actor });
+        const answered = answers.length;
+        onCall(calls.length + 1);
+        await runCall({ ticket: running.ticket, actor: running.actor, arrival: running.arrival });
         if (stopped) break;
+        // A call whose team answered an error is a failure for a while on a board: it counts no attempt, and the board
+        // would try it again after a wait, which a run does not.
+        const failed = answers.length > answered && answers.at(-1).answer.error === true;
         const call = calls.at(-1);
-        const now = await boards.readState(scratch.id);
+        let now = await boards.readState(scratch.id);
+        const verdict = gaveVerdict(now, running);
+        for (const { action } of endActs(now, running, { verdict, session: leadSession(call), start: running.start, attempt: !failed })) {
+          const done = await boards.act(scratch.id, action);
+          if (done.refusal) throw new Error(done.refusal);
+          now = done.state;
+        }
+        if (failed) {
+          teamCalls.ended = "error";
+          break;
+        }
         const mine = [running.ticket, ...running.handed];
         const toPerson = now.tickets.filter((ticket) => mine.includes(ticket.id) && roleOf(ticket.column) === "feedback" && ticket.assignee === human);
-        if (!toPerson.length) break;
-        const session = leadSession(call);
-        if (session) {
-          for (const ticket of savedOn(now, running, now.tickets.find((item) => item.id === running.ticket) ?? null, gaveVerdict(now, running))) {
-            const saved = await boards.act(scratch.id, { type: "snapshot", ticket, actor: running.actor, session, run: call.id });
-            if (saved.refusal) throw new Error(saved.refusal);
-          }
-        }
-        if (toPerson.length > person.answered - asked.answered || !answersNext(person, asked.answered)) {
+        if (toPerson.length && (toPerson.length > person.answered - asked.answered || !answersNext(person, asked.answered))) {
           asked.endedOnQuestion = true;
+          teamCalls.ended = "person";
+          break;
+        }
+        if (!toPerson.length && !offered(now)) {
+          teamCalls.ended = endingOf(scratch, now, running.ticket, verdict);
+          break;
+        }
+        if (await stopping()) {
+          teamCalls.ended = "stopped";
           break;
         }
         // The person answers after the call ended: the board tells the team what came back since then.
@@ -739,26 +798,33 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
           const sent = await boards.act(scratch.id, { type: "reopen", ticket: ticket.id, actor: human, note: person.answer.trim(), at: answeredAt });
           if (sent.refusal) throw new Error(sent.refusal);
           asked.answered += 1;
+          ours.add(ticket.id);
         }
         let current = await boards.readState(scratch.id);
-        const item = workFor(scratch, current, []).find((entry) => entry.actor === running.actor && toPerson.some((ticket) => ticket.id === entry.ticket));
-        if (!item) break;
+        const item = offered(current);
+        if (!item) {
+          teamCalls.ended = endingOf(scratch, current, running.ticket, verdict);
+          break;
+        }
         arrival.at = await arrival.placeFor(current, item);
         if (item.kind === "take") {
           const taken = await boards.act(scratch.id, { type: "take", ticket: item.ticket, actor: item.actor });
           if (taken.refusal) throw new Error(taken.refusal);
           current = taken.state;
         }
-        const records = calls.map((made) => ({ id: made.id, ticket: made.ticket, actor: made.actor, startedAt: made.startedAt, endedAt: made.endedAt, active: false }));
-        const inputs = await launchInputs(scratch, current, item, { place: arrival.at.place, records, ticket: (ticketId) => boards.readTicket(scratch.id, ticketId), runs: { findRun: async (runId) => calls.find((made) => made.id === runId) ?? null } });
+        const inputs = await launchInputs(scratch, current, item, { place: arrival.at.place, records: records(), ticket: (ticketId) => boards.readTicket(scratch.id, ticketId), runs: { findRun: async (runId) => calls.find((made) => made.id === runId) ?? null } });
         const callId = randomUUID();
-        running = { run: callId, ticket: item.ticket, arrival: item.arrival, actor: item.actor, handed: [] };
+        running = { run: callId, ticket: item.ticket, arrival: item.arrival, actor: item.actor, start: inputs.board.start, handed: [] };
         const resume = inputs.session ? { node: inputs.session.node, session: inputs.session.id, fork: inputs.session.fork === true } : null;
         state = { ...state, id: callId, board: inputs.board, resume, sessions: resume ? { [resume.node]: resume.session } : {}, status: "running", ...startState(launched), queue: [], interactions: [] };
         const sent = sendFromUser(state, inputs.message.text, new Date().toISOString(), { context: inputs.message.context });
         if (sent.error) throw new Error(sent.error);
         state = sent.run;
       }
+      teamCalls.count = calls.length;
+      teamCalls.ticket = running.ticket;
+      const last = await boards.readState(scratch.id);
+      teamCalls.waits = teamCalls.ended === "waits" ? (waitsOf(scratch, last).find((entry) => entry.ticket === running.ticket)?.text ?? null) : null;
     } finally {
       unlisten();
     }
@@ -791,7 +857,8 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
       break;
     }
   }
-  const result = { id, ...end, answer: final.text, output: null, failures: [], repairs: 0, unanswered, asked, stats: null, trainings: opened, nodes: worked, definitions, definition: definitions[nodeId] ?? null };
+  const record = arrival ? { count: teamCalls.count, ended: teamCalls.ended } : null;
+  const result = { id, ...end, answer: final.text, output: null, failures: [], repairs: 0, unanswered, asked, teamCalls: record, stats: null, trainings: opened, nodes: worked, definitions, definition: definitions[nodeId] ?? null };
   if (!end.counted) return result;
 
   // What the workflow gave the outside, and the numbers of the run: in the directory, what changed in it; in a
@@ -804,10 +871,10 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, after.get(change.path));
   }
-  const output = outputRecord({ answer: final.text, before: arrival?.before ?? null, after: arrival ? await arrival.after() : null, diff, uncommitted: left.uncommitted, questions });
+  const output = outputRecord({ answer: final.text, before: arrival?.before ?? null, after: arrival ? await arrival.after() : null, diff, uncommitted: left.uncommitted, questions, calls: arrival ? teamCalls : null });
   const failures = failuresOf(events);
   const repairs = repairsOf(notices.map((notice) => notice.text));
-  const stats = { ...traceStats(events), cost: costs.length ? addCosts(costs) : null, repairs, unanswered, asked };
+  const stats = { ...traceStats(events), cost: costs.length ? addCosts(costs) : null, repairs, unanswered, asked, teamCalls: record };
   await writeFile(join(folder, "output.md"), output);
   await writeFile(join(folder, "failures.json"), `${JSON.stringify(failures, null, 2)}\n`);
   await writeFile(join(folder, "stats.json"), `${JSON.stringify(stats, null, 2)}\n`);

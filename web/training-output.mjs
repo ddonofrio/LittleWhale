@@ -1,7 +1,8 @@
 // What a run's output is: the text of a training run's `output.md`, the record the judge reads. It holds what the
 // place gave the outside, in the order it was given: the lead's last answer; when the problem arrives on a board,
 // what the run did there (the tickets it created and where they ended, the notes written, the dependencies added, the
-// tickets it moved), where a question put to the person on a ticket and the person's answer are notes; the questions
+// tickets it moved), where a question put to the person on a ticket and the person's answer are notes, and how many
+// calls the team was given and how the run ended; the questions
 // it put to the person in the run itself, each with its answer or the run's end on it; and the files it added, changed and deleted, with their counts:
 // for a team that works in a worktree on its ticket's branch, those its commits changed, and apart those it left
 // uncommitted. It is built from the run's data alone, and names no model: the judge
@@ -44,6 +45,21 @@ function boardLines(before, after) {
   return acts.length ? acts.map((act) => act.text) : ["Nothing changed on the board."];
 }
 
+/** How a run on a board ended, as `# Calls of the team` says it after the count of calls (training-place.mjs `CALL_ENDINGS`). */
+const ENDINGS = {
+  verdict: () => "The run ended on the team's verdict.",
+  person: (ticket) => `The run ended with ${ticket} waiting for the person.`,
+  tried: (ticket) => `The run ended when the board offered ${ticket} no more: it was tried too often without a verdict.`,
+  waits: (ticket, waits) => (waits ? `The run ended with ${ticket} waiting: ${waits}` : `The run ended with ${ticket} waiting for other tickets.`),
+  stopped: () => "The run was stopped by the person after its last call.",
+  error: () => "The run ended on an error of the team's call.",
+};
+
+/** The line of `# Calls of the team`: how many calls the team was given on its ticket, and how the run ended. */
+function callsLine({ count, ended, ticket, waits }) {
+  return `The team was called ${count} ${count === 1 ? "time" : "times"} on ${ticket}. ${ENDINGS[ended](ticket, waits)}`;
+}
+
 /** One file of the diff: its status, its path, and its counts; a file with no line counts is binary. */
 function fileLine({ path, status, added, removed }) {
   const counted = Number.isInteger(added) && Number.isInteger(removed);
@@ -61,14 +77,18 @@ function fileLine({ path, status, added, removed }) {
  *   one of `added`, `changed`, `deleted`, and the counts of lines added and removed, null for a binary file.
  * - `uncommitted`: for a run whose team works in a worktree on its ticket's branch, where `diff` is what its commits
  *   changed, what its folder holds beyond its last commit, in the same form; null for a run in the directory.
+ * - `calls`: for a run on a board, `{ count, ended, ticket, waits }`: how many calls the team was given, how the run
+ *   ended (training-place.mjs `CALL_ENDINGS`), the ticket of its last call, and the board's sentence of what that
+ *   ticket waits for when it ended waiting, else null; null when the problem arrives as a message.
  * - `questions`: the questions an agent put to the person in the run, in order, `{ asked, answer }`: `asked` the
  *   texts of one interaction's questions, `answer` the person's, or null for the one the run ended on.
- * @param {{ answer: string, before: { tickets: object[] } | null, after: { tickets: object[] } | null, diff: object[], uncommitted?: object[] | null, questions?: { asked: string[], answer: string | null }[] }} run
+ * @param {{ answer: string, before: { tickets: object[] } | null, after: { tickets: object[] } | null, diff: object[], uncommitted?: object[] | null, calls?: { count: number, ended: string, ticket: string, waits: string | null } | null, questions?: { asked: string[], answer: string | null }[] }} run
  * @returns {string}
  */
-export function outputRecord({ answer, before, after, diff, uncommitted = null, questions = [] }) {
+export function outputRecord({ answer, before, after, diff, uncommitted = null, calls = null, questions = [] }) {
   const parts = [["# Answer", answer?.trim() ? answer.trim() : "No answer."]];
   if (before && after) parts.push(["# On the board", ...boardLines(before, after)]);
+  if (calls) parts.push(["# Calls of the team", callsLine(calls)]);
   if (questions.length) parts.push(["# Questions to the person", ...questions.flatMap((item) => [`Asked: ${item.asked.join(" / ")}`, item.answer === null ? "Not answered: the run ended on this question." : `Answered: ${item.answer}`])]);
   const files = [...diff].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const sorted = (items) => [...items].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
