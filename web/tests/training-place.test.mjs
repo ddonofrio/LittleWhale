@@ -29,6 +29,17 @@ test("a refused key, a spent quota and a provider still failing are the provider
   }
 });
 
+test("a provider that answered it was not serving (shutting down, no model loaded) is the provider's: not counted, with the sentence to stop on", () => {
+  for (const error of [
+    { code: "PI_AI_ERROR", message: "server is shutting down" },
+    { code: "INVALID_REQUEST", status: 400, message: "400: {\"message\":\"No model loaded. Call POST /models/load first. Or enable Model auto-switch (Settings > API) to load a requested model automatically.\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":null}" },
+  ]) {
+    const end = runEnd(failed, ended(error), "Invented Small");
+    assert.equal(end.counted, false, error.message);
+    assert.equal(end.stop, `The provider of Invented Small failed: ${error.message}`);
+  }
+});
+
 test("an overflow, a bad request and the breaker's end are the run's: counted", () => {
   for (const error of [{ code: "CONTEXT_WINDOW_EXCEEDED", message: "too long" }, { status: 400, code: "INVALID_REQUEST", message: "HTTP 400: bad field" }, { code: "MALFORMED_TOOL_CALLS", message: "Stopped after 3" }]) {
     assert.deepEqual(runEnd(failed, ended(error), "Invented"), { counted: true, stop: null }, JSON.stringify(error));

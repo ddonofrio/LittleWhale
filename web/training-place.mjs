@@ -5,7 +5,9 @@
 // given, the trained agent running on the run's model and every agent on the workflow's model with it, and the
 // trainings given applied in memory by the one path every run takes (run-nodes.mjs, trained-versions.mjs): to the
 // run's nodes and arrows as it is launched, and to each node as it opens. It has a memory scope of its own (its id), so
-// no run sees another's swarm memory nor the person's, and waits for a provider that goes away instead of failing.
+// no run sees another's swarm memory nor the person's, and waits for a provider that goes away instead of failing:
+// one whose host cannot be reached, and one whose host answers that it is not serving now (restarting, loading its
+// model, with no model loaded).
 // The problem arrives where the workflow starts: as its user's first message, as the first message of the harness it
 // starts at, or, on a board, as a ticket the board's rules give the trained team, which the pump's own function turns
 // into the message the board would send (board-pump.mjs `launchInputs`). From there it goes through the workflow's
@@ -16,7 +18,8 @@
 // `files/` (training-output.mjs), `trace.jsonl` (every node's events, each with its node), `run.json` (the messages
 // between the nodes), `definition.json` (each node's definition), `stats.json` and `failures.json`
 // (training-measure.mjs), and removes its engine sessions, its swarm memory and its nodes' folders. A failure of the
-// provider (a key refused, a quota spent, a provider that still fails after the retries) is not a run of the model: it
+// provider (a key refused, a quota spent, a provider that still fails after the retries, a provider that answered it
+// was not serving) is not a run of the model: it
 // is not counted, and answers the sentence the training stops with. The person's Model option, runs, sessions and
 // memory are never read nor written. See web/README.md.
 import { randomUUID } from "node:crypto";
@@ -44,7 +47,8 @@ import { outputRecord } from "./training-output.mjs";
 import { indexKey } from "./training-store.mjs";
 
 /**
- * What a training sets of every run's place, which changes nothing a model reads: a provider that goes away is
+ * What a training sets of every run's place, which changes nothing a model reads: a provider that goes away (its
+ * host cannot be reached, or answers that it is not serving now, as a local model server does while it restarts) is
  * waited for, without limit, instead of failing the run.
  */
 export const RUN_SETTINGS = Object.freeze({ "offline-wait": Object.freeze({ offlineWait: null }) });
@@ -63,8 +67,9 @@ const RUNS_OWN = new Set(["overflow", "bad-request"]);
  * How a run ended: counted as a run of the model, or not, with the sentence the training stops with. A turn that
  * ended in an error is classed by its cause, with the engine's own classes: the malformed-call breaker's end, a
  * context overflow and a request the provider refused as malformed are the run's (a version can cause them, and the
- * measure counts them); a key refused, a quota spent, and a provider still failing after the retries and the
- * offline wait are the provider's. A node that answered an error without a turn's end (it could not open) stops the
+ * measure counts them); a key refused, a quota spent, a provider that answered it was not serving (the engine
+ * classes it transient, even as an HTTP 400 "No model loaded"), and a provider still failing after the retries and
+ * the offline wait are the provider's. A node that answered an error without a turn's end (it could not open) stops the
  * training with its text. Pure.
  * @param {{ text: string, error: boolean, sessionId: string | null }} answer  the node's answer
  * @param {{ sessionId: string, type: string, data: object }[]} events  the node's trace

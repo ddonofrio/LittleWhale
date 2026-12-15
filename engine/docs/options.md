@@ -289,7 +289,7 @@ How long to wait for a model's answer to start, how long it may go silent, and h
 
 ### Offline wait (`offline-wait`)
 
-Waiting for a provider that cannot be reached to come back, instead of ending the turn. [README](../features/offline-wait/README.md)
+Waiting for a provider that is away (its host cannot be reached, or answers that it is not serving now) to come back, instead of ending the turn. [README](../features/offline-wait/README.md)
 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|

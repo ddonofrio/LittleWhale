@@ -1,8 +1,10 @@
 // The offline-wait feature through the public API, on the scripted model behind a TCP proxy the test opens and
-// closes: a provider that goes away and comes back, one that stays away, and one that is slow but there.
+// closes: a provider that goes away and comes back, one that stays away, and one that is slow but there; and on a
+// scripted host that stays up and answers that it is not serving (a local model server restarting behind a front
+// that stays up), one that keeps answering so, and one that is busy.
 import assert from "node:assert/strict";
 import { createServer, connect } from "node:net";
-import { covers, harness, hang, say, test } from "../../../testing/index.mjs";
+import { covers, fail, harness, hang, rateLimit, raw, say, test } from "../../../testing/index.mjs";
 
 /** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
 const FEATURES = ["model-request-retry", "stream-timeouts", "offline-wait"];
@@ -117,4 +119,69 @@ test("a provider that is slow but there never enters the offline wait", async (t
   const answer = await h.send("Hello.");
   assert.equal(answer.text, "Done.");
   assert.deepEqual(records(h), []);
+});
+
+const retryRecords = (h) => h.sessionEvents().filter((event) => event.type === "plugin:littlewhale/model-request-retry").map((event) => event.data);
+
+/** The answers a local model server gave while it restarted behind a front that stayed up, in the order they came. */
+const SHUTTING_DOWN = raw([{ error: { message: "server is shutting down", type: "server_error" } }]);
+const LOST_SERVER = fail(502, { message: "Lost connection to the model server. It may have crashed -- try reloading the model.", type: "api_error" });
+const NO_MODEL = fail(400, { message: "No model loaded. Call POST /models/load first. Or enable Model auto-switch (Settings > API) to load a requested model automatically.", type: "invalid_request_error" });
+
+test("a provider whose host answers that it is not serving is waited for through a restart, as one wait", async (t) => {
+  covers(t, "offline-wait#not-serving-then-serving");
+  const h = await harness(t, {
+    features: FEATURES,
+    options: { "offline-wait": { offlineWait: 5 }, "model-request-retry": { modelRetries: 4 } },
+    script: [SHUTTING_DOWN, LOST_SERVER, NO_MODEL, say("Done.")],
+  });
+  const answer = await h.send("Hello.");
+  assert.equal(answer.error, false);
+  assert.equal(answer.text, "Done.");
+  assert.deepEqual(records(h).map((record) => record.state), ["offline", "restored"]);
+  assert.equal(records(h)[0].way, "not-serving");
+  assert.deepEqual(retryRecords(h).filter((record) => record.kind === "give-up"), []);
+  const texts = h.eventsOf("notice").filter((event) => event.feature === "offline-wait").map((event) => event.text);
+  assert.equal(texts.length, 2);
+  assert.match(texts[0], /not serving/);
+});
+
+test("a host that refuses connections, then answers that it has no model loaded, is one wait", async (t) => {
+  covers(t, "offline-wait#not-serving-then-serving");
+  const gate = await proxy(t);
+  const h = await behind(t, gate, 5, [NO_MODEL, say("Done.")]);
+  await gate.down();
+  const sent = h.send("Hello.");
+  await h.next("session", (event) => event.event.type === "plugin:littlewhale/offline-wait");
+  await gate.up();
+  const answer = await sent;
+  assert.equal(answer.text, "Done.");
+  assert.deepEqual(records(h).map((record) => [record.state, record.way]), [["offline", "unreachable"], ["restored", undefined]]);
+});
+
+test("a provider that keeps answering that it is not serving past the wait ends the turn with OFFLINE", async (t) => {
+  covers(t, "offline-wait#not-serving-expired");
+  const h = await harness(t, {
+    features: FEATURES,
+    options: { "offline-wait": { offlineWait: 1 }, "model-request-retry": { modelRetries: 0 } },
+    script: [fail(503, { message: "Loading model", type: "unavailable_error" })],
+    onExhausted: "repeat-last",
+  });
+  const answer = await h.send("Hello.");
+  assert.equal(answer.error, true);
+  assert.deepEqual(records(h).map((record) => record.state), ["offline", "expired"]);
+  assert.ok(JSON.stringify(h.sessionEvents().filter((event) => event.type === "turn/end")).includes("OFFLINE"));
+});
+
+test("a provider that is busy is not away: its failures stay with the retries", async (t) => {
+  covers(t, "offline-wait#busy-is-not-away");
+  const h = await harness(t, {
+    features: FEATURES,
+    options: { "offline-wait": { offlineWait: 1 }, "model-request-retry": { modelRetries: 3, retryInitialDelayMs: 100 } },
+    script: [rateLimit(1), fail(529, { message: "Overloaded", type: "overloaded_error" }), fail(503, { message: "The engine is currently overloaded, please try again later.", type: "server_error" }), say("Done.")],
+  });
+  const answer = await h.send("Hello.");
+  assert.equal(answer.text, "Done.");
+  assert.deepEqual(records(h), []);
+  assert.equal(retryRecords(h).filter((record) => record.kind === "retry").length, 3);
 });

@@ -36,6 +36,14 @@ test("failures are sorted into overflow, never, bad request, transient, and othe
   assert.equal(failureKind({ code: "UNKNOWN_MODEL", status: 404, message: "no such model" }), "other");
 });
 
+test("a failure that says the provider is not serving now is transient, whatever its status or code", () => {
+  assert.equal(failureKind({ code: "PI_AI_ERROR", message: "server is shutting down" }), "transient");
+  assert.equal(failureKind({ code: "SERVER", status: 502, message: "502: {\"message\":\"Lost connection to the model server. It may have crashed -- try reloading the model.\",\"type\":\"api_error\",\"param\":null,\"code\":null}" }), "transient");
+  assert.equal(failureKind({ code: "INVALID_REQUEST", status: 400, message: "400: {\"message\":\"No model loaded. Call POST /models/load first. Or enable Model auto-switch (Settings > API) to load a requested model automatically.\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":null}" }), "transient");
+  assert.equal(failureKind({ code: "INVALID_REQUEST", status: 400, message: "400: Invalid value for 'temperature'." }), "bad-request");
+  assert.equal(run({ code: "PI_AI_ERROR", message: "server is shutting down" }).kind, "retry");
+});
+
 test("the provider's wait is its Retry-After, else the delay its message names", () => {
   assert.equal(askedDelayMs({ providerRetryAfterMs: 1500 }), 1500);
   assert.equal(askedDelayMs({ message: "429 Rate limit reached for requests. Please try again in 2s." }), 2000);

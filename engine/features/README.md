@@ -62,7 +62,7 @@ The list below is written by `npm run docs` from what each feature declares (its
 | [`structured-output/`](structured-output/README.md) | Structured output | The lead's answer is a JSON object that fits a schema, reported through a tool or asked of the server. |
 | [`model-request-retry/`](model-request-retry/README.md) | Model request retries | Retrying a failed model request, how long to wait between tries, and handing the request to the agent's next model. |
 | [`stream-timeouts/`](stream-timeouts/README.md) | Answer time-outs | How long to wait for a model's answer to start, how long it may go silent, and how often a silent answer is tried again. |
-| [`offline-wait/`](offline-wait/README.md) | Offline wait | Waiting for a provider that cannot be reached to come back, instead of ending the turn. |
+| [`offline-wait/`](offline-wait/README.md) | Offline wait | Waiting for a provider that is away (its host cannot be reached, or answers that it is not serving now) to come back, instead of ending the turn. |
 | [`provider-connections/`](provider-connections/README.md) | Provider connections | Refusing addresses that are not model providers, and adapting a request to what a provider takes. |
 | [`auxiliary-model/`](auxiliary-model/README.md) | Auxiliary model | The model that titles, summaries, and other auxiliary requests go to. |
 

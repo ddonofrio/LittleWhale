@@ -2,7 +2,12 @@
 
 ## What it does
 
-When a provider's host cannot be reached, the agent waits for it to come back instead of ending the turn: it probes the host every 3 seconds, sends the request again when the host answers, and ends the turn with the code `OFFLINE` when the wait runs out.
+When a provider is away, the agent waits for it to come back instead of ending the turn. A provider is away in two ways:
+
+- **Its host cannot be reached.** The agent probes the host every 3 seconds and sends the request again when the host answers.
+- **Its host answers that it is not serving now**: it is stopping, starting, loading its model, has no model loaded, has lost its model server, or a gateway in front of it answers 502, 503 or 504. This is a local model server restarting behind a front that stays up. The host already answers, so only the request itself can prove that it serves again: the agent sends the request again after 3 seconds, then after twice as long each time, up to 30 seconds between sends.
+
+A restart passes through several answers (shutting down, then a lost model server, then no model loaded, sometimes a refused connection in between). From the first away failure of a request to the request going through is one wait, whichever way the provider was away at each step. The turn ends with the code `OFFLINE` when the wait runs out. A provider that serves but is busy (429, 529, "overloaded", rate limits) is not away: its failures stay with the [retries](../model-request-retry/README.md).
 
 ## How to use it
 
@@ -14,18 +19,23 @@ When a provider's host cannot be reached, the agent waits for it to come back in
 options: { "offline-wait": { offlineWait: 30 } }
 ```
 
-The client gets notices: `The provider of qwen3-8b cannot be reached. Waiting for it to come back.`, then `The provider of qwen3-8b is back; the request is sent again.` or `The provider stayed unreachable for 30 min, so the turn ended.`
+The client gets notices: `The provider of qwen3-8b cannot be reached. Waiting for it to come back.` or `The provider of qwen3-8b answers that it is not serving now. Waiting for it to serve again.`, then `The provider of qwen3-8b is back.` or `The provider was away for 30 min, so the turn ended.`
+
+With the wait off (`offlineWait` 0) nothing waits; a failure that says the provider is not serving now is still one a retry cures, so model-request-retry classes it as transient, even as an HTTP 400 such as "No model loaded".
 
 ## How it works
 
-[`rule.mjs`](rule.mjs) tells an unreachable host from other failures (the gateway's `could not be reached`, connection refused, reset, DNS failures). [`plugin.mjs`](plugin.mjs) listens on `agent/request-error` before the retry listeners and asks the gateway's probe (`/<token>/<route>/.littlewhale/probe`, [gateway](../../gateway/README.md#probe)), which opens a TCP connection to the provider's own host. A host that answers goes on to the retries. Otherwise the plugin writes `plugin:littlewhale/offline-wait` records (`offline`, then `restored` or `expired`) and polls; on `restored` it retries, and model-request-retry starts its counters over; on `expired` it throws `OFFLINE`. Stopping the agent ends the wait.
+[`rule.mjs`](rule.mjs) tells the two ways apart from other failures. `awayWay` answers `unreachable` for a failure whose message says the host could not be reached (`UNREACHABLE`: the gateway's `could not be reached`, connection refused, reset, DNS failures), `not-serving` for one that `notServing` accepts, and null otherwise. `notServing` accepts a status of `AWAY_STATUSES` (502, 503, 504) or a message of `NOT_SERVING_PATTERNS` (shutting down, restarting, starting up, not ready; loading a model, still loading, still indexing, but not "error loading model"; no model loaded; lost connection to the model server), whatever the failure's code, unless the failure says the provider is busy (`BUSY_STATUSES` 429 and 529, or `BUSY`: overloaded, rate limit, too many requests, at capacity, busy, resource exhausted, quota) or is one the gateway answered itself (`GATEWAY_OWN`, its `littlewhale_…` codes: its time-outs belong to [stream-timeouts](../stream-timeouts/README.md)). model-request-retry imports `notServing` for its own classing, so one definition decides both what is waited for and what is retried. `resendDelayMs` gives the wait before each send to a host that answers.
+
+[`plugin.mjs`](plugin.mjs) listens on `agent/request-error` before the retry listeners. For an unreachable host it asks the gateway's probe (`/<token>/<route>/.littlewhale/probe`, [gateway](../../gateway/README.md#probe)), which opens a TCP connection to the provider's own host; a host that answers the first probe goes on to the retries. Otherwise, or for a host that is not serving, it starts a wait for the agent's session: it writes a `plugin:littlewhale/offline-wait` record `offline` (with `way` and `reason`) and a notice, then polls the probe or waits `resendDelayMs`, and answers `retry`. While each resend fails again in either way, the same wait goes on, its limit counted from its start. A request went through when its `agent/assistant-stream` attempt ends committed as an `assistant/message`: the plugin then writes `restored` and drops the wait. A failure that is not away also ends the wait with `restored`, and goes on to the retries; model-request-retry starts its counters over on `restored`. When the limit runs out it writes `expired` and throws `OFFLINE`. A turn's end drops the session's wait; stopping the agent ends it.
 
 ## What it took from which project
 
-Kilo Code's offline status (`session/network.ts`: a TCP probe of the base URL, a 3-second poll, a 5-second probe time-out; MIT, commit 7c44bcc). DeepSeek Harness and Unsloth Studio have no offline state.
+Kilo Code's offline status (`session/network.ts`: a TCP probe of the base URL, a 3-second poll, a 5-second probe time-out; MIT, commit 7c44bcc). DeepSeek Harness and Unsloth Studio have no offline state; DeepSeek Harness's and Kilo Code's retries treat a 502 or 503 as a failure to retry a few times. The not-serving words were checked against the wording of llama.cpp's server (503 "Loading model"), LM Studio ("No models loaded"), and Unsloth Studio (`studio/backend/routes/inference.py`: "Lost connection to the model server", "No model loaded", "A preview is loading a model", "still indexing its local models"; and "is shutting down").
 
 ## Limits
 
 - The probe runs after a failed request, not after 10 silent seconds of a stream as Kilo Code does; a host that dies mid-answer is caught by the stall time-out first.
 - Kilo Code's probe of a public host, which tells "my network is down" from "the provider is down", is left out: it would contact a third party.
+- A remote provider that answers 502, 503 or 504 for long is waited for as one that is away, asked at most every 30 seconds; the agent's next model does not take over while the wait lasts.
 - The user cannot end the wait other than by stopping the agent.

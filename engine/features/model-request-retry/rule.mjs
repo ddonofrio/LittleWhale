@@ -5,6 +5,10 @@
 //
 // The message patterns are ported from Kilo Code, packages/opencode/src/session/retry.ts
 // (RETRYABLE_MESSAGE_PATTERNS), commit 7c44bcc13dec1b7e04470da33e66284eaa30c6f9, MIT.
+//
+// Whether a provider says it is not serving now is the offline-wait feature's rule (notServing), so that one
+// definition decides both what is waited for and what is retried.
+import { notServing } from "../offline-wait/rule.mjs";
 
 /** DeepSeek Harness's failure codes that a retry may cure: llm/src/retry-policy.ts (DEFAULT_RETRYABLE_CODES) and its idle time-out. */
 export const RETRYABLE_CODES = ["EMPTY_RESPONSE", "RATE_LIMIT", "SERVER", "TIMEOUT", "TRANSPORT", "STREAM_IDLE_TIMEOUT", "STREAM_CLOSED"];
@@ -49,7 +53,8 @@ export function askedDelayMs(failure = {}) {
 }
 
 /**
- * The kind of a failure.
+ * The kind of a failure. One that says the provider is not serving now (offline-wait's `notServing`) is transient,
+ * even as an HTTP 400.
  * @param {{ code?: string, status?: number, message?: string }} failure  DeepSeek Harness's LlmFailure
  * @returns {"overflow" | "never" | "bad-request" | "transient" | "other"}
  */
@@ -58,6 +63,8 @@ export function failureKind(failure = {}) {
   const message = String(failure.message ?? "");
   if (code === OVERFLOW_CODE) return "overflow";
   if (NEVER_CODES.includes(code) || failure.status === 401 || failure.status === 403) return "never";
+  // A provider that is stopping, starting, or has no model loaded: a retry cures it, whatever the status says.
+  if (notServing(failure)) return "transient";
   if (failure.status === 400 || (code === "INVALID_REQUEST" && /^(?:HTTP\s+)?400\b/.test(message))) return "bad-request";
   if (RETRYABLE_CODES.includes(code) || failure.status === 429 || (failure.status ?? 0) >= 500) return "transient";
   if (RETRYABLE_MESSAGE_PATTERNS.some((pattern) => pattern.test(message))) return "transient";

@@ -128,7 +128,7 @@ What each group controls, feature by feature. The [option reference](../engine/d
 | Structured output | Making the lead's answer a JSON object that fits a schema |
 | Model request retries | Retries, waits between them, and handing over to the agent's next model |
 | Answer time-outs | How long to wait for an answer to start or while it is silent |
-| Offline wait | Waiting for an unreachable provider to come back instead of ending the turn |
+| Offline wait | Waiting for a provider that is away to come back instead of ending the turn: one whose host cannot be reached, or whose host answers that it is not serving now (restarting, loading its model, no model loaded). A busy provider is not away |
 | Provider connections | Refusing addresses that are not providers; adapting requests to a provider |
 | Auxiliary model | The model that titles, summaries, and other side requests go to |
 
