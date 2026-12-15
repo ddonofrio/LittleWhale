@@ -54,6 +54,27 @@ test("the predefined set reads, its building trains and its house is aside", asy
   assert.equal(spa.folder, join(SOURCE_ROOT, "problem-sets", "littlewhale", "3d-spa-creation"));
 });
 
+test("the Developer's predefined set reads: one development ticket of each story, the building's trained and the house's aside, each arriving in To do and starting from a new project", async () => {
+  const sets = await listProblemSets(home);
+  const development = sets.find((each) => each.slug === "3d-spa-development" && each.builtin);
+  assert.ok(development, "problem-sets/littlewhale/3d-spa-development is listed as LittleWhale's");
+  assert.equal(development.problem, null);
+  assert.equal(development.name, "3D SPA development");
+  assert.deepEqual(development.arrives, { on: "board", board: "1e0a0240-0000-4000-8000-000000000001", column: "todo", type: "development" });
+  assert.deepEqual(
+    development.problems.map(({ dir, side, title }) => [dir, side, title]),
+    [
+      ["3d-building-stepping", "train", "Step a position by the keys held and the look direction"],
+      ["3d-house-look-and-move", "aside", "Look with the mouse and move with the keys"],
+    ],
+  );
+  const read = await readProblemSet(home, "3d-spa-development");
+  for (const problem of read.problems) {
+    assert.match(problem.text, /^Story: .+\nBuilds: .+\nNot touched: .+\nAccepted when: /s, `${problem.dir} is a ticket in the parts a team writes it in`);
+    assert.equal(problem.folder, null, `${problem.dir} starts from an empty folder, which the board makes a new project`);
+  }
+});
+
 test("a person's set in the home reads beside it", async () => {
   const sets = await listProblemSets(home);
   assert.ok(sets.findIndex((each) => each.builtin) < sets.findIndex((each) => !each.builtin), "LittleWhale's sets come first");

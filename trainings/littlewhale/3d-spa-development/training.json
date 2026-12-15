@@ -1,0 +1,21 @@
+{
+  "id": "1e0a0400-0000-4000-8000-000000000002",
+  "name": "3D SPA development",
+  "state": "set-up",
+  "setup": {
+    "workflowId": "1e0a0230-0000-4000-8000-000000000003",
+    "nodeId": "team",
+    "agentId": "1e0a0200-0000-4000-8000-000000000009",
+    "models": { "trained": null, "reference": null, "judge": null, "adjuster": null },
+    "problemSet": "3d-spa-development",
+    "sides": { "3d-building-stepping": "train", "3d-house-look-and-move": "aside" },
+    "rounds": 5,
+    "runs": 3,
+    "certainty": 50,
+    "patience": 2,
+    "atOnce": 1,
+    "othersAtOnce": 4,
+    "answer": "I cannot answer your questions now. Decide each of them yourself, from what you were asked and what you found, and go on with the work.",
+    "answered": 3
+  }
+}

@@ -372,6 +372,27 @@ test("the predefined training reads, in the LittleWhale folder", async () => {
   await assert.rejects(deleteTraining(home, spa.id), (error) => error.status === 403);
 });
 
+test("the Developer's predefined training reads, in the LittleWhale folder, with the Architect's settings", async () => {
+  const trainings = await listTrainings(home);
+  const development = trainings.find((training) => training.id === "1e0a0400-0000-4000-8000-000000000002");
+  assert.ok(development, "trainings/littlewhale/3d-spa-development/training.json is listed");
+  const spa = trainings.find((training) => training.id === "1e0a0400-0000-4000-8000-000000000001");
+  assert.equal(development.builtin, true);
+  assert.deepEqual(development.folder, ["LittleWhale"]);
+  assert.equal(development.name, "3D SPA development");
+  assert.equal(development.state, "set-up");
+  assert.equal(setupProblem(development.setup), null);
+  assert.deepEqual(development.setup.models, { trained: null, reference: null, judge: null, adjuster: null }, "it ships with no model chosen");
+  assert.equal(development.setup.workflowId, "1e0a0230-0000-4000-8000-000000000003");
+  assert.equal(development.setup.nodeId, "team");
+  assert.equal(development.setup.agentId, "1e0a0200-0000-4000-8000-000000000009", "the Developer team's lead");
+  assert.equal(development.setup.problemSet, "3d-spa-development");
+  assert.deepEqual(development.setup.sides, { "3d-building-stepping": "train", "3d-house-look-and-move": "aside" });
+  const settings = ({ rounds, runs, certainty, patience, atOnce, othersAtOnce, answer, answered }) => ({ rounds, runs, certainty, patience, atOnce, othersAtOnce, answer, answered });
+  assert.deepEqual(settings(development.setup), settings(spa.setup), "what is not about the problems is as the Architect's");
+  assert.deepEqual(await readTraining(home, development.id), development);
+});
+
 test("a workflow's trainings are deleted with it, once none of them runs", async () => {
   const DELETED = "11111111-1111-4111-8111-333333333333";
   const first = await started({ workflowId: DELETED });

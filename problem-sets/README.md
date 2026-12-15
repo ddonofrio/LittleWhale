@@ -6,6 +6,7 @@ The problems Agent training runs an agent on. A problem set is a directory: one 
 |---|---|
 | [`base/`](base/README.md) | The base structure to copy, with one example problem. Go there to make a set of your own. |
 | [`littlewhale/3d-spa-creation/`](littlewhale/3d-spa-creation/README.md) | "3D SPA creation": a 3D building to train on, a small 3D house kept aside. Go there to read or add to the first trial's problems. |
+| [`littlewhale/3d-spa-development/`](littlewhale/3d-spa-development/README.md) | "3D SPA development": one development ticket the Architect's reference left for each of those stories, the building's to train on, the house's kept aside. Go there to read or add to the Developer team's problems. |
 
 ## One set
 

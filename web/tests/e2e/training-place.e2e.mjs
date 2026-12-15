@@ -10,13 +10,14 @@
 // invented.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { createEngine } from "../../../engine/index.mjs";
-import { call, fail, overflow, say, startScriptedModel, systemText, toolResults } from "../../../engine/testing/scripted-model/index.mjs";
+import { call, fail, overflow, say, startScriptedModel, systemText, toolNames as toolNamesOf, toolResults } from "../../../engine/testing/scripted-model/index.mjs";
 import { readBuiltins } from "../../builtins.mjs";
 import { boardsApi } from "../../boards-api.mjs";
 import { toAgentFields } from "../../item-checks.mjs";
@@ -25,6 +26,7 @@ import { normalizeHarness } from "../../public/harness.js";
 import { completeAgentOptions, completeOptions, optionRegistry } from "../../public/harness-options.js";
 import { normalizeSwarm } from "../../public/swarm.js";
 import { normalizeWorkflow } from "../../public/workflow.js";
+import { readProblemSet } from "../../problem-sets.mjs";
 import { DEFAULT_REPEAT_IGNORE } from "../../training-measure.mjs";
 import { runInPlace } from "../../training-place.mjs";
 import { modelKey } from "../../public/model-key.js";
@@ -474,8 +476,8 @@ test("the run's sessions are removed", async (t) => {
 
 // A board arrival: the predefined Software development board and its Architect, as the server reads them.
 
-/** The predefined items of the Architect's workflow, read as the server reads them, and its place. */
-async function architectPlace() {
+/** The predefined items of a board team's workflow, read as the server reads them, and its place, led by `agentId`. */
+async function teamPlace(flowId, agentId) {
   const agents = (await readBuiltins("agents")).flatMap((value) => {
     const fields = toAgentFields(value, { stored: true });
     return fields ? [{ id: value.id, ...fields }] : [];
@@ -494,12 +496,15 @@ async function architectPlace() {
     const fields = normalizeWorkflow(value, { harnessIds: new Set(harnesses.map((harness) => harness.id)) });
     return fields ? [{ id: value.id, ...fields }] : [];
   });
-  const workflow = workflows.find((item) => item.id === ARCHITECT_FLOW);
+  const workflow = workflows.find((item) => item.id === flowId);
   const prompts = new Map();
   for (const agent of agents) for (const prompt of agent.prompts) if (prompt.path && !prompts.has(prompt.path)) prompts.set(prompt.path, (await readPrompt(prompt.path))?.text ?? "");
   const place = placeOf({ workflow, nodeId: "team", harnesses, swarms, agents, prompts });
-  return { ...place, workflow, nodeId: "team", agentId: ARCHITECT };
+  return { ...place, workflow, nodeId: "team", agentId };
 }
+
+/** The Architect's place. */
+const architectPlace = () => teamPlace(ARCHITECT_FLOW, ARCHITECT);
 
 /** The Software development board, as the person's server reads it. */
 async function softwareBoard(home) {
@@ -710,4 +715,83 @@ test("with no answer set, a team's question ends the run on it, the ticket assig
   assert.equal(end.tickets[0].assignee, "human");
   assert.ok(result.output.includes(`Note on T-1 (question): ${ASK}`));
   assert.match(result.output, /^Moved T-1 from refinement to feedback$/m);
+});
+
+// The Developer team on a problem of the "3D SPA development" set: one development ticket, as the board gives it.
+
+const DEVELOPER_FLOW = "1e0a0230-0000-4000-8000-000000000003";
+const DEVELOPER = "1e0a0200-0000-4000-8000-000000000009";
+const CODER = "1e0a0200-0000-4000-8000-000000000011";
+
+/** The first message of a request whose system prompt says who it is, or "" when it is another agent's. */
+const firstOf = (request, who) => (new RegExp(`You are the ${who}\\b`).test(systemText(request)) ? firstUser(request) : "");
+const lineIn = (text, label) => text.match(new RegExp(`^${label}: (.+)$`, "m"))?.[1]?.trim() ?? null;
+/** The commit's author and trailer the board names, as the lead passes them on: "none" when the board named none. */
+const named = (text, label) => (lineIn(text, label) ?? "none") === "none" ? null : lineIn(text, label);
+
+/**
+ * The Developer team, played with the least of its work: the lead reads the board, has its Coder write a module and
+ * its test, run the tests and commit them in the folder the board named, then gives its verdict.
+ */
+function developerTeam(request) {
+  const step = stepOf(request);
+  const coder = firstOf(request, "Coder");
+  if (coder) {
+    if (step === 0) return call("write", { file_path: "src/movement.js", content: "const step = (keys) => (keys.length ? 1 : 0);\nif (typeof module !== \"undefined\") module.exports = { step };\n" });
+    if (step === 1) return call("write", { file_path: "test/movement.test.js", content: "const assert = require(\"node:assert/strict\");\nconst { test } = require(\"node:test\");\nconst { step } = require(\"../src/movement.js\");\n\ntest(\"no key held, no movement\", () => assert.equal(step([]), 0));\n" });
+    if (step === 2) return call("bash", { description: "Run every test", command: "node --test" });
+    if (step === 3) {
+      const author = named(coder, "Author");
+      const trailer = named(coder, "Trailer");
+      return call("bash", { description: "Commit the step", command: `git add src/movement.js test/movement.test.js && git commit -q${author ? ` --author="${author}"` : ""} -m "Step a position by the keys held"${trailer ? ` -m "${trailer}"` : ""} && git log -1 --format=committed:%H` });
+    }
+    return say("Result: done\nCommit: Step a position by the keys held\nProblems: none");
+  }
+  const lead = firstOf(request, "Developer");
+  if (!lead) return say(`Unscripted: ${systemText(request).slice(0, 80)}`);
+  if (step === 0) return call("board_read", {});
+  if (step === 1) {
+    const brief = ["Goal: step a position by the keys held, test first.", `Folder: ${lineIn(lead, "Folder")}`, "Where: src/movement.js, test/movement.test.js", "Test first: test/movement.test.js", "Keep: everything else", `Author: ${lineIn(lead, "Author") ?? "none"}`, `Trailer: ${lineIn(lead, "Trailer") ?? "none"}`].join("\n");
+    return call("subagent", { description: "Write the stepping", agent: CODER, prompt: brief });
+  }
+  if (step === 2) return call("ticket_finish", { verdict: "advance", note: "Stepping made test first in src/movement.js, with test/movement.test.js." });
+  return say("Developer done.");
+}
+
+test("a development ticket of the 3D SPA development set reaches the Developer team as the board gives it, and the run's output holds what its team left", async (t) => {
+  const { root, provider, conversation } = await setUp(t, developerTeam);
+  const set = await readProblemSet(join(root, "person"), "3d-spa-development");
+  const problem = set.problems.find((item) => item.side === "train");
+  const board = await softwareBoard(join(root, "person"));
+  const folder = join(root, "run");
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(DEVELOPER_FLOW, DEVELOPER), model: runModel(provider), problem, arrives: set.arrives, board, folder });
+  assert.equal(result.counted, true, result.stop ?? "");
+  assert.deepEqual(result.nodes, ["team"]);
+
+  // The ticket arrives in To do and is taken by the team the board's rules give it, with the pump's message.
+  const lead = conversation().filter((request) => firstOf(request, "Developer"));
+  const opening = firstUser(lead[0]);
+  assert.match(opening, /^You are Developer on the board "Software development"\.\nA ticket to take: T-1, a development ticket\./);
+  assert.ok(opening.includes(`Title: ${problem.title}\n${problem.text}\n</board-text>`), "its title and description are the reference's ticket, whole");
+  assert.ok(opening.includes(`Folder: ${await realpath(join(folder, "work"))}\n`), "it works in the run's own folder");
+  assert.match(opening, new RegExp(`Board ${SOFTWARE}; ticket T-1; actor developer; fresh call\\.$`));
+  assert.deepEqual(toolNamesOf(lead[0]).filter((name) => /^(board_read|ticket_|subagent)/.test(name)).sort(), ["board_read", "subagent", "ticket_ask", "ticket_create", "ticket_finish", "ticket_note"]);
+  const read = toolResults(lead[1]).at(-1).text;
+  assert.match(read, /^- T-1 development "Step a position by the keys held and the look direction": In progress, Developer$/m, "the board shows the ticket taken by the team");
+
+  // Its Coder works in the same folder: it writes, runs every test, and its results come back to the lead.
+  const coder = conversation().filter((request) => firstOf(request, "Coder"));
+  assert.ok(coder.length, "the lead started its Coder");
+  const ran = toolResults(coder.at(-1)).map((item) => item.text);
+  assert.ok(ran.some((text) => /ℹ pass 1\n/.test(text)), `node --test ran in the work folder: ${ran.join("\n---\n")}`);
+  assert.deepEqual(result.unanswered, { approvals: 0, questions: 0 }, "no approval was asked nor refused");
+  assert.deepEqual(result.failures, []);
+
+  // The run's output holds what the team left: its files and the board.
+  assert.match(result.output, /^added {3}src\/movement\.js \(2 lines\)$/m);
+  assert.match(result.output, /^added {3}test\/movement\.test\.js \(5 lines\)$/m);
+  assert.doesNotMatch(result.output, /AGENTS\.md|DEVELOPMENT\.md/, "the rules the board wrote are where the work starts, not the run's work");
+  assert.match(result.output, /^Note on T-1 \(note\): Stepping made test first/m);
+  assert.match(result.output, /^Created T-2, review, "Review T-1: Step a position by the keys held and the look direction", ended in todo$/m, "its peer review waits for the next team");
+  assert.ok(existsSync(join(folder, "files", "src", "movement.js")));
 });

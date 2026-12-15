@@ -206,6 +206,10 @@ A problem set is a folder: a `set.json` that names the set, says the kind of wor
 
 LittleWhale's predefined training, in the **LittleWhale** folder. It trains the **Architect** of the [Software development board](boards.md), in its place in the Architect team's workflow, on a story in Refinement: a single page that draws a 3D building to walk through, with a small 3D house of the same kind kept aside ([its problem set](../problem-sets/littlewhale/3d-spa-creation/README.md)). Its runs answer the person's questions with the default answer, up to 3 a run. It comes with no model chosen: it opens read-only but for its four models; choose them and press **Train**, and it becomes your own training. LittleWhale's reference library holds the reference of both its problems, so it calls no reference model unless you measure again, and its yardstick is the same for every training of it.
 
+## 3D SPA development
+
+LittleWhale's predefined training of the next team, in the **LittleWhale** folder. It trains the **Developer**, the lead of the Software development board's Developer team, in its place in that team's workflow, on one development ticket in To do: a ticket the Architect's reference left for the 3D building, to step a person by the keys held, with one it left for the small 3D house, to look with the mouse and move with the keys, kept aside ([its problem set](../problem-sets/littlewhale/3d-spa-development/README.md)). Each ticket starts in a new project, which holds only the rules the board gives a project with none, and arrives alone, with no story above it. Its settings are those of 3D SPA creation, and it comes with no model chosen. LittleWhale's reference library holds no reference for it yet, so its first training measures one with the reference model you choose.
+
 ## How the method works
 
 ### The measure
