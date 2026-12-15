@@ -24,14 +24,18 @@ test("the presets reproduce DeepSeek Harness's reminder, Kilo Code's doom-loop q
   assert.ok(presets("unsloth").repeatIgnore.includes("browser_*"));
 });
 
-test("LittleWhale's preset keeps earlier-success and takes a tool at the third identical call after two failures, until another tool runs", () => {
+test("LittleWhale's preset never refuses a call that succeeded, and takes a tool at the third identical call after two failures, until another tool runs", () => {
   const presets = Object.fromEntries(feature.options.map((item) => [item.id, item.presets.littlewhale]));
-  assert.equal(presets.repeatDetection, "earlier-success");
+  assert.equal(presets.repeatDetection, "off");
+  assert.equal(presets.repeatAction, "remind", "turned on by a person, LittleWhale's values still never refuse a call that succeeded");
+  assert.deepEqual(presets.repeatThresholds, [{ count: 3 }], "and do nothing before the third");
+  assert.equal(presets.repeatForceFinalAfter, null);
   assert.equal(presets.repeatFailedTakeAwayAt, 3);
   assert.equal(presets.repeatTakeAwayFor, "until-another-tool");
   assert.equal(option("repeatFailedTakeAwayAt").min, 2);
   assert.equal(option("repeatFailedTakeAwayAt").unlimited, true);
   assert.match(option("repeatFailedTakeAwayAt").help, /At 3, the call runs twice, and the third is denied/);
+  assert.match(option("repeatFailedTakeAwayAt").help, /whatever counts as a repeat, Off included/);
 });
 
 test("compile mounts the plugin with sorted thresholds and the notice placement, and nothing when detection is off", () => {

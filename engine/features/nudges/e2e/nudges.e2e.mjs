@@ -129,7 +129,7 @@ test("a skipped repeat, a harness notice, gets no tool-error nudge", async (t) =
   covers(t, "nudges#notice-not-nudged");
   const h = await lead(t, [call("read", { file_path: "a.txt" }), call("read", { file_path: "a.txt" }), say("Done.")], { toolErrorNudge: true }, {
     features: ["nudges", "repeated-calls"],
-    options: { nudges: { toolErrorNudge: true }, "repeated-calls": { repeatDetection: "earlier-success", repeatAction: "skip" } },
+    options: { nudges: { toolErrorNudge: true }, "repeated-calls": { repeatDetection: "earlier-success", repeatAction: "skip", repeatThresholds: [{ count: 2 }] } },
   });
   await h.send("Read a.txt twice.");
   const result = toolResults(h.requests()[2]).at(-1).text;

@@ -62,4 +62,4 @@ A workflow that starts at a user node is a conversation. One that starts at a ha
 
 ## Small models first
 
-LittleWhale is designed so that small models (down to about 9B parameters, running on your own machine) can do real work. The **LittleWhale** preset turns on repairs and limits that a small model needs: it reads tool calls a model wrote as text, repairs broken arguments, stops runs of malformed or repeated calls, nudges a model that stalls, and keeps the context tight. Large models work too; the other presets run them the way the product they know would.
+LittleWhale is designed so that small models (down to about 9B parameters, running on your own machine) can do real work. The **LittleWhale** preset turns on repairs and limits that a small model needs: it reads tool calls a model wrote as text, repairs broken arguments, stops runs of malformed calls and of the same failing call, nudges a model that stalls, and keeps the context tight. Large models work too; the other presets run them the way the product they know would.

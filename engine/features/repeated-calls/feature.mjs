@@ -17,15 +17,15 @@ const DETECTING = { option: "repeatDetection", is: ["consecutive", "earlier-succ
 export default {
   id: "repeated-calls",
   title: "Repeated tool calls",
-  summary: "What happens when an agent makes the same tool call again: a reminder, a question to the user, or the call skipped with a notice; and a tool taken away when the same call keeps failing.",
+  summary: "What happens when an agent makes the same tool call again: when repeats are watched, a reminder, a question to the user, or the call skipped with a notice; and, apart from that, a tool taken away when the same call keeps failing.",
   options: [
     {
       id: "repeatDetection",
       kind: "select",
       label: "What counts as a repeat",
-      help: "Two calls are the same when the tool and its arguments are the same (the order of keys aside).",
+      help: "Two calls are the same when the tool and its arguments are the same (the order of keys aside). Calls that succeeded are watched here; a tool taken away after the same call fails is a separate option, which holds whatever is chosen here.",
       choices: [
-        { id: "off", label: "Off", help: "Repeated calls are not watched." },
+        { id: "off", label: "Off", help: "Calls that succeeded are never reminded, asked about, or skipped, however often they repeat." },
         { id: "consecutive", label: "In a row", help: "The same call as the agent's previous one. A user message starts the count over." },
         {
           id: "earlier-success",
@@ -33,7 +33,7 @@ export default {
           help: "The same call as one that already succeeded in this turn, in a row or not. After a call that changes the environment (an edit, a command), earlier results of file and shell tools are stale, so the same call runs again.",
         },
       ],
-      presets: { littlewhale: "earlier-success", deepseek: "consecutive", kilo: "consecutive", unsloth: "earlier-success" },
+      presets: { littlewhale: "off", deepseek: "consecutive", kilo: "consecutive", unsloth: "earlier-success" },
       from: { deepseek: "repeat-tool-reminder (consecutive chain)", kilo: "doom loop: the last three tool calls identical", unsloth: "deduplicate_tool_calls (any earlier success)" },
     },
     {
@@ -47,7 +47,7 @@ export default {
         { id: "ask", label: "Ask the user", help: "From the first threshold on, the user is asked whether the call may run. Refused, or with nobody to answer, the call does not run and the turn ends." },
         { id: "skip", label: "Skip", help: "From the first threshold on, the call does not run; the model is told its earlier result still holds." },
       ],
-      presets: { littlewhale: "skip", deepseek: "remind", kilo: "ask", unsloth: "skip" },
+      presets: { littlewhale: "remind", deepseek: "remind", kilo: "ask", unsloth: "skip" },
       from: { deepseek: "repeat-tool-reminder", kilo: "doom_loop permission (ask)", unsloth: "duplicate no-op result" },
     },
     {
@@ -59,7 +59,7 @@ export default {
       label: "Thresholds",
       help: "The counts of the same call at which the action applies: the first is where asking and skipping start; reminders come at each one. With none, nothing happens.",
       fields: [{ id: "count", kind: "number", min: 2, max: 1000, label: "Count", help: "How many times the same call has been made, this one included." }],
-      presets: { littlewhale: [{ count: 2 }], deepseek: [{ count: 3 }, { count: 5 }, { count: 8 }], kilo: [{ count: 3 }], unsloth: [{ count: 2 }] },
+      presets: { littlewhale: [{ count: 3 }], deepseek: [{ count: 3 }, { count: 5 }, { count: 8 }], kilo: [{ count: 3 }], unsloth: [{ count: 2 }] },
       from: { deepseek: "thresholds [3, 5, 8]", kilo: "DOOM_LOOP_THRESHOLD = 3", unsloth: "the first repeat of a success" },
     },
     {
@@ -72,7 +72,7 @@ export default {
       advanced: true,
       label: "Skips before the final answer",
       help: "After this many skipped repeats of one call, the model is told to give its final answer without calling more tools. No limit never asks for it.",
-      presets: { littlewhale: 2, deepseek: null, kilo: null, unsloth: 2 },
+      presets: { littlewhale: null, deepseek: null, kilo: null, unsloth: 2 },
       from: { unsloth: "duplicate_noop_limit = 2" },
     },
     {
@@ -125,6 +125,7 @@ export default {
     { id: "force-final", text: "After repeatForceFinalAfter skipped repeats of one call, the next request is the final pass.", on: "scripted" },
     { id: "ignored-tools", text: "A tool in repeatIgnore called ten times in a row is never reminded or skipped, and does not break another call's run.", on: "scripted" },
     { id: "in-batch-collapsed", text: "Two identical calls in one response under earlier-success: the second does not run and gets the duplicate notice.", on: "scripted" },
+    { id: "success-never-refused", text: "Under littlewhale, a call identical to one that succeeded runs the 2nd, 3rd, and 10th time with no notice, no reminder, and no record; the same failing call is still denied at the third and its tool taken.", on: "scripted" },
     { id: "failing-loop-taken", text: "Under littlewhale, a read of a missing file made again and again: the 1st and 2nd run and fail, the 3rd is denied with the notice and takes read away (recorded), a read with other arguments is denied too, a call of another tool runs and gives read back (recorded), and a read of a file that exists then runs.", on: "scripted" },
     { id: "failing-chain-broken", text: "Another call between two identical failing calls starts the count over: no call is denied.", on: "scripted" },
     { id: "failing-user-message", text: "A user message starts the count over and gives a taken tool back.", on: "scripted" },

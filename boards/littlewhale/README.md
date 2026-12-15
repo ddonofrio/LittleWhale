@@ -53,8 +53,7 @@ The LittleWhale preset with only these changes, which [`web/tests/catalog.test.m
 | `permission-modes.permissionMode` | full | Nobody is there to approve |
 | `user-questions.askUser` | off | No agent may ask the person: a team asks on the ticket |
 | `approval-flow.approvalParkSeconds` | 10 | The few calls that still ask are refused after the shortest wait |
-| `repeated-calls.repeatIgnore` | the preset's, `subagent`, and `board_read` | A lead asks the same collaborator again, and reads the board again after changing it |
-| `repeated-calls.repeatForceFinalAfter` | no limit | A repeated call is skipped but never ends the turn: an answer cut off gives no verdict, and each agent's step limit bounds it |
+| `repeated-calls.repeatIgnore` | the preset's, `subagent`, and `board_read` | A lead asks the same collaborator again, and reads the board again after changing it: neither call is ever taken away |
 | `tool-call-timeout.toolTimeout` | 3600 | A call may be a collaborator's whole turn or a project's test suite |
 | `os-sandbox.sandboxReadScope` | all | The project's tools (node, pnpm) are often installed in the user's home |
 | `network-egress.shellNetwork` | allow | The project's tests start servers on the loopback interface; only the collaborators that search have the web tools |

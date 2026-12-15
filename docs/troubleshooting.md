@@ -102,7 +102,7 @@ The harness's permissions decide what is asked. Answer **Always allow** with a l
 
 ## A small model loops, stalls, or writes tool calls as text
 
-Use the **LittleWhale** preset, which repairs text tool calls and broken arguments, catches repeated calls, and nudges a stalled model. Then consider:
+Use the **LittleWhale** preset, which repairs text tool calls and broken arguments, takes a tool away when the same call of it keeps failing, and nudges a stalled model. Then consider:
 
 - fewer tools per agent, and shorter prompts;
 - a lower **Step limit**;

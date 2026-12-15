@@ -19,6 +19,9 @@ import { deniedText } from "../features/permission-rules/rule.mjs";
 /** The whole harness under the littlewhale preset, with the spec's fields over it. */
 const whole = (t, spec) => harness(t, { features: "all", families: "all", preset: "littlewhale", ...spec });
 
+/** Repeats of an earlier success skipped from the second on, as Unsloth Studio does; LittleWhale's preset never skips one. */
+const SKIP_REPEATS = { repeatDetection: "earlier-success", repeatAction: "skip", repeatThresholds: [{ count: 2 }] };
+
 /** The text of the last tool result each request carries, from the second request on: the result of each call in turn. */
 const lastResults = (h, agentId) => h.requests(agentId).slice(1).map((request) => toolResults(request).at(-1)?.text ?? null);
 
@@ -28,13 +31,13 @@ const occurrences = (text, part) => text.split(part).length - 1;
 test("a failing call repeated three times gets the tool-error nudge each time, and the identical-result note once, both in the result", async (t) => {
   // nudges: a result that begins with an error is followed by the tool-error nudge, where noticePlacement says.
   // tool-result-notes: the third identical result in a row gets the note, where noticePlacement says.
-  // repeated-calls: a failed call is no earlier success, so under earlier-success the repeats run; with no limit on
-  // failing calls, the third is not denied.
+  // repeated-calls: a failed call is no earlier success, so under earlier-success skip the repeats run; with no limit
+  // on failing calls, the third is not denied.
   covers(t, "nudges#error-nudge", "repeated-calls#failed-not-repeat", "tool-result-notes#identical-noted");
   const missing = call("read", { file_path: "missing.txt" });
   const h = await whole(t, {
     agents: [{ tools: ["read"] }],
-    options: { "repeated-calls": { repeatFailedTakeAwayAt: null } },
+    options: { "repeated-calls": { ...SKIP_REPEATS, repeatFailedTakeAwayAt: null } },
     script: [missing, missing, missing, say("The file does not exist.")],
   });
   const answer = await h.send("Read missing.txt.");
@@ -82,7 +85,7 @@ test("a repeated call skipped by repeated-calls does not use the step budget, an
   const h = await whole(t, {
     agents: [{ tools: ["read"] }],
     files: { "a.txt": "alpha\n", "b.txt": "beta\n" },
-    options: { "step-limit": { maxSteps: 2, stepCounting: "tool-rounds", stepLimitAction: "final-pass" } },
+    options: { "step-limit": { maxSteps: 2, stepCounting: "tool-rounds", stepLimitAction: "final-pass" }, "repeated-calls": SKIP_REPEATS },
     script: [call("read", { file_path: "a.txt" }), call("read", { file_path: "a.txt" }), call("read", { file_path: "b.txt" }), say("Alpha and beta.")],
   });
   const answer = await h.send("Read a.txt and b.txt.");
@@ -106,6 +109,7 @@ test("a subagent launch repeated with the same arguments is skipped and does not
   const h = await whole(t, {
     agents: [{ tools: ["subagent"] }, { id: "coder" }],
     swarm: { subagents: { enabled: true, agentIds: ["coder"], parallel: 1, serial: 2, stopOthers: false } },
+    options: { "repeated-calls": SKIP_REPEATS },
     script: { lead: [launch("fix the bug"), launch("fix the bug"), launch("check the fix"), launch("check again"), say("Both ran.")], coder: [say("Fixed."), say("Checked.")] },
   });
   const answer = await h.send("Get the bug fixed and checked.");

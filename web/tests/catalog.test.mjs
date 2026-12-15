@@ -59,8 +59,7 @@ const CHANGES = {
 // What the harness of every team of a Kanban board changes from the LittleWhale preset (boards/littlewhale/README.md).
 // A board's team runs unattended: nothing asks a person, and the few calls that would still ask are refused after the
 // shortest wait. A lead launches the same collaborator with the same brief more than once, and reads the board again after
-// it changed it, so neither call is skipped as a repeat; a repeated call is skipped but never ends the turn, since an
-// answer cut off in the middle gives no verdict and each agent's own step limit (agentOptions) bounds it. A tool call
+// it changed it, so neither call counts as a repeat, nor is ever taken away. A tool call
 // may last an hour, long enough for a collaborator's whole turn or a project's test suite. The project's tools (node, pnpm)
 // are often installed in the user's home, and its tests start servers on the loopback interface. Each team's agents
 // that run git in a ticket's linked worktree commit there (os-sandbox gitWorktreeCommits, per agent, checked below).
@@ -70,7 +69,6 @@ const CHANGES = {
 const BOARD_TEAM = [
   "tool-call-timeout.toolTimeout",
   "repeated-calls.repeatIgnore",
-  "repeated-calls.repeatForceFinalAfter",
   "permission-modes.permissionMode",
   "user-questions.askUser",
   "approval-flow.approvalParkSeconds",

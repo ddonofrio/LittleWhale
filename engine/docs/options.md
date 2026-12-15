@@ -141,25 +141,25 @@ A turn ends after the model sends invalid tool arguments too many times in a row
 
 ### Repeated tool calls (`repeated-calls`)
 
-What happens when an agent makes the same tool call again: a reminder, a question to the user, or the call skipped with a notice; and a tool taken away when the same call keeps failing. [README](../features/repeated-calls/README.md)
+What happens when an agent makes the same tool call again: when repeats are watched, a reminder, a question to the user, or the call skipped with a notice; and, apart from that, a tool taken away when the same call keeps failing. [README](../features/repeated-calls/README.md)
 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
-| What counts as a repeat | `repeatDetection` | select: `off` (Off), `consecutive` (In a row), `earlier-success` (After an earlier success) |  | `earlier-success` | `consecutive` | `consecutive` | `earlier-success` |
-| What happens to a repeat | `repeatAction` | select: `remind` (Remind), `ask` (Ask the user), `skip` (Skip) |  | `skip` | `remind` | `ask` | `skip` |
+| What counts as a repeat | `repeatDetection` | select: `off` (Off), `consecutive` (In a row), `earlier-success` (After an earlier success) |  | `off` | `consecutive` | `consecutive` | `earlier-success` |
+| What happens to a repeat | `repeatAction` | select: `remind` (Remind), `ask` (Ask the user), `skip` (Skip) |  | `remind` | `remind` | `ask` | `skip` |
 | Thresholds | `repeatThresholds` | rules, each with `count`; at most 16 |  | 1 rule (below) | 3 rules (below) | 1 rule (below) | 1 rule (below) |
-| Skips before the final answer | `repeatForceFinalAfter` | number: 1 to 100, or no limit |  | 2 | no limit | no limit | 2 |
+| Skips before the final answer | `repeatForceFinalAfter` | number: 1 to 100, or no limit |  | no limit | no limit | no limit | 2 |
 | Failing calls before the tool is taken away | `repeatFailedTakeAwayAt` | number: 2 to 100, or no limit |  | 3 | no limit | no limit | no limit |
 | How long a tool stays taken away | `repeatTakeAwayFor` | select: `until-another-tool` (Until another tool runs), `rest-of-turn` (For the rest of the turn) |  | `until-another-tool` | `until-another-tool` | `until-another-tool` | `until-another-tool` |
 | Tools allowed to repeat | `repeatIgnore` | list of text, at most 64 items |  | `todo_write`, `wait_agent`, `job_output`, `terminal_read`, `terminal_send`, `browser_*`, `computer`, `generate_image`, `generate_video`, `generate_audio`, `mcp_tool_search` | none | none | `browser_*`, `computer`, `generate_image`, `generate_video`, `generate_audio`, `mcp_tool_search` |
 
 The rules of `repeatThresholds` each preset starts with:
 
-- LittleWhale, Unsloth Studio:
+- LittleWhale, Kilo Code:
 
   ```json
   [
-    {"count":2}
+    {"count":3}
   ]
   ```
 
@@ -173,11 +173,11 @@ The rules of `repeatThresholds` each preset starts with:
   ]
   ```
 
-- Kilo Code:
+- Unsloth Studio:
 
   ```json
   [
-    {"count":3}
+    {"count":2}
   ]
   ```
 

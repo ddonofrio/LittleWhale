@@ -7,7 +7,7 @@ import {
 
 const options = (over = {}) => ({ detection: "consecutive", action: "remind", thresholds: [3, 5, 8], forceFinalAfter: null, takeAwayAt: null, takeAwayFor: "until-another-tool", ignore: [], ...over });
 const unsloth = (over = {}) => options({ detection: "earlier-success", action: "skip", thresholds: [2], forceFinalAfter: 2, ...over });
-const littlewhale = (over = {}) => unsloth({ takeAwayAt: 3, ...over });
+const littlewhale = (over = {}) => options({ detection: "off", action: "remind", thresholds: [3], forceFinalAfter: null, takeAwayAt: 3, ...over });
 
 /** Run one call through the state: decide, and when it runs, record it as succeeded unless `failed`; the tools it gave back are kept as `returned`. */
 function run(state, tool, args, opts, { failed = false, callId = `c${Math.random()}`, shown } = {}) {
@@ -255,6 +255,18 @@ test("a tool allowed to repeat is never taken, and does not break the count of a
   assert.deepEqual(kinds(t, Array.from({ length: 5 }, () => ["todo_write", {}, true]), opts), ["run", "run", "run", "run", "run"]);
   assert.deepEqual(kinds(t, [MISSING, ["todo_write", {}, false], MISSING, MISSING], opts), ["run", "run", "run", "taken"]);
   assert.deepEqual(run(t.state, "todo_write", {}, opts).returned, ["read"], "running it is running another tool");
+});
+
+test("under littlewhale, a call identical to one that succeeded runs every time with no reminder, while a failing one is taken at the third", () => {
+  const t = turn();
+  const decisions = Array.from({ length: 10 }, () => {
+    const decision = run(t.state, "memory_write", { key: "plan", value: "v1" }, littlewhale());
+    t.next();
+    return decision;
+  });
+  assert.deepEqual(decisions.map((decision) => [decision.kind, decision.reminder]), Array.from({ length: 10 }, () => ["run", undefined]));
+  assert.equal(t.state.noops.size, 0);
+  assert.deepEqual(kinds(t, [MISSING, MISSING, MISSING], littlewhale()), ["run", "run", "taken"]);
 });
 
 test("with no limit no tool is taken, and the limit holds with repeat detection off", () => {

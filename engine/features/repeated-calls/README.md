@@ -2,19 +2,21 @@
 
 ## What it does
 
-Watches for an agent making the same tool call again, and then reminds the model, asks the user, or skips the call with a notice. Apart from that, when the same call keeps failing and is made again, the call is denied and its tool is taken from the agent for a while. Two calls are the same when the tool and its arguments are the same, whatever the order of the arguments' keys.
+Watches for an agent making the same tool call again, and then reminds the model, asks the user, or skips the call with a notice. Apart from that, and whether or not repeats are watched, when the same call keeps failing and is made again, the call is denied and its tool is taken from the agent for a while. Two calls are the same when the tool and its arguments are the same, whatever the order of the arguments' keys.
 
 ## How to use it
 
 | Option | Kind | `littlewhale` | `deepseek` | `kilo` | `unsloth` |
 |---|---|---|---|---|---|
-| `repeatDetection` | select `off` \| `consecutive` \| `earlier-success` | `earlier-success` | `consecutive` | `consecutive` | `earlier-success` |
-| `repeatAction` | select `remind` \| `ask` \| `skip` | `skip` | `remind` | `ask` | `skip` |
-| `repeatThresholds` | rules `{ count }`, each 2 to 1000 | `[2]` | `[3, 5, 8]` | `[3]` | `[2]` |
-| `repeatForceFinalAfter` | number 1 to 100, or no limit | 2 | no limit | no limit | 2 |
+| `repeatDetection` | select `off` \| `consecutive` \| `earlier-success` | `off` | `consecutive` | `consecutive` | `earlier-success` |
+| `repeatAction` | select `remind` \| `ask` \| `skip` | `remind` | `remind` | `ask` | `skip` |
+| `repeatThresholds` | rules `{ count }`, each 2 to 1000 | `[3]` | `[3, 5, 8]` | `[3]` | `[2]` |
+| `repeatForceFinalAfter` | number 1 to 100, or no limit | no limit | no limit | no limit | 2 |
 | `repeatFailedTakeAwayAt` | number 2 to 100, or no limit | 3 | no limit | no limit | no limit |
 | `repeatTakeAwayFor` | select `until-another-tool` \| `rest-of-turn` | `until-another-tool` | `until-another-tool` | `until-another-tool` | `until-another-tool` |
 | `repeatIgnore` | list of tool names, `*` a wildcard | `todo_write`, `wait_agent`, `job_output`, `terminal_read`, `terminal_send`, and Unsloth's list | none | none | `browser_*`, `computer`, `generate_image`, `generate_video`, `generate_audio`, `mcp_tool_search` |
+
+The first four options watch calls that repeat one that succeeded or the one just before; `repeatFailedTakeAwayAt` and `repeatTakeAwayFor` take a tool after the same call keeps failing; `repeatIgnore` holds for both. The two are separate: under `littlewhale`, `repeatDetection` is `off`, so a call identical to one that succeeded runs every time, however often it is made, with no notice, reminder, or record, and the one denial for repeating is the take-away at the third identical failing call. Its other values (`remind` at 3, no forced final answer) apply only if a person turns detection on, and even then never refuse a call that succeeded.
 
 ```js
 options: { "repeated-calls": { repeatDetection: "consecutive", repeatAction: "remind", repeatThresholds: [{ count: 3 }, { count: 5 }, { count: 8 }] } }
@@ -73,4 +75,4 @@ When skips reach `repeatForceFinalAfter`, the plugin writes a `plugin:littlewhal
 - The workspace tools are named here, not declared by their families. `read`, `glob`, and `grep` are added to Unsloth's list so that a file read again after an edit is read again, and the worktree tools because they change the folder the others work in.
 - Under `consecutive`, a call refused by a rule that decides before this one is not counted; DeepSeek Harness's own reminder counts it.
 - The rerun of a dropped result is unit-tested only: the engine does not yet drop tool results from an agent's messages.
-- `littlewhale` adds the terminal's polling tools and Unsloth's repeatable tools to the report's list of polling tools, so that terminal reads and keystrokes, browser and computer actions, and media generators are not skipped under `earlier-success`.
+- `littlewhale` adds the terminal's polling tools and Unsloth's repeatable tools to the report's list of polling tools, so that terminal reads and keystrokes, browser and computer actions, and media generators are never taken away for failing again, nor skipped or reminded when a person turns detection on.

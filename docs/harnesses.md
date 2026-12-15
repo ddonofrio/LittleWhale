@@ -112,7 +112,7 @@ What each group controls, feature by feature. The [option reference](../engine/d
 | Tool call repair | Fixes slightly wrong tool names, broken or cut arguments, missing call ids |
 | Output sanitizer | Rules that clean what the model writes before it is read: its text, a tool call's name, or its arguments, each by a pattern and its replacement; each change is recorded in the session. Set per agent; none in any preset |
 | Malformed call breaker | Ends a turn after too many invalid calls in a row |
-| Repeated tool calls | What happens when the same call is made again: a reminder, a question to you, or the call skipped. Apart from that, **Failing calls before the tool is taken away** (LittleWhale: 3, so a call that keeps failing runs twice and the third is denied) takes the tool from the agent, for as long as **How long a tool stays taken away** says: until it runs another tool, or for the rest of the turn |
+| Repeated tool calls | What happens when the same call is made again: a reminder, a question to you, or the call skipped. LittleWhale leaves **What counts as a repeat** Off, so a call that succeeded is never refused, however often it is made. Apart from that, and whatever that choice, **Failing calls before the tool is taken away** (LittleWhale: 3, so a call that keeps failing runs twice and the third is denied) takes the tool from the agent, for as long as **How long a tool stays taken away** says: until it runs another tool, or for the rest of the turn |
 | Tool result notes | Tells the model when a result will not change, or had no room |
 | Nudges | Nudges a model that announces an action without taking it, or whose call failed |
 

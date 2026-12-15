@@ -65,14 +65,14 @@
       "malformedCallLimit": 3
     },
     "repeated-calls": {
-      "repeatDetection": "earlier-success",
-      "repeatAction": "skip",
+      "repeatDetection": "off",
+      "repeatAction": "remind",
       "repeatThresholds": [
         {
-          "count": 2
+          "count": 3
         }
       ],
-      "repeatForceFinalAfter": 2,
+      "repeatForceFinalAfter": null,
       "repeatFailedTakeAwayAt": 3,
       "repeatTakeAwayFor": "until-another-tool",
       "repeatIgnore": [
