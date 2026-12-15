@@ -110,6 +110,69 @@ test("glob lists the files matching a pattern", async (t) => {
   assert.doesNotMatch(text, /README/);
 });
 
+test("glob in a folder with no file matching its pattern answers that no file was found, not an error", async (t) => {
+  covers(t, "tool.glob:empty");
+  const h = await harness(t, { agents: [{ tools: ["glob"] }], files: { "AGENTS.md": "rules" }, script: [call("glob", { pattern: "**/*.js" }), say("None.")] });
+  await h.send("Find the scripts.");
+  const result = h.lastToolResult();
+  assert.equal(result.error, false, result.text);
+  assert.equal(result.text, "No files found");
+});
+
+/**
+ * Run one grep call in a fresh folder and return its result.
+ * @param {import("node:test").TestContext} t
+ * @param {Record<string, string>} files
+ * @param {object} args
+ */
+async function grepIn(t, files, args) {
+  const h = await harness(t, { agents: [{ tools: ["grep"] }], files, script: [call("grep", args), say("Searched.")] });
+  await h.send("Search.");
+  return h.lastToolResult();
+}
+
+test("grep with a filter no file matches answers that no file matches it, not an error", async (t) => {
+  covers(t, "tool.grep:empty");
+  const result = await grepIn(t, { "AGENTS.md": "rules", "DEVELOPMENT.md": "how" }, { pattern: "3D|3d|3-d", include: "*.{html,js,ts}" });
+  assert.equal(result.error, false, result.text);
+  assert.equal(result.text, 'No file in the folder matches the filter "*.{html,js,ts}", so nothing was searched (hidden and git-ignored files are skipped).');
+});
+
+test("grep with a filter no file under its path matches names the path", async (t) => {
+  covers(t, "tool.grep:empty");
+  const result = await grepIn(t, { "src/notes.md": "3d", "page.html": "3d" }, { pattern: "3d", include: "*.html", path: "src" });
+  assert.equal(result.error, false, result.text);
+  assert.equal(result.text, 'No file in src matches the filter "*.html", so nothing was searched (hidden and git-ignored files are skipped).');
+});
+
+test("grep in an empty folder answers that there is no file to search, not an error", async (t) => {
+  covers(t, "tool.grep:empty");
+  const result = await grepIn(t, {}, { pattern: "anything" });
+  assert.equal(result.error, false, result.text);
+  assert.equal(result.text, "There is no file to search in the folder (hidden and git-ignored files are skipped).");
+});
+
+test("grep whose pattern matches nothing in files that exist answers no matches", async (t) => {
+  covers(t, "tool.grep:empty");
+  const result = await grepIn(t, { "a.js": "nothing here" }, { pattern: "needle", include: "*.js" });
+  assert.equal(result.error, false, result.text);
+  assert.equal(result.text, "No matches found");
+});
+
+test("grep with a pattern ripgrep cannot compile is a failure that gives the reason", async (t) => {
+  covers(t, "tool.grep:failure");
+  const result = await grepIn(t, { "a.js": "x" }, { pattern: "x[" });
+  assert.equal(result.error, true);
+  assert.match(result.text, /grep pattern rejected by ripgrep: .*regex parse error/s);
+});
+
+test("grep in a path that does not exist is a failure that names it", async (t) => {
+  covers(t, "tool.grep:failure");
+  const result = await grepIn(t, { "a.js": "x" }, { pattern: "x", include: "*.js", path: "missing" });
+  assert.equal(result.error, true);
+  assert.match(result.text, /grep search failed \(exit 2\): rg: missing: .*No such file or directory/);
+});
+
 test("grep finds the files containing a pattern", async (t) => {
   covers(t, "tool.grep:valid");
   const h = await harness(t, { agents: [{ tools: ["grep"] }], files: { "a.txt": "needle here", "b.txt": "nothing" }, script: [call("grep", { pattern: "needle" }), say("Found.")] });

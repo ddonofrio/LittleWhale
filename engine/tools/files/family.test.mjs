@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { problemsOfFamily } from "../../definition/options.mjs";
-import files from "./family.mjs";
+import files, { PLUGIN } from "./family.mjs";
 import askUser from "../ask-user/family.mjs";
 
 test("the files and ask-user families are sound declarations", () => {
@@ -18,6 +18,11 @@ test("an agent's file tools mount tool-fs with only those tools on", () => {
 test("glob or grep mounts tool-fs-search, and no tool-fs when no fs tool is asked for", () => {
   const out = files.compile({ tools: ["grep"] });
   assert.deepEqual(out.preset, [{ id: "tool-fs-search", name: "@deepseek-ai/dsh-tool-fs-search", config: { sampleOverCapGlobResults: false } }]);
+});
+
+test("grep mounts the root plugin that answers a search with no file to search, and glob alone does not", () => {
+  assert.deepEqual(files.compile({ tools: ["grep"] }).root, [{ id: "littlewhale-files", name: PLUGIN }]);
+  assert.equal(files.compile({ tools: ["glob"] }).root, undefined);
 });
 
 test("ask_user_question needs a client that answers questions", () => {
