@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { call, covers, harness, say, test, toolNames, toolResults } from "../testing/index.mjs";
 import { TOOL_ERROR_NUDGE } from "../features/nudges/rules.mjs";
-import { duplicateNotice } from "../features/repeated-calls/rules.mjs";
+import { duplicateNotice, takenNotice } from "../features/repeated-calls/rules.mjs";
 import { BUDGET_EXHAUSTED_NUDGE } from "../features/step-limit/rule.mjs";
 import { identicalResultNote } from "../features/tool-result-notes/rules.mjs";
 import { RECORD as SANITIZER_RECORD } from "../features/output-sanitizer/plugin.mjs";
@@ -28,10 +28,15 @@ const occurrences = (text, part) => text.split(part).length - 1;
 test("a failing call repeated three times gets the tool-error nudge each time, and the identical-result note once, both in the result", async (t) => {
   // nudges: a result that begins with an error is followed by the tool-error nudge, where noticePlacement says.
   // tool-result-notes: the third identical result in a row gets the note, where noticePlacement says.
-  // repeated-calls: a failed call is no earlier success, so under earlier-success the repeats run.
+  // repeated-calls: a failed call is no earlier success, so under earlier-success the repeats run; with no limit on
+  // failing calls, the third is not denied.
   covers(t, "nudges#error-nudge", "repeated-calls#failed-not-repeat", "tool-result-notes#identical-noted");
   const missing = call("read", { file_path: "missing.txt" });
-  const h = await whole(t, { agents: [{ tools: ["read"] }], script: [missing, missing, missing, say("The file does not exist.")] });
+  const h = await whole(t, {
+    agents: [{ tools: ["read"] }],
+    options: { "repeated-calls": { repeatFailedTakeAwayAt: null } },
+    script: [missing, missing, missing, say("The file does not exist.")],
+  });
   const answer = await h.send("Read missing.txt.");
   assert.equal(answer.text, "The file does not exist.");
   const results = lastResults(h);
@@ -47,6 +52,25 @@ test("a failing call repeated three times gets the tool-error nudge each time, a
   const own = first.slice(0, -TOOL_ERROR_NUDGE.length);
   assert.ok(third.startsWith(own), third);
   assert.equal(third.length, own.length + note.length + TOOL_ERROR_NUDGE.length);
+});
+
+test("a failing call made a third time is denied and takes its tool; denied again, two refused steps bring the final pass", async (t) => {
+  // repeated-calls: the 1st and 2nd identical failing reads run (with nudges' tool-error nudge), the 3rd is denied
+  // with the taken notice, a harness notice that gets no nudge, and so is the 4th, of a taken tool. tool-call-caps:
+  // those two steps had every call refused, maxFruitlessSteps (2), so the next request is step-limit's final pass;
+  // the denial is no skipped repeat, so repeated-calls itself forces nothing.
+  covers(t, "repeated-calls#failing-loop-taken", "nudges#notice-not-nudged", "tool-call-caps#fruitless-forces-final-pass");
+  const missing = call("read", { file_path: "index.html" });
+  const h = await whole(t, { agents: [{ tools: ["read", "glob"] }], script: [missing, missing, missing, missing, say("index.html does not exist yet.")] });
+  const answer = await h.send("Look at index.html.");
+  assert.equal(answer.text, "index.html does not exist yet.");
+  const [first, second, third, fourth] = lastResults(h);
+  assert.ok(first.endsWith(TOOL_ERROR_NUDGE), first);
+  assert.ok(second.startsWith("Error: cannot read"), second);
+  assert.equal(third, takenNotice("read", 3, "until-another-tool"));
+  assert.equal(fourth, takenNotice("read", 3, "until-another-tool"));
+  assert.deepEqual(h.requests().map((request) => request.body.tool_choice ?? null), [null, null, null, null, "none"]);
+  assert.equal(h.sessionEvents().filter((event) => event.type === "plugin:littlewhale/repeated-calls" && event.data.kind === "force-final").length, 0);
 });
 
 test("a repeated call skipped by repeated-calls does not use the step budget, and the budget still ends the turn with a final pass", async (t) => {

@@ -73,6 +73,8 @@
         }
       ],
       "repeatForceFinalAfter": 2,
+      "repeatFailedTakeAwayAt": null,
+      "repeatTakeAwayFor": "until-another-tool",
       "repeatIgnore": [
         "browser_*",
         "computer",

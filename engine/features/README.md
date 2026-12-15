@@ -46,7 +46,7 @@ The list below is written by `npm run docs` from what each feature declares (its
 | [`tool-call-repair/`](tool-call-repair/README.md) | Tool call repair | Tool names the model got slightly wrong, broken arguments, arguments cut off by the output limit, and missing call ids. |
 | [`output-sanitizer/`](output-sanitizer/README.md) | Output sanitizer | Rules that clean what a model writes before it is read: its text, a tool call's name, or its arguments. |
 | [`malformed-call-breaker/`](malformed-call-breaker/README.md) | Malformed call breaker | A turn ends after the model sends invalid tool arguments too many times in a row. |
-| [`repeated-calls/`](repeated-calls/README.md) | Repeated tool calls | What happens when an agent makes the same tool call again: a reminder, a question to the user, or the call skipped with a notice. |
+| [`repeated-calls/`](repeated-calls/README.md) | Repeated tool calls | What happens when an agent makes the same tool call again: a reminder, a question to the user, or the call skipped with a notice; and a tool taken away when the same call keeps failing. |
 | [`tool-result-notes/`](tool-result-notes/README.md) | Tool result notes | Telling the model that a tool's result will not change, or that a result had no room in the context window. |
 | [`nudges/`](nudges/README.md) | Nudges | Nudging a model that announces an action without taking it, or whose tool call failed, and where the harness's notices go. |
 

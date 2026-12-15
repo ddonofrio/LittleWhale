@@ -73,6 +73,8 @@
         }
       ],
       "repeatForceFinalAfter": null,
+      "repeatFailedTakeAwayAt": 3,
+      "repeatTakeAwayFor": "until-another-tool",
       "repeatIgnore": [
         "todo_write",
         "wait_agent",

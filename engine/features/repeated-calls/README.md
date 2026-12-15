@@ -2,7 +2,7 @@
 
 ## What it does
 
-Watches for an agent making the same tool call again, and then reminds the model, asks the user, or skips the call with a notice. Two calls are the same when the tool and its arguments are the same, whatever the order of the arguments' keys.
+Watches for an agent making the same tool call again, and then reminds the model, asks the user, or skips the call with a notice. Apart from that, when the same call keeps failing and is made again, the call is denied and its tool is taken from the agent for a while. Two calls are the same when the tool and its arguments are the same, whatever the order of the arguments' keys.
 
 ## How to use it
 
@@ -12,6 +12,8 @@ Watches for an agent making the same tool call again, and then reminds the model
 | `repeatAction` | select `remind` \| `ask` \| `skip` | `skip` | `remind` | `ask` | `skip` |
 | `repeatThresholds` | rules `{ count }`, each 2 to 1000 | `[2]` | `[3, 5, 8]` | `[3]` | `[2]` |
 | `repeatForceFinalAfter` | number 1 to 100, or no limit | 2 | no limit | no limit | 2 |
+| `repeatFailedTakeAwayAt` | number 2 to 100, or no limit | 3 | no limit | no limit | no limit |
+| `repeatTakeAwayFor` | select `until-another-tool` \| `rest-of-turn` | `until-another-tool` | `until-another-tool` | `until-another-tool` | `until-another-tool` |
 | `repeatIgnore` | list of tool names, `*` a wildcard | `todo_write`, `wait_agent`, `job_output`, `terminal_read`, `terminal_send`, and Unsloth's list | none | none | `browser_*`, `computer`, `generate_image`, `generate_video`, `generate_audio`, `mcp_tool_search` |
 
 ```js
@@ -33,22 +35,28 @@ Tools in `repeatIgnore` neither count nor break a run. Calls a program makes thr
 | `ask` | the first threshold and every count after it | The user is asked, through an `interaction` of kind `approval`. Allowed, the call runs. Refused, or with no client able to answer, it does not run and the turn ends `blocked` |
 | `skip` | the first threshold and every count after it | The call does not run; its result is the duplicate notice. After `repeatForceFinalAfter` skips of one call, the notice asks for the final answer, and the next request is the step limit's final pass |
 
+**A tool taken after failing calls.** Whatever `repeatDetection` is, `off` included, when an identical call failed every time it was executed in a row and is made the `repeatFailedTakeAwayAt`-th time, that call is denied and its tool is taken from the agent: at 3, the call runs twice and fails, and the third is denied. A failed call made again otherwise runs again, since a retry may be legitimate. Only executions count: a call refused before it ran (a permission or approval refusal, a tool cap, a skipped repeat, this rule's own denial) or one whose arguments its tool refused (`INVALID_ARGS`, the malformed-call breaker's) belongs to the rule that refused it, and neither adds to the count nor starts it over, so the two rules do not hide each other's loops; a model that alternates a refused call and a failing one still has the failing one taken, and steps of refused calls alone are `tool-call-caps.maxFruitlessSteps`'s. "In a row" is counted over the executed calls that are not in `repeatIgnore`: another call executed in between, a call that succeeds, or a user message starts the count over, and a tool in `repeatIgnore` is never taken. While a tool is taken, every call of it, with any arguments, is denied with the taken notice. Under `until-another-tool` the tool is back once a call of another tool is executed (one in `repeatIgnore` too); under `rest-of-turn` it is back at the next turn; under both, a user message or a new turn gives it back. The tools a request offers do not change, so the provider's cached prompt stays valid. A denial is not a skipped repeat: it does not count toward `repeatForceFinalAfter`. It is a refused call, so `tool-call-caps.maxFruitlessSteps` counts its step as one whose calls were all refused: with LittleWhale's values, a model that calls the taken tool again in the next step is brought to the final pass.
+
 The texts, from [`rules.mjs`](rules.mjs):
 
 - gentle reminder: `You are repeating the exact same tool call with identical arguments. Carefully analyze the previous result before calling again: if the task is not complete, try a different approach or different arguments instead of repeating the call.`
 - detailed reminder: `Repeated tool call detected:` then `- tool: read`, `- consecutive_calls: 5`, `- arguments: {"file_path":"a.txt"}` (at most 500 characters), then `The repeated calls are not making progress. Do not call this tool with these exact arguments again. Inspect the latest result and choose a different action, different arguments, or finish the task if enough evidence has been gathered.`
 - duplicate notice: `One earlier request to call tool 'read' in this batch was not executed because an identical call had already completed successfully and nothing has changed since, so its result above still holds. Do not repeat the same tool call. Answer from the results you have; call a different tool only if it would return information you do not have yet.` When the earlier result was dropped from the messages, the middle reads `but its result was dropped to save space; do not guess it.`; when the final answer is asked for, the end reads `Provide the final answer now without calling more tools.`
+- taken notice: `Tool 'read' is taken away: the same call of it failed 2 times in a row and was made again. This call was not run, and 'read' is not available until you use another tool. Use another tool, or answer with what you have.` Under `rest-of-turn`, `until you use another tool` reads `for the rest of this turn`; at a limit of 2, `failed 2 times in a row` reads `failed once`.
 - the approval's reason: `Continue after repeated failures: read was called 3 times in a row with the same input {"file_path":"a.txt"}. This keeps the session running despite repeated failures.`
 
 ## How it works
 
-[`plugin.mjs`](plugin.mjs) is mounted at the root, so it sees every agent; it is not mounted when detection is `off`. The rules keep one plain state object per agent ([`rules.mjs`](rules.mjs): `startStep`, `beforeCall`, `afterCall`).
+[`plugin.mjs`](plugin.mjs) is mounted at the root, so it sees every agent. The rules keep one plain state object per agent ([`rules.mjs`](rules.mjs): `startStep`, `beforeCall`, `afterCall`, `toolRan`).
 
 | Hook | What it does |
 |---|---|
 | `agent/pre-step` | Tells the state a step starts: a new turn starts the turn's records over, a user message among the new messages starts the run over. A turn whose repeat was refused at approval is ended here with `reject`, which DeepSeek Harness reports as `blocked` |
-| `tools/pre-execute` | Counts the call. A skip is a `deny` whose error info is `{ name: "LittleWhaleNotice", code: "DUPLICATE_CALL" }`. An ask lets the other rules decide first and, if they allow the call, returns `ask`, which DeepSeek Harness's approval channel sends to the host |
-| `tools/post-execute` | Gives a skip its notice as the whole result (DeepSeek Harness writes a refusal as `Error: …`; the notice is not worded as an error), notes a refused ask, records how a call that ran ended, and adds a reminder with [`withNotice`](../nudges/notices.mjs) |
+| `tools/pre-execute` | Counts the call. A skip is a `deny` whose error info is `{ name: "LittleWhaleNotice", code: "DUPLICATE_CALL" }`; a call of a taken tool, or the one that takes it, a `deny` with the code `TOOL_TAKEN_AWAY`. An ask lets the other rules decide first and, if they allow the call, returns `ask`, which DeepSeek Harness's approval channel sends to the host |
+| `tools/execute` | Notes that a call reached its tool, so that, under `until-another-tool`, it gives the other taken tools back |
+| `tools/post-execute` | Gives a skip or a denial of a taken tool its notice as the whole result (DeepSeek Harness writes a refusal as `Error: …`; the notice is not worded as an error), notes a refused ask, records how a call that ran ended, and adds a reminder with [`withNotice`](../nudges/notices.mjs) |
+
+The denial that takes a tool writes a `plugin:littlewhale/repeated-calls` record `{ kind: "take-away", tool, turn, count }`, and its return `{ kind: "give-back", tool, turn }`. The plugin is mounted when `repeatDetection` is not `off` or `repeatFailedTakeAwayAt` has a limit.
 
 When skips reach `repeatForceFinalAfter`, the plugin writes a `plugin:littlewhale/repeated-calls` record `{ kind: "force-final", tool, turn }` and calls `force(agent)` on the step-limit feature's `littlewhaleFinalPass` service, looked up when needed so that the plugin does not wait for it.
 

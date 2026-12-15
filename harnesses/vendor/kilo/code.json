@@ -58,6 +58,8 @@
         }
       ],
       "repeatForceFinalAfter": null,
+      "repeatFailedTakeAwayAt": null,
+      "repeatTakeAwayFor": "until-another-tool",
       "repeatIgnore": []
     },
     "tool-result-notes": {

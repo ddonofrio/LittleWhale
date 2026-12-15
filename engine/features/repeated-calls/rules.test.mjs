@@ -2,18 +2,39 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   afterCall, askText, beforeCall, callKey, canonicalArguments, detailedReminder, duplicateNotice, GENTLE_REMINDER, newState, previewArguments, startStep,
-  thresholdsOf, wildcard,
+  takenNotice, thresholdsOf, toolRan, wildcard,
 } from "./rules.mjs";
 
-const options = (over = {}) => ({ detection: "consecutive", action: "remind", thresholds: [3, 5, 8], forceFinalAfter: null, ignore: [], ...over });
+const options = (over = {}) => ({ detection: "consecutive", action: "remind", thresholds: [3, 5, 8], forceFinalAfter: null, takeAwayAt: null, takeAwayFor: "until-another-tool", ignore: [], ...over });
 const unsloth = (over = {}) => options({ detection: "earlier-success", action: "skip", thresholds: [2], forceFinalAfter: 2, ...over });
+const littlewhale = (over = {}) => unsloth({ takeAwayAt: 3, ...over });
 
-/** Run one call through the state: decide, and when it runs, record it as succeeded unless `failed`. */
+/** Run one call through the state: decide, and when it runs, record it as succeeded unless `failed`; the tools it gave back are kept as `returned`. */
 function run(state, tool, args, opts, { failed = false, callId = `c${Math.random()}`, shown } = {}) {
   const decision = beforeCall(state, { tool, args, options: opts, shown });
   if (decision.kind === "run" && decision.key) afterCall(state, { tool, key: decision.key, callId, failed });
+  if (decision.kind === "run") decision.returned = toolRan(state, { tool, key: decision.key, failed, options: opts });
   return decision;
 }
+
+/** A state at the first step of turn 1, and a function that starts its next step. */
+function turn() {
+  const state = newState();
+  let step = 1;
+  startStep(state, { turn: 1, step, userMessage: true });
+  return { state, next: () => startStep(state, { turn: 1, step: (step += 1), userMessage: false }) };
+}
+
+/** The kinds of a run of calls, each in a step of its own. */
+function kinds({ state, next }, calls, opts) {
+  return calls.map(([tool, args, failed]) => {
+    const decision = run(state, tool, args, opts, { failed });
+    next();
+    return decision.kind;
+  });
+}
+
+const MISSING = ["read", { file_path: "index.html" }, true];
 
 test("arguments that differ only in key order are the same call", () => {
   assert.equal(canonicalArguments({ b: 1, a: { d: 2, c: [{ y: 1, x: 2 }] } }), '{"a":{"c":[{"x":2,"y":1}],"d":2},"b":1}');
@@ -173,4 +194,97 @@ test("a new turn starts the earlier successes over; detection off and empty thre
   const empty = newState();
   startStep(empty, { turn: 1, step: 1, userMessage: true });
   for (let index = 0; index < 5; index += 1) assert.equal(run(empty, "read", {}, options({ thresholds: [] })).reminder, undefined);
+});
+
+test("the notice of a taken tool names it, says why, until when, and what to do now", () => {
+  assert.equal(
+    takenNotice("read", 3, "until-another-tool"),
+    "Tool 'read' is taken away: the same call of it failed 2 times in a row and was made again. This call was not run, and 'read' is not available until you use another tool. Use another tool, or answer with what you have.",
+  );
+  assert.equal(
+    takenNotice("read", 3, "rest-of-turn"),
+    "Tool 'read' is taken away: the same call of it failed 2 times in a row and was made again. This call was not run, and 'read' is not available for the rest of this turn. Use another tool, or answer with what you have.",
+  );
+  assert.match(takenNotice("bash", 2, "until-another-tool"), /failed once and was made again/);
+});
+
+test("with the limit at 3, an identical failing call runs twice and the third is denied and takes the tool", () => {
+  const t = turn();
+  assert.deepEqual(kinds(t, [MISSING, MISSING], littlewhale()), ["run", "run"]);
+  const denied = run(t.state, ...MISSING.slice(0, 2), littlewhale());
+  assert.deepEqual(denied, { kind: "taken", key: callKey("read", { file_path: "index.html" }), notice: takenNotice("read", 3, "until-another-tool"), count: 3, first: true });
+  assert.equal(t.state.noops.size, 0, "a denial is not a skipped repeat");
+  const other = run(t.state, "read", { file_path: "a.txt" }, littlewhale());
+  assert.equal(other.kind, "taken", "any call of the taken tool is denied");
+  assert.equal(other.first, false);
+  assert.equal(other.notice, takenNotice("read", 3, "until-another-tool"));
+});
+
+test("a call of another tool that runs gives the tool back, and the count starts over", () => {
+  const t = turn();
+  kinds(t, [MISSING, MISSING, MISSING], littlewhale());
+  const glob = run(t.state, "glob", { pattern: "*" }, littlewhale());
+  assert.deepEqual(glob.returned, ["read"]);
+  t.next();
+  assert.deepEqual(kinds(t, [MISSING, MISSING, MISSING], littlewhale()), ["run", "run", "taken"]);
+});
+
+test("under rest-of-turn, another tool does not give the tool back; the next turn does", () => {
+  const t = turn();
+  const opts = littlewhale({ takeAwayFor: "rest-of-turn" });
+  kinds(t, [MISSING, MISSING, MISSING, ["glob", { pattern: "*" }, false]], opts);
+  assert.equal(run(t.state, "read", { file_path: "a.txt" }, opts).kind, "taken");
+  assert.deepEqual(startStep(t.state, { turn: 2, step: 1, userMessage: false }), ["read"]);
+  assert.equal(run(t.state, ...MISSING.slice(0, 2), opts, { failed: true }).kind, "run");
+});
+
+test("another call in between, a success, or a user message starts the count over", () => {
+  const between = turn();
+  assert.deepEqual(kinds(between, [MISSING, MISSING, ["grep", { pattern: "x" }, false], MISSING, MISSING], littlewhale()), ["run", "run", "run", "run", "run"]);
+  const success = turn();
+  assert.deepEqual(kinds(success, [["bash", { command: "make" }, true], ["bash", { command: "make" }, false], ["bash", { command: "make" }, true], ["bash", { command: "make" }, true]], littlewhale({ detection: "consecutive", action: "remind" })), ["run", "run", "run", "run"]);
+  const message = turn();
+  kinds(message, [MISSING, MISSING, MISSING], littlewhale());
+  assert.deepEqual(startStep(message.state, { turn: 1, step: 9, userMessage: true }), ["read"]);
+  assert.deepEqual(kinds(message, [MISSING, MISSING], littlewhale()), ["run", "run"]);
+});
+
+test("a tool allowed to repeat is never taken, and does not break the count of another call", () => {
+  const t = turn();
+  const opts = littlewhale({ ignore: [wildcard("todo_write")] });
+  assert.deepEqual(kinds(t, Array.from({ length: 5 }, () => ["todo_write", {}, true]), opts), ["run", "run", "run", "run", "run"]);
+  assert.deepEqual(kinds(t, [MISSING, ["todo_write", {}, false], MISSING, MISSING], opts), ["run", "run", "run", "taken"]);
+  assert.deepEqual(run(t.state, "todo_write", {}, opts).returned, ["read"], "running it is running another tool");
+});
+
+test("with no limit no tool is taken, and the limit holds with repeat detection off", () => {
+  const unlimited = turn();
+  assert.deepEqual(kinds(unlimited, Array.from({ length: 6 }, () => MISSING), littlewhale({ takeAwayAt: null })), ["run", "run", "run", "run", "run", "run"]);
+  const off = turn();
+  assert.deepEqual(kinds(off, [MISSING, MISSING, MISSING], littlewhale({ detection: "off" })), ["run", "run", "taken"]);
+  const two = turn();
+  assert.deepEqual(kinds(two, [MISSING, MISSING], littlewhale({ takeAwayAt: 2 })), ["run", "taken"]);
+});
+
+test("under earlier-success, a failed call made again runs again", () => {
+  const t = turn();
+  assert.deepEqual(kinds(t, [["read", { file_path: "x" }, true], ["read", { file_path: "x" }, true]], unsloth()), ["run", "run"]);
+});
+
+test("a call refused before it ran neither adds to the failing count nor starts it over", () => {
+  const t = turn();
+  const refused = () => {
+    // Refused by another rule before it ran: decided, never executed.
+    assert.equal(beforeCall(t.state, { tool: "read", args: { path: "a.txt" }, options: littlewhale() }).kind, "run");
+    t.next();
+  };
+  for (let index = 0; index < 5; index += 1) refused();
+  assert.equal(t.state.failing, null, "refused calls are not failures");
+  run(t.state, ...MISSING.slice(0, 2), littlewhale(), { failed: true });
+  t.next();
+  refused();
+  run(t.state, ...MISSING.slice(0, 2), littlewhale(), { failed: true });
+  t.next();
+  refused();
+  assert.equal(run(t.state, ...MISSING.slice(0, 2), littlewhale()).kind, "taken", "the refused calls in between did not break the count");
 });

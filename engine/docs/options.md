@@ -2,7 +2,7 @@
 
 # Options
 
-The harness has 88 features with 290 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
+The harness has 88 features with 292 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
 
 | Preset | What it is |
 |---|---|
@@ -141,7 +141,7 @@ A turn ends after the model sends invalid tool arguments too many times in a row
 
 ### Repeated tool calls (`repeated-calls`)
 
-What happens when an agent makes the same tool call again: a reminder, a question to the user, or the call skipped with a notice. [README](../features/repeated-calls/README.md)
+What happens when an agent makes the same tool call again: a reminder, a question to the user, or the call skipped with a notice; and a tool taken away when the same call keeps failing. [README](../features/repeated-calls/README.md)
 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
@@ -149,6 +149,8 @@ What happens when an agent makes the same tool call again: a reminder, a questio
 | What happens to a repeat | `repeatAction` | select: `remind` (Remind), `ask` (Ask the user), `skip` (Skip) |  | `skip` | `remind` | `ask` | `skip` |
 | Thresholds | `repeatThresholds` | rules, each with `count`; at most 16 |  | 1 rule (below) | 3 rules (below) | 1 rule (below) | 1 rule (below) |
 | Skips before the final answer | `repeatForceFinalAfter` | number: 1 to 100, or no limit |  | 2 | no limit | no limit | 2 |
+| Failing calls before the tool is taken away | `repeatFailedTakeAwayAt` | number: 2 to 100, or no limit |  | 3 | no limit | no limit | no limit |
+| How long a tool stays taken away | `repeatTakeAwayFor` | select: `until-another-tool` (Until another tool runs), `rest-of-turn` (For the rest of the turn) |  | `until-another-tool` | `until-another-tool` | `until-another-tool` | `until-another-tool` |
 | Tools allowed to repeat | `repeatIgnore` | list of text, at most 64 items |  | `todo_write`, `wait_agent`, `job_output`, `terminal_read`, `terminal_send`, `browser_*`, `computer`, `generate_image`, `generate_video`, `generate_audio`, `mcp_tool_search` | none | none | `browser_*`, `computer`, `generate_image`, `generate_video`, `generate_audio`, `mcp_tool_search` |
 
 The rules of `repeatThresholds` each preset starts with:

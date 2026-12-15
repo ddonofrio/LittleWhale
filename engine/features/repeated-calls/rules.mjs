@@ -2,8 +2,12 @@
 // plus its arguments with every object's keys sorted. `consecutive` counts a run of identical calls (a user message
 // starts it over); `earlier-success` counts calls whose identical twin already succeeded in this turn, where new
 // work in the environment makes earlier results of workspace tools stale. At the thresholds, `remind` lets the
-// call run and adds a reminder, `ask` asks the user, and `skip` answers with a notice instead of running it. The
-// state is a plain object per agent that these functions read and change; plugin.mjs keeps one per agent and
+// call run and adds a reminder, `ask` asks the user, and `skip` answers with a notice instead of running it. Apart
+// from those, and whatever `repeatDetection` is, an identical call whose last `takeAwayAt - 1` executions in a row
+// failed and that is made again is denied, and its tool is taken from the agent until a call of another tool is
+// executed, or for the rest of the turn: every call of the tool is denied meanwhile. Only executions count: a call
+// refused before it ran (by any rule, this one included) belongs to the rule that refused it, and neither adds to the
+// count nor starts it over. The state is a plain object per agent that these functions read and change; plugin.mjs keeps one per agent and
 // applies the decisions through the tool pipeline's hooks.
 //
 // Ported texts and algorithms:
@@ -21,6 +25,9 @@ export const DETECTIONS = ["off", "consecutive", "earlier-success"];
 
 /** The values of `repeatAction`. */
 export const ACTIONS = ["remind", "ask", "skip"];
+
+/** The values of `repeatTakeAwayFor`: how long a tool taken after failing calls stays taken. */
+export const TAKE_AWAY_SPANS = ["until-another-tool", "rest-of-turn"];
 
 /** The longest canonical arguments the detailed reminder quotes (DeepSeek Harness's `argumentsPreviewChars` default). */
 export const ARGUMENTS_PREVIEW_CHARS = 500;
@@ -78,6 +85,20 @@ export function duplicateNotice(tool, { final = false, resultShown = true } = {}
     : "Answer from the results you have; call a different tool only if it would return information you do not have yet.";
   const resultNote = resultShown ? "so its result above still holds. Do not repeat the same tool call." : "but its result was dropped to save space; do not guess it.";
   return `One earlier request to call tool '${tool}' in this batch was not executed because an identical call had already completed successfully and nothing has changed since, ${resultNote} ${followUp}`;
+}
+
+/**
+ * The result of a call denied because its tool is taken away, the call that took it included: the tool, why it was
+ * taken, until when, and what to do now.
+ * @param {string} tool
+ * @param {number} count  the identical calls in a row that took it, the denied one included
+ * @param {"until-another-tool" | "rest-of-turn"} span
+ * @returns {string}
+ */
+export function takenNotice(tool, count, span) {
+  const failures = count - 1 === 1 ? "once" : `${count - 1} times in a row`;
+  const until = span === "rest-of-turn" ? "for the rest of this turn" : "until you use another tool";
+  return `Tool '${tool}' is taken away: the same call of it failed ${failures} and was made again. This call was not run, and '${tool}' is not available ${until}. Use another tool, or answer with what you have.`;
 }
 
 /**
@@ -171,6 +192,8 @@ export function thresholdsOf(rows) {
  * @property {"remind" | "ask" | "skip"} action
  * @property {number[]} thresholds  ascending
  * @property {number | null} forceFinalAfter  no-op notices for one call before the final answer is asked for; null never
+ * @property {number | null} takeAwayAt  the identical call, after the ones before it in a row all failed, that is denied and takes its tool; null never
+ * @property {"until-another-tool" | "rest-of-turn"} takeAwayFor  how long the tool stays taken
  * @property {RegExp[]} ignore
  */
 
@@ -196,22 +219,35 @@ export function newState() {
     /** No-op notices by key, and whether the final answer was asked for. */
     noops: new Map(),
     forcedFinal: false,
+    /** The identical call whose executions failed in a row, with its tool and how many; null after a success or another call executed. */
+    failing: null,
+    /** The tools taken away, with the count that took each. */
+    taken: new Map(),
   };
 }
 
 /**
- * Tell the state a step starts. A new turn starts the turn's records over; a user message among the step's new
- * messages starts the consecutive chain over.
+ * Tell the state a step starts. A new turn starts the turn's records over and gives the taken tools back, starting
+ * over the count of a failing call whose tool was taken; a user message among the step's new messages starts the
+ * consecutive chain and the failing count over, and gives the taken tools back.
  * @param {object} state
  * @param {{ turn: number, step: number, userMessage: boolean }} input
+ * @returns {string[]}  the tools given back
  */
 export function startStep(state, { turn, step, userMessage }) {
+  const back = [...state.taken.keys()];
   if (state.turn !== turn) {
-    Object.assign(state, { ...newState(), chain: state.chain, turn });
+    const failing = state.failing && !state.taken.has(state.failing.tool) ? state.failing : null;
+    Object.assign(state, { ...newState(), chain: state.chain, failing, turn });
   }
   state.step = step;
   state.batch = new Set();
-  if (userMessage) state.chain = null;
+  if (userMessage) {
+    state.chain = null;
+    state.failing = null;
+    state.taken = new Map();
+  }
+  return back.filter((tool) => !state.taken.has(tool));
 }
 
 /**
@@ -233,11 +269,24 @@ export function isIgnored(tool, options) {
  * @param {RepeatOptions} input.options
  * @param {(callId: string) => boolean} [input.shown]  whether a call's result is still in the agent's messages; true by default
  * @returns {{ kind: "run", key?: string, reminder?: string } | { kind: "ask", key: string, reason: string } |
- *   { kind: "skip", key: string, notice: string, forceFinal: boolean }}
+ *   { kind: "skip", key: string, notice: string, forceFinal: boolean } |
+ *   { kind: "taken", key: string, notice: string, count: number, first: boolean }}  `taken`: denied because the tool
+ *   is taken away; `first` when this call took it
  */
 export function beforeCall(state, { tool, args, options, shown = () => true }) {
-  if (options.detection === "off" || isIgnored(tool, options)) return { kind: "run" };
+  const takeAwayAt = options.takeAwayAt ?? null;
+  if (isIgnored(tool, options) || (options.detection === "off" && takeAwayAt === null)) return { kind: "run" };
   const key = callKey(tool, args);
+  const span = options.takeAwayFor ?? "until-another-tool";
+  const taken = state.taken.get(tool);
+  if (taken !== undefined) return { kind: "taken", key, notice: takenNotice(tool, taken, span), count: taken, first: false };
+  if (takeAwayAt !== null && state.failing?.key === key && state.failing.count >= takeAwayAt - 1) {
+    const count = state.failing.count + 1;
+    state.taken.set(tool, count);
+    state.failing = null;
+    return { kind: "taken", key, notice: takenNotice(tool, count, span), count, first: true };
+  }
+  if (options.detection === "off") return { kind: "run", key };
   const canonical = canonicalArguments(args);
   let count;
   let earlierCall = null;
@@ -288,6 +337,24 @@ function skip(state, { key, tool, resultShown, count, options }) {
 }
 
 /**
+ * Tell the state a call was executed (it reached its tool, whatever the tool; a call refused before it ran is never
+ * told): its failure extends the failing count of its call, its success or another call's execution ends it, and a
+ * tool allowed to repeat (no `key`) leaves it as it is. Under `until-another-tool`, the tools taken away other than
+ * this one are given back.
+ * @param {object} state
+ * @param {{ tool: string, key?: string, failed: boolean, options: RepeatOptions }} input  `key`: the call's, absent
+ *   for a tool allowed to repeat
+ * @returns {string[]}  the tools given back
+ */
+export function toolRan(state, { tool, key, failed, options }) {
+  if (key !== undefined) state.failing = failed ? { key, tool, count: state.failing?.key === key ? state.failing.count + 1 : 1 } : null;
+  if ((options.takeAwayFor ?? "until-another-tool") !== "until-another-tool") return [];
+  const back = [...state.taken.keys()].filter((taken) => taken !== tool);
+  for (const taken of back) state.taken.delete(taken);
+  return back;
+}
+
+/**
  * Tell the state a call ran (it was not skipped or refused before running), with its outcome: the consecutive chain
  * remembers its call id; a success becomes an earlier success; new work in the environment makes earlier successes
  * of workspace tools stale (Unsloth's `record_result`).
@@ -309,8 +376,9 @@ export function afterCall(state, { tool, key, callId, failed }) {
     }
     state.novelAt.set(key, state.novel);
   }
-  if (failed) return;
-  const success = state.successes.get(key);
-  if (success) success.callId = callId;
-  else state.successes.set(key, { count: 1, callId, tool, reran: false });
+  if (!failed) {
+    const success = state.successes.get(key);
+    if (success) success.callId = callId;
+    else state.successes.set(key, { count: 1, callId, tool, reran: false });
+  }
 }

@@ -2,8 +2,9 @@
 // Kilo Code's doom-loop question (allowed, refused, nobody to answer), Unsloth Studio's skip with its staleness and
 // final-answer rules, the tools allowed to repeat, and the presets that set each.
 import assert from "node:assert/strict";
-import { call, calls, covers, harness, say, test, toolResults } from "../../../testing/index.mjs";
-import { duplicateNotice, GENTLE_REMINDER } from "../rules.mjs";
+import { call, calls, covers, harness, say, test, toolNames, toolResults } from "../../../testing/index.mjs";
+import { BREAKER_CODE, breakerText } from "../../malformed-call-breaker/rule.mjs";
+import { duplicateNotice, GENTLE_REMINDER, takenNotice } from "../rules.mjs";
 
 const READ_A = call("read", { file_path: "a.txt" });
 const FILES = { "a.txt": "alpha\n", "b.txt": "bravo\n" };
@@ -13,6 +14,12 @@ const WITH_PLACEMENT = ["repeated-calls", "nudges"];
 
 /** The features of a test whose skips force the final pass, which step-limit runs. */
 const WITH_FINAL_PASS = ["repeated-calls", "step-limit"];
+
+/** A read of a file that does not exist. */
+const READ_MISSING = call("read", { file_path: "index.html" });
+
+/** The records this feature wrote of a kind. */
+const recordsOf = (h, kind) => h.sessionEvents().filter((event) => event.type === "plugin:littlewhale/repeated-calls" && event.data.kind === kind).map((event) => event.data);
 
 /** A harness whose lead has the file tools and runs the script, with repeated-calls alone unless the spec names more. */
 const lead = (t, script, spec = {}) => harness(t, { features: ["repeated-calls"], agents: [{ tools: ["read", "glob", "grep", "edit", "bash"] }], files: FILES, script, ...spec });
@@ -112,7 +119,7 @@ test("under littlewhale, a repeat of a successful read is skipped", async (t) =>
   assert.match(lastResults(h)[1], /^One earlier request to call tool 'read' in this batch was not executed/);
 });
 
-test("a failed earlier call does not make a later identical call a repeat", async (t) => {
+test("under earlier-success, a failed call made again runs again", async (t) => {
   covers(t, "repeated-calls#failed-not-repeat");
   const missing = call("read", { file_path: "missing.txt" });
   const h = await lead(t, [missing, missing, say("Done.")]);
@@ -227,4 +234,125 @@ test("with no thresholds, identical calls get no reminder", async (t) => {
   const h = await lead(t, [READ_A, READ_A, READ_A, say("Done.")], { preset: "deepseek", options: { "repeated-calls": { repeatThresholds: [] } } });
   await h.send("Read a.txt.");
   assert.ok(h.requests().every((request) => kindOf(noticesAfterLastResult(request)) === null));
+});
+
+test("under littlewhale, a read of a missing file runs twice, the third is denied and takes read until another tool runs", async (t) => {
+  covers(t, "repeated-calls#failing-loop-taken", "repeated-calls.repeatFailedTakeAwayAt:typical", "repeated-calls.repeatTakeAwayFor:until-another-tool", "preset:littlewhale");
+  const script = [READ_MISSING, READ_MISSING, READ_MISSING, READ_A, call("glob", { pattern: "*.txt" }), READ_A, say("a.txt says alpha.")];
+  const h = await lead(t, script, { preset: "littlewhale" });
+  const answer = await h.send("Look at index.html.");
+  assert.equal(answer.text, "a.txt says alpha.");
+  const [first, second, third, other, glob, read] = lastResults(h);
+  assert.match(first, /^Error: cannot read ".*index\.html": not found/);
+  assert.match(second, /^Error: cannot read ".*index\.html": not found/, "a failed call made again runs again");
+  assert.equal(third, takenNotice("read", 3, "until-another-tool"));
+  assert.equal(other, takenNotice("read", 3, "until-another-tool"), "a read with other arguments is denied too");
+  assert.match(glob, /a\.txt/);
+  assert.match(read, /alpha/, "after another tool ran, read is back");
+  assert.deepEqual(recordsOf(h, "take-away"), [{ kind: "take-away", tool: "read", turn: 1, count: 3 }]);
+  assert.deepEqual(recordsOf(h, "give-back"), [{ kind: "give-back", tool: "read", turn: 1 }]);
+  assert.ok(h.requests().every((request) => toolNames(request).includes("read")), "the tools a request offers do not change");
+});
+
+test("another call between two identical failing calls starts the count over", async (t) => {
+  covers(t, "repeated-calls#failing-chain-broken");
+  const h = await lead(t, [READ_MISSING, READ_MISSING, call("glob", { pattern: "*.txt" }), READ_MISSING, READ_MISSING, say("Done.")], { preset: "littlewhale" });
+  await h.send("Look at index.html.");
+  const results = lastResults(h);
+  for (const index of [0, 1, 3, 4]) assert.match(results[index], /^Error: cannot read/);
+  assert.deepEqual(recordsOf(h, "take-away"), []);
+});
+
+test("a user message starts the count over and gives a taken tool back", async (t) => {
+  covers(t, "repeated-calls#failing-user-message");
+  const h = await lead(t, [READ_MISSING, READ_MISSING, READ_MISSING, say("It is missing."), READ_MISSING, READ_MISSING, say("Still missing.")], { preset: "littlewhale" });
+  await h.send("Look at index.html.");
+  await h.send("Try again.");
+  assert.equal(lastResults(h)[2], takenNotice("read", 3, "until-another-tool"));
+  // Requests 5 and 6 carry the results of the second turn's two reads: both ran.
+  for (const request of h.requests().slice(5, 7)) assert.match(toolResults(request).at(-1).text, /^Error: cannot read/);
+  assert.deepEqual(recordsOf(h, "give-back").map((record) => record.tool), ["read"]);
+});
+
+test("under rest-of-turn, another tool does not give the taken tool back, and the next turn does", async (t) => {
+  covers(t, "repeated-calls#taken-rest-of-turn", "repeated-calls.repeatTakeAwayFor:rest-of-turn");
+  const script = [READ_MISSING, READ_MISSING, READ_MISSING, call("glob", { pattern: "*.txt" }), READ_A, say("No index.html."), READ_A, say("Alpha.")];
+  const h = await lead(t, script, { preset: "littlewhale", options: { "repeated-calls": { repeatTakeAwayFor: "rest-of-turn" } } });
+  await h.send("Look at index.html.");
+  const answer = await h.send("Read a.txt.");
+  assert.equal(answer.text, "Alpha.");
+  const results = lastResults(h);
+  assert.equal(results[2], takenNotice("read", 3, "rest-of-turn"));
+  assert.equal(results[4], takenNotice("read", 3, "rest-of-turn"), "after glob, read is still taken");
+  assert.match(toolResults(h.requests().at(-1)).at(-1).text, /alpha/, "the next turn gives it back");
+});
+
+test("a tool allowed to repeat is never denied for failing again and again", async (t) => {
+  covers(t, "repeated-calls#ignored-never-taken");
+  const h = await lead(t, [READ_MISSING, READ_MISSING, READ_MISSING, READ_MISSING, say("Done.")], { preset: "littlewhale", options: { "repeated-calls": { repeatIgnore: ["read"] } } });
+  await h.send("Look at index.html.");
+  for (const text of lastResults(h).slice(0, 4)) assert.match(text, /^Error: cannot read/);
+  assert.deepEqual(recordsOf(h, "take-away"), []);
+});
+
+test("with no limit, a failing call made again and again always runs", async (t) => {
+  covers(t, "repeated-calls.repeatFailedTakeAwayAt:unlimited");
+  const h = await lead(t, [READ_MISSING, READ_MISSING, READ_MISSING, READ_MISSING, say("Done.")], { preset: "littlewhale", options: { "repeated-calls": { repeatFailedTakeAwayAt: null } } });
+  await h.send("Look at index.html.");
+  for (const text of lastResults(h).slice(0, 4)) assert.match(text, /^Error: cannot read/);
+});
+
+test("with the limit at 2, the call runs once and the second is denied", async (t) => {
+  covers(t, "repeated-calls.repeatFailedTakeAwayAt:min");
+  const h = await lead(t, [READ_MISSING, READ_MISSING, say("Done.")], { preset: "littlewhale", options: { "repeated-calls": { repeatFailedTakeAwayAt: 2 } } });
+  await h.send("Look at index.html.");
+  assert.equal(lastResults(h)[1], takenNotice("read", 2, "until-another-tool"));
+});
+
+test("with the limit at 100, ten failing calls in a row all run", async (t) => {
+  covers(t, "repeated-calls.repeatFailedTakeAwayAt:max");
+  const h = await lead(t, [...Array.from({ length: 10 }, () => READ_MISSING), say("Done.")], { preset: "littlewhale", options: { "repeated-calls": { repeatFailedTakeAwayAt: 100 } } });
+  await h.send("Look at index.html.");
+  for (const text of lastResults(h).slice(0, 10)) assert.match(text, /^Error: cannot read/);
+});
+
+test("with detection off, a failing call is still taken at the limit, and a successful repeat runs", async (t) => {
+  covers(t, "repeated-calls#failing-loop-taken");
+  const h = await lead(t, [READ_A, READ_A, READ_MISSING, READ_MISSING, READ_MISSING, say("Done.")], { preset: "littlewhale", options: { "repeated-calls": { repeatDetection: "off" } } });
+  await h.send("Look.");
+  const results = lastResults(h);
+  assert.match(results[1], /alpha/);
+  assert.equal(results[4], takenNotice("read", 3, "until-another-tool"));
+});
+
+test("a successful read made again is still skipped with the duplicate notice under littlewhale", async (t) => {
+  covers(t, "repeated-calls#skip-earlier-success");
+  const h = await lead(t, [READ_A, READ_A, READ_A, say("Done.")], { preset: "littlewhale", options: { "repeated-calls": { repeatForceFinalAfter: null } } });
+  await h.send("Read a.txt.");
+  const results = lastResults(h);
+  assert.equal(results[1], duplicateNotice("read"));
+  assert.equal(results[2], duplicateNotice("read"));
+  assert.deepEqual(recordsOf(h, "take-away"), []);
+});
+
+test("the denial that takes a tool does not force the final pass", async (t) => {
+  covers(t, "repeated-calls#taken-not-final");
+  const h = await lead(t, [READ_MISSING, READ_MISSING, READ_MISSING, call("glob", { pattern: "*.txt" }), say("Done.")], { preset: "littlewhale", features: WITH_FINAL_PASS });
+  const answer = await h.send("Look at index.html.");
+  assert.equal(answer.text, "Done.");
+  assert.deepEqual(h.requests().map((request) => request.body.tool_choice ?? null), [null, null, null, null, null]);
+  assert.deepEqual(recordsOf(h, "force-final"), []);
+});
+
+test("identical calls with invalid arguments are left to the malformed-call breaker, which ends the turn at its limit", async (t) => {
+  covers(t, "repeated-calls#refused-left-to-their-rule");
+  const bad = call("read", { path: "a.txt" });
+  const h = await lead(t, [bad, bad, bad, bad, bad, say("Not reached.")], { preset: "littlewhale", features: ["repeated-calls", "malformed-call-breaker"] });
+  const answer = await h.send("Read a.txt.");
+  assert.equal(answer.error, true);
+  assert.equal(h.requests().length, 3);
+  const reason = h.sessionEvents().findLast((event) => event.type === "turn/end").data.reason;
+  assert.equal(reason.error.code, BREAKER_CODE);
+  assert.equal(reason.error.message, breakerText("read", 3));
+  assert.deepEqual(recordsOf(h, "take-away"), []);
 });

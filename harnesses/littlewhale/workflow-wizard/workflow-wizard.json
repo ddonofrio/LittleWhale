@@ -14,7 +14,7 @@
     "tool-call-repair": {"repairToolNames": "off", "repairArguments": "fail-turn"},
     "output-sanitizer": {"rules":[]},
     "malformed-call-breaker": {"malformedCallLimit": null},
-    "repeated-calls": {"repeatDetection": "consecutive", "repeatAction": "remind", "repeatThresholds": [{"count": 3},{"count": 5},{"count": 8}], "repeatForceFinalAfter": null, "repeatIgnore": []},
+    "repeated-calls": {"repeatDetection": "consecutive", "repeatAction": "remind", "repeatThresholds": [{"count": 3},{"count": 5},{"count": 8}], "repeatForceFinalAfter": null, "repeatFailedTakeAwayAt": 3, "repeatTakeAwayFor": "until-another-tool", "repeatIgnore": []},
     "tool-result-notes": {"identicalResultLimit": null, "noRoomNote": false},
     "nudges": {"actNudge": true, "toolErrorNudge": false, "noticePlacement": "user-message"},
     "sampling": {"samplingDefaults": "none", "temperature": null, "topP": null, "topK": null, "minP": null, "presencePenalty": null, "frequencyPenalty": null, "repetitionPenalty": null},
