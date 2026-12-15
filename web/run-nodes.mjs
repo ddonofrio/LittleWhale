@@ -116,7 +116,7 @@ const CLOSED_WHILE_OPENING = "The run's harnesses were closed while this one ope
  * @param {(run: object, attachment: object) => Promise<{data?: string, text?: string} | null>} [options.readAttachment]
  *   the content of a message's attachment: an image's base64 data, a file's text
  * @param {(scheduleId: string) => {id: string, title: string} | null} [options.scheduleOf]  a schedule's title, by id
- * @param {{declarations: (run: object) => Promise<object[]>, answer: (run: object, nodeId: string, call: object) => Promise<{text: string, isError: boolean}>} | null} [options.clientTools]
+ * @param {{declarations: (run: object) => Promise<object[]>, answer: (run: object, nodeId: string, call: object) => Promise<{text: string, isError: boolean, finalAnswer?: boolean}>} | null} [options.clientTools]
  *   the tools a run a board launched offers its team (board-tools.mjs): declared when its node opens, and each call,
  *   an interaction of kind `tool`, answered here, never shown to the user
  */
@@ -366,7 +366,7 @@ export function createRunNodes({
         toolCalls.add(interaction.id);
         (async () => {
           const result = clientTools && run.board ? await clientTools.answer(run, workflowNode.id, interaction) : { text: "This run offers no client tools.", isError: true };
-          node.answer(interaction.id, { text: result.text, error: result.isError === true });
+          node.answer(interaction.id, { text: result.text, error: result.isError === true, ...(result.finalAnswer === true ? { finalAnswer: true } : {}) });
         })().catch((error) => console.error("LittleWhale: could not answer a tool call.", error));
         return;
       }

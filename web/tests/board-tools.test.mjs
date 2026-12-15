@@ -161,9 +161,12 @@ test("ticket_finish: approve, reopen, and cancel are the creator's; each refusal
   await s.act({ type: "create", actor: "architect", working: "T-1", ticketType: "design", title: "Check the search page", description: "Look at it." });
   await s.act({ type: "take", actor: "designer", ticket: "T-4" });
   assert.equal((await s.call(s.runOf("designer", "T-4"), "ticket_finish", { verdict: "advance" })).isError, false);
-  const approved = await s.call(s.runOf("architect", "T-4"), "ticket_finish", { verdict: "approve", note: "Good." });
+  const approver = s.runOf("architect", "T-4");
+  const approved = await s.call(approver, "ticket_finish", { verdict: "approve", note: "Good." });
   assert.equal(approved.isError, false, approved.text);
   assert.equal((await s.ticket("T-4")).column, "done");
+  // A closed ticket comes back to nobody: the refusal says it is closed.
+  assert.deepEqual(await s.call(approver, "board_read", { ticket: "T-4" }), { text: "Your work on T-4 is over: it is closed, in Done. Reading the board again shows nothing new. End your turn with one line.", isError: true, finalAnswer: true });
   // cancel, allowed: by its creator, on its review.
   await s.act({ type: "create", actor: "architect", working: "T-1", ticketType: "design", title: "Check the export page", description: "Look at it." });
   await s.act({ type: "take", actor: "designer", ticket: "T-5" });
@@ -172,29 +175,36 @@ test("ticket_finish: approve, reopen, and cancel are the creator's; each refusal
   assert.equal((await s.ticket("T-5")).column, "cancelled");
 });
 
-test("once the run's verdict is given, every tool but board_read is refused and nothing is written", async () => {
+test("once the run's verdict is given, every tool, board_read included, is refused with where the ticket is, and nothing is written", async () => {
   const s = await setUp();
   await storyWithTask(s);
   const run = s.runOf("developer", "T-2");
+  // Before the verdict, the board is read as usual.
+  assert.equal((await s.call(run, "board_read")).isError, false);
+  assert.equal((await s.call(run, "board_read", { ticket: "T-2" })).isError, false);
   assert.equal((await s.call(run, "ticket_finish", { verdict: "advance" })).isError, false);
   const before = [(await s.boards.readState(BOARD)).tickets.length, (await s.ticket("T-2")).notes.length, (await s.ticket("T-1")).notes.length];
-  const over = { text: "Your work on T-2 is over. End your turn with one line.", isError: true };
+  // Advanced, it waits In progress for its peer review, held by nobody's hand.
+  const over = { text: "Your work on T-2 is over: it is in In progress. If T-2 comes back to you, that is in a later call, not in this turn: reading the board again shows nothing new. End your turn with one line.", isError: true, finalAnswer: true };
   for (const [tool, args] of [
+    ["board_read", {}],
+    ["board_read", { ticket: "T-2" }],
+    ["board_read", { ticket: "T-1" }],
+    ["board_read", { search: "notes" }],
     ["ticket_create", create("issue", "Stray")],
     ["ticket_note", { text: "One more thing." }],
     ["ticket_note", { text: "On the story.", on: "parent" }],
     ["ticket_ask", { questions: "Why?" }],
     ["ticket_finish", { verdict: "advance" }],
-  ]) assert.deepEqual(await s.call(run, tool, args), over, tool);
+  ]) assert.deepEqual(await s.call(run, tool, args), over, `${tool} ${JSON.stringify(args)}`);
   assert.deepEqual([(await s.boards.readState(BOARD)).tickets.length, (await s.ticket("T-2")).notes.length, (await s.ticket("T-1")).notes.length], before);
-  assert.equal((await s.call(run, "board_read")).isError, false, "reading is still allowed");
   // A later arrival of the same ticket to the same actor is another run's: this run's work on it stays over.
   await s.act({ type: "take", actor: "reviewer", ticket: "T-3" });
   await s.act({ type: "advance", actor: "reviewer", ticket: "T-3" });
   await s.act({ type: "reopen", actor: "architect", ticket: "T-2", note: "Again." });
   await s.act({ type: "take", actor: "developer", ticket: "T-2" });
   assert.equal((await s.ticket("T-2")).assignee, "developer");
-  assert.deepEqual(await s.call(run, "ticket_note", { text: "Still me." }), over);
+  assert.deepEqual(await s.call(run, "ticket_note", { text: "Still me." }), { text: "Your work on T-2 is over: it is in In progress. If T-2 comes back to you, that is in a later call, not in this turn: reading the board again shows nothing new. End your turn with one line.", isError: true, finalAnswer: true });
   assert.equal((await s.call(s.runOf("developer", "T-2"), "ticket_note", { text: "The new run." })).isError, false);
 });
 
@@ -227,7 +237,7 @@ test("another story's ticket is not writable: notes go to the current ticket or 
   assert.deepEqual((await s.ticket("T-1")).notes.map((note) => [note.actor, note.kind, note.text]), [["developer", "drift", "Titles are indexed too."]]);
   // A ticket that is not the actor's to work on takes nothing from it.
   await s.act({ type: "create", actor: "architect", working: "T-1", ticketType: "qa", title: "Test search", description: "End to end." });
-  assert.deepEqual(await s.call(s.runOf("security", "T-4"), "ticket_note", { text: "Hello." }), { text: "Your work on T-4 is over. End your turn with one line.", isError: true });
+  assert.deepEqual(await s.call(s.runOf("security", "T-4"), "ticket_note", { text: "Hello." }), { text: "Your work on T-4 is over: it is in To do. If T-4 comes back to you, that is in a later call, not in this turn: reading the board again shows nothing new. End your turn with one line.", isError: true, finalAnswer: true });
   assert.deepEqual((await s.ticket("T-4")).notes, []);
   // Another story's ticket is refused, naming it and where a note can go; a wrong kind is named.
   for (const [args, text] of [
@@ -315,7 +325,7 @@ test("ticket_ask writes the questions and sends the ticket to its creator; savin
   await storyWithTask(s);
   const run = s.runOf("developer", "T-2");
   const asked = await s.call(run, "ticket_ask", { questions: "1. The notes have no ids: which field is the key? I would use the title." }, "session-dev-7");
-  assert.deepEqual(asked, { text: "Your questions are on T-2, sent to Architect. When they answer, T-2 comes back to you in this conversation. End your turn now with one line.", isError: false });
+  assert.deepEqual(asked, { text: "Your questions are on T-2, sent to Architect. When they answer, T-2 comes back to you in this conversation, in a later call, not in this turn. End your turn now with one line.", isError: false, finalAnswer: true });
   const ticket = await s.ticket("T-2");
   assert.deepEqual([ticket.column, ticket.assignee], ["feedback", "architect"]);
   assert.equal(ticket.snapshots.developer, undefined);
@@ -324,11 +334,41 @@ test("ticket_ask writes the questions and sends the ticket to its creator; savin
   assert.deepEqual([(await s.ticket("T-1")).column], ["in-progress"]);
   // Asked again, the ticket is no longer the developer's: refused, and nothing more is written.
   const again = await s.call(run, "ticket_ask", { questions: "Still there?" }, "session-dev-8");
-  assert.deepEqual(again, { text: "Your work on T-2 is over. End your turn with one line.", isError: true });
+  const over = { text: "Your work on T-2 is over: it is in Feedback, waiting for Architect. If T-2 comes back to you, that is in a later call, not in this turn: reading the board again shows nothing new. End your turn with one line.", isError: true, finalAnswer: true };
+  assert.deepEqual(again, over);
   assert.equal((await s.ticket("T-2")).notes.length, 1);
+  // Reading cannot wait for the answer, which comes in a later call: the board is not read, whole or by ticket.
+  for (const args of [{}, { ticket: "T-2" }, { ticket: "T-1" }, { search: "notes" }]) assert.deepEqual(await s.call(run, "board_read", args), over, JSON.stringify(args));
   // Its creator has nobody above it to ask.
   const own = await s.call(s.runOf("architect", "T-2"), "ticket_ask", { questions: "Me?" });
   assert.deepEqual(own, { text: "You created T-2 yourself, so there is nobody to ask. Decide, and give your verdict with ticket_finish.", isError: true });
+});
+
+test("the answers that end a run's work mark the final answer; the others leave the model free to go on", async () => {
+  const s = await setUp();
+  await storyWithTask(s);
+  const run = s.runOf("developer", "T-2");
+  // Reads, notes, a created issue that the ticket now waits for, and corrective refusals: no mark.
+  for (const [tool, args] of [
+    ["board_read", {}],
+    ["ticket_note", { text: "Started." }],
+    ["ticket_create", create("issue", "The index is slow")],
+    ["ticket_finish", { verdict: "done" }],
+    ["ticket_finish", { verdict: "approve" }],
+    ["ticket_create", create("issue", "x", { dependsOn: ["T-99"] })],
+    ["ticket_note", { text: "x", on: "T-9" }],
+  ]) assert.equal((await s.call(run, tool, args)).finalAnswer, undefined, `${tool} ${JSON.stringify(args)}`);
+  // The verdict ends the work: its answer is marked, and so is every refusal after it.
+  const advanced = await s.call(run, "ticket_finish", { verdict: "advance" });
+  assert.deepEqual([advanced.isError, advanced.finalAnswer], [false, true], advanced.text);
+  for (const [tool, args] of [["board_read", {}], ["ticket_note", { text: "x" }]]) assert.deepEqual([(await s.call(run, tool, args)).finalAnswer], [true], tool);
+  // An ask's answer is marked; its refusal by the rules is not.
+  const s2 = await setUp();
+  await storyWithTask(s2);
+  const asked = await s2.call(s2.runOf("developer", "T-2"), "ticket_ask", { questions: "Which field is the key?" });
+  assert.deepEqual([asked.isError, asked.finalAnswer], [false, true]);
+  const own = await s2.call(s2.runOf("architect", "T-2"), "ticket_ask", { questions: "Me?" });
+  assert.deepEqual([own.text, own.isError, own.finalAnswer], ["You created T-2 yourself, so there is nobody to ask. Decide, and give your verdict with ticket_finish.", true, undefined]);
 });
 
 test("an idle run creates stories with no parent and reads the board; the tools that need a ticket say there is none", async () => {
@@ -451,11 +491,17 @@ test("ticket_ask with on: parent asks the creator of the ticket the caller holds
   await s.act({ type: "ask", actor: "developer", ticket: "T-2", note: "The notes are not stored as the task says." });
   const architect = s.runOf("architect", "T-2");
   const asked = await s.call(architect, "ticket_ask", { questions: "1. Notes are not stored: may the story store them first? I would.", on: "parent" });
-  assert.deepEqual(asked, { text: "Your questions are on T-1, sent to the person. When they answer, T-1 comes back to you in this conversation. End your turn now with one line.", isError: false });
+  assert.deepEqual(asked, { text: "Your questions are on T-1, sent to the person. When they answer, T-1 comes back to you in this conversation, in a later call, not in this turn. End your turn now with one line.", isError: false, finalAnswer: true });
   const story = await s.ticket("T-1");
   assert.deepEqual([story.column, story.assignee, story.notes.at(-1).actor, story.notes.at(-1).kind], ["feedback", "human", "architect", "question"]);
   // Only a ticket's creator cancels it: the tickets under the story stay as they are.
   assert.deepEqual([(await s.ticket("T-2")).column, (await s.ticket("T-3")).column], ["feedback", "todo"]);
+  // T-2 is still the architect's, but the call that asked has handed T-1 over: its work is over, reads included.
+  const over = { text: "Your work on T-2 is over: you asked about T-1, which is in Feedback, waiting for the person. If T-1 comes back to you, that is in a later call, not in this turn: reading the board again shows nothing new. End your turn with one line.", isError: true, finalAnswer: true };
+  for (const [tool, args] of [["board_read", {}], ["board_read", { ticket: "T-1" }], ["ticket_note", { text: "More." }], ["ticket_finish", { verdict: "approve" }]]) assert.deepEqual(await s.call(architect, tool, args), over, tool);
+  assert.deepEqual([(await s.ticket("T-2")).column, (await s.ticket("T-2")).assignee], ["feedback", "architect"]);
+  // Another call of the same team on T-2 is not over.
+  assert.equal((await s.call(s.runOf("architect", "T-2"), "board_read", { ticket: "T-2" })).isError, false);
   // A developer, who does not hold the story, may not; a ticket with no parent has none to ask about.
   const s2 = await setUp();
   await storyWithTask(s2);
@@ -467,7 +513,7 @@ test("ticket_ask with on: parent asks the creator of the ticket the caller holds
   await s2.act({ type: "take", actor: "viability", ticket: "T-3" });
   // A ticket with no parent: the questions go on the ticket itself, to its creator, and the answer says so.
   const own = await s2.call(s2.runOf("viability", "T-3"), "ticket_ask", { questions: "1. Is it for everyone?", on: "parent" });
-  assert.deepEqual(own, { text: "T-3 has no parent ticket, so your questions are on T-3 itself, sent to the person. When they answer, T-3 comes back to you in this conversation. End your turn now with one line.", isError: false });
+  assert.deepEqual(own, { text: "T-3 has no parent ticket, so your questions are on T-3 itself, sent to the person. When they answer, T-3 comes back to you in this conversation, in a later call, not in this turn. End your turn now with one line.", isError: false, finalAnswer: true });
   const sent = await s2.ticket("T-3");
   assert.deepEqual([sent.column, sent.notes.at(-1).text], ["feedback", "1. Is it for everyone?"]);
 });
@@ -515,7 +561,7 @@ test("the person is called the person in every tool answer, never by the name th
   assert.match(whole, /^- the person, note: Keep it small\.$/m);
   // A question on a ticket the person created goes to the person.
   const asked = await s.call(viability, "ticket_ask", { questions: "Is offline search wanted?" }, "session-v");
-  assert.deepEqual(asked, { text: "Your questions are on T-1, sent to the person. When they answer, T-1 comes back to you in this conversation. End your turn now with one line.", isError: false });
+  assert.deepEqual(asked, { text: "Your questions are on T-1, sent to the person. When they answer, T-1 comes back to you in this conversation, in a later call, not in this turn. End your turn now with one line.", isError: false, finalAnswer: true });
   // The board in a few lines: the story now waits for the person.
   const idle = (await s.call(s.runOf("pm", null), "board_read")).text;
   assert.match(idle, /^- T-1 story "Search the notes": Feedback, the person$/m);
@@ -655,7 +701,7 @@ test("an empty also is no also: every verdict goes on as without it", async () =
   await storyWithTask(s);
   await s.act({ type: "ask", actor: "developer", ticket: "T-2", note: "Which units?" });
   const reopened = await s.call(s.runOf("architect", "T-2"), "ticket_finish", { verdict: "reopen", note: "Metres.", also: [] });
-  assert.deepEqual(reopened, { text: "T-2 is now in To do. Your work on it is over: end your turn with one line.", isError: false });
+  assert.deepEqual(reopened, { text: "T-2 is now in To do. Your work on it is over: end your turn with one line.", isError: false, finalAnswer: true });
   await s.act({ type: "take", actor: "developer", ticket: "T-2" });
   const advanced = await s.call(s.runOf("developer", "T-2"), "ticket_finish", { verdict: "advance", also: [] });
   assert.equal(advanced.isError, false, advanced.text);
@@ -772,12 +818,12 @@ test("ticket_create of an issue while at work says the ticket now waits for it a
   assert.equal((await s.call(run, "ticket_create", create("issue", "Search misses umlauts"))).isError, false);
   assert.deepEqual(await s.call(run, "ticket_note", { text: "Checked five things; two failed, filed as T-4 and T-5." }), { text: "Note added to T-3.", isError: false });
   const finished = await s.call(run, "ticket_finish", { verdict: "advance", note: "Three of five pass." });
-  assert.deepEqual(finished, { text: "T-3 is now in To do: it waits for T-4 and T-5, which are not in the branch yet. Your work on it is over for now: it comes back to you when they are. End your turn with one line.", isError: false });
+  assert.deepEqual(finished, { text: "T-3 is now in To do: it waits for T-4 and T-5, which are not in the branch yet. Your work on it is over for now: it comes back to you when they are. End your turn with one line.", isError: false, finalAnswer: true });
   const ticket = await s.ticket("T-3");
   assert.deepEqual([ticket.column, ticket.assignee, ticket.dependsOn], ["todo", null, ["T-2", "T-4", "T-5"]]);
   assert.deepEqual(ticket.notes.map((note) => [note.actor, note.kind]), [["qa", "note"], ["qa", "note"], ["system", "system"]]);
   // Its work on it is over now, as any verdict ends it.
-  assert.deepEqual(await s.call(run, "ticket_note", { text: "More." }), { text: "Your work on T-3 is over. End your turn with one line.", isError: true });
+  assert.deepEqual(await s.call(run, "ticket_note", { text: "More." }), { text: "Your work on T-3 is over: it is in To do. If T-3 comes back to you, that is in a later call, not in this turn: reading the board again shows nothing new. End your turn with one line.", isError: true, finalAnswer: true });
 });
 
 test("ticket_finish advance with one open issue says it in the singular", async () => {

@@ -1,7 +1,8 @@
 // The client-tools feature's Cordis plugin, in the preset of each agent offered a client's tool. It registers each
 // tool with the client's description and parameters, and hands each call to the host over the bridge (`client-tool`),
 // which shows it to the client as an `interaction` of kind `tool` (host/node.mjs). Under round-trip the call waits
-// for the answer, which becomes its result, up to the time-out the host keeps; under end-turn the call ends the turn
+// for the answer, which becomes its result, up to the time-out the host keeps, and an answer marked `finalAnswer` makes
+// the agent's next request the step-limit feature's final pass; under end-turn the call ends the turn
 // at once, and the answer, whenever it comes, is given to the agent with its next step. A call stopped while it waits
 // withdraws its interaction. State is per agent session, dropped with the session.
 import { importDsh } from "../../runtime/dsh.mjs";
@@ -62,6 +63,9 @@ export async function apply(ctx, config) {
         exec.signal?.addEventListener("abort", onAbort, { once: true });
         try {
           const outcome = await handOver(tool.name, args, exec);
+          // The client says tool use is over for this turn: the agent's next request is the final pass (step-limit's
+          // service, looked up when needed, so that nothing waits for it). The step's other calls still run.
+          if (outcome?.outcome === "answered" && outcome.finalAnswer && exec.agent) ctx.get("littlewhaleFinalPass")?.force(exec.agent);
           if (outcome?.outcome === "answered") {
             if (outcome.error) throw new HarnessError(outcome.text || "The client's tool failed.", "CLIENT_TOOL_FAILED");
             return outcome.text;

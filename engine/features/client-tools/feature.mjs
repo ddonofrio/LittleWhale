@@ -42,6 +42,7 @@ export default {
     { id: "end-turn-reports", text: "Under end-turn, a call ends the turn, and the client gets the call as an interaction of kind tool.", on: "scripted" },
     { id: "end-turn-result-next", text: "Under end-turn, the client's answer reaches the agent with its next message, paired with the call by its id.", on: "scripted" },
     { id: "round-trip-result", text: "Under round-trip, the call waits for the client's answer, which becomes the tool's result; an answer marked error is an error.", on: "scripted" },
+    { id: "final-answer", text: "Under round-trip, an answer marked finalAnswer makes the agent's next request the final pass, without tools, once every call of the step is answered; an answer without it changes nothing.", on: "scripted" },
     { id: "second-answer-refused", text: "A second answer to the same call is refused.", on: "scripted" },
     { id: "timeout", text: "Under round-trip, with no answer within the time-out, the result says the client did not answer.", on: "scripted" },
     { id: "collision", text: "A client tool named like a tool of the engine is not offered, and a note tells the client.", on: "scripted" },

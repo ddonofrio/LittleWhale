@@ -272,7 +272,7 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
    * client tools, it is unavailable at once; otherwise it waits for the client's answer, or expires after the seconds
    * it gives.
    * @param {{ key: string, session: string | null, tool: string, call: string, arguments: unknown, expiresAfter: number | null }} params
-   * @returns {Promise<{ outcome: "answered" | "expired" | "unavailable" | "cancelled", text?: string, error?: boolean }>}
+   * @returns {Promise<{ outcome: "answered" | "expired" | "unavailable" | "cancelled", text?: string, error?: boolean, finalAnswer?: boolean }>}
    */
   function askClientTool(params) {
     if (!capabilities.tools?.length || closed) return Promise.resolve({ outcome: "unavailable" });
@@ -291,7 +291,7 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
           resolve({ outcome: "expired" });
           return "expired";
         }
-        resolve({ outcome: "answered", text: response.text, error: response.error === true });
+        resolve({ outcome: "answered", text: response.text, error: response.error === true, finalAnswer: response.finalAnswer === true });
         return "answered";
       });
       if (!interactions.has(interactionId)) return;
@@ -544,8 +544,8 @@ export async function wireNode({ id, client, bridge, setBridgeHandlers, hub, rou
         const problem = approvalAnswerProblem(interaction.offer, response);
         if (problem) throw new EngineError("INVALID_REQUEST", problem);
       }
-      if (interaction.kind === "tool" && typeof response?.text !== "string") {
-        throw new EngineError("INVALID_REQUEST", "A tool call is answered with { text }, the tool's result, and error: true when it failed.");
+      if (interaction.kind === "tool" && (typeof response?.text !== "string" || (response.finalAnswer !== undefined && typeof response.finalAnswer !== "boolean"))) {
+        throw new EngineError("INVALID_REQUEST", "A tool call is answered with { text }, the tool's result, error: true when it failed, and finalAnswer: true when the agent is to answer now, without tools.");
       }
       if (interaction.kind === "question" && !response?.cancelled && !Array.isArray(response?.answers)) {
         throw new EngineError("INVALID_REQUEST", "A question is answered with { answers: [{ id, selected }] }, or { cancelled: true }.");

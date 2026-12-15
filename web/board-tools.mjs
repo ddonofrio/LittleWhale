@@ -162,6 +162,13 @@ const isObject = (value) => value !== null && typeof value === "object" && !Arra
 /** A text of at most `limit` characters, the cut said. */
 const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - CUT.length)}${CUT}` : value);
 
+/**
+ * An answer that ends the run's work on its ticket: the model is to write its one line and stop, so the answer says
+ * that tool use is over for this turn (the engine's `finalAnswer`, docs/api.md "Client tools"), and the engine makes
+ * the next request the final pass whether or not the model obeys the sentence.
+ */
+const ended = (text) => ({ text, finalAnswer: true });
+
 /** A refusal of this module: the call is answered with it, and nothing is changed. */
 class Refused extends Error {}
 const refuse = (text) => {
@@ -269,13 +276,19 @@ function argsOf(raw, tool) {
  * given, answers what a run's work folder holds that is not committed, `{ files, count, halfway }` (empty for a run
  * that works in no work folder or may not commit); `ticket_finish` with advance waits until it is empty. Answers
  * `{ declarations(run), answer(run, nodeId, call) }`: the tools a run is offered (none without a board link), and
- * what one call does, `{ text, isError }`, the text being what the model reads. `home`, LittleWhale's home, when
+ * what one call does, `{ text, isError, finalAnswer? }`, the text being what the model reads, and `finalAnswer: true`
+ * on an answer that ends the run's work (a verdict, an ask, a refusal because the work is over). `home`, LittleWhale's home, when
  * given, is where the board's work folders are (`<home>/boards/<board>/work/<ticket>`): paths under them are made
  * relative as those under the board's directory are (`relativePaths`); without it, only the directory's are.
  */
 export function boardTools({ boards, uncommitted = null, home = null }) {
   // The handler is itself a function (the route handler), so a getter is told apart by what it carries.
   const api = () => (typeof boards?.act === "function" ? boards : boards());
+  /**
+   * The ticket each run asked about, by run id: an ask hands that ticket over, and with it the call's work, even when
+   * the run's own ticket stays where it was (an ask about the parent), as the board pump judges the call's end.
+   */
+  const asked = new Map();
 
   /** The tools a run's team is offered: the five for a run a board launched, whose board exists; none otherwise. */
   async function declarations(run) {
@@ -292,8 +305,10 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
       if (!TOOL_NAMES.includes(tool)) refuse(`There is no board tool ${String(tool).slice(0, 64)}. The tools are: ${TOOL_NAMES.join(", ")}.`);
       const args = argsOf(call.arguments, tool);
       const context = await contextOf(run);
-      // The run's verdict ended its work on the ticket: the board may be read, not written.
-      if (context.over && tool !== "board_read") refuse(`Your work on ${context.ticket.id} is over. End your turn with one line.`);
+      // The run's work is over (its verdict, its ask, or another's act on its ticket): nothing it could read changes
+      // what it does, since what comes next comes in a later call, so reading is refused as writing is. Reading the
+      // board again is how a model waits inside a turn for what will not come in it.
+      if (context.over) return { text: overText(context), isError: true, finalAnswer: true };
       // A tool that works on the current ticket, given that ticket's own id as `ticket`: what it does anyway.
       if (ON_CURRENT.includes(tool) && context.ticket && typeof args.ticket === "string" && args.ticket.trim() === context.ticket.id) delete args.ticket;
       const extra = Object.keys(args).find((name) => !TAKES[tool].includes(name));
@@ -301,8 +316,8 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
         const where = tool === "board_read" ? "" : context.ticket ? ` It always works on your current ticket, ${context.ticket.id}, as ${nameOf(context.board, context.actor)}.` : ` It always works as ${nameOf(context.board, context.actor)}.`;
         refuse(`${tool} has no parameter ${cut(extra, 40)}: it takes only ${list(TAKES[tool])}.${where}`);
       }
-      const text = await TOOLS[tool](context, args, { run });
-      return { text, isError: false };
+      const done = await TOOLS[tool](context, args, { run });
+      return typeof done === "string" ? { text: done, isError: false } : { ...done, isError: false };
     } catch (error) {
       if (error instanceof Refused) return { text: error.message, isError: true };
       // A stored file that does not read, or another failure: logged for the person, and a fixed sentence for the
@@ -314,8 +329,9 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
 
   /**
    * What every call works from: the board, its state, the actor, the current ticket (null for an idle run), and
-   * whether the run's work on it is `over`, by the board pump's test: the ticket arrived again since the run began, is
-   * no longer the actor's, or is closed (its verdict was given).
+   * whether the run's work is `over`, by the board pump's test: the ticket arrived again since the run began, is no
+   * longer the actor's, or is closed (its verdict was given); or the run asked about another ticket (`asked`), which
+   * is then `handed`, the ticket the refusal speaks of.
    */
   async function contextOf(run) {
     const { id, actor, ticket: ticketId } = run.board;
@@ -324,8 +340,23 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
     const state = await api().readState(id);
     const ticket = ticketId ? (state.tickets.find((item) => item.id === ticketId) ?? null) : null;
     if (ticketId && !ticket) refuse(`Your ticket ${ticketId} is no longer on the board. End your turn.`);
-    const over = Boolean(ticket) && (ticket.arrival !== run.board.arrival || ticket.assignee !== actor || CLOSED.includes(roleOf(ticket.column)));
-    return { boardId: id, board, state, actor, ticket, over, run: typeof run.id === "string" ? run.id : null };
+    const own = Boolean(ticket) && (ticket.arrival !== run.board.arrival || ticket.assignee !== actor || CLOSED.includes(roleOf(ticket.column)));
+    const runId = typeof run.id === "string" ? run.id : null;
+    const handed = !own && ticket && runId && asked.has(runId) ? (state.tickets.find((item) => item.id === asked.get(runId)) ?? null) : null;
+    return { boardId: id, board, state, actor, ticket, over: own || Boolean(handed), handed, run: runId };
+  }
+
+  /**
+   * The refusal of every tool once a run's work is over: where the ticket it let go is now and with whom, that what
+   * comes next comes in a later call, not in this turn, so that reading again shows nothing new, and to end the turn.
+   */
+  function overText({ board, actor, ticket, handed }) {
+    const gone = handed ?? ticket;
+    const lead = handed ? `Your work on ${ticket.id} is over: you asked about ${gone.id}, which` : `Your work on ${ticket.id} is over: it`;
+    const column = columnName(board, gone.column);
+    if (CLOSED.includes(roleOf(gone.column))) return `${lead} is closed, in ${column}. Reading the board again shows nothing new. End your turn with one line.`;
+    const waiting = gone.assignee && gone.assignee !== actor ? `, waiting for ${nameOf(board, gone.assignee)}` : "";
+    return `${lead} is in ${column}${waiting}. If ${gone.id} comes back to you, that is in a later call, not in this turn: reading the board again shows nothing new. End your turn with one line.`;
   }
 
   /** A path as it is given and as its real path, when it has one. */
@@ -533,11 +564,11 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
       const waits = verdict === "advance" ? events.find((event) => event.type === "waits" && event.ticket === ticket.id)?.dependsOn : null;
       if (waits?.length) {
         const one = waits.length === 1;
-        return `${ticket.id} is now in ${columnName(context.board, now.column)}: it waits for ${list(waits)}, which ${one ? "is" : "are"} not in the branch yet. Your work on it is over for now: it comes back to you when ${one ? "it is" : "they are"}. End your turn with one line.`;
+        return ended(`${ticket.id} is now in ${columnName(context.board, now.column)}: it waits for ${list(waits)}, which ${one ? "is" : "are"} not in the branch yet. Your work on it is over for now: it comes back to you when ${one ? "it is" : "they are"}. End your turn with one line.`);
       }
       const moved = `${ticket.id} is now in ${columnName(context.board, now.column)}.`;
       const others = (also ?? []).filter((id) => id !== ticket.id);
-      if (!others.length) return `${moved} ${STOP}`;
+      if (!others.length) return ended(`${moved} ${STOP}`);
       // Each by its own action through the one authority: what the rules refuse stays refused. A refusal is said in a
       // fixed reason, not the rules' sentence, whose "instead" would tell a model whose work is over to go on; a
       // failure to write is said too, so the report stays true for the tickets already cancelled.
@@ -576,7 +607,7 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
       }
       if (missed) lines.push("Not every ticket you named is cancelled: those marked not cancelled stay as they are.");
       lines.push(STOP);
-      return lines.join("\n");
+      return ended(lines.join("\n"));
     },
 
     async ticket_ask(context, args) {
@@ -590,8 +621,9 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
       // One action: the questions are its note, so a refused ask leaves nothing behind. The board saves the caller's
       // context, once, when its call ends, on every ticket the call handed over, the parent included (board-pump.mjs).
       await act(context, { type: "ask", ticket: ticket.id, note: questions });
+      if (context.run) asked.set(context.run, ticket.id);
       const where = noParent ? `${ticket.id} has no parent ticket, so your questions are on ${ticket.id} itself` : `Your questions are on ${ticket.id}`;
-      return `${where}, sent to ${nameOf(board, ticket.creator)}. When they answer, ${ticket.id} comes back to you in this conversation. End your turn now with one line.`;
+      return ended(`${where}, sent to ${nameOf(board, ticket.creator)}. When they answer, ${ticket.id} comes back to you in this conversation, in a later call, not in this turn. End your turn now with one line.`);
     },
   };
 

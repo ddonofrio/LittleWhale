@@ -2,15 +2,20 @@
 // round-trip a call becomes an interaction whose answer is the tool's result, a second answer is refused, and past
 // the time-out the model reads that the client did not answer; under end-turn a call ends the turn and its answer
 // reaches the agent with the next message; a tool named like an engine tool, or any tool with the feature off, is
-// not offered and a note says so.
+// not offered and a note says so. An answer marked `finalAnswer` makes the agent's next request its final answer,
+// without tools, through the step-limit feature's final pass, after every call of the step was answered.
 import assert from "node:assert/strict";
-import { call, covers, harness, lastUserText, say, test, toolNames, toolResults } from "../../../testing/index.mjs";
+import { call, calls, covers, harness, lastUserText, say, test, toolNames, toolResults } from "../../../testing/index.mjs";
 import { notOfferedNote } from "../rules.mjs";
 
 /** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
 const FEATURES = ["client-tools"];
 
 const LOCATION = { name: "get_location", description: "Get the user's location.", parameters: { type: "object", properties: { precision: { type: "string", description: "city or street" } } } };
+
+const WEATHER = { name: "get_weather", description: "Get the weather where the user is.", parameters: { type: "object", properties: {} } };
+/** The features of a test of finalAnswer: the final pass is the step-limit feature's. */
+const WITH_FINAL_PASS = ["client-tools", "step-limit"];
 
 /** Answers each tool interaction with what `respond` gives for it. */
 const answering = (respond) => (request) => (request.kind === "tool" ? respond(request) : undefined);
@@ -137,4 +142,62 @@ test("with client tools off, none is offered, and a note says so", async (t) => 
   await h.send("Hello.");
   assert.deepEqual(toolNames(h.requests()[0]), []);
   assert.ok(h.node.notes.includes(notOfferedNote("get_location", "this harness does not offer the client's tools (clientToolMode is off)")));
+});
+
+test("under round-trip, an answer marked finalAnswer makes the next request the final pass, after the step's other calls are answered", async (t) => {
+  covers(t, "client-tools#final-answer");
+  const h = await harness(t, {
+    features: WITH_FINAL_PASS,
+    client: { tools: [LOCATION, WEATHER] },
+    answer: answering((request) => (request.tool === "get_location" ? { text: "Paris. That is all you need: answer now.", finalAnswer: true } : { text: "Sunny" })),
+    script: [calls([{ name: "get_location", args: {} }, { name: "get_weather", args: {} }]), say("You are in Paris, and it is sunny.")],
+  });
+  const answer = await h.send("Where am I, and what is the weather?");
+  assert.equal(answer.text, "You are in Paris, and it is sunny.");
+  assert.deepEqual(h.requests().map((request) => request.body.tool_choice ?? null), [null, "none"]);
+  // Both calls of the step ran and were answered by the client.
+  assert.deepEqual(h.eventsOf("interaction").map((event) => event.tool), ["get_location", "get_weather"]);
+  assert.deepEqual(toolResults(h.requests()[1]).map((result) => result.text), ["Paris. That is all you need: answer now.", "Sunny"]);
+  assert.equal(h.sessionEvents().filter((event) => event.type === "plugin:littlewhale/step-limit" && event.data.kind === "final-pass").length, 1);
+});
+
+test("under round-trip, an answer marked finalAnswer and error is an error, and the next request is the final pass", async (t) => {
+  covers(t, "client-tools#final-answer");
+  const h = await harness(t, {
+    features: WITH_FINAL_PASS,
+    client: { tools: [LOCATION] },
+    answer: answering(() => ({ text: "Your work is over. End your turn.", error: true, finalAnswer: true })),
+    script: [call("get_location", {}), say("Done.")],
+  });
+  await h.send("Where am I?");
+  assert.equal(toolResults(h.requests()[1]).at(-1).text, "Error: Your work is over. End your turn.");
+  assert.equal(h.requests()[1].body.tool_choice, "none");
+});
+
+test("under round-trip, an answer without finalAnswer leaves the tools to the model", async (t) => {
+  covers(t, "client-tools#final-answer");
+  const h = await harness(t, {
+    features: WITH_FINAL_PASS,
+    client: { tools: [LOCATION] },
+    answer: answering(() => ({ text: "Paris", finalAnswer: false })),
+    script: [call("get_location", {}), call("get_location", {}), say("Paris.")],
+  });
+  await h.send("Where am I?");
+  assert.deepEqual(h.requests().map((request) => request.body.tool_choice ?? null), [null, null, null]);
+  assert.equal(h.eventsOf("interaction").length, 2);
+});
+
+test("an answer whose finalAnswer is not true or false is refused", async (t) => {
+  covers(t, "client-tools#final-answer");
+  const h = await harness(t, {
+    features: FEATURES,
+    client: { tools: [LOCATION] },
+    answer: answering((request) => {
+      assert.throws(() => h.answer(request.id, { text: "Paris", finalAnswer: "yes" }), (error) => error.code === "INVALID_REQUEST");
+      return { text: "Paris" };
+    }),
+    script: [call("get_location", {}), say("Paris.")],
+  });
+  await h.send("Where am I?");
+  assert.equal(toolResults(h.requests()[1]).at(-1).text, "Paris");
 });

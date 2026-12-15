@@ -2,7 +2,10 @@
 // scripted model: a copy of the predefined Software development board works in an empty directory; the person starts
 // it and puts one story in Backlog through the API, its description longer than a message the LittleWhale preset
 // would save as a file. Viability first gives the verdict `reject`, which no tool takes any more, and is told in one
-// sentence to ask the ticket's creator instead; then it advances it. The Architect writes a design note, creates two
+// sentence to ask the ticket's creator instead; it asks the person, and the ask's answer ends its use of tools: its
+// next request is the final pass, where a read it still tries is refused by the engine and never reaches the board,
+// and the request after it offers no tools, so it ends its turn with a line. The person answers and reopens the
+// story, and Viability, resumed on the conversation it asked in, advances it. The Architect writes a design note, creates two
 // development tickets, each a user story in its four parts, and advances; for each, in turn, the Developer has its Coder write a file and its test in the ticket's worktree
 // and commit them there under the OS sandbox, the peer review the board makes by itself is approved, and the
 // Architect, resumed on a branch of the context it created the tickets in, in the task's worktree, has its Project
@@ -47,6 +50,10 @@ const REOPEN = "Check that a farewell is said once only, then send it back to me
 const TASKS = { "T-2": { file: "greet", fn: "greet", says: "Hello" }, "T-3": { file: "farewell", fn: "farewell", says: "Goodbye" } };
 /** The four parts of a ticket a team creates (`ticket_create`), for the story the tests build. */
 const parts = (builds, accepted, more = {}) => ({ story: "As a person, I want to be greeted by name, so that I feel welcome.", builds, untouched: "Everything else.", accepted, ...more });
+/** What the engine answers a tool call in the final pass (the step-limit feature's `FINAL_ANSWER_RETRY_NUDGE`). */
+const NO_TOOLS = "Tools are no longer available. Write your answer now from the results above, in plain text.";
+/** The person's answer to Viability's question. */
+const ANSWER = "1. Yes: everyone is greeted, by the name they gave.";
 /** What a tool answers a team that gives the verdict `reject`, which it may read in a prompt not yet changed. */
 const NO_REJECT = 'verdict "reject" is not one of advance, return, approve, reopen, cancel; to ask the ticket\'s creator, call ticket_ask.';
 /** The story's description: longer than the 4,000 characters over which the LittleWhale preset saves a message as a file. */
@@ -97,7 +104,13 @@ function play(request) {
   if (/You are the Viability Lead\b/.test(system) && first.includes("A ticket to take: T-1")) {
     if (step === 0) return call("ticket_note", { text: "Viability: approved\n1. Makes sense: yes, a greeting." });
     if (step === 1) return finish("reject", "Not sure.");
-    if (step === 2) return finish("advance", "Approved: small and worth it.");
+    if (step === 2) return call("ticket_ask", { questions: "1. Is every person greeted, or only some? I would greet everyone." });
+    // A model that would wait inside its turn for the answer, by reading the board, for as long as it has tools.
+    if (toolNames(request).length) return call("board_read", { ticket: "T-1" });
+    return say("Asked the person.");
+  }
+  if (/You are the Viability Lead\b/.test(system) && first.includes("Your questions on T-1 were answered by the person")) {
+    if (step === 0) return finish("advance", "Approved: small and worth it.");
     return say("Viability done.");
   }
   if (/You are the Architect\b/.test(system) && first.includes("T-1 came back to you, reopened by the person with a note")) {
@@ -218,6 +231,12 @@ test("a story goes from Backlog to Merged through every team of the Software dev
   };
   const ticketIn = (current, id) => current.state.tickets.find((ticket) => ticket.id === id);
 
+  // Viability asks the person; the person answers and reopens the story, which goes back to Viability.
+  await until((current) => ticketIn(current, "T-1")?.column === "feedback" && !current.pump?.running?.length, "viability's questions to reach the person");
+  const asked = (await api("GET", `/api/boards/${board.id}/tickets/T-1`)).ticket;
+  assert.equal(asked.assignee, "human");
+  await api("POST", `/api/boards/${board.id}/actions`, { action: "reopen", ticket: "T-1", revision: asked.revision, note: ANSWER });
+
   // The teams' part: the story resolves to the person once its one task is merged into its branch.
   await until((current) => ticketIn(current, "T-1")?.column === "resolved" && !current.pump?.running?.length, "the story to come back resolved");
   const resolvedOnce = (await api("GET", `/api/boards/${board.id}/tickets/T-1`)).ticket;
@@ -272,6 +291,7 @@ test("a story goes from Backlog to Merged through every team of the Software dev
   // What finishes work comes before what starts it: T-2's review, then its creator's review, before T-3 is taken.
   assert.deepEqual(runs.map((item) => [item.actor, item.start, item.ticket]), [
     ["viability", "fresh", "T-1"],
+    ["viability", "resumed", "T-1"],
     ["architect", "fresh", "T-1"],
     ["developer", "fresh", "T-2"],
     ["reviewer", "fresh", "T-4"],
@@ -297,9 +317,27 @@ test("a story goes from Backlog to Merged through every team of the Software dev
   // A team whose prompt still says `reject` is answered in one sentence that names ticket_ask, and goes on.
   const told = leads.filter((request) => /You are the Viability Lead\b/.test(systemText(request))).flatMap((request) => toolResults(request)).map((result) => result.text);
   assert.ok(told.some((text) => text.includes(NO_REJECT)), JSON.stringify(told));
+  // The ask's answer ended the team's use of tools: its next request was the final pass (tool_choice none), the read
+  // it still tried there was refused by the engine and never reached the board, and the request after offered no
+  // tools; the call ended with the team's line.
+  const askedCall = runs.find((item) => item.actor === "viability" && item.start === "fresh");
+  const waited = leads.filter((request) => /You are the Viability Lead\b/.test(systemText(request)) && !JSON.stringify(request.body.messages).includes("were answered by the person"));
+  const askedAt = waited.findIndex((request) => toolResults(request).some((result) => result.text.startsWith("Your questions are on T-1")));
+  assert.ok(askedAt > 0, "viability asked");
+  const after = waited.slice(askedAt);
+  assert.deepEqual(after.map((request) => [request.body.tool_choice ?? null, toolNames(request).length > 0]), [["none", true], [null, false]]);
+  assert.equal(toolResults(after[0]).at(-1).text, "Your questions are on T-1, sent to the person. When they answer, T-1 comes back to you in this conversation, in a later call, not in this turn. End your turn now with one line.");
+  assert.ok(toolResults(after[1]).at(-1).text.startsWith(`Error: ${NO_TOOLS}`), toolResults(after[1]).at(-1).text);
+  assert.ok(!after.flatMap((request) => toolResults(request)).some((result) => /Columns:|Column: |is over: it is in/.test(result.text)), "no read reached the board");
+  assert.equal(askedCall.run.status, "finished");
+  // The person's answer reached Viability, resumed on the conversation it asked in.
+  const answered = leads.find((request) => /You are the Viability Lead\b/.test(systemText(request)) && JSON.stringify(request.body.messages).includes("were answered by the person"));
+  assert.ok(answered && JSON.stringify(answered.body.messages).includes(ANSWER) && JSON.stringify(answered.body.messages).includes("Is every person greeted"), "viability was resumed with the answer, on the conversation it asked in");
   assert.ok(textOf((viability.body.messages ?? []).find((message) => message.role === "user")).includes(DESCRIPTION.trim()), "the story's description reached viability whole");
   for (const request of requests) assert.ok(!JSON.stringify(request.body.messages).includes("<pasted_text"), "no message became a file");
-  for (const request of leads) assert.ok(toolNames(request).includes("ticket_finish"), "a lead is offered ticket_finish");
+  // Every lead request offers the board's tools, but the one after a final pass, which offers none.
+  for (const request of leads.filter((item) => toolNames(item).length)) assert.ok(toolNames(request).includes("ticket_finish"), "a lead is offered ticket_finish");
+  assert.equal(leads.filter((item) => !toolNames(item).length).length, 1, "only the call that asked lost its tools");
   assert.ok(coder.length >= 6, "the Coder was called");
   // Each Coder's plain rm asked for an approval, which the server allowed at once: the file it made in its own work
   // folder was deleted, and its call went on to its verdict (no attempt was counted, above).
@@ -512,8 +550,8 @@ test("QA files an issue and finishes its ticket; when the fix is merged, its tic
   assert.deepEqual(qa.calls.filter((item) => item.actor === "qa").map((item) => item.start), ["fresh", "resumed"]);
 });
 
-// Two teams at work at once (`concurrency` 2): the same story as the first test, the person approving it as soon as
-// it resolves. While the peer review of the first task runs, the Developer takes the second: two calls overlap, and
+// Two teams at work at once (`concurrency` 2): the same story as the first test, the person answering Viability's
+// question and approving the story as soon as it resolves. While the peer review of the first task runs, the Developer takes the second: two calls overlap, and
 // no two calls at once share a team or a ticket. The second task, cut from the story's branch before the first was in
 // it, is brought up to date in its worktree when its creator reviews it, so it too lands by a fast-forward.
 test("a board with two teams at work at once runs two calls together, never two of one team or one ticket", { timeout: 600_000, skip: !SANDBOXED && "the Coder commits only under the OS sandbox, tested on macOS" }, async (t) => {
@@ -564,6 +602,9 @@ test("a board with two teams at work at once runs two calls together, never two 
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   };
+  await until((view) => ticketIn(view, "T-1")?.column === "feedback" && !view.pump?.running?.length, "viability's questions to reach the person");
+  const asked = (await api("GET", `/api/boards/${board.id}/tickets/T-1`)).ticket;
+  await api("POST", `/api/boards/${board.id}/actions`, { action: "reopen", ticket: "T-1", revision: asked.revision, note: ANSWER });
   await until((view) => ticketIn(view, "T-1")?.column === "resolved" && !view.pump?.running?.length, "the story to come back resolved");
   const story = (await api("GET", `/api/boards/${board.id}/tickets/T-1`)).ticket;
   await api("POST", `/api/boards/${board.id}/actions`, { action: "approve", ticket: "T-1", revision: story.revision });

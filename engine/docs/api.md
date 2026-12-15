@@ -246,7 +246,7 @@ const node = await engine.open({
   client: { tools: [{ name: "get_location", description: "Get the user's location.", parameters: { type: "object", properties: {} }, agents: ["lead"] }] },
 });
 node.on("interaction", (request) => {
-  if (request.kind === "tool") node.answer(request.id, { text: "Paris" });   // { text, error: true } when it failed
+  if (request.kind === "tool") node.answer(request.id, { text: "Paris" });   // { text, error: true } when it failed; finalAnswer: true to end the agent's tool use
 });
 ```
 
@@ -257,7 +257,7 @@ node.on("interaction", (request) => {
 | `parameters` | A JSON schema of type `object`; none by default |
 | `agents` | The ids of the agents offered the tool; the lead by default |
 
-A call becomes an `interaction` of kind `tool`, with `session`, `tool`, `call` (the call's id), `arguments`, and `expiresAt`. The answer is `{ text, error? }`; a second answer is refused with `INVALID_REQUEST`. How the call waits is the feature's `clientToolMode`: under `round-trip` the agent waits for the answer, which becomes the tool's result, until `clientToolTimeoutSeconds` (the interaction then closes as `expired` and the model reads that the client did not answer); under `end-turn` the turn ends at once (`expiresAt` is `null`), and the answer, given whenever the client is ready, reaches the agent with its next message as `The client ran <tool> (call <id>) and returned:` and the text. Under `off`, no client tool is offered.
+A call becomes an `interaction` of kind `tool`, with `session`, `tool`, `call` (the call's id), `arguments`, and `expiresAt`. The answer is `{ text, error?, finalAnswer? }`; a second answer is refused with `INVALID_REQUEST`. `finalAnswer: true` says that the agent's use of tools is over for this turn: under `round-trip`, once every call of the step is answered, the agent's next request is the step-limit feature's final pass, its answer without tools ([client-tools](../features/client-tools/README.md#how-to-use-it)); a value that is not a boolean is refused with `INVALID_REQUEST`. How the call waits is the feature's `clientToolMode`: under `round-trip` the agent waits for the answer, which becomes the tool's result, until `clientToolTimeoutSeconds` (the interaction then closes as `expired` and the model reads that the client did not answer); under `end-turn` the turn ends at once (`expiresAt` is `null`), and the answer, given whenever the client is ready, reaches the agent with its next message as `The client ran <tool> (call <id>) and returned:` and the text. Under `off`, no client tool is offered.
 
 ## Schedules
 
