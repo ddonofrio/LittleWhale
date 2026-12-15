@@ -14,6 +14,8 @@
     "certainty": 50,
     "patience": 2,
     "atOnce": 1,
-    "othersAtOnce": 4
+    "othersAtOnce": 4,
+    "answer": "I cannot answer your questions now. Decide each of them yourself, from what you were asked and what you found, and go on with the work.",
+    "answered": 3
   }
 }

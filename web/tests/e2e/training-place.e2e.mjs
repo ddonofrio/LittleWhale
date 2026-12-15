@@ -10,7 +10,7 @@
 // invented.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -128,7 +128,8 @@ function messagePlace(provider, { tools, options = {}, ownModel = false }) {
 
 const runModel = (provider, effort = null) => ({ providerId: provider.id, modelId: RUN_MODEL, name: "Invented Small", vendor: "Invented", providerName: "Scripted", effort });
 const message = { on: "message" };
-const inPlace = (fields) => runInPlace({ engine, engineHome, repeatIgnore: DEFAULT_REPEAT_IGNORE, ...fields });
+/** A run in a place; nobody answers the person's questions unless the test says how the person is played. */
+const inPlace = (fields) => runInPlace({ engine, engineHome, repeatIgnore: DEFAULT_REPEAT_IGNORE, person: { answer: "", answered: 1 }, ...fields });
 
 test("a message problem reaches the lead as its first message", async (t) => {
   const { root, provider, conversation } = await setUp(t, (request) => (stepOf(request) === 0 ? call("write", { file_path: "hello.txt", content: "hello\n" }) : say("I wrote hello.txt.")));
@@ -362,7 +363,7 @@ test("the reference runs with reasoning on where its model reasons", async (t) =
   assert.match(asChosen.stop, /does not support reasoning effort/);
 });
 
-test("a delete inside work/ is allowed once, any other approval is refused, a question is cancelled, and the refusals and cancellations are counted", async (t) => {
+test("a delete inside work/ is allowed once, any other approval is refused and counted, and a question nobody answers ends the run on it", async (t) => {
   const { root, provider, conversation } = await setUp(t, (request) => {
     const step = stepOf(request);
     if (step === 0) return call("write", { file_path: "scratch.txt", content: "notes\n" });
@@ -375,17 +376,44 @@ test("a delete inside work/ is allowed once, any other approval is refused, a qu
   // As a board's teams run: every call allowed, a plain rm asked for by the shell's policy; and one write asked for.
   const place = messagePlace(provider, { tools: [TOOLS.write, TOOLS.bash, TOOLS.ask], options: { "permission-modes": { permissionMode: "full" }, "permission-rules": { permissionRules: rules } } });
   const folder = join(root, "run");
-  const result = await inPlace({ runtime: runtimeOf(provider), place, model: runModel(provider), problem: { title: "Tidy", text: "Tidy up.", folder: null }, arrives: message, folder });
-  assert.equal(result.counted, true);
-  assert.deepEqual(result.unanswered, { approvals: 1, questions: 1 });
-  assert.deepEqual(JSON.parse(await readFile(join(folder, "stats.json"), "utf8")).unanswered, { approvals: 1, questions: 1 });
+  const result = await inPlace({ runtime: runtimeOf(provider), place, model: runModel(provider), problem: { title: "Tidy", text: "Tidy up.", folder: null }, arrives: message, folder, person: { answer: "", answered: 3 } });
+  assert.equal(result.counted, true, "a run that ended on a question is a run");
+  assert.equal(result.stop, null);
+  assert.deepEqual(result.unanswered, { approvals: 1, questions: 0 });
+  assert.deepEqual(result.asked, { answered: 0, endedOnQuestion: true });
+  const stats = JSON.parse(await readFile(join(folder, "stats.json"), "utf8"));
+  assert.deepEqual([stats.unanswered, stats.asked], [{ approvals: 1, questions: 0 }, { answered: 0, endedOnQuestion: true }]);
   assert.equal(existsSync(join(folder, "work", "scratch.txt")), false, "the delete in work/ was allowed");
   assert.equal(existsSync(join(folder, "work", "ask-me.txt")), false, "the other approval was refused");
   const last = toolResults(conversation().at(-1)).map((item) => item.text);
-  assert.equal(last.length, 4);
+  assert.equal(last.length, 3, "the model was not called again after its question");
   assert.match(last[2], /Nobody answers approvals on a board/, "the write it asked for was refused, with the board's sentence");
   assert.doesNotMatch(last[1], /rejected/, "the delete was allowed");
-  assert.equal(stepOf(conversation().at(-1)), 4, "the run went on to its answer");
+  assert.match(result.output, /^# Questions to the person\nAsked: Which colour\?\nNot answered: the run ended on this question\.$/m);
+  const failures = JSON.parse(await readFile(join(folder, "failures.json"), "utf8"));
+  assert.deepEqual(failures.map((failure) => failure.tool), ["write"], "the refused write is a failure; ending on a question is none");
+});
+
+test("a question to the person is answered with the set-up's answer, as a person answers it in a run, up to the number set", async (t) => {
+  const ANSWER = "Choose one yourself, and go on.";
+  const { root, provider, conversation } = await setUp(t, (request) => {
+    const step = stepOf(request);
+    if (step === 0) return call("ask_user_question", { questions: [{ id: "q1", question: "Which colour?" }] });
+    if (step === 1) return call("ask_user_question", { questions: [{ id: "q2", question: "Which size?" }] });
+    if (step === 2) return call("ask_user_question", { questions: [{ id: "q3", question: "Which shape?" }] });
+    return say("Done.");
+  });
+  const place = messagePlace(provider, { tools: [TOOLS.ask] });
+  const folder = join(root, "run");
+  const result = await inPlace({ runtime: runtimeOf(provider), place, model: runModel(provider), problem: { title: "Paint", text: "Paint it.", folder: null }, arrives: message, folder, person: { answer: ANSWER, answered: 2 } });
+  assert.equal(result.counted, true);
+  assert.deepEqual(result.asked, { answered: 2, endedOnQuestion: true }, "two answered, the third past the number ended the run");
+  const results = toolResults(conversation().at(-1)).map((item) => item.text);
+  assert.equal(results.length, 2);
+  for (const text of results) assert.ok(text.includes(ANSWER), `the model read the answer: ${text}`);
+  assert.match(result.output, /^Asked: Which colour\?\nAnswered: Choose one yourself, and go on\.\nAsked: Which size\?\nAnswered: Choose one yourself, and go on\.\nAsked: Which shape\?\nNot answered: the run ended on this question\.$/m);
+  const trace = await readFile(join(folder, "trace.jsonl"), "utf8");
+  assert.ok(trace.includes("Which colour?") && trace.includes(ANSWER), "the trace keeps the question and the answer");
 });
 
 test("the person's Model option is neither read nor written", async (t) => {
@@ -532,4 +560,154 @@ test("board tools answer against the scratch board, and the output lists its tic
   assert.equal(existsSync(join(personsHome, "boards")), false, "the person's boards are not touched");
   assert.ok(existsSync(join(folder, "work", "AGENTS.md")), "the board's folder was prepared as any board's is");
   assert.doesNotMatch(result.output, /AGENTS\.md/, "what the board prepared is not the run's work");
+});
+
+// Asking on a board: the team asks the ticket's creator, the person, who is played by the set-up's answer.
+
+const ASK = "1. The plan has nine tasks, past the rules' eight: how do I split the story? I would make two stories.";
+const PERSONS_ANSWER = "I cannot answer your questions now. Decide each of them yourself, from what you were asked and what you found, and go on with the work.";
+
+/** The board as the scratch board holds it now, read at once: its tickets and their notes' kinds. */
+const boardNow = (folder) => JSON.parse(readFileSync(join(folder, "home", "boards", SOFTWARE, "state.json"), "utf8"));
+
+/** The call a request belongs to: the board's message it answers (the last one), and the steps since. */
+function callOf(request) {
+  const messages = request.body.messages ?? [];
+  const start = messages.findLastIndex((item) => item.role === "user" && /; actor architect; (fresh|resumed) call\.$/.test(textOf(item)));
+  return { message: start < 0 ? "" : textOf(messages[start]), step: messages.slice(start + 1).filter((item) => item.role === "assistant").length };
+}
+
+/**
+ * The Architect, played: on the story it asks its creator, and asks again in each later call while `asks` lasts;
+ * answered, it creates one task and advances the story. What the board held when it asked and when the story came
+ * back is kept in `seen`, with the request that opened the call it was called again in.
+ */
+function askingArchitect(folder, { asks = 1 } = {}) {
+  const seen = { asked: [], back: [], resumed: [] };
+  let asked = 0;
+  const play = (request) => {
+    if (!/You are the Architect\b/.test(systemText(request))) return say(`Unscripted: ${systemText(request).slice(0, 80)}`);
+    const { message, step } = callOf(request);
+    if (message.includes("Your questions on T-1 were answered by the person")) {
+      if (step === 0) {
+        seen.back.push(boardNow(folder));
+        seen.resumed.push(request);
+      }
+    }
+    const asking = asked < asks;
+    if (step === 0 && asking) {
+      asked += 1;
+      return call("ticket_ask", { questions: ASK });
+    }
+    if (step === 1 && seen.asked.length < asked) {
+      seen.asked.push(boardNow(folder));
+      return say("Asked the person.");
+    }
+    if (step === 0) return call("ticket_create", { type: "development", title: "Draw the house", ...parts });
+    if (step === 1) return call("ticket_finish", { verdict: "advance", note: "Decided: one task, T-2." });
+    return say("Architect done.");
+  };
+  return { play, seen };
+}
+
+/**
+ * The server's side of a run whose model lists a window the team's first call fits in whole: an unlisted model is
+ * given a small one, and the team's harness then drops the call's oldest turns when it is called again.
+ */
+const roomyRuntime = (provider) => runtimeOf(provider, { listings: async () => ({ [provider.id]: [{ id: RUN_MODEL, name: "Invented Small", contextWindow: 131_072 }] }) });
+
+const roleIn = (board, column) => board.columns.find((item) => item.id === column)?.role ?? null;
+
+test("a team that asks the person on a board ends its call there, is answered by the set-up as the person would answer, and goes on in the conversation it asked in", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "littlewhale-ask-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  const folder = join(root, "run");
+  const architect = askingArchitect(folder);
+  const { provider, conversation } = await setUp(t, architect.play);
+  const board = await softwareBoard(join(root, "person"));
+  const human = board.actors.find((actor) => actor.kind === "human").id;
+  const id = randomUUID();
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await architectPlace(), model: runModel(provider), problem: STORY, arrives: ARRIVES, board, folder, id, person: { answer: PERSONS_ANSWER, answered: 3 } });
+  assert.equal(result.counted, true, result.stop ?? "");
+
+  // After the ask: the same ticket, no new one, assigned to its creator, the person, in the column an asked ticket waits in.
+  const [atAsk] = architect.seen.asked;
+  assert.deepEqual(atAsk.tickets.map((ticket) => ticket.id), ["T-1"], "no ticket was made for the question");
+  const asked = atAsk.tickets[0];
+  assert.equal(asked.creator, human);
+  assert.equal(asked.assignee, human, "the ticket is assigned to its creator, the person");
+  assert.equal(roleIn(board, asked.column), "feedback");
+
+  // The team's call ended as a finished call: its turn ended without an error, no attempt was counted, and it was not called again on its own.
+  const trace = (await readFile(join(folder, "trace.jsonl"), "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const leads = [...new Set(trace.filter((event) => event.type === "turn/end" && event.node === "team").map((event) => event.sessionId))];
+  const firstEnd = trace.find((event) => event.type === "turn/end" && event.sessionId === leads[0]);
+  assert.notEqual(firstEnd.data.reason.kind, "error", JSON.stringify(firstEnd.data.reason));
+  assert.equal(asked.attempts ?? 0, 0, "no attempt was counted: the ask is a verdict");
+  const fresh = conversation().filter((request) => /You are the Architect\b/.test(systemText(request)) && callOf(request).step === 0 && /fresh call\.$/.test(callOf(request).message));
+  assert.equal(fresh.length, 1, "the call was not tried again");
+
+  // The answer comes: the ticket is back with the team, which is called on the conversation it asked in, with the board's own message.
+  const [atBack] = architect.seen.back;
+  assert.deepEqual(atBack.tickets.map((ticket) => ticket.id), ["T-1"]);
+  assert.equal(roleIn(board, atBack.tickets[0].column), "refinement", "back where it was asked from");
+  assert.equal(atBack.tickets[0].assignee, "architect", "back with the team");
+  assert.ok(atBack.tickets[0].snapshots?.architect, "the board kept the team's conversation with the ticket when its call ended");
+  const [resumed] = architect.seen.resumed;
+  const history = JSON.stringify(resumed.body.messages);
+  assert.ok(history.includes("A ticket to take: T-1") && history.includes("ticket_ask"), "the conversation it asked in, whole");
+  const { message: back } = callOf(resumed);
+  assert.match(back, /Your questions on T-1 were answered by the person: it came back to you\./);
+  assert.ok(back.includes(PERSONS_ANSWER), "the person's answer is in the board's message");
+  assert.match(back, new RegExp(`Board ${SOFTWARE}; ticket T-1; actor architect; resumed call\\.$`));
+
+  // It created its task and gave its verdict; the run's record holds the question, the answer and the tickets.
+  assert.deepEqual(result.asked, { answered: 1, endedOnQuestion: false });
+  assert.deepEqual(JSON.parse(await readFile(join(folder, "stats.json"), "utf8")).asked, { answered: 1, endedOnQuestion: false });
+  assert.ok(result.output.includes(`Note on T-1 (question): ${ASK}`), result.output);
+  assert.ok(result.output.includes(`Note on T-1 (reopen): ${PERSONS_ANSWER}`), result.output);
+  assert.match(result.output, /^Created T-2, development, "Draw the house", ended in todo:/m);
+  assert.match(result.output, /^Moved T-1 from refinement to in-progress$/m);
+  assert.deepEqual(JSON.parse(await readFile(join(folder, "failures.json"), "utf8")), []);
+  assert.deepEqual(await engine.sessions({ folder: await realpath(join(folder, "work")) }), [], "every conversation of the run is removed");
+});
+
+test("past the questions answered in a run, a team's question ends the run on it, the ticket waiting for the person", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "littlewhale-ask-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  const folder = join(root, "run");
+  const architect = askingArchitect(folder, { asks: 2 });
+  const { provider } = await setUp(t, architect.play);
+  const board = await softwareBoard(join(root, "person"));
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await architectPlace(), model: runModel(provider), problem: STORY, arrives: ARRIVES, board, folder, person: { answer: PERSONS_ANSWER, answered: 1 } });
+  assert.equal(result.counted, true, result.stop ?? "");
+  assert.equal(result.stop, null);
+  assert.deepEqual(result.asked, { answered: 1, endedOnQuestion: true }, result.output);
+  assert.deepEqual(JSON.parse(await readFile(join(folder, "stats.json"), "utf8")).asked, { answered: 1, endedOnQuestion: true });
+  assert.equal(architect.seen.resumed.length, 1, "called again once, for the one answer");
+  const end = boardNow(folder);
+  assert.deepEqual(end.tickets.map((ticket) => ticket.id), ["T-1"]);
+  assert.equal(roleIn(board, end.tickets[0].column), "feedback");
+  assert.equal(end.tickets[0].assignee, "human");
+  assert.deepEqual(JSON.parse(await readFile(join(folder, "failures.json"), "utf8")), [], "ending on a question is no failure");
+});
+
+test("with no answer set, a team's question ends the run on it, the ticket assigned to the person in Feedback", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "littlewhale-ask-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  const folder = join(root, "run");
+  const architect = askingArchitect(folder);
+  const { provider, conversation } = await setUp(t, architect.play);
+  const board = await softwareBoard(join(root, "person"));
+  const result = await inPlace({ runtime: runtimeOf(provider), place: await architectPlace(), model: runModel(provider), problem: STORY, arrives: ARRIVES, board, folder, person: { answer: "", answered: 3 } });
+  assert.equal(result.counted, true, result.stop ?? "");
+  assert.deepEqual(result.asked, { answered: 0, endedOnQuestion: true });
+  assert.equal(architect.seen.resumed.length, 0, "nobody answered, so the team was not called again");
+  assert.equal(conversation().filter((request) => /You are the Architect\b/.test(systemText(request)) && callOf(request).step === 0).length, 1);
+  const end = boardNow(folder);
+  assert.deepEqual(end.tickets.map((ticket) => ticket.id), ["T-1"]);
+  assert.equal(roleIn(board, end.tickets[0].column), "feedback");
+  assert.equal(end.tickets[0].assignee, "human");
+  assert.ok(result.output.includes(`Note on T-1 (question): ${ASK}`));
+  assert.match(result.output, /^Moved T-1 from refinement to feedback$/m);
 });

@@ -12,6 +12,7 @@ import { SOURCE_ROOT } from "./builtins.mjs";
 import { modelSettingsKey } from "./harness-definition.mjs";
 import { featuresOf } from "./public/harness-options.js";
 import { SIDES } from "./problem-sets.mjs";
+import { ANSWER_LIMIT } from "./public/training-display.js";
 import { workflowItems } from "./training-version.mjs";
 
 /** The states of a training, from its set-up to its end. */
@@ -43,10 +44,14 @@ export function trainingDir(home, id) {
   return join(trainingsDir(home), id);
 }
 
-/** What is wrong with a set-up, as a sentence, or null. A set-up may lack its choices: Train asks for them. */
+/**
+ * What is wrong with a set-up, as a sentence, or null. A set-up may lack its choices: Train asks for them. `answer`
+ * is what the person answers an agent's question with, empty when nobody answers; `answered`, how many questions of
+ * one run get it.
+ */
 export function setupProblem(setup) {
   if (!isObject(setup)) return "setup is an object";
-  const fields = ["workflowId", "nodeId", "agentId", "models", "problemSet", "sides", "rounds", "runs", "certainty", "patience", "atOnce", "othersAtOnce"];
+  const fields = ["workflowId", "nodeId", "agentId", "models", "problemSet", "sides", "rounds", "runs", "certainty", "patience", "atOnce", "othersAtOnce", "answer", "answered"];
   for (const key of Object.keys(setup)) if (!fields.includes(key)) return `setup has no field ${key}`;
   for (const key of ["workflowId", "nodeId", "agentId", "problemSet"]) if (!(setup[key] === null || isText(setup[key]))) return `setup.${key} is null or a text that is not empty`;
   if (!isObject(setup.models)) return "setup.models is an object with trained, reference, judge and adjuster";
@@ -54,8 +59,9 @@ export function setupProblem(setup) {
   for (const role of ROLES) if (!(setup.models[role] === null || isModel(setup.models[role]))) return `setup.models.${role} is null or a model with its key, provider and id`;
   if (!isObject(setup.sides)) return "setup.sides is an object of each problem's side";
   for (const [problem, side] of Object.entries(setup.sides)) if (!SIDES.includes(side)) return `setup.sides.${problem} is train, aside, or out`;
-  for (const key of ["rounds", "runs", "patience", "atOnce", "othersAtOnce"]) if (!(Number.isInteger(setup[key]) && setup[key] >= 1)) return `setup.${key} is a whole number of 1 or more`;
+  for (const key of ["rounds", "runs", "patience", "atOnce", "othersAtOnce", "answered"]) if (!(Number.isInteger(setup[key]) && setup[key] >= 1)) return `setup.${key} is a whole number of 1 or more`;
   if (!(typeof setup.certainty === "number" && setup.certainty >= 50 && setup.certainty <= 99)) return "setup.certainty is a number from 50 to 99";
+  if (!(typeof setup.answer === "string" && setup.answer.length <= ANSWER_LIMIT)) return `setup.answer is a text of at most ${ANSWER_LIMIT} characters, empty when nobody answers`;
   return null;
 }
 

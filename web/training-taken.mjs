@@ -6,7 +6,8 @@
 // harness options and whatever reference model the set-up names. Version 0's runs and the judgements come from the
 // person's earlier trainings, only when the reference is taken: version 0's runs, as many as the set-up asks for, when
 // the earlier training had the same place (its whole fingerprint), the same agent, the same model under training at the
-// same effort, started from the same training, ended its round 0, and used the same matters for the problem; their
+// same effort, started from the same training, played the person the same way (the same answer and the same number of
+// questions answered: `samePerson`), ended its round 0, and used the same matters for the problem; their
 // judgements when besides that the judge is the same model at the same effort; the judgements of the reference's runs
 // when besides that its reference runs had the same outputs. For each problem one earlier training gives them: the one
 // that spares the most calls, the newest of those. What is taken is copied into the new training's own directory and
@@ -29,6 +30,12 @@ const textOf = (path) => readFile(path, "utf8").catch((error) => (error.code ===
 
 /** Whether two models of sheets are one model at one effort. */
 export const sameModel = (a, b) => Boolean(a && b) && a.key === b.key && (a.effort ?? null) === (b.effort ?? null);
+
+/**
+ * Whether two set-ups play the person the same way: the same answer to a question and the same number of questions of
+ * a run answered. A run of version 0 depends on both; a reference does not.
+ */
+export const samePerson = (a, b) => a.answer === b.answer && a.answered === b.answered;
 
 /** The library's folder of an entry taken. */
 const libraryOf = (library, home, root) => (library === "own" ? ownReferencesDir(home) : builtinReferencesDir(root));
@@ -112,7 +119,7 @@ async function offerOf({ source, dir, problemDir, zero, setup, startedFrom, entr
   let ceiling = judge && (await allExist([join(reference, "1", "judgements.json"), join(reference, "2", "judgements.json")]));
   for (const run of ["1", "2"]) if (ceiling && (await textOf(join(reference, run, "output.md"))) !== (await textOf(join(entry.dir, run, "output.md")))) ceiling = false;
   let count = 0;
-  if (zero && sameModel(source.setup.models.trained, setup.models.trained) && (source.startedFrom ?? null) === (startedFrom ?? null)) {
+  if (zero && sameModel(source.setup.models.trained, setup.models.trained) && (source.startedFrom ?? null) === (startedFrom ?? null) && samePerson(source.setup, setup)) {
     while (count < setup.runs && (await allExist([join(dir, "runs", "0", problemDir, String(count + 1), "stats.json")]))) count += 1;
   }
   const saves = (ceiling ? 2 : 0) + count + (judge ? 2 * count : 0);

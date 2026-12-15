@@ -124,6 +124,7 @@
 }
 .training-field select,
 .training-field input[type="text"],
+.training-field textarea,
 .training-number input[type="number"] {
   padding: 7px 10px;
   border: 1px solid var(--lw-line);
@@ -134,6 +135,13 @@
 }
 .training-field .provider-form-note {
   margin: 0;
+}
+.training-field textarea {
+  resize: vertical;
+}
+/* The person's answer spans the parameters' row. */
+.training-field.wide {
+  grid-column: 1 / -1;
 }
 .training-parameters {
   display: grid;

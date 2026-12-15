@@ -12,8 +12,8 @@ import { chartSvg } from "/chart-svg.js";
 import { confirmDialog } from "/dialog.js";
 import { createSearchSelect } from "/search-select.js";
 import {
-  DEFAULTS, ROLE_LABELS, SIDES, SIDE_LABELS, buttonOf, chartOf, closingOf, costLine, failuresChartOf, lastModels, modelName, newSetup, noiseLine, placesOf, previewOf,
-  problemsLine, referenceLines, roundViews, setupModel, sidesOf, stateLine, takenLines, unansweredLine, wantedOf,
+  ANSWER_LIMIT, DEFAULTS, QUESTION_FIELDS, ROLE_LABELS, SIDES, SIDE_LABELS, buttonOf, chartOf, closingOf, costLine, failuresChartOf, lastModels, modelName, newSetup, noiseLine, placesOf, previewOf,
+  problemsLine, referenceLines, roundViews, setupModel, sidesOf, stateLine, takenLines, unansweredLine, wantedOf, askedLine,
 } from "/training-display.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
@@ -406,6 +406,8 @@ function showTraining(win, training, context) {
       field("Runs of each problem per round", numberControl("runs")),
       field("Certainty wanted", numberControl("certainty", { slider: [50, 99], min: 50, max: 99, unit: "%" }), { help: "How sure a gain must be before it counts: higher asks for a gain further out of the noise." }),
       field("Rounds without gain that stop it", numberControl("patience")),
+      field(QUESTION_FIELDS.answered.label, numberControl("answered"), { help: QUESTION_FIELDS.answered.help }),
+      wide(field(QUESTION_FIELDS.answer.label, answerControl(), { help: QUESTION_FIELDS.answer.help })),
     );
     const advanced = document.createElement("div");
     advanced.className = "training-parameters";
@@ -457,6 +459,26 @@ function showTraining(win, training, context) {
 
     // Once Train is pressed, the set-up is the sheet's, as it was.
     if (state.training.state !== "set-up") cards.inert = true;
+  }
+
+  /** A field that spans the parameters' row. */
+  function wide(element) {
+    element.classList.add("wide");
+    return element;
+  }
+
+  /** The person's answer: a text of its own, empty when nobody answers. */
+  function answerControl() {
+    const box = document.createElement("textarea");
+    box.rows = 3;
+    box.maxLength = ANSWER_LIMIT;
+    box.value = setup.answer;
+    box.setAttribute("aria-label", QUESTION_FIELDS.answer.label);
+    box.addEventListener("input", () => {
+      setup.answer = box.value;
+      touch();
+    });
+    return box;
   }
 
   /** A whole number of one or more (or within the bounds given), as a number box and, for some, a slider beside it. */
@@ -659,6 +681,7 @@ function showTraining(win, training, context) {
       const cost = costLine(training.summary?.cost);
       if (cost) line(`Cost: ${cost}`, "provider-form-note");
       line(unansweredLine(training.summary), "provider-form-note");
+      line(askedLine(training.summary), "provider-form-note");
     }
     side.append(document.createElement("hr"));
     drawActions();

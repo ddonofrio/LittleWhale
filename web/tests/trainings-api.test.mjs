@@ -17,6 +17,7 @@ import { normalizeBoard } from "../public/board.js";
 import { modelKey } from "../public/model-key.js";
 import { normalizeSwarm } from "../public/swarm.js";
 import { normalizeWorkflow } from "../public/workflow.js";
+import { DEFAULTS } from "../public/training-display.js";
 import { NEW_NAME, trainingsApi } from "../trainings-api.mjs";
 import { TrainingStoreError, appendRound, createTraining, fingerprintOf, placeOf, readTraining, trainingDir } from "../training-store.mjs";
 import { startVersion, writeVersion } from "../training-version.mjs";
@@ -45,8 +46,10 @@ const readySetup = (models = MODELS) => ({
   patience: 2,
   atOnce: 1,
   othersAtOnce: 4,
+  answer: DEFAULTS.answer,
+  answered: DEFAULTS.answered,
 });
-const emptySetup = () => ({ workflowId: null, nodeId: null, agentId: null, models: { trained: null, reference: null, judge: null, adjuster: null }, problemSet: null, sides: {}, rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4 });
+const emptySetup = () => ({ workflowId: null, nodeId: null, agentId: null, models: { trained: null, reference: null, judge: null, adjuster: null }, problemSet: null, sides: {}, rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4, answer: DEFAULTS.answer, answered: DEFAULTS.answered });
 
 /** A port no one listens on now. */
 const freePort = () =>

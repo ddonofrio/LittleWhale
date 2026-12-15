@@ -133,7 +133,7 @@ describe("the references LittleWhale carries match their workflows as the reposi
         models: { trained: null, reference: null, judge: null, adjuster: null },
         problemSet: record.problemSet,
         sides: { [record.problem.dir]: "train" },
-        rounds: 1, runs: 1, certainty: 50, patience: 1, atOnce: 1, othersAtOnce: 1,
+        rounds: 1, runs: 1, certainty: 50, patience: 1, atOnce: 1, othersAtOnce: 1, answer: "", answered: 1,
       };
       const { taken } = await call("POST", "/api/trainings/taken", { setup });
       const part = taken?.[record.problem.dir];

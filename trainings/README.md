@@ -24,6 +24,7 @@ A predefined training is a set-up with no model chosen: `training.json` holds `i
 | `problemSet` | The slug of a problem set, LittleWhale's or the person's. |
 | `sides` | Each problem's side: `train`, `aside` (never shown to the adjuster), or `out`. |
 | `rounds`, `runs`, `certainty`, `patience`, `atOnce`, `othersAtOnce` | At most how many rounds, runs of each problem per round, the certainty wanted (50 to 99), the rounds without gain that stop it, the calls at once on the provider of the model under training (shared by every role whose model it serves), and the calls at once on each other provider. None is capped. |
+| `answer`, `answered` | How the person is played: the text an agent's question to the person is answered with, as a person's answer would come (at most 4000 characters; empty when nobody answers), and how many questions of one run get it (1 or more). Past them, or with no answer, a question ends the run, which is a legitimate end. "3D SPA creation" answers 3 questions a run with a text that sends the decision back to the agent and tells it to go on. |
 
 A predefined training names no model: the models of a training are data on its own sheet, never something LittleWhale needs. It is read-only; a file that does not read is left out.
 

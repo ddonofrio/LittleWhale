@@ -91,7 +91,7 @@ const answer = { reason: "The model stops early.", expect: "More of the work is 
  * A trainer over a home with the lamps, its stand-ins recording every call. `adjust(input, call)` is the adjuster:
  * it edits `input.folder`'s version/ and answers.
  */
-async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () => ({ names: false, where: "" }), onRun = async () => {}, onRole = async () => {}, arrives, readBoard, items: given = null, engine = FAKE_ENGINE, root = null } = {}) {
+async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () => ({ names: false, where: "" }), onRun = async () => {}, onRole = async () => {}, arrives, readBoard, items: given = null, engine = FAKE_ENGINE, root = null, asked = () => ({ answered: 0, endedOnQuestion: false }) } = {}) {
   const home = await mkdtemp(join(tmpdir(), "littlewhale-trainer-"));
   t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }));
   await writeSet(home, arrives);
@@ -111,7 +111,7 @@ async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () =
     await writeFile(join(folder, "trace.jsonl"), worked.map((node) => `${JSON.stringify({ node: node.id, sessionId: `s-${node.id}`, type: "tool/call", data: { name: "read", arguments: "{}" } })}\n`).join(""));
     await writeFile(join(folder, "run.json"), JSON.stringify({ worked, messages: [] }));
     await writeFile(join(folder, "failures.json"), "[]\n");
-    await writeFile(join(folder, "stats.json"), JSON.stringify({ cost: null, unanswered: { approvals: 0, questions: 0 } }));
+    await writeFile(join(folder, "stats.json"), JSON.stringify({ cost: null, unanswered: { approvals: 0, questions: 0 }, asked: asked(input) }));
     return { counted: true, stop: null };
   };
   const role = async (input) => {
@@ -145,7 +145,7 @@ async function setUp(t, { setup = {}, score = defaultScore, adjust, names = () =
   const [workflow] = items.workflows;
   const training = await createTraining(home, {
     name: "Lamps",
-    setup: { workflowId: workflow.id, nodeId: "h", agentId: items.agents[0].id, models: MODELS, problemSet: "lamps", sides: { desk: "train", porch: "aside" }, rounds: 2, runs: 2, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4, ...setup },
+    setup: { workflowId: workflow.id, nodeId: "h", agentId: items.agents[0].id, models: MODELS, problemSet: "lamps", sides: { desk: "train", porch: "aside" }, rounds: 2, runs: 2, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4, answer: "", answered: 1, ...setup },
   });
   const run = async () => {
     await trainer.start(training.id);
@@ -275,6 +275,60 @@ test("the adjuster's folder shows the whole workflow: an index of every node and
   const trace = seen.get("rounds/0/desk/1/trace.md");
   assert.ok(trace.indexOf("# Node Maker") >= 0 && trace.indexOf("# Node Check") > trace.indexOf("# Node Maker"), trace);
   assert.match(seen.get("problems/desk/reference-1/trace.md"), /# Node Check/);
+});
+
+test("every run is given the set-up's answer and number of questions answered; the sheet counts the questions answered and the runs that ended on a question, and the adjuster is told both are rightful", async (t) => {
+  let seen;
+  const endedIn = (input) => input.folder.split(sep).join("/").endsWith("/runs/0/desk/2");
+  const s = await setUp(t, {
+    setup: { rounds: 1, answer: "Decide it yourself, and go on.", answered: 2 },
+    asked: (input) => (endedIn(input) ? { answered: 2, endedOnQuestion: true } : { answered: 1, endedOnQuestion: false }),
+    adjust: async (input) => {
+      seen = await allFiles(input.folder);
+      return { ...answer, wanted: "Nothing yet." };
+    },
+  });
+  await s.run();
+  for (const input of s.calls.place) assert.deepEqual(input.person, { answer: "Decide it yourself, and go on.", answered: 2 }, input.folder);
+  const { summary } = await s.training();
+  const runs = s.calls.place.length;
+  assert.deepEqual(summary.asked, { answered: runs + 1, endedOnQuestion: 1 });
+  const agent = seen.get("place/agent.md");
+  assert.ok(agent.includes("## Questions to the person"), agent);
+  assert.ok(agent.includes('In this training, the person answers up to 2 questions of a run with: "Decide it yourself, and go on."'), agent);
+  assert.ok(agent.includes("A run that ended on a question ended rightly: asking the person is a legitimate end of the work, not a fault to train away."), agent);
+  assert.match(seen.get("rounds/0/summary.md"), /^- desk: .*; run 2 ended on a question to the person, a legitimate end$/m);
+  assert.match(seen.get("rounds/0/desk/2/asked.md"), /^It asked the person 3 questions: 2 were answered, and it ended on the next one\. Asking is a legitimate end of a run, not a fault\.$/m);
+  assert.match(seen.get("rounds/0/desk/1/asked.md"), /^It asked the person 1 question, which was answered\.$/m);
+  assert.match(seen.get("README.md"), /`asked\.md`/);
+});
+
+test("with no answer set, the adjuster is told that nobody answers and that a question ends a run rightly", async (t) => {
+  let seen;
+  const s = await setUp(t, {
+    setup: { rounds: 1, answer: "", answered: 2 },
+    adjust: async (input) => {
+      seen = await allFiles(input.folder);
+      return { ...answer, wanted: "Nothing yet." };
+    },
+  });
+  await s.run();
+  const agent = seen.get("place/agent.md");
+  assert.ok(agent.includes("In this training, nobody answers the person's questions: a question ends the run."), agent);
+  assert.ok(agent.includes("A run that ended on a question ended rightly"), agent);
+});
+
+test("version 0's runs are taken from an earlier training only when its answer and its number of questions answered are this one's", async (t) => {
+  const s = await setUp(t, { setup: { rounds: 1, answer: "Decide.", answered: 2 }, adjust: async () => ({ ...answer, wanted: "Nothing yet." }) });
+  await s.run();
+  const otherAnswer = await s.another({ setup: { answer: "Ask again later." } });
+  assert.equal(otherAnswer.references.length, 0, "the reference is taken as before");
+  assert.equal(otherAnswer.zero.length, 4, "another answer: version 0 runs");
+  assert.equal((await otherAnswer.training()).taken.desk.runs, null);
+  const otherCount = await s.another({ setup: { answered: 3 } });
+  assert.equal(otherCount.zero.length, 4, "another number of questions answered: version 0 runs");
+  const same = await s.another();
+  assert.equal(same.zero.length, 0, "the same two: taken");
 });
 
 test("the adjuster's first message names the model under training and the reference", async (t) => {
@@ -614,7 +668,7 @@ test("a change the judge says names a problem goes back, quoting the change's wo
 test("Train refuses a set-up that is not ready, naming what is missing in the button's order", async (t) => {
   const s = await setUp(t, { adjust: async () => answer });
   const { createTraining: make } = await import("../training-store.mjs");
-  const blank = await make(s.home, { name: "Blank", setup: { workflowId: null, nodeId: null, agentId: null, models: { trained: null, reference: null, judge: null, adjuster: null }, problemSet: null, sides: {}, rounds: 1, runs: 1, certainty: 50, patience: 1, atOnce: 1, othersAtOnce: 4 } });
+  const blank = await make(s.home, { name: "Blank", setup: { workflowId: null, nodeId: null, agentId: null, models: { trained: null, reference: null, judge: null, adjuster: null }, problemSet: null, sides: {}, rounds: 1, runs: 1, certainty: 50, patience: 1, atOnce: 1, othersAtOnce: 4, answer: "", answered: 1 } });
   await assert.rejects(s.trainer.start(blank.id), (error) => {
     assert.equal(error.status, 409);
     assert.deepEqual(error.missing, ["Choose a workflow", "Choose the model to train", "Choose the reference model", "Choose the judge model", "Choose the adjuster model", "Choose a problem set"]);

@@ -133,7 +133,7 @@ test("two rounds on the scripted model, the judge marking round 2 above the band
   const trainer = createTrainer({ home, engine: async () => engine, engineHome, runtime, items: async () => items });
   const [workflow] = items.workflows;
   const agentId = items.agents[0].id;
-  const set = await createTraining(home, { name: "Parts", setup: { workflowId: workflow.id, nodeId: "h", agentId, models, problemSet: "parts", sides: { first: "train", second: "aside" }, rounds: 2, runs: 2, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4 } });
+  const set = await createTraining(home, { name: "Parts", setup: { workflowId: workflow.id, nodeId: "h", agentId, models, problemSet: "parts", sides: { first: "train", second: "aside" }, rounds: 2, runs: 2, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4, answer: "", answered: 1 } });
   const { id } = await trainer.start(set.id);
   await trainer.whenIdle(id);
 

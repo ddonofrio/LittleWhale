@@ -108,7 +108,7 @@ const itemKey = (item) => `${item.kind}:${item.ticket}@${item.arrival}:${item.ac
  */
 const emptyData = () => ({ running: {}, waiting: null, failures: 0, waits: {}, skip: [], fresh: [], prepared: null, problem: null, held: {}, blocked: [], closing: [] });
 /** The team's lead session of a run: its session for the node it resumed, else for its first harness node. */
-const leadSession = (run) => {
+export const leadSession = (run) => {
   const lead = run?.resume?.node ?? run?.workflow?.nodes?.find((node) => node.kind === "harness")?.id;
   return lead ? (run?.sessions?.[lead] ?? null) : null;
 };
@@ -119,6 +119,52 @@ const rootOf = (state, ticket) => {
   for (let seen = 0; found?.parent && seen < 100; seen += 1) found = ticketIn(state, found.parent) ?? found;
   return found;
 };
+
+/**
+ * The tickets a call's context is saved on, the attention snapshot as one rule: every ticket the call created (the
+ * rules record the call on it, `createdIn`), every other ticket it handed over and that is still open (`handed`, a
+ * holder's ask on the ticket it holds), and the ticket it worked on when the call handed it over: a verdict that
+ * takes it from the team (an advance, an ask, a return, a reopen, an approval), or an end with the ticket waiting
+ * for tickets the call created. Whenever such a ticket comes back to the team, the team is called on a
+ * branch of that context (`launch`); a closed one does not come back, and what it keeps is carried on by the rules
+ * (a peer review's next round). A call that ends without handing its ticket over saves nothing on it: the ticket
+ * keeps the context of the last call that did.
+ */
+export function savedOn(state, running, worked, verdict) {
+  const on = state.tickets.filter((ticket) => ticket.createdIn === running.run && ticket.creator === running.actor).map((ticket) => ticket.id);
+  for (const ticketId of running.handed) if (!on.includes(ticketId) && ticketIn(state, ticketId) && !isClosed(ticketIn(state, ticketId))) on.push(ticketId);
+  const waitsForOwn = Boolean(worked) && (worked.dependsOn ?? []).some((dependency) => ticketIn(state, dependency)?.createdIn === running.run);
+  if (worked && (verdict || waitsForOwn) && !on.includes(worked.id)) on.push(worked.id);
+  return on;
+}
+
+/**
+ * Whether a call gave its team's verdict, the pump's one test at its end: it handed over a ticket other than its own
+ * (`running.handed`), or its own ticket arrived again since the call began, is no longer the team's, is closed, or is
+ * gone; an idle call, whether it created a ticket. A call without one counts an attempt. Pure.
+ * @param {object} state  the board's state when the call ended
+ * @param {{ run: string, ticket: string | null, arrival: number | null, actor: string, handed: string[] }} running
+ */
+export function gaveVerdict(state, running) {
+  const worked = running.ticket ? ticketIn(state, running.ticket) : null;
+  return running.handed.length > 0 || (running.ticket ? !worked || worked.arrival !== running.arrival || worked.assignee !== running.actor || isClosed(worked) : state.tickets.some((ticket) => ticket.createdIn === running.run));
+}
+
+/**
+ * The ticket other than its own that one act of a call's team handed over, or null: an act of the call's actor (no
+ * two calls share a team) whose ticket it moved or assigned, which is a verdict, as a holder's ask on the ticket it
+ * holds is. The acted ticket is the one the act's first event is on; a cascade the act caused on other tickets is not
+ * the team's hand-over. Its own ticket is judged at its end (`gaveVerdict`), and a ticket it created is saved on as its
+ * creation. Pure.
+ * @param {{ ticket: string | null, actor: string, handed: string[] }} running  the call
+ * @param {object[]} events  one act's events, as the boards API tells them
+ * @returns {string | null}
+ */
+export function handedBy(running, events) {
+  const ticket = events[0]?.type === "created" ? null : events[0]?.ticket;
+  if (!ticket || events[0].actor !== running.actor || running.ticket === ticket || running.handed.includes(ticket)) return null;
+  return events.some((event) => event.ticket === ticket && (event.type === "moved" || event.type === "assigned")) ? ticket : null;
+}
 
 /** The log group and environment a call's run is launched with: saved ones when they exist, else new ones. */
 async function placesOf(runs, board, item, folder) {
@@ -1057,24 +1103,6 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
   }
 
   /**
-   * The tickets a call's context is saved on, the attention snapshot as one rule: every ticket the call created (the
-   * rules record the call on it, `createdIn`), every other ticket it handed over and that is still open (`handed`, a
-   * holder's ask on the ticket it holds), and the ticket it worked on when the call handed it over: a verdict that
-   * takes it from the team (an advance, an ask, a return, a reopen, an approval), or an end with the ticket waiting
-   * for tickets the call created. Whenever such a ticket comes back to the team, the team is called on a
-   * branch of that context (`launch`); a closed one does not come back, and what it keeps is carried on by the rules
-   * (a peer review's next round). A call that ends without handing its ticket over saves nothing on it: the ticket
-   * keeps the context of the last call that did.
-   */
-  function savedOn(state, running, worked, verdict) {
-    const on = state.tickets.filter((ticket) => ticket.createdIn === running.run && ticket.creator === running.actor).map((ticket) => ticket.id);
-    for (const ticketId of running.handed) if (!on.includes(ticketId) && ticketIn(state, ticketId) && !isClosed(ticketIn(state, ticketId))) on.push(ticketId);
-    const waitsForOwn = Boolean(worked) && (worked.dependsOn ?? []).some((dependency) => ticketIn(state, dependency)?.createdIn === running.run);
-    if (worked && (verdict || waitsForOwn) && !on.includes(worked.id)) on.push(worked.id);
-    return on;
-  }
-
-  /**
    * A call has ended: recorded on its ticket, the team's context saved (`savedOn`), then what its end means: a
    * verdict, a temporary failure (wait and try the same again), a resumed start that fell back to a new conversation
    * (try again fresh at once), or no verdict (an attempt, which the rules count). What the end means is decided once,
@@ -1104,7 +1132,7 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
     const worked = running.ticket ? ticketIn(state, running.ticket) : null;
     if (running.verdict === undefined) {
       // A call that handed over a ticket other than its own gave a verdict: no attempt is counted for it.
-      running.verdict = running.handed.length > 0 || (running.ticket ? !worked || worked.arrival !== running.arrival || worked.assignee !== running.actor || isClosed(worked) : state.tickets.some((ticket) => ticket.createdIn === running.run));
+      running.verdict = gaveVerdict(state, running);
       await save(id);
     }
     const verdict = running.verdict;
@@ -1183,23 +1211,19 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
     await closeWork(id, board, ticketId, { keepBranch: !cancelled });
   }
 
-  /** What follows a board's events: a pause or resume noted, and the work of a ticket merged or cancelled closed. Merges are the pass's. */
   /**
-   * A ticket other than its own that a call in progress handed over, written down on the call (`handed`) for its end
-   * to save the team's context on (`savedOn`): an act of the call's team (no two calls share a team) whose ticket it
-   * moved or assigned, which is a verdict, as a holder's ask on the ticket it holds is. The acted ticket is the one the
-   * act's first event is on; a cascade the act caused on other tickets is not the team's hand-over. Its own ticket is
-   * judged at its end (`finish`), and a ticket it created is saved on as its creation. Answers whether anything was written down.
+   * A ticket other than its own that a call in progress handed over, written down on the call (`handedBy`) for its
+   * end to save the team's context on (`savedOn`). Answers whether anything was written down.
    */
   function handedOver(data, events) {
-    const ticket = events[0]?.type === "created" ? null : events[0]?.ticket;
-    const running = ticket ? callsOf(data).find((call) => call.actor === events[0].actor) : null;
-    if (!running || running.ticket === ticket || running.handed.includes(ticket)) return false;
-    if (!events.some((event) => event.ticket === ticket && (event.type === "moved" || event.type === "assigned"))) return false;
+    const running = callsOf(data).find((call) => call.actor === events[0]?.actor);
+    const ticket = running ? handedBy(running, events) : null;
+    if (!ticket) return false;
     running.handed.push(ticket);
     return true;
   }
 
+  /** What follows a board's events: a pause or resume noted, and the work of a ticket merged or cancelled closed. Merges are the pass's. */
   async function onBoard(id, events) {
     const board = await boards.readBoard(id);
     if (!board) return;

@@ -324,6 +324,31 @@ const runModelOf = (model) => ({ providerId: model.providerId, modelId: model.mo
  * @param {object} deps  see .build design's trainer-interface.md: home, engine, engineHome, runtime, items, readBoard,
  *   onChange, root; and the stand-ins tests pass: place, role, checkDefinition, general, random, now
  */
+/**
+ * What the adjuster is told of how the person is played in this training (`setup.answer`, `setup.answered`): whether
+ * and with what the person's questions are answered, and that a run that ended on a question ended rightly.
+ */
+export function personText(setup) {
+  const answered = setup.answer.trim()
+    ? `In this training, the person answers up to ${setup.answered} ${setup.answered === 1 ? "question" : "questions"} of a run with: "${setup.answer.trim()}" The answer comes as a person's would, and the run goes on; a question past them ends the run.`
+    : "In this training, nobody answers the person's questions: a question ends the run.";
+  return ["## Questions to the person", "", answered, "", "A run that ended on a question ended rightly: asking the person is a legitimate end of the work, not a fault to train away.", ""];
+}
+
+/**
+ * What a run's `asked.md` says of the questions it put to the person (its stats' `asked`), or null when it put none.
+ * @param {{ answered: number, endedOnQuestion: boolean } | undefined} asked
+ */
+export function askedText(asked) {
+  const answered = asked?.answered ?? 0;
+  if (asked?.endedOnQuestion) {
+    if (!answered) return "It asked the person a question and ended on it, unanswered. Asking is a legitimate end of a run, not a fault.";
+    return `It asked the person ${answered + 1} questions: ${answered} ${answered === 1 ? "was" : "were"} answered, and it ended on the next one. Asking is a legitimate end of a run, not a fault.`;
+  }
+  if (!answered) return null;
+  return `It asked the person ${answered} ${answered === 1 ? "question, which was" : "questions, which were"} answered.`;
+}
+
 export function createTrainer({
   home,
   engine: getEngine,
@@ -770,6 +795,7 @@ export function createTrainer({
         board: ctx.board,
         folder,
         repeatIgnore: ctx.repeatIgnore,
+        person: { answer: ctx.setup.answer, answered: ctx.setup.answered },
         id: randomUUID(),
       });
       alive();
@@ -1283,7 +1309,7 @@ export function createTrainer({
       "- `place/tools/<tool id>.md`: each tool the workflow's agents are offered, as the model reads it.",
       "- `place/options.md`: every option of a harness, its value in the trained agent's harness, and what it does.",
       "- `problems/<problem>/`: each problem trained on: `problem.md`, `folder/` (the files it starts from), `matters.md`, and the reference's two runs of the workflow in `reference-1/` and `reference-2/` (`output.md`, `files/`, `trace.md` with each node's part; a run kept for its measure only says so in its `trace.md`).",
-      "- `rounds/<n>/`: each round measured: `summary.md`, and each run of the workflow in `<problem>/<i>/` (`output.md`, `files/`, `judgement.md`, `failures.md`, `trace.md` with each node's part).",
+      "- `rounds/<n>/`: each round measured: `summary.md`, and each run of the workflow in `<problem>/<i>/` (`output.md`, `files/`, `judgement.md`, `failures.md`, `trace.md` with each node's part, and `asked.md` when it asked the person something).",
       "",
     ].join("\n");
   }
@@ -1300,6 +1326,8 @@ export function createTrainer({
       await writeFile(join(to, "trace.md"), workflowTraceText(events, run));
     }
     if (!judged) return;
+    const said = askedText(JSON.parse((await readText(join(from, "stats.json"))) ?? "null")?.asked);
+    if (said) await writeFile(join(to, "asked.md"), `${said}\n`);
     const failures = JSON.parse((await readText(join(from, "failures.json"))) ?? "[]");
     await writeFile(join(to, "failures.md"), failures.length ? failures.map((item) => `- ${item.kind}: ${item.tool ?? "the turn"}${item.arguments ? ` ${item.arguments}` : ""}${item.error ? ` → ${item.error}` : ""}`).join("\n") + "\n" : "No failure.\n");
     const judgedFile = await readText(join(from, "judgements.json"));
@@ -1359,6 +1387,7 @@ export function createTrainer({
         "",
         trainedFolder ? `The agent you train is in version/agents/${trainedFolder}/${trainedNode ? `, in the node ${trainedNode.label} (version/harnesses/${trainedNode.harness}/)` : ""}. Every agent of the workflow is in version/agents/, and place/workflow.md says which node runs which.` : "The agent you train is in no folder of version/agents/.",
         "",
+        ...personText(ctx.setup),
       ].join("\n"),
     );
     for (const [id, text] of await toolPages(ctx, best)) await writeFile(join(folder, "place", "tools", `${id}.md`), text);
@@ -1377,7 +1406,16 @@ export function createTrainer({
       const to = join(folder, "rounds", String(line.round));
       await mkdir(to, { recursive: true });
       const findings = line.round > 0 && line.version !== null ? await findingsOf(ctx, line, lines[index - 1].best) : null;
-      await writeFile(join(to, "summary.md"), summaryText(line, findings, ctx.problems.filter((problem) => problem.side === "aside").length));
+      const ended = {};
+      if (line.version !== null) {
+        for (const problem of ctx.problems.filter((item) => item.side === "train")) {
+          ended[problem.dir] = [];
+          for (let index = 1; await exists(runFolder(ctx, line.round, problem, index)); index += 1) {
+            if (JSON.parse((await readText(join(runFolder(ctx, line.round, problem, index), "stats.json"))) ?? "null")?.asked?.endedOnQuestion) ended[problem.dir].push(index);
+          }
+        }
+      }
+      await writeFile(join(to, "summary.md"), summaryText(line, findings, ctx.problems.filter((problem) => problem.side === "aside").length, ended));
       if (line.version === null) continue;
       for (const problem of ctx.problems.filter((item) => item.side === "train")) {
         const matters = await readJson(join(ctx.dir, "reference", problem.dir, "matters.json"));
@@ -1388,9 +1426,10 @@ export function createTrainer({
 
   /**
    * A round's summary for the adjuster: the change, whether it was kept and why with the numbers of both sides
-   * (`findings`), and the marks of each problem trained on. Of the problems kept aside, their numbers and count only.
+   * (`findings`), and the marks of each problem trained on, with the runs that ended on a question to the person
+   * (`ended`, by problem). Of the problems kept aside, their numbers and count only.
    */
-  function summaryText(line, findings, asideCount) {
+  function summaryText(line, findings, asideCount, ended = {}) {
     const out = [`# Round ${line.round}`, ""];
     if (line.round === 0) out.push("Version 0, before any change.", "");
     else if (line.change) out.push(`Reason: ${line.change.reason}`, "", `Expected: ${line.change.expect}`, "", ...(line.change.wanted ? [`Wanted: ${line.change.wanted}`, ""] : []), ...(line.change.diff ? ["```diff", line.change.diff.trimEnd(), "```", ""] : []));
@@ -1403,7 +1442,8 @@ export function createTrainer({
         out.push(`Problems trained on: nearness ${train.nearness.toFixed(2)}, tool failures ${count(train.failures)}.`, "");
         if (line.marks.aside) out.push(`The ${asideCount} ${asideCount === 1 ? "problem" : "problems"} kept aside, which you never see: nearness ${line.marks.aside.nearness.toFixed(2)}, tool failures ${count(line.marks.aside.failures)}.`, "");
       }
-      out.push(...Object.entries(train.problems).map(([dir, problem]) => `- ${dir}: nearness ${problem.nearness.toFixed(2)} (runs ${problem.runs.map((value) => value.toFixed(2)).join(", ")}), failures ${problem.failures.join(", ")}`), "");
+      const onQuestion = (dir) => (ended[dir]?.length ? `; ${ended[dir].length === 1 ? "run" : "runs"} ${ended[dir].join(", ")} ended on a question to the person, a legitimate end` : "");
+      out.push(...Object.entries(train.problems).map(([dir, problem]) => `- ${dir}: nearness ${problem.nearness.toFixed(2)} (runs ${problem.runs.map((value) => value.toFixed(2)).join(", ")}), failures ${problem.failures.join(", ")}${onQuestion(dir)}`), "");
     }
     return `${out.join("\n").trimEnd()}\n`;
   }
@@ -1505,10 +1545,14 @@ export function createTrainer({
     changed(ctx.id);
   }
 
-  /** Cost by role, and what nobody answered, from the runs' stats and the roles' calls. */
+  /**
+   * Cost by role, what nobody answered, and the questions put to the person (`asked`: how many the set-up answered,
+   * and how many runs ended on a question), from the runs' stats and the roles' calls.
+   */
   async function costsOf(ctx) {
     const by = { reference: [], trained: [], judge: [], adjuster: [] };
     const unanswered = { approvals: 0, questions: 0 };
+    const asked = { answered: 0, endedOnQuestion: 0 };
     // A run taken from an earlier training was paid for there.
     const taken = new Set();
     for (const [problem, part] of Object.entries(ctx.training.taken ?? {})) {
@@ -1522,6 +1566,8 @@ export function createTrainer({
         if (value.cost) by[role].push(value.cost);
         unanswered.approvals += value.unanswered?.approvals ?? 0;
         unanswered.questions += value.unanswered?.questions ?? 0;
+        asked.answered += value.asked.answered;
+        if (value.asked.endedOnQuestion) asked.endedOnQuestion += 1;
       }
     };
     await stats(join(ctx.dir, "reference"), "reference");
@@ -1533,7 +1579,7 @@ export function createTrainer({
       latest.set(`${entry.role}\n${entry.key}`, entry);
     }
     for (const entry of latest.values()) by[entry.role]?.push(entry.cost);
-    return { cost: Object.fromEntries(Object.entries(by).map(([name, list]) => [name, list.length ? addCosts(list) : null])), unanswered };
+    return { cost: Object.fromEntries(Object.entries(by).map(([name, list]) => [name, list.length ? addCosts(list) : null])), unanswered, asked };
   }
 
   return {

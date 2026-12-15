@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { DEFAULT_PRESET, completeAgentOptions, completeOptions } from "../public/harness-options.js";
+import { DEFAULTS } from "../public/training-display.js";
 import {
   TrainingStoreError,
   appendRound,
@@ -55,6 +56,8 @@ const setup = (more = {}) => ({
   patience: 2,
   atOnce: 1,
   othersAtOnce: 4,
+  answer: "Decide it yourself, and go on.",
+  answered: 3,
   ...more,
 });
 
@@ -228,6 +231,23 @@ test("a set-up of the wrong shape is refused with its first problem", async () =
   await assert.rejects(createTraining(home, { name: "Plan", setup: setup({ runs: 0 }) }), (error) => error.status === 400 && error.message === "setup.runs is a whole number of 1 or more");
 });
 
+test("the person's answer and the questions answered in a run are a set-up's, checked, saved and kept", async () => {
+  assert.equal(setupProblem(setup({ answer: "" })), null, "an empty answer: nobody answers");
+  assert.equal(setupProblem(setup({ answer: undefined })), "setup.answer is a text of at most 4000 characters, empty when nobody answers");
+  assert.equal(setupProblem(setup({ answer: 7 })), "setup.answer is a text of at most 4000 characters, empty when nobody answers");
+  assert.equal(setupProblem(setup({ answer: "x".repeat(4001) })), "setup.answer is a text of at most 4000 characters, empty when nobody answers");
+  assert.equal(setupProblem(setup({ answered: 0 })), "setup.answered is a whole number of 1 or more");
+  assert.equal(setupProblem(setup({ answered: 1.5 })), "setup.answered is a whole number of 1 or more");
+  assert.equal(setupProblem(setup({ answered: undefined })), "setup.answered is a whole number of 1 or more");
+  await assert.rejects(createTraining(home, { name: "Plan", setup: setup({ answered: 0 }) }), (error) => error.status === 400 && error.message === "setup.answered is a whole number of 1 or more");
+  const made = await createTraining(home, { name: "Asked", setup: setup({ answer: "Choose yourself.", answered: 2 }) });
+  assert.deepEqual([made.setup.answer, made.setup.answered], ["Choose yourself.", 2]);
+  const saved = await saveSetup(home, made.id, { setup: setup({ answer: "", answered: 5 }) });
+  assert.deepEqual([saved.setup.answer, saved.setup.answered], ["", 5]);
+  const read = await readTraining(home, made.id);
+  assert.deepEqual([read.setup.answer, read.setup.answered], ["", 5], "saved with the set-up");
+});
+
 test("rounds are appended whole, one line each, in order", async () => {
   const id = await started();
   assert.deepEqual(await readRounds(home, id), []);
@@ -344,6 +364,8 @@ test("the predefined training reads, in the LittleWhale folder", async () => {
   assert.equal(spa.setup.agentId, "1e0a0200-0000-4000-8000-000000000004");
   assert.equal(spa.setup.problemSet, "3d-spa-creation");
   assert.deepEqual(spa.setup.sides, { "3d-building": "train", "3d-house": "aside" });
+  assert.equal(spa.setup.answer, DEFAULTS.answer, "the person's questions are answered with the default answer");
+  assert.equal(spa.setup.answered, DEFAULTS.answered);
   assert.deepEqual(await readTraining(home, spa.id), spa);
   assert.ok(trainings.findIndex((training) => !training.builtin) < trainings.findIndex((training) => training.builtin), "a person's trainings come first");
   await assert.rejects(saveSetup(home, spa.id, { setup: spa.setup }), (error) => error.status === 403);

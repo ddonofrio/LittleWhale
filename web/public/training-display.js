@@ -12,6 +12,7 @@
 // /api/providers/status and /api/trainings.
 
 import { modelKey } from "./model-key.js";
+import { LIMITS as RUN_LIMITS } from "./run.js";
 
 /** The four roles of a training, in the order the screen names them. */
 export const ROLES = ["trained", "reference", "judge", "adjuster"];
@@ -24,7 +25,31 @@ export const SIDE_LABELS = { train: "Train", aside: "Aside", out: "Out" };
  * once on each other provider, 4: a hosted provider serves several requests at once, and four keeps a problem's two
  * reference runs and those of a second problem going together while staying well under what a key is commonly allowed.
  */
-export const DEFAULTS = { rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4 };
+export const DEFAULTS = {
+  rounds: 5,
+  runs: 3,
+  certainty: 50,
+  patience: 2,
+  atOnce: 1,
+  othersAtOnce: 4,
+  // The person is played by the set-up: an agent that asks is answered as a person would answer, and sent back to
+  // its own judgement; a run that asks past `answered` questions ends on the next one.
+  answer: "I cannot answer your questions now. Decide each of them yourself, from what you were asked and what you found, and go on with the work.",
+  answered: 3,
+};
+/**
+ * The longest answer the person gives in a training (`setup.answer`): what a person's answer to a question in a run
+ * holds (run.js `LIMITS.feedback`), which also fits a note on a ticket.
+ */
+export const ANSWER_LIMIT = RUN_LIMITS.feedback;
+/** The two parameters of how the person is played, as the window labels them, each with its help. */
+export const QUESTION_FIELDS = {
+  answer: {
+    label: "The person's answer",
+    help: "Given when an agent asks the person something, as your own answer would be. Empty: nobody answers, and a question ends the run, which is a legitimate end, not a fault.",
+  },
+  answered: { label: "Questions answered in a run", help: "How many questions of one run get that answer. A question past them ends the run on that question." },
+};
 /** The reference runs each problem twice, fixed (design, choice 19). */
 const REFERENCE_RUNS = 2;
 
@@ -300,6 +325,12 @@ export function atOnceLine(setup) {
   return `${here} (${list(same)}), at most ${setup.othersAtOnce} on each other provider${others.length ? ` (${list(others)})` : ""}`;
 }
 
+/** The Questions row of the preview: whether the person's questions are answered, and how many of a run. */
+export function questionsLine(setup) {
+  if (!setup.answer?.trim()) return "not answered: a question ends the run";
+  return `answered, at most ${setup.answered} in a run; past ${setup.answered === 1 ? "it" : "them"}, a question ends the run`;
+}
+
 /** The training in use for the set-up's workflow, agent and model, which a new training starts from. */
 export function startsFromOf(setup, trainings) {
   const key = setup.models?.trained?.key;
@@ -331,6 +362,7 @@ export function previewOf(training, context, { taken = {}, again = false } = {})
     ["Judge", modelName(setup.models?.judge) ?? "pending"],
     ["Adjuster", modelName(setup.models?.adjuster) ?? "pending"],
     ["Certainty", `${setup.certainty}%`],
+    ["Questions", questionsLine(setup)],
     ["Starts from", from?.name ?? (training.startedFrom ? "an earlier training" : "the agent as it is")],
     ["Calls", callsLine(setup, again ? {} : taken)],
   ];
@@ -486,6 +518,17 @@ export function unansweredLine(summary) {
   const { approvals = 0, questions = 0 } = summary?.unanswered ?? {};
   if (!approvals && !questions) return null;
   return `Nobody was there to answer: ${plural(approvals, "approval")} refused, ${plural(questions, "question")} cancelled.`;
+}
+
+/**
+ * The questions the agent put to the person, as one line, or null when it put none: how many the set-up answered, and
+ * how many runs ended on a question, which is a legitimate end of a run.
+ */
+export function askedLine(summary) {
+  const { answered = 0, endedOnQuestion = 0 } = summary?.asked ?? {};
+  if (!answered && !endedOnQuestion) return null;
+  const parts = [answered ? `${answered} answered with the set-up's answer` : null, endedOnQuestion ? `${plural(endedOnQuestion, "run")} ended on a question, a legitimate end of a run` : null].filter(Boolean);
+  return `Questions to the person: ${parts.join("; ")}.`;
 }
 
 /** What each role cost, as one line: a number is dollars; null, or a role left out, is a model with no price. */

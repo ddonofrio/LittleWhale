@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
-  DEFAULTS, buttonOf, callCounts, costLine, dotOf, setupModel, unansweredLine, chartOf, closingOf, decidingSide, failuresChartOf, lastModels, lineOf, missingOf, needsReference, newSetup, placesOf, previewOf, referenceLines, roundViews, sideCounts, sidesOf, takenLines,
+  DEFAULTS, QUESTION_FIELDS, askedLine, buttonOf, callCounts, costLine, dotOf, setupModel, unansweredLine, chartOf, closingOf, decidingSide, failuresChartOf, lastModels, lineOf, missingOf, needsReference, newSetup, placesOf, previewOf, referenceLines, roundViews, sideCounts, sidesOf, takenLines,
 } from "../public/training-display.js";
 
 const root = new URL("../../", import.meta.url);
@@ -53,7 +53,7 @@ function ready(change = {}) {
     workflowId: "w1", nodeId: "team", agentId: "a1",
     models: { trained: SMALL, reference: BIG, judge: JUDGE, adjuster: TUNER },
     problemSet: "tiny", sides: { one: "train", two: "aside" },
-    rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4,
+    rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4, answer: DEFAULTS.answer, answered: 3,
     ...change,
   };
 }
@@ -147,9 +147,10 @@ test("a new set-up takes the workflow and model it is opened with, the person's 
   assert.deepEqual(setup, {
     workflowId: "w1", nodeId: null, agentId: null,
     models: { trained: SMALL, reference: BIG, judge: JUDGE, adjuster: TUNER },
-    problemSet: null, sides: {}, rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4,
+    problemSet: null, sides: {}, rounds: 5, runs: 3, certainty: 50, patience: 2, atOnce: 1, othersAtOnce: 4, answer: DEFAULTS.answer, answered: 3,
   });
   assert.equal(DEFAULTS.othersAtOnce, 4);
+  assert.equal(DEFAULTS.answer, "I cannot answer your questions now. Decide each of them yourself, from what you were asked and what you found, and go on with the work.");
   assert.deepEqual(sidesOf(SET), { one: "train", two: "aside" });
   assert.deepEqual(sideCounts(ready()), { train: 1, aside: 1, out: 0 });
 });
@@ -168,6 +169,7 @@ test("the preview's rows of a set-up", () => {
     ["Judge", "Judge Two"],
     ["Adjuster", "Tuner Three"],
     ["Certainty", "50%"],
+    ["Questions", "answered, at most 3 in a run; past them, a question ends the run"],
     ["Starts from", "the agent as it is"],
     ["Calls", "4 runs and 2 lists of matters of the reference, up to 57 runs of the model under training, up to 67 judgements, up to 5 adjustments"],
   ]);
@@ -184,7 +186,9 @@ test("the preview's rows of a set-up", () => {
   assert.deepEqual(lonely.warnings, ["A gain cannot be told from the case learnt: keep a problem aside.", "With one run per problem the noise cannot be measured."]);
 
   const earlier = { id: "t0", name: "Tiny before", workflowId: "w1", agentId: "a1", model: SMALL, state: "finished", applied: true, outdated: false, inUse: true };
-  assert.deepEqual(previewOf({ name: "Tiny", state: "set-up", setup: ready() }, context({ trainings: [earlier] })).rows[9], ["Starts from", "Tiny before"]);
+  assert.deepEqual(previewOf({ name: "Tiny", state: "set-up", setup: ready() }, context({ trainings: [earlier] })).rows[10], ["Starts from", "Tiny before"]);
+  assert.deepEqual(previewOf({ name: "Tiny", state: "set-up", setup: ready({ answered: 1 }) }, context()).rows[9], ["Questions", "answered, at most 1 in a run; past it, a question ends the run"]);
+  assert.deepEqual(previewOf({ name: "Tiny", state: "set-up", setup: ready({ answer: "  " }) }, context()).rows[9], ["Questions", "not answered: a question ends the run"]);
   assert.equal(previewOf({ name: "Tiny", state: "training", setup: ready() }, context()).pill, "Training");
 });
 
@@ -321,6 +325,17 @@ test("the sheet says the gain held on fresh runs of the problems kept aside, and
   assert.match(trainedOnly.sentence, /the gain held on fresh runs of the problems trained on \(1\); with no problem kept aside, a gain cannot be told from the case learnt$/);
 });
 
+test("the window's parameters hold the person's answer and the questions answered in a run, each with its help", async () => {
+  assert.deepEqual(QUESTION_FIELDS.answer, {
+    label: "The person's answer",
+    help: "Given when an agent asks the person something, as your own answer would be. Empty: nobody answers, and a question ends the run, which is a legitimate end, not a fault.",
+  });
+  assert.deepEqual(QUESTION_FIELDS.answered, { label: "Questions answered in a run", help: "How many questions of one run get that answer. A question past them ends the run on that question." });
+  const source = await read("web/public/training-window.js");
+  assert.match(source, /field\(QUESTION_FIELDS\.answer\.label, answerControl\(\), \{ help: QUESTION_FIELDS\.answer\.help \}\)/);
+  assert.match(source, /field\(QUESTION_FIELDS\.answered\.label, numberControl\("answered"\), \{ help: QUESTION_FIELDS\.answered\.help \}\)/);
+});
+
 test("the source holds the location in the Build group and the desktop icon", async () => {
   const favorites = await import("../public/favorites.js");
   const build = favorites.LOCATION_GROUPS.find((group) => group.label === "Build");
@@ -345,6 +360,10 @@ test("a chosen model becomes a set-up's model with its key, and a training's cos
   assert.equal(costLine({ reference: 1.5, trained: null, judge: 0.25 }), "model under training unpriced · reference $1.50 · judge $0.25 · adjuster unpriced");
   assert.equal(unansweredLine({ unanswered: { approvals: 2, questions: 0 } }), "Nobody was there to answer: 2 approvals refused, 0 questions cancelled.");
   assert.equal(unansweredLine({ unanswered: { approvals: 0, questions: 0 } }), null);
+  assert.equal(askedLine({ asked: { answered: 4, endedOnQuestion: 2 } }), "Questions to the person: 4 answered with the set-up's answer; 2 runs ended on a question, a legitimate end of a run.");
+  assert.equal(askedLine({ asked: { answered: 1, endedOnQuestion: 0 } }), "Questions to the person: 1 answered with the set-up's answer.");
+  assert.equal(askedLine({ asked: { answered: 0, endedOnQuestion: 1 } }), "Questions to the person: 1 run ended on a question, a legitimate end of a run.");
+  assert.equal(askedLine({ asked: { answered: 0, endedOnQuestion: 0 } }), null);
   assert.deepEqual([{ state: "training" }, { state: "stopped" }, { state: "finished", applied: true }, { state: "finished", applied: false }, { state: "set-up" }].map(dotOf), ["running", "stopped", "gain", "no-gain", null]);
 });
 

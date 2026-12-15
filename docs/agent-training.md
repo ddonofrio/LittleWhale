@@ -56,7 +56,7 @@ The sides start as the set says; changing them here changes this training only. 
 
 ### Parameters
 
-*How long, and how sure.* **Simple** shows the first five; **Advanced** adds the last two.
+*How long, and how sure.* **Simple** shows the first seven; **Advanced** adds the last two.
 
 | Parameter | Starts at | What it is |
 |---|---|---|
@@ -65,10 +65,12 @@ The sides start as the set says; changing them here changes this training only. 
 | **Runs of each problem per round** | 3 | How many times the model under training does each problem to measure one version |
 | **Certainty wanted** | 50% | How sure a gain must be before it counts, from 50% to 99%: higher asks for a gain further out of the noise |
 | **Rounds without gain that stop it** | 2 | The training ends after this many rounds in a row that keep nothing |
+| **Questions answered in a run** | 3 | How many questions of one run get the person's answer. A question past them ends the run on that question |
+| **The person's answer** | `I cannot answer your questions now. Decide each of them yourself, from what you were asked and what you found, and go on with the work.` | Given when an agent asks the person something, as your own answer would be (see [When the agent asks the person](#when-the-agent-asks-the-person)). Empty: nobody answers, and a question ends the run, which is a legitimate end, not a fault |
 | **Calls at once on the provider of the model under training** | 1 | How many calls go at the same time to the provider that serves the model under training: its runs, and those of every other role whose model that provider serves too. A model served on one machine answers one call well at a time |
 | **Calls at once on each other provider** | 4 | How many calls go at the same time to each other provider: the reference's runs and lists of matters, and the judge's judgements, when their models are served elsewhere. A hosted provider serves several requests at once; four keeps the reference's runs of two problems going together while staying well under what a key is commonly allowed |
 
-None of them has a limit of its own: more rounds and more runs cost more calls, which the preview counts.
+None of the numbers has a limit of its own: more rounds and more runs cost more calls, which the preview counts. The person's answer holds at most 4000 characters.
 
 Calls that do not depend on each other and go to different providers do not wait for each other. The reference's runs of every problem go at once, each problem's matters are listed as soon as its two runs are done, and each run is judged as soon as it has run, while the model under training runs version 0 meanwhile. Each provider is asked for no more calls at once than its number above; a role whose model is on the provider of the model under training shares that provider's number, so a model served on your machine is never asked for more than you set.
 
@@ -78,7 +80,7 @@ Calls that do not depend on each other and go to different providers do not wait
 
 ## The preview and the one button
 
-The **Training preview** sums up the set-up: a pill (**Not ready** or **Ready**), `<agent> for <model>` (or what is still pending), and the rows **Workflow**, **Problems**, **Rounds**, **Runs**, **At once** (such as `at most 1 call on Lab box (the model under training), at most 4 on each other provider (the reference, the judge, the adjuster)`), **Reference** (`· twice`), **Judge**, **Adjuster**, **Certainty**, **Starts from**, and **Calls**, the most calls the training can make of each kind, less what it will take instead (see [Measured once](#measured-once)). **Reference** says `from the reference library` when every problem's reference is taken from it. Under the rows, one line per problem says where its reference comes from, before you press Train:
+The **Training preview** sums up the set-up: a pill (**Not ready** or **Ready**), `<agent> for <model>` (or what is still pending), and the rows **Workflow**, **Problems**, **Rounds**, **Runs**, **At once** (such as `at most 1 call on Lab box (the model under training), at most 4 on each other provider (the reference, the judge, the adjuster)`), **Reference** (`· twice`), **Judge**, **Adjuster**, **Certainty**, **Questions** (`answered, at most 3 in a run; past them, a question ends the run`, or `not answered: a question ends the run`), **Starts from**, and **Calls**, the most calls the training can make of each kind, less what it will take instead (see [Measured once](#measured-once)). **Reference** says `from the reference library` when every problem's reference is taken from it. Under the rows, one line per problem says where its reference comes from, before you press Train:
 
 - `A 3D building: LittleWhale's reference, made by <model> on 2026-12-15 10:41.`, or `your reference`, from your own library;
 - `A 3D building: measured now by <model>:` and why: `the reference library has no reference of this workflow for this problem`, `the workflow's texts changed since its reference in the library was made`, `the problem changed since its reference in the library was made`, or `you chose to measure it again`.
@@ -103,7 +105,7 @@ Under them is one button. It says **Train** when nothing is missing; otherwise i
 
 The set-up is saved and frozen: from then on its cards are read-only, and the problem set and the agent's place are copied into the training as they are, so changing them later does not change the training. Then:
 
-1. **The reference works.** Each problem's reference is taken from the [reference library](#measured-once) when it holds one for the workflow as it is; otherwise the reference model does the problem, twice, with the workflow as it is. A run of a problem is a run of the whole workflow: the problem arrives where the workflow starts (its user's first message, the harness it starts at, or the board's ticket), each node's answer follows its arrows as in a run of yours, and the run's output is what the workflow gives back, with the files and tickets any node made. Nobody answers it, so it ends when no node works or the turn comes back to a user. From its two outputs it lists, once per problem, the parts of the work a person would check: the problem's **matters**. What it measured goes to your reference library, in place of the one there was for that workflow and problem.
+1. **The reference works.** Each problem's reference is taken from the [reference library](#measured-once) when it holds one for the workflow as it is; otherwise the reference model does the problem, twice, with the workflow as it is. A run of a problem is a run of the whole workflow: the problem arrives where the workflow starts (its user's first message, the harness it starts at, or the board's ticket), each node's answer follows its arrows as in a run of yours, and the run's output is what the workflow gives back, with the files and tickets any node made. It ends when no node works or the turn comes back to a user; a question to the person is answered by your set-up, or ends the run ([When the agent asks the person](#when-the-agent-asks-the-person)). From its two outputs it lists, once per problem, the parts of the work a person would check: the problem's **matters**. What it measured goes to your reference library, in place of the one there was for that workflow and problem.
 2. **The start is measured.** Your model does every problem several times with the agent as it is (reasoning on where the model reasons), or as the training it starts from left it, and the judge judges each run twice. How far the reference's two runs are apart, how much the judge changes its mind, and how much one run differs from the next are the **noise**. A difference smaller than the noise does not count as a gain.
 3. **Rounds.** In each round the adjuster reads what the problems trained on gave, makes one change to the agent and says why, and the change is measured on every problem. A change that does better on the problems kept aside, beyond the noise, is measured again on more runs; when it still does better, it becomes the best version. Every round starts from the best version.
 4. **The end.** The training stops after the rounds set, after the rounds without gain set, or when you press **Stop** (it stops once the calls under way have ended, and starts no other). Then a **closing measure** runs the start and the best version again on fresh runs of the problems kept aside: only if the gain holds there does the training apply.
@@ -111,6 +113,18 @@ The set-up is saved and frozen: from then on its cards are read-only, and the pr
 While it trains, the preview becomes the live panel: what is being done now and by whom, the charts, the rounds newest first, and **Stop**. A provider that goes away while a run works is waited for without limit, and the run goes on when it is back: one whose address cannot be reached, and one that answers it is not serving now, as a model server on your machine does while it restarts (shutting down, loading its model, no model loaded). Such an answer is never counted as a run of the version under training. A training that cannot go on (a provider refuses a key, a quota is spent, a role does not answer) stops with the reason on its sheet; **Continue** resumes it where it was, every step left unfinished at once included. A training under way when the server stops goes on when it starts again.
 
 The live line names every call under way. One call reads `Round 3 · A 3D building · run 2 of 3 · the model under training`; the judge reads `Round 0 · A 3D building · run 2 of 3 · the judge`, or `· the reference's run 1 of 2 · the judge` when it judges a reference run; the reference's lists read `Round 0 · A 3D building · the reference listing the matters`; the adjuster `Round 1 · the adjuster`, and the judge reading its change `Round 1 · the judge reading the change`; while it copies what it takes, `Round 0 · taking what was measured before`. Several calls at once read one clause per role, naming the one problem and run or counting them: `Round 0 · the reference on 2 runs at once · the judge on A 3D building, run 2 of 3`.
+
+### When the agent asks the person
+
+Asking whoever made a task is a legitimate end of an agent's work, in a training as in your own use: the agent ends there, and the run is a run, not an error. In a training the person is played by your set-up: **The person's answer** comes by the same way and with the same words a person's answer would, and the work goes on as it would with you.
+
+- **On a board**, a team asks the ticket's creator with its questions. When the creator is the person, the same ticket is assigned to the person and put in **Feedback**, and the team's call ends there, as a finished call: no try is counted and it is not called again on its own. The board keeps the team's conversation with the ticket. The training then answers as you would: your answer is the note the ticket is reopened with, the ticket goes back where it was asked from, and the team is called again on the conversation it asked in, with the board's own message, such as `Your questions on T-1 were answered by the person: it came back to you.`, followed by your answer.
+- **In a workflow not on a board**, an agent that asks you a question in the run gets your answer there, as if you had typed it.
+- Each run gets the answer for at most **Questions answered in a run** questions. Past them, and always when the answer is empty, the run ends on the question: on a board, the ticket waits in Feedback, assigned to the person, as it would wait for you. The run is measured on what it did up to then.
+
+A request for approval is not a question: it is answered as on a board, a delete in the run's own folder allowed and any other refused. A question a team puts in its run on a board, rather than on its ticket, is closed unanswered, as a board closes it.
+
+The run's output keeps each question and its answer (on a board, as notes on the ticket), and its numbers say how many questions were answered and whether it ended on one. The adjuster is told how the person is played in the training, which runs ended on a question, and that asking is a legitimate end, not a fault to train away.
 
 ### Measured once
 
@@ -129,7 +143,7 @@ The rest of round 0 is taken from an earlier training of yours, problem by probl
 
 | What is taken | When the earlier training had |
 |---|---|
-| Version 0's runs of a problem, as many as the runs set (the missing ones are run) | the same workflow and agent, the same place as a whole (its harnesses' own options included), the same problem, the same matters for it as the reference taken, the same model to train at the same effort, starting from the same training, and its step 2 ended |
+| Version 0's runs of a problem, as many as the runs set (the missing ones are run) | the same workflow and agent, the same place as a whole (its harnesses' own options included), the same problem, the same matters for it as the reference taken, the same model to train at the same effort, starting from the same training, the same **The person's answer** and **Questions answered in a run**, and its step 2 ended |
 | Their judgements | besides that, the same judge model at the same effort; otherwise the runs are judged again |
 | The judgements of the reference's runs | the same judge model at the same effort, and the same reference runs |
 
@@ -150,7 +164,8 @@ A training that has ended shows its **Training sheet**: the set-up as it was on 
 - **The rounds**, newest first: each round's change with its reason, what it expected, what it wanted beyond its levers, its marks on each side, whether it was kept, any flag the checks raised, and **The change** as a diff.
 - **What the adjuster wanted beyond its levers**: every change it judged necessary that nothing it may edit could make, round by round. It is where the training tells you what it would need.
 - **The kept version, as a change from the start**: everything the training changed, as a diff.
-- **Cost** by role (a model without a price says `unpriced`), and the approvals refused and questions cancelled because nobody was there to answer them.
+- **Cost** by role (a model without a price says `unpriced`), and the approvals refused and questions closed because nobody was there to answer them.
+- **The questions to the person**, such as `Questions to the person: 4 answered with the set-up's answer; 2 runs ended on a question, a legitimate end of a run.`
 
 Its buttons: **Train again** (a new training with the same set-up, which starts from this one's result when it is in use), **Duplicate**, and **Delete**.
 
@@ -189,7 +204,7 @@ A problem set is a folder: a `set.json` that names the set, says the kind of wor
 
 ## 3D SPA creation
 
-LittleWhale's predefined training, in the **LittleWhale** folder. It trains the **Architect** of the [Software development board](boards.md), in its place in the Architect team's workflow, on a story in Refinement: a single page that draws a 3D building to walk through, with a small 3D house of the same kind kept aside ([its problem set](../problem-sets/littlewhale/3d-spa-creation/README.md)). It comes with no model chosen: it opens read-only but for its four models; choose them and press **Train**, and it becomes your own training. LittleWhale's reference library holds the reference of both its problems, so it calls no reference model unless you measure again, and its yardstick is the same for every training of it.
+LittleWhale's predefined training, in the **LittleWhale** folder. It trains the **Architect** of the [Software development board](boards.md), in its place in the Architect team's workflow, on a story in Refinement: a single page that draws a 3D building to walk through, with a small 3D house of the same kind kept aside ([its problem set](../problem-sets/littlewhale/3d-spa-creation/README.md)). Its runs answer the person's questions with the default answer, up to 3 a run. It comes with no model chosen: it opens read-only but for its four models; choose them and press **Train**, and it becomes your own training. LittleWhale's reference library holds the reference of both its problems, so it calls no reference model unless you measure again, and its yardstick is the same for every training of it.
 
 ## How the method works
 
@@ -211,7 +226,7 @@ A version that wins is measured again on as many more runs before it becomes the
 
 The whole workflow the agent works in is in the adjuster's hands, every part of it alike: its nodes and arrows, each harness, swarm and agent, the agent trained among them. Only what the workflow receives and what it gives back stay as they are: its start, and its ends (users with no arrow out).
 
-The adjuster works in a folder of its own: the place as it is (`place/workflow.md` first: where the workflow starts and ends, which node and folder hold the agent trained, and each node with the folders of its harness, swarms and agents; every tool the workflow's agents are offered as the model reads it, a board's own tools included when the problems arrive on one; every option of a harness), the problems trained on with their matters and the reference's outputs and traces (a reference taken from the library keeps the trace of its first run only, and the second says so), and each round's runs with their judgements (each matter's text beside its class, and the judge's remark), failures and traces, each node's part of a trace under its name, the model's reasoning included. It edits the version: the workflow as a folder of files, each one lever, listed for it in its own README:
+The adjuster works in a folder of its own: the place as it is (`place/workflow.md` first: where the workflow starts and ends, which node and folder hold the agent trained, and each node with the folders of its harness, swarms and agents; every tool the workflow's agents are offered as the model reads it, a board's own tools included when the problems arrive on one; every option of a harness), the problems trained on with their matters and the reference's outputs and traces (a reference taken from the library keeps the trace of its first run only, and the second says so), and each round's runs with their judgements (each matter's text beside its class, and the judge's remark), failures and traces, each node's part of a trace under its name, the model's reasoning included, and what each run asked the person. `place/agent.md` says how the person is played in the training and that a run that ended on a question ended rightly. It edits the version: the workflow as a folder of files, each one lever, listed for it in its own README:
 
 - `workflow.json`: the nodes and arrows. A node can be added (between two, say), removed, or split in two, and the arrows rewired; every node must be reached by arrows from the start;
 - one folder per harness: its name, its swarms, and every option for all its agents;

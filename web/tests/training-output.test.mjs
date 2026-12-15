@@ -127,3 +127,21 @@ test("no model's name in the record", () => {
   assert.ok(record.includes("Created T-2"));
   assert.ok(!record.includes(model));
 });
+
+test("the questions a run put to the person stand with their answers, and the one it ended on says so", () => {
+  const record = outputRecord({
+    answer: "Done.",
+    before: null,
+    after: null,
+    diff: [],
+    questions: [
+      { asked: ["Which colour?"], answer: "Decide it yourself." },
+      { asked: ["Which size?", "Which shape?"], answer: null },
+    ],
+  });
+  assert.equal(
+    record,
+    "# Answer\nDone.\n\n# Questions to the person\nAsked: Which colour?\nAnswered: Decide it yourself.\nAsked: Which size? / Which shape?\nNot answered: the run ended on this question.\n\n# Files\nNo file added, changed or deleted.\n",
+  );
+  assert.doesNotMatch(outputRecord({ answer: "Done.", before: null, after: null, diff: [], questions: [] }), /Questions to the person/, "a run that asked nothing has no such section");
+});
