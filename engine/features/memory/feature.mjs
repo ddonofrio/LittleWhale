@@ -1,7 +1,7 @@
 // The memory feature: what an agent remembers across runs, told to it in its system prompt. There is one memory,
 // the swarm's episodic memory that the swarm-shared-state feature keeps and the memory tools write; this feature
 // puts its facts in each step's system prompt as Unsloth Studio's remembered-facts block, makes a save of a fact
-// follow Unsloth Studio's rules (the same value again is no change; a swarm's memory has a size limit), and, in
+// follow Unsloth Studio's rules (the same value again is answered as done and changes nothing; a swarm's memory has a size limit), and, in
 // `digest` mode, has a model write Kilo Code's digest of each turn into it. The rules are rules.mjs; plugin.mjs
 // adds the block in each agent's preset, and root.mjs checks saves and writes digests.
 import { auxiliaryRoute } from "../auxiliary-model/rule.mjs";
@@ -77,7 +77,7 @@ export default {
   behaviors: [
     { id: "facts-block", text: "With facts in the swarm's memory, the system message holds a <remembered_facts> block with one scope.key: \"value\" line per fact, newest first.", on: "scripted" },
     { id: "over-budget", text: "Facts past the block's budget are left out, oldest first, and the client is told how many.", on: "scripted" },
-    { id: "unchanged-save", text: "Saving the value a key already holds returns the unchanged reply, and the memory gets no new version.", on: "scripted" },
+    { id: "unchanged-save", text: "Saving the value a key already holds, however many times, is answered each time as done with the unchanged text, not as an error, and the memory gets no new version; another value is saved.", on: "scripted" },
     { id: "scope-full", text: "A save that would take the memory past its size limit is refused with the Memory is full sentence.", on: "scripted" },
     { id: "off-nothing", text: "With memory off, no block is sent and a save of the same value is made again.", on: "scripted" },
     { id: "digest-capture", text: "In digest mode, after a turn one model request over its last 24 messages writes a digest, with secrets redacted, which the next request's block holds.", on: "scripted" },

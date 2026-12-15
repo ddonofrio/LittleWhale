@@ -5,7 +5,7 @@
 What agents remember across runs, told to each agent in its system prompt. There is one memory: the swarm's episodic memory that [swarm-shared-state](../swarm-shared-state/README.md) keeps (one file per swarm in the engine's home) and the [memory tools](../../tools/memory/README.md) read and write. This feature:
 
 - puts its facts in the system prompt as Unsloth Studio's remembered-facts block, newest first, within a byte budget;
-- makes a save follow Unsloth Studio's rules: the value a key already holds is not saved again, and a swarm's memory has a size limit;
+- makes a save follow Unsloth Studio's rules: the value a key already holds is not saved again, and the save is answered as done; a swarm's memory has a size limit;
 - in `digest` mode, has a model write Kilo Code's digest of each turn into the same memory.
 
 How the three projects' memories map onto it:
@@ -41,7 +41,7 @@ main.colour: "teal"
 </remembered_facts>
 ```
 
-- A save of the value a key holds is refused with `Memory unchanged: main.colour. Requested state already holds; answer the user without repeating this call.`; the memory gets no new version and no agent is told of a change.
+- A save of the value a key holds has succeeded, since the memory is as asked: it is answered as an ordinary result, not an error, with `"colour" already holds this value; nothing changed.`, each time it is made. The memory gets no new version and no agent is told of a change.
 - A save that would take the memory past `memoryScopeBytes` (counted as `key: value` lines) is refused with `Memory is full. Shorten or remove an existing memory.`
 - Facts past the budget are left out, oldest first; the client gets a `feature` event `memory-omitted` with `{ session, omitted }` when the count changes.
 - In `digest` mode, when an agent goes idle after a turn, one request to the digest model (the option's, else the auxiliary model, else the agent's own) carries Kilo Code's digest prompt and the turn's last 24 messages, redacted. The answer's `topic: summary`, redacted again and cut to 600 characters, is saved under `digest.<agent name>`; the client gets a `feature` event `memory-digest`.
@@ -52,16 +52,16 @@ Behaviors: `facts-block`, `over-budget`, `unchanged-save`, `scope-full`, `off-no
 
 - [`rules.mjs`](rules.mjs): the block, the save decision, the budget, the digest's request and answer, and Kilo Code's redaction.
 - [`plugin.mjs`](plugin.mjs), in the preset of each agent whose memory is on, registers the block as the `memory` section (system-prompt-assembly's `registerSection`). It reads the swarm's file when the prompt is assembled, the first of the agent's swarms that gives it read access, against the window the token-budget feature last saw or the model's declared one. A changed block is sent again after the history by DeepSeek Harness.
-- [`root.mjs`](root.mjs), at the root: on `tools/pre-execute` of `memory_write`, the save decision against the memory the swarm-shared-state service reads, refused with a `deny` whose text the model reads; on `agent/status` idle, the digest, saved through that service's `changeMemory`.
+- [`root.mjs`](root.mjs), at the root: on `tools/pre-execute` of `memory_write`, the save decision against the memory the swarm-shared-state service reads, a save past the limit refused with a `deny` whose text the model reads; the `littlewhaleMemory` service, whose `unchanged(agent, swarmId, key, value)` the [memory tools](../../tools/memory/README.md)' `memory_write` asks before it saves, answering the unchanged text in place of the save when the agent's memory is on and the key holds the value; on `agent/status` idle, the digest, saved through that service's `changeMemory`.
 
 ## What it took from which project
 
-- **Unsloth Studio** (AGPL-3.0, commit 2453070): the block, its budget, the newest-first order, the unchanged and full texts, and the scope size (`core/chat_memory.py`).
+- **Unsloth Studio** (AGPL-3.0, commit 2453070): the block, its budget, the newest-first order, the full text, the unchanged rule (whose reply Unsloth Studio also returns as a result; its wording here is LittleWhale's), and the scope size (`core/chat_memory.py`).
 - **Kilo Code** (MIT, commit 7c44bcc): the digest prompt (`packages/kilo-memory/src/prompts/session-digest.txt`), the 24-message window, how the answer is read (`capture/digest-text.ts`), and the redaction patterns (`capture/redact.ts`).
 
 ## Limits
 
 - With memory off the memory tools are still offered, as the swarm's table decides: `off` only takes the block and the save rules away.
-- The unchanged reply and the full refusal are denials, so the model reads them after `Error: `.
+- The full refusal is a denial, so the model reads it after `Error: `.
 - Unsloth Studio's `personal` scope, which follows one user across projects, has no counterpart; nor do Kilo Code's typed memories and recall search.
 - A digest costs one model request per turn, and it reads the turn after it ended; a turn the node closes during is not digested.

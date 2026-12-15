@@ -1,6 +1,6 @@
 // The memory feature's rules: the block of remembered facts an agent's system prompt carries (the swarm's episodic
 // memory, newest first, within a byte budget), the checks Unsloth Studio makes before a fact is saved (the same
-// value again changes nothing; a scope has a size limit), and Kilo Code's digest of a turn (its prompt, how its
+// value again is answered as done and changes nothing; a scope has a size limit), and Kilo Code's digest of a turn (its prompt, how its
 // answer is read, and the redaction of secrets before it is kept). Plain functions; plugin.mjs and root.mjs apply
 // them.
 //
@@ -36,13 +36,14 @@ export const DIGEST_MAX_CHARS = 600;
 export const DIGEST_KEY_PREFIX = "digest.";
 
 /**
- * Sent when a save would not change the memory. Unsloth Studio's `execute`.
- * @param {string} scope
- * @param {string} key
+ * memory_write's result when the key already holds the value: the save has succeeded, as the memory is as asked, and
+ * nothing was written. LittleWhale's wording of Unsloth Studio's `execute`, which also answers it as a result, not an
+ * error.
+ * @param {string} key  as the agent named it
  * @returns {string}
  */
-export function unchangedText(scope, key) {
-  return `Memory unchanged: ${scope}.${key}. Requested state already holds; answer the user without repeating this call.`;
+export function unchangedText(key) {
+  return `"${key}" already holds this value; nothing changed.`;
 }
 
 /**

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyChange, EMPTY_KEY_TEXT, emptyMemory, KEPT_CHANGES, KEY_MAX, keyProblem, LONG_KEY_TEXT, memoryFileName, memoryFrom, memoryNotice, memoryText, missingKeyText, removedText, setText } from "./memory.mjs";
+import { absentText, applyChange, EMPTY_KEY_TEXT, emptyMemory, KEPT_CHANGES, KEY_MAX, keyProblem, LONG_KEY_TEXT, memoryFileName, memoryFrom, memoryNotice, memoryText, missingKeyText, removedText, setText } from "./memory.mjs";
 
 /** A memory after a list of changes `[key, value, by]`. */
 function after(changes) {
@@ -17,13 +17,18 @@ test("a key is set, replaced, and removed, each change raising the version and n
   assert.deepEqual(memory.changes[1], { version: 2, key: "color", value: "blue", by: "coder-1" });
 });
 
-test("an empty key, a key past the limit, and removing a missing key are refused with a sentence", () => {
+test("an empty key and a key past the limit are refused with a sentence", () => {
   assert.deepEqual(applyChange(emptyMemory(), " ", "x", "lead"), { ok: false, message: EMPTY_KEY_TEXT });
   assert.deepEqual(applyChange(emptyMemory(), "k".repeat(KEY_MAX + 1), "x", "lead"), { ok: false, message: LONG_KEY_TEXT });
   assert.equal(keyProblem("k".repeat(KEY_MAX)), null);
-  assert.deepEqual(applyChange(emptyMemory(), "gone", null, "lead"), { ok: false, message: missingKeyText("gone") });
   assert.equal(LONG_KEY_TEXT, "The key is longer than 128 characters.");
   assert.equal(missingKeyText("gone"), 'The key "gone" does not exist.');
+});
+
+test("removing a key the memory does not hold succeeds and changes nothing: no new version, no change recorded", () => {
+  const memory = after([["color", "teal", "lead"]]);
+  assert.deepEqual(applyChange(memory, "gone", null, "lead"), { ok: true, unchanged: true, memory });
+  assert.equal(absentText("gone"), '"gone" is not in the memory; nothing changed.');
 });
 
 test("a memory keeps its last changes only", () => {

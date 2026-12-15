@@ -1,7 +1,10 @@
 // The memory feature through the public API: the remembered-facts block of the swarm's memory, its budget, a save
-// that changes nothing, a memory at its size limit, memory off, and a digest of a turn written by a model.
+// of the value a key holds, answered as done, a memory at its size limit, memory off, and a digest of a turn written by a model.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { call, covers, harness, say, systemText, test, toolResults } from "../../../testing/index.mjs";
+import { toolResultText } from "../../../testing/harness.mjs";
 import { BLOCK_PREFIX, BLOCK_SUFFIX, FULL_TEXT, unchangedText } from "../rules.mjs";
 
 /** The features this file's harnesses mount: the swarm's memory and its tools need agent-definition and swarm-shared-state. */
@@ -16,6 +19,9 @@ function blockOf(request) {
   if (!text) return null;
   return text.slice(text.indexOf("<remembered_facts>"), text.indexOf(BLOCK_SUFFIX) + BLOCK_SUFFIX.length);
 }
+
+/** Each tool result of the lead, in order: its text and whether it is an error. */
+const resultsOf = (h) => h.sessionEvents().filter((event) => event.type === "tool/result").map((event) => ({ text: toolResultText(event.data), error: Boolean(event.data?.message?.isError) }));
 
 /** A harness whose lead writes with memory_write, under the memory options given. */
 const open = (t, memory, script, extra = {}) => harness(t, { features: FEATURES, agents: [{ tools: ["memory_write"] }], options: { memory }, script, ...extra });
@@ -52,17 +58,26 @@ test("facts past the budget are left out, oldest first, and the client hears how
   assert.ok(omitted.length > 0 && omitted.at(-1) >= 1);
 });
 
-test("saving the value a key holds returns the unchanged reply and makes no new version; the largest budget shows every fact", async (t) => {
+test("saving the value a key holds, twice, three or ten times, is answered each time as done, with no new version; another value is saved", async (t) => {
   covers(t, "memory#unchanged-save", "memory.memoryInjectBytes:max", "memory.memoryScopeBytes:max");
-  const h = await open(t, { memoryMode: "facts", memoryInjectBytes: 16384, memoryScopeBytes: 65536 }, [
-    call("memory_write", { key: "colour", value: "teal" }),
-    call("memory_write", { key: "colour", value: "teal" }),
-    say("Done."),
-  ]);
-  await h.send("Remember teal twice.");
-  assert.equal(toolResults(h.requests()[2]).at(-1).text, `Error: ${unchangedText("main", "colour")}`);
-  assert.equal(h.eventsOf("session").filter((event) => event.event.type === "tool/result").length, 2);
-  assert.match(blockOf(h.requests()[2]), /main\.colour: "teal"/);
+  for (const times of [2, 3, 10]) {
+    const writes = Array.from({ length: times }, () => call("memory_write", { key: "colour", value: "teal" }));
+    const h = await open(t, { memoryMode: "facts", memoryInjectBytes: 16384, memoryScopeBytes: 65536 }, [...writes, call("memory_write", { key: "colour", value: "blue" }), say("Done.")]);
+    await h.send(`Remember teal ${times} times, then blue.`);
+    const results = resultsOf(h);
+    assert.equal(results.length, times + 1);
+    assert.deepEqual(results[0], { text: 'Set "colour".', error: false });
+    for (const result of results.slice(1, times)) {
+      assert.deepEqual(result, { text: unchangedText("colour"), error: false });
+      assert.doesNotMatch(result.text, /main|Memory unchanged|Error/);
+    }
+    assert.deepEqual(results[times], { text: 'Set "colour".', error: false });
+    assert.match(blockOf(h.requests()[times]), /main\.colour: "teal"/);
+    const file = JSON.parse(await readFile(join(h.home, "swarm-memory", "main.json"), "utf8"));
+    assert.equal(file.version, 2);
+    assert.deepEqual(file.entries, { colour: "blue" });
+  }
+  assert.equal(unchangedText("colour"), '"colour" already holds this value; nothing changed.');
 });
 
 test("a save past the size limit is refused with the Memory is full sentence; with no limit it is saved", async (t) => {

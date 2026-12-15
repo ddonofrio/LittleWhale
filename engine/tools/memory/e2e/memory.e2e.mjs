@@ -1,5 +1,6 @@
 // The memory family's episodic-memory tools through the public API: writing, reading, and removing keys, the
-// refusals a model reads (a missing key, a key too long), and a swarm whose table withholds a tool.
+// refusals a model reads (a missing key, an empty key, a key too long), the removal of a key the memory does not hold,
+// answered as done, and a swarm whose table withholds a tool.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -41,12 +42,23 @@ test("memory_delete removes a key, and reading it then fails with a sentence", a
   assert.equal(h.lastToolResult().error, true);
 });
 
-test("memory_delete of a key the memory does not hold fails with a sentence", async (t) => {
-  covers(t, "tool.memory_delete:failure");
-  const h = await harness(t, { features: FEATURES, agents: [{ tools: ["memory_delete"] }], script: [call("memory_delete", { key: "never" }), say("Nothing to remove.")] });
+test("memory_delete of a key the memory does not hold is answered as done, and the memory is left as it was", async (t) => {
+  covers(t, "tool.memory_delete:absent");
+  const h = await harness(t, { features: FEATURES, agents: [{ tools: ["memory_delete"] }], script: [call("memory_delete", { key: "never" }), call("memory_delete", { key: "never" }), say("Nothing to remove.")] });
   await h.send("Forget never.");
+  const results = h.sessionEvents().filter((event) => event.type === "tool/result");
+  assert.equal(results.length, 2);
+  for (const event of results) assert.equal(event.data.message.isError, false);
+  assert.equal(h.lastToolResult().text, '"never" is not in the memory; nothing changed.');
+  await assert.rejects(readFile(join(h.home, "swarm-memory", "main.json"), "utf8"), { code: "ENOENT" });
+});
+
+test("memory_delete of an empty key fails with a sentence", async (t) => {
+  covers(t, "tool.memory_delete:failure");
+  const h = await harness(t, { features: FEATURES, agents: [{ tools: ["memory_delete"] }], script: [call("memory_delete", { key: " " }), say("No key.")] });
+  await h.send("Forget it.");
   assert.equal(h.lastToolResult().error, true);
-  assert.match(h.lastToolResult().text, /The key "never" does not exist\./);
+  assert.match(h.lastToolResult().text, /The key is empty\./);
 });
 
 test("memory_write with a key past 128 characters is refused, and nothing is written", async (t) => {

@@ -23,7 +23,7 @@ export async function writeWhole(file, text) {
  * A store of the memory files in one folder.
  * @param {string} folder
  * @returns {{ file: (swarmId: string) => string, read: (swarmId: string) => Promise<import("./memory.mjs").Memory>,
- *   change: (swarmId: string, key: string, value: string | null, by: string) => Promise<{ ok: true, memory: import("./memory.mjs").Memory } | { ok: false, message: string }> }}
+ *   change: (swarmId: string, key: string, value: string | null, by: string) => Promise<{ ok: true, memory: import("./memory.mjs").Memory, unchanged?: true } | { ok: false, message: string }> }}
  */
 export function createStore(folder) {
   /** The last change queued on each file, so changes to one file run in order. */
@@ -42,7 +42,7 @@ export function createStore(folder) {
     const path = file(swarmId);
     const run = async () => {
       const result = applyChange(await read(swarmId), key, value, by);
-      if (result.ok) await writeWhole(path, `${JSON.stringify(result.memory, null, 2)}\n`);
+      if (result.ok && !result.unchanged) await writeWhole(path, `${JSON.stringify(result.memory, null, 2)}\n`);
       return result;
     };
     const queued = (queues.get(path) ?? Promise.resolve()).then(run, run);

@@ -8,7 +8,7 @@ import {
   CANNOT_COMPACT_TEXT, compactedResultText, contextResultText, contextText, dialogueText, EMPTY_SUMMARY_TEXT, fitDecision, hasConversation,
   NO_MODEL_TEXT, noConversationText, RESERVE_TOKENS, roughTokens, SOURCE_KIND, SUMMARY_INSTRUCTION, summaryFailedText, tooLargeText,
 } from "../../features/swarm-shared-state/context.mjs";
-import { memoryText, missingKeyText, removedText, setText } from "../../features/swarm-shared-state/memory.mjs";
+import { absentText, memoryText, missingKeyText, removedText, setText } from "../../features/swarm-shared-state/memory.mjs";
 import { libraryTool, noAccessText } from "./texts.mjs";
 
 /** Cordis plugin name. */
@@ -76,14 +76,18 @@ export async function apply(ctx, config) {
       return memory.entries[key];
     },
     async memory_write({ key, value }, exec) {
-      const result = await state.changeMemory(swarm(exec.agent, "memory_write", "episodic", "write"), key, String(value), exec.agent);
+      const swarmId = swarm(exec.agent, "memory_write", "episodic", "write");
+      // With the memory feature on, a key that already holds the value is answered as done and not saved again.
+      const unchanged = await ctx.get("littlewhaleMemory")?.unchanged(exec.agent, swarmId, key, String(value));
+      if (unchanged) return unchanged;
+      const result = await state.changeMemory(swarmId, key, String(value), exec.agent);
       if (!result.ok) throw toolError("INVALID_KEY", result.message);
       return setText(key);
     },
     async memory_delete({ key }, exec) {
       const result = await state.changeMemory(swarm(exec.agent, "memory_delete", "episodic", "write"), key, null, exec.agent);
-      if (!result.ok) throw toolError("MISSING_KEY", result.message);
-      return removedText(key);
+      if (!result.ok) throw toolError("INVALID_KEY", result.message);
+      return result.unchanged ? absentText(key) : removedText(key);
     },
     async read_dialogue({ agent }) {
       return dialogueText(state.messagesOf(state.target(agent)));

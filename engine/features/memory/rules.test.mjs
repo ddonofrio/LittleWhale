@@ -35,8 +35,12 @@ test("a save of the value held is unchanged, one past the limit is full, others 
   assert.equal(saveDecision({ a: "x" }, "a", "x", 10), "unchanged");
   assert.equal(saveDecision({ a: "x" }, "b", "y".repeat(10), 10), "full");
   assert.equal(saveDecision({ a: "x" }, "b", "y", null), "save");
-  assert.equal(unchangedText("team", "a"), "Memory unchanged: team.a. Requested state already holds; answer the user without repeating this call.");
   assert.equal(FULL_TEXT, "Memory is full. Shorten or remove an existing memory.");
+});
+
+test("a save of the value held is answered as done, in one sentence naming the key and nothing of the scope", () => {
+  assert.equal(unchangedText("a"), '"a" already holds this value; nothing changed.');
+  assert.equal(unchangedText("T-2-test-file-created"), '"T-2-test-file-created" already holds this value; nothing changed.');
 });
 
 test("a digest request carries Kilo Code's prompt, the previous digest, and the last 24 messages, redacted", () => {

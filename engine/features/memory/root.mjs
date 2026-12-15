@@ -1,9 +1,9 @@
-// The memory feature's Cordis plugin at the root of a node. Before a `memory_write` of an agent whose memory is on
-// runs, it applies Unsloth Studio's rules to the swarm's memory (rules.mjs `saveDecision`): the value the key
-// already holds is not saved again, and the model reads the unchanged reply; a save past the size limit is refused
-// with the Memory is full sentence. In `digest` mode, when an agent goes idle after a turn, it asks a model for
-// Kilo Code's digest of the turn's last messages and keeps it, redacted, under `digest.<agent name>` in the same
-// memory, through the swarm-shared-state feature's store. The client hears of each digest as a `feature` event.
+// The memory feature's Cordis plugin at the root of a node. It applies Unsloth Studio's rules to a `memory_write` of
+// an agent whose memory is on (rules.mjs `saveDecision`): a save past the size limit is refused before it runs with
+// the Memory is full sentence; the value the key already holds is not saved again, and the call is answered as done
+// with the unchanged text, through the `littlewhaleMemory` service the memory tool asks before it saves. In `digest`
+// mode, when an agent goes idle after a turn, it asks a model for Kilo Code's digest of the turn's last messages and
+// keeps it, redacted, under `digest.<agent name>` in the same memory, through the swarm-shared-state feature's store. The client hears of each digest as a `feature` event.
 import { importDsh } from "../../runtime/dsh.mjs";
 import { presetOf } from "../provider-connections/agent-models.mjs";
 import { DIGEST_KEY_PREFIX, digestRequestText, FULL_TEXT, parseDigestAnswer, saveDecision, unchangedText } from "./rules.mjs";
@@ -43,9 +43,27 @@ export async function apply(ctx, config) {
     if (!swarmId) return next();
     const memory = await state.readMemory(swarmId);
     const decision = saveDecision(memory.entries, key, String(value), own.scopeBytes);
-    if (decision === "unchanged") return { kind: "deny", reason: unchangedText(swarmId, key) };
     if (decision === "full") return { kind: "deny", reason: FULL_TEXT };
     return next();
+  });
+
+  ctx.provide("littlewhaleMemory", {
+    /**
+     * What memory_write answers instead of saving, when the agent's memory is on and the key already holds the
+     * value; null when the save is to be made.
+     * @param {{ id: string }} agent
+     * @param {string} swarmId
+     * @param {string} key
+     * @param {string} value
+     * @returns {Promise<string | null>}
+     */
+    async unchanged(agent, swarmId, key, value) {
+      const own = ownOf(agent);
+      const state = ctx.get("littlewhaleSwarmState");
+      if (!own || own.mode === "off" || !state) return null;
+      const memory = await state.readMemory(swarmId);
+      return Object.hasOwn(memory.entries, key) && memory.entries[key] === value ? unchangedText(key) : null;
+    },
   });
 
   /** Agents whose digest is being written, and the conversation length each was last digested at. */

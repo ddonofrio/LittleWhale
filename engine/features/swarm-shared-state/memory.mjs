@@ -19,7 +19,7 @@ export const LONG_KEY_TEXT = `The key is longer than ${KEY_MAX} characters.`;
 export const EMPTY_MEMORY_TEXT = "The swarm's episodic memory is empty.";
 
 /**
- * Sent to the model when memory_read or memory_delete names a key the memory does not hold. From
+ * Sent to the model when memory_read names a key the memory does not hold. From
  * web/runtime/cordis/swarm-tools.mjs.
  * @param {string} key
  * @returns {string}
@@ -35,6 +35,16 @@ export function missingKeyText(key) {
  */
 export function setText(key) {
   return `Set "${key}".`;
+}
+
+/**
+ * memory_delete's result when the memory does not hold the key: the removal has succeeded, as the memory is as asked,
+ * and nothing was written.
+ * @param {string} key
+ * @returns {string}
+ */
+export function absentText(key) {
+  return `"${key}" is not in the memory; nothing changed.`;
 }
 
 /**
@@ -85,18 +95,19 @@ export function keyProblem(key) {
 }
 
 /**
- * The memory after one change: a key set to a value, or removed (`value` null). From web/runtime/swarm-state.mjs
- * `changeMemory`.
+ * The memory after one change: a key set to a value, or removed (`value` null). Removing a key the memory does not
+ * hold succeeds with the memory as it was and `unchanged`, so nothing is written and no agent is told of a change.
+ * From web/runtime/swarm-state.mjs `changeMemory`.
  * @param {Memory} memory
  * @param {string} key
  * @param {string | null} value
  * @param {string} by  the name of the agent that made the change
- * @returns {{ ok: true, memory: Memory } | { ok: false, message: string }}
+ * @returns {{ ok: true, memory: Memory, unchanged?: true } | { ok: false, message: string }}
  */
 export function applyChange(memory, key, value, by) {
   const problem = keyProblem(key);
   if (problem) return { ok: false, message: problem };
-  if (value === null && !Object.hasOwn(memory.entries, key)) return { ok: false, message: missingKeyText(key) };
+  if (value === null && !Object.hasOwn(memory.entries, key)) return { ok: true, unchanged: true, memory };
   const version = memory.version + 1;
   const entries = { ...memory.entries };
   if (value === null) delete entries[key];

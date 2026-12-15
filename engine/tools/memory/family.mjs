@@ -20,7 +20,8 @@ export default {
   tools: [
     { id: "memory_read", when: "its swarm gives it Read access to Episodic Memory", readOnly: true, classes: [VALID, FAILURE, BOUNDARY, LIVE] },
     { id: "memory_write", when: "its swarm gives it Write access to Episodic Memory", classes: [VALID, { id: "invalid-arguments", on: "scripted" }, BOUNDARY, LIVE] },
-    { id: "memory_delete", when: "its swarm gives it Write access to Episodic Memory", classes: [VALID, FAILURE, LIVE] },
+    // absent: a key the memory does not hold, answered as done; failure: an empty key.
+    { id: "memory_delete", when: "its swarm gives it Write access to Episodic Memory", classes: [VALID, { id: "absent", on: "scripted" }, FAILURE, LIVE] },
     // compact-first: a context that fits only once the reader's own conversation is compacted.
     { id: "read_context", when: "its swarm gives it Read access to Full Context", readOnly: true, classes: [VALID, FAILURE, { id: "limits", on: "scripted" }, { id: "compact-first", on: "scripted" }, LIVE] },
     { id: "write_context", when: "its swarm gives it Write access to Full Context", classes: [VALID, FAILURE, LIVE] },

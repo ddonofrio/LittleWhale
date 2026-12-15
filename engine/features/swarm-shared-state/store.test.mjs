@@ -34,10 +34,20 @@ test("changes made at once to one swarm's file all land, in order", async (t) =>
 });
 
 test("a refused change leaves the file as it was", async (t) => {
-  const store = createStore(await folder(t));
-  const result = await store.change("main", "gone", null, "lead");
-  assert.deepEqual(result, { ok: false, message: 'The key "gone" does not exist.' });
+  const path = await folder(t);
+  const store = createStore(path);
+  const result = await store.change("main", " ", "x", "lead");
+  assert.deepEqual(result, { ok: false, message: "The key is empty." });
   assert.equal((await store.read("main")).version, 0);
+  assert.deepEqual(await readdir(path), []);
+});
+
+test("removing a key the memory does not hold succeeds and writes nothing", async (t) => {
+  const path = await folder(t);
+  const store = createStore(path);
+  const result = await store.change("main", "gone", null, "lead");
+  assert.deepEqual(result, { ok: true, unchanged: true, memory: { version: 0, entries: {}, changes: [] } });
+  assert.deepEqual(await readdir(path), []);
 });
 
 test("a file that is not JSON reads as an empty memory", async (t) => {
