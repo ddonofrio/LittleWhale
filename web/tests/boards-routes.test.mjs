@@ -241,9 +241,9 @@ test("a started board whose folder holds files asks to make it a repository, and
       }
       assert.fail(`Timed out waiting for ${what}: ${JSON.stringify(await pump())}`);
     };
-    const asked = await until((found) => found?.problem?.ask === "make", "the question");
+    // The pump writes its question and then pauses: a read between the two sees the question on a board not yet paused.
+    const asked = await until((found) => found?.problem?.ask === "make" && found.paused === true, "the question, on a paused board");
     assert.deepEqual(asked.problem, { message: `${directory} holds files and is not a git repository. Make it one, or choose another folder.`, ask: "make", folder: directory });
-    assert.equal(asked.paused, true);
     assert.deepEqual((await call("POST", `/api/boards/${id}/directory`, { make: true })).body, { made: true });
     assert.equal(gitIn(directory, "rev-list", "--count", "HEAD"), "2");
     // Resumed: the question is gone, whatever the board meets next.
