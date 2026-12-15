@@ -135,7 +135,7 @@ export async function missingOf(setup, { items, readSet, readBoard, providerStat
     if (!set.problems.some((problem) => (setup.sides[problem.dir] ?? problem.side) === "train")) missing.push("Choose a problem to train on");
     if (workflow && leads) {
       const board = set.arrives.on === "board" ? await readBoard(set.arrives.board) : null;
-      const why = arrivalProblem({ board, arrives: set.arrives, workflow, nodeId: setup.nodeId });
+      const why = arrivalProblem({ board, arrives: set.arrives, workflow, nodeId: setup.nodeId, problems: set.problems });
       if (why) missing.push(`This set does not reach this agent: ${why}`);
     }
   }

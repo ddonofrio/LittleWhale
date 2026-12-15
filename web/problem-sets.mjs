@@ -28,8 +28,8 @@ export async function listProblemSets(home, root = SOURCE_ROOT) {
 
 /**
  * One set by its slug, LittleWhale's before the person's, with each problem's `text` (problem.md after its title line),
- * `folder` (the absolute directory the work starts from, null when it has none) and `files` (that directory's files,
- * relative and sorted). Null when no set has that slug.
+ * `folder` (the absolute directory the work starts from, null when it has none), `files` (that directory's files,
+ * relative and sorted) and `above` (the tickets above its own on its board, from `above.json`; none when absent). Null when no set has that slug.
  */
 export async function readProblemSet(home, slug, root = SOURCE_ROOT) {
   if (!FOLDER_NAME.test(slug)) return null;
@@ -73,7 +73,7 @@ export async function readSetFolder(folder) {
     if (!SIDES.includes(entry.side)) return fail(`${at}.side is train, aside, or out`);
   }
   for (const entry of value.problems) {
-    const problem = await readProblem(folder, entry);
+    const problem = await readProblem(folder, entry, read.arrives);
     if (typeof problem === "string") return fail(problem);
     read.problems.push(problem);
   }
@@ -89,8 +89,44 @@ function arrivalProblem(arrives) {
   return null;
 }
 
-/** One problem of a set, `{dir, name, side, title, text, folder, files}`, or the sentence that says what is wrong. */
-async function readProblem(setFolder, { dir, name, side }) {
+/** The fields of a ticket above a problem's (`above.json`), in order. */
+const ABOVE_FIELDS = ["type", "title", "text", "notes"];
+
+/**
+ * The tickets above a problem's own on its board, as `above.json` lists them, the topmost first and its parent last,
+ * each `{type, title, text, notes}`; none when the file is absent. Or the sentence that says what is wrong.
+ */
+async function readAbove(setFolder, dir, arrives) {
+  const at = `problems/${dir}/above.json`;
+  let value;
+  try {
+    value = JSON.parse(await readFile(join(setFolder, "problems", dir, "above.json"), "utf8"));
+  } catch (error) {
+    if (error instanceof SyntaxError) return `${at}: not valid JSON`;
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
+    throw error;
+  }
+  if (arrives?.on !== "board") return `${at}: only a problem that arrives on a board has tickets above it`;
+  if (!Array.isArray(value) || !value.length) return `${at}: a list of the tickets above the problem's, the topmost first, with at least one`;
+  const above = [];
+  for (const [index, ticket] of value.entries()) {
+    const here = `${at}[${index}]`;
+    if (!ticket || typeof ticket !== "object" || Array.isArray(ticket)) return `${here} is an object with ${ABOVE_FIELDS.join(", ")}`;
+    const extra = Object.keys(ticket).find((key) => !ABOVE_FIELDS.includes(key));
+    if (extra !== undefined) return `${here} has no field ${extra}: a ticket above has type, title, text and notes`;
+    for (const field of ["type", "title"]) if (!isText(ticket[field])) return `${here}.${field} is a text that is not empty`;
+    if (typeof ticket.text !== "string") return `${here}.text is a text`;
+    if (!Array.isArray(ticket.notes) || !ticket.notes.every(isText)) return `${here}.notes is a list of texts that are not empty`;
+    above.push({ type: ticket.type.trim(), title: ticket.title.trim(), text: ticket.text, notes: [...ticket.notes] });
+  }
+  return above;
+}
+
+/**
+ * One problem of a set, `{dir, name, side, title, text, folder, files, above}`, or the sentence that says what is
+ * wrong. `above`: the tickets above its own on its board (`readAbove`), none for most.
+ */
+async function readProblem(setFolder, { dir, name, side }, arrives) {
   const at = `problems/${dir}`;
   let source;
   try {
@@ -111,7 +147,9 @@ async function readProblem(setFolder, { dir, name, side }) {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  return { dir, name: name.trim(), side, title, text: rest.join("\n").trim(), folder: files.length || (await isDirectory(folder)) ? folder : null, files };
+  const above = await readAbove(setFolder, dir, arrives);
+  if (typeof above === "string") return above;
+  return { dir, name: name.trim(), side, title, text: rest.join("\n").trim(), folder: files.length || (await isDirectory(folder)) ? folder : null, files, above };
 }
 
 /** The sets directly under a directory, by folder name; none when it does not exist. */

@@ -145,3 +145,15 @@ test("the questions a run put to the person stand with their answers, and the on
   );
   assert.doesNotMatch(outputRecord({ answer: "Done.", before: null, after: null, diff: [], questions: [] }), /Questions to the person/, "a run that asked nothing has no such section");
 });
+
+test("a run in a worktree lists what its commits changed, and apart what it left uncommitted", () => {
+  const record = outputRecord({
+    answer: "Done.",
+    before: null,
+    after: null,
+    diff: [{ path: "src/a.js", status: "added", added: 3, removed: 0 }],
+    uncommitted: [{ path: "notes.txt", status: "added", added: 1, removed: 0 }, { path: "src/a.js", status: "changed", added: 1, removed: 1 }],
+  });
+  assert.equal(record, "# Answer\nDone.\n\n# Files committed on its branch\nadded   src/a.js (3 lines)\n\n# Files not committed\nadded   notes.txt (1 line)\nchanged src/a.js (+1 -1)\n");
+  assert.match(outputRecord({ answer: "Done.", before: null, after: null, diff: [], uncommitted: [] }), /# Files committed on its branch\nNo file added, changed or deleted by a commit\.\n\n# Files not committed\nNothing: the folder holds only what was committed\.\n$/);
+});

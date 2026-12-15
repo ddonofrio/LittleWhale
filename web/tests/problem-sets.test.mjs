@@ -29,6 +29,27 @@ before(async () => {
   await put("problem-sets/no-json/set.json", "{ not json");
   await put("problem-sets/3d-spa-creation/set.json", set([{ dir: "rain", name: "Rain", side: "train" }]));
   await put("problem-sets/3d-spa-creation/problems/rain/problem.md", "# Rain\n");
+  const onBoard = { arrives: { on: "board", board: "b", column: "todo", type: "development" } };
+  const story = { type: "story", title: "A house", text: "A house to walk through.", notes: ["Design: one page."] };
+  await put("problem-sets/tasks/set.json", set([{ dir: "walls", name: "Walls", side: "train" }, { dir: "alone", name: "Alone", side: "aside" }], onBoard));
+  await put("problem-sets/tasks/problems/walls/problem.md", "# Stop at walls\nStory: As a person, I want walls.");
+  await put("problem-sets/tasks/problems/walls/above.json", [story]);
+  await put("problem-sets/tasks/problems/alone/problem.md", "# Alone\nStory: As a person, I want nothing above.");
+  for (const [slug, above] of [
+    ["above-json", "{ not json"],
+    ["above-empty", []],
+    ["above-object", story],
+    ["above-type", [{ ...story, type: "" }]],
+    ["above-notes", [{ ...story, notes: ["Design.", ""] }]],
+    ["above-extra", [{ ...story, column: "refinement" }]],
+  ]) {
+    await put(`problem-sets/${slug}/set.json`, set([{ dir: "walls", name: "Walls", side: "train" }], onBoard));
+    await put(`problem-sets/${slug}/problems/walls/problem.md`, "# Stop at walls\n");
+    await put(`problem-sets/${slug}/problems/walls/above.json`, above);
+  }
+  await put("problem-sets/above-message/set.json", set([{ dir: "walls", name: "Walls", side: "train" }]));
+  await put("problem-sets/above-message/problems/walls/problem.md", "# Stop at walls\n");
+  await put("problem-sets/above-message/problems/walls/above.json", [story]);
   await put("problem-sets/loose-file.txt", "not a set");
   await put("elsewhere/kept/set.json", set([{ dir: "rain", name: "Rain", side: "train" }]));
   await put("elsewhere/kept/problems/rain/problem.md", "# Rain\n");
@@ -72,7 +93,39 @@ test("the Developer's predefined set reads: one development ticket of each story
   for (const problem of read.problems) {
     assert.match(problem.text, /^Story: .+\nBuilds: .+\nNot touched: .+\nAccepted when: /s, `${problem.dir} is a ticket in the parts a team writes it in`);
     assert.equal(problem.folder, null, `${problem.dir} starts from an empty folder, which the board makes a new project`);
+    assert.equal(problem.above.length, 1, `${problem.dir} brings the story above it`);
+    const [story] = problem.above;
+    assert.equal(story.type, "story");
+    assert.equal(story.notes.length, 1, "with the design note the reference left on it");
+    assert.match(story.notes[0], /^Design note\n\nStory: /);
   }
+  const spa = await readProblemSet(home, "3d-spa-creation");
+  const stories = Object.fromEntries(spa.problems.map((item) => [item.dir, item]));
+  for (const [dir, from] of [["3d-building-stepping", "3d-building"], ["3d-house-look-and-move", "3d-house"]]) {
+    const [story] = read.problems.find((item) => item.dir === dir).above;
+    assert.deepEqual([story.title, story.text], [stories[from].title, stories[from].text], `${dir}'s story is 3D SPA creation's ${from}, as the reference was given it`);
+  }
+});
+
+test("a problem that arrives on a board may bring the tickets above its own, the topmost first; one without brings none", async () => {
+  const tasks = await readProblemSet(home, "tasks");
+  assert.equal(tasks.problem, null);
+  const [walls, alone] = tasks.problems;
+  assert.deepEqual(walls.above, [{ type: "story", title: "A house", text: "A house to walk through.", notes: ["Design: one page."] }]);
+  assert.deepEqual(alone.above, []);
+});
+
+test("tickets above a problem that do not read are the set's first problem, said in a sentence", async () => {
+  const problems = Object.fromEntries((await listProblemSets(home)).filter((each) => each.slug.startsWith("above-")).map((each) => [each.slug, each.problem]));
+  assert.deepEqual(problems, {
+    "above-json": "problems/walls/above.json: not valid JSON",
+    "above-empty": "problems/walls/above.json: a list of the tickets above the problem's, the topmost first, with at least one",
+    "above-object": "problems/walls/above.json: a list of the tickets above the problem's, the topmost first, with at least one",
+    "above-type": "problems/walls/above.json[0].type is a text that is not empty",
+    "above-notes": "problems/walls/above.json[0].notes is a list of texts that are not empty",
+    "above-extra": "problems/walls/above.json[0] has no field column: a ticket above has type, title, text and notes",
+    "above-message": "problems/walls/above.json: only a problem that arrives on a board has tickets above it",
+  });
 });
 
 test("a person's set in the home reads beside it", async () => {

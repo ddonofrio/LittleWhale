@@ -215,6 +215,11 @@ test("a problem's print is its title, text and starting folder: the same problem
   await writeFile(join(folder, "problems", "rain", "problem.md"), "# Rain\nWrite on rain.");
   assert.notEqual(reworded, rain, "the text changed");
   assert.equal(await problemPrint(await read("rain")), rain);
+  const story = { type: "story", title: "Rain", text: "Notes on the weather.", notes: ["Design: one note."] };
+  const above = await problemPrint({ ...(await read("rain")), above: [story] });
+  assert.notEqual(above, rain, "the tickets above the problem's are part of it");
+  assert.notEqual(await problemPrint({ ...(await read("rain")), above: [{ ...story, notes: ["Design: two notes."] }] }), above, "a note of a ticket above changed");
+  assert.equal(await problemPrint({ ...(await read("rain")), above: [] }), rain, "a problem with nothing above has the print it always had");
 });
 
 test("a set-up of the wrong shape is refused with its first problem", async () => {

@@ -717,49 +717,61 @@ test("with no answer set, a team's question ends the run on it, the ticket assig
   assert.match(result.output, /^Moved T-1 from refinement to feedback$/m);
 });
 
-// The Developer team on a problem of the "3D SPA development" set: one development ticket, as the board gives it.
+// The Developer team on a problem of the "3D SPA development" set: one development ticket, posed as the board would.
 
 const DEVELOPER_FLOW = "1e0a0230-0000-4000-8000-000000000003";
 const DEVELOPER = "1e0a0200-0000-4000-8000-000000000009";
 const CODER = "1e0a0200-0000-4000-8000-000000000011";
+/** The author a board names for a project where no person's git identity is set: LittleWhale alone, with no trailer. */
+const LITTLEWHALE_AUTHOR = "LittleWhale <agent@littlewhale.invalid>";
 
 /** The first message of a request whose system prompt says who it is, or "" when it is another agent's. */
 const firstOf = (request, who) => (new RegExp(`You are the ${who}\\b`).test(systemText(request)) ? firstUser(request) : "");
 const lineIn = (text, label) => text.match(new RegExp(`^${label}: (.+)$`, "m"))?.[1]?.trim() ?? null;
 /** The commit's author and trailer the board names, as the lead passes them on: "none" when the board named none. */
-const named = (text, label) => (lineIn(text, label) ?? "none") === "none" ? null : lineIn(text, label);
+const named = (text, label) => ((lineIn(text, label) ?? "none") === "none" ? null : lineIn(text, label));
 
 /**
- * The Developer team, played with the least of its work: the lead reads the board, has its Coder write a module and
- * its test, run the tests and commit them in the folder the board named, then gives its verdict.
+ * The Developer team, played with the least of its work: the lead reads the board and has its Coder write a module
+ * and its test and run the tests, then gives its verdict before anything is committed; refused, it has a Coder commit
+ * the step in the folder the board named, with the author and trailer the board named, and gives its verdict again.
  */
-function developerTeam(request) {
-  const step = stepOf(request);
-  const coder = firstOf(request, "Coder");
-  if (coder) {
-    if (step === 0) return call("write", { file_path: "src/movement.js", content: "const step = (keys) => (keys.length ? 1 : 0);\nif (typeof module !== \"undefined\") module.exports = { step };\n" });
-    if (step === 1) return call("write", { file_path: "test/movement.test.js", content: "const assert = require(\"node:assert/strict\");\nconst { test } = require(\"node:test\");\nconst { step } = require(\"../src/movement.js\");\n\ntest(\"no key held, no movement\", () => assert.equal(step([]), 0));\n" });
-    if (step === 2) return call("bash", { description: "Run every test", command: "node --test" });
-    if (step === 3) {
-      const author = named(coder, "Author");
-      const trailer = named(coder, "Trailer");
-      return call("bash", { description: "Commit the step", command: `git add src/movement.js test/movement.test.js && git commit -q${author ? ` --author="${author}"` : ""} -m "Step a position by the keys held"${trailer ? ` -m "${trailer}"` : ""} && git log -1 --format=committed:%H` });
+function developerTeam(seen) {
+  return (request) => {
+    const step = stepOf(request);
+    const coder = firstOf(request, "Coder");
+    if (coder && coder.includes("Goal: commit the step.")) {
+      if (step === 0) {
+        const author = named(coder, "Author");
+        const trailer = named(coder, "Trailer");
+        return call("bash", { description: "Commit the step", command: `git add src/movement.js test/movement.test.js && git commit -q${author ? ` --author="${author}"` : ""} -m "Step a position by the keys held"${trailer ? ` -m "${trailer}"` : ""} && git log -1 --format=committed:%H` });
+      }
+      return say("Result: done\nCommit: Step a position by the keys held\nProblems: none");
     }
-    return say("Result: done\nCommit: Step a position by the keys held\nProblems: none");
-  }
-  const lead = firstOf(request, "Developer");
-  if (!lead) return say(`Unscripted: ${systemText(request).slice(0, 80)}`);
-  if (step === 0) return call("board_read", {});
-  if (step === 1) {
-    const brief = ["Goal: step a position by the keys held, test first.", `Folder: ${lineIn(lead, "Folder")}`, "Where: src/movement.js, test/movement.test.js", "Test first: test/movement.test.js", "Keep: everything else", `Author: ${lineIn(lead, "Author") ?? "none"}`, `Trailer: ${lineIn(lead, "Trailer") ?? "none"}`].join("\n");
-    return call("subagent", { description: "Write the stepping", agent: CODER, prompt: brief });
-  }
-  if (step === 2) return call("ticket_finish", { verdict: "advance", note: "Stepping made test first in src/movement.js, with test/movement.test.js." });
-  return say("Developer done.");
+    if (coder) {
+      if (step === 0) return call("write", { file_path: "src/movement.js", content: "const step = (keys) => (keys.length ? 1 : 0);\nif (typeof module !== \"undefined\") module.exports = { step };\n" });
+      if (step === 1) return call("write", { file_path: "test/movement.test.js", content: "const assert = require(\"node:assert/strict\");\nconst { test } = require(\"node:test\");\nconst { step } = require(\"../src/movement.js\");\n\ntest(\"no key held, no movement\", () => assert.equal(step([]), 0));\n" });
+      if (step === 2) return call("bash", { description: "Run every test", command: "node --test" });
+      return say("Result: done, not committed\nProblems: none");
+    }
+    const lead = firstOf(request, "Developer");
+    if (!lead) return say(`Unscripted: ${systemText(request).slice(0, 80)}`);
+    const brief = (goal) => [goal, `Folder: ${lineIn(lead, "Folder")}`, "Where: src/movement.js, test/movement.test.js", "Keep: everything else", `Author: ${lineIn(lead, "Author") ?? "none"}`, `Trailer: ${lineIn(lead, "Trailer") ?? "none"}`].join("\n");
+    if (step === 0) return call("board_read", {});
+    if (step === 1) return call("subagent", { description: "Write the stepping", agent: CODER, prompt: brief("Goal: step a position by the keys held, test first.") });
+    if (step === 2) return call("ticket_finish", { verdict: "advance", note: "Stepping made test first." });
+    if (step === 3) {
+      seen.refused = toolResults(request).at(-1).text;
+      return call("subagent", { description: "Commit the stepping", agent: CODER, prompt: brief("Goal: commit the step.") });
+    }
+    if (step === 4) return call("ticket_finish", { verdict: "advance", note: "Stepping made test first in src/movement.js, with test/movement.test.js, committed." });
+    return say("Developer done.");
+  };
 }
 
-test("a development ticket of the 3D SPA development set reaches the Developer team as the board gives it, and the run's output holds what its team left", async (t) => {
-  const { root, provider, conversation } = await setUp(t, developerTeam);
+test("a development ticket of the 3D SPA development set reaches the Developer team as the board gives it: under its story with the design note, in a worktree on its own branch, committed before its verdict", async (t) => {
+  const seen = {};
+  const { root, provider, conversation } = await setUp(t, developerTeam(seen));
   const set = await readProblemSet(join(root, "person"), "3d-spa-development");
   const problem = set.problems.find((item) => item.side === "train");
   const board = await softwareBoard(join(root, "person"));
@@ -768,30 +780,45 @@ test("a development ticket of the 3D SPA development set reaches the Developer t
   assert.equal(result.counted, true, result.stop ?? "");
   assert.deepEqual(result.nodes, ["team"]);
 
-  // The ticket arrives in To do and is taken by the team the board's rules give it, with the pump's message.
+  // The board holds what stands above the ticket as a real board would: the story, created by the person, taken and
+  // broken down by the Architect, with its design note, waiting In progress; the ticket under it, created by the Architect.
+  const end = boardNow(folder);
+  const [story, ticket] = end.tickets;
+  assert.deepEqual([story.id, story.type, story.creator, story.column, story.assignee, story.holder], ["T-1", "story", "human", "in-progress", null, "architect"]);
+  assert.deepEqual([ticket.id, ticket.type, ticket.creator, ticket.parent], ["T-2", "development", "architect", "T-1"]);
+  const [design] = problem.above[0].notes;
+
+  // The team's first message is the pump's: the ticket, whole; its parent with the design note; a worktree on the
+  // ticket's own branch, cut from the story's, to commit in, with the author and trailer a board names.
   const lead = conversation().filter((request) => firstOf(request, "Developer"));
   const opening = firstUser(lead[0]);
-  assert.match(opening, /^You are Developer on the board "Software development"\.\nA ticket to take: T-1, a development ticket\./);
+  assert.match(opening, /^You are Developer on the board "Software development"\.\nA ticket to take: T-2, a development ticket\./);
   assert.ok(opening.includes(`Title: ${problem.title}\n${problem.text}\n</board-text>`), "its title and description are the reference's ticket, whole");
-  assert.ok(opening.includes(`Folder: ${await realpath(join(folder, "work"))}\n`), "it works in the run's own folder");
-  assert.match(opening, new RegExp(`Board ${SOFTWARE}; ticket T-1; actor developer; fresh call\\.$`));
-  assert.deepEqual(toolNamesOf(lead[0]).filter((name) => /^(board_read|ticket_|subagent)/.test(name)).sort(), ["board_read", "subagent", "ticket_ask", "ticket_create", "ticket_finish", "ticket_note"]);
-  const read = toolResults(lead[1]).at(-1).text;
-  assert.match(read, /^- T-1 development "Step a position by the keys held and the look direction": In progress, Developer$/m, "the board shows the ticket taken by the team");
+  assert.match(opening, /## Its parent T-1\nT-1, a story ticket in In progress; created by the person; branch kanban\/T-1-/);
+  assert.ok(opening.includes(problem.above[0].text), "the story's text");
+  assert.ok(opening.includes(design), "the story's design note, whole");
+  const work = join(folder, "home", "boards", SOFTWARE, "work", "T-2");
+  assert.ok(opening.includes(`Folder: ${work}\nBranch: ${ticket.branch}, cut from ${story.branch}\nThis folder is a git worktree on that branch. Commit your work there;`), opening);
+  assert.ok(opening.includes(`Author: ${LITTLEWHALE_AUTHOR}\nTrailer: none\n`), "the author a board names where no person's identity is set");
+  assert.match(opening, new RegExp(`Board ${SOFTWARE}; ticket T-2; actor developer; fresh call\\.$`));
+  assert.match(toolResults(lead[1]).at(-1).text, /^- T-2 development "Step a position by the keys held and the look direction": In progress, Developer$/m);
 
-  // Its Coder works in the same folder: it writes, runs every test, and its results come back to the lead.
-  const coder = conversation().filter((request) => firstOf(request, "Coder"));
-  assert.ok(coder.length, "the lead started its Coder");
-  const ran = toolResults(coder.at(-1)).map((item) => item.text);
-  assert.ok(ran.some((text) => /ℹ pass 1\n/.test(text)), `node --test ran in the work folder: ${ran.join("\n---\n")}`);
-  assert.deepEqual(result.unanswered, { approvals: 0, questions: 0 }, "no approval was asked nor refused");
-  assert.deepEqual(result.failures, []);
+  // Its Coder works in the worktree, runs every test there; a verdict with work not committed is refused by the board.
+  const ran = conversation().filter((request) => firstOf(request, "Coder")).flatMap((request) => toolResults(request).map((item) => item.text));
+  assert.ok(ran.some((text) => /ℹ pass 1\n/.test(text)), `node --test ran in the worktree: ${ran.join("\n---\n")}`);
+  assert.ok(seen.refused.includes("T-2 is not advanced: 2 files in your work folder are not committed: src/movement.js, test/movement.test.js."), seen.refused);
+  assert.ok(ran.some((text) => /^committed:[0-9a-f]{40}$/m.test(text)), "the Coder committed");
+  const log = execFileSync("git", ["log", "--format=%an <%ae>|%s|%b", `${story.branch}..${ticket.branch}`], { cwd: work, env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } }).toString().trim();
+  assert.equal(log, `${LITTLEWHALE_AUTHOR}|Step a position by the keys held|`, "one commit on the ticket's branch, by the author the board named");
+  assert.deepEqual(result.unanswered, { approvals: 0, questions: 0 });
+  assert.deepEqual(result.failures.map((item) => [item.tool, item.kind]), [["ticket_finish", "error"]], "the refused verdict is the run's one failure");
 
-  // The run's output holds what the team left: its files and the board.
-  assert.match(result.output, /^added {3}src\/movement\.js \(2 lines\)$/m);
-  assert.match(result.output, /^added {3}test\/movement\.test\.js \(5 lines\)$/m);
-  assert.doesNotMatch(result.output, /AGENTS\.md|DEVELOPMENT\.md/, "the rules the board wrote are where the work starts, not the run's work");
-  assert.match(result.output, /^Note on T-1 \(note\): Stepping made test first/m);
-  assert.match(result.output, /^Created T-2, review, "Review T-1: Step a position by the keys held and the look direction", ended in todo$/m, "its peer review waits for the next team");
-  assert.ok(existsSync(join(folder, "files", "src", "movement.js")));
+  // The run's output holds what the team left: what its branch holds over where it was cut, apart what it did not
+  // commit, and the board.
+  assert.match(result.output, /^# Files committed on its branch\nadded {3}src\/movement\.js \(2 lines\)\nadded {3}test\/movement\.test\.js \(5 lines\)\n\n# Files not committed\nNothing: the folder holds only what was committed\.\n$/m);
+  assert.match(result.output, /^Note on T-2 \(note\): Stepping made test first in src\/movement\.js/m);
+  assert.match(result.output, /^Created T-3, review, "Review T-2: Step a position by the keys held and the look direction", ended in todo$/m, "its peer review waits for the next team");
+  assert.doesNotMatch(result.output, /Created T-[12],/, "what stands above the ticket is where the run starts, not its work");
+  assert.equal(readFileSync(join(folder, "files", "src", "movement.js"), "utf8").startsWith("const step"), true);
+  assert.deepEqual(await engine.sessions({ folder: await realpath(work) }), [], "every conversation of the run is removed");
 });

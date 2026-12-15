@@ -508,7 +508,7 @@ export function createTrainer({
       if (!set.problems.some((problem) => (setup.sides[problem.dir] ?? problem.side) === "train")) missing.push("Choose a problem to train on");
       if (workflow && leads) {
         const board = set.arrives.on === "board" ? await readBoard(set.arrives.board) : null;
-        const why = arrivalProblem({ board, arrives: set.arrives, workflow, nodeId: setup.nodeId });
+        const why = arrivalProblem({ board, arrives: set.arrives, workflow, nodeId: setup.nodeId, problems: set.problems });
         if (why) missing.push(`This set does not reach this agent: ${why}`);
       }
     }
@@ -771,7 +771,9 @@ export function createTrainer({
   const runFolder = (ctx, roundNumber, problem, index) => join(ctx.dir, "runs", String(roundNumber), problem.dir, String(index));
   const closingFolder = (ctx, version, problem, index) => join(ctx.dir, "closing", String(version), problem.dir, String(index));
   const versionFolder = (ctx, number) => join(ctx.dir, "versions", String(number));
-  const problemText = (problem) => `# ${problem.title}\n\n${problem.text}`;
+  /** A problem as the matters' lister and the judge read it: its title and text, then each ticket above it on its board. */
+  const problemText = (problem) =>
+    [`# ${problem.title}\n\n${problem.text}`, ...(problem.above ?? []).toReversed().map((ticket, index) => [`## ${index === 0 ? "Its parent" : "Above it"} on the board: a ${ticket.type}, "${ticket.title}"`, ticket.text, ...ticket.notes.map((note) => `### A note on it\n\n${note}`)].join("\n\n"))].join("\n\n");
 
   /** The trainings that apply to the place's other agents, for a version's run. */
   async function othersIndex() {
@@ -790,7 +792,7 @@ export function createTrainer({
         reasoning,
         trainings: version ? await othersIndex() : new Map(),
         candidate: version ? { training: { id: ctx.id, name: ctx.training.name }, version } : null,
-        problem: { title: problem.title, text: problem.text, folder: problem.folder },
+        problem: { title: problem.title, text: problem.text, folder: problem.folder, above: problem.above ?? [] },
         arrives: ctx.set.arrives,
         board: ctx.board,
         folder,

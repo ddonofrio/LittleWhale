@@ -2,7 +2,9 @@
 // place gave the outside, in the order it was given: the lead's last answer; when the problem arrives on a board,
 // what the run did there (the tickets it created and where they ended, the notes written, the dependencies added, the
 // tickets it moved), where a question put to the person on a ticket and the person's answer are notes; the questions
-// it put to the person in the run itself, each with its answer or the run's end on it; and the files it added, changed and deleted, with their counts. It is built from the run's data alone, and names no model: the judge
+// it put to the person in the run itself, each with its answer or the run's end on it; and the files it added, changed and deleted, with their counts:
+// for a team that works in a worktree on its ticket's branch, those its commits changed, and apart those it left
+// uncommitted. It is built from the run's data alone, and names no model: the judge
 // compares work, not who did it. Pure.
 
 /** The width a file's status is padded to, so the paths stand in one column. */
@@ -57,16 +59,23 @@ function fileLine({ path, status, added, removed }) {
  *   `createdAt`, `updatedAt`); both null when the problem arrives as a message.
  * - `diff`: the files the run added, changed or deleted in its folder, `{ path, status, added, removed }`, `status`
  *   one of `added`, `changed`, `deleted`, and the counts of lines added and removed, null for a binary file.
+ * - `uncommitted`: for a run whose team works in a worktree on its ticket's branch, where `diff` is what its commits
+ *   changed, what its folder holds beyond its last commit, in the same form; null for a run in the directory.
  * - `questions`: the questions an agent put to the person in the run, in order, `{ asked, answer }`: `asked` the
  *   texts of one interaction's questions, `answer` the person's, or null for the one the run ended on.
- * @param {{ answer: string, before: { tickets: object[] } | null, after: { tickets: object[] } | null, diff: object[], questions?: { asked: string[], answer: string | null }[] }} run
+ * @param {{ answer: string, before: { tickets: object[] } | null, after: { tickets: object[] } | null, diff: object[], uncommitted?: object[] | null, questions?: { asked: string[], answer: string | null }[] }} run
  * @returns {string}
  */
-export function outputRecord({ answer, before, after, diff, questions = [] }) {
+export function outputRecord({ answer, before, after, diff, uncommitted = null, questions = [] }) {
   const parts = [["# Answer", answer?.trim() ? answer.trim() : "No answer."]];
   if (before && after) parts.push(["# On the board", ...boardLines(before, after)]);
   if (questions.length) parts.push(["# Questions to the person", ...questions.flatMap((item) => [`Asked: ${item.asked.join(" / ")}`, item.answer === null ? "Not answered: the run ended on this question." : `Answered: ${item.answer}`])]);
   const files = [...diff].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  parts.push(["# Files", ...(files.length ? files.map(fileLine) : ["No file added, changed or deleted."])]);
+  const sorted = (items) => [...items].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  if (!uncommitted) parts.push(["# Files", ...(files.length ? files.map(fileLine) : ["No file added, changed or deleted."])]);
+  else {
+    parts.push(["# Files committed on its branch", ...(files.length ? files.map(fileLine) : ["No file added, changed or deleted by a commit."])]);
+    parts.push(["# Files not committed", ...(uncommitted.length ? sorted(uncommitted).map(fileLine) : ["Nothing: the folder holds only what was committed."])]);
+  }
   return `${parts.map((part) => part.join("\n")).join("\n\n")}\n`;
 }

@@ -98,5 +98,13 @@ test("a set's problems reach a place on a board when the team that takes them ru
   const lonely = { ...workflow, nodes: [...workflow.nodes, { id: "lonely", kind: "harness", harnessId: workflow.nodes.find((node) => node.id === "team").harnessId, label: "Lonely", x: 0, y: 0 }] };
   assert.equal(arrivalProblem({ board, arrives: { on: "board", board: SOFTWARE, column: "refinement", type: "story" }, workflow: lonely, nodeId: "lonely" }), "Architect does not reach the node lonely from its start.");
   assert.equal(arrivalProblem({ board: null, arrives: { on: "message" }, workflow, nodeId: "team" }), null);
+  // A problem that brings tickets above its own: a team takes each one and creates the next under it in its column.
+  const developer = JSON.parse(await readFile(join(SOURCE_ROOT, "workflows", "littlewhale", "kanban", "developer.json"), "utf8"));
+  const story = { type: "story", title: "A house", text: "A house.", notes: ["Design: one page."] };
+  const task = (above) => ({ title: "Walls", text: "Story: walls.", above });
+  const todo = { on: "board", board: SOFTWARE, column: "todo", type: "development" };
+  assert.equal(arrivalProblem({ board, arrives: todo, workflow: developer, nodeId: "team", problems: [task([story])] }), null);
+  assert.equal(arrivalProblem({ board, arrives: todo, workflow: developer, nodeId: "team", problems: [task([{ ...story, type: "review" }])] }), "No team of Software development takes a review and creates a development in To do under it.");
+  assert.equal(arrivalProblem({ board, arrives: todo, workflow: developer, nodeId: "team", problems: [task([{ ...story, type: "nothing" }])] }), "Software development has no ticket type nothing.");
   assert.equal(arrivalProblem({ board: null, arrives: { on: "board", board: SOFTWARE, column: "refinement", type: "story" }, workflow, nodeId: "team" }), `There is no board ${SOFTWARE}.`);
 });

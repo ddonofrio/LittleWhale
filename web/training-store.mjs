@@ -323,14 +323,16 @@ export function isOutdated(training, items, keys) {
 }
 
 /**
- * The SHA-256 of a problem as a training runs it: its title, its text, and each file of the folder its work starts
- * from, by path and content. Two problems with one print are the same problem, whatever set holds them.
- * @param {{ title: string, text: string, folder: string | null, files: string[] }} problem  as readSetFolder gives it
+ * The SHA-256 of a problem as a training runs it: its title, its text, each file of the folder its work starts from,
+ * by path and content, and, when it brings some, the tickets above its own on its board with their notes. Two
+ * problems with one print are the same problem, whatever set holds them.
+ * @param {{ title: string, text: string, folder: string | null, files: string[], above?: object[] }} problem  as readSetFolder gives it
  */
 export async function problemPrint(problem) {
   const files = [];
   for (const path of [...(problem.files ?? [])].sort()) files.push([path, createHash("sha256").update(await readFile(join(problem.folder, ...path.split("/")))).digest("hex")]);
-  return createHash("sha256").update(canonical({ title: problem.title, text: problem.text, files })).digest("hex");
+  const above = problem.above?.length ? { above: problem.above } : {};
+  return createHash("sha256").update(canonical({ title: problem.title, text: problem.text, files, ...above })).digest("hex");
 }
 
 /** The key of the index: a workflow, an agent, and a model's key. */

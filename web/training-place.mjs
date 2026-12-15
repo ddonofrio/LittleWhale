@@ -27,13 +27,14 @@
 // was not serving) is not a run of the model: it
 // is not counted, and answers the sentence the training stops with. The person's Model option, runs, sessions and
 // memory are never read nor written. See web/README.md.
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { BREAKER_CODE } from "../engine/features/malformed-call-breaker/rule.mjs";
 import { failureKind } from "../engine/features/model-request-retry/rule.mjs";
 import { SOURCE_ROOT } from "./builtins.mjs";
-import { gaveVerdict, handedBy, launchInputs, leadSession, readRulesTemplate, savedOn } from "./board-pump.mjs";
+import { callPlaces, gaveVerdict, handedBy, launchInputs, leadSession, mayCommit, readRulesTemplate, savedOn } from "./board-pump.mjs";
 import { boardTools } from "./board-tools.mjs";
 import { workspaces } from "./board-workspaces.mjs";
 import { boardsApi } from "./boards-api.mjs";
@@ -182,6 +183,48 @@ async function snapshot(folder) {
   return files;
 }
 
+/** The environment git reads a run's worktree with: none of the machine's or the person's configuration. */
+const gitEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" });
+
+/** What git prints for `args` in `cwd`, as bytes. */
+const gitBytes = (cwd, args) =>
+  new Promise((resolve, reject) => {
+    execFile("git", ["-c", "core.quotePath=false", ...args], { cwd, env: gitEnv(), encoding: "buffer", maxBuffer: 256 * 1024 * 1024 }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+  });
+
+/** The paths git prints, NUL-separated. */
+const pathsOf = async (cwd, args) => (await gitBytes(cwd, args)).toString("utf8").split("\0").filter(Boolean);
+
+/** The commit a worktree has checked out. */
+const headOf = async (folder) => (await gitBytes(folder, ["rev-parse", "HEAD"])).toString("utf8").trim();
+
+/** The files of `paths` as a commit holds them, path → bytes; a path it does not hold is left out. */
+async function filesAt(folder, commit, paths) {
+  const files = new Map();
+  for (const path of paths) {
+    const bytes = await gitBytes(folder, ["cat-file", "blob", `${commit}:${path}`]).catch(() => null);
+    if (bytes) files.set(path, bytes);
+  }
+  return files;
+}
+
+/**
+ * What a run left in a worktree on its ticket's branch: `before` and `after`, the files its commits changed as they
+ * were where the branch was cut (`cutAt`) and as its last commit holds them; and `uncommitted`, what the folder holds
+ * beyond that commit (changed, added and not ignored, deleted), as `fileChanges` gives it.
+ */
+async function branchWork(folder, cutAt) {
+  const tip = await headOf(folder);
+  const committed = await pathsOf(folder, ["diff", "--no-renames", "--name-only", "-z", cutAt, tip, "--"]);
+  const pending = [...new Set([...(await pathsOf(folder, ["diff", "--no-renames", "--name-only", "-z", "HEAD", "--"])), ...(await pathsOf(folder, ["ls-files", "--others", "--exclude-standard", "-z"]))])].filter((path) => path.split("/")[0] !== NOT_WORK.top);
+  const onDisk = new Map();
+  for (const path of pending) {
+    const bytes = await readFile(join(folder, ...path.split("/"))).catch(() => null);
+    if (bytes) onDisk.set(path, bytes);
+  }
+  return { before: await filesAt(folder, cutAt, committed), after: await filesAt(folder, tip, committed), uncommitted: fileChanges(await filesAt(folder, tip, pending), onDisk) };
+}
+
 /** A board's column for a set's `arrives.column`: the column with that role, else the one with that id. */
 const columnOf = (board, column) => board.columns.find((item) => item.role === column) ?? board.columns.find((item) => item.id === column) ?? null;
 
@@ -217,23 +260,101 @@ function reachOf(board, state, ticketId, { workflow, nodeId }) {
 }
 
 /**
+ * How a problem is put on a board, as the board's own acts: a generator that yields each act and is given its answer
+ * (`{ state }` or `{ refusal }`), and returns `{ ticket, state }`, the problem's ticket and the board after, or
+ * `{ refusal }`. A problem with nothing above it is created by the person, titled with its title and described by
+ * its text, in the set's column. A problem that brings the tickets above its own (`above`, the topmost first) has each
+ * put as the board would hold it when the team receives the problem's ticket: the topmost is created by the person in
+ * the column where the team that breaks it down takes it; that team takes it, writes its notes, creates the next
+ * ticket under it in the column the next one is taken from (the problem's ticket last, in the set's column), and
+ * gives its verdict, so that it waits In progress for the tickets under it. The team that breaks a ticket down is the
+ * one that takes its type and creates in the column of the ticket under it. Ids follow the order of creation: the
+ * topmost is T-1, and each ticket under it the next.
+ * @param {object} board  as the boards API reads it
+ * @param {{ column: string, type: string }} arrives
+ * @param {{ title: string, text: string, above?: { type: string, title: string, text: string, notes: string[] }[] } | null} problem
+ */
+function* posing(board, arrives, problem) {
+  const column = columnOf(board, arrives.column);
+  if (!column) return { refusal: `${board.name} has no column ${arrives.column}.` };
+  const above = problem?.above ?? [];
+  for (const type of [arrives.type, ...above.map((ticket) => ticket.type)]) if (!board.types.includes(type)) return { refusal: `${board.name} has no ticket type ${type}.` };
+  const human = board.actors.find((actor) => actor.kind === "human");
+  if (!human) return { refusal: `${board.name} has no person to put the problem on it.` };
+  const levels = [...above, { type: arrives.type, title: problem?.title ?? "A problem", text: problem?.text ?? "" }];
+  // From the problem's ticket up: the column each ticket is put in, and the team that breaks each one above down.
+  const columns = [];
+  const breakers = [];
+  columns[above.length] = column.id;
+  for (let index = above.length - 1; index >= 0; index -= 1) {
+    const under = board.columns.find((item) => item.id === columns[index + 1]);
+    const breaker = board.actors.find((actor) => actor.kind === "team" && actor.creates.includes(roleOf(under.id)) && actor.takes.some((take) => take.type === above[index].type));
+    if (!breaker) return { refusal: `No team of ${board.name} takes a ${above[index].type} and creates a ${levels[index + 1].type} in ${under.name} under it.` };
+    breakers[index] = breaker.id;
+    columns[index] = columnOf(board, breaker.takes.find((take) => take.type === above[index].type).column)?.id;
+    if (!columns[index]) return { refusal: `${board.name} has no column where ${breaker.name} takes a ${above[index].type}.` };
+  }
+  let made = yield { type: "create", actor: human.id, ticketType: levels[0].type, title: levels[0].title, description: levels[0].text, column: columns[0] };
+  if (made.refusal) return made;
+  let ticket = made.state.tickets.at(-1).id;
+  for (const [index, { notes }] of above.entries()) {
+    const actor = breakers[index];
+    const next = levels[index + 1];
+    const acts = [{ type: "take", ticket, actor }, ...notes.map((note) => ({ type: "note", ticket, actor, kind: "note", note }))];
+    for (const act of acts) {
+      made = yield act;
+      if (made.refusal) return made;
+    }
+    made = yield { type: "create", actor, ticketType: next.type, title: next.title, description: next.text, column: columns[index + 1], parent: ticket };
+    if (made.refusal) return made;
+    const child = made.state.tickets.at(-1).id;
+    made = yield { type: "advance", ticket, actor };
+    if (made.refusal) return made;
+    ticket = child;
+  }
+  return { ticket, state: made.state };
+}
+
+/** A problem put on a board in memory, by the board's rules alone (`posing`). Pure. */
+function poseInMemory(board, arrives, problem) {
+  let state = emptyState();
+  const steps = posing(board, arrives, problem);
+  for (let next = steps.next(); ; ) {
+    if (next.done) return next.value;
+    const made = apply(board, state, next.value);
+    if (made.state) state = made.state;
+    next = steps.next(made);
+  }
+}
+
+/** A problem put on a board through its API (`posing`), each act stored as any act of the board's is. */
+async function poseOn(boards, boardId, board, arrives, problem) {
+  const steps = posing(board, arrives, problem);
+  for (let next = steps.next(); ; ) {
+    if (next.done) return next.value;
+    next = steps.next(await boards.act(boardId, next.value));
+  }
+}
+
+/**
  * Why a set whose problems arrive on a board does not reach a place, or null when it does (or arrives as a message):
- * the board is missing, has no such column or type, no team takes that type in that column, the team that takes it
- * runs another workflow, or no arrow leads from that workflow's start to the node. Pure.
- * @param {{ board: object | null, arrives: object, workflow: object, nodeId: string }} input  `board` as the boards
- *   API reads it
+ * the board is missing, has no such column or type, a problem's tickets above its own cannot be put on it (no team
+ * breaks one of them down), no team takes that type in that column, the team that takes it runs another workflow, or
+ * no arrow leads from that workflow's start to the node. Pure.
+ * @param {{ board: object | null, arrives: object, workflow: object, nodeId: string, problems?: object[] }} input  `board` as the boards
+ *   API reads it; `problems` the set's, as readProblemSet gives them (a problem with nothing above it when left out)
  * @returns {string | null}
  */
-export function arrivalProblem({ board, arrives, workflow, nodeId }) {
+export function arrivalProblem({ board, arrives, workflow, nodeId, problems = [null] }) {
   if (arrives?.on !== "board") return null;
   if (!board) return `There is no board ${arrives.board}.`;
-  const column = columnOf(board, arrives.column);
-  if (!column) return `${board.name} has no column ${arrives.column}.`;
-  if (!board.types.includes(arrives.type)) return `${board.name} has no ticket type ${arrives.type}.`;
-  const human = board.actors.find((actor) => actor.kind === "human");
-  const made = apply(board, emptyState(), { type: "create", actor: human?.id, ticketType: arrives.type, title: "A problem", column: column.id });
-  if (made.refusal) return made.refusal;
-  return reachOf(board, made.state, made.state.tickets.at(-1).id, { workflow, nodeId }).problem ?? null;
+  for (const problem of problems.length ? problems : [null]) {
+    const posed = poseInMemory(board, arrives, problem);
+    if (posed.refusal) return posed.refusal;
+    const why = reachOf(board, posed.state, posed.ticket, { workflow, nodeId }).problem;
+    if (why) return why;
+  }
+  return null;
 }
 
 /** A version with the run's settings laid over the options of each of its harnesses, so it changes none of them. */
@@ -277,37 +398,60 @@ async function ticketsOf(boards, id) {
   return { tickets };
 }
 
+/** What a work folder holds uncommitted for a call that may not commit, or whose folder is not a work folder. */
+const NOTHING_UNCOMMITTED = Object.freeze({ files: [], count: 0, halfway: [] });
+
 /**
  * A problem put on a scratch board and turned into the launch the pump makes for the trained team: the board, its
- * directory made ready, the ticket in its column, taken in the team's name, and the run's first message with its
- * context.
+ * directory made ready, the problem's ticket with what stands above it (`posing`), the place its call works in, made
+ * by the pump's own code (board-pump.mjs `callPlaces`: the directory for a team that reads it, a worktree on the
+ * ticket's own branch for a team that builds, with the commit's author and trailer), the ticket taken in the team's
+ * name, and the run's first message with its context. The board's git runs in the run's own home, with no person's
+ * identity: the commits of the work are authored as a board authors them where none is set. `uncommitted(run)` is
+ * what the board's tools ask before a verdict of advance, as the pump answers it.
  * Throws the sentence of `arrivalProblem` when the problem does not reach the place.
  */
 async function boardArrival({ home, work, board, arrives, problem, workflow, nodeId }) {
   const boards = scratchBoards(home, board, work);
   const scratch = await boards.readBoard(board.id);
   if (!scratch) throw new Error(`The board ${board.name} does not read as a board.`);
-  const ready = await workspaces({ home }).prepare(work, { rules: await readRulesTemplate(RULES), make: true });
+  const git = workspaces({ home, identity: async () => null });
+  const ready = await git.prepare(work, { rules: await readRulesTemplate(RULES), make: true });
   if (ready.refusal) throw new Error(ready.refusal);
-  const column = columnOf(scratch, arrives.column);
-  const human = scratch.actors.find((actor) => actor.kind === "human");
-  if (!column || !human) throw new Error(arrivalProblem({ board: scratch, arrives, workflow, nodeId }) ?? `${scratch.name} has no person to put the problem on it.`);
-  const made = await boards.act(scratch.id, { type: "create", actor: human.id, ticketType: arrives.type, title: problem.title, description: problem.text, column: column.id });
-  if (made.refusal) throw new Error(made.refusal);
-  const ticketId = made.state.tickets.at(-1).id;
-  const reach = reachOf(scratch, made.state, ticketId, { workflow, nodeId });
+  const posed = await poseOn(boards, scratch.id, scratch, arrives, problem);
+  if (posed.refusal) throw new Error(posed.refusal);
+  const reach = reachOf(scratch, posed.state, posed.ticket, { workflow, nodeId });
   if (reach.problem) throw new Error(reach.problem);
+  const places = callPlaces({ workspaces: git, act: (id, action) => boards.act(id, action) });
+  const directory = { folder: work, base: ready.base };
+  /** Where a call for `item` works, made as the pump makes it, and whether it may commit there. */
+  const placeFor = async (state, item) => {
+    const where = await places.placeOf(scratch.id, scratch, state, item, directory);
+    if (where.error) throw new Error(where.error);
+    if (scratch.source?.setup?.trim() && places.inWork(scratch.id, where.place.folder)) {
+      const set = await git.setup(where.place.folder, { command: scratch.source.setup.trim() });
+      if (set.error) throw new Error(set.error);
+    }
+    const ticket = state.tickets.find((entry) => entry.id === item.ticket) ?? null;
+    return { place: where.place, commits: mayCommit(item, ticket) && places.inWork(scratch.id, where.place.folder) };
+  };
   const { item } = reach;
-  let state = made.state;
+  const at = await placeFor(posed.state, item);
+  let state = await boards.readState(scratch.id);
   if (item.kind === "take") {
     const taken = await boards.act(scratch.id, { type: "take", ticket: item.ticket, actor: item.actor });
     if (taken.refusal) throw new Error(taken.refusal);
     state = taken.state;
   }
-  const place = { folder: work, branch: ready.base };
-  const inputs = await launchInputs(scratch, state, item, { place, records: [], ticket: (id) => boards.readTicket(scratch.id, id), runs: { findRun: async () => null } });
+  const inputs = await launchInputs(scratch, state, item, { place: at.place, records: [], ticket: (id) => boards.readTicket(scratch.id, id), runs: { findRun: async () => null } });
   const before = await ticketsOf(boards, scratch.id);
-  return { boards, board: scratch, human: human.id, place, item, link: inputs.board, message: inputs.message, before, after: () => ticketsOf(boards, scratch.id) };
+  const arrival = { boards, board: scratch, human: scratch.actors.find((actor) => actor.kind === "human").id, git, at, placeFor, item, link: inputs.board, message: inputs.message, before, after: () => ticketsOf(boards, scratch.id) };
+  arrival.uncommitted = async () => {
+    if (!arrival.at.commits) return { ...NOTHING_UNCOMMITTED };
+    const found = await git.uncommitted(arrival.at.place.folder);
+    return found.error ? { ...NOTHING_UNCOMMITTED } : found;
+  };
+  return arrival;
 }
 
 /** Every event a run's node wrote, its earlier conversations' first, each with the node's id. */
@@ -388,7 +532,11 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
 
   // The problem's input: a message, or a ticket on a scratch board.
   const arrival = arrives.on === "board" ? await boardArrival({ home: join(folder, "home"), work: real, board, arrives, problem, workflow, nodeId }) : null;
-  const before = await snapshot(real);
+  // Where the run works: the directory, or the worktree the board gives a team that builds, where what counts is what
+  // its branch holds over where it was cut.
+  const workIn = arrival ? await realpath(arrival.at.place.folder) : real;
+  const cutAt = arrival?.at.place.worktree ? await headOf(workIn) : null;
+  const before = cutAt ? null : await snapshot(real);
   const harnesses = place.harnesses.map((harness) => (arrival ? boardHarness(settledHarness(harness)) : settledHarness(harness)));
   const agents = place.agents.map((agent) => (agent.id === agentId ? { ...agent, models: [runModel] } : agent));
   const toolIds = await toolLibrary();
@@ -412,7 +560,7 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
   let state = { id, workflowId: workflow.id, workflow, environmentId: id, sessions: {}, memoryScope: id, ...(arrival ? { board: arrival.link } : {}) };
   const nodes = createRunNodes({
     engine: async () => engine,
-    clientTools: arrival ? boardTools({ boards: arrival.boards, home: join(folder, "home") }) : null,
+    clientTools: arrival ? boardTools({ boards: arrival.boards, home: join(folder, "home"), uncommitted: arrival.uncommitted }) : null,
     logFolder: async () => logs,
     context: async () => ({
       workflows: [workflow],
@@ -427,7 +575,7 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
       listings,
       mcpSecrets: served.mcpSecrets ?? {},
       workflowOptions: { [workflow.id]: { model: runModel } },
-      environments: [{ id, folder: real }],
+      environments: [{ id, folder: workIn }],
       trainings: index,
     }),
     // A node's answer goes along the workflow's arrows, as in a person's run; the run ends when no node works.
@@ -553,13 +701,14 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
         let current = await boards.readState(scratch.id);
         const item = workFor(scratch, current, []).find((entry) => entry.actor === running.actor && toPerson.some((ticket) => ticket.id === entry.ticket));
         if (!item) break;
+        arrival.at = await arrival.placeFor(current, item);
         if (item.kind === "take") {
           const taken = await boards.act(scratch.id, { type: "take", ticket: item.ticket, actor: item.actor });
           if (taken.refusal) throw new Error(taken.refusal);
           current = taken.state;
         }
         const records = calls.map((made) => ({ id: made.id, ticket: made.ticket, actor: made.actor, startedAt: made.startedAt, endedAt: made.endedAt, active: false }));
-        const inputs = await launchInputs(scratch, current, item, { place: arrival.place, records, ticket: (ticketId) => boards.readTicket(scratch.id, ticketId), runs: { findRun: async (runId) => calls.find((made) => made.id === runId) ?? null } });
+        const inputs = await launchInputs(scratch, current, item, { place: arrival.at.place, records, ticket: (ticketId) => boards.readTicket(scratch.id, ticketId), runs: { findRun: async (runId) => calls.find((made) => made.id === runId) ?? null } });
         const callId = randomUUID();
         running = { run: callId, ticket: item.ticket, arrival: item.arrival, actor: item.actor, handed: [] };
         const resume = inputs.session ? { node: inputs.session.node, session: inputs.session.id, fork: inputs.session.fork === true } : null;
@@ -579,7 +728,7 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
   const events = [...byNode.values()].flat();
   await writeFile(join(folder, "trace.jsonl"), events.map((event) => `${JSON.stringify(event)}\n`).join(""));
   await rm(logs, { recursive: true, force: true });
-  const sessions = (await engine.sessions({ folder: real })).filter((session) => !session.parent);
+  const sessions = (await engine.sessions({ folder: workIn })).filter((session) => !session.parent);
   const costs = sessions.map((session) => session.cost?.all ?? session.cost).filter(Boolean);
   for (const session of sessions) await engine.removeSession(session.id);
   for (const swarm of new Set(Object.values(definitions).flatMap((definition) => definition?.swarms ?? []).map((swarm) => swarm.id))) await rm(join(engineHome, "swarm-memory", `${swarm}.json`), { force: true });
@@ -603,15 +752,17 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
   const result = { id, ...end, answer: final.text, output: null, failures: [], repairs: 0, unanswered, asked, stats: null, trainings: opened, nodes: worked, definitions, definition: definitions[nodeId] ?? null };
   if (!end.counted) return result;
 
-  // What the workflow gave the outside, and the numbers of the run.
-  const after = await snapshot(real);
-  const diff = fileChanges(before, after);
+  // What the workflow gave the outside, and the numbers of the run: in the directory, what changed in it; in a
+  // worktree, what its branch holds over where it was cut, and apart what the folder holds beyond its last commit.
+  const left = cutAt ? await branchWork(workIn, cutAt) : { before, after: await snapshot(real), uncommitted: null };
+  const { after } = left;
+  const diff = fileChanges(left.before, after);
   for (const change of diff.filter((item) => item.status !== "deleted")) {
     const target = join(folder, "files", ...change.path.split("/"));
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, after.get(change.path));
   }
-  const output = outputRecord({ answer: final.text, before: arrival?.before ?? null, after: arrival ? await arrival.after() : null, diff, questions });
+  const output = outputRecord({ answer: final.text, before: arrival?.before ?? null, after: arrival ? await arrival.after() : null, diff, uncommitted: left.uncommitted, questions });
   const failures = failuresOf(events, { repeatIgnore });
   const repairs = repairsOf(notices.map((notice) => notice.text));
   const stats = { ...traceStats(events), cost: costs.length ? addCosts(costs) : null, repairs, unanswered, asked };

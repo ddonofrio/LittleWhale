@@ -43,6 +43,8 @@ export const PUMP_LIMITS = { first: 60_000, most: 15 * 60_000, keys: 200, deleti
 export const WORK_TYPES = ["development", "issue", "qa", "design", "security", "docs"];
 /** The types whose takers check and may not commit: a peer review, a design check, a security check. */
 const CHECKS = ["review", "design", "security"];
+/** Whether a call may commit in its work folder: a take of a ticket whose taker does not only check. */
+export const mayCommit = (item, ticket) => item.kind === "take" && !CHECKS.includes(ticket?.type);
 /** What a folder holds uncommitted when nothing is, or for a run that is not to be asked. */
 const NOTHING = Object.freeze({ files: [], count: 0, halfway: [] });
 
@@ -202,6 +204,173 @@ function earlierOf(state, records, item, since = null) {
   const runIds = new Set(before.map((record) => record.id));
   const created = state.tickets.filter((ticket) => ticket.id !== item.ticket && ticket.creator === item.actor && runIds.has(ticket.createdIn));
   return { calls: before.length, created };
+}
+
+/**
+ * The places a board's calls work in, made by the board's own code for the pump and for anything that runs a team as
+ * the pump would (training-place.mjs): `placeOf` (where an item's call works, making its branch and worktree),
+ * `inWork` (whether a folder is one of the board's work folders). `workspaces`
+ * is board-workspaces.mjs's; `act(boardId, action)` the board's act; `live()` throws when the caller's task is
+ * dropped; `log(message)` is told what went wrong bringing a folder up to date.
+ * @param {{ workspaces: object, act: (id: string, action: object) => Promise<object>, live?: () => void, log?: (message: string) => void }} given
+ */
+export function callPlaces({ workspaces, act, live = () => {}, log = () => {} }) {
+  /** Whether a folder is one of the board's work folders, `<home>/boards/<board>/work/<ticket>`, never the directory. */
+  const inWork = (id, folder) => Boolean(folder) && resolve(folder).startsWith(dirname(resolve(workspaces.workFolder(id, "T-0"))) + sep);
+  /** Who authors the commits of a ticket's work: by the creator of its story (`authorFor`), as `{ author, trailer }`. */
+  async function commitOf(board, state, ticket, folder) {
+    const creator = rootOf(state, ticket)?.creator;
+    const actor = board.actors.find((item) => item.id === creator) ?? creator;
+    const answer = await workspaces.authorFor(actor, { folder });
+    return { author: `${answer.author.name} <${answer.author.email}>`, trailer: answer.trailer || "", env: answer };
+  }
+
+  /**
+   * The branch a ticket's work is cut from: its parent's, made when it has none yet (a story's when its first child
+   * is taken: a branch with no worktree, recorded with the system action `branch`), or the base for a ticket with no
+   * parent. Answers `{ branch }` or `{ error }`.
+   */
+  async function parentBranch(id, folder, base, state, ticket) {
+    const parent = ticket.parent ? ticketIn(state, ticket.parent) : null;
+    if (!parent) return { branch: base };
+    if (parent.branch) return { branch: parent.branch };
+    const above = await parentBranch(id, folder, base, state, parent);
+    if (above.error) return above;
+    live();
+    const made = await workspaces.branch(folder, { ticket: parent, parentBranch: above.branch });
+    if (made.error) return made;
+    const recorded = await act(id, { type: "branch", ticket: parent.id, branch: made.branch });
+    if (recorded.refusal) return { error: recorded.refusal };
+    parent.branch = made.branch;
+    return { branch: made.branch };
+  }
+
+  /**
+   * The branch a ticket's work was cut from, as `parentBranch` finds it but making nothing: the branch of the nearest
+   * ticket above it that has one, else the base.
+   */
+  function branchAbove(state, base, ticket) {
+    for (let parent = ticket.parent ? ticketIn(state, ticket.parent) : null; parent; parent = parent.parent ? ticketIn(state, parent.parent) : null) {
+      if (parent.branch) return parent.branch;
+    }
+    return base;
+  }
+
+  /**
+   * A ticket's work folder brought up to date with the branch it was cut from, before a call works there (the
+   * workspaces' `update`): what was done, "forward", "merged", "conflict", "held", or null. A failure is logged, and
+   * the call goes on in the folder as it is.
+   */
+  async function refresh(id, folder, ticket, from) {
+    if (!workspaces.update || !from) return null;
+    live();
+    const answer = await workspaces.update(folder, { boardId: id, ticket, parentBranch: from });
+    if (answer?.error) log(`the board could not bring the work of ${ticket.id} up to date with ${from}: ${answer.error}`);
+    return answer?.updated ?? null;
+  }
+
+  /**
+   * A ticket's own branch and worktree, cut from its parent's, its branch recorded, and brought up to date with that
+   * branch (`refresh`). `{ branch, folder, from, updated }` or `{ error }`.
+   */
+  async function worktreeOf(id, folder, base, state, ticket) {
+    const from = await parentBranch(id, folder, base, state, ticket);
+    if (from.error) return from;
+    live();
+    const opened = await workspaces.open(folder, { boardId: id, ticket, parentBranch: from.branch });
+    if (opened.error) return opened;
+    if (ticket.branch !== opened.branch) {
+      const recorded = await act(id, { type: "branch", ticket: ticket.id, branch: opened.branch });
+      if (recorded.refusal) return { error: recorded.refusal };
+      ticket.branch = opened.branch;
+    }
+    return { ...opened, from: from.branch, updated: await refresh(id, folder, ticket, from.branch) };
+  }
+
+  /**
+   * The folder that has `branch` checked out for a call that reads or merges it, by the merger's choice
+   * (`mergeFolder`): the directory when it holds the branch, the worktree of `holder` (a task's) when that holds it,
+   * else the work folder of `ticketId`, made on the branch when it is not there. `{ folder, own, made }` or
+   * `{ error }`: `own` when the folder is the work folder of `ticketId`, `made` when it was made now.
+   */
+  async function folderOn(id, folder, ticketId, branch, holder) {
+    live();
+    const where = await workspaces.mergeFolder(folder, { boardId: id, ticketId, into: branch, ...(holder ? { holder } : {}) });
+    if (where.error) return where;
+    const made = Boolean(where.made);
+    return { folder: where.folder, made, own: made || resolve(where.folder) === resolve(workspaces.workFolder(id, ticketId)) };
+  }
+
+  /**
+   * Where an item's call works (architecture section 9): an idle call, and a ticket with no work of its own (a
+   * story), in the directory; a ticket with work in its own worktree; a review ticket in its task's worktree; a merge
+   * where the merger merges into the receiving branch; a creator's review where the work it reviews is checked out
+   * (`verify`), or in the directory for a ticket with no branch. `{ place, closeAfter? }` or `{ error }`: `closeAfter`
+   * names the ticket whose work folder was made for this call alone, closed when the call ends.
+   */
+  async function placeOf(id, board, state, item, ready) {
+    const { folder, base } = ready;
+    const directory = { folder, branch: base };
+    if (item.kind === "idle") return { place: directory };
+    const ticket = structuredClone(ticketIn(state, item.ticket));
+    if (item.kind === "review") {
+      // A merge ticket has no branch of its own: its work is on the branch it merged into.
+      if (ticket.type === "merge" && ticket.parent) {
+        const merging = await mergePlace(id, state, ticket, base, folder);
+        if (merging.error || !merging.place) return merging.error ? merging : { place: directory };
+        return { place: { folder: merging.place.folder, branch: merging.place.branch, mergeBranch: merging.place.mergeBranch, verify: true }, ...(merging.own ? { closeAfter: ticket.id } : {}) };
+      }
+      if (!ticket.branch) return { place: directory };
+      // A task's worktree while it is open; else a folder made on the branch for this call (a story's, say).
+      const holder = WORK_TYPES.includes(ticket.type) ? workspaces.workFolder(id, ticket.id) : null;
+      const where = await folderOn(id, folder, ticket.id, ticket.branch, holder);
+      if (where.error) return where;
+      // A task's own worktree stays while the task is open; any other folder of its own was made for this call.
+      const once = holder ? where.made : where.own;
+      // The branch the work started from, for the review to compare with; a task's work is brought up to date with it.
+      const from = branchAbove(state, base, ticket);
+      const updated = holder && resolve(where.folder) === resolve(holder) ? await refresh(id, folder, ticket, from) : null;
+      return { place: { folder: where.folder, branch: ticket.branch, verify: true, ...(from ? { from } : {}), updated }, ...(once ? { closeAfter: ticket.id } : {}) };
+    }
+    if (WORK_TYPES.includes(ticket.type)) {
+      const opened = await worktreeOf(id, folder, base, state, ticket);
+      if (opened.error) return opened;
+      return { place: { folder: opened.folder, branch: opened.branch, from: opened.from, worktree: true, updated: opened.updated, commit: await commitOf(board, state, ticket, folder) } };
+    }
+    if (ticket.type === "review" && ticket.parent) {
+      const task = structuredClone(ticketIn(state, ticket.parent));
+      if (!task) return { place: directory };
+      const opened = await worktreeOf(id, folder, base, state, task);
+      if (opened.error) return opened;
+      return { place: { folder: opened.folder, branch: opened.branch, from: opened.from, review: true, updated: opened.updated } };
+    }
+    if (ticket.type === "merge" && ticket.parent) {
+      const merging = await mergePlace(id, state, ticket, base, folder);
+      if (merging.error) return merging;
+      if (!merging.place) return { place: directory };
+      return { place: { ...merging.place, merge: true, commit: await commitOf(board, state, ticket, folder) }, ...(merging.own ? { closeAfter: ticket.id } : {}) };
+    }
+    return { place: directory };
+  }
+
+  /**
+   * Where a merge ticket's branch is merged: a folder with the receiving branch checked out (the task's worktree for
+   * a ticket under a task). `{ place: { folder, branch, mergeBranch }, own }`, `{ place: null }` when there is nothing
+   * to merge, or `{ error }`. `own`: the folder is the merge ticket's own, made for its call.
+   */
+  async function mergePlace(id, state, ticket, base, folder) {
+    const merged = ticketIn(state, ticket.parent);
+    const receiving = merged?.parent ? ticketIn(state, merged.parent) : null;
+    const into = receiving ? receiving.branch : base;
+    if (!merged?.branch || !into) return { place: null };
+    // A ticket under a task merges into the task's branch, checked out in its worktree: the merger works there.
+    const holder = receiving && WORK_TYPES.includes(receiving.type) ? workspaces.workFolder(id, receiving.id) : null;
+    const where = await folderOn(id, folder, ticket.id, into, holder);
+    if (where.error) return where;
+    return { place: { folder: where.folder, branch: into, mergeBranch: merged.branch }, own: where.own };
+  }
+
+  return { inWork, placeOf };
 }
 
 /**
@@ -517,160 +686,7 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
     return data.prepared;
   }
 
-  /** Whether a folder is one of the board's work folders, `<home>/boards/<board>/work/<ticket>`, never the directory. */
-  const inWork = (id, folder) => Boolean(folder) && resolve(folder).startsWith(dirname(resolve(workspaces.workFolder(id, "T-0"))) + sep);
-  /** Who authors the commits of a ticket's work: by the creator of its story (`authorFor`), as `{ author, trailer }`. */
-  async function commitOf(board, state, ticket, folder) {
-    const creator = rootOf(state, ticket)?.creator;
-    const actor = board.actors.find((item) => item.id === creator) ?? creator;
-    const answer = await workspaces.authorFor(actor, { folder });
-    return { author: `${answer.author.name} <${answer.author.email}>`, trailer: answer.trailer || "", env: answer };
-  }
-
-  /**
-   * The branch a ticket's work is cut from: its parent's, made when it has none yet (a story's when its first child
-   * is taken: a branch with no worktree, recorded with the system action `branch`), or the base for a ticket with no
-   * parent. Answers `{ branch }` or `{ error }`.
-   */
-  async function parentBranch(id, folder, base, state, ticket) {
-    const parent = ticket.parent ? ticketIn(state, ticket.parent) : null;
-    if (!parent) return { branch: base };
-    if (parent.branch) return { branch: parent.branch };
-    const above = await parentBranch(id, folder, base, state, parent);
-    if (above.error) return above;
-    live();
-    const made = await workspaces.branch(folder, { ticket: parent, parentBranch: above.branch });
-    if (made.error) return made;
-    const recorded = await act(id, { type: "branch", ticket: parent.id, branch: made.branch });
-    if (recorded.refusal) return { error: recorded.refusal };
-    parent.branch = made.branch;
-    return { branch: made.branch };
-  }
-
-  /**
-   * The branch a ticket's work was cut from, as `parentBranch` finds it but making nothing: the branch of the nearest
-   * ticket above it that has one, else the base.
-   */
-  function branchAbove(state, base, ticket) {
-    for (let parent = ticket.parent ? ticketIn(state, ticket.parent) : null; parent; parent = parent.parent ? ticketIn(state, parent.parent) : null) {
-      if (parent.branch) return parent.branch;
-    }
-    return base;
-  }
-
-  /**
-   * A ticket's work folder brought up to date with the branch it was cut from, before a call works there (the
-   * workspaces' `update`): what was done, "forward", "merged", "conflict", "held", or null. A failure is logged, and
-   * the call goes on in the folder as it is.
-   */
-  async function refresh(id, folder, ticket, from) {
-    if (!workspaces.update || !from) return null;
-    live();
-    const answer = await workspaces.update(folder, { boardId: id, ticket, parentBranch: from });
-    if (answer?.error) log(`the board could not bring the work of ${ticket.id} up to date with ${from}: ${answer.error}`);
-    return answer?.updated ?? null;
-  }
-
-  /**
-   * A ticket's own branch and worktree, cut from its parent's, its branch recorded, and brought up to date with that
-   * branch (`refresh`). `{ branch, folder, from, updated }` or `{ error }`.
-   */
-  async function worktreeOf(id, folder, base, state, ticket) {
-    const from = await parentBranch(id, folder, base, state, ticket);
-    if (from.error) return from;
-    live();
-    const opened = await workspaces.open(folder, { boardId: id, ticket, parentBranch: from.branch });
-    if (opened.error) return opened;
-    if (ticket.branch !== opened.branch) {
-      const recorded = await act(id, { type: "branch", ticket: ticket.id, branch: opened.branch });
-      if (recorded.refusal) return { error: recorded.refusal };
-      ticket.branch = opened.branch;
-    }
-    return { ...opened, from: from.branch, updated: await refresh(id, folder, ticket, from.branch) };
-  }
-
-  /**
-   * The folder that has `branch` checked out for a call that reads or merges it, by the merger's choice
-   * (`mergeFolder`): the directory when it holds the branch, the worktree of `holder` (a task's) when that holds it,
-   * else the work folder of `ticketId`, made on the branch when it is not there. `{ folder, own, made }` or
-   * `{ error }`: `own` when the folder is the work folder of `ticketId`, `made` when it was made now.
-   */
-  async function folderOn(id, folder, ticketId, branch, holder) {
-    live();
-    const where = await workspaces.mergeFolder(folder, { boardId: id, ticketId, into: branch, ...(holder ? { holder } : {}) });
-    if (where.error) return where;
-    const made = Boolean(where.made);
-    return { folder: where.folder, made, own: made || resolve(where.folder) === resolve(workspaces.workFolder(id, ticketId)) };
-  }
-
-  /**
-   * Where an item's call works (architecture section 9): an idle call, and a ticket with no work of its own (a
-   * story), in the directory; a ticket with work in its own worktree; a review ticket in its task's worktree; a merge
-   * where the merger merges into the receiving branch; a creator's review where the work it reviews is checked out
-   * (`verify`), or in the directory for a ticket with no branch. `{ place, closeAfter? }` or `{ error }`: `closeAfter`
-   * names the ticket whose work folder was made for this call alone, closed when the call ends.
-   */
-  async function placeOf(id, board, state, item, ready) {
-    const { folder, base } = ready;
-    const directory = { folder, branch: base };
-    if (item.kind === "idle") return { place: directory };
-    const ticket = structuredClone(ticketIn(state, item.ticket));
-    if (item.kind === "review") {
-      // A merge ticket has no branch of its own: its work is on the branch it merged into.
-      if (ticket.type === "merge" && ticket.parent) {
-        const merging = await mergePlace(id, state, ticket, base, folder);
-        if (merging.error || !merging.place) return merging.error ? merging : { place: directory };
-        return { place: { folder: merging.place.folder, branch: merging.place.branch, mergeBranch: merging.place.mergeBranch, verify: true }, ...(merging.own ? { closeAfter: ticket.id } : {}) };
-      }
-      if (!ticket.branch) return { place: directory };
-      // A task's worktree while it is open; else a folder made on the branch for this call (a story's, say).
-      const holder = WORK_TYPES.includes(ticket.type) ? workspaces.workFolder(id, ticket.id) : null;
-      const where = await folderOn(id, folder, ticket.id, ticket.branch, holder);
-      if (where.error) return where;
-      // A task's own worktree stays while the task is open; any other folder of its own was made for this call.
-      const once = holder ? where.made : where.own;
-      // The branch the work started from, for the review to compare with; a task's work is brought up to date with it.
-      const from = branchAbove(state, base, ticket);
-      const updated = holder && resolve(where.folder) === resolve(holder) ? await refresh(id, folder, ticket, from) : null;
-      return { place: { folder: where.folder, branch: ticket.branch, verify: true, ...(from ? { from } : {}), updated }, ...(once ? { closeAfter: ticket.id } : {}) };
-    }
-    if (WORK_TYPES.includes(ticket.type)) {
-      const opened = await worktreeOf(id, folder, base, state, ticket);
-      if (opened.error) return opened;
-      return { place: { folder: opened.folder, branch: opened.branch, from: opened.from, worktree: true, updated: opened.updated, commit: await commitOf(board, state, ticket, folder) } };
-    }
-    if (ticket.type === "review" && ticket.parent) {
-      const task = structuredClone(ticketIn(state, ticket.parent));
-      if (!task) return { place: directory };
-      const opened = await worktreeOf(id, folder, base, state, task);
-      if (opened.error) return opened;
-      return { place: { folder: opened.folder, branch: opened.branch, from: opened.from, review: true, updated: opened.updated } };
-    }
-    if (ticket.type === "merge" && ticket.parent) {
-      const merging = await mergePlace(id, state, ticket, base, folder);
-      if (merging.error) return merging;
-      if (!merging.place) return { place: directory };
-      return { place: { ...merging.place, merge: true, commit: await commitOf(board, state, ticket, folder) }, ...(merging.own ? { closeAfter: ticket.id } : {}) };
-    }
-    return { place: directory };
-  }
-
-  /**
-   * Where a merge ticket's branch is merged: a folder with the receiving branch checked out (the task's worktree for
-   * a ticket under a task). `{ place: { folder, branch, mergeBranch }, own }`, `{ place: null }` when there is nothing
-   * to merge, or `{ error }`. `own`: the folder is the merge ticket's own, made for its call.
-   */
-  async function mergePlace(id, state, ticket, base, folder) {
-    const merged = ticketIn(state, ticket.parent);
-    const receiving = merged?.parent ? ticketIn(state, merged.parent) : null;
-    const into = receiving ? receiving.branch : base;
-    if (!merged?.branch || !into) return { place: null };
-    // A ticket under a task merges into the task's branch, checked out in its worktree: the merger works there.
-    const holder = receiving && WORK_TYPES.includes(receiving.type) ? workspaces.workFolder(id, receiving.id) : null;
-    const where = await folderOn(id, folder, ticket.id, into, holder);
-    if (where.error) return where;
-    return { place: { folder: where.folder, branch: into, mergeBranch: merged.branch }, own: where.own };
-  }
+  const { inWork, placeOf } = callPlaces({ workspaces, act, live, log });
 
   /** Whether the board's setup command runs in `folder` before a call there: never in the directory, nothing for none. */
   const setsUp = (id, board, folder) => Boolean(board.source?.setup?.trim()) && inWork(id, folder) && Boolean(workspaces.setup);
@@ -994,9 +1010,9 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
     const fresh = data.fresh.includes(`${keyOf(item.ticket, item.arrival)}@${item.actor}`);
     const inputs = await launchInputs(board, current, item, { place, records, fresh, ticket: (ticketId) => boards.readTicket(id, ticketId), runs });
     // A call that may not commit leaves a work folder as it found it: whether it was clean is recorded now.
-    const mayCommit = item.kind === "take" && !CHECKS.includes(fields?.type);
+    const commits = mayCommit(item, fields);
     let clean = null;
-    if (!mayCommit && inWork(id, place.folder)) {
+    if (!commits && inWork(id, place.folder)) {
       live();
       const before = await workspaces.uncommitted(place.folder);
       clean = !before.error && before.count === 0 && before.halfway.length === 0;
@@ -1015,7 +1031,7 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
       await Promise.resolve(runs.stop(launched.run.id)).catch(() => {});
       throw error;
     }
-    data.running[launched.run.id] = { run: launched.run.id, ticket: item.ticket, arrival: item.arrival, actor: item.actor, kind: item.kind, start: inputs.board.start, since: new Date(clock.now()).toISOString(), folder: place.folder, stopping: null, reason: null, done: [], handed: [], commits: mayCommit, closeAfter: where.closeAfter ?? null, restore: clean };
+    data.running[launched.run.id] = { run: launched.run.id, ticket: item.ticket, arrival: item.arrival, actor: item.actor, kind: item.kind, start: inputs.board.start, since: new Date(clock.now()).toISOString(), folder: place.folder, stopping: null, reason: null, done: [], handed: [], commits, closeAfter: where.closeAfter ?? null, restore: clean };
     data.closing = data.closing.filter((ticketId) => ticketId !== where.closeAfter);
     await save(id);
     return "launched";
