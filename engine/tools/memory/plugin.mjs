@@ -72,7 +72,7 @@ export async function apply(ctx, config) {
     async memory_read({ key }, exec) {
       const memory = await state.readMemory(swarm(exec.agent, "memory_read", "episodic", "read"));
       if (key === undefined || key === "") return memoryText(memory.entries);
-      if (!Object.hasOwn(memory.entries, key)) throw toolError("MISSING_KEY", missingKeyText(key));
+      if (!Object.hasOwn(memory.entries, key)) return missingKeyText(key, memory.entries);
       return memory.entries[key];
     },
     async memory_write({ key, value }, exec) {

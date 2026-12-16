@@ -19,13 +19,27 @@ export const LONG_KEY_TEXT = `The key is longer than ${KEY_MAX} characters.`;
 export const EMPTY_MEMORY_TEXT = "The swarm's episodic memory is empty.";
 
 /**
- * Sent to the model when memory_read names a key the memory does not hold. From
- * web/runtime/cordis/swarm-tools.mjs.
+ * The most keys memory_read names when asked for a key the memory does not hold: enough for a model that
+ * misremembered a name to see the right one, few enough that the answer stays short in a small model's window.
+ * LittleWhale's own.
+ */
+export const LISTED_KEYS = 20;
+
+/**
+ * memory_read's result when the memory does not hold the key: an answer, not a failure, as the memory was asked
+ * whether it holds the key. It names the keys the memory holds, one per line as a whole read gives them, the first
+ * LISTED_KEYS only, or says the memory is empty.
  * @param {string} key
+ * @param {Record<string, string>} entries
  * @returns {string}
  */
-export function missingKeyText(key) {
-  return `The key "${key}" does not exist.`;
+export function missingKeyText(key, entries) {
+  const keys = Object.keys(entries);
+  const head = `"${key}" is not in the memory.`;
+  if (!keys.length) return `${head} ${EMPTY_MEMORY_TEXT}`;
+  const lines = [`${head} The keys it holds:`, ...keys.slice(0, LISTED_KEYS)];
+  if (keys.length > LISTED_KEYS) lines.push(`and ${keys.length - LISTED_KEYS} more; memory_read without a key reads them all.`);
+  return lines.join("\n");
 }
 
 /**

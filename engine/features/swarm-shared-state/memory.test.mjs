@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { absentText, applyChange, EMPTY_KEY_TEXT, emptyMemory, KEPT_CHANGES, KEY_MAX, keyProblem, LONG_KEY_TEXT, memoryFileName, memoryFrom, memoryNotice, memoryText, missingKeyText, removedText, setText } from "./memory.mjs";
+import { absentText, applyChange, EMPTY_KEY_TEXT, emptyMemory, KEPT_CHANGES, KEY_MAX, keyProblem, LISTED_KEYS, LONG_KEY_TEXT, memoryFileName, memoryFrom, memoryNotice, memoryText, missingKeyText, removedText, setText } from "./memory.mjs";
 
 /** A memory after a list of changes `[key, value, by]`. */
 function after(changes) {
@@ -22,13 +22,31 @@ test("an empty key and a key past the limit are refused with a sentence", () => 
   assert.deepEqual(applyChange(emptyMemory(), "k".repeat(KEY_MAX + 1), "x", "lead"), { ok: false, message: LONG_KEY_TEXT });
   assert.equal(keyProblem("k".repeat(KEY_MAX)), null);
   assert.equal(LONG_KEY_TEXT, "The key is longer than 128 characters.");
-  assert.equal(missingKeyText("gone"), 'The key "gone" does not exist.');
 });
 
 test("removing a key the memory does not hold succeeds and changes nothing: no new version, no change recorded", () => {
   const memory = after([["color", "teal", "lead"]]);
   assert.deepEqual(applyChange(memory, "gone", null, "lead"), { ok: true, unchanged: true, memory });
   assert.equal(absentText("gone"), '"gone" is not in the memory; nothing changed.');
+});
+
+test("reading a key the memory does not hold says so and names the keys it holds", () => {
+  assert.equal(missingKeyText("T-10-criteria", { "T-9-criteria": "x", "T-10-plan": "y" }), '"T-10-criteria" is not in the memory. The keys it holds:\nT-9-criteria\nT-10-plan');
+});
+
+test("reading a key of an empty memory says the memory is empty", () => {
+  assert.equal(missingKeyText("gone", {}), '"gone" is not in the memory. The swarm\'s episodic memory is empty.');
+});
+
+test("reading a key the memory does not hold names its first keys only, and how many more there are", () => {
+  const entries = Object.fromEntries(Array.from({ length: LISTED_KEYS + 3 }, (_, n) => [`k${n}`, "v"]));
+  const lines = missingKeyText("gone", entries).split("\n");
+  assert.equal(lines.length, 1 + LISTED_KEYS + 1);
+  assert.equal(lines[1], "k0");
+  assert.equal(lines[LISTED_KEYS], `k${LISTED_KEYS - 1}`);
+  assert.equal(lines.at(-1), "and 3 more; memory_read without a key reads them all.");
+  assert.equal(LISTED_KEYS, 20);
+  assert.equal(missingKeyText("gone", Object.fromEntries(Array.from({ length: LISTED_KEYS }, (_, n) => [`k${n}`, "v"]))).split("\n").length, 1 + LISTED_KEYS);
 });
 
 test("a memory keeps its last changes only", () => {

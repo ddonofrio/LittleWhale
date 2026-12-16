@@ -1,6 +1,6 @@
 // The memory family's episodic-memory tools through the public API: writing, reading, and removing keys, the
-// refusals a model reads (a missing key, an empty key, a key too long), the removal of a key the memory does not hold,
-// answered as done, and a swarm whose table withholds a tool.
+// refusals a model reads (an empty key, a key too long), the read and the removal of a key the memory does not hold,
+// answered as ordinary results, and a swarm whose table withholds a tool.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -28,8 +28,8 @@ test("memory_write sets a key that memory_read returns, and the swarm's file hol
   assert.equal(file.changes[0].by, "lead");
 });
 
-test("memory_delete removes a key, and reading it then fails with a sentence", async (t) => {
-  covers(t, "tool.memory_delete:valid", "tool.memory_read:failure");
+test("memory_delete removes a key, and reading it then answers that the memory is empty", async (t) => {
+  covers(t, "tool.memory_delete:valid", "tool.memory_read:absent");
   const h = await harness(t, {
     features: FEATURES,
     agents: [{ tools: ["memory_write", "memory_read", "memory_delete"] }],
@@ -37,9 +37,23 @@ test("memory_delete removes a key, and reading it then fails with a sentence", a
   });
   await h.send("Forget the draft.");
   assert.equal(resultAt(h, 2), 'Removed "draft".');
-  const [result] = toolResults(h.requests()[3]).slice(-1);
-  assert.match(result.text, /The key "draft" does not exist\./);
-  assert.equal(h.lastToolResult().error, true);
+  assert.equal(h.lastToolResult().error, false);
+  assert.equal(h.lastToolResult().text, '"draft" is not in the memory. The swarm\'s episodic memory is empty.');
+});
+
+test("memory_read of a key the memory does not hold is answered with the keys it holds, and a held key still reads its value", async (t) => {
+  covers(t, "tool.memory_read:absent", "tool.memory_read:valid");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["memory_write", "memory_read"] }],
+    script: [call("memory_write", { key: "T-9-criteria", value: "done" }), call("memory_write", { key: "T-10-plan", value: "two steps" }), call("memory_read", { key: "T-10-criteria" }), call("memory_read", { key: "T-10-plan" }), say("Read.")],
+  });
+  await h.send("Check the criteria of T-10.");
+  assert.equal(resultAt(h, 3), '"T-10-criteria" is not in the memory. The keys it holds:\nT-9-criteria\nT-10-plan');
+  assert.equal(resultAt(h, 4), "two steps");
+  const results = h.sessionEvents().filter((event) => event.type === "tool/result");
+  assert.equal(results.length, 4);
+  for (const event of results) assert.equal(event.data.message.isError, false);
 });
 
 test("memory_delete of a key the memory does not hold is answered as done, and the memory is left as it was", async (t) => {

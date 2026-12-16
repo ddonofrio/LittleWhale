@@ -18,7 +18,8 @@ export default {
   id: "memory",
   title: "Shared memory",
   tools: [
-    { id: "memory_read", when: "its swarm gives it Read access to Episodic Memory", readOnly: true, classes: [VALID, FAILURE, BOUNDARY, LIVE] },
+    // absent: a key the memory does not hold, answered with the keys it holds.
+    { id: "memory_read", when: "its swarm gives it Read access to Episodic Memory", readOnly: true, classes: [VALID, { id: "absent", on: "scripted" }, BOUNDARY, LIVE] },
     { id: "memory_write", when: "its swarm gives it Write access to Episodic Memory", classes: [VALID, { id: "invalid-arguments", on: "scripted" }, BOUNDARY, LIVE] },
     // absent: a key the memory does not hold, answered as done; failure: an empty key.
     { id: "memory_delete", when: "its swarm gives it Write access to Episodic Memory", classes: [VALID, { id: "absent", on: "scripted" }, FAILURE, LIVE] },
