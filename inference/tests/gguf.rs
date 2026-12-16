@@ -68,3 +68,53 @@ fn a_misaligned_tensor_is_refused() {
     let (header, start) = fixture(8, 1, 32);
     assert!(inspect(Cursor::new(header), start + 128).is_err());
 }
+
+fn tokenizer_fixture(eos: u32) -> Vec<u8> {
+    let mut out = b"GGUF".to_vec();
+    u32(&mut out, 3);
+    u64(&mut out, 0);
+    u64(&mut out, 6);
+    for (key, value) in [("model", "gpt2"), ("pre", "qwen35")] {
+        string(&mut out, &format!("tokenizer.ggml.{key}"));
+        u32(&mut out, 8);
+        string(&mut out, value);
+    }
+    for (key, values) in [("tokens", &["h", "i", "hi"][..]), ("merges", &["h i"][..])] {
+        string(&mut out, &format!("tokenizer.ggml.{key}"));
+        u32(&mut out, 9);
+        u32(&mut out, 8);
+        u64(&mut out, values.len() as u64);
+        for text in values {
+            string(&mut out, text);
+        }
+    }
+    string(&mut out, "tokenizer.ggml.token_type");
+    u32(&mut out, 9);
+    u32(&mut out, 5);
+    u64(&mut out, 3);
+    for ty in [1, 1, 3] {
+        u32(&mut out, ty);
+    }
+    string(&mut out, "tokenizer.ggml.eos_token_id");
+    u32(&mut out, 4);
+    u32(&mut out, eos);
+    out
+}
+
+#[test]
+fn embedded_tokenizer_tables_are_read_without_weights() {
+    let buf = tokenizer_fixture(2);
+    let len = buf.len() as u64;
+    let data = lwie::gguf::read_tokenizer(Cursor::new(buf), len).unwrap();
+    assert_eq!(data.tokens, ["h", "i", "hi"]);
+    assert_eq!(data.token_types, [1, 1, 3]);
+    assert_eq!(data.merges, ["h i"]);
+    assert_eq!(data.eos, 2);
+}
+
+#[test]
+fn a_tokenizer_eos_outside_the_vocabulary_is_refused() {
+    let buf = tokenizer_fixture(3);
+    let len = buf.len() as u64;
+    assert!(lwie::gguf::read_tokenizer(Cursor::new(buf), len).is_err());
+}

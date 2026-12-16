@@ -211,3 +211,81 @@ pub fn inspect<R: Read + Seek>(mut reader: R, file_len: u64) -> io::Result<Direc
     }
     Ok(Directory { data_offset, tensors })
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct TokenizerData {
+    pub tokens: Vec<String>,
+    pub token_types: Vec<i32>,
+    pub merges: Vec<String>,
+    pub eos: u32,
+}
+
+impl<R: Read + Seek> Header<R> {
+    fn array_len(&mut self, expected_type: u32) -> io::Result<usize> {
+        if self.u32()? != expected_type {
+            return Err(invalid("Unexpected GGUF tokenizer array element type"));
+        }
+        let len = self.u64()?;
+        if len == 0 || len > MAX_ITEMS {
+            return Err(invalid("Unsupported GGUF tokenizer array count"));
+        }
+        Ok(len as usize)
+    }
+}
+
+/// Reads the embedded Qwen byte-BPE tables. The raw-text MVP does not apply a chat template.
+pub fn read_tokenizer<R: Read + Seek>(mut reader: R, file_len: u64) -> io::Result<TokenizerData> {
+    reader.seek(SeekFrom::Start(0))?;
+    let mut r = Header { reader, position: 0, limit: file_len.min(MAX_DIRECTORY) };
+    if r.read::<4>()? != *b"GGUF" || r.u32()? != 3 {
+        return Err(invalid("LWIE requires a little-endian GGUF v3 file"));
+    }
+    r.u64()?;
+    let metadata = r.u64()?;
+    if metadata > 4096 {
+        return Err(invalid("Unsupported GGUF metadata count"));
+    }
+
+    let (mut model, mut pre, mut tokens, mut token_types, mut merges, mut eos) =
+        (None, None, None, None, None, None);
+    let mut names = HashSet::new();
+    for _ in 0..metadata {
+        let key = r.string(true)?;
+        let ty = r.u32()?;
+        if key.starts_with("tokenizer.ggml.") && !names.insert(key.clone()) {
+            return Err(invalid("Duplicate GGUF tokenizer entry"));
+        }
+        match key.as_str() {
+            "tokenizer.ggml.model" if ty == 8 => model = Some(r.string(true)?),
+            "tokenizer.ggml.pre" if ty == 8 => pre = Some(r.string(true)?),
+            "tokenizer.ggml.tokens" if ty == 9 => {
+                let len = r.array_len(8)?;
+                tokens = Some((0..len).map(|_| r.string(true)).collect::<io::Result<Vec<_>>>()?);
+            }
+            "tokenizer.ggml.token_type" if ty == 9 => {
+                let len = r.array_len(5)?;
+                token_types = Some((0..len).map(|_| r.read::<4>().map(i32::from_le_bytes))
+                    .collect::<io::Result<Vec<_>>>()?);
+            }
+            "tokenizer.ggml.merges" if ty == 9 => {
+                let len = r.array_len(8)?;
+                merges = Some((0..len).map(|_| r.string(true)).collect::<io::Result<Vec<_>>>()?);
+            }
+            "tokenizer.ggml.eos_token_id" if ty == 4 => eos = Some(r.u32()?),
+            _ => r.skip_value(ty)?,
+        }
+    }
+    if model.as_deref() != Some("gpt2") || pre.as_deref() != Some("qwen35") {
+        return Err(invalid("LWIE requires the Qwen3.5 byte-BPE tokenizer"));
+    }
+    let data = TokenizerData {
+        tokens: tokens.ok_or_else(|| invalid("GGUF tokenizer tokens are missing"))?,
+        token_types: token_types.ok_or_else(|| invalid("GGUF tokenizer token types are missing"))?,
+        merges: merges.ok_or_else(|| invalid("GGUF tokenizer merges are missing"))?,
+        eos: eos.ok_or_else(|| invalid("GGUF tokenizer EOS is missing"))?,
+    };
+    if data.tokens.len() != data.token_types.len() || data.eos as usize >= data.tokens.len() {
+        return Err(invalid("Inconsistent GGUF tokenizer vocabulary"));
+    }
+    Ok(data)
+}
