@@ -64,20 +64,24 @@ test("a route points at the gateway and names the gateway's key, never a provide
 
 test("a model the catalog does not describe makes the route list its models and protocol", () => {
   const def = definition([{ id: "or", kind: "openrouter", api: "openai", baseURL: "" }], [["or", "known/chat"], ["or", "new/model", { contextWindow: 1000, maxOutput: 100 }]]);
-  const { routes, notes } = runtimeRoutes(def, { baseURLs: { or: "http://g/or" }, catalog });
+  const { routes } = runtimeRoutes(def, { baseURLs: { or: "http://g/or" }, catalog });
   assert.deepEqual(routes.openrouter.models, [
     { id: "known/chat", input: ["text"] },
     { id: "new/model", contextWindow: 1000, maxTokens: 100, input: ["text"] },
   ]);
   assert.equal(routes.openrouter.api, "openai-completions");
-  assert.deepEqual(notes, []);
 });
 
-test("an uncatalogued model beside a model of another protocol is left to the catalog, with a note", () => {
-  const def = definition([{ id: "or", kind: "openrouter", api: "openai", baseURL: "" }], [["or", "known/claude"], ["or", "new/model"]]);
-  const { routes, notes } = runtimeRoutes(def, { baseURLs: { or: "http://g/or" }, catalog });
-  assert.equal(routes.openrouter.models, undefined);
-  assert.match(notes[0], /does not describe new\/model, and cannot serve it beside known\/claude/);
+test("a model the catalog serves on another protocol is called on the provider's own, with the definition's reasoning levels", () => {
+  const def = definition([{ id: "or", kind: "openrouter", api: "openai", baseURL: "" }], [["or", "known/claude", { efforts: ["none", "high"] }]]);
+  const { routes } = runtimeRoutes(def, { baseURLs: { or: "http://g/or" }, catalog });
+  assert.equal(routes.openrouter.api, "openai-completions");
+  assert.deepEqual(routes.openrouter.models, [{ id: "known/claude", input: ["text"], reasoningEfforts: { off: null, high: "high" } }]);
+  // Beside a model the catalog does not describe and one it serves on the provider's protocol, all three are listed.
+  const mixed = definition([{ id: "or", kind: "openrouter", api: "openai", baseURL: "" }], [["or", "known/claude"], ["or", "new/model"], ["or", "known/chat"]]);
+  const listed = runtimeRoutes(mixed, { baseURLs: { or: "http://g/or" }, catalog }).routes.openrouter;
+  assert.equal(listed.api, "openai-completions");
+  assert.deepEqual(listed.models.map((model) => model.id), ["known/claude", "new/model", "known/chat"]);
 });
 
 test("a model's reasoning levels are declared on its route's profile, not thinking sending nothing", () => {
@@ -121,8 +125,7 @@ test("an openai provider's route names the Responses protocol, so an uncatalogue
   // The installed catalog serves every OpenAI model on Responses.
   const openaiCatalog = (kind) => (kind === "openai" ? new Map([["known-model", "openai-responses"]]) : null);
   const def = definition([{ id: "oa", kind: "openai", api: "openai", baseURL: "" }], [["oa", "known-model"], ["oa", "new-model", { efforts: ["none", "low", "high"] }]]);
-  const { routes, notes } = runtimeRoutes(def, { baseURLs: { oa: "http://g/oa" }, catalog: openaiCatalog });
-  assert.deepEqual(notes, []);
+  const { routes } = runtimeRoutes(def, { baseURLs: { oa: "http://g/oa" }, catalog: openaiCatalog });
   assert.equal(routes.openai.api, "openai-responses");
   assert.deepEqual(routes.openai.models, [
     { id: "known-model", input: ["text"] },

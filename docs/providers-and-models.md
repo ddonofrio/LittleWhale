@@ -18,7 +18,7 @@ Open **My Little Whale** → **Providers**.
 
 Supported providers include Anthropic, OpenAI, Google Gemini, OpenRouter, DeepSeek, Mistral, Groq, Together AI, Fireworks AI, Cerebras, xAI, Moonshot AI, MiniMax, Z.ai, Hugging Face, NVIDIA, Cloudflare, Vercel AI Gateway, and more; the directory lists them all.
 
-Agents reach **OpenAI** on its Responses API, where a reasoning model thinks at the effort you set and calls tools in the same request. Every other OpenAI-compatible provider, and a custom one, is reached on Chat Completions.
+Agents reach **OpenAI** on its Responses API, where a reasoning model thinks at the effort you set and calls tools in the same request. Every other OpenAI-compatible provider, and a custom one, is reached on Chat Completions, for every model it serves, a model named after another company (`<vendor>/<model>`) included.
 
 ### Local models
 

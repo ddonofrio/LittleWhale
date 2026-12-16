@@ -155,18 +155,19 @@ function modelEntry(model, described = false) {
 
 /**
  * The `llm-pi-ai` routes of the runtime, each pointing at the gateway. A route of a catalog provider serves the
- * catalog, unless an agent uses a model the catalog does not describe: the route then lists every model it serves
- * and names the wire protocol, which a route whose other models speak another protocol cannot do (a note says so).
+ * catalog while the catalog serves every model an agent uses on the provider's own protocol (`wireOf`). Otherwise
+ * the route lists every model it serves and names the provider's protocol: a model the catalog does not describe,
+ * or one it serves on another protocol, is called on the protocol and at the address the gateway forwards to,
+ * since the route's base URL replaces the catalog's whole address and the gateway has one address per provider.
  * A route of any other provider lists its models and protocol.
  * @param {import("../definition/types.mjs").Definition} definition
  * @param {{ baseURLs: Record<string, string>, catalog: (kind: string) => Map<string, string> | null }} input
  *   `baseURLs`: the gateway's URL for each provider id
- * @returns {{ routes: Record<string, object>, names: Record<string, string>, notes: string[] }}  `names`: provider id → route name
+ * @returns {{ routes: Record<string, object>, names: Record<string, string> }}  `names`: provider id → route name
  */
 export function runtimeRoutes(definition, { baseURLs, catalog }) {
   const routes = {};
   const names = {};
-  const notes = [];
   for (const provider of usedProviders(definition)) {
     const baseURL = baseURLs[provider.id];
     if (!baseURL) continue;
@@ -181,20 +182,13 @@ export function runtimeRoutes(definition, { baseURLs, catalog }) {
     const route = { displayName: provider.id, baseURL, apiKeyEnv: GATEWAY_KEY_ENV };
     const api = wireOf(provider);
     const known = name === provider.kind ? catalog(provider.kind) : null;
-    if (!known) {
-      Object.assign(route, { api, models: models.map((model) => modelEntry(model)) });
-    } else {
-      const missing = models.filter((model) => !known.has(model.modelId));
-      const others = models.filter((model) => known.has(model.modelId) && known.get(model.modelId) !== api);
-      if (missing.length && others.length) {
-        notes.push(`${provider.id}: DeepSeek Harness's catalog does not describe ${missing.map((model) => model.modelId).join(", ")}, and cannot serve it beside ${others.map((model) => model.modelId).join(", ")}, which speak another protocol.`);
-      } else if (missing.length) {
-        Object.assign(route, { api, models: models.map((model) => modelEntry(model, known.has(model.modelId))) });
-      }
-    }
+    // A model the catalog serves on the provider's own protocol keeps the catalog's reasoning levels; one it serves
+    // on another protocol takes the definition's, since the catalog's are spelled for that protocol.
+    const served = (model) => known?.get(model.modelId) === api;
+    if (!models.every(served)) Object.assign(route, { api, models: models.map((model) => modelEntry(model, served(model))) });
     routes[name] = route;
   }
-  return { routes, names, notes };
+  return { routes, names };
 }
 
 /**

@@ -197,7 +197,7 @@ An unknown token gets no summary: no node owns it.
 | [`probe.mjs`](probe.mjs) | Whether a provider's host accepts a connection |
 | [`errors.mjs`](errors.mjs) | The gateway's own errors and their texts |
 | [`types.mjs`](types.mjs) | Shared JSDoc types |
-| [`e2e/`](e2e/) | End-to-end tests of OpenAI's own API on its Responses route, through the real runtime and the scripted model |
+| [`e2e/`](e2e/) | End-to-end tests, through the real runtime and the scripted model, of the protocol and path a provider is called on: OpenAI's own API on its Responses route, and a model the runtime's catalog serves on another protocol called on its provider's own |
 
 **Forwarding.** `/<token>/<route id>/<rest>?<query>` goes to `<baseURL>/<rest>?<query>`, with the same method and the query as it was sent; a query of the base URL's own (Azure's `api-version`) comes first. Headers go on except hop-by-hop ones (and those the `connection` header names), `expect`, `host`, `content-length`, the credentials `authorization`, `x-api-key`, `api-key`, `x-goog-api-key`, and every `x-littlewhale-*` header; then the route's `headers`, then its key. Requests are sent with Node's `http` and `https` modules through the gateway's own keep-alive agents.
 

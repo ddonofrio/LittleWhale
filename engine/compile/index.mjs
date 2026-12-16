@@ -159,7 +159,6 @@ export function compile({ definition, features, families, paths, node, baseURLs,
   /** The gateway's time-outs, once a feature sets them, and the feature that did. */
   let timeouts = null;
   const routes = runtimeRoutes(definition, { baseURLs, catalog });
-  notes.push(...routes.notes);
 
   const lead = leadOf(definition);
   if (!lead) throw new Error("The definition has no lead agent: no agent that starts on launch has a model. Check it with checkDefinition first.");
