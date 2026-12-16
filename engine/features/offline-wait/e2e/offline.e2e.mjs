@@ -10,6 +10,8 @@ import { covers, fail, harness, hang, rateLimit, raw, say, test } from "../../..
 const FEATURES = ["model-request-retry", "stream-timeouts", "offline-wait"];
 
 const records = (h) => h.sessionEvents().filter((event) => event.type === "plugin:littlewhale/offline-wait").map((event) => event.data);
+/** The notice that the provider is back, which travels apart from the answer and may come after it. */
+const backNotice = (h) => h.seen("notice", (event) => event.feature === "offline-wait" && /is back/.test(event.text));
 
 /**
  * A TCP proxy to the scripted model that can go down (refusing connections) and come back on the same port.
@@ -72,6 +74,7 @@ test("a provider that goes away and comes back is waited for, and the turn compl
   const { h, answer } = await downThenBack(t, 1);
   assert.equal(answer.text, "Done.");
   assert.deepEqual(records(h).map((record) => record.state), ["offline", "restored"]);
+  await backNotice(h);
   const texts = h.eventsOf("notice").filter((event) => event.feature === "offline-wait").map((event) => event.text);
   assert.equal(texts.length, 2);
   assert.match(texts[0], /cannot be reached/);
@@ -141,6 +144,7 @@ test("a provider whose host answers that it is not serving is waited for through
   assert.deepEqual(records(h).map((record) => record.state), ["offline", "restored"]);
   assert.equal(records(h)[0].way, "not-serving");
   assert.deepEqual(retryRecords(h).filter((record) => record.kind === "give-up"), []);
+  await backNotice(h);
   const texts = h.eventsOf("notice").filter((event) => event.feature === "offline-wait").map((event) => event.text);
   assert.equal(texts.length, 2);
   assert.match(texts[0], /not serving/);
