@@ -227,7 +227,7 @@ test("a problem that is a ticket has the print it always had: its title, text an
   assert.equal(await problemPrint({ title: "Rain", text: "Write on rain.", folder: null, files: [], before: [] }), "74fbbf0ff3eb5e190397cb53450d029b304a9b0a944ac5643a14680d9fccdbf1");
 });
 
-test("a moment's print covers what happened on the board, and each commit's files by their bytes, the paths it removes, its message and its recorded hash", async () => {
+test("a moment's print covers what happened on the board, and each commit's files by their bytes, the paths it removes, its message, its recorded hash and the branch it merged in", async () => {
   const work = join(home, "print-moment", "work", "1");
   await mkdir(join(work, "src"), { recursive: true });
   await writeFile(join(work, "src", "walls.js"), "export const walls = 4;\n");
@@ -244,6 +244,7 @@ test("a moment's print covers what happened on the board, and each commit's file
   assert.notEqual(await problemPrint(moment([story, { ...commit, message: "Add walls" }])), print, "the commit's message changed");
   assert.notEqual(await problemPrint(moment([story, { ...commit, removed: ["src/old.js"] }])), print, "the commit removes a path");
   assert.notEqual(await problemPrint(moment([story, { ...commit, commit: "bf06435e5684591dace1ad533af6d702c695c5b6" }])), print, "the commit's recorded hash");
+  assert.notEqual(await problemPrint(moment([story, { ...commit, merges: "T-1" }])), print, "the branch the commit merged in");
   assert.notEqual(await problemPrint(moment([story, commit, { type: "work", actor: "developer", ticket: "T-2", files: null, removed: ["src/walls.js"], message: "Take it out", folder: null, paths: [] }])), print, "a commit that only removes");
   await writeFile(join(work, "src", "walls.js"), "export const walls = 5;\n");
   assert.notEqual(await problemPrint(moment([story, commit])), print, "a file of the commit changed");

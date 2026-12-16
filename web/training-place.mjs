@@ -11,8 +11,8 @@
 // The problem arrives where the workflow starts: as its user's first message, as the first message of the harness it
 // starts at, or on a board, where it is a ticket the person creates, or a moment of the board, what happened on it
 // before the team is called (`before.json`), replayed act by act as the board would have done it, each call's place
-// made as the pump makes it (a take's, and a creator's call the board makes without one), with its commits and merges
-// made by git as the pump makes them; the call is then the first the board's queue offers the trained team,
+// made as the pump makes it (a take's, and a creator's call the board makes without one), with its commits (a team's
+// merge as a merge of the branch it names) and the board's merges made by git as the pump makes them; the call is then the first the board's queue offers the trained team,
 // which the pump's own function turns into the message the board would send (board-pump.mjs `launchInputs`), always
 // in a new conversation. What the run left is what changed in the folder that call worked in. From there it goes through the workflow's
 // nodes and arrows by the state a person's run keeps (public/run.js: `sendFromUser`, `harnessAnswer`,
@@ -351,6 +351,20 @@ function workRefusal(state, entry, placed) {
 }
 
 /**
+ * The branch a `work` entry's commit merged in, as the board stands: `{ into }`, null for a commit that is no merge,
+ * the project's own branch for `base`, else the named ticket's branch; or `{ refusal }` when that ticket does not
+ * exist or has no branch yet.
+ */
+function mergingOf(state, entry, base) {
+  if (!entry.merges) return { into: null };
+  if (entry.merges === "base") return { into: { branch: base, name: "the project's own branch" } };
+  const ticket = state.tickets.find((item) => item.id === entry.merges);
+  if (!ticket) return { refusal: `it merges ${entry.merges}, and there is no ticket ${entry.merges}.` };
+  if (!ticket.branch) return { refusal: `it merges ${ticket.id}, which has no branch yet: there is nothing of it to merge.` };
+  return { into: { branch: ticket.branch, name: `the branch of ${ticket.id}` } };
+}
+
+/**
  * Why the board would not have merged a ticket as `merge-done` says it did, before git is asked, or null; and where
  * its branch goes, as the pump's `merge` takes it (board-pump.mjs): into its parent's branch, or the base for a ticket
  * with no parent; held in its parent's worktree when its parent is a task. A ticket not in Done is left to the
@@ -404,7 +418,7 @@ const CALL_ENDS = ["advance", "ask", "return", "approve", "reopen", "cancel", "a
  *   queue's `review` item), with its place made the same way, the work brought up to date with the branch above it;
  * - when a call ends (its team's verdict or attempt on its ticket), the folder made for that call alone closed, as
  *   the pump's `finish` closes it (`closeAfter`);
- * - a `work` entry committed in that place (`on.commit`); when it gives the hash the commit had when the moment
+ * - a `work` entry committed in that place (`on.commit`), as a merge of the branch it names when it gives `merges`; when it gives the hash the commit had when the moment
  *   was recorded, every later entry's texts name the hash the run made in its place (`rehashed`);
  * - a `merge-done` once its branch is fast-forwarded into its parent's, or the base, as the pump's `merge` does
  *   (`on.fastForward`);
@@ -416,7 +430,7 @@ const CALL_ENDS = ["advance", "ask", "return", "approve", "reopen", "cancel", "a
  * sentence naming the entry that could not be done.
  * @param {object} board
  * @param {object} problem  a moment, as readProblemSet gives it
- * @param {{ base: string, read: () => Promise<object>, act: (action: object) => Promise<object>, placeFor: (state: object, item: object) => Promise<{ place: object, commits: boolean }>, commit: (place: object, entry: object) => Promise<{ hash: string | null } | { refusal: string }>, fastForward: (merge: { branch: string, into: string, held: boolean }) => Promise<{ merged: boolean, reason?: string }>, close: (ticketId: string, keepBranch: boolean) => Promise<void> }} on
+ * @param {{ base: string, read: () => Promise<object>, act: (action: object) => Promise<object>, placeFor: (state: object, item: object) => Promise<{ place: object, commits: boolean }>, commit: (place: object, entry: object, merging: { branch: string, name: string } | null) => Promise<{ hash: string | null } | { refusal: string }>, fastForward: (merge: { branch: string, into: string, held: boolean }) => Promise<{ merged: boolean, reason?: string }>, close: (ticketId: string, keepBranch: boolean) => Promise<void> }} on
  */
 async function replay(board, problem, on) {
   /** The place of each ticket's call, by its take. */
@@ -439,7 +453,9 @@ async function replay(board, problem, on) {
       if (entry.type === "work") {
         const refusal = workRefusal(state, entry, places.get(entry.ticket));
         if (refusal) return { refusal: `${name}: ${refusal}` };
-        const made = await on.commit(places.get(entry.ticket).place, entry);
+        const merging = mergingOf(state, entry, on.base);
+        if (merging.refusal) return { refusal: `${name}: ${merging.refusal}` };
+        const made = await on.commit(places.get(entry.ticket).place, entry, merging.into);
         if (made.refusal) return { refusal: `${name}: ${made.refusal}` };
         if (entry.commit && made.hash) hashes.set(entry.commit, made.hash);
         continue;
@@ -608,7 +624,7 @@ export async function momentText(board, problem, workflow) {
   const on = new Set([ticket?.id, ticket?.parent].filter(Boolean));
   const changes = problem.before
     .filter((entry) => entry.type === "work" && on.has(entry.ticket))
-    .map((entry) => [`### A commit on ${entry.ticket} by ${board.actors.find((actor) => actor.id === entry.actor)?.name ?? entry.actor}: ${entry.message.split("\n")[0]}`, ...entry.paths.map((path) => `- ${path}`), ...entry.removed.map((path) => `- ${path} (removed)`)].join("\n"));
+    .map((entry) => [`### A commit on ${entry.ticket} by ${board.actors.find((actor) => actor.id === entry.actor)?.name ?? entry.actor}${entry.merges ? `, a merge of ${entry.merges === "base" ? "the project's own branch" : `the branch of ${entry.merges}`}` : ""}: ${entry.message.split("\n")[0]}`, ...entry.paths.map((path) => `- ${path}`), ...entry.removed.map((path) => `- ${path} (removed)`)].join("\n"));
   return [told.text, ...(changes.length ? [`## The change, commit by commit\n\n${changes.join("\n\n")}`] : [])].join("\n\n");
 }
 
@@ -732,11 +748,23 @@ const gitRun = (cwd, args, env = {}) =>
 /**
  * A `work` entry of a moment done in the place of its ticket's call: its files written over the work folder at the
  * same paths, the paths it removes deleted, and one commit of them, with its message, the author the board gives the
- * team there, and the trailer at its end, as a team commits (`launchInputs` tells it how). `{ hash }`, the commit's
- * hash, or `{ refusal }`, the sentence that says why it could not be done.
+ * team there, and the trailer at its end, as a team commits (`launchInputs` tells it how). A commit the team made as
+ * a merge (`merging`, the branch it merged in) is made as a merge, with that branch's tip as its second parent and
+ * exactly the entry's tree: git's merge with the strategy `ours` records the second parent and keeps the head's files,
+ * so git's own merging never decides a file, and the entry's files and removed paths are then written over them as
+ * for any commit (they are the merge's changes against its first parent, conflict resolutions included). `{ hash }`,
+ * the commit's hash, or `{ refusal }`, the sentence that says why it could not be done.
+ * @param {{ folder: string, commit?: object }} place
+ * @param {object} entry
+ * @param {{ branch: string, name: string } | null} [merging]
  */
-async function commitWork(place, entry) {
+async function commitWork(place, entry, merging = null) {
   const folder = place.folder;
+  if (merging) {
+    if ((await gitRun(folder, ["merge-base", "--is-ancestor", merging.branch, "HEAD"])).code === 0) return { refusal: `${merging.name} is already wholly in the work folder of ${entry.ticket}: there is nothing to merge.` };
+    const joined = await gitRun(folder, ["merge", "-s", "ours", "--no-commit", "--no-ff", "--quiet", merging.branch]);
+    if (joined.code !== 0) return { refusal: `git could not merge ${merging.name}: ${joined.text.split("\n")[0]}` };
+  }
   for (const path of entry.removed) {
     const target = join(folder, ...path.split("/"));
     if (!(await lstat(target).then(() => true, () => false))) return { refusal: `it removes ${path}, which the work folder of ${entry.ticket} does not hold.` };
@@ -749,7 +777,7 @@ async function commitWork(place, entry) {
   }
   const added = await gitRun(folder, ["add", "-A", "--", ...entry.paths, ...entry.removed]);
   if (added.code !== 0) return { refusal: `git could not add its files: ${added.text.split("\n")[0]}` };
-  if ((await gitRun(folder, ["diff", "--cached", "--quiet"])).code === 0) return { refusal: `it changes nothing in the work folder of ${entry.ticket}.` };
+  if (!merging && (await gitRun(folder, ["diff", "--cached", "--quiet"])).code === 0) return { refusal: `it changes nothing in the work folder of ${entry.ticket}.` };
   const message = place.commit?.trailer ? `${entry.message}\n\n${place.commit.trailer}` : entry.message;
   const made = await gitRun(folder, ["commit", "-q", "--no-verify", "-m", message], place.commit?.env?.env ?? {});
   if (made.code !== 0) return { refusal: `git could not commit it: ${made.text.split("\n")[0]}` };

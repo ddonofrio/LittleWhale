@@ -1246,3 +1246,107 @@ test("without the creator's call before it, the second task's merge does not go 
   await assert.rejects(inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(QA_FLOW, QA_LEAD), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder: join(root, "run") }), { message: new RegExp(`^problems/it/before\\.json\\[${before.length - 1}\\] \\(merge-done of T-3 by system\\): the moment's files do not allow the merge it says happened: kanban/T-1-a-house has commits that kanban/T-3-roof does not have`) });
   assert.equal(conversation().length, 0);
 });
+
+// A commit a team made as a merge is replayed as a merge: its second parent the tip of the branch it merged in, its
+// tree the entry's, so that the board's later update and fast-forward of that branch go as on the board.
+
+const HOUSE = (line) => `export const house = "${line}";\n`;
+/**
+ * Two tasks under a story that change the same line, both taken before either is merged. The first is merged; the
+ * board's update of the second then conflicts, its review asks for the story's branch, and its Developer merges it by
+ * hand, resolving the conflict (`merges`, left out to replay it as an ordinary commit); then it is reviewed, checked by
+ * its creator, approved and merged.
+ */
+const mergedByHand = ({ merges = true } = {}) => [
+  ...storyWith({ title: "Walls" }, { title: "Roof" }, { type: "qa", title: "Check the house", dependsOn: ["T-2", "T-3"] }),
+  { type: "take", actor: "developer", ticket: "T-2" },
+  commitOn("T-2", "work/1", "Walls in the house"),
+  { type: "advance", actor: "developer", ticket: "T-2", note: "Built." },
+  { type: "take", actor: "developer", ticket: "T-3" },
+  commitOn("T-3", "work/2", "Roof in the house"),
+  { type: "advance", actor: "developer", ticket: "T-3", note: "Built." },
+  ...reviewedBy("T-5"),
+  { type: "called", actor: "architect", ticket: "T-2" },
+  { type: "approve", actor: "architect", ticket: "T-2", note: "Good." },
+  { type: "merge-done", actor: "system", ticket: "T-2" },
+  { type: "take", actor: "reviewer", ticket: "T-6" },
+  { type: "ask", actor: "reviewer", ticket: "T-6", note: "The board could not bring this up to date with the story's branch: merge it, and keep both." },
+  { type: "take", actor: "developer", ticket: "T-3" },
+  { ...commitOn("T-3", "work/3", "Merge the story's branch, keeping the walls and the roof"), ...(merges ? { merges: "T-1" } : {}) },
+  { type: "advance", actor: "developer", ticket: "T-3", note: "Merged and kept both." },
+  ...reviewedBy("T-7"),
+  { type: "called", actor: "architect", ticket: "T-3" },
+  { type: "approve", actor: "architect", ticket: "T-3", note: "Good." },
+  { type: "merge-done", actor: "system", ticket: "T-3" },
+];
+const BY_HAND = { "work/1": { "src/house.js": HOUSE("walls") }, "work/2": { "src/house.js": HOUSE("roof") }, "work/3": { "src/house.js": HOUSE("walls and roof") } };
+
+test("a Developer's merge of its story's branch by hand, listed with merges, is replayed as a merge: its second parent the story's tip, its tree the resolved file, and the task's merge after it goes through", async (t) => {
+  const seen = {};
+  const { root, provider } = await setUp(t, lead("QA Lead", [() => call("ticket_finish", { verdict: "advance", note: "Seen." })], seen));
+  const set = await momentSet(root, mergedByHand(), BY_HAND);
+  const folder = join(root, "run");
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(QA_FLOW, QA_LEAD), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder });
+  assert.equal(result.counted, true, result.stop ?? "");
+  const [story, walls, roof] = boardNow(folder).tickets;
+  assert.deepEqual([walls.column, roof.column], ["merged", "merged"]);
+  const repo = join(folder, "work");
+  const merge = gitIn(repo, ["log", "--format=%H %P", "--grep=Merge the story's branch", roof.branch]).split(" ");
+  assert.equal(merge.length, 3, "a commit with two parents");
+  assert.equal(merge[2], gitIn(repo, ["rev-parse", walls.branch]), "its second parent the story's tip when it was made: the first task's work");
+  assert.equal(gitIn(repo, ["show", `${story.branch}:src/house.js`]), HOUSE("walls and roof").trim(), "the story's branch holds the resolved file");
+  assert.match(seen.opening, /^You are QA on the board "Software development"\.\nA ticket to take: T-4, a qa ticket\./);
+});
+
+test("the same hand merge listed without merges is an ordinary commit: the board's update conflicts and the task's merge stops the run, naming the entry", async (t) => {
+  const { root, provider } = await setUp(t, lead("QA Lead", []));
+  const before = mergedByHand({ merges: false });
+  const set = await momentSet(root, before, BY_HAND);
+  await assert.rejects(inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(QA_FLOW, QA_LEAD), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder: join(root, "run") }), { message: new RegExp(`^problems/it/before\\.json\\[${before.length - 1}\\] \\(merge-done of T-3 by system\\): the moment's files do not allow the merge it says happened: kanban/T-1-a-house has commits that kanban/T-3-roof does not have`) });
+});
+
+test("a merge of a branch the work folder already holds whole is refused, naming the entry", async (t) => {
+  const { root, provider } = await setUp(t, lead("Peer Reviewer", []));
+  const before = [...storyWith({ title: "Walls" }), { type: "take", actor: "developer", ticket: "T-2" }, { ...commitOn("T-2", "work/1", "Merge the story"), merges: "T-1" }];
+  const set = await momentSet(root, before, { "work/1": { "src/walls.js": WALLS } });
+  await assert.rejects(inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(PEER_REVIEW_FLOW, PEER_REVIEWER), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder: join(root, "run") }), { message: "problems/it/before.json[6] (work on T-2 by developer): the branch of T-1 is already wholly in the work folder of T-2: there is nothing to merge." });
+});
+
+test("a Merger's merge, listed with merges naming the task, is a two-parent commit on the branch the task goes into; approved by its creator, the task is merged by the board's rules", async (t) => {
+  const seen = {};
+  const { root, provider } = await setUp(t, lead("QA Lead", [() => call("ticket_finish", { verdict: "advance", note: "Seen." })], seen));
+  const before = [
+    ...storyWith({ title: "Walls" }, { title: "More walls" }, { type: "qa", title: "Check the walls", dependsOn: ["T-2", "T-3"] }),
+    { type: "take", actor: "developer", ticket: "T-2" },
+    commitOn("T-2", "work/1", "Four walls"),
+    { type: "advance", actor: "developer", ticket: "T-2", note: "Built." },
+    { type: "take", actor: "developer", ticket: "T-3" },
+    commitOn("T-3", "work/2", "Five walls"),
+    { type: "advance", actor: "developer", ticket: "T-3", note: "Built." },
+    ...reviewedBy("T-5"),
+    ...reviewedBy("T-6"),
+    { type: "called", actor: "architect", ticket: "T-2" },
+    { type: "approve", actor: "architect", ticket: "T-2" },
+    { type: "merge-done", actor: "system", ticket: "T-2" },
+    { type: "called", actor: "architect", ticket: "T-3" },
+    { type: "approve", actor: "architect", ticket: "T-3" },
+    { type: "merge-ticket", actor: "system", ticket: "T-3" },
+    { type: "take", actor: "merger", ticket: "T-7" },
+    { type: "work", actor: "merger", ticket: "T-7", files: "work/3", message: "Merge the more walls, nine in all", merges: "T-3" },
+    { type: "advance", actor: "merger", ticket: "T-7", note: "Merged." },
+    { type: "called", actor: "architect", ticket: "T-7" },
+    { type: "approve", actor: "architect", ticket: "T-7", note: "Good." },
+  ];
+  const set = await momentSet(root, before, { "work/1": { "src/walls.js": WALLS }, "work/2": { "src/walls.js": "export const walls = 5;\n" }, "work/3": { "src/walls.js": "export const walls = 9;\n" } });
+  const folder = join(root, "run");
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(QA_FLOW, QA_LEAD), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder });
+  assert.equal(result.counted, true, result.stop ?? "");
+  const [story, , more] = boardNow(folder).tickets;
+  assert.equal(more.column, "merged", "the merge ticket done, the board's rules merged its task");
+  const repo = join(folder, "work");
+  const tip = gitIn(repo, ["log", "-1", "--format=%H %P", story.branch]).split(" ");
+  assert.equal(tip.length, 3, "the story's branch ends on a commit with two parents");
+  assert.equal(tip[2], gitIn(repo, ["rev-parse", more.branch]), "its second parent the task's tip");
+  assert.equal(gitIn(repo, ["show", `${story.branch}:src/walls.js`]), "export const walls = 9;");
+  assert.match(seen.opening, /^You are QA on the board "Software development"\.\nA ticket to take: T-4, a qa ticket\./);
+});

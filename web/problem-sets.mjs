@@ -117,7 +117,9 @@ const SYSTEM = "system";
 /** The fields a moment's entry may not carry: a recorded moment holds no run, no revision, no time. */
 const NOT_RECORDED = ["run", "revision", "at"];
 /** The fields of a `work` entry. */
-const WORK_FIELDS = ["type", "actor", "ticket", "files", "removed", "message", "commit"];
+const WORK_FIELDS = ["type", "actor", "ticket", "files", "removed", "message", "commit", "merges"];
+/** What a merge commit names as the branch it merged in: the project's own branch, the board directory's. */
+const BASE = "base";
 /** The fields of a `called` entry: the board called a team on a ticket that came back to it, which it created. */
 const CALLED_FIELDS = ["type", "actor", "ticket"];
 /** A commit's full hash, as git writes it. */
@@ -135,7 +137,8 @@ const relativePath = (value) => {
  * board's acts (`MOMENT_ACTS`), with that act's own fields, or a `work` entry, a commit of the team on the ticket's
  * branch, resolved to `{ type, actor, ticket, files, removed, message, commit?, folder, paths }`: `folder` the absolute
  * folder of its files and `paths` its files, relative and sorted (null and none for a commit that only removes), and
- * `commit`, when given, the hash the commit had when the moment was recorded; or a `called` entry, `{ type, actor,
+ * `commit`, when given, the hash the commit had when the moment was recorded, and `merges`, when the commit was a
+ * merge, the ticket whose branch it merged in (or `base`, the project's own branch); or a `called` entry, `{ type, actor,
  * ticket }`, the start of a call the board makes without a take (a ticket back with the team that created it). None
  * when the file is absent. Or the sentence that says what
  * is wrong. The board's rules check each act when the moment is replayed (training-place.mjs).
@@ -162,10 +165,12 @@ async function readBefore(problemFolder, dir, arrives) {
     if (recorded) return `${here} has ${recorded}: a moment holds no run, no revision and no time, which the run gives its own acts`;
     if (entry.type === "work") {
       const extra = Object.keys(entry).find((key) => !WORK_FIELDS.includes(key));
-      if (extra !== undefined) return `${here} has no field ${extra}: a work entry has type, actor, ticket, files, removed, message and commit`;
+      if (extra !== undefined) return `${here} has no field ${extra}: a work entry has type, actor, ticket, files, removed, message, commit and merges`;
       for (const field of ["actor", "ticket"]) if (!isText(entry[field])) return `${here}.${field} is a text that is not empty`;
       if (entry.removed !== undefined && (!Array.isArray(entry.removed) || !entry.removed.every((path) => relativePath(path)))) return `${here}.removed is a list of the paths the commit deletes, each relative to the work folder`;
-      if (entry.files === undefined && !entry.removed?.length) return `${here} has files, or removed with at least one path: a commit writes files, removes them, or both`;
+      if (entry.merges !== undefined && !isText(entry.merges)) return `${here}.merges is the id of the ticket whose branch the commit merged in, such as T-1, or ${BASE} for the project's own branch`;
+      // A merge may change nothing against its first parent beyond joining the histories: it needs neither.
+      if (entry.merges === undefined && entry.files === undefined && !entry.removed?.length) return `${here} has files, or removed with at least one path: a commit writes files, removes them, or both (a merge, with merges, may do neither)`;
       let files = null;
       let folder = null;
       if (entry.files !== undefined) {
@@ -180,7 +185,7 @@ async function readBefore(problemFolder, dir, arrives) {
         if (hashes.has(entry.commit)) return `${here}.commit is ${entry.commit}, which an earlier work entry gives`;
         hashes.add(entry.commit);
       }
-      before.push({ type: "work", actor: entry.actor, ticket: entry.ticket, files, removed: [...(entry.removed ?? [])].sort(), message: entry.message, ...(entry.commit ? { commit: entry.commit } : {}), folder, paths: folder ? await filesUnder(folder) : [] });
+      before.push({ type: "work", actor: entry.actor, ticket: entry.ticket, files, removed: [...(entry.removed ?? [])].sort(), message: entry.message, ...(entry.commit ? { commit: entry.commit } : {}), ...(entry.merges !== undefined ? { merges: entry.merges.trim() } : {}), folder, paths: folder ? await filesUnder(folder) : [] });
       continue;
     }
     if (entry.type === "called") {

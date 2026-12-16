@@ -334,7 +334,7 @@ export function isOutdated(training, items, keys) {
 /**
  * The SHA-256 of a problem as a training runs it: its title, its text, each file of the folder its work starts from,
  * by path and content, and, for a moment of a board, what happened on the board before the team is called, each
- * `work` entry with its files by path and content, the paths it removes, its message and its recorded hash. Two problems with one print
+ * `work` entry with its files by path and content, the paths it removes, its message, its recorded hash and the branch it merged in. Two problems with one print
  * are the same problem, whatever set holds them.
  * @param {{ title: string, text: string, folder: string | null, files: string[], before?: object[] }} problem  as readSetFolder gives it
  */
@@ -350,7 +350,7 @@ export async function problemPrint(problem) {
     }
     const written = [];
     for (const path of [...entry.paths].sort()) written.push([path, digest(await readFile(join(entry.folder, ...path.split("/"))))]);
-    before.push({ type: "work", actor: entry.actor, ticket: entry.ticket, files: written, removed: [...entry.removed].sort(), message: entry.message, ...(entry.commit ? { commit: entry.commit } : {}) });
+    before.push({ type: "work", actor: entry.actor, ticket: entry.ticket, files: written, removed: [...entry.removed].sort(), message: entry.message, ...(entry.commit ? { commit: entry.commit } : {}), ...(entry.merges ? { merges: entry.merges } : {}) });
   }
   return digest(canonical({ title: problem.title, text: problem.text, files, ...(before.length ? { before } : {}) }));
 }

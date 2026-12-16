@@ -52,7 +52,7 @@ before(async () => {
   await put("problem-sets/tasks/problems/walls/work/1/test/walls.test.js", "// walls\n");
   await put("problem-sets/merges/set.json", set([{ dir: "walls", name: "Walls", side: "train" }], momentsOnly));
   await put("problem-sets/merges/problems/walls/problem.md", "# Walls\n");
-  await put("problem-sets/merges/problems/walls/before.json", [MOMENT[0], { type: "attempt", actor: "architect", ticket: "T-1", arrival: 1 }, { type: "called", actor: "architect", ticket: "T-2" }, { type: "merge-done", actor: "system", ticket: "T-2" }, { type: "merge-ticket", ticket: "T-3" }]);
+  await put("problem-sets/merges/problems/walls/before.json", [MOMENT[0], { type: "attempt", actor: "architect", ticket: "T-1", arrival: 1 }, { type: "called", actor: "architect", ticket: "T-2" }, { type: "merge-done", actor: "system", ticket: "T-2" }, { type: "merge-ticket", ticket: "T-3" }, { type: "work", actor: "developer", ticket: "T-2", message: "Merge the story's branch", merges: "T-1" }]);
   await put("problem-sets/tasks/problems/alone/problem.md", "# Alone\nStory: As a person, I want nothing before.");
   const work = (fields = {}) => ({ type: "work", actor: "developer", ticket: "T-2", files: "work/1", message: "Add the walls", ...fields });
   for (const [slug, before, files = {}] of [
@@ -78,6 +78,7 @@ before(async () => {
     ["before-work-missing", [work({ files: "work/9" })]],
     ["before-work-extra", [work({ column: "todo" })], { "work/1/a.js": "a" }],
     ["before-work-nothing", [work({ files: undefined, removed: [] })]],
+    ["before-work-merges", [work({ merges: 3 })], { "work/1/a.js": "a" }],
     ["before-work-hash", [work({ commit: "ABC1234" })], { "work/1/a.js": "a" }],
     ["before-work-hash-twice", [work({ commit: HASH }), work({ files: undefined, removed: ["a.js"], commit: HASH })], { "work/1/a.js": "a" }],
     ["before-stray", MOMENT, { "work/1/a.js": "a", "befor.json": "[]" }],
@@ -171,7 +172,8 @@ test("a moment of the board reads: its entries in order, each work entry with it
   assert.deepEqual(alone.before, [], "a problem that is a ticket has no moment");
   const merges = await readProblemSet(home, "merges");
   assert.equal(merges.problem, null, "merge-done and merge-ticket name the board as its events do, system, or no actor; a creator's call reads");
-  assert.deepEqual(merges.problems[0].before.slice(-3), [{ type: "called", actor: "architect", ticket: "T-2" }, { type: "merge-done", actor: "system", ticket: "T-2" }, { type: "merge-ticket", ticket: "T-3" }]);
+  assert.deepEqual(merges.problems[0].before.at(-1), { type: "work", actor: "developer", ticket: "T-2", files: null, removed: [], message: "Merge the story's branch", merges: "T-1", folder: null, paths: [] }, "a merge commit may write and remove nothing");
+  assert.deepEqual(merges.problems[0].before.slice(-4, -1), [{ type: "called", actor: "architect", ticket: "T-2" }, { type: "merge-done", actor: "system", ticket: "T-2" }, { type: "merge-ticket", ticket: "T-3" }]);
   assert.equal(walls.folder, null);
 });
 
@@ -201,10 +203,11 @@ test("a moment that does not read, or a problem's folder holding what is no part
     "before-run": `problems/walls/before.json[0] has run: ${recorded}`,
     "before-stray": `problems/walls/befor.json: ${stray}`,
     "before-unnamed": `problems/walls/work/2/b.js: ${stray}`,
-    "before-work-extra": "problems/walls/before.json[0] has no field column: a work entry has type, actor, ticket, files, removed, message and commit",
+    "before-work-extra": "problems/walls/before.json[0] has no field column: a work entry has type, actor, ticket, files, removed, message, commit and merges",
     "before-work-hash": "problems/walls/before.json[0].commit is the hash the commit had, 40 characters of 0-9 and a-f",
     "before-work-hash-twice": `problems/walls/before.json[1].commit is ${HASH}, which an earlier work entry gives`,
-    "before-work-nothing": "problems/walls/before.json[0] has files, or removed with at least one path: a commit writes files, removes them, or both",
+    "before-work-nothing": "problems/walls/before.json[0] has files, or removed with at least one path: a commit writes files, removes them, or both (a merge, with merges, may do neither)",
+    "before-work-merges": "problems/walls/before.json[0].merges is the id of the ticket whose branch the commit merged in, such as T-1, or base for the project's own branch",
     "before-work-files": `problems/walls/before.json[0].${files}`,
     "before-work-folder": `problems/walls/before.json[0].${files}`,
     "before-work-message": "problems/walls/before.json[0].message is a text that is not empty: the commit's message",

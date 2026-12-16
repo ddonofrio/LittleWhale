@@ -272,3 +272,12 @@ test("a call of the list is over when its ticket moved under it, or when the sam
   const cancelled = [...storyWith({ title: "Walls" }, { title: "Roof" }), { type: "take", actor: "developer", ticket: "T-2" }, { type: "cancel", actor: "human", ticket: "T-2", note: "Not needed." }];
   assert.equal(await at("developer", cancelled), null, "the Developer is offered the roof");
 });
+
+test("a commit that names the branch it merged in is refused when that ticket does not exist or has no branch yet, naming the entry", async (t) => {
+  const board = await software(t);
+  const at = async (merges) => arrivalProblem({ board, arrives: ON, workflow: await flow("peer-review"), nodeId: "team", problems: [moment([...storyWith({ title: "Walls" }, { title: "Roof" }), { type: "take", actor: "developer", ticket: "T-2" }, { ...commit("T-2"), merges }, { type: "advance", actor: "developer", ticket: "T-2", note: "Built." }])] });
+  assert.equal(await at("T-9"), "before.json[7] (work on T-2 by developer): it merges T-9, and there is no ticket T-9.");
+  assert.equal(await at("T-3"), "before.json[7] (work on T-2 by developer): it merges T-3, which has no branch yet: there is nothing of it to merge.");
+  assert.equal(await at("T-1"), null, "the story's branch, recorded when its first task was taken");
+  assert.match(await momentText(board, moment([...storyWith({ title: "Walls" }), { type: "take", actor: "developer", ticket: "T-2" }, { ...commit("T-2"), merges: "T-1" }, { type: "advance", actor: "developer", ticket: "T-2", note: "Built." }]), await flow("peer-review")), /### A commit on T-2 by Developer, a merge of the branch of T-1: Build T-2/);
+});
