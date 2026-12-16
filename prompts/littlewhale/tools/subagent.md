@@ -17,7 +17,7 @@ The harness appends the agents you can launch here, one per line: `- <agent>: <w
 - prompt: The complete, self-contained task for the subagent, with everything it needs to know.
 - agent: Which agent to launch: one of those listed in this tool's description.
 - name: Optional name for the subagent, unique among the agents of this run: lower-case letters, digits, and hyphens, starting with a letter, at most 32 characters; lead is reserved. Omitted names are the agent and a number, such as coder-1.
-- task_id: To continue a subagent you launched before, even one that stopped with an error: its name. Continuing needs only task_id and prompt, which says what it should do next.
+- task_id: To continue a subagent you launched before, even one that stopped with an error: its name. A continuation reads only task_id and prompt, which says what it should do next; agent is not read, so any listed agent will do.
 - model: A model id from list_subagent_models to run the subagent on instead of its agent's own model.
 - background: true to return at once and receive the answer later as a message; false or omitted to wait for the answer.
 - output_schema: A JSON Schema the subagent's answer must follow; it then answers through structured_output.

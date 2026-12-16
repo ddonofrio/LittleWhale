@@ -1,0 +1,9 @@
+# Mark the agent required again in the subagent tool
+
+The `subagent` tool's `agent` parameter went through three steps in two days.
+
+1. It was made optional, with `description`, so that continuing a subagent would need only `task_id` and `prompt` ([continue with the prompt alone](2026-12-15-subagent-continue-needs-only-the-prompt.md)).
+2. A small model leaves out what a schema marks optional, and launches came without `agent`. The engine learned to serve them: such a launch goes to the one agent the caller may launch, and where it may launch several it is refused with a text that names them ([launch without a description](2026-12-16-launch-without-description.md)).
+3. Training runs kept showing launches without `agent`, and in one the lead sent the same call three times, read the same refusal three times, and the malformed-call breaker ended its turn, losing the run. While `agent` was marked required, the same model always sent it. The mark is what invites the omission, and a sentence after the fact does not undo it. So the declaration the model is offered marks `agent` required again ([subagent.json](../../tools/littlewhale/agents/subagent.json)).
+
+DeepSeek Harness's `defineTool` checks a call's arguments in the tool, before its body runs, against the same schema it declares. The agents family now checks the `subagent` call with `agent` optional (`leftOutAllowed`) and declares it required (`declaredRequired`, `SHOWN_REQUIRED`, [plugin.mjs](../../engine/tools/agents/plugin.mjs)), so what the engine learned in step 2 still holds for a call that leaves `agent` out anyway, and a continuation still reads only `task_id` and `prompt`. `task_id`'s text says so, and that any listed agent will do there; `agent`'s own text does not mention `task_id`, which a harness without continuations does not offer.

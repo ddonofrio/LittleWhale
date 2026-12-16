@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import family, { harnessModels, optionRefusal } from "./family.mjs";
-import { agentOfLaunch, inBackground, labelOfLaunch, subagentParameters, withoutBlanks } from "./plugin.mjs";
+import { agentOfLaunch, declaredRequired, inBackground, labelOfLaunch, leftOutAllowed, SHOWN_REQUIRED, subagentParameters, withoutBlanks } from "./plugin.mjs";
 import { descriptionOf, LIBRARY, libraryTool, parametersOf, replaceAppendix, withEfforts, withModels } from "./texts.mjs";
 import { problemsOfFamily } from "../../definition/options.mjs";
 
@@ -96,6 +96,22 @@ test("a launch without agent goes to the one agent the caller may launch, and to
   assert.equal(agentOfLaunch(undefined, two), undefined);
   assert.equal(agentOfLaunch(undefined, []), undefined);
   assert.equal(agentOfLaunch("spy", one), "spy");
+});
+
+test("the launch tool's declaration marks agent required, while a call's arguments are checked without that mark", () => {
+  const library = libraryTool("subagent").parameters;
+  assert.deepEqual(library.filter((item) => item.required).map((item) => item.name), ["prompt", "agent"]);
+  const checked = parametersOf(leftOutAllowed(library, SHOWN_REQUIRED));
+  assert.equal(checked.prompt.required, true);
+  assert.equal(checked.agent.required, undefined);
+  assert.equal(checked.agent.description, library.find((item) => item.name === "agent").description);
+  const execute = async () => "";
+  const definition = { name: "subagent", parameters: { type: "object", properties: { description: {}, prompt: {}, agent: {}, task_id: {} }, required: ["prompt"] }, execute };
+  const declared = declaredRequired(definition, SHOWN_REQUIRED);
+  assert.deepEqual(declared.parameters.required, ["prompt", "agent"]);
+  assert.deepEqual(declared.parameters.properties, definition.parameters.properties);
+  assert.equal(declared.execute, execute);
+  assert.deepEqual(definition.parameters.required, ["prompt"]);
 });
 
 test("a launch's label is its description, or the first words of its prompt when it gives none", () => {

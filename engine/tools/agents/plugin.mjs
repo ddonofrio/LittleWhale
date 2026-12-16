@@ -62,6 +62,37 @@ export function agentOfLaunch(agent, launchable) {
 }
 
 /**
+ * The parameters the launch tool's declaration marks required that a call may still leave out. A small model leaves
+ * out what a schema marks optional, so the model is told agent is required; a launch that leaves it out anyway goes
+ * to the one agent the caller may launch or is told which there are (agentOfLaunch, agentNeededText), and a
+ * continuation does not read it.
+ */
+export const SHOWN_REQUIRED = ["agent"];
+
+/**
+ * A library tool's parameters as a call's arguments are checked against them: the names given are not required.
+ * @param {{ name: string, required?: boolean }[]} parameters
+ * @param {string[]} names
+ * @returns {{ name: string, required?: boolean }[]}
+ */
+export function leftOutAllowed(parameters, names) {
+  return parameters.map((item) => (names.includes(item.name) ? { ...item, required: false } : item));
+}
+
+/**
+ * A tool definition whose declaration, what the model is offered, also marks the names given required. DeepSeek
+ * Harness's `defineTool` checks a call's arguments in `execute` against the schema it was given, so that check is
+ * unchanged.
+ * @param {{ parameters: { properties?: Record<string, unknown>, required?: string[] } }} definition
+ * @param {string[]} names
+ * @returns {object}
+ */
+export function declaredRequired(definition, names) {
+  const { properties = {}, required = [] } = definition.parameters;
+  return { ...definition, parameters: { ...definition.parameters, required: Object.keys(properties).filter((name) => required.includes(name) || names.includes(name)) } };
+}
+
+/**
  * A launch's label: its description, or the first words of its prompt when it gives none.
  * @param {{ description?: string, prompt?: string }} args
  * @returns {string}
@@ -204,24 +235,25 @@ export async function apply(ctx, config) {
     if (id === "subagent") {
       description = replaceAppendix(description, config.launchableText);
       // The description lists the agents; a name outside it is refused with the swarm's reason rather than a schema error.
-      parameters = parametersOf(library.parameters, subagentParameters(config));
+      parameters = parametersOf(leftOutAllowed(library.parameters, SHOWN_REQUIRED), subagentParameters(config));
     }
     if (id === "set_model") description = withModels(description, config.models, config.models[0]?.id);
     if (id === "set_reasoning_effort") description = withEfforts(description, await effortsOf(config.models[0]), config.models[0]?.effort);
     if (id === "subagent_fork") parameters = parametersOf(library.parameters, (parameter) => parameter !== "background" || config.subagentResult === "model-chooses");
+    const definition = defineTool({
+      name: id,
+      description,
+      parameters,
+      output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: value }] },
+      // Launches run at once, as DeepSeek Harness's subagent tool runs them; the swarm's limits admit, hold, or refuse each.
+      isConcurrencySafe: () => id !== "set_model" && id !== "set_reasoning_effort",
+      async execute(args, exec) {
+        if (!exec.agent) throw toolError("NO_AGENT", `${id} needs a calling agent.`);
+        return await execute(args ?? {}, exec);
+      },
+    });
     ctx.tools.register(
-      defineTool({
-        name: id,
-        description,
-        parameters,
-        output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: value }] },
-        // Launches run at once, as DeepSeek Harness's subagent tool runs them; the swarm's limits admit, hold, or refuse each.
-        isConcurrencySafe: () => id !== "set_model" && id !== "set_reasoning_effort",
-        async execute(args, exec) {
-          if (!exec.agent) throw toolError("NO_AGENT", `${id} needs a calling agent.`);
-          return await execute(args ?? {}, exec);
-        },
-      }),
+      id === "subagent" ? declaredRequired(definition, SHOWN_REQUIRED) : definition,
       LAUNCH_TOOLS.has(id) ? { when: ({ agent }) => subagents.depthOf(agent) < config.maxDepth } : {},
     );
   }

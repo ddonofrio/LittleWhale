@@ -916,7 +916,7 @@ test("each tool's sheet in the adjuster's folder holds what each agent's model r
   assert.match(subagent, /^# subagent\n\n## As Lamp maker \(the agent you train\) reads it\n\nDescription:\n\nLaunch another agent of your swarm/);
   assert.match(subagent, /\n\nAvailable agent types and the tools they have access to:\n- lamp-tester: Checks what was made\.\n/);
   assert.doesNotMatch(subagent, /The harness appends/);
-  assert.match(subagent, /- `agent` \(string, optional\): Which agent to launch: one of those listed/);
+  assert.match(subagent, /- `agent` \(string, required\): Which agent to launch: one of those listed/);
   assert.doesNotMatch(subagent, /`output_schema`/, "no agent it launches has structured_output");
 
   // Parts the engine fills in from its settings: glob's cap and over-cap wording, todo_write's clause.

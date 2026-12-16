@@ -65,6 +65,7 @@ test("a foreground launch returns the subagent's answer wrapped as a task, and t
     "subagents.childModelChoice:agent",
     "subagents.subagentModel:empty",
     "subagents#description-lists-agents",
+    "subagents#agent-shown-required",
     "subagents#child-session-header",
   );
   const h = await harness(t, {
@@ -79,6 +80,7 @@ test("a foreground launch returns the subagent's answer wrapped as a task, and t
   const tool = first.body.tools.find((item) => item.function.name === "subagent");
   assert.match(tool.function.description, /Available agent types and the tools they have access to:\n- coder: Fixes bugs\.\n- writer: Writer$/);
   assert.deepEqual(Object.keys(tool.function.parameters.properties).sort(), ["agent", "description", "name", "prompt", "task_id"]);
+  assert.deepEqual(tool.function.parameters.required, ["prompt", "agent"]);
   assert.equal(resultAt(h, 1), '<task id="coder-1" state="completed">\n<task_result>\nFixed it.\n</task_result>\n</task>');
   const [child] = h.requests("coder");
   assert.match(systemText(child), /You are the coder\./);
@@ -575,23 +577,32 @@ test("a failed subagent is reported with a resume hint, and the launch tool with
   assert.equal(new Set(h.eventsOf("agent").filter((event) => event.agentId === "coder").map((event) => event.session)).size, 1);
 });
 
-test("continuing a subagent needs only task_id and prompt, and continues the subagent named", async (t) => {
+test("a continuation reads only task_id and prompt: with another agent named, or none, it continues the subagent named and launches no other", async (t) => {
   covers(t, "subagents#continue-with-prompt-only");
   const h = await harness(t, {
     features: FEATURES,
-    agents: [{ tools: ["subagent"] }, { id: "coder" }],
-    swarm: { subagents: SUBAGENTS },
+    agents: [{ tools: ["subagent"] }, { id: "coder" }, { id: "writer" }],
+    swarm: { subagents: { ...SUBAGENTS, agentIds: ["coder", "writer"] } },
     script: {
-      lead: [launch(), launch({ description: "second bug", prompt: "Fix the bug in b.txt." }), call("subagent", { agent: "coder", task_id: "coder-1", prompt: "Go on with the same step." }), say("Done.")],
-      coder: [say("Fixed a."), say("Fixed b."), say("Went on.")],
+      lead: [
+        launch(),
+        launch({ description: "second bug", prompt: "Fix the bug in b.txt." }),
+        call("subagent", { agent: "writer", task_id: "coder-1", prompt: "Go on with the same step." }),
+        call("subagent", { task_id: "coder-1", prompt: "And the last step." }),
+        say("Done."),
+      ],
+      coder: [say("Fixed a."), say("Fixed b."), say("Went on."), say("Finished.")],
+      writer: [say("In.")],
     },
   });
   await h.send("Go.");
   assert.equal(resultAt(h, 3), '<task id="coder-1" state="completed">\n<task_result>\nWent on.\n</task_result>\n</task>');
+  assert.equal(resultAt(h, 4), '<task id="coder-1" state="completed">\n<task_result>\nFinished.\n</task_result>\n</task>');
   const last = h.requests("coder").at(-1);
-  assert.match(JSON.stringify(last.body.messages), /Fix the bug in a\.txt\..*Go on with the same step\./);
+  assert.match(JSON.stringify(last.body.messages), /Fix the bug in a\.txt\..*Go on with the same step\..*And the last step\./);
   assert.doesNotMatch(JSON.stringify(last.body.messages), /b\.txt/);
   assert.equal(new Set(h.eventsOf("agent").filter((event) => event.agentId === "coder").map((event) => event.session)).size, 2);
+  assert.equal(h.requests("writer").length, 0);
 });
 
 test("a launch without description, or with a blank one, runs, and its label is the first words of its prompt", async (t) => {
@@ -633,16 +644,21 @@ test("a copy launched without description runs, and its label is the first words
   assert.match(resultAt(h, 3), /lead-1: Lead, [a-z]+, launched by lead\n  task: Check the side task\./);
 });
 
-test("a launch without agent goes to the one agent the caller may launch", async (t) => {
+test("a launch without agent, or with a blank one, goes to the one agent the caller may launch", async (t) => {
   covers(t, "subagents#agent-left-out");
   const h = await harness(t, {
     features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder" }, { id: "writer" }],
     swarm: { subagents: SUBAGENTS },
-    script: { lead: [call("subagent", { prompt: "Fix the bug in a.txt.", agent: "" }), say("Done.")], coder: [say("Fixed it.")], writer: [say("In.")] },
+    script: {
+      lead: [call("subagent", { prompt: "Fix the bug in a.txt." }), call("subagent", { prompt: "Fix the bug in b.txt.", agent: "" }), say("Done.")],
+      coder: [say("Fixed a."), say("Fixed b.")],
+      writer: [say("In.")],
+    },
   });
   await h.send("Go.");
-  assert.equal(resultAt(h, 1), '<task id="coder-1" state="completed">\n<task_result>\nFixed it.\n</task_result>\n</task>');
+  assert.equal(resultAt(h, 1), '<task id="coder-1" state="completed">\n<task_result>\nFixed a.\n</task_result>\n</task>');
+  assert.equal(resultAt(h, 2), '<task id="coder-2" state="completed">\n<task_result>\nFixed b.\n</task_result>\n</task>');
   assert.equal(h.requests("writer").length, 0);
 });
 

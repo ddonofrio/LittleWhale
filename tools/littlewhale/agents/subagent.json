@@ -24,7 +24,7 @@
     {
       "name": "agent",
       "type": "string",
-      "required": false,
+      "required": true,
       "description": "Which agent to launch: one of those listed in this tool's description."
     },
     {
@@ -37,7 +37,7 @@
       "name": "task_id",
       "type": "string",
       "required": false,
-      "description": "To continue a subagent you launched before, even one that stopped with an error: its name. Continuing needs only task_id and prompt, which says what it should do next."
+      "description": "To continue a subagent you launched before, even one that stopped with an error: its name. A continuation reads only task_id and prompt, which says what it should do next; agent is not read, so any listed agent will do."
     },
     {
       "name": "model",
