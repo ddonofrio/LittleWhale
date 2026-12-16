@@ -1,6 +1,6 @@
 # LittleWhale
 
-**Agentic workflows whose nodes are whole agent harnesses: composed on a canvas or built by an agent, and run on the model you have, from a 9B model on your own machine to a frontier model behind an API.**
+LittleWhale is a platform for composing, running, and training teams of agents. It has its own engine, built on [my fork of DeepSeek Harness](https://github.com/ddonofrio/deepseek-harness)[^1], and can run tools ported from Kilo Code and Unsloth Studio.
 
 An agent is a model plus its harness: the loop it turns in, the tools it calls, what fills its context window, and what it may touch. A 2026 position paper argues that an agent's results are governed more by its harness than by its model, and shows the same model at 45.9% and 55.4% on SWE-bench Pro under two harnesses ([Zhang et al.](https://arxiv.org/abs/2605.23950)). Yet a harness usually comes as a product, with its behavior fixed inside it and tuned for the largest models.
 
@@ -119,13 +119,14 @@ It serves a desktop in the browser at `http://127.0.0.1:5173`. Add an inference 
 | [`DEVELOPMENT.md`](DEVELOPMENT.md) | How a change and its pull request are made, and how the repository is documented. Read it before changing anything. |
 | [`AGENTS.md`](AGENTS.md) | Instructions for coding agents working in this repository: the standing orders, the commit attribution, and the same index as this table. |
 
-## Built on
+## Credits
 
-- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (MIT), forked at its `0.2.3-alpha.2` release and kept under `vendor/deepseek`, with its telemetry and session upload removed. Its agent loop, sessions, sandbox, and many of its tools run unchanged.
-- [Kilo Code](vendor/kilo/VENDORED.md) (MIT) and [Unsloth Studio](vendor/unsloth/VENDORED.md) (AGPL-3.0; Unsloth's core is Apache-2.0). Their behaviors and tools are ported onto the same engine, each file naming its source.
+Designed by Diego D'Onofrio and Codex with GPT Astra.
 
 ## License
 
 LittleWhale is licensed under the [GNU Affero General Public License v3.0](LICENSE). Copyright (c) 2026 Diego Lucio D'Onofrio.
 
-Vendored code keeps its original license, found in each directory under `vendor/`.
+Vendored code keeps its original license, found in each directory under `vendor/`. [DeepSeek Harness](vendor/deepseek/README.md) and [Kilo Code](vendor/kilo/VENDORED.md) are MIT-licensed. [Unsloth Studio](vendor/unsloth/VENDORED.md) is AGPL-3.0; Unsloth's core is Apache-2.0.
+
+[^1]: I forked [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) from release `0.2.3-alpha.2`. I kept English as the only language, translated the remaining Chinese-language content into English, and removed duplicate documentation. I also removed DeepSeek account sign-in, DeepSeek-specific platform features, and telemetry and session log uploads to DeepSeek services.
