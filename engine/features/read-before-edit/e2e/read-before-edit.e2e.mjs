@@ -1,5 +1,5 @@
 // The read-before-edit feature through the public API: an overwrite of an unread file, a write after a read, a new
-// file, a file a shell changed after the read, a continued session, the option off, and an agent's own value.
+// file, a file a shell changed or removed after the read, a continued session, the option off, and an agent's own value.
 import assert from "node:assert/strict";
 import { call, covers, harness, say, test, toolResults } from "../../../testing/index.mjs";
 
@@ -65,6 +65,66 @@ test("an edit of a file a shell changed after the read is refused until the file
   assert.match(texts[2], /^Error: .* — re-read the file, then retry$/);
   assert.doesNotMatch(texts[4], /^Error/);
   assert.equal((await h.files())["app.txt"], "colour = blue\nsize = large\n");
+});
+
+test("a whole write of a read file a shell then removed creates it, and an edit of it afterwards succeeds", { skip: process.platform === "win32" }, async (t) => {
+  covers(t, "read-before-edit#write-after-delete");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["write", "edit", "bash"] }],
+    options: { "read-before-edit": { requireReadBeforeEdit: true } },
+    script: [
+      call("write", { file_path: "movement.js", content: "function move() {}\n" }),
+      call("bash", { description: "Show the file", command: "cat movement.js" }),
+      call("bash", { description: "Remove the file", command: "rm movement.js" }),
+      call("write", { file_path: "movement.js", content: "function move(step) {}\n" }),
+      call("edit", { file_path: "movement.js", old_string: "step", new_string: "steps" }),
+      say("Done."),
+    ],
+  });
+  await h.send("Write the movement.");
+  const failed = h.sessionEvents(h.node.session).filter((event) => event.type === "tool/result" && event.data?.message?.isError);
+  assert.deepEqual(failed, [], resultTexts(h).join("\n"));
+  assert.match(resultTexts(h)[3], /Created file/);
+  assert.equal((await h.files())["movement.js"], "function move(steps) {}\n");
+});
+
+test("a write over a read file a shell changed since is still refused", { skip: process.platform === "win32" }, async (t) => {
+  covers(t, "read-before-edit#changed-since-read");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["read", "write", "bash"] }],
+    options: { "read-before-edit": { requireReadBeforeEdit: true } },
+    files: { "app.txt": "colour = red\n" },
+    script: [
+      call("read", { file_path: "app.txt" }),
+      call("bash", { description: "Change the file", command: "printf 'colour = green\\n' > app.txt" }),
+      call("write", { file_path: "app.txt", content: "colour = blue\n" }),
+      say("Done."),
+    ],
+  });
+  await h.send("Make it blue.");
+  assert.match(resultTexts(h)[2], /^Error: cannot write ".*app\.txt": file changed since it was read — re-read the file, then retry$/);
+  assert.equal((await h.files())["app.txt"], "colour = green\n");
+});
+
+test("an edit of a read file a shell then removed is refused with the words that it is gone and that write creates it", { skip: process.platform === "win32" }, async (t) => {
+  covers(t, "read-before-edit#edit-after-delete");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["read", "edit", "bash"] }],
+    options: { "read-before-edit": { requireReadBeforeEdit: true } },
+    files: { "app.txt": "colour = red\n" },
+    script: [
+      call("read", { file_path: "app.txt" }),
+      call("bash", { description: "Remove the file", command: "rm app.txt" }),
+      call("edit", { file_path: "app.txt", old_string: "red", new_string: "blue" }),
+      say("Done."),
+    ],
+  });
+  await h.send("Make it blue.");
+  assert.match(resultTexts(h)[2], /^Error: cannot edit ".*app\.txt": the file no longer exists — write creates it with its whole content$/);
+  assert.deepEqual(await h.files(), {});
 });
 
 test("after a session is continued, an edit of a file read before is refused", async (t) => {

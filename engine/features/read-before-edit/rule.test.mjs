@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createGate, notFoundText, notObservedText } from "./rule.mjs";
+import { createGate, editIntentNow, goneText, notFoundText, notObservedText, writeIntentNow } from "./rule.mjs";
 
 const target = { targetKey: "/env/a.txt", displayPath: "a.txt" };
 
@@ -46,4 +46,21 @@ test("clear forgets every observation", () => {
   gate.observe(session, target, { kind: "present", version: "v1" });
   gate.clear();
   assert.equal(gate.requirePresent(session, target, "edit").error.code, "FS_NOT_OBSERVED");
+});
+
+test("a write of a read file where nothing is now creates it; a directory or a file there keeps the guard", () => {
+  const replace = { kind: "replaceIfVersion", version: "v1" };
+  assert.deepEqual(writeIntentNow(replace, undefined), { kind: "createIfAbsent" });
+  assert.deepEqual(writeIntentNow(replace, { type: "directory", version: "d" }), replace);
+  assert.deepEqual(writeIntentNow(replace, { type: "file", version: "v1" }), replace);
+  assert.deepEqual(writeIntentNow(replace, { type: "file", version: "v2" }), replace);
+  assert.deepEqual(writeIntentNow({ kind: "createIfAbsent" }, undefined), { kind: "createIfAbsent" });
+});
+
+test("an edit of a read file where nothing is now is refused as gone, with the tool that creates it", () => {
+  const read = { version: "v1" };
+  assert.deepEqual(editIntentNow(read, undefined, "a.txt"), { error: { code: "FS_NOT_FOUND", message: goneText("a.txt") } });
+  assert.equal(goneText("a.txt"), 'cannot edit "a.txt": the file no longer exists — write creates it with its whole content');
+  assert.deepEqual(editIntentNow(read, { type: "file", version: "v2" }, "a.txt"), read);
+  assert.deepEqual(editIntentNow(read, { type: "directory", version: "d" }, "a.txt"), read);
 });

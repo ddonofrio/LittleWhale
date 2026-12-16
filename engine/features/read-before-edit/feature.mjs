@@ -27,8 +27,10 @@ export default {
   ],
   behaviors: [
     { id: "overwrite-needs-read", text: "A write over an existing file the session has not read is refused with the instruction to read it; after a read, the same write succeeds.", on: "scripted" },
-    { id: "changed-since-read", text: "An edit of a file a shell command changed after the read is refused until the file is read again.", on: "scripted" },
+    { id: "changed-since-read", text: "A write or an edit of a file a shell command changed after the read is refused until the file is read again.", on: "scripted" },
     { id: "create-without-read", text: "A write to a new path succeeds without a read.", on: "scripted" },
+    { id: "write-after-delete", text: "A write of a file the session read, at a path that now holds nothing, creates the file, and the file may then be edited.", on: "scripted" },
+    { id: "edit-after-delete", text: "An edit of a file the session read, at a path that now holds nothing, is refused with the words that the file no longer exists and that write creates it.", on: "scripted" },
     { id: "resume-forgets", text: "After a session is continued, an edit of a file read before is refused until it is read again.", on: "scripted" },
   ],
   /**

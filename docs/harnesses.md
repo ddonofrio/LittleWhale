@@ -210,7 +210,7 @@ In every mode, the environment feature decides first: writes outside the run's f
 | Process environment | Environment variables and resource limits of processes tools start |
 | Network egress | Where shell commands and web tools may reach |
 | Secret redaction | Credentials in tool results reach the model as `[redacted]` |
-| Read before edit | A file must be read before it is changed, and read again if it changed since |
+| Read before edit | A file must be read before it is changed, and read again if it changed since; a file no longer there is created again by a write |
 
 Under OS isolation, shell commands may write only inside the run's environment folder and in a short private folder for sockets that the sandbox makes for that environment in `/tmp` and names to them as `XDG_RUNTIME_DIR` (so they can run programs, such as a project's tests, that open a local socket); the rest of `/tmp` stays closed to them.
 
