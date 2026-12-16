@@ -85,3 +85,8 @@ test("a missing file and a missing heading are both reported", async (t) => {
     ],
   );
 });
+
+test("footnote prose is not a link target but its inline links are checked", () => {
+  const links = linksOf("Read this[^1].\n\n[^1]: Some prose and a [local link](notes.md).\n[ref]: target.md");
+  assert.deepEqual(links.map((link) => link.target), ["notes.md", "target.md"]);
+});
