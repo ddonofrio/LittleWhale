@@ -680,6 +680,45 @@ test("a training stopped mid-round resumes at its first unfinished step, and a r
   assert.equal(placeCalls(s.calls, "runs/0/").length, 4, "round 0 is not run again");
 });
 
+test("a training whose copy of its problem set no longer reads stops when it starts or resumes, with the reader's sentence", async (t) => {
+  let failed = false;
+  const s = await setUp(t, {
+    setup: { rounds: 1 },
+    score: (input) => {
+      if (!failed && input.folder.split(sep).join("/").includes("runs/1/porch/1")) {
+        failed = true;
+        return { stop: "The provider of Invented Small failed: down" };
+      }
+      return defaultScore(input);
+    },
+    adjust: async (input) => {
+      await edit(input.folder, `${BASE_PROMPT}\nMake it better, at level 7.\n`);
+      return answer;
+    },
+  });
+  await s.run();
+  assert.equal((await s.training()).state, "stopped");
+  // A file of an earlier form of a problem set, left in the training's copy.
+  await writeFile(join(s.dir, "problems", "problems", "desk", "above.json"), "[]");
+  const before = s.calls.place.length;
+  await s.trainer.continue(s.id);
+  await s.trainer.whenIdle(s.id);
+  const training = await s.training();
+  assert.equal(training.state, "stopped");
+  assert.equal(training.stopReason, "The training's copy of its problem set does not read: problems/desk/above.json: no part of a problem, which holds problem.md, folder/, before.json and the folders its work entries name");
+  assert.equal(s.calls.place.length, before, "no run starts");
+});
+
+test("an earlier training whose copy of its problem set no longer reads gives nothing to take, and a new training measures what it would have taken", async (t) => {
+  const s = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE });
+  await s.run();
+  await writeFile(join(s.dir, "problems", "problems", "desk", "above.json"), "[]");
+  const third = await s.another();
+  assert.equal(third.zero.length, 4, "version 0's runs on the same whole place are measured: nothing is taken from the training whose copy does not read");
+  assert.equal(third.references.length, 0, "the references are the library's, which the copy does not touch");
+  assert.equal((await third.training()).state, "finished");
+});
+
 test("a closing measure under way runs again", async (t) => {
   let failed = false;
   const s = await setUp(t, {

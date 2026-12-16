@@ -438,6 +438,21 @@ describe("the routes, with a stand-in trainer", () => {
     assert.equal(sheet.rounds, 0);
   });
 
+  test("a finished training whose copy of its problem set no longer reads, a file of an earlier form in it, is listed, and its sheet and rounds read", async () => {
+    const training = await started({ state: "finished", endedAt: "2026-12-14T11:00:00.000Z", summary: { round: 0, best: 0 } });
+    const dir = trainingDir(home, training.id);
+    await mkdir(join(dir, "problems", "problems", "3d-building"), { recursive: true });
+    await writeFile(join(dir, "problems", "set.json"), JSON.stringify({ name: "Old", kind: "Old.", arrives: { on: "board", board: "b", column: "todo", type: "development" }, problems: [{ dir: "3d-building", name: "Building", side: "train" }] }));
+    await writeFile(join(dir, "problems", "problems", "3d-building", "problem.md"), "# Building\n");
+    await writeFile(join(dir, "problems", "problems", "3d-building", "above.json"), "[]");
+    await appendRound(home, training.id, { round: 0, version: 0, change: null, marks: {} });
+    const listed = (await call("GET", "/api/trainings")).body.trainings.find((item) => item.id === training.id);
+    assert.equal(listed?.state, "finished");
+    const sheet = await call("GET", `/api/trainings/${training.id}`);
+    assert.equal(sheet.status, 200);
+    assert.equal((await call("GET", `/api/trainings/${training.id}/rounds/0`)).status, 200);
+  });
+
   test("the problem sets are listed and read", async () => {
     const { body } = await call("GET", "/api/problem-sets");
     const set = body.sets.find((each) => each.slug === "3d-spa-creation");

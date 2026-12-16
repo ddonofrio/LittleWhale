@@ -216,11 +216,39 @@ test("a problem's print is its title, text and starting folder: the same problem
   await writeFile(join(folder, "problems", "rain", "problem.md"), "# Rain\nWrite on rain.");
   assert.notEqual(reworded, rain, "the text changed");
   assert.equal(await problemPrint(await read("rain")), rain);
-  const story = { type: "story", title: "Rain", text: "Notes on the weather.", notes: ["Design: one note."] };
-  const above = await problemPrint({ ...(await read("rain")), above: [story] });
-  assert.notEqual(above, rain, "the tickets above the problem's are part of it");
-  assert.notEqual(await problemPrint({ ...(await read("rain")), above: [{ ...story, notes: ["Design: two notes."] }] }), above, "a note of a ticket above changed");
-  assert.equal(await problemPrint({ ...(await read("rain")), above: [] }), rain, "a problem with nothing above has the print it always had");
+});
+
+test("a problem that is a ticket has the print it always had: its title, text and starting folder alone", async () => {
+  const folder = join(home, "print-ticket");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "start.txt"), "It rains.");
+  const problem = { title: "Rain", text: "Write on rain.", folder, files: ["start.txt"], before: [] };
+  assert.equal(await problemPrint(problem), "30c936f8153ff6092926d4757d441996ed3b7b874dce4ee4758521b2f01359e2", "the print computed before moments existed");
+  assert.equal(await problemPrint({ title: "Rain", text: "Write on rain.", folder: null, files: [], before: [] }), "74fbbf0ff3eb5e190397cb53450d029b304a9b0a944ac5643a14680d9fccdbf1");
+});
+
+test("a moment's print covers what happened on the board, and each commit's files by their bytes, the paths it removes, its message and its recorded hash", async () => {
+  const work = join(home, "print-moment", "work", "1");
+  await mkdir(join(work, "src"), { recursive: true });
+  await writeFile(join(work, "src", "walls.js"), "export const walls = 4;\n");
+  const story = { type: "create", actor: "human", ticketType: "story", title: "A house", description: "A house.", column: "refinement" };
+  const commit = { type: "work", actor: "developer", ticket: "T-2", files: "work/1", removed: [], message: "Add the walls", folder: work, paths: ["src/walls.js"] };
+  const moment = (before) => ({ title: "Walls under review", text: "The board calls the Peer reviewer.", folder: null, files: [], before });
+  const print = await problemPrint(moment([story, commit]));
+  assert.notEqual(print, await problemPrint(moment([])), "the moment is part of the problem");
+  const elsewhere = join(home, "print-elsewhere", "commit");
+  await mkdir(join(elsewhere, "src"), { recursive: true });
+  await writeFile(join(elsewhere, "src", "walls.js"), "export const walls = 4;\n");
+  assert.equal(await problemPrint(moment([story, { ...commit, files: "commit", folder: elsewhere }])), print, "the same moment gives the same print, wherever its files are");
+  assert.notEqual(await problemPrint(moment([{ ...story, title: "A hut" }, commit])), print, "an act changed");
+  assert.notEqual(await problemPrint(moment([story, { ...commit, message: "Add walls" }])), print, "the commit's message changed");
+  assert.notEqual(await problemPrint(moment([story, { ...commit, removed: ["src/old.js"] }])), print, "the commit removes a path");
+  assert.notEqual(await problemPrint(moment([story, { ...commit, commit: "bf06435e5684591dace1ad533af6d702c695c5b6" }])), print, "the commit's recorded hash");
+  assert.notEqual(await problemPrint(moment([story, commit, { type: "work", actor: "developer", ticket: "T-2", files: null, removed: ["src/walls.js"], message: "Take it out", folder: null, paths: [] }])), print, "a commit that only removes");
+  await writeFile(join(work, "src", "walls.js"), "export const walls = 5;\n");
+  assert.notEqual(await problemPrint(moment([story, commit])), print, "a file of the commit changed");
+  await writeFile(join(work, "src", "walls.js"), "export const walls = 4;\n");
+  assert.equal(await problemPrint(moment([story, commit])), print);
 });
 
 test("a set-up of the wrong shape is refused with its first problem", async () => {

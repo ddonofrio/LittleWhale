@@ -333,15 +333,26 @@ export function isOutdated(training, items, keys) {
 
 /**
  * The SHA-256 of a problem as a training runs it: its title, its text, each file of the folder its work starts from,
- * by path and content, and, when it brings some, the tickets above its own on its board with their notes. Two
- * problems with one print are the same problem, whatever set holds them.
- * @param {{ title: string, text: string, folder: string | null, files: string[], above?: object[] }} problem  as readSetFolder gives it
+ * by path and content, and, for a moment of a board, what happened on the board before the team is called, each
+ * `work` entry with its files by path and content, the paths it removes, its message and its recorded hash. Two problems with one print
+ * are the same problem, whatever set holds them.
+ * @param {{ title: string, text: string, folder: string | null, files: string[], before?: object[] }} problem  as readSetFolder gives it
  */
 export async function problemPrint(problem) {
+  const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
   const files = [];
-  for (const path of [...(problem.files ?? [])].sort()) files.push([path, createHash("sha256").update(await readFile(join(problem.folder, ...path.split("/")))).digest("hex")]);
-  const above = problem.above?.length ? { above: problem.above } : {};
-  return createHash("sha256").update(canonical({ title: problem.title, text: problem.text, files, ...above })).digest("hex");
+  for (const path of [...(problem.files ?? [])].sort()) files.push([path, digest(await readFile(join(problem.folder, ...path.split("/"))))]);
+  const before = [];
+  for (const entry of problem.before ?? []) {
+    if (entry.type !== "work") {
+      before.push(entry);
+      continue;
+    }
+    const written = [];
+    for (const path of [...entry.paths].sort()) written.push([path, digest(await readFile(join(entry.folder, ...path.split("/"))))]);
+    before.push({ type: "work", actor: entry.actor, ticket: entry.ticket, files: written, removed: [...entry.removed].sort(), message: entry.message, ...(entry.commit ? { commit: entry.commit } : {}) });
+  }
+  return digest(canonical({ title: problem.title, text: problem.text, files, ...(before.length ? { before } : {}) }));
 }
 
 /** The key of the index: a workflow, an agent, and a model's key. */

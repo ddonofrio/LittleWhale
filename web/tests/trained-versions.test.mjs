@@ -496,7 +496,7 @@ test("of two trainings that set one harness option or one agent otherwise, the l
   assert.deepEqual(agents.refused[0].problems, ['version/agents/helper/: changes this agent, which the training "Lead" of Lead, applied first, changes otherwise.']);
 });
 
-test("the kept version of each training that applies is read from its directory", async (t) => {
+test("the kept version of each training that applies is read from its directory, whatever its copy of its problem set holds", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "littlewhale-trained-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const workflow = WORKFLOW;
@@ -527,6 +527,9 @@ test("the kept version of each training that applies is read from its directory"
     await writeVersion(join(dir, "versions", "1"), versionOf(LEAD, `Version 1 of ${training.name}.`));
     await writeVersion(join(dir, "versions", String(training.summary.best)), versionOf(LEAD, `Kept by ${training.name}.`));
   }
+  // Its copy of the problem set is never read: one that no longer reads (a file of an earlier form in it) changes nothing.
+  await mkdir(join(home, "trainings", newer.id, "problems", "problems", "one"), { recursive: true });
+  await writeFile(join(home, "trainings", newer.id, "problems", "problems", "one", "above.json"), "[]");
   const found = await trainingsThatApply(home, saved);
   assert.deepEqual([...found.keys()], [indexKey(WORKFLOW_ID, LEAD.id, modelKey("Acme", OWN.modelId))]);
   const [{ training, version, problems }] = found.values();

@@ -1,7 +1,7 @@
 {
   "name": "3D SPA development",
   "kind": "One development ticket of a single-page application that draws a small 3D world a person walks through with the mouse and the keyboard, built test first in a new project.",
-  "arrives": { "on": "board", "board": "1e0a0240-0000-4000-8000-000000000001", "column": "todo", "type": "development" },
+  "arrives": { "on": "board", "board": "1e0a0240-0000-4000-8000-000000000001" },
   "problems": [
     { "dir": "3d-building-stepping", "name": "Stepping in the 3D building", "side": "train" },
     { "dir": "3d-house-look-and-move", "name": "Looking and moving in the 3D house", "side": "aside" }

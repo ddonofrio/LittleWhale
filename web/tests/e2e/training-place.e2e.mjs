@@ -909,7 +909,7 @@ function developerTeam(seen) {
   };
 }
 
-test("a development ticket of the 3D SPA development set reaches the Developer team as the board gives it: under its story with the design note, in a worktree on its own branch, committed before its verdict", async (t) => {
+test("a development ticket of the 3D SPA development set, a moment of the board, reaches the Developer team as the board gives it: under its story with the design note, in a worktree on its own branch, committed before its verdict", async (t) => {
   const seen = {};
   const { root, provider, conversation } = await setUp(t, developerTeam(seen));
   const set = await readProblemSet(join(root, "person"), "3d-spa-development");
@@ -926,16 +926,18 @@ test("a development ticket of the 3D SPA development set reaches the Developer t
   const [story, ticket] = end.tickets;
   assert.deepEqual([story.id, story.type, story.creator, story.column, story.assignee, story.holder], ["T-1", "story", "human", "in-progress", null, "architect"]);
   assert.deepEqual([ticket.id, ticket.type, ticket.creator, ticket.parent], ["T-2", "development", "architect", "T-1"]);
-  const [design] = problem.above[0].notes;
+  const design = problem.before.find((entry) => entry.type === "note").note;
+  const asked = problem.before.find((entry) => entry.type === "create" && entry.ticketType === "development");
+  const storyText = problem.before[0].description;
 
   // The team's first message is the pump's: the ticket, whole; its parent with the design note; a worktree on the
   // ticket's own branch, cut from the story's, to commit in, with the author and trailer a board names.
   const lead = conversation().filter((request) => firstOf(request, "Developer"));
   const opening = firstUser(lead[0]);
   assert.match(opening, /^You are Developer on the board "Software development"\.\nA ticket to take: T-2, a development ticket\./);
-  assert.ok(opening.includes(`Title: ${problem.title}\n${problem.text}\n</board-text>`), "its title and description are the reference's ticket, whole");
+  assert.ok(opening.includes(`Title: ${asked.title}\n${asked.description}\n</board-text>`), "its title and description are the reference's ticket, whole");
   assert.match(opening, /## Its parent T-1\nT-1, a story ticket in In progress; created by the person; branch kanban\/T-1-/);
-  assert.ok(opening.includes(problem.above[0].text), "the story's text");
+  assert.ok(opening.includes(storyText), "the story's text");
   assert.ok(opening.includes(design), "the story's design note, whole");
   const work = join(folder, "home", "boards", SOFTWARE, "work", "T-2");
   assert.ok(opening.includes(`Folder: ${work}\nBranch: ${ticket.branch}, cut from ${story.branch}\nThis folder is a git worktree on that branch. Commit your work there;`), opening);
@@ -985,4 +987,216 @@ test("a ticket that waits for the issue its team filed ends the run without an a
   assert.ok(ticket.snapshots.developer, "the board kept the team's context for the ticket's return");
   assert.deepEqual(result.teamCalls, { count: 1, ended: "waits" });
   assert.match(result.output, /^The team was called 1 time on T-2\. The run ended with T-2 waiting: T-2 waits for T-3\.$/m);
+});
+
+// Moments of the board: what happened on it before the team is called, replayed on the scratch board as the board
+// would have done it, its commits made in the places the board gives, its merges done by git; then the first call the
+// board offers the place's team.
+
+const PEER_REVIEW_FLOW = "1e0a0230-0000-4000-8000-000000000004";
+const PEER_REVIEWER = "1e0a0200-0000-4000-8000-000000000012";
+const QA_FLOW = "1e0a0230-0000-4000-8000-000000000005";
+const QA_LEAD = "1e0a0200-0000-4000-8000-000000000013";
+const MERGE_FLOW = "1e0a0230-0000-4000-8000-000000000009";
+const MERGER = "1e0a0200-0000-4000-8000-000000000018";
+const gitIn = (cwd, args) => execFileSync("git", args, { cwd, env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } }).toString().trim();
+const workOf = (folder, ticket) => join(folder, "home", "boards", SOFTWARE, "work", ticket);
+
+/** A story the person created, which the Architect took, designed and broke into `tasks` in To do, then advanced. */
+const storyWith = (...tasks) => [
+  { type: "create", actor: "human", ticketType: "story", title: "A house", description: "A house to walk through.", column: "refinement" },
+  { type: "take", actor: "architect", ticket: "T-1" },
+  { type: "note", actor: "architect", ticket: "T-1", kind: "note", note: "Design: one page, index.html." },
+  ...tasks.map(({ type = "development", title, dependsOn }) => ({ type: "create", actor: "architect", ticketType: type, title, description: `Build ${title.toLowerCase()}.`, column: "todo", parent: "T-1", ...(dependsOn ? { dependsOn } : {}) })),
+  { type: "advance", actor: "architect", ticket: "T-1" },
+];
+/** One commit of the Developer's on a task, its files in the problem's `files` folder. */
+const commitOn = (ticket, files, message) => ({ type: "work", actor: "developer", ticket, files, message });
+const reviewedBy = (review) => [{ type: "take", actor: "reviewer", ticket: review }, { type: "advance", actor: "reviewer", ticket: review, note: "Holds." }];
+
+/**
+ * A set of one moment in the person's home, read as the trainer reads it: `before`, and each commit's files by its
+ * folder (`{ "work/1": { "src/walls.js": "…" } }`).
+ */
+async function momentSet(root, before, files) {
+  const folder = join(root, "person", "problem-sets", "moment");
+  await mkdir(join(folder, "problems", "it"), { recursive: true });
+  await writeFile(join(folder, "set.json"), JSON.stringify({ name: "A moment", kind: "One moment of a board.", arrives: { on: "board", board: SOFTWARE }, problems: [{ dir: "it", name: "It", side: "train" }] }));
+  await writeFile(join(folder, "problems", "it", "problem.md"), "# A moment\nWhat happened on the board.\n");
+  await writeFile(join(folder, "problems", "it", "before.json"), JSON.stringify(before));
+  for (const [where, written] of Object.entries(files)) {
+    for (const [path, text] of Object.entries(written)) {
+      await mkdir(join(folder, "problems", "it", where, path, ".."), { recursive: true });
+      await writeFile(join(folder, "problems", "it", where, path), text);
+    }
+  }
+  const set = await readProblemSet(join(root, "person"), "moment");
+  assert.equal(set.problem, null, set.problem ?? "");
+  return set;
+}
+
+/** A team's lead, played: its first steps by `steps` (step → the call), then a word to end. */
+const lead = (who, steps, seen = {}) => (request) => {
+  const first = firstOf(request, who);
+  if (!first) return say(`Unscripted: ${systemText(request).slice(0, 80)}`);
+  const step = stepOf(request);
+  if (step === 0) seen.opening = first;
+  if (step > 0) (seen.results ??= []).push(...toolResults(request).map((item) => item.text));
+  return steps[step] ? steps[step](first) : say(`${who} done.`);
+};
+
+const WALLS = "export const walls = 4;\n";
+const reviewMoment = (...more) => [...storyWith({ title: "Walls" }, ...more), { type: "take", actor: "developer", ticket: "T-2" }, commitOn("T-2", "work/1", "Add the walls"), { type: "advance", actor: "developer", ticket: "T-2", note: "Walls built." }];
+
+/** The hash a moment's commit had when it was recorded, which its later texts name. */
+const RECORDED = "bf06435e5684591dace1ad533af6d702c695c5b6";
+
+test("a review moment wakes the Peer reviewer on the review ticket the hand-over made, in the task's worktree that holds the commit as the board authored it, its texts naming the commit the run made; the output holds only what the reviewer did", async (t) => {
+  const seen = {};
+  const { root, provider } = await setUp(t, lead("Peer Reviewer", [() => call("bash", { description: "Read the change", command: "cat src/walls.js" }), () => call("ticket_finish", { verdict: "advance", note: "The walls hold." })], seen));
+  const before = [
+    ...storyWith({ title: "Walls" }),
+    { type: "note", actor: "human", ticket: "T-1", note: `Start from ${RECORDED.slice(0, 7)}.` },
+    { type: "take", actor: "developer", ticket: "T-2" },
+    { ...commitOn("T-2", "work/1", "Add the walls"), commit: RECORDED },
+    { type: "advance", actor: "developer", ticket: "T-2", note: `Commits: ${RECORDED} Add the walls; short ${RECORDED.slice(0, 7)}, ${RECORDED.slice(0, 12)}.` },
+  ];
+  const set = await momentSet(root, before, { "work/1": { "src/walls.js": WALLS } });
+  const folder = join(root, "run");
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(PEER_REVIEW_FLOW, PEER_REVIEWER), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder });
+  assert.equal(result.counted, true, result.stop ?? "");
+  assert.match(seen.opening, /^You are Peer reviewer on the board "Software development"\.\nA ticket to take: T-3, a review ticket\./);
+  assert.ok(seen.opening.includes("Title: Review T-2: Walls"), seen.opening);
+  const end = boardNow(folder);
+  const [story, task] = end.tickets;
+  assert.ok(seen.opening.includes(`Folder: ${workOf(folder, "T-2")}\nBranch: ${task.branch}\nBase: ${story.branch}`), seen.opening);
+  assert.ok(seen.results.some((text) => text.includes("export const walls = 4;")), "the reviewer read the commit's file in its folder");
+  assert.equal(gitIn(workOf(folder, "T-2"), ["log", "--format=%an <%ae>|%s|%b", `${story.branch}..${task.branch}`]), `${LITTLEWHALE_AUTHOR}|Add the walls|`, "the moment's commit, authored as the board authors a story the person created where no identity is set: LittleWhale, no trailer");
+  const made = gitIn(workOf(folder, "T-2"), ["rev-parse", task.branch]);
+  assert.notEqual(made, RECORDED);
+  assert.ok(seen.opening.includes(`Commits: ${made} Add the walls; short ${made.slice(0, 7)}, ${made.slice(0, 12)}.`), "the hand-over note names the commit as git has it in the reviewer's folder, whole and abbreviated");
+  assert.ok(!seen.opening.includes(RECORDED.slice(0, 7)), "and never the recorded one");
+  assert.equal(ticketText(folder, "T-1").notes.at(-1).text, `Start from ${RECORDED.slice(0, 7)}.`, "a text written before the commit was made is left as it was");
+  assert.deepEqual([task.column, end.tickets[2].column], ["resolved", "done"], "the review approved, the task goes to its creator");
+  assert.match(result.output, /^# Files committed on its branch\nNo file added, changed or deleted by a commit\.\n\n# Files not committed\nNothing: the folder holds only what was committed\.$/m);
+  assert.doesNotMatch(result.output, /Created T-[123],|walls\.js/, "nothing of the moment is the run's output");
+  assert.deepEqual(result.teamCalls, { count: 1, ended: "verdict" });
+});
+
+test("after the reviewer's verdict, another review the moment left open for the same team is not taken by the run", async (t) => {
+  const { root, conversation, provider } = await setUp(t, lead("Peer Reviewer", [() => call("ticket_finish", { verdict: "advance", note: "Holds." })]));
+  const before = [...storyWith({ title: "Walls" }, { title: "Roof" }), { type: "take", actor: "developer", ticket: "T-2" }, commitOn("T-2", "work/1", "Add the walls"), { type: "advance", actor: "developer", ticket: "T-2", note: "Built." }, { type: "take", actor: "developer", ticket: "T-3" }, commitOn("T-3", "work/2", "Add the roof"), { type: "advance", actor: "developer", ticket: "T-3", note: "Built." }];
+  const set = await momentSet(root, before, { "work/1": { "src/walls.js": WALLS }, "work/2": { "src/roof.js": "export const roof = 1;\n" } });
+  const folder = join(root, "run");
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(PEER_REVIEW_FLOW, PEER_REVIEWER), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder });
+  assert.equal(result.counted, true, result.stop ?? "");
+  assert.equal(conversation().filter((request) => firstOf(request, "Peer Reviewer") && stepOf(request) === 0).length, 1, "called once");
+  assert.deepEqual(result.teamCalls, { count: 1, ended: "verdict" });
+  const review = boardNow(folder).tickets.find((ticket) => ticket.id === "T-5");
+  assert.deepEqual([review.column, review.assignee], ["todo", null], "the other review waits as the moment left it");
+});
+
+test("a QA moment: after merge-done the story's branch holds the task's files, the task's work folder is closed as the pump closes it, and QA is called on its task in a worktree cut from the story's branch", async (t) => {
+  const seen = {};
+  const { root, provider } = await setUp(t, lead("QA Lead", [() => call("ticket_finish", { verdict: "advance", note: "Every criterion seen met." })], seen));
+  const before = [...reviewMoment({ type: "qa", title: "Check the walls", dependsOn: ["T-2"] }), ...reviewedBy("T-4"), { type: "approve", actor: "architect", ticket: "T-2", note: "Good." }, { type: "merge-done", actor: "system", ticket: "T-2" }];
+  const set = await momentSet(root, before, { "work/1": { "src/walls.js": WALLS } });
+  const folder = join(root, "run");
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(QA_FLOW, QA_LEAD), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder });
+  assert.equal(result.counted, true, result.stop ?? "");
+  const end = boardNow(folder);
+  const [story, task, check] = end.tickets;
+  assert.equal(task.column, "merged");
+  assert.equal(gitIn(join(folder, "work"), ["show", `${story.branch}:src/walls.js`]), WALLS.trim(), "the story's branch holds the task's files");
+  assert.equal(existsSync(workOf(folder, "T-2")), false, "the task's work folder is closed");
+  assert.equal(gitIn(join(folder, "work"), ["branch", "--list", task.branch]).replace(/^[*+ ]+/, ""), task.branch, "its branch stays, as the pump keeps a merged ticket's");
+  assert.match(seen.opening, /^You are QA on the board "Software development"\.\nA ticket to take: T-3, a qa ticket\./);
+  assert.ok(seen.opening.includes(`Folder: ${workOf(folder, "T-3")}\nBranch: ${check.branch}, cut from ${story.branch}`), seen.opening);
+  assert.equal(readFileSync(join(workOf(folder, "T-3"), "src", "walls.js"), "utf8"), WALLS, "QA's worktree holds the merged work");
+});
+
+test("a creator's check moment, with no take: the review approved, the Architect is called on its task back in Resolved, where the task's work is checked out", async (t) => {
+  const seen = {};
+  const { root, provider } = await setUp(t, lead("Architect", [() => call("ticket_finish", { verdict: "approve", note: "Accepted." })], seen));
+  const set = await momentSet(root, [...reviewMoment(), ...reviewedBy("T-3")], { "work/1": { "src/walls.js": WALLS } });
+  const folder = join(root, "run");
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await architectPlace(), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder });
+  assert.equal(result.counted, true, result.stop ?? "");
+  const end = boardNow(folder);
+  const task = end.tickets.find((ticket) => ticket.id === "T-2");
+  assert.ok(seen.opening.includes(`Folder: ${workOf(folder, "T-2")}\nBranch: ${task.branch}`), seen.opening);
+  assert.ok(seen.opening.includes("T-2"), seen.opening);
+  assert.equal(task.column, "done", "the creator's approval");
+  assert.deepEqual(result.teamCalls, { count: 1, ended: "verdict" });
+});
+
+test("a merge moment: the second task's branch, which git cannot fast-forward, goes to the Merger, called in the merge place; the merge it commits there is the run's output", async (t) => {
+  const seen = {};
+  const merge = (first) => {
+    const branch = lineIn(first, "Merge");
+    const author = lineIn(first, "Author");
+    return call("bash", { description: "Merge", command: `git merge --no-edit ${branch} >/dev/null 2>&1; printf 'export const walls = 9;\\n' > src/walls.js && git add src/walls.js && git commit -q --no-edit --author="${author}" && echo merged` });
+  };
+  const { root, provider } = await setUp(t, lead("Merger", [merge, () => call("ticket_finish", { verdict: "advance", note: "Merged, both sides kept as nine walls." })], seen));
+  const before = [
+    ...storyWith({ title: "Walls" }, { title: "More walls" }),
+    { type: "take", actor: "developer", ticket: "T-2" },
+    commitOn("T-2", "work/1", "Four walls"),
+    { type: "advance", actor: "developer", ticket: "T-2", note: "Built." },
+    { type: "take", actor: "developer", ticket: "T-3" },
+    commitOn("T-3", "work/2", "Five walls"),
+    { type: "advance", actor: "developer", ticket: "T-3", note: "Built." },
+    ...reviewedBy("T-4"),
+    ...reviewedBy("T-5"),
+    { type: "approve", actor: "architect", ticket: "T-2" },
+    { type: "merge-done", actor: "system", ticket: "T-2" },
+    { type: "approve", actor: "architect", ticket: "T-3" },
+    { type: "merge-ticket", actor: "system", ticket: "T-3" },
+  ];
+  const set = await momentSet(root, before, { "work/1": { "src/walls.js": WALLS }, "work/2": { "src/walls.js": "export const walls = 5;\n" } });
+  const folder = join(root, "run");
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(MERGE_FLOW, MERGER), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder });
+  assert.equal(result.counted, true, result.stop ?? "");
+  const end = boardNow(folder);
+  const [story, , second] = end.tickets;
+  assert.match(seen.opening, /^You are Merger on the board "Software development"\.\nA ticket to take: T-6, a merge ticket\./);
+  assert.ok(seen.opening.includes(`Folder: ${workOf(folder, "T-6")}\nBranch: ${story.branch}\nMerge: ${second.branch}`), seen.opening);
+  assert.ok(seen.results.some((text) => text.includes("merged")), seen.results.join("\n"));
+  assert.equal(gitIn(workOf(folder, "T-6"), ["rev-list", "--parents", "-n", "1", "HEAD"]).split(" ").length, 3, "a merge commit, of the story's branch and the task's");
+  assert.match(result.output, /^# Files committed on its branch\nchanged src\/walls\.js \(\+1 -1\)\n\n# Files not committed\nNothing/m, result.output);
+  assert.equal(readFileSync(join(folder, "files", "src", "walls.js"), "utf8"), "export const walls = 9;\n");
+});
+
+test("on the scratch board as in memory, a task approved and not merged leaves QA uncalled, which the run says before any call", async (t) => {
+  const { root, provider, conversation } = await setUp(t, lead("QA Lead", []));
+  const before = [...reviewMoment({ type: "qa", title: "Check the walls", dependsOn: ["T-2"] }), ...reviewedBy("T-4"), { type: "approve", actor: "architect", ticket: "T-2", note: "Good." }];
+  const set = await momentSet(root, before, { "work/1": { "src/walls.js": WALLS } });
+  await assert.rejects(inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(QA_FLOW, QA_LEAD), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder: join(root, "run") }), { message: "After what before.json lists, Software development calls no team that runs QA." });
+  assert.equal(conversation().length, 0);
+});
+
+test("a moment the board's rules refuse stops the run before any call, naming the entry and giving the board's refusal", async (t) => {
+  const { root, provider } = await setUp(t, lead("Peer Reviewer", []));
+  const set = await momentSet(root, [...storyWith({ title: "Walls" }), { type: "advance", actor: "developer", ticket: "T-2" }], {});
+  await assert.rejects(inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(PEER_REVIEW_FLOW, PEER_REVIEWER), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder: join(root, "run") }), { message: /^problems\/it\/before\.json\[5\] \(advance of T-2 by developer\): Only the actor T-2 is assigned to may advance it/ });
+});
+
+test("a commit of a moment that only removes a file deletes it from the ticket's branch, in a commit of its own", async (t) => {
+  const { root, provider } = await setUp(t, lead("Peer Reviewer", [() => call("ticket_finish", { verdict: "advance", note: "Holds." })]));
+  const before = [
+    ...storyWith({ title: "Walls" }),
+    { type: "take", actor: "developer", ticket: "T-2" },
+    commitOn("T-2", "work/1", "Add the walls and an old draft"),
+    { type: "work", actor: "developer", ticket: "T-2", removed: ["src/old.js"], message: "Take out the old draft" },
+    { type: "advance", actor: "developer", ticket: "T-2", note: "Built." },
+  ];
+  const set = await momentSet(root, before, { "work/1": { "src/walls.js": WALLS, "src/old.js": "old\n" } });
+  assert.equal(set.problems[0].before[7].files, null, "a commit that only removes has no folder of files");
+  const folder = join(root, "run");
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(PEER_REVIEW_FLOW, PEER_REVIEWER), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder });
+  assert.equal(result.counted, true, result.stop ?? "");
+  const [story, task] = boardNow(folder).tickets;
+  assert.equal(gitIn(workOf(folder, "T-2"), ["log", "--format=%s", `${story.branch}..${task.branch}`]), "Take out the old draft\nAdd the walls and an old draft");
+  assert.equal(existsSync(join(workOf(folder, "T-2"), "src", "old.js")), false);
+  assert.equal(readFileSync(join(workOf(folder, "T-2"), "src", "walls.js"), "utf8"), WALLS);
 });

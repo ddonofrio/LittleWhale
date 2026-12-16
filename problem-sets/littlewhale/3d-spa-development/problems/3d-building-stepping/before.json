@@ -1,0 +1,36 @@
+[
+  {
+    "type": "create",
+    "actor": "human",
+    "ticketType": "story",
+    "title": "A 3D building to walk through",
+    "description": "A single page that shows a 3D building of three floors, joined by stairs, that a person walks through with the mouse to look around and the keyboard to move, going up and down the stairs and in and out of its rooms. The page opens with a double click, with no server.",
+    "column": "refinement"
+  },
+  {
+    "type": "take",
+    "actor": "architect",
+    "ticket": "T-1"
+  },
+  {
+    "type": "note",
+    "actor": "architect",
+    "ticket": "T-1",
+    "kind": "note",
+    "note": "Design note\n\nStory: As a person curious about a building, I want to open a single page by double click and walk through a 3D building of three floors joined by stairs, looking around with the mouse and moving with the keyboard, up and down the stairs and in and out of its rooms, so that I can explore the building as if I were inside it.\nDesign: The project is empty today (only AGENTS.md and DEVELOPMENT.md; no README, page, library, test runner or git). One page, `index.html` at the root, opened from file:// with no server and no network: it uses only classic `<script src>` tags (no `type=\"module\"`, no import map, no fetch/XHR, no CDN), since browsers block module scripts and local fetch under file://.\n- 3D: three.js copied into `lib/` as a classic (non-module, global `THREE`) build, with its MIT licence file next to it; the developer confirms by double click that it loads from file://. Pointer-lock look and WASD movement are written in the project, not taken from three.js's module-only examples.\n- The building's plan is data (`src/building.js`): three floors of the same plan, ~3 m apart; a central hall with a switchback stair at the back; two or three rooms off each hall through open doorways (no doors); a window on each room's outer wall; a railing along the stairs and around each floor's stair opening. A function turns the plan into meshes: per-floor wall colour, per-room floor colour, a ceiling light per room, the floor number painted on the wall at the top of each flight.\n- Movement (`src/movement.js`) is pure functions over that plan: step a position by the keys held and the look direction at a steady pace, stop and slide at walls and railings, follow the stair and floor height so the eye stays 1.6 m above the surface under it (up and down without jumping), and name where the person is (`Floor 2 of 3`, `Stairs, floor 1 to 2`).\n- `src/main.js` wires renderer, pointer lock, keys, the overlay states and the frame loop; it detects WebGL and a missing library and shows the failed states.\n- Tests: the pure scripts also export through `module.exports` when it exists, so they run under Node's built-in runner (`node --test`, no package to install); the first change fills in AGENTS.md's Tests table (end-to-end: `none` unless a change adds a runner). README.md is created with the first change and kept true by each one (how to open, keys, tests).\nParts: `index.html` (new, root); `lib/` (new: three.js classic build + its LICENSE); `src/building.js`, `src/movement.js`, `src/main.js` (new); `test/` (new); `README.md` (new); `AGENTS.md` Tests table (lines 20-22, filled in).\nNot in this story: doors that open, running, jumping, furniture, lifts, a server or build step, mobile/touch controls, sound, saving where the person stood.\nOpened: double click `index.html` at the project root; it loads nothing from the network; keep it next to its `lib/` and `src/` folders.\nShows: (1) Loading: the scene area with the start panel whose button is disabled. (2) Start: the building seen from the ground-floor hall facing the stairs, under a half-dark layer; centred, the heading, one big button (reached by Tab, pressed by Enter), and the list of keys. (3) Walking (mouse captured): the panel is gone; full-window view, a small dot in the centre, the floor label top left, one help line bottom left as light text on a dark strip. (4) The building: three floors of the same plan; walls warm sand on floor 1, pale green on floor 2, pale blue on floor 3; each room its own floor colour, a ceiling light and a window showing the sky; the floor number painted large on the wall faced at the top of each flight; railings on the stairs and round the openings. Controls: W/↑ forward, S/↓ back, A/← step left, D/→ step right, steady pace, stop on release, no run, no jump; mouse turns fully left/right, up/down clamped at straight up/down; walls stop the person and let them slide; doorways wide enough to walk through; stairs lift and lower the person smoothly at 1.6 m eye height.\nWords: page title `Building walk-through`; start heading `A building to walk through`; button `Click to start walking`; key list `Move: W A S D or arrow keys` / `Look: mouse` / `Pause: Esc`; help line `W A S D / arrows: move · Mouse: look · Esc: pause`; floor label `Floor 1 of 3` (… `Floor 3 of 3`), on stairs `Stairs, floor 1 to 2` / `Stairs, floor 2 to 3`.\nStates: Loading: button reads `Loading the building…` and cannot be pressed. Start: panel as above. Walking: panel hidden, help line and floor label shown. Paused (after Esc): panel back over the frozen scene, heading `Paused`, button `Click to keep walking`, floor label stays; if re-capture fails: `The mouse could not be captured. Wait a moment, then click again.` Failed, no WebGL: `Your browser cannot show 3D here (WebGL is off or not supported). Try another browser, or turn on hardware acceleration in its settings.` Failed, library missing: `The 3D library could not be loaded. Keep index.html and its \"lib\" folder together, then reload the page.` Failed, no pointer lock: `This walk-through needs a mouse and a keyboard.`\n\nSecurity Adviser not asked: the page takes no input from outside but the person's own keys and mouse, holds no secret, and changes no permission; it loads nothing from the network."
+  },
+  {
+    "type": "create",
+    "actor": "architect",
+    "ticketType": "development",
+    "title": "Step a position by the keys held and the look direction",
+    "description": "Story: As a person curious about a building, I want to open a single page by double click and walk through a 3D building of three floors joined by stairs, looking around with the mouse and moving with the keyboard, up and down the stairs and in and out of its rooms, so that I can explore the building as if I were inside it.\nBuilds: `src/movement.js` (new, a classic script that also exports through `module.exports` when it exists) and `test/movement.test.js` (new). W/↑ moves forward, S/↓ back, A/← steps left and D/→ steps right, at a steady pace that follows the look direction. Releasing the keys stops the person. There is no run and no jump.\nNot touched: Walls, stairs, the page, the building.\nAccepted when: A test of stepping shows equal distance per second for each key, and diagonal moves no faster than straight ones. It also shows no movement with no key held, and that forward follows the turn of the look direction. `node --test` passes.\nEvidence: New file; this is the pure movement the design note on T-1 separates from `src/main.js`. No .js file exists in the project yet (glob).",
+    "column": "todo",
+    "parent": "T-1"
+  },
+  {
+    "type": "advance",
+    "actor": "architect",
+    "ticket": "T-1"
+  }
+]

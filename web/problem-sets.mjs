@@ -5,6 +5,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { SOURCE_ROOT } from "./builtins.mjs";
+import { ACTIONS } from "./public/board.js";
 
 /** Where a problem stands in a training: trained on, kept aside from the adjuster, or not used. */
 export const SIDES = ["train", "aside", "out"];
@@ -29,7 +30,8 @@ export async function listProblemSets(home, root = SOURCE_ROOT) {
 /**
  * One set by its slug, LittleWhale's before the person's, with each problem's `text` (problem.md after its title line),
  * `folder` (the absolute directory the work starts from, null when it has none), `files` (that directory's files,
- * relative and sorted) and `above` (the tickets above its own on its board, from `above.json`; none when absent). Null when no set has that slug.
+ * relative and sorted) and `before` (what happened on its board before the team is called, from `before.json`, for a
+ * problem that is a moment of the board; none for one that is a ticket). Null when no set has that slug.
  */
 export async function readProblemSet(home, slug, root = SOURCE_ROOT) {
   if (!FOLDER_NAME.test(slug)) return null;
@@ -77,68 +79,151 @@ export async function readSetFolder(folder) {
     if (typeof problem === "string") return fail(problem);
     read.problems.push(problem);
   }
+  const place = placeProblem(read.arrives, read.problems);
+  if (place) return fail(`set.json: ${place}`);
   return read;
 }
 
-/** What is wrong with a set's `arrives`, or null. */
+/** What is wrong with a set's `arrives` alone, or null; whether it needs `column` and `type` depends on its problems (`placeProblem`). */
 function arrivalProblem(arrives) {
   if (!arrives || typeof arrives !== "object" || Array.isArray(arrives)) return "arrives is an object with on";
   if (arrives.on === "message") return null;
   if (arrives.on !== "board") return "arrives.on is message or board";
-  for (const field of ["board", "column", "type"]) if (!isText(arrives[field])) return `arrives.${field} is a text that is not empty`;
+  if (!isText(arrives.board)) return "arrives.board is a text that is not empty";
+  for (const field of ["column", "type"]) if (arrives[field] !== undefined && !isText(arrives[field])) return `arrives.${field} is a text that is not empty`;
   return null;
 }
 
-/** The fields of a ticket above a problem's (`above.json`), in order. */
-const ABOVE_FIELDS = ["type", "title", "text", "notes"];
+/**
+ * What is wrong with where a board set puts its problems, once they are read, or null: `column` and `type` say where
+ * a problem that is a ticket is put, so a set with one needs them, and a set whose problems are all moments of the
+ * board has none to put and leaves them out.
+ */
+function placeProblem(arrives, problems) {
+  if (arrives.on !== "board") return null;
+  if (problems.some((problem) => !problem.before.length)) {
+    for (const field of ["column", "type"]) if (!isText(arrives[field])) return `arrives.${field} is a text that is not empty: it says where a problem that is a ticket is put`;
+    return null;
+  }
+  for (const field of ["column", "type"]) if (arrives[field] !== undefined) return `arrives.${field} is left out: it says where a problem that is a ticket is put, and every problem of this set is a moment of the board`;
+  return null;
+}
+
+/** The board's acts a moment of the board may list (public/board.js `ACTIONS`, and the system acts a moment may record). */
+export const MOMENT_ACTS = [...ACTIONS, "take", "attempt", "merge-done", "merge-ticket"];
+/** The board's own acts, which it does when it merges: they name no actor of the board, or `system`, as its events do. */
+const BOARD_ACTS = ["merge-done", "merge-ticket"];
+const SYSTEM = "system";
+/** The fields a moment's entry may not carry: a recorded moment holds no run, no revision, no time. */
+const NOT_RECORDED = ["run", "revision", "at"];
+/** The fields of a `work` entry. */
+const WORK_FIELDS = ["type", "actor", "ticket", "files", "removed", "message", "commit"];
+/** A commit's full hash, as git writes it. */
+const HASH = /^[0-9a-f]{40}$/;
+
+/** A path inside a problem's folder, relative, with `/` between folders and no `.` or `..`; or null. */
+const relativePath = (value) => {
+  if (typeof value !== "string" || !value || value.startsWith("/") || value.includes("\\")) return null;
+  const parts = value.split("/");
+  return parts.every((part) => part && part !== "." && part !== "..") ? parts.join("/") : null;
+};
 
 /**
- * The tickets above a problem's own on its board, as `above.json` lists them, the topmost first and its parent last,
- * each `{type, title, text, notes}`; none when the file is absent. Or the sentence that says what is wrong.
+ * What happened on the board before the team is called, as `before.json` lists it, in order: each entry one of the
+ * board's acts (`MOMENT_ACTS`), with that act's own fields, or a `work` entry, a commit of the team on the ticket's
+ * branch, resolved to `{ type, actor, ticket, files, removed, message, commit?, folder, paths }`: `folder` the absolute
+ * folder of its files and `paths` its files, relative and sorted (null and none for a commit that only removes), and
+ * `commit`, when given, the hash the commit had when the moment was recorded. None when the file is absent. Or the sentence that says what
+ * is wrong. The board's rules check each act when the moment is replayed (training-place.mjs).
  */
-async function readAbove(setFolder, dir, arrives) {
-  const at = `problems/${dir}/above.json`;
+async function readBefore(problemFolder, dir, arrives) {
+  const at = `problems/${dir}/before.json`;
   let value;
   try {
-    value = JSON.parse(await readFile(join(setFolder, "problems", dir, "above.json"), "utf8"));
+    value = JSON.parse(await readFile(join(problemFolder, "before.json"), "utf8"));
   } catch (error) {
     if (error instanceof SyntaxError) return `${at}: not valid JSON`;
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
     throw error;
   }
-  if (arrives?.on !== "board") return `${at}: only a problem that arrives on a board has tickets above it`;
-  if (!Array.isArray(value) || !value.length) return `${at}: a list of the tickets above the problem's, the topmost first, with at least one`;
-  const above = [];
-  for (const [index, ticket] of value.entries()) {
+  if (arrives?.on !== "board") return `${at}: only a problem that arrives on a board is a moment of a board`;
+  if (!Array.isArray(value) || !value.length) return `${at}: a list of what happened on the board before the team is called, in order, with at least one entry`;
+  const before = [];
+  const hashes = new Set();
+  for (const [index, entry] of value.entries()) {
     const here = `${at}[${index}]`;
-    if (!ticket || typeof ticket !== "object" || Array.isArray(ticket)) return `${here} is an object with ${ABOVE_FIELDS.join(", ")}`;
-    const extra = Object.keys(ticket).find((key) => !ABOVE_FIELDS.includes(key));
-    if (extra !== undefined) return `${here} has no field ${extra}: a ticket above has type, title, text and notes`;
-    for (const field of ["type", "title"]) if (!isText(ticket[field])) return `${here}.${field} is a text that is not empty`;
-    if (typeof ticket.text !== "string") return `${here}.text is a text`;
-    if (!Array.isArray(ticket.notes) || !ticket.notes.every(isText)) return `${here}.notes is a list of texts that are not empty`;
-    above.push({ type: ticket.type.trim(), title: ticket.title.trim(), text: ticket.text, notes: [...ticket.notes] });
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return `${here} is an object with type and actor`;
+    if (!isText(entry.type)) return `${here}.type is a text that is not empty`;
+    const recorded = NOT_RECORDED.find((field) => entry[field] !== undefined);
+    if (recorded) return `${here} has ${recorded}: a moment holds no run, no revision and no time, which the run gives its own acts`;
+    if (entry.type === "work") {
+      const extra = Object.keys(entry).find((key) => !WORK_FIELDS.includes(key));
+      if (extra !== undefined) return `${here} has no field ${extra}: a work entry has type, actor, ticket, files, removed, message and commit`;
+      for (const field of ["actor", "ticket"]) if (!isText(entry[field])) return `${here}.${field} is a text that is not empty`;
+      if (entry.removed !== undefined && (!Array.isArray(entry.removed) || !entry.removed.every((path) => relativePath(path)))) return `${here}.removed is a list of the paths the commit deletes, each relative to the work folder`;
+      if (entry.files === undefined && !entry.removed?.length) return `${here} has files, or removed with at least one path: a commit writes files, removes them, or both`;
+      let files = null;
+      let folder = null;
+      if (entry.files !== undefined) {
+        files = relativePath(entry.files);
+        if (!files || ["problem.md", "before.json", "folder"].includes(files.split("/")[0])) return `${here}.files is a folder of the problem, inside its folder, beside problem.md and outside folder/`;
+        folder = join(problemFolder, ...files.split("/"));
+        if (!(await isDirectory(folder))) return `${here}.files names problems/${dir}/${files}, which is not a folder`;
+      }
+      if (!isText(entry.message)) return `${here}.message is a text that is not empty: the commit's message`;
+      if (entry.commit !== undefined) {
+        if (typeof entry.commit !== "string" || !HASH.test(entry.commit)) return `${here}.commit is the hash the commit had, 40 characters of 0-9 and a-f`;
+        if (hashes.has(entry.commit)) return `${here}.commit is ${entry.commit}, which an earlier work entry gives`;
+        hashes.add(entry.commit);
+      }
+      before.push({ type: "work", actor: entry.actor, ticket: entry.ticket, files, removed: [...(entry.removed ?? [])].sort(), message: entry.message, ...(entry.commit ? { commit: entry.commit } : {}), folder, paths: folder ? await filesUnder(folder) : [] });
+      continue;
+    }
+    if (!MOMENT_ACTS.includes(entry.type)) return `${here}.type is one of ${[...MOMENT_ACTS, "work"].join(", ")}: the board's other acts are the run's own`;
+    if (BOARD_ACTS.includes(entry.type)) {
+      if (entry.actor !== undefined && entry.actor !== SYSTEM) return `${here}.actor is ${SYSTEM} or left out: ${entry.type} is the board's own act`;
+    } else if (!isText(entry.actor)) return `${here}.actor is a text that is not empty`;
+    else if (entry.actor === SYSTEM) return `${here}.actor is ${SYSTEM}, which only the board's own acts name: merge-done and merge-ticket`;
+    if (entry.ticket !== undefined && typeof entry.ticket !== "string") return `${here}.ticket is a ticket's id, such as T-1`;
+    before.push(structuredClone(entry));
   }
-  return above;
+  return before;
 }
 
 /**
- * One problem of a set, `{dir, name, side, title, text, folder, files, above}`, or the sentence that says what is
- * wrong. `above`: the tickets above its own on its board (`readAbove`), none for most.
+ * The first file of a problem's folder that is no part of a problem, or null: a problem holds `problem.md`,
+ * `folder/`, `before.json`, and the folders its `work` entries name; anything else (a misspelt file, a file of another
+ * format) would be a part of the problem left out of it.
+ */
+async function strayOf(problemFolder, before) {
+  const named = before.filter((entry) => entry.type === "work" && entry.files).map((entry) => `${entry.files}/`);
+  for (const path of await filesUnder(problemFolder)) {
+    if (path === "problem.md" || path === "before.json" || path.startsWith("folder/")) continue;
+    if (named.some((prefix) => path.startsWith(prefix))) continue;
+    return path;
+  }
+  return null;
+}
+
+/**
+ * One problem of a set, `{dir, name, side, title, text, folder, files, before}`, or the sentence that says what is
+ * wrong. `before`: what happened on its board before the team is called (`readBefore`), none for a problem that is a
+ * ticket.
  */
 async function readProblem(setFolder, { dir, name, side }, arrives) {
   const at = `problems/${dir}`;
+  const problemFolder = join(setFolder, "problems", dir);
   let source;
   try {
-    source = await readFile(join(setFolder, "problems", dir, "problem.md"), "utf8");
+    source = await readFile(join(problemFolder, "problem.md"), "utf8");
   } catch (error) {
     if (error.code === "ENOENT" || error.code === "ENOTDIR" || error.code === "EISDIR") return `${at}/problem.md: missing`;
     throw error;
   }
-  const [first, ...rest] = source.replace(/^﻿/, "").split(/\r?\n/);
+  const [first, ...rest] = source.replace(/^\uFEFF/, "").split(/\r?\n/);
   const title = /^# (.*\S.*)$/.exec(first)?.[1].trim();
   if (!title) return `${at}/problem.md: the first line is "# " and the title`;
-  const folder = join(setFolder, "problems", dir, "folder");
+  const folder = join(problemFolder, "folder");
   let files = [];
   try {
     const info = await stat(folder);
@@ -147,9 +232,11 @@ async function readProblem(setFolder, { dir, name, side }, arrives) {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  const above = await readAbove(setFolder, dir, arrives);
-  if (typeof above === "string") return above;
-  return { dir, name: name.trim(), side, title, text: rest.join("\n").trim(), folder: files.length || (await isDirectory(folder)) ? folder : null, files, above };
+  const before = await readBefore(problemFolder, dir, arrives);
+  if (typeof before === "string") return before;
+  const stray = await strayOf(problemFolder, before);
+  if (stray) return `${at}/${stray}: no part of a problem, which holds problem.md, folder/, before.json and the folders its work entries name`;
+  return { dir, name: name.trim(), side, title, text: rest.join("\n").trim(), folder: files.length || (await isDirectory(folder)) ? folder : null, files, before };
 }
 
 /** The sets directly under a directory, by folder name; none when it does not exist. */

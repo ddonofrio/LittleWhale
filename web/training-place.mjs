@@ -9,8 +9,11 @@
 // one whose host cannot be reached, and one whose host answers that it is not serving now (restarting, loading its
 // model, with no model loaded).
 // The problem arrives where the workflow starts: as its user's first message, as the first message of the harness it
-// starts at, or, on a board, as a ticket the board's rules give the trained team, which the pump's own function turns
-// into the message the board would send (board-pump.mjs `launchInputs`). From there it goes through the workflow's
+// starts at, or on a board, where it is a ticket the person creates, or a moment of the board, what happened on it
+// before the team is called (`before.json`), replayed act by act as the board would have done it, with its commits and
+// merges made by git as the pump makes them; the call is then the first the board's queue offers the trained team,
+// which the pump's own function turns into the message the board would send (board-pump.mjs `launchInputs`), always
+// in a new conversation. What the run left is what changed in the folder that call worked in. From there it goes through the workflow's
 // nodes and arrows by the state a person's run keeps (public/run.js: `sendFromUser`, `harnessAnswer`,
 // `inputMessageFor`), until no node works: the answer the workflow gives back is the run's answer. An approval is
 // answered as on a board (runs-api.mjs `boardInteractionAnswer`), each refusal counted; a turn that comes back to a
@@ -34,15 +37,16 @@
 // memory are never read nor written. See web/README.md.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { BREAKER_CODE } from "../engine/features/malformed-call-breaker/rule.mjs";
 import { failureKind } from "../engine/features/model-request-retry/rule.mjs";
 import { SOURCE_ROOT } from "./builtins.mjs";
-import { callPlaces, endActs, gaveVerdict, handedBy, launchInputs, leadSession, mayCommit, readRulesTemplate } from "./board-pump.mjs";
+import { messageFor } from "./board-messages.mjs";
+import { WORK_TYPES, callPlaces, endActs, gaveVerdict, handedBy, launchInputs, leadSession, mayCommit, readRulesTemplate } from "./board-pump.mjs";
 import { boardToolDeclarations, boardTools } from "./board-tools.mjs";
-import { workspaces } from "./board-workspaces.mjs";
+import { branchName, workspaces } from "./board-workspaces.mjs";
 import { boardsApi } from "./boards-api.mjs";
 import { apply, emptyState, pastLimit, roleOf, waitsOf, workFor } from "./public/board.js";
 import { modelKey } from "./public/model-key.js";
@@ -290,101 +294,295 @@ function reachOf(board, state, ticketId, { workflow, nodeId }) {
 }
 
 /**
- * How a problem is put on a board, as the board's own acts: a generator that yields each act and is given its answer
- * (`{ state }` or `{ refusal }`), and returns `{ ticket, state }`, the problem's ticket and the board after, or
- * `{ refusal }`. A problem with nothing above it is created by the person, titled with its title and described by
- * its text, in the set's column. A problem that brings the tickets above its own (`above`, the topmost first) has each
- * put as the board would hold it when the team receives the problem's ticket: the topmost is created by the person in
- * the column where the team that breaks it down takes it; that team takes it, writes its notes, creates the next
- * ticket under it in the column the next one is taken from (the problem's ticket last, in the set's column), and
- * gives its verdict, so that it waits In progress for the tickets under it. The team that breaks a ticket down is the
- * one that takes its type and creates in the column of the ticket under it. Ids follow the order of creation: the
- * topmost is T-1, and each ticket under it the next.
+ * The call a moment of the board ends on: the first item of the board's queue (board.js `workFor`, given the calls
+ * the moment's takes stand for, `runs`) whose team runs the place's workflow, and that team; or the sentence that says why the moment does not reach the place: the board
+ * calls no team that runs it, or no arrow leads from its start to the place's node.
+ */
+function momentReach(board, state, runs, { workflow, nodeId }) {
+  const item = workFor(board, state, runs).find((entry) => board.actors.find((actor) => actor.id === entry.actor)?.workflowId === workflow.id);
+  if (!item) return { problem: `After what before.json lists, ${board.name} calls no team that runs ${workflow.name}.` };
+  if (!reaches(workflow, nodeId)) return { problem: `${workflow.name} does not reach the node ${nodeId} from its start.` };
+  return { item, actor: board.actors.find((actor) => actor.id === item.actor) };
+}
+
+/** Whether a problem is a moment of a board: it lists what happened on the board before the team is called. */
+const isMoment = (problem) => Boolean(problem?.before?.length);
+
+/**
+ * How a problem that is a ticket is put on a board, as the board's own act: created by the person, titled with its
+ * title and described by its text, in the set's column, with the set's type. `{ action }` or `{ refusal }`.
  * @param {object} board  as the boards API reads it
  * @param {{ column: string, type: string }} arrives
- * @param {{ title: string, text: string, above?: { type: string, title: string, text: string, notes: string[] }[] } | null} problem
+ * @param {{ title: string, text: string } | null} problem
  */
-function* posing(board, arrives, problem) {
+function ticketAct(board, arrives, problem) {
   const column = columnOf(board, arrives.column);
   if (!column) return { refusal: `${board.name} has no column ${arrives.column}.` };
-  const above = problem?.above ?? [];
-  for (const type of [arrives.type, ...above.map((ticket) => ticket.type)]) if (!board.types.includes(type)) return { refusal: `${board.name} has no ticket type ${type}.` };
+  if (!board.types.includes(arrives.type)) return { refusal: `${board.name} has no ticket type ${arrives.type}.` };
   const human = board.actors.find((actor) => actor.kind === "human");
   if (!human) return { refusal: `${board.name} has no person to put the problem on it.` };
-  const levels = [...above, { type: arrives.type, title: problem?.title ?? "A problem", text: problem?.text ?? "" }];
-  // From the problem's ticket up: the column each ticket is put in, and the team that breaks each one above down.
-  const columns = [];
-  const breakers = [];
-  columns[above.length] = column.id;
-  for (let index = above.length - 1; index >= 0; index -= 1) {
-    const under = board.columns.find((item) => item.id === columns[index + 1]);
-    const breaker = board.actors.find((actor) => actor.kind === "team" && actor.creates.includes(roleOf(under.id)) && actor.takes.some((take) => take.type === above[index].type));
-    if (!breaker) return { refusal: `No team of ${board.name} takes a ${above[index].type} and creates a ${levels[index + 1].type} in ${under.name} under it.` };
-    breakers[index] = breaker.id;
-    columns[index] = columnOf(board, breaker.takes.find((take) => take.type === above[index].type).column)?.id;
-    if (!columns[index]) return { refusal: `${board.name} has no column where ${breaker.name} takes a ${above[index].type}.` };
-  }
-  let made = yield { type: "create", actor: human.id, ticketType: levels[0].type, title: levels[0].title, description: levels[0].text, column: columns[0] };
-  if (made.refusal) return made;
-  let ticket = made.state.tickets.at(-1).id;
-  for (const [index, { notes }] of above.entries()) {
-    const actor = breakers[index];
-    const next = levels[index + 1];
-    const acts = [{ type: "take", ticket, actor }, ...notes.map((note) => ({ type: "note", ticket, actor, kind: "note", note }))];
-    for (const act of acts) {
-      made = yield act;
-      if (made.refusal) return made;
+  return { action: { type: "create", actor: human.id, ticketType: arrives.type, title: problem?.title ?? "A problem", description: problem?.text ?? "", column: column.id } };
+}
+
+/** How an entry of a moment is named in a sentence: `before.json[3] (advance of T-2 by developer)`. */
+function entryName(problem, index, entry) {
+  const file = problem?.dir ? `problems/${problem.dir}/before.json` : "before.json";
+  const what = entry.type === "create" ? `create of a ${entry.ticketType ?? "ticket"}` : entry.type === "work" ? `work on ${entry.ticket}` : `${entry.type}${entry.ticket ? ` of ${entry.ticket}` : ""}`;
+  return `${file}[${index}] (${what}${entry.actor ? ` by ${entry.actor}` : ""})`;
+}
+
+/** An entry of a moment as the board's act: as written, an attempt counted against the ticket as it stands. */
+function actOf(state, entry) {
+  if (entry.type !== "attempt" || entry.arrival !== undefined) return entry;
+  return { ...entry, arrival: state.tickets.find((ticket) => ticket.id === entry.ticket)?.arrival ?? null };
+}
+
+/**
+ * Why a `work` entry cannot be done on the board as it stands, or null: the ticket must be taken by the entry's actor,
+ * in a place where its call commits (`placed`, the place its take made: a worktree of a ticket with work of its own,
+ * or the folder a merge is made in).
+ */
+function workRefusal(state, entry, placed) {
+  const ticket = state.tickets.find((item) => item.id === entry.ticket);
+  if (!ticket) return `There is no ticket ${entry.ticket}.`;
+  if (ticket.assignee !== entry.actor || !placed?.commits) return `${ticket.id} is not taken by ${entry.actor} in a place where it commits.`;
+  return null;
+}
+
+/**
+ * Why the board would not have merged a ticket as `merge-done` says it did, before git is asked, or null; and where
+ * its branch goes, as the pump's `merge` takes it (board-pump.mjs): into its parent's branch, or the base for a ticket
+ * with no parent; held in its parent's worktree when its parent is a task. A ticket not in Done is left to the
+ * board's rules, which refuse the act.
+ */
+function mergeOf(state, ticketId, base) {
+  const ticket = state.tickets.find((item) => item.id === ticketId);
+  if (!ticket || roleOf(ticket.column) !== "done") return { into: null };
+  if (!ticket.branch) return { refusal: `${ticket.id} has no branch, so the board merges nothing of it.` };
+  const parent = ticket.parent ? state.tickets.find((item) => item.id === ticket.parent) : null;
+  if (parent && !parent.branch) return { refusal: `${parent.id}, above ${ticket.id}, has no branch yet, so the board has not merged ${ticket.id}.` };
+  return { branch: ticket.branch, into: parent ? parent.branch : base, held: Boolean(parent && WORK_TYPES.includes(parent.type)) };
+}
+
+/** A run of 7 to 40 hexadecimal digits, not inside a longer one: a commit's hash, whole or abbreviated, as texts name it. */
+const HEX_RUN = /(?<![0-9a-fA-F])[0-9a-f]{7,40}(?![0-9a-fA-F])/g;
+/** The fields of the board's acts that hold text: where a moment's entry may name a commit. */
+const TEXT_FIELDS = ["note", "description", "title"];
+
+/**
+ * A text with each commit it names renamed: every run of 7 to 40 hexadecimal digits that begins a recorded hash of
+ * `hashes` becomes as many digits of the hash the run made for that commit; any other is left as it is. Pure.
+ * @param {string} text
+ * @param {Map<string, string>} hashes  each recorded hash → the run's
+ */
+export function rehashText(text, hashes) {
+  if (!hashes.size) return text;
+  return text.replace(HEX_RUN, (found) => {
+    for (const [recorded, made] of hashes) if (recorded.startsWith(found)) return made.slice(0, found.length);
+    return found;
+  });
+}
+
+/** An entry of a moment with the commits its texts name renamed (`rehashText`), as the run made them. */
+function rehashed(entry, hashes) {
+  if (!hashes.size || entry.type === "work") return entry;
+  const changed = { ...entry };
+  for (const field of TEXT_FIELDS) if (typeof changed[field] === "string") changed[field] = rehashText(changed[field], hashes);
+  return changed;
+}
+
+/** The acts by which a team ends its call on a ticket: its verdicts, and an attempt (a call without one). */
+const CALL_ENDS = ["advance", "ask", "return", "approve", "reopen", "cancel", "attempt"];
+
+/**
+ * A moment of a board replayed, entry by entry, as the board would have done it, on a board `on` gives:
+ * - a board act through `on.act`, the board's own;
+ * - a `take` with the place of that call made first, for the item the board's queue offers that team for that
+ *   ticket, as the trained team's is (`on.placeFor`), kept for the `work` entries after it;
+ * - a `work` entry committed in that place (`on.commit`); when it gives the hash the commit had when the moment
+ *   was recorded, every later entry's texts name the hash the run made in its place (`rehashed`);
+ * - a `merge-done` once its branch is fast-forwarded into its parent's, or the base, as the pump's `merge` does
+ *   (`on.fastForward`);
+ * and after each act, the work folder of a ticket merged or cancelled (a merge ticket's when it is done) closed as the
+ * pump's `closeTicket` closes it (`on.close`). `{ state, events, runs }`, the board after, every event of its acts,
+ * and the board's calls at that moment: one per take, active while no later entry of that team ends it (`CALL_ENDS`
+ * on that ticket), so that a team the list leaves mid-way is busy, as on the board it was; or `{ refusal }`, the
+ * sentence naming the entry that could not be done.
+ * @param {object} board
+ * @param {object} problem  a moment, as readProblemSet gives it
+ * @param {{ base: string, read: () => Promise<object>, act: (action: object) => Promise<object>, placeFor: (state: object, item: object) => Promise<{ place: object, commits: boolean }>, commit: (place: object, entry: object) => Promise<{ hash: string | null } | { refusal: string }>, fastForward: (merge: { branch: string, into: string, held: boolean }) => Promise<{ merged: boolean, reason?: string }>, close: (ticketId: string, keepBranch: boolean) => Promise<void> }} on
+ */
+async function replay(board, problem, on) {
+  /** The place of each ticket's call, by its take. */
+  const places = new Map();
+  const events = [];
+  /** The board's calls at that moment, one per take (`{ ticket, arrival, actor, active }`), active until the team ends it. */
+  const runs = [];
+  /** Each recorded commit's hash → the hash of the commit the run made for it. */
+  const hashes = new Map();
+  for (const [index, recorded] of problem.before.entries()) {
+    const entry = rehashed(recorded, hashes);
+    const name = entryName(problem, index, entry);
+    const state = await on.read();
+    try {
+      if (entry.type === "work") {
+        const refusal = workRefusal(state, entry, places.get(entry.ticket));
+        if (refusal) return { refusal: `${name}: ${refusal}` };
+        const made = await on.commit(places.get(entry.ticket).place, entry);
+        if (made.refusal) return { refusal: `${name}: ${made.refusal}` };
+        if (entry.commit && made.hash) hashes.set(entry.commit, made.hash);
+        continue;
+      }
+      if (entry.type === "take") {
+        const item = workFor(board, state, []).find((offered) => offered.kind === "take" && offered.ticket === entry.ticket && offered.actor === entry.actor);
+        if (item) places.set(entry.ticket, await on.placeFor(state, item));
+      }
+      if (entry.type === "merge-done") {
+        const merge = mergeOf(state, entry.ticket, on.base);
+        if (merge.refusal) return { refusal: `${name}: ${merge.refusal}` };
+        const done = merge.into ? await on.fastForward(merge) : { merged: true };
+        if (!done.merged) return { refusal: `${name}: the moment's files do not allow the merge it says happened: ${done.reason}` };
+      }
+      const done = await on.act(actOf(state, entry));
+      if (done.refusal) return { refusal: `${name}: ${done.refusal}` };
+      events.push(...done.events);
+      if (entry.type === "take") {
+        for (const run of runs) if (run.actor === entry.actor && run.ticket === entry.ticket) run.active = false;
+        runs.push({ ticket: entry.ticket, arrival: done.state.tickets.find((ticket) => ticket.id === entry.ticket)?.arrival ?? null, actor: entry.actor, active: true });
+      }
+      if (CALL_ENDS.includes(entry.type)) for (const run of runs) if (run.actor === entry.actor && run.ticket === entry.ticket) run.active = false;
+      if (entry.type === "take" && !places.has(entry.ticket)) return { refusal: `${name}: the board's queue does not offer ${entry.ticket} to ${entry.actor} as it stands.` };
+      for (const event of done.events) {
+        if (event.type !== "moved" || !["merged", "cancelled", "done"].includes(roleOf(event.to))) continue;
+        const ticket = done.state.tickets.find((item) => item.id === event.ticket);
+        if (!ticket || (roleOf(event.to) === "done" && ticket.type !== "merge")) continue;
+        const cancelled = roleOf(event.to) === "cancelled";
+        if (!(WORK_TYPES.includes(ticket.type) || ticket.type === "merge" || (cancelled && ticket.branch))) continue;
+        await on.close(ticket.id, !cancelled);
+        places.delete(ticket.id);
+      }
+    } catch (error) {
+      return { refusal: `${name}: ${error.message}` };
     }
-    made = yield { type: "create", actor, ticketType: next.type, title: next.title, description: next.text, column: columns[index + 1], parent: ticket };
-    if (made.refusal) return made;
-    const child = made.state.tickets.at(-1).id;
-    made = yield { type: "advance", ticket, actor };
-    if (made.refusal) return made;
-    ticket = child;
   }
-  return { ticket, state: made.state };
+  return { state: await on.read(), events, runs };
 }
 
-/** A problem put on a board in memory, by the board's rules alone (`posing`). Pure. */
-function poseInMemory(board, arrives, problem) {
+/**
+ * What a call's place is in memory, with no git: the pump's own `callPlaces` over folders and branches that are only
+ * named (`<id>` work folders, `branchName` branches), so that the board records each branch as the pump does.
+ */
+function memoryWorkspaces() {
+  const workFolder = (_boardId, ticketId) => `/moment/work/${ticketId}`;
+  return {
+    workFolder,
+    branch: async (_folder, { ticket }) => ({ branch: branchName(ticket) }),
+    open: async (_folder, { boardId, ticket }) => ({ branch: ticket.branch ?? branchName(ticket), folder: workFolder(boardId, ticket.id) }),
+    mergeFolder: async (_folder, { boardId, ticketId, holder = null }) => ({ folder: holder ?? workFolder(boardId, ticketId), made: !holder }),
+    authorFor: async () => ({ author: { name: "LittleWhale", email: "agent@littlewhale.invalid" }, trailer: "", env: {} }),
+  };
+}
+
+/**
+ * A problem put on a board in memory, by the board's rules alone: `{ state, events, ticket }`, the problem's ticket
+ * for a ticket, null for a moment, or `{ refusal }`. A moment is replayed (`replay`) with the places of its calls made
+ * by the pump's own code without git (`memoryWorkspaces`); a `work` entry is checked only for its ticket and place,
+ * and a merge for the branches it joins.
+ */
+async function poseInMemory(board, arrives, problem) {
   let state = emptyState();
-  const steps = posing(board, arrives, problem);
-  for (let next = steps.next(); ; ) {
-    if (next.done) return next.value;
-    const made = apply(board, state, next.value);
-    if (made.state) state = made.state;
-    next = steps.next(made);
+  const apply_ = (action) => {
+    const done = apply(board, state, action);
+    if (done.state) state = done.state;
+    return done;
+  };
+  if (!isMoment(problem)) {
+    const made = ticketAct(board, arrives, problem);
+    if (made.refusal) return made;
+    const done = apply_(made.action);
+    if (done.refusal) return done;
+    return { state, events: done.events, runs: [], ticket: state.tickets.at(-1).id };
   }
-}
-
-/** A problem put on a board through its API (`posing`), each act stored as any act of the board's is. */
-async function poseOn(boards, boardId, board, arrives, problem) {
-  const steps = posing(board, arrives, problem);
-  for (let next = steps.next(); ; ) {
-    if (next.done) return next.value;
-    next = steps.next(await boards.act(boardId, next.value));
-  }
+  const places = callPlaces({ workspaces: memoryWorkspaces(), act: async (_id, action) => apply_(action) });
+  const directory = { folder: "/moment/directory", base: "main" };
+  const replayed = await replay(board, problem, {
+    base: directory.base,
+    read: async () => state,
+    act: async (action) => apply_(action),
+    placeFor: async (now, item) => {
+      const where = await places.placeOf(board.id, board, now, item, directory);
+      if (where.error) throw new Error(where.error);
+      const ticket = now.tickets.find((entry) => entry.id === item.ticket) ?? null;
+      return { place: where.place, commits: mayCommit(item, ticket) && places.inWork(board.id, where.place.folder) };
+    },
+    commit: async () => ({ hash: null }),
+    fastForward: async () => ({ merged: true }),
+    close: async () => {},
+  });
+  return replayed.refusal ? replayed : { ...replayed, ticket: null };
 }
 
 /**
  * Why a set whose problems arrive on a board does not reach a place, or null when it does (or arrives as a message):
- * the board is missing, has no such column or type, a problem's tickets above its own cannot be put on it (no team
- * breaks one of them down), no team takes that type in that column, the team that takes it runs another workflow, or
- * no arrow leads from that workflow's start to the node. Pure.
+ * the board is missing; a ticket cannot be put on it (no such column or type), or no team takes it there, or the team
+ * that takes it runs another workflow; a moment's entry is refused by the board's rules, or after the moment the board
+ * calls no team that runs the workflow; or no arrow leads from that workflow's start to the node. Reads nothing.
  * @param {{ board: object | null, arrives: object, workflow: object, nodeId: string, problems?: object[] }} input  `board` as the boards
- *   API reads it; `problems` the set's, as readProblemSet gives them (a problem with nothing above it when left out)
- * @returns {string | null}
+ *   API reads it; `problems` the set's, as readProblemSet gives them (a ticket when left out)
+ * @returns {Promise<string | null>}
  */
-export function arrivalProblem({ board, arrives, workflow, nodeId, problems = [null] }) {
+export async function arrivalProblem({ board, arrives, workflow, nodeId, problems = [null] }) {
   if (arrives?.on !== "board") return null;
   if (!board) return `There is no board ${arrives.board}.`;
   for (const problem of problems.length ? problems : [null]) {
-    const posed = poseInMemory(board, arrives, problem);
+    const posed = await poseInMemory(board, arrives, problem);
     if (posed.refusal) return posed.refusal;
-    const why = reachOf(board, posed.state, posed.ticket, { workflow, nodeId }).problem;
+    const why = (posed.ticket ? reachOf(board, posed.state, posed.ticket, { workflow, nodeId }) : momentReach(board, posed.state, posed.runs, { workflow, nodeId })).problem;
     if (why) return why;
   }
   return null;
+}
+
+/**
+ * What the team a moment of a board wakes is told when it is called, the same for every run: the board's message for
+ * that call (board-messages.mjs `messageFor`), the first the board offers a team that runs `workflow`, from the moment
+ * replayed in memory, without the place a run's call works in (its folder, the author of its commits); then, for each
+ * `work` entry on the ticket of the call or on the ticket above it (the work it reviews, checks or merges), the files
+ * that commit changed. Null for a problem that is a ticket, or a moment that does not reach such a call. Reads nothing.
+ * @param {object | null} board  as the boards API reads it
+ * @param {object} problem  as readProblemSet gives it
+ * @param {object} workflow  the place's workflow
+ * @returns {Promise<string | null>}
+ */
+export async function momentText(board, problem, workflow) {
+  if (!board || !isMoment(problem)) return null;
+  const posed = await poseInMemory(board, { on: "board" }, problem);
+  if (posed.refusal) return null;
+  const item = momentReach(board, posed.state, posed.runs, { workflow, nodeId: workflow?.startId }).item ?? null;
+  if (!item) return null;
+  // The call starts on the board after its take, as the board gives it (`boardArrival`).
+  const taken = item.kind === "take" ? apply(board, posed.state, { type: "take", ticket: item.ticket, actor: item.actor }) : null;
+  if (taken?.refusal) return null;
+  const state = taken?.state ?? posed.state;
+  const events = [...posed.events, ...(taken?.events ?? [])];
+  const read = (id) => {
+    const ticket = id ? state.tickets.find((entry) => entry.id === id) : null;
+    if (!ticket) return null;
+    const own = events.filter((event) => event.ticket === id);
+    return { ...ticket, description: own.find((event) => event.type === "created")?.description ?? "", notes: own.filter((event) => event.type === "note").map((event) => event.note), calls: [] };
+  };
+  const ticket = read(item.ticket);
+  const parent = read(ticket?.parent);
+  let root = ticket;
+  while (root?.parent) root = state.tickets.find((entry) => entry.id === root.parent) ?? null;
+  const story = root && root.id !== ticket.id && root.id !== parent?.id ? read(root.id) : null;
+  const children = item.kind === "review" ? state.tickets.filter((entry) => entry.parent === item.ticket).slice(0, 30).map((entry) => read(entry.id)) : [];
+  const told = messageFor(item, { board, state, ticket, parent, story, children });
+  const on = new Set([ticket?.id, ticket?.parent].filter(Boolean));
+  const changes = problem.before
+    .filter((entry) => entry.type === "work" && on.has(entry.ticket))
+    .map((entry) => [`### A commit on ${entry.ticket} by ${board.actors.find((actor) => actor.id === entry.actor)?.name ?? entry.actor}: ${entry.message.split("\n")[0]}`, ...entry.paths.map((path) => `- ${path}`), ...entry.removed.map((path) => `- ${path} (removed)`)].join("\n"));
+  return [told.text, ...(changes.length ? [`## The change, commit by commit\n\n${changes.join("\n\n")}`] : [])].join("\n\n");
 }
 
 /** A version with the run's settings laid over the options of each of its harnesses, so it changes none of them. */
@@ -498,14 +696,68 @@ async function ticketsOf(boards, id) {
 /** What a work folder holds uncommitted for a call that may not commit, or whose folder is not a work folder. */
 const NOTHING_UNCOMMITTED = Object.freeze({ files: [], count: 0, halfway: [] });
 
+/** What git answers for `args` in `cwd`, with `env` over the run's clean environment: `{ code, text }`. */
+const gitRun = (cwd, args, env = {}) =>
+  new Promise((resolve) => {
+    execFile("git", ["-c", "core.quotePath=false", ...args], { cwd, env: { ...gitEnv(), GIT_LITERAL_PATHSPECS: "1", ...env }, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, text: `${stdout}${stderr}`.trim() }));
+  });
+
+/**
+ * A `work` entry of a moment done in the place of its ticket's call: its files written over the work folder at the
+ * same paths, the paths it removes deleted, and one commit of them, with its message, the author the board gives the
+ * team there, and the trailer at its end, as a team commits (`launchInputs` tells it how). `{ hash }`, the commit's
+ * hash, or `{ refusal }`, the sentence that says why it could not be done.
+ */
+async function commitWork(place, entry) {
+  const folder = place.folder;
+  for (const path of entry.removed) {
+    const target = join(folder, ...path.split("/"));
+    if (!(await lstat(target).then(() => true, () => false))) return { refusal: `it removes ${path}, which the work folder of ${entry.ticket} does not hold.` };
+    await rm(target, { recursive: true, force: true });
+  }
+  for (const path of entry.paths) {
+    const target = join(folder, ...path.split("/"));
+    await mkdir(dirname(target), { recursive: true });
+    await cp(join(entry.folder, ...path.split("/")), target);
+  }
+  const added = await gitRun(folder, ["add", "-A", "--", ...entry.paths, ...entry.removed]);
+  if (added.code !== 0) return { refusal: `git could not add its files: ${added.text.split("\n")[0]}` };
+  if ((await gitRun(folder, ["diff", "--cached", "--quiet"])).code === 0) return { refusal: `it changes nothing in the work folder of ${entry.ticket}.` };
+  const message = place.commit?.trailer ? `${entry.message}\n\n${place.commit.trailer}` : entry.message;
+  const made = await gitRun(folder, ["commit", "-q", "--no-verify", "-m", message], place.commit?.env?.env ?? {});
+  if (made.code !== 0) return { refusal: `git could not commit it: ${made.text.split("\n")[0]}` };
+  return { hash: (await gitRun(folder, ["rev-parse", "HEAD"])).text };
+}
+
+/**
+ * A moment of a board replayed on the scratch board (`replay`): its acts through the board's API, the places of its
+ * calls made by the pump's own code (`placeFor`), its commits made in them (`commitWork`), its merges done by git as
+ * the pump does them (`fastForward`), and the work folders the pump closes closed (`close`).
+ */
+function replayOn({ boards, scratch, git, directory, placeFor }, problem) {
+  return replay(scratch, problem, {
+    base: directory.base,
+    read: () => boards.readState(scratch.id),
+    act: (action) => boards.act(scratch.id, action),
+    placeFor,
+    commit: commitWork,
+    fastForward: ({ branch, into, held }) => git.fastForward(directory.folder, { branch, into, ...(held ? { allowWorktree: true } : {}) }),
+    close: async (ticketId, keepBranch) => {
+      const closed = await git.close(directory.folder, { boardId: scratch.id, ticketId, keepBranch });
+      if (closed.error) throw new Error(closed.error);
+    },
+  });
+}
+
 /**
  * A problem put on a scratch board and turned into the launch the pump makes for the trained team: the board, its
- * directory made ready, the problem's ticket with what stands above it (`posing`), the place its call works in, made
- * by the pump's own code (board-pump.mjs `callPlaces`: the directory for a team that reads it, a worktree on the
- * ticket's own branch for a team that builds, with the commit's author and trailer), the ticket taken in the team's
- * name, and the run's first message with its context. The board's git runs in the run's own home, with no person's
- * identity: the commits of the work are authored as a board authors them where none is set. `uncommitted(run)` is
- * what the board's tools ask before a verdict of advance, as the pump answers it.
+ * directory made ready, the problem put on it (a ticket created by the person, or a moment replayed, `replayOn`), the
+ * place its call works in, made by the pump's own code (board-pump.mjs `callPlaces`: the directory for a team that
+ * reads it, a worktree on the ticket's own branch for a team that builds, with the commit's author and trailer), the
+ * ticket taken in the team's name, and the run's first message with its context: always a new conversation, since a
+ * recorded moment holds none. The board's git runs in the run's own home, with no person's identity: the commits of
+ * the work are authored as a board authors them where none is set. `uncommitted(run)` is what the board's tools ask
+ * before a verdict of advance, as the pump answers it.
  * Throws the sentence of `arrivalProblem` when the problem does not reach the place.
  */
 async function boardArrival({ home, work, board, arrives, problem, workflow, nodeId }) {
@@ -515,10 +767,6 @@ async function boardArrival({ home, work, board, arrives, problem, workflow, nod
   const git = workspaces({ home, identity: async () => null });
   const ready = await git.prepare(work, { rules: await readRulesTemplate(RULES), make: true });
   if (ready.refusal) throw new Error(ready.refusal);
-  const posed = await poseOn(boards, scratch.id, scratch, arrives, problem);
-  if (posed.refusal) throw new Error(posed.refusal);
-  const reach = reachOf(scratch, posed.state, posed.ticket, { workflow, nodeId });
-  if (reach.problem) throw new Error(reach.problem);
   const places = callPlaces({ workspaces: git, act: (id, action) => boards.act(id, action) });
   const directory = { folder: work, base: ready.base };
   /** Where a call for `item` works, made as the pump makes it, and whether it may commit there. */
@@ -532,6 +780,19 @@ async function boardArrival({ home, work, board, arrives, problem, workflow, nod
     const ticket = state.tickets.find((entry) => entry.id === item.ticket) ?? null;
     return { place: where.place, commits: mayCommit(item, ticket) && places.inWork(scratch.id, where.place.folder) };
   };
+  let posed;
+  if (isMoment(problem)) {
+    posed = await replayOn({ boards, scratch, git, directory, placeFor }, problem);
+    if (posed.refusal) throw new Error(posed.refusal);
+  } else {
+    const made = ticketAct(scratch, arrives, problem);
+    if (made.refusal) throw new Error(made.refusal);
+    const done = await boards.act(scratch.id, made.action);
+    if (done.refusal) throw new Error(done.refusal);
+    posed = { state: done.state, runs: [], ticket: done.state.tickets.at(-1).id };
+  }
+  const reach = posed.ticket ? reachOf(scratch, posed.state, posed.ticket, { workflow, nodeId }) : momentReach(scratch, posed.state, posed.runs, { workflow, nodeId });
+  if (reach.problem) throw new Error(reach.problem);
   const { item } = reach;
   const at = await placeFor(posed.state, item);
   let state = await boards.readState(scratch.id);
@@ -587,9 +848,9 @@ async function nodeEvents(logs, nodeId) {
  * @param {Map<string, object>} [input.trainings]  the trainings that apply (trained-versions.mjs `applyTrainings`)
  * @param {{ training: { id: string, name: string }, version: object } | null} [input.candidate]  a version laid over
  *   the trained agent's own key for the run's model, as a later run with that model applies it; null for the reference
- * @param {{ title: string, text: string, folder: string | null }} input.problem  one problem of a set
- *   (problem-sets.mjs `readProblemSet`)
- * @param {{ on: "message" } | { on: "board", board: string, column: string, type: string }} input.arrives
+ * @param {{ dir?: string, title: string, text: string, folder: string | null, before?: object[] }} input.problem  one
+ *   problem of a set (problem-sets.mjs `readProblemSet`): on a board, a ticket, or a moment when `before` lists one
+ * @param {{ on: "message" } | { on: "board", board: string, column?: string, type?: string }} input.arrives
  * @param {object | null} [input.board]  for a board arrival, the named board as the boards API reads it
  * @param {string} input.folder  the run's folder, `runs/<round>/<problem>/<i>/`
  * @param {{ answer: string, answered: number }} input.person  how the person is played: the set-up's answer to a
@@ -625,10 +886,11 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
 
   // The problem's input: a message, or a ticket on a scratch board.
   const arrival = arrives.on === "board" ? await boardArrival({ home: join(folder, "home"), work: real, board, arrives, problem, workflow, nodeId }) : null;
-  // Where the run works: the directory, or the worktree the board gives a team that builds, where what counts is what
-  // its branch holds over where it was cut.
+  // Where the run works: the directory, or a work folder the board gives the call (a worktree on its ticket's branch,
+  // the worktree of the work it reviews or checks, the folder it merges in), where what counts is what that folder
+  // holds over the head it started from, committed or not.
   const workIn = arrival ? await realpath(arrival.at.place.folder) : real;
-  const cutAt = arrival?.at.place.worktree ? await headOf(workIn) : null;
+  const cutAt = workIn !== real ? await headOf(workIn) : null;
   const before = cutAt ? null : await snapshot(real);
 
   const unanswered = { approvals: 0, questions: 0 };
@@ -861,8 +1123,8 @@ export async function runInPlace({ engine, engineHome, runtime, place, model, re
   const result = { id, ...end, answer: final.text, output: null, failures: [], repairs: 0, unanswered, asked, teamCalls: record, stats: null, trainings: opened, nodes: worked, definitions, definition: definitions[nodeId] ?? null };
   if (!end.counted) return result;
 
-  // What the workflow gave the outside, and the numbers of the run: in the directory, what changed in it; in a
-  // worktree, what its branch holds over where it was cut, and apart what the folder holds beyond its last commit.
+  // What the workflow gave the outside, and the numbers of the run: in the directory, what changed in it; in a work
+  // folder, what its commits hold over the head the call started from, and apart what it holds beyond its last commit.
   const left = cutAt ? await branchWork(workIn, cutAt) : { before, after: await snapshot(real), uncommitted: null };
   const { after } = left;
   const diff = fileChanges(left.before, after);

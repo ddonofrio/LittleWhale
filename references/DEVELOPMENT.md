@@ -6,7 +6,7 @@ How LittleWhale's own reference entries are kept. What an entry is and how it is
 
 An entry LittleWhale carries always matches its workflow and its problem as the repository has them: a training of that workflow and problem takes it. [`web/tests/references.test.mjs`](../web/tests/references.test.mjs), run by `npm test`, fails when one does not, and when an entry does not read or holds anything of the machine it was made on (an absolute path, a local address, a home's path, a provider, a key, a cost, a run's scratch, a definition, a judgement), or keeps more than its note of what a web tool brought from outside, or keeps what only the provider can use (a replay state, a signature, an encrypted payload, a response, request or call id the provider gave).
 
-So a change to a workflow's texts (its nodes or arrows, a harness's swarms, services, MCP servers or per-agent options, a swarm, an agent, a prompt text) or to a problem (its text, its starting files, how its set says it arrives) that an entry depends on refreshes the entry or removes it, in the same change. A change to a harness's own options, such as a value an engine change adds, keeps it.
+So a change to a workflow's texts (its nodes or arrows, a harness's swarms, services, MCP servers or per-agent options, a swarm, an agent, a prompt text) or to a problem (its text, its starting files, how its set says it arrives, and for a moment of a board what happened on the board, the files of its commits included) that an entry depends on refreshes the entry or removes it, in the same change. A change to a harness's own options, such as a value an engine change adds, keeps it.
 
 ## Refreshing an entry
 

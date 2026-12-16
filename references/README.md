@@ -24,7 +24,7 @@ references/
 |---|---|
 | `workflow` | `{id, name}`: the workflow the reference ran |
 | `agentId` | The agent whose place the reference model took; every other agent with no model of its own ran on it too |
-| `problemSet`, `problem` | The set's slug, and `{dir, name, print}`: the problem's folder, its name, and the print of its title, text and starting files |
+| `problemSet`, `problem` | The set's slug, and `{dir, name, print}`: the problem's folder, its name, and the print of its title, text and starting files, and for a moment of a board of what happened on the board (each act, and each commit's files by their bytes, the paths it removes and its message) |
 | `arrives` | How the problem arrived, as its set says |
 | `reading` | The print of what a model reads and may do in the place: the workflow's nodes and arrows, its harnesses' swarms, services, MCP servers and per-agent options, its swarms, its agents and its prompt texts; not the harnesses' own options |
 | `madeBy` | The reference model, `{key, modelId, name, vendor, effort}`: a fact of this measure, never a requirement, and named nowhere but here |

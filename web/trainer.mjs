@@ -32,7 +32,7 @@ import { nodeTools, toolSheets } from "./tool-sheets.mjs";
 import { applyTrainings, toolLibrary, trainingsThatApply } from "./trained-versions.mjs";
 import { guard as guardChange, vocabulary } from "./training-guard.mjs";
 import { anchorAfter, band, better, closingDecision, decidingSide, judgeFlips, markOf, nearnessOf, pooledNoise } from "./training-measure.mjs";
-import { arrivalProblem, placeDefinitions, reasoningEffort, runInPlace } from "./training-place.mjs";
+import { arrivalProblem, momentText, placeDefinitions, reasoningEffort, runInPlace } from "./training-place.mjs";
 import {
   ADJUSTER_SCHEMA,
   MATTERS_SCHEMA,
@@ -512,7 +512,7 @@ export function createTrainer({
       if (!set.problems.some((problem) => (setup.sides[problem.dir] ?? problem.side) === "train")) missing.push("Choose a problem to train on");
       if (workflow && leads) {
         const board = set.arrives.on === "board" ? await readBoard(set.arrives.board) : null;
-        const why = arrivalProblem({ board, arrives: set.arrives, workflow, nodeId: setup.nodeId, problems: set.problems });
+        const why = await arrivalProblem({ board, arrives: set.arrives, workflow, nodeId: setup.nodeId, problems: set.problems });
         if (why) missing.push(`This set does not reach this agent: ${why}`);
       }
     }
@@ -637,13 +637,14 @@ export function createTrainer({
     const dir = trainingDir(home, id);
     const training = await readTraining(home, id, root);
     const set = await readSetFolder(join(dir, "problems"));
+    if (set.problem) throw new Halt(`The training's copy of its problem set does not read: ${set.problem}`);
     const base = join(dir, "base");
     const [workflow, harnesses, swarms, agents, prompts] = await Promise.all(["workflow", "harnesses", "swarms", "agents", "prompts"].map((name) => readJson(join(base, `${name}.json`))));
     const { setup } = training;
-    const all = set.problems.map((problem) => ({ ...problem, side: setup.sides[problem.dir] ?? problem.side }));
+    const board = set.arrives.on === "board" ? await readBoard(set.arrives.board) : null;
+    const all = await Promise.all(set.problems.map(async (problem) => ({ ...problem, side: setup.sides[problem.dir] ?? problem.side, told: await momentText(board, problem, workflow) })));
     const problems = all.filter((problem) => problem.side !== "out");
     const deciding = decidingSide(problems).side;
-    const board = set.arrives.on === "board" ? await readBoard(set.arrives.board) : null;
     return {
       id,
       dir,
@@ -778,9 +779,21 @@ export function createTrainer({
   const runFolder = (ctx, roundNumber, problem, index) => join(ctx.dir, "runs", String(roundNumber), problem.dir, String(index));
   const closingFolder = (ctx, version, problem, index) => join(ctx.dir, "closing", String(version), problem.dir, String(index));
   const versionFolder = (ctx, number) => join(ctx.dir, "versions", String(number));
-  /** A problem as the matters' lister and the judge read it: its title and text, then each ticket above it on its board. */
-  const problemText = (problem) =>
-    [`# ${problem.title}\n\n${problem.text}`, ...(problem.above ?? []).toReversed().map((ticket, index) => [`## ${index === 0 ? "Its parent" : "Above it"} on the board: a ${ticket.type}, "${ticket.title}"`, ticket.text, ...ticket.notes.map((note) => `### A note on it\n\n${note}`)].join("\n\n"))].join("\n\n");
+  /**
+   * A problem as the matters' lister, the judge, the adjuster and the guard read it: its title and text; for a moment
+   * of a board, its title and what the team it wakes is told when it is called (training-place.mjs `momentText`).
+   */
+  const problemText = (problem) => {
+    const told = problem.told ?? null;
+    return told ? `# ${problem.title}\n\n${told}` : `# ${problem.title}\n\n${problem.text}`;
+  };
+
+  /** An entry of a moment as before.json has it: a work entry without what the reader resolved, `files` and `removed` only when it has them. */
+  const writtenEntry = (entry) => {
+    if (entry.type !== "work") return entry;
+    const { folder: _folder, paths: _paths, removed, files, ...written } = entry;
+    return { ...written, ...(files ? { files } : {}), ...(removed.length ? { removed } : {}) };
+  };
 
   /** The trainings that apply to the place's other agents, for a version's run. */
   async function othersIndex() {
@@ -803,7 +816,7 @@ export function createTrainer({
         reasoning,
         trainings: version ? await othersIndex() : new Map(),
         candidate: version ? { training: { id: ctx.id, name: ctx.training.name }, version } : null,
-        problem: { title: problem.title, text: problem.text, folder: problem.folder, above: problem.above ?? [] },
+        problem: { dir: problem.dir, title: problem.title, text: problem.text, folder: problem.folder, before: problem.before ?? [] },
         arrives: ctx.set.arrives,
         board: ctx.board,
         folder,
@@ -1224,7 +1237,8 @@ export function createTrainer({
         const text = await readText(join(ctx.dir, "reference", problem.dir, String(index), "output.md"));
         if (text) outputs.push(text);
       }
-      material.push({ text: problemText(problem), outputs, files: problem.files ?? [] });
+      const committed = (problem.before ?? []).filter((entry) => entry.type === "work").flatMap((entry) => entry.paths);
+      material.push({ text: problemText(problem), outputs, files: [...new Set([...(problem.files ?? []), ...committed])] });
     }
     return material;
   }
@@ -1417,6 +1431,11 @@ export function createTrainer({
       await mkdir(join(to, "folder"), { recursive: true });
       await writeFile(join(to, "problem.md"), `${problemText(problem)}\n`);
       if (problem.folder) await cp(problem.folder, join(to, "folder"), { recursive: true });
+      if (problem.before?.length) {
+        // A moment of a board: what happened on it, as before.json lists it, and the files of each commit it holds.
+        await writeFile(join(to, "before.json"), `${JSON.stringify(problem.before.map(writtenEntry), null, 2)}\n`);
+        for (const entry of problem.before.filter((item) => item.type === "work" && item.folder)) await cp(entry.folder, join(to, ...entry.files.split("/")), { recursive: true });
+      }
       const matters = await readJson(join(ctx.dir, "reference", problem.dir, "matters.json"));
       await writeFile(join(to, "matters.md"), `${matters.map((matter, index) => `${index + 1}. ${matter.text}${matter.in1 && matter.in2 ? "" : " (in one reference run only)"}`).join("\n")}\n`);
       for (const index of [1, 2]) await copyRun(referenceFolder(ctx, problem, index), join(to, `reference-${index}`), { judged: false });
