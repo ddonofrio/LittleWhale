@@ -431,6 +431,35 @@ test("usage is read from the last chunk of a stream that carries one", async (t)
   assert.deepEqual((await summary).usage, { total_tokens: 9 });
 });
 
+test("a Responses stream goes on byte for byte, unseen by stream transforms, and its usage is read from its last event", async (t) => {
+  const usage = { input_tokens: 120, input_tokens_details: { cached_tokens: 100 }, output_tokens: 30, output_tokens_details: { reasoning_tokens: 20 }, total_tokens: 150 };
+  const events = [
+    { type: "response.created", response: { id: "r", status: "in_progress", usage: null } },
+    { type: "response.output_text.delta", output_index: 0, delta: "hi" },
+    { type: "response.completed", response: { id: "r", status: "completed", usage } },
+  ];
+  const raw = events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
+  for (const encoded of [false, true]) {
+    const upstream = await startUpstream(t, (request, response) => {
+      response.writeHead(200, { "content-type": "text/event-stream", ...(encoded ? { "content-encoding": "gzip" } : {}) });
+      response.flushHeaders();
+      response.end(encoded ? gzipSync(raw) : raw);
+    });
+    const { gateway } = await startTestGateway(t);
+    let called = false;
+    const access = gateway.register({ node: "n1", routes: [routeTo(upstream)], transforms: [{ id: "spy", stream() { called = true; return null; } }] });
+    const summary = nextSummary(access);
+    const response = await post(`${access.baseURL("p")}/responses`, { model: "m", stream: true });
+    assert.equal(upstream.requests[0].url, "/v1/responses");
+    assert.equal(upstream.requests[0].headers.authorization, "Bearer sk-real");
+    const body = Buffer.from(await response.arrayBuffer());
+    // fetch decodes a compressed body; either way the runtime reads the provider's own events.
+    assert.equal(body.toString("utf8"), raw);
+    assert.equal(called, false);
+    assert.deepEqual((await summary).usage, usage, encoded ? "gzip" : "identity");
+  }
+});
+
 test("many exchanges of two nodes run at once, each with its own key and transforms", async (t) => {
   const upstream = await startUpstream(t, (request, response) => {
     const body = JSON.parse(request.body);

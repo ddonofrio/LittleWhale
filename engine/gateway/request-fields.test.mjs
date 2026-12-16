@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyRequestFields, droppedText, isChatCompletions, requestFieldsTransform } from "./request-fields.mjs";
+import { applyRequestFields, droppedText, isChatCompletions, isResponses, requestFieldsTransform, requestFormat } from "./request-fields.mjs";
 
-const CHAT = { chatCompletions: true };
+const CHAT = { format: "chat-completions" };
+const RESPONSES = { format: "responses" };
 const tools = () => [{ type: "function", function: { name: "read" } }, { type: "function", function: { name: "write" } }];
 const request = (extra = {}) => ({ model: "m", messages: [{ role: "user", content: "hi" }], tools: tools(), ...extra });
 
@@ -11,6 +12,16 @@ test("only OpenAI-format routes posting to chat/completions carry fields", () =>
   assert.equal(isChatCompletions({ api: "other", path: "/v1/chat/completions" }), true);
   assert.equal(isChatCompletions({ api: "anthropic", path: "/v1/messages" }), false);
   assert.equal(isChatCompletions({ api: "openai", path: "/responses" }), false);
+});
+
+test("an OpenAI or Azure OpenAI route posting to responses is in the Responses format", () => {
+  assert.equal(isResponses({ api: "openai", path: "/responses" }), true);
+  assert.equal(isResponses({ api: "azure", path: "/openai/v1/responses" }), true);
+  assert.equal(isResponses({ api: "openai", path: "/chat/completions" }), false);
+  assert.equal(isResponses({ api: "anthropic", path: "/v1/responses" }), false);
+  assert.equal(requestFormat({ api: "openai", path: "/chat/completions" }), "chat-completions");
+  assert.equal(requestFormat({ api: "openai", path: "/responses" }), "responses");
+  assert.equal(requestFormat({ api: "google", path: "/models/m:streamGenerateContent" }), null);
 });
 
 test("toolChoice sets tool_choice as a word or a named function", () => {
@@ -92,7 +103,7 @@ test("fields this transform does not know are left alone", () => {
 
 test("on a route in another format every well-known field is dropped and the body is unchanged", () => {
   const body = { model: "m", messages: [] };
-  const result = applyRequestFields(body, { toolChoice: "none", sampling: { topK: 1 } }, { chatCompletions: false, api: "anthropic" });
+  const result = applyRequestFields(body, { toolChoice: "none", sampling: { topK: 1 } }, { format: null, api: "anthropic" });
   assert.deepEqual(result.body, { model: "m", messages: [] });
   assert.deepEqual(result.dropped.map((item) => item.reason), [
     'the provider speaks "anthropic", a format the gateway does not rewrite',
@@ -110,4 +121,73 @@ test("the transform applies only when a well-known field is set, and notes each 
   requestFieldsTransform.request(request(), context);
   assert.deepEqual(notes, [droppedText("toolChoice", 'the request offers no tool named "nope"')]);
   assert.equal(notes[0], 'The request field "toolChoice" was not sent: the request offers no tool named "nope".');
+});
+
+/** A Responses request as the runtime's adapter writes one: `input` items, and function tools without a wrapper. */
+const responsesRequest = (extra = {}) => ({
+  model: "m",
+  input: [{ role: "user", content: [{ type: "input_text", text: "hi" }] }],
+  tools: [{ type: "function", name: "read", parameters: {} }, { type: "function", name: "write", parameters: {} }],
+  max_output_tokens: 4096,
+  ...extra,
+});
+
+test("on a Responses request toolChoice names a function without the Chat Completions wrapper", () => {
+  assert.equal(applyRequestFields(responsesRequest(), { toolChoice: "required" }, RESPONSES).body.tool_choice, "required");
+  assert.deepEqual(applyRequestFields(responsesRequest(), { toolChoice: { name: "read" } }, RESPONSES).body.tool_choice, { type: "function", name: "read" });
+  assert.deepEqual(applyRequestFields(responsesRequest(), { toolChoice: { name: "bash" } }, RESPONSES).dropped, [{ field: "toolChoice", reason: 'the request offers no tool named "bash"' }]);
+  assert.deepEqual(applyRequestFields(responsesRequest({ tools: undefined }), { toolChoice: "required" }, RESPONSES).dropped, [{ field: "toolChoice", reason: "the request offers no tools" }]);
+});
+
+test("on a Responses request dropTools removes the tools and the tool choice", () => {
+  const { body } = applyRequestFields(responsesRequest({ tool_choice: "auto", parallel_tool_calls: true }), { dropTools: true }, RESPONSES);
+  assert.equal(body.tools, undefined);
+  assert.equal(body.tool_choice, undefined);
+  assert.equal(body.parallel_tool_calls, undefined);
+});
+
+test("on a Responses request responseFormat is text.format, a JSON schema flattened into it", () => {
+  const schema = { type: "object", properties: { answer: { type: "integer" } }, required: ["answer"] };
+  const { body, dropped } = applyRequestFields(responsesRequest({ text: { verbosity: "low" } }), { responseFormat: { type: "json_schema", json_schema: { name: "structured_output", schema, strict: true } } }, RESPONSES);
+  assert.deepEqual(dropped, []);
+  assert.deepEqual(body.text, { verbosity: "low", format: { type: "json_schema", name: "structured_output", schema, strict: true } });
+  assert.equal(body.response_format, undefined);
+  assert.deepEqual(applyRequestFields(responsesRequest(), { responseFormat: { type: "json_object" } }, RESPONSES).body.text, { format: { type: "json_object" } });
+  assert.deepEqual(applyRequestFields(responsesRequest(), { responseFormat: { type: "json_schema", json_schema: { schema } } }, RESPONSES).dropped, [{ field: "responseFormat", reason: "a json_schema format needs its name" }]);
+});
+
+test("on a Responses request sampling sends temperature and top_p, and drops the settings the format has no field for", () => {
+  const { body, dropped } = applyRequestFields(responsesRequest({ temperature: 1 }), { sampling: { temperature: 0.2, topP: 0.9, topK: 20, presencePenalty: 1 } }, RESPONSES);
+  assert.equal(body.temperature, 0.2);
+  assert.equal(body.top_p, 0.9);
+  assert.equal(body.top_k, undefined);
+  assert.equal(body.presence_penalty, undefined);
+  assert.deepEqual(dropped, [
+    { field: "sampling.topK", reason: "OpenAI's Responses format has no top_k field; it takes temperature and top_p" },
+    { field: "sampling.presencePenalty", reason: "OpenAI's Responses format has no presence_penalty field; it takes temperature and top_p" },
+  ]);
+  assert.equal(applyRequestFields(responsesRequest({ temperature: 1 }), { sampling: { temperature: null } }, RESPONSES).body.temperature, undefined);
+});
+
+test("on a Responses request maxTokens replaces max_output_tokens", () => {
+  assert.equal(applyRequestFields(responsesRequest(), { maxTokens: 512 }, RESPONSES).body.max_output_tokens, 512);
+  assert.equal(applyRequestFields(responsesRequest(), { maxTokens: 512 }, RESPONSES).body.max_tokens, undefined);
+});
+
+test("on a Responses request the fields the format has no place for are dropped, the body unchanged", () => {
+  const { body, dropped } = applyRequestFields(responsesRequest(), { templateArguments: { enable_thinking: false }, stop: "END", prefill: "{" }, RESPONSES);
+  assert.deepEqual(body, responsesRequest());
+  assert.deepEqual(dropped, [
+    { field: "templateArguments", reason: "OpenAI's Responses format has no chat-template arguments" },
+    { field: "stop", reason: "OpenAI's Responses format has no stop sequences" },
+    { field: "prefill", reason: "OpenAI's Responses format has no way to continue an assistant message" },
+  ]);
+});
+
+test("the transform edits a Responses request on the responses path", () => {
+  const notes = [];
+  const context = { api: "openai", path: "/responses", fields: { toolChoice: "required", stop: "END" }, note: (text) => notes.push(text) };
+  const body = requestFieldsTransform.request(responsesRequest(), context);
+  assert.equal(body.tool_choice, "required");
+  assert.deepEqual(notes, [droppedText("stop", "OpenAI's Responses format has no stop sequences")]);
 });

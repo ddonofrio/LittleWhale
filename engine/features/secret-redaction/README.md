@@ -23,7 +23,7 @@ Behaviors: `provider-key-masked`, `key-shape-masked`, `split-output-masked`, `of
 
 - [`rule.mjs`](rule.mjs): the patterns, the masking, a masker for text that arrives in chunks (a credential open at the end of a chunk is held back until the next one), and the masking of a chat request's messages.
 - [`plugin.mjs`](plugin.mjs), at the root: on `tools/post-execute` it masks the patterns' matches in each result's text. It joins the hook without `prepend`, so the features that wrap a result (tool-result-limits, which cuts it and saves it whole inside the environment) see the masked text; the session log holds it masked too.
-- [`gateway.mjs`](gateway.mjs): the provider keys never enter the runtime, so they are masked by a gateway request transform on the host, in every message's text of an OpenAI Chat Completions request, from the gateway's `context.keys`. The model never reads a key; the session log keeps the tool's result as it was, since the key was in the environment the agent read it from.
+- [`gateway.mjs`](gateway.mjs): the provider keys never enter the runtime, so they are masked by a gateway request transform on the host, in every message's text of an OpenAI Chat Completions request, and in the messages' text and tool results' output of an OpenAI Responses request's input, from the gateway's `context.keys`. The model never reads a key; the session log keeps the tool's result as it was, since the key was in the environment the agent read it from.
 
 ## What it took from which project
 
@@ -32,6 +32,6 @@ Unsloth Studio (AGPL-3.0, commit 2453070): the mask, its two patterns (the `unsl
 ## Limits
 
 - The engine streams no tool output to its client, so the chunk masker (`createStreamMasker`) is used by nothing yet; output a command writes in several pieces is masked whole once the result is complete.
-- A provider key is masked in what the model is sent, not in the session log, and only in OpenAI Chat Completions requests; other wire formats pass untouched.
+- A provider key is masked in what the model is sent, not in the session log, and only in OpenAI Chat Completions and Responses requests; other wire formats pass untouched.
 - A file a shell saved its long output to keeps the output unmasked; only the result's text is masked.
 - A credential of a shape no pattern names, other than the provider keys, is not masked.

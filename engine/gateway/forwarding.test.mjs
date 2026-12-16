@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  APIS, downstreamHeaders, isEventStream, isJSONType, modelFromPath, parseGatewayPath, parsesStream, upstreamHeaders, upstreamURL,
+  APIS, downstreamHeaders, isEventStream, isJSONType, modelFromPath, parseGatewayPath, parsesStream, readsStreamUsage, upstreamHeaders, upstreamURL,
 } from "./forwarding.mjs";
 
 test("a gateway path names a token, a route, the rest of the path, and the query", () => {
@@ -75,4 +75,11 @@ test("only OpenAI Chat Completions streams are parsed", () => {
   assert.equal(parsesStream("openai", "/responses"), false);
   assert.equal(parsesStream("other", "/chat/completions"), false);
   assert.equal(parsesStream("anthropic", "/messages"), false);
+});
+
+test("the usage of a Responses stream on a route of OpenAI's protocols is read; other streams passed on are not", () => {
+  assert.equal(readsStreamUsage("openai", "/responses"), true);
+  assert.equal(readsStreamUsage("azure", "/openai/v1/responses"), true);
+  assert.equal(readsStreamUsage("openai", "/chat/completions"), false);
+  assert.equal(readsStreamUsage("anthropic", "/v1/messages"), false);
 });

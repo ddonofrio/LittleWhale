@@ -1,6 +1,7 @@
-// How a step of the scripted model looks on the wire, as OpenAI's Chat Completions API sends it: the chunks of a
-// stream, the body of a completion, the envelope of an error. Plain functions from a step and its request's
-// context to values; sending them is server.mjs's job.
+// How a step of the scripted model looks on the wire, as OpenAI's Chat Completions API sends it (the chunks of a
+// stream, the body of a completion) and as OpenAI's Responses API sends it (the events of a stream, the body of a
+// response), and the envelope of an error. Plain functions from a step and its request's context to values; sending
+// them is server.mjs's job.
 
 /** @typedef {import("./types.mjs").AnswerStep} AnswerStep */
 /** @typedef {import("./types.mjs").RenderContext} RenderContext */
@@ -18,12 +19,13 @@ export function estimateTokens(text) {
 }
 
 /**
- * A request's prompt tokens, estimated from its messages serialized.
+ * A request's prompt tokens, estimated from its messages serialized: a Chat Completions request's `messages`, a
+ * Responses request's `input`.
  * @param {any} body  the request's JSON body
  * @returns {number}
  */
 export function promptTokens(body) {
-  return estimateTokens(JSON.stringify(body?.messages ?? []));
+  return estimateTokens(JSON.stringify(body?.messages ?? body?.input ?? []));
 }
 
 /**
@@ -141,4 +143,114 @@ export function errorOf(step, context) {
  */
 export function envelope(message, type, code) {
   return { error: { message, type, param: null, code } };
+}
+
+/**
+ * The usage a Responses answer reports: `usageOf`'s numbers under the Responses API's names. `prompt_tokens` is
+ * `input_tokens`, `completion_tokens` is `output_tokens`, and their details (`prompt_tokens_details.cached_tokens`,
+ * `completion_tokens_details.reasoning_tokens`) are `input_tokens_details` and `output_tokens_details`; other fields
+ * the step's usage gives are sent as given.
+ * @param {AnswerStep} step
+ * @param {RenderContext} context
+ * @returns {object | null}
+ */
+export function responsesUsageOf(step, context) {
+  const usage = usageOf(step, context);
+  if (!usage) return null;
+  const { prompt_tokens, completion_tokens, total_tokens, prompt_tokens_details, completion_tokens_details, ...rest } = usage;
+  return {
+    ...rest,
+    input_tokens: prompt_tokens,
+    input_tokens_details: { cached_tokens: prompt_tokens_details?.cached_tokens ?? 0 },
+    output_tokens: completion_tokens,
+    output_tokens_details: { reasoning_tokens: completion_tokens_details?.reasoning_tokens ?? 0 },
+    total_tokens,
+  };
+}
+
+/** The id of the Responses answer to request `number`. */
+const responseId = (context) => `resp_scripted_${context.number}`;
+
+/** The items of a Responses answer, in output order: reasoning, the message, then one function call per tool call. */
+function responseItems(step, context) {
+  const items = [];
+  if (step.reasoning) items.push({ type: "reasoning", id: `rs_${context.number}_${items.length}`, summary: [{ type: "summary_text", text: step.reasoning }] });
+  if (step.text || !step.toolCalls.length) {
+    items.push({ type: "message", id: `msg_${context.number}_${items.length}`, role: "assistant", status: "completed", content: [{ type: "output_text", text: step.text, annotations: [] }] });
+  }
+  step.toolCalls.forEach((item, index) => {
+    items.push({ type: "function_call", id: `fc_${context.number}_${items.length}`, call_id: item.id ?? toolCallId(context, index), name: item.name, arguments: item.arguments, status: "completed" });
+  });
+  return items;
+}
+
+/** The status a Responses answer ends with, from the step's finish reason. */
+function responseStatus(step) {
+  if (step.finish === "stop" || step.finish === "tool_calls") return { status: "completed", incomplete_details: null };
+  return { status: "incomplete", incomplete_details: { reason: step.finish === "length" ? "max_output_tokens" : step.finish } };
+}
+
+/** The response object of an answer: in progress with no output, or finished with its items and usage. */
+function responseObject(step, context, finished) {
+  const base = { id: responseId(context), object: "response", created_at: context.created, model: context.model };
+  if (!finished) return { ...base, status: "in_progress", output: [], usage: null };
+  return { ...base, ...responseStatus(step), output: responseItems(step, context), usage: responsesUsageOf(step, context) };
+}
+
+/**
+ * The events a streamed Responses answer sends, in order, each with its `type`: `response.created`; for each output
+ * item, `response.output_item.added`, its deltas (reasoning summary text, output text, or function call arguments,
+ * cut by `chunkSize`) and their `done` events, then `response.output_item.done`; and last `response.completed`, or
+ * `response.incomplete` when the step's finish reason is not `stop` (`length` is `max_output_tokens`), with the
+ * output and the usage.
+ * @param {AnswerStep} step
+ * @param {RenderContext} context
+ * @returns {object[]}
+ */
+export function responsesEvents(step, context) {
+  const events = [{ type: "response.created", response: responseObject(step, context, false) }];
+  responseItems(step, context).forEach((item, output_index) => {
+    if (item.type === "reasoning") {
+      const text = item.summary[0].text;
+      events.push({ type: "response.output_item.added", output_index, item: { ...item, summary: [] } });
+      events.push({ type: "response.reasoning_summary_part.added", item_id: item.id, output_index, summary_index: 0, part: { type: "summary_text", text: "" } });
+      for (const delta of pieces(text, step.chunkSize)) events.push({ type: "response.reasoning_summary_text.delta", item_id: item.id, output_index, summary_index: 0, delta });
+      events.push({ type: "response.reasoning_summary_text.done", item_id: item.id, output_index, summary_index: 0, text });
+    } else if (item.type === "message") {
+      const { text } = item.content[0];
+      events.push({ type: "response.output_item.added", output_index, item: { ...item, status: "in_progress", content: [] } });
+      events.push({ type: "response.content_part.added", item_id: item.id, output_index, content_index: 0, part: { type: "output_text", text: "", annotations: [] } });
+      for (const delta of pieces(text, step.chunkSize)) events.push({ type: "response.output_text.delta", item_id: item.id, output_index, content_index: 0, delta });
+      events.push({ type: "response.output_text.done", item_id: item.id, output_index, content_index: 0, text });
+      events.push({ type: "response.content_part.done", item_id: item.id, output_index, content_index: 0, part: item.content[0] });
+    } else {
+      events.push({ type: "response.output_item.added", output_index, item: { ...item, arguments: "", status: "in_progress" } });
+      for (const delta of pieces(item.arguments, step.chunkSize)) events.push({ type: "response.function_call_arguments.delta", item_id: item.id, output_index, delta });
+      events.push({ type: "response.function_call_arguments.done", item_id: item.id, output_index, arguments: item.arguments });
+    }
+    events.push({ type: "response.output_item.done", output_index, item });
+  });
+  const response = responseObject(step, context, true);
+  events.push({ type: response.status === "completed" ? "response.completed" : "response.incomplete", response });
+  return events.map((event, index) => ({ ...event, sequence_number: index }));
+}
+
+/**
+ * The events a stalled Responses stream sends: the first `afterChunks` events of its answer, never the last one.
+ * @param {import("./types.mjs").StallStep} step
+ * @param {RenderContext} context
+ * @returns {object[]}
+ */
+export function responsesStallEvents(step, context) {
+  return responsesEvents(step.from, context).slice(0, -1).slice(0, step.afterChunks);
+}
+
+/**
+ * The body of a non-streamed Responses answer: one `response` with the whole output and the usage.
+ * @param {AnswerStep} step
+ * @param {RenderContext} context
+ * @returns {object}
+ */
+export function responseOf(step, context) {
+  return responseObject(step, context, true);
 }

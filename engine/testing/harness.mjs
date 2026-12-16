@@ -263,11 +263,12 @@ async function openHarness(t, spec, { definition, secrets, mounts, model }) {
  *   `routes`, `client`, `mcpServers`, `services` (by id, each on the scripted provider with the model `<id>` unless it says
  *   otherwise), `endpoints` (the scripted model's answers of its other endpoints, such as embeddings), `secrets` (besides
  *   the provider's key), `files`, `features`, `families`, `answer(request, h)`, `onExhausted`, `clock` (the engine's, which
- *   times its schedules), and `providerURL(baseURL)`, which returns the address the provider is reached at instead of
- *   the scripted model's own, such as a proxy's
+ *   times its schedules), `providerURL(baseURL)`, which returns the address the provider is reached at instead of
+ *   the scripted model's own, such as a proxy's, and `providerKind`, the kind of the scripted provider (`custom` by
+ *   default; `openai` makes it OpenAI's own API, called on the Responses route)
  */
 export async function harness(t, spec = {}) {
-  const definition = buildDefinition(spec, { id: SCRIPTED.provider, kind: "custom", api: "openai", baseURL: "" });
+  const definition = buildDefinition(spec, { id: SCRIPTED.provider, kind: spec.providerKind ?? "custom", api: "openai", baseURL: "" });
   const mounts = mountsOf(spec, definition);
   const model = await startScriptedModel({ models: scriptedModels(spec, definition.agents.map((agent) => agent.id)), routes: spec.routes ?? [], apiKey: SCRIPTED.key, onExhausted: spec.onExhausted, ...(spec.endpoints ? { endpoints: spec.endpoints } : {}) });
   definition.providers[0].baseURL = spec.providerURL ? spec.providerURL(model.baseURL) : model.baseURL;

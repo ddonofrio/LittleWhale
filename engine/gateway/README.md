@@ -85,7 +85,7 @@ A label that cannot be read is left out, and the summary's `malformedLabels` nam
 - Transforms run in the order given: for the request, for the JSON answer, and for each chunk. A chunk one transform returns goes through the transforms after it; what a transform's `end` returns goes through the transforms after it before their own `end`.
 - `request`, `response`, and `chunk` may change what they are given in place and return nothing: `undefined` means "the value I was given". `null` from `chunk` holds the chunk back.
 - Each call gets a copy. A transform that throws is logged, listed in the summary's `transformErrors` with the phase (`applies`, `request`, `response`, `stream`, `chunk`, or `end`), and left out for the rest of the exchange; the value it was given goes on unchanged.
-- Stream transforms see only answers the gateway parses: route `api: "openai"`, a path ending in `/chat/completions`, a 2xx `text/event-stream` answer. Response transforms see only 2xx JSON answers. Everything else passes untouched.
+- Stream transforms see only answers the gateway parses: route `api: "openai"`, a path ending in `/chat/completions`, a 2xx `text/event-stream` answer. Response transforms see only 2xx JSON answers. Everything else passes untouched; of an OpenAI Responses stream (a path ending in `/responses` on a route of `api` `openai`, `other`, or `azure`) the gateway reads only the usage, from the event that carries the finished response.
 
 A worked example: a transform that moves a thought a small model left in its text, `<think>…</think>`, to the reasoning field of a streamed answer. It holds the text back while a thought is open and sends what it held when the thought closes or the stream ends.
 
@@ -133,7 +133,7 @@ export const thinkTags = {
 
 ### Request fields
 
-Features set fields of an agent's next model request with `littlewhale.request(agent, fields)` ([runtime](../runtime/README.md)); they reach transforms as `context.fields`. The transform [`request-fields.mjs`](request-fields.mjs), which compile mounts first for every node, applies the well-known ones to an OpenAI Chat Completions request:
+Features set fields of an agent's next model request with `littlewhale.request(agent, fields)` ([runtime](../runtime/README.md)); they reach transforms as `context.fields`. The transform [`request-fields.mjs`](request-fields.mjs), which compile mounts first for every node, applies the well-known ones to an OpenAI Chat Completions request (a route of `api` `openai` or `other` posting to `chat/completions`):
 
 | Field | Value | On the wire |
 |---|---|---|
@@ -146,7 +146,18 @@ Features set fields of an agent's next model request with `littlewhale.request(a
 | `prefill` | a string | a last assistant message holding it, with `continue_final_message: true` and `add_generation_prompt: false` |
 | `maxTokens` | a whole number, 1 or more | the reply's limit, in `max_completion_tokens` when the request uses that name, else `max_tokens`; it replaces the limit the runtime's adapter wrote |
 
-Fields set for one request merge in the order set: a key set again replaces the earlier value and objects merge one level deep, so `sampling` and `templateArguments` from two features combine. A field the route's format cannot carry (any route that is not Chat Completions), and a value the transform cannot use, is left out, and a note says which and why: `The request field "toolChoice" was not sent: the request offers no tools.` Other fields are left to the transforms that read them.
+On an OpenAI Responses request (a route of `api` `openai`, `other`, or `azure` posting to `responses`; OpenAI's own API is called there, [compile](../compile/README.md)) the same fields mean the same thing in that format's own fields:
+
+| Field | On the wire |
+|---|---|
+| `toolChoice` | `tool_choice`: a word, or `{ type: "function", name }`; dropped as above |
+| `dropTools` | removes `tools`, `tool_choice`, `parallel_tool_calls` |
+| `responseFormat` | `text.format`: `{ type }`, or `{ type: "json_schema", name, schema, description?, strict? }` from the `json_schema` object, beside any other key of `text` |
+| `sampling` | `temperature` and `top_p`; `topK`, `minP`, `presencePenalty`, `frequencyPenalty`, and `repetitionPenalty` are dropped, as the format has no field for them |
+| `maxTokens` | `max_output_tokens` |
+| `templateArguments`, `stop`, `prefill` | dropped: the format has no chat-template arguments, no stop sequences, and no way to continue an assistant message |
+
+Fields set for one request merge in the order set: a key set again replaces the earlier value and objects merge one level deep, so `sampling` and `templateArguments` from two features combine. A field the route's format cannot carry (any route that is neither Chat Completions nor Responses, and the fields above on Responses), and a value the transform cannot use, is left out, and a note says which and why: `The request field "toolChoice" was not sent: the request offers no tools.` Other fields are left to the transforms that read them.
 
 ### Probe
 
@@ -163,7 +174,7 @@ Fields set for one request merge in the order set: a key set again replaces the 
   aborted,          // the runtime dropped the connection before the answer ended
   timeout,          // "first-byte", "idle", or null
   closed,           // ended because its node or the gateway closed
-  usage,            // the provider's `usage` (or `usageMetadata`): from the last chunk carrying one, or the JSON answer; null otherwise
+  usage,            // the provider's `usage` (or `usageMetadata`): from the last chunk carrying one (`response.usage` of a Responses stream's last event), or the JSON answer; null otherwise
   malformedLabels,  // label headers that could not be read
   transformErrors,  // [{ transform, phase, message }]
   notes,            // sentences transforms noted for the user, each once
@@ -182,16 +193,17 @@ An unknown token gets no summary: no node owns it.
 | [`transforms.mjs`](transforms.mjs) | Runs a node's transforms over one exchange |
 | [`labels.mjs`](labels.mjs) | Reads the `x-littlewhale-*` labels |
 | [`sse.mjs`](sse.mjs) | Server-sent events reader and writer, shared with other modules |
-| [`request-fields.mjs`](request-fields.mjs) | The well-known request fields, applied to a Chat Completions request |
+| [`request-fields.mjs`](request-fields.mjs) | The well-known request fields, applied to a Chat Completions or a Responses request |
 | [`probe.mjs`](probe.mjs) | Whether a provider's host accepts a connection |
 | [`errors.mjs`](errors.mjs) | The gateway's own errors and their texts |
 | [`types.mjs`](types.mjs) | Shared JSDoc types |
+| [`e2e/`](e2e/) | End-to-end tests of OpenAI's own API on its Responses route, through the real runtime and the scripted model |
 
 **Forwarding.** `/<token>/<route id>/<rest>?<query>` goes to `<baseURL>/<rest>?<query>`, with the same method and the query as it was sent; a query of the base URL's own (Azure's `api-version`) comes first. Headers go on except hop-by-hop ones (and those the `connection` header names), `expect`, `host`, `content-length`, the credentials `authorization`, `x-api-key`, `api-key`, `x-goog-api-key`, and every `x-littlewhale-*` header; then the route's `headers`, then its key. Requests are sent with Node's `http` and `https` modules through the gateway's own keep-alive agents.
 
 **Bodies.** A JSON request body (`application/json` or `+json`) is read whole, its `model` read, and, when a request transform applies, written again with a new length; otherwise the bytes go as they came. Any other body is piped to the provider with its own length, never held in memory.
 
-**Answers.** The status and headers come back without hop-by-hop headers. A JSON answer is read whole (decoded when compressed) to read its usage and run response transforms; unchanged, its original bytes and headers go back; rewritten, it loses `content-encoding` and gets a new `content-length`. A parsed stream (see Transforms) is decoded, read with [`sse.mjs`](sse.mjs), and written again: comments as they came, each JSON `data:` through the stream transforms, an event with another name or non-JSON data as it came, and `data: [DONE]` last, whether the provider sent it or not. Every other answer is piped byte for byte. The response head is written when the first byte of the body arrives.
+**Answers.** The status and headers come back without hop-by-hop headers. A JSON answer is read whole (decoded when compressed) to read its usage and run response transforms; unchanged, its original bytes and headers go back; rewritten, it loses `content-encoding` and gets a new `content-length`. A parsed stream (see Transforms) is decoded, read with [`sse.mjs`](sse.mjs), and written again: comments as they came, each JSON `data:` through the stream transforms, an event with another name or non-JSON data as it came, and `data: [DONE]` last, whether the provider sent it or not. Every other answer is piped byte for byte; an OpenAI Responses stream is also decoded and read beside it, for its usage only. The response head is written when the first byte of the body arrives.
 
 **Errors.** The gateway's own errors use OpenAI's envelope `{ error: { message, type, code } }`: 401 `littlewhale_unknown_node`, 404 `littlewhale_unknown_route`, 502 `upstream_unreachable`, 504 `littlewhale_timeout`, 503 `littlewhale_closed`. A provider's error status and body pass through untouched.
 
@@ -203,7 +215,7 @@ Nothing is ported. The event-stream parsing follows the WHATWG HTML standard's "
 
 ## Limits
 
-- Only OpenAI Chat Completions streams are parsed. Anthropic, Gemini, and OpenAI Responses streams are piped untouched, and their usage is not read.
+- Only OpenAI Chat Completions streams are parsed. Anthropic, Gemini, and OpenAI Responses streams are piped untouched, so no stream transform sees them; the usage of a Responses stream is read, that of Anthropic and Gemini streams is not.
 - A JSON answer is held in memory whole before it goes back, so the runtime sees none of it until it ends.
 - A stream transform that throws loses the chunks it was holding back.
 - A content encoding the gateway cannot decode leaves that answer unparsed and untransformed.

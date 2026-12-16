@@ -41,3 +41,22 @@ test("the readers take a body with no messages", () => {
   assert.deepEqual(toolResults({ body: "text" }), []);
   assert.equal(systemText({ body: {} }), "");
 });
+
+test("the readers read a Responses request's input and its function tools", () => {
+  const responses = {
+    body: {
+      input: [
+        { role: "developer", content: "You are Coder." },
+        { role: "user", content: [{ type: "input_text", text: "First." }] },
+        { type: "function_call", call_id: "c1", name: "read", arguments: "{}" },
+        { type: "function_call_output", call_id: "c1", output: "file text" },
+        { role: "user", content: [{ type: "input_text", text: "Second" }, { type: "input_image", image_url: "data:" }] },
+      ],
+      tools: [{ type: "function", name: "read" }, { type: "function", name: "write" }],
+    },
+  };
+  assert.equal(lastUserText(responses), "Second");
+  assert.equal(systemText(responses), "You are Coder.");
+  assert.deepEqual(toolResults(responses), [{ id: "c1", text: "file text" }]);
+  assert.deepEqual(toolNames(responses), ["read", "write"]);
+});

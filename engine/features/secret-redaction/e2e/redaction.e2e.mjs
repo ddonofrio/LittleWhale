@@ -1,5 +1,5 @@
 // The secret-redaction feature through the public API: the run's provider key read from a file, a key shape a shell
-// prints, a key printed in two writes, and masking off.
+// prints, a key printed in two writes, masking off, and the key masked on OpenAI's Responses route.
 import assert from "node:assert/strict";
 import { call, covers, harness, say, SCRIPTED, test, toolResults } from "../../../testing/index.mjs";
 import { KEY_MASKED_NOTE } from "../gateway.mjs";
@@ -27,6 +27,22 @@ test("a file holding the run's provider key reaches the model with [redacted] in
   assert.match(sent, /api_key = \[redacted\]/);
   assert.ok(!sent.includes(SCRIPTED.key));
   assert.ok(h.eventsOf("notice").some((event) => JSON.stringify(event).includes(KEY_MASKED_NOTE)));
+});
+
+test("on OpenAI's Responses route the provider key a tool result holds is masked too", async (t) => {
+  const h = await harness(t, {
+    providerKind: "openai",
+    features: FEATURES,
+    agents: [{ tools: ["read"] }],
+    options: { "secret-redaction": { redactSecrets: true, redactPatterns: [] } },
+    files: { "config.txt": `api_key = ${SCRIPTED.key}\n` },
+    script: [call("read", { file_path: "config.txt" }), say("Read it.")],
+  });
+  await h.send("Read the config.");
+  assert.equal(h.requests().at(-1).path, "/v1/responses");
+  const sent = sentResult(h);
+  assert.match(sent, /api_key = \[redacted\]/);
+  assert.ok(!JSON.stringify(h.requests().at(-1).body).includes(SCRIPTED.key));
 });
 
 test("a shell command printing a GitHub token has it masked in its result", { skip: process.platform === "win32" }, async (t) => {

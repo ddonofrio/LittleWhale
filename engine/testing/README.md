@@ -69,6 +69,7 @@ test("a read outside the environment is refused by the environment rule", async 
 | `script` | The first agent's script, or `{ "<agent id>": script }` |
 | `routes`, `onExhausted` | Passed to the scripted model |
 | `providerURL(baseURL)` | The address the provider is reached at, given the scripted model's own: a proxy in front of it, to make the provider unreachable and bring it back |
+| `providerKind` | The kind of the scripted provider: `custom` (OpenAI-compatible, on Chat Completions) by default; a kind of the provider table, such as `openai`, to run the route that kind takes (OpenAI's own API is called on Responses) |
 | `client` | What the node's client answers: `{ approvals, questions }`, and the tools it runs (`tools`) |
 | `mcpServers` | The definition's MCP servers; agents name theirs in `mcpServers` |
 | `services` | The definition's services, by id, each on the scripted provider with the model `<id>` unless it names another (`servicesOf`): `services: { embeddings: {} }`. A live harness gives `embeddings` the live embeddings model |

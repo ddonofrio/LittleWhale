@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GATEWAY_KEY_ENV, gatewayRoutes, reasoningEfforts, routeName, runtimeRoutes, serviceRoutes } from "./providers.mjs";
+import { GATEWAY_KEY_ENV, PROVIDER_KINDS, gatewayRoutes, reasoningEfforts, routeName, runtimeRoutes, serviceRoutes, wireOf } from "./providers.mjs";
 
 /** A catalog that knows openrouter's `known/chat` (OpenAI-compatible) and `known/claude` (Anthropic). */
 const catalog = (kind) => (kind === "openrouter" ? new Map([["known/chat", "openai-completions"], ["known/claude", "anthropic-messages"]]) : null);
@@ -105,4 +105,29 @@ test("a provider outside the catalog lists its models with what the definition s
     api: "openai-completions",
     models: [{ id: "lead", name: "Lead", contextWindow: 32000, maxTokens: 4096, input: ["text", "image"] }],
   });
+});
+
+test("a provider of the openai kind is called on the Responses route; every other OpenAI-compatible kind and a custom one on Chat Completions", () => {
+  assert.equal(wireOf({ kind: "openai", api: "openai" }), "openai-responses");
+  assert.equal(wireOf({ kind: "custom", api: "openai" }), "openai-completions");
+  assert.equal(wireOf({ kind: "azure", api: "azure" }), "azure-openai-responses");
+  assert.equal(wireOf({ kind: "anthropic", api: "anthropic" }), "anthropic-messages");
+  for (const [kind, entry] of Object.entries(PROVIDER_KINDS)) {
+    if (entry.api === "openai" && kind !== "openai") assert.equal(wireOf({ kind, api: "openai" }), "openai-completions", kind);
+  }
+});
+
+test("an openai provider's route names the Responses protocol, so an uncatalogued model is served beside catalogued ones", () => {
+  // The installed catalog serves every OpenAI model on Responses.
+  const openaiCatalog = (kind) => (kind === "openai" ? new Map([["known-model", "openai-responses"]]) : null);
+  const def = definition([{ id: "oa", kind: "openai", api: "openai", baseURL: "" }], [["oa", "known-model"], ["oa", "new-model", { efforts: ["none", "low", "high"] }]]);
+  const { routes, notes } = runtimeRoutes(def, { baseURLs: { oa: "http://g/oa" }, catalog: openaiCatalog });
+  assert.deepEqual(notes, []);
+  assert.equal(routes.openai.api, "openai-responses");
+  assert.deepEqual(routes.openai.models, [
+    { id: "known-model", input: ["text"] },
+    { id: "new-model", input: ["text"], reasoningEfforts: { off: null, low: "low", high: "high" } },
+  ]);
+  // The gateway still sends the key as OpenAI's bearer key.
+  assert.deepEqual(gatewayRoutes(def).routes, [{ id: "oa", api: "openai", baseURL: "https://api.openai.com/v1" }]);
 });

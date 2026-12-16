@@ -409,3 +409,21 @@ test("close ends the streams that still hang", async () => {
   await model.close();
   assert.ok((await reading) instanceof Error);
 });
+
+test("the server answers OpenAI's Responses API with named events and records the request with the model's", async () => {
+  await withModel({ models: { lead: { script: [call("read", { path: "a" }), say("Done.")] } } }, async (model) => {
+    const ask = () => fetch(`${model.baseURL}/responses`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "lead", input: [{ role: "user", content: "Hi" }], stream: true }) });
+    const first = await (await ask()).text();
+    assert.match(first, /^event: response\.created\ndata: /);
+    assert.equal(first.includes("[DONE]"), false);
+    const events = first.split("\n\n").filter(Boolean).map((block) => JSON.parse(block.split("\n").find((line) => line.startsWith("data: ")).slice(6)));
+    assert.equal(events.find((event) => event.type === "response.output_item.done").item.name, "read");
+    assert.equal(events.at(-1).type, "response.completed");
+    const second = await (await fetch(`${model.baseURL}/responses`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "lead", input: "Hi" }) })).json();
+    assert.equal(second.object, "response");
+    assert.equal(second.output[0].content[0].text, "Done.");
+    assert.deepEqual(model.requestsFor("lead").map((request) => request.path), ["/v1/responses", "/v1/responses"]);
+    assert.equal(lastUserText(model.requestsFor("lead")[1]), "Hi");
+    model.assertDone();
+  });
+});

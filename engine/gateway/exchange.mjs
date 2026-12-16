@@ -12,7 +12,7 @@ import { finished } from "node:stream/promises";
 import zlib from "node:zlib";
 import { closed, firstByteTimeout, idleTimeout, unreachable } from "./errors.mjs";
 import {
-  downstreamHeaders, isEventStream, isJSONType, modelFromPath, parsesStream, upstreamHeaders, upstreamURL,
+  downstreamHeaders, isEventStream, isJSONType, modelFromPath, parsesStream, readsStreamUsage, upstreamHeaders, upstreamURL,
 } from "./forwarding.mjs";
 import { readLabels } from "./labels.mjs";
 import { DONE, createEventReader, formatComment, formatData, formatEvent } from "./sse.mjs";
@@ -36,6 +36,44 @@ function decoderOf(encoding) {
   const name = (encoding ?? "").trim().toLowerCase();
   if (!name || name === "identity") return "identity";
   return DECODERS[name] ?? null;
+}
+
+/**
+ * A reader of the usage in a stream that goes on untouched: fed the raw bytes as they pass, it decodes them, reads
+ * the events, and calls `found` with the usage of each event that carries one, its own (`usage`) or its response's
+ * (`response.usage`, as OpenAI's Responses stream sends it in its last event).
+ * @param {"identity" | { stream: () => import("node:stream").Transform }} decoder
+ * @param {(usage: object) => void} found
+ * @returns {{ push: (chunk: Buffer) => void, end: () => Promise<void> }}
+ */
+function usageTap(decoder, found) {
+  const reader = createEventReader();
+  const read = (items) => {
+    for (const item of items) {
+      if (item.type !== "event") continue;
+      let payload;
+      try {
+        payload = JSON.parse(item.data);
+      } catch {
+        continue;
+      }
+      const usage = payload?.usage ?? payload?.response?.usage;
+      if (usage && typeof usage === "object") found(usage);
+    }
+  };
+  if (decoder === "identity") return { push: (chunk) => read(reader.push(chunk)), end: async () => read(reader.end()) };
+  const decoding = decoder.stream();
+  decoding.on("data", (piece) => read(reader.push(piece)));
+  // A stream the gateway cannot decode is still passed on; only its usage goes unread.
+  decoding.on("error", () => {});
+  return {
+    push: (chunk) => decoding.write(chunk),
+    end: async () => {
+      decoding.end();
+      await finished(decoding).catch(() => {});
+      read(reader.end());
+    },
+  };
 }
 
 /** Whether a request carries a body. */
@@ -293,10 +331,13 @@ export function openExchange({ request, response, node, route, target, agents, l
     }
 
     const passed = downstreamHeaders(incoming, { rewritten: false });
+    const tap = streaming && ok && decoder !== null && readsStreamUsage(route.api, path) ? usageTap(decoder, (usage) => (summary.usage = usage)) : null;
     for await (const chunk of rawChunks()) {
       if (!headSent) writeHead(status, passed);
       await write(chunk);
+      tap?.push(chunk);
     }
+    await tap?.end();
     if (!headSent) writeHead(status, passed);
     response.end();
   }

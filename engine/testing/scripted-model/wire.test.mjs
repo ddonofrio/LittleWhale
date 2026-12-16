@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { call, callRaw, calls, fail, hang, overflow, rateLimit, say } from "./steps.mjs";
-import { completionOf, errorOf, promptTokens, stallChunks, streamChunks, usageOf } from "./wire.mjs";
+import { completionOf, errorOf, promptTokens, responseOf, responsesEvents, responsesStallEvents, responsesUsageOf, stallChunks, streamChunks, usageOf } from "./wire.mjs";
 
 const context = { number: 3, model: "lead", created: 1700000000, promptTokens: 10, contextWindow: 32000 };
 const chunk = (delta, finish = null) => ({
@@ -100,4 +100,48 @@ test("a stall sends the first chunks of its answer and never the finishing one",
   const two = stallChunks(hang({ afterChunks: 2, from: say("abcdef", { chunkSize: 2 }) }), context);
   assert.deepEqual(two.map((item) => item.choices[0].delta.content), ["ab", "cd"]);
   assert.equal(stallChunks(hang({ afterChunks: 99, from: say("ab") }), context).length, 1);
+});
+
+test("a Responses request's prompt tokens are its input serialized", () => {
+  const input = [{ role: "user", content: [{ type: "input_text", text: "hello" }] }];
+  assert.equal(promptTokens({ input }), Math.ceil(JSON.stringify(input).length / 4));
+});
+
+test("a Responses answer reports the usage under the Responses names", () => {
+  assert.deepEqual(responsesUsageOf(say("x", { usage: { prompt_tokens: 100, completion_tokens: 30, prompt_tokens_details: { cached_tokens: 60 }, completion_tokens_details: { reasoning_tokens: 20 } } }), context), {
+    input_tokens: 100, input_tokens_details: { cached_tokens: 60 }, output_tokens: 30, output_tokens_details: { reasoning_tokens: 20 }, total_tokens: 130,
+  });
+  assert.equal(responsesUsageOf(say("x", { usage: false }), context), null);
+});
+
+test("a streamed Responses answer: reasoning summary, text, and function calls as output items, then the completed response", () => {
+  const events = responsesEvents(say("Hi there", { reasoning: "think", chunkSize: 4 }), context);
+  assert.deepEqual(events.map((event) => event.type), [
+    "response.created",
+    "response.output_item.added", "response.reasoning_summary_part.added", "response.reasoning_summary_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done", "response.output_item.done",
+    "response.output_item.added", "response.content_part.added", "response.output_text.delta", "response.output_text.delta", "response.output_text.done", "response.content_part.done", "response.output_item.done",
+    "response.completed",
+  ]);
+  assert.deepEqual(events.filter((event) => event.type === "response.output_text.delta").map((event) => event.delta), ["Hi t", "here"]);
+  assert.deepEqual(events.map((event) => event.sequence_number), events.map((_, index) => index));
+  const done = events.at(-1).response;
+  assert.equal(done.status, "completed");
+  assert.deepEqual(done.output.map((item) => item.type), ["reasoning", "message"]);
+  assert.equal(done.usage.input_tokens, 10);
+
+  const called = responsesEvents(call("read", { path: "a" }), context);
+  const item = called.find((event) => event.type === "response.output_item.done").item;
+  assert.deepEqual(item, { type: "function_call", id: "fc_3_0", call_id: "call_3_0", name: "read", arguments: '{"path":"a"}', status: "completed" });
+  assert.equal(called.find((event) => event.type === "response.function_call_arguments.done").arguments, '{"path":"a"}');
+  assert.equal(called.some((event) => event.type === "response.output_text.delta"), false);
+});
+
+test("a Responses answer cut by the output limit ends incomplete, and a stall never sends the end", () => {
+  const cut = responsesEvents(say("Hi", { finish: "length" }), context).at(-1);
+  assert.equal(cut.type, "response.incomplete");
+  assert.deepEqual(cut.response.incomplete_details, { reason: "max_output_tokens" });
+  const stalled = responsesStallEvents(hang({ afterChunks: 2 }), context);
+  assert.equal(stalled.length, 2);
+  assert.equal(stalled.some((event) => event.type === "response.completed"), false);
+  assert.deepEqual(responseOf(say("Hi"), context).output[0].content[0], { type: "output_text", text: "Hi", annotations: [] });
 });

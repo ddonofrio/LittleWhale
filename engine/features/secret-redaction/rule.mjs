@@ -152,9 +152,13 @@ export function createStreamMasker(masks) {
   };
 }
 
+/** The parts of a message that hold text: Chat Completions' `text`, Responses' `input_text` and `output_text`. */
+const TEXT_PARTS = new Set(["text", "input_text", "output_text"]);
+
 /**
- * An OpenAI Chat Completions request body with the literals masked in every message's text, in place.
- * @param {{ messages?: { content?: unknown }[] }} body
+ * A request body with the literals masked in place, in every message's text: the `messages` of an OpenAI Chat
+ * Completions request, and the `input` items of an OpenAI Responses request (a message's text, a tool result's output). Other formats are left as they are.
+ * @param {{ messages?: { content?: unknown }[], input?: unknown }} body
  * @param {string[]} literals
  * @returns {number}  how many were masked
  */
@@ -165,11 +169,18 @@ export function redactMessages(body, literals) {
     count += out.count;
     return out.text;
   };
-  for (const message of Array.isArray(body?.messages) ? body.messages : []) {
-    if (typeof message?.content === "string") message.content = mask(message.content);
-    else if (Array.isArray(message?.content)) {
-      for (const part of message.content) if (part?.type === "text" && typeof part.text === "string") part.text = mask(part.text);
+  /** A content in place: a string, or the text parts of a list of parts. */
+  const content = (holder, key) => {
+    if (typeof holder[key] === "string") holder[key] = mask(holder[key]);
+    else if (Array.isArray(holder[key])) {
+      for (const part of holder[key]) if (TEXT_PARTS.has(part?.type) && typeof part.text === "string") part.text = mask(part.text);
     }
+  };
+  for (const message of Array.isArray(body?.messages) ? body.messages : []) if (message) content(message, "content");
+  for (const item of Array.isArray(body?.input) ? body.input : []) {
+    if (!item || typeof item !== "object") continue;
+    if (item.type === "function_call_output") content(item, "output");
+    else if (item.type === undefined || item.type === "message") content(item, "content");
   }
   return count;
 }

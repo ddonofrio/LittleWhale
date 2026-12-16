@@ -1,12 +1,15 @@
-// The scripted model's HTTP server: a local OpenAI-compatible endpoint whose every answer a test decides. It reads
-// requests, records them, asks the script (script.mjs) for the step that answers, and sends what wire.mjs renders.
+// The scripted model's HTTP server: a local OpenAI-compatible endpoint whose every answer a test decides, on Chat
+// Completions and on Responses. It reads requests, records them, asks the script (script.mjs) for the step that
+// answers, and sends what wire.mjs renders.
 // It listens on 127.0.0.1 on a port the system picks and serves several requests at once. It decides nothing
 // about what to answer; the script does.
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { embeddingsAnswer, imagesAnswer, speechAudio, transcriptionAnswer, videosAnswer } from "./endpoints.mjs";
 import { createScript } from "./script.mjs";
-import { completionOf, envelope, errorOf, promptTokens, stallChunks, streamChunks } from "./wire.mjs";
+import {
+  completionOf, envelope, errorOf, promptTokens, responseOf, responsesEvents, responsesStallEvents, stallChunks, streamChunks,
+} from "./wire.mjs";
 
 /** @typedef {import("./types.mjs").RecordedRequest} RecordedRequest */
 /** @typedef {import("./types.mjs").EndpointResponse} EndpointResponse */
@@ -18,6 +21,9 @@ const ENDPOINTS = {
   "/v1/audio/speech": { option: "speech", answer: () => speechAudio(), binaryType: "audio/wav" },
   "/v1/audio/transcriptions": { option: "transcriptions", answer: () => transcriptionAnswer() },
 };
+
+/** The paths a model answers on, by the format of their requests. */
+const CHAT_PATHS = { "/v1/chat/completions": "chat", "/v1/responses": "responses" };
 
 /** The paths of the video jobs API: `/v1/videos`, `/v1/videos/{id}`, `/v1/videos/{id}/content`. */
 const VIDEO_PATH = /^\/v1\/videos(\/[^/]+(\/content)?)?$/;
@@ -72,30 +78,37 @@ export async function startScriptedModel({ models, routes = [], onExhausted = "e
     sendJson(response, 500, envelope(error, "scripted_model_error", "unscripted"));
   }
 
-  /** Write SSE payloads one by one, `delayMs` apart, until they end or the connection does. */
-  async function writeEvents(response, items, delayMs) {
+  /**
+   * Write SSE payloads one by one, `delayMs` apart, until they end or the connection does. With `named`, an object
+   * with a `type` goes under an `event:` line of that name, as the Responses API sends its events.
+   */
+  async function writeEvents(response, items, delayMs, named = false) {
     for (const [index, item] of items.entries()) {
       if (response.destroyed) return;
       if (index > 0 && delayMs) await sleep(delayMs);
       if (response.destroyed) return;
-      await new Promise((resolve) => response.write(`data: ${typeof item === "string" ? item : JSON.stringify(item)}\n\n`, resolve));
+      const name = named && typeof item === "object" && typeof item?.type === "string" ? `event: ${item.type}\n` : "";
+      await new Promise((resolve) => response.write(`${name}data: ${typeof item === "string" ? item : JSON.stringify(item)}\n\n`, resolve));
     }
   }
 
   /** Resolve when the connection under a response has closed. */
   const closed = (response) => new Promise((resolve) => (response.destroyed ? resolve() : response.once("close", resolve)));
 
-  /** Answer a chat request with a step. */
-  async function answer(response, record, step, stream, context) {
+  /** Answer a chat request with a step, in the request's format: `chat` (Chat Completions) or `responses`. */
+  async function answer(response, record, step, stream, context, format) {
+    const responses = format === "responses";
+    const stall = (item) => (responses ? responsesStallEvents(item, context) : stallChunks(item, context));
     switch (step.kind) {
       case "fail": {
         const error = errorOf(step, context);
         return sendJson(response, error.status, error.body, error.headers);
       }
       case "answer":
-        if (!stream) return sendJson(response, 200, completionOf(step, context));
+        if (!stream) return sendJson(response, 200, responses ? responseOf(step, context) : completionOf(step, context));
         response.writeHead(200, SSE_HEADERS);
-        await writeEvents(response, [...streamChunks(step, context), "[DONE]"], step.delayMs);
+        if (responses) await writeEvents(response, responsesEvents(step, context), step.delayMs, true);
+        else await writeEvents(response, [...streamChunks(step, context), "[DONE]"], step.delayMs);
         return response.end();
       case "raw":
         if (!stream) {
@@ -107,31 +120,32 @@ export async function startScriptedModel({ models, routes = [], onExhausted = "e
         await writeEvents(response, step.payloads, step.delayMs);
         return response.end();
       case "empty":
+        if (!stream && responses) return sendJson(response, 200, { id: `resp_scripted_${context.number}`, object: "response", created_at: context.created, model: context.model, status: "completed", output: [] });
         if (!stream) return sendJson(response, 200, { id: `chatcmpl-scripted-${context.number}`, object: "chat.completion", created: context.created, model: context.model, choices: [] });
         response.writeHead(200, SSE_HEADERS);
-        return response.end("data: [DONE]\n\n");
+        return response.end(responses ? "" : "data: [DONE]\n\n");
       case "hang":
         if (stream) {
           response.writeHead(200, SSE_HEADERS);
           response.flushHeaders();
-          await writeEvents(response, stallChunks(step, context), step.from.delayMs);
+          await writeEvents(response, stall(step), step.from.delayMs, responses);
         }
         return closed(response);
       case "disconnect":
         if (stream) {
           response.writeHead(200, SSE_HEADERS);
           response.flushHeaders();
-          await writeEvents(response, stallChunks(step, context), step.from.delayMs);
+          await writeEvents(response, stall(step), step.from.delayMs, responses);
         }
         dropped.add(record);
         return response.socket?.destroy();
     }
   }
 
-  /** Answer `POST /v1/chat/completions`. */
-  async function chat(response, record, json) {
+  /** Answer `POST /v1/chat/completions` (`format` "chat") or `POST /v1/responses` (`format` "responses"). */
+  async function chat(response, record, json, format) {
     if (!json || typeof record.body !== "object" || record.body === null) {
-      return sendJson(response, 400, envelope("The request body is not JSON. Send a Chat Completions request as JSON.", "invalid_request_error", "invalid_json"));
+      return sendJson(response, 400, envelope(`The request body is not JSON. Send a ${format === "responses" ? "Responses" : "Chat Completions"} request as JSON.`, "invalid_request_error", "invalid_json"));
     }
     const { step, error } = script.choose(record);
     if (!step) return refuse(response, record, error);
@@ -146,7 +160,7 @@ export async function startScriptedModel({ models, routes = [], onExhausted = "e
     // A step held until an event the test waits for; a client that goes away meanwhile gets nothing.
     if (step.until) await Promise.race([step.until(record), closed(response)]);
     if (response.destroyed) return;
-    return answer(response, record, step, record.body.stream === true, context);
+    return answer(response, record, step, record.body.stream === true, context, format);
   }
 
   /** Answer one of the other endpoints, with the test's function or the default. */
@@ -196,7 +210,7 @@ export async function startScriptedModel({ models, routes = [], onExhausted = "e
         return sendJson(response, 401, envelope("Incorrect API key provided.", "invalid_request_error", "invalid_api_key"));
       }
       const route = `${request.method} ${path}`;
-      if (route === "POST /v1/chat/completions") return await chat(response, record, json);
+      if (request.method === "POST" && CHAT_PATHS[path]) return await chat(response, record, json, CHAT_PATHS[path]);
       if (route === "GET /v1/models") {
         return sendJson(response, 200, {
           object: "list",
@@ -225,7 +239,7 @@ export async function startScriptedModel({ models, routes = [], onExhausted = "e
   return {
     baseURL: `http://127.0.0.1:${port}/v1`,
     requests,
-    requestsFor: (id) => requests.filter((item) => item.path === "/v1/chat/completions" && item.model === id),
+    requestsFor: (id) => requests.filter((item) => Object.hasOwn(CHAT_PATHS, item.path) && item.model === id),
     pending: (id) => script.pending(id),
     assertDone() {
       const problems = [

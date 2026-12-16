@@ -40,6 +40,12 @@ test("the block renders and reads back its items, ends with the sentence for the
   const body = applyBlock({ messages: [{ role: "system", content: "You are lead." }, { role: "user", content: "hi" }] }, { text });
   assert.equal(body.messages[0].content, `You are lead.\n\n${text}`);
   assert.equal(applyBlock({ messages: [{ role: "user", content: "hi" }] }, { text }).messages[0].role, "system");
+  // A Responses request carries its system prompt as the first item of its input.
+  const responses = applyBlock({ input: [{ role: "developer", content: "You are lead." }, { role: "user", content: [{ type: "input_text", text: "hi" }] }] }, { text }, "responses");
+  assert.equal(responses.input[0].content, `You are lead.\n\n${text}`);
+  assert.equal(responses.messages, undefined);
+  assert.deepEqual(applyBlock({ input: [{ role: "developer", content: [{ type: "input_text", text: "You are lead." }] }] }, { text }, "responses").input[0].content[1], { type: "input_text", text: `\n\n${text}` });
+  assert.equal(applyBlock({ input: [{ role: "user", content: "hi" }] }, { text }, "responses").input[0].role, "system");
   assert.equal(holdTarget(1600), 1200);
 });
 

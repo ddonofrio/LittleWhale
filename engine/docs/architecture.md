@@ -160,7 +160,7 @@ Each request and each response passes through **transforms** that features contr
 - a request transform edits the body before it leaves: sampling fields the adapter does not pass, `tool_choice`, the response format, template arguments;
 - a stream transform edits the provider's answer before the runtime's adapter reads it: a tool call written as text becomes a tool call, broken arguments are repaired, a thought the model left in the text moves to the reasoning field.
 
-The runtime labels every request with headers naming the session, the turn, the step, and the fields `littlewhale.request` set, so a transform knows which agent it serves. Transforms that rewrite a stream understand the OpenAI Chat Completions format; requests in another provider's format pass through untouched, with their key added.
+The runtime labels every request with headers naming the session, the turn, the step, and the fields `littlewhale.request` set, so a transform knows which agent it serves. Transforms that rewrite a stream understand the OpenAI Chat Completions format; the request fields features set are also written into OpenAI's Responses format, and a Responses stream's usage is read as it passes untouched; requests in another provider's format pass through untouched, with their key added.
 
 ## Runtime
 

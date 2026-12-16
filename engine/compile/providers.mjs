@@ -4,7 +4,11 @@
 // (routes, uncatalogued models) and web/public/provider-catalog.js (each kind's address).
 import { serviceProviderIds } from "../definition/services.mjs";
 
-/** The address and wire format of each provider kind DeepSeek Harness's pi-ai catalog serves, by kind. */
+/**
+ * The address and wire format of each provider kind DeepSeek Harness's pi-ai catalog serves, by kind. `wire`, when a
+ * kind gives one, is the pi-ai protocol its own API is called on, over the one its `api` speaks by default (`WIRE`):
+ * OpenAI's own API takes function tools beside a reasoning effort only on its Responses route.
+ */
 export const PROVIDER_KINDS = {
   "ant-ling": { api: "openai", baseURL: "https://api.ant-ling.com/v1" },
   anthropic: { api: "anthropic", baseURL: "https://api.anthropic.com" },
@@ -24,7 +28,7 @@ export const PROVIDER_KINDS = {
   moonshotai: { api: "openai", baseURL: "https://api.moonshot.ai/v1" },
   "moonshotai-cn": { api: "openai", baseURL: "https://api.moonshot.cn/v1" },
   nvidia: { api: "openai", baseURL: "https://integrate.api.nvidia.com/v1" },
-  openai: { api: "openai", baseURL: "https://api.openai.com/v1" },
+  openai: { api: "openai", baseURL: "https://api.openai.com/v1", wire: "openai-responses" },
   openrouter: { api: "openai", baseURL: "https://openrouter.ai/api/v1" },
   "qwen-token-plan": { api: "openai", baseURL: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1" },
   "qwen-token-plan-cn": { api: "openai", baseURL: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" },
@@ -38,6 +42,18 @@ export const PROVIDER_KINDS = {
 
 /** The pi-ai wire protocol of each protocol a provider can speak; `other` is taken as OpenAI-compatible. */
 export const WIRE = { openai: "openai-completions", anthropic: "anthropic-messages", google: "google-generative-ai", azure: "azure-openai-responses", other: "openai-completions" };
+
+/**
+ * The pi-ai protocol a provider is called on: its kind's own `wire`, for a provider that speaks its kind's protocol,
+ * else the one its protocol speaks by default. A custom provider, and a kind without a `wire` of its own, such as
+ * every OpenAI-compatible service of another company, stay on the default.
+ * @param {{ kind: string, api: string }} provider
+ * @returns {string}
+ */
+export function wireOf(provider) {
+  const kind = Object.hasOwn(PROVIDER_KINDS, provider.kind) ? PROVIDER_KINDS[provider.kind] : null;
+  return kind?.wire && kind.api === provider.api ? kind.wire : WIRE[provider.api];
+}
 
 /**
  * The environment variable that holds the key the runtime sends to the gateway. It is not a provider key: the
@@ -163,7 +179,7 @@ export function runtimeRoutes(definition, { baseURLs, catalog }) {
       }
     }
     const route = { displayName: provider.id, baseURL, apiKeyEnv: GATEWAY_KEY_ENV };
-    const api = WIRE[provider.api];
+    const api = wireOf(provider);
     const known = name === provider.kind ? catalog(provider.kind) : null;
     if (!known) {
       Object.assign(route, { api, models: models.map((model) => modelEntry(model)) });

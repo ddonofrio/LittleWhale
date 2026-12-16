@@ -151,3 +151,14 @@ export function isEventStream(contentType) {
 export function parsesStream(api, path) {
   return api === "openai" && /\/chat\/completions\/?$/.test(path);
 }
+
+/**
+ * Whether the gateway reads the usage of a streamed answer it passes on untouched: OpenAI's Responses streams, on a
+ * route of OpenAI's protocols (Azure OpenAI's included), whose last event carries the response with its usage.
+ * @param {string} api  the route's wire format
+ * @param {string} path  the path below the route
+ * @returns {boolean}
+ */
+export function readsStreamUsage(api, path) {
+  return (api === "openai" || api === "other" || api === "azure") && /\/responses\/?$/.test(path);
+}

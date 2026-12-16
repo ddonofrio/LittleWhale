@@ -18,6 +18,8 @@ Open **My Little Whale** → **Providers**.
 
 Supported providers include Anthropic, OpenAI, Google Gemini, OpenRouter, DeepSeek, Mistral, Groq, Together AI, Fireworks AI, Cerebras, xAI, Moonshot AI, MiniMax, Z.ai, Hugging Face, NVIDIA, Cloudflare, Vercel AI Gateway, and more; the directory lists them all.
 
+Agents reach **OpenAI** on its Responses API, where a reasoning model thinks at the effort you set and calls tools in the same request. Every other OpenAI-compatible provider, and a custom one, is reached on Chat Completions.
+
 ### Local models
 
 Any server that speaks the OpenAI, Anthropic, or Gemini protocol works as a **Custom Provider**:
@@ -82,4 +84,4 @@ A setting with no recommendation has no default. Its field starts empty, shows "
 - **Confirm** or the close button saves. A value that differs from its default is kept; a value you type in a field with no default is kept as you typed it, whatever it is. Clear the field to take it away. The model's row then says "custom sampling".
 - **Reset to Default** puts the defaults back and empties the fields with none.
 
-These settings apply wherever an agent uses the model: requests carry the defaults and the values you saved, and nothing else. They are saved in `~/.littlewhale/model-settings.json`.
+These settings apply wherever an agent uses the model: requests carry the defaults and the values you saved, and nothing else. On OpenAI, whose Responses API takes only a temperature and a top P, the other settings are not sent, and a notice says so. They are saved in `~/.littlewhale/model-settings.json`.

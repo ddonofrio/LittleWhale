@@ -64,3 +64,22 @@ test("literals are masked in every message's text of a chat request, strings and
   assert.equal(body.messages[0].content, `found ${MASK}`);
   assert.equal(body.messages[1].content[0].text, MASK);
 });
+
+test("literals are masked in the input of a Responses request: messages' text and tool results' output", () => {
+  const body = {
+    input: [
+      { role: "developer", content: "system sk-real-key-1" },
+      { role: "user", content: [{ type: "input_text", text: "sk-real-key-1" }, { type: "input_image", image_url: "data:" }] },
+      { type: "function_call", call_id: "c", name: "read", arguments: "{}" },
+      { type: "function_call_output", call_id: "c", output: "found sk-real-key-1" },
+      { type: "function_call_output", call_id: "d", output: [{ type: "input_text", text: "sk-real-key-1 again" }] },
+      { type: "message", role: "assistant", content: [{ type: "output_text", text: "it is sk-real-key-1" }] },
+    ],
+  };
+  assert.equal(redactMessages(body, ["sk-real-key-1"]), 5);
+  assert.equal(body.input[0].content, `system ${MASK}`);
+  assert.equal(body.input[1].content[0].text, MASK);
+  assert.equal(body.input[3].output, `found ${MASK}`);
+  assert.equal(body.input[4].output[0].text, `${MASK} again`);
+  assert.equal(body.input[5].content[0].text, `it is ${MASK}`);
+});

@@ -7,7 +7,7 @@ import { MASK, redactMessages } from "./rule.mjs";
 /** Told to the user, through the exchange's notes, when a provider key was masked in what a model is sent. */
 export const KEY_MASKED_NOTE = `secret-redaction: a provider key in the conversation was sent to the model as ${MASK}.`;
 
-/** The transform. It reads OpenAI Chat Completions bodies; other formats pass untouched. */
+/** The transform. It reads OpenAI Chat Completions and Responses bodies; other formats pass untouched. */
 export const providerKeysTransform = {
   id: "secret-redaction",
   applies: (context) => Array.isArray(context.keys) && context.keys.length > 0,
