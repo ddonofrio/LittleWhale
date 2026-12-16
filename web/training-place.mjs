@@ -178,6 +178,23 @@ export function reasoningEffort(effort, caps) {
   return effort === "none" ? null : (effort ?? null);
 }
 
+/**
+ * The effort `model` runs at with reasoning on (`reasoningEffort`), from what it supports at its provider: what the
+ * user declared of it in its settings, else what LittleWhale's tables know (reasoning-effort.mjs). A model whose
+ * provider is gone keeps its own effort. The reference of a training and every role the trainer runs to measure and to
+ * adjust are resolved here.
+ * @param {{ providers?: object[], listings: (ids: string[]) => Promise<Record<string, object[]>>, modelSettings?: object }} served
+ * @param {{ providerId: string, modelId: string, vendor?: string, effort?: string | null }} model
+ * @returns {Promise<string | null>}
+ */
+export async function effortWithReasoning(served, model) {
+  const provider = (served.providers ?? []).find((item) => item.id === model.providerId);
+  if (!provider) return model.effort ?? null;
+  const listed = ((await served.listings([model.providerId]))?.[model.providerId] ?? []).find((item) => item.id === model.modelId) ?? null;
+  const declared = declaredReasoning(served.modelSettings ?? {}, model.vendor || listed?.vendor || "", model.modelId);
+  return reasoningEffort(model.effort ?? null, effortCapabilities(provider, model.modelId, listed?.reasoning ?? null, declared));
+}
+
 /** The lines of a text, a last newline ending the last line rather than starting another. */
 const linesOf = (text) => (text === "" ? [] : text.replace(/\n$/, "").split("\n"));
 
@@ -680,8 +697,7 @@ async function placeOpening({ runtime, place, model, reasoning = false, training
   const listings = served.listings;
   const listed = ((await listings([model.providerId]))?.[model.providerId] ?? []).find((item) => item.id === model.modelId) ?? null;
   const provider = providers.find((item) => item.id === model.providerId);
-  const declared = declaredReasoning(served.modelSettings ?? {}, model.vendor || listed?.vendor || "", model.modelId);
-  const effort = reasoning && provider ? reasoningEffort(model.effort ?? null, effortCapabilities(provider, model.modelId, listed?.reasoning ?? null, declared)) : (model.effort ?? null);
+  const effort = reasoning ? await effortWithReasoning(served, model) : (model.effort ?? null);
   const runModel = { providerId: model.providerId, modelId: model.modelId, name: model.name || listed?.name || model.modelId, vendor: model.vendor || listed?.vendor || "", providerName: model.providerName ?? provider?.name ?? "", effort };
   const index = new Map([...trainings].map(([key, entry]) => [key, { ...entry, version: settledVersion(entry.version) }]));
   if (candidate) index.set(indexKey(workflow.id, agentId, modelKey(runModel.vendor, runModel.modelId)), { training: candidate.training, version: settledVersion(candidate.version) });

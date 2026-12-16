@@ -8,7 +8,8 @@
 // the earlier training had the same place (its whole fingerprint), the same agent, the same model under training at the
 // same effort, started from the same training, played the person the same way (the same answer and the same number of
 // questions answered: `samePerson`), ended its round 0, and used the same matters for the problem; their
-// judgements when besides that the judge is the same model at the same effort; the judgements of the reference's runs
+// judgements when besides that the judge is the same model and ran at the same effort (the sheet's `efforts`, the
+// effort the trainer runs it at, not the set-up's); the judgements of the reference's runs
 // when besides that its reference runs had the same outputs. For each problem one earlier training gives them: the one
 // that spares the most calls, the newest of those. What is taken is copied into the new training's own directory and
 // recorded on its sheet (`taken`, below), so the sheet stands alone. The trainer then finds those steps done, as it
@@ -32,6 +33,12 @@ const textOf = (path) => readFile(path, "utf8").catch((error) => (error.code ===
 export const sameModel = (a, b) => Boolean(a && b) && a.key === b.key && (a.effort ?? null) === (b.effort ?? null);
 
 /**
+ * Whether an earlier training's judge is this one's: the same model, run at the same effort. The effort is the one the
+ * judge ran at, on the earlier training's sheet (`efforts`), against the one this training's judge runs at.
+ */
+const sameJudge = (source, setup, efforts) => Boolean(source.setup.models.judge && setup.models.judge) && source.setup.models.judge.key === setup.models.judge.key && source.efforts?.judge === efforts.judge;
+
+/**
  * Whether two set-ups play the person the same way: the same answer to a question and the same number of questions of
  * a run answered. A run of version 0 depends on both; a reference does not.
  */
@@ -48,12 +55,14 @@ const libraryOf = (library, home, root) => (library === "own" ? ownReferencesDir
  * training version 0's runs and the judgements are copied from, and each of `ceiling`, `runs`, `judgements` null or
  * `{id, name, at}` (the training that measured it, its name, when), `runs` and `judgements` with their `count`.
  * @param {string} home
- * @param {{ id?: string | null, fingerprint: string, reading: string, setup: object, startedFrom: string | null,
- *   arrives: object, problems: { dir: string, name: string, print: string }[], again?: boolean, root?: string }} wanted
- *   the training's own id (never a source), its place's fingerprint and reading print, its set-up, the training its
- *   version 0 starts from, how its problems arrive, and each problem it runs with its print
+ * @param {{ id?: string | null, fingerprint: string, reading: string, setup: object, efforts: { judge: string | null },
+ *   startedFrom: string | null, arrives: object, problems: { dir: string, name: string, print: string }[],
+ *   again?: boolean, root?: string }} wanted
+ *   the training's own id (never a source), its place's fingerprint and reading print, its set-up, the effort its
+ *   roles run at (trainer.mjs `roleEfforts`), the training its version 0 starts from, how its problems arrive, and
+ *   each problem it runs with its print
  */
-export async function takenFor(home, { id = null, fingerprint, reading, setup, startedFrom, arrives, problems, again = false, root = SOURCE_ROOT }) {
+export async function takenFor(home, { id = null, fingerprint, reading, setup, efforts, startedFrom, arrives, problems, again = false, root = SOURCE_ROOT }) {
   const taken = {};
   const entries = new Map();
   for (const problem of problems) {
@@ -93,7 +102,7 @@ export async function takenFor(home, { id = null, fingerprint, reading, setup, s
       if (!entry) continue;
       const held = frozen.problems.find((each) => each.dir === problem.dir);
       if (!held || (await problemPrint(held)) !== problem.print) continue;
-      const offer = await offerOf({ source, dir, problemDir: problem.dir, zero, setup, startedFrom, entry });
+      const offer = await offerOf({ source, dir, problemDir: problem.dir, zero, setup, efforts, startedFrom, entry });
       if (offer && offer.saves > (saves.get(problem.dir) ?? 0)) {
         saves.set(problem.dir, offer.saves);
         Object.assign(taken[problem.dir], offer.taken);
@@ -109,13 +118,13 @@ const sorted = (taken) => Object.fromEntries(Object.entries(taken).sort(([a], [b
  * What one earlier training gives for one problem whose reference is taken from the library, and how many calls that
  * spares; null when it gives nothing. Its matters for the problem must be the entry's: a run was judged against them.
  */
-async function offerOf({ source, dir, problemDir, zero, setup, startedFrom, entry }) {
+async function offerOf({ source, dir, problemDir, zero, setup, efforts, startedFrom, entry }) {
   const reference = join(dir, "reference", problemDir);
   const matters = await textOf(join(reference, "matters.json"));
   if (matters === null || canonical(JSON.parse(matters)) !== canonical(entry.matters)) return null;
   const own = source.taken?.[problemDir] ?? {};
   const self = (at) => ({ id: source.id, name: source.name, at });
-  const judge = sameModel(source.setup.models.judge, setup.models.judge);
+  const judge = sameJudge(source, setup, efforts);
   let ceiling = judge && (await allExist([join(reference, "1", "judgements.json"), join(reference, "2", "judgements.json")]));
   for (const run of ["1", "2"]) if (ceiling && (await textOf(join(reference, run, "output.md"))) !== (await textOf(join(entry.dir, run, "output.md")))) ceiling = false;
   let count = 0;

@@ -24,7 +24,6 @@ import { modelKey } from "./public/model-key.js";
 import { openInteraction } from "./public/run.js";
 import { readProblemSet, readSetFolder } from "./problem-sets.mjs";
 import { readPrompt } from "./prompt-library.mjs";
-import { declaredReasoning, effortCapabilities } from "./reasoning-effort.mjs";
 import { createRunNodes, engineNodeId } from "./run-nodes.mjs";
 import { addCosts, boardInteractionAnswer } from "./runs-api.mjs";
 import { readTool } from "./tool-library.mjs";
@@ -32,7 +31,7 @@ import { nodeTools, toolSheets } from "./tool-sheets.mjs";
 import { applyTrainings, toolLibrary, trainingsThatApply } from "./trained-versions.mjs";
 import { guard as guardChange, vocabulary } from "./training-guard.mjs";
 import { anchorAfter, band, better, closingDecision, decidingSide, judgeFlips, markOf, nearnessOf, pooledNoise } from "./training-measure.mjs";
-import { arrivalProblem, momentText, placeDefinitions, reasoningEffort, runInPlace } from "./training-place.mjs";
+import { arrivalProblem, effortWithReasoning, momentText, placeDefinitions, runInPlace } from "./training-place.mjs";
 import {
   ADJUSTER_SCHEMA,
   MATTERS_SCHEMA,
@@ -544,8 +543,26 @@ export function createTrainer({
     const fingerprint = fingerprintOf(found, optionKeys);
     const reading = readingPrintOf(found, perAgentKeys, { agentId: setup.agentId });
     const startedFrom = setup.models?.trained ? ((await trainingsThatApply(home, saved, { root })).get(indexKey(setup.workflowId, setup.agentId, setup.models.trained.key))?.training.id ?? null) : null;
-    return takenFor(home, { fingerprint, reading, setup, startedFrom, arrives: set.arrives, problems: await problemsOf(set, setup), again, root });
+    return takenFor(home, { fingerprint, reading, setup, efforts: await roleEfforts(setup), startedFrom, arrives: set.arrives, problems: await problemsOf(set, setup), again, root });
   }
+
+  /**
+   * The effort each role the trainer runs to measure and to adjust runs at: the reference (and the Matter Lister, on
+   * the same model), the judge and the adjuster each with reasoning on where its model reasons (`effortWithReasoning`).
+   * The set-up chooses no effort for them. Null for a role with no model.
+   */
+  async function roleEfforts(setup) {
+    const served = await runtime();
+    const efforts = {};
+    for (const name of ["reference", "judge", "adjuster"]) {
+      const model = setup.models?.[name];
+      efforts[name] = model ? await effortWithReasoning(served, { ...model, effort: null }) : null;
+    }
+    return efforts;
+  }
+
+  /** A role's model at the effort the training runs it at (its sheet's `efforts`). */
+  const roleModel = (ctx, name) => ({ ...ctx.setup.models[name], effort: ctx.training.efforts[name] });
 
   /** Whether a training would call the reference model: it measures some problem's reference, or cannot tell yet. */
   const callsReference = (taken) => !Object.keys(taken).length || Object.values(taken).some((part) => !part.reference);
@@ -566,10 +583,11 @@ export function createTrainer({
     const { workflowId, agentId, models: chosen } = training.setup;
     const applies = (await trainingsThatApply(home, saved, { root })).get(indexKey(workflowId, agentId, chosen.trained.key));
     const required = MODEL_ROLES.filter((name) => name !== "reference" || reference);
-    await freezeTraining(home, training.id, { workflow, place: found, definition: null, problemSet: set.folder, optionKeys, perAgentKeys, startedFrom: applies?.training.id ?? null, required }, { now: now() });
+    const efforts = await roleEfforts(training.setup);
+    await freezeTraining(home, training.id, { workflow, place: found, definition: null, problemSet: set.folder, optionKeys, perAgentKeys, startedFrom: applies?.training.id ?? null, required, efforts }, { now: now() });
     const frozen = await readTraining(home, training.id, root);
     const frozenSet = await readSetFolder(join(trainingDir(home, training.id), "problems"));
-    const taken = await takenFor(home, { id: training.id, fingerprint: frozen.base.fingerprint, reading: frozen.base.reading, setup: frozen.setup, startedFrom: frozen.startedFrom, arrives: frozenSet.arrives, problems: await problemsOf(frozenSet, frozen.setup), again, root });
+    const taken = await takenFor(home, { id: training.id, fingerprint: frozen.base.fingerprint, reading: frozen.base.reading, setup: frozen.setup, efforts: frozen.efforts, startedFrom: frozen.startedFrom, arrives: frozenSet.arrives, problems: await problemsOf(frozenSet, frozen.setup), again, root });
     await updateTraining(home, training.id, (stored) => ({ ...stored, taken }));
     changed(training.id);
     launch(training.id);
@@ -874,7 +892,7 @@ export function createTrainer({
         const { order } = await prepareJudgeFolder(scratch, { problem: problemText(problem), references, judged: folder, random });
         const message = judgeMessage({ problem: problemText(problem), matters, references: references.length });
         try {
-          const { answer } = await ask(ctx, "judge", { folder: scratch, message, schema: judgeSchema(matters.length), model: ctx.setup.models.judge, read: (raw) => judgementFrom(raw, matters.length), call, phase });
+          const { answer } = await ask(ctx, "judge", { folder: scratch, message, schema: judgeSchema(matters.length), model: roleModel(ctx, "judge"), read: (raw) => judgementFrom(raw, matters.length), call, phase });
           return { ...answer, order: order.map((path) => relative(ctx.dir, path).split(sep).join("/")), nearness: nearnessOf(answer, matters).nearness };
         } finally {
           await rm(scratch, { recursive: true, force: true });
@@ -921,11 +939,7 @@ export function createTrainer({
       } else {
         const { workflow, agentId, harnesses, swarms, agents, prompts } = ctx.place;
         const trained = ctx.setup.models.trained;
-        const served = await runtime();
-        const provider = (served.providers ?? []).find((item) => item.id === trained.providerId);
-        const listed = provider ? ((await served.listings([trained.providerId]))?.[trained.providerId] ?? []).find((item) => item.id === trained.modelId) : null;
-        const declared = declaredReasoning(served.modelSettings ?? {}, trained.vendor || listed?.vendor || "", trained.modelId);
-        const effort = provider ? reasoningEffort(trained.effort ?? null, effortCapabilities(provider, trained.modelId, listed?.reasoning ?? null, declared)) : (trained.effort ?? null);
+        const effort = await effortWithReasoning(await runtime(), trained);
         version = startVersion({ workflow, harnesses, swarms, agents, prompts, agentId, effort });
       }
       await putVersion(folder, version);
@@ -953,7 +967,7 @@ export function createTrainer({
       return answer.matters.map(({ text, in1, in2 }) => ({ text: text.trim(), in1, in2 }));
     };
     try {
-      const { answer } = await ask(ctx, "matterLister", { folder: scratch, message: mattersMessage({ problem: problemText(problem) }), schema: MATTERS_SCHEMA, model: ctx.setup.models.reference, read, call: { round: 0, problem: problem.name, role: "matters" }, phase });
+      const { answer } = await ask(ctx, "matterLister", { folder: scratch, message: mattersMessage({ problem: problemText(problem) }), schema: MATTERS_SCHEMA, model: roleModel(ctx, "reference"), read, call: { round: 0, problem: problem.name, role: "matters" }, phase });
       await writeJson(file, answer);
     } finally {
       await rm(scratch, { recursive: true, force: true });
@@ -974,7 +988,7 @@ export function createTrainer({
       problem: { dir: problem.dir, name: problem.name, print: await problemPrint(problem) },
       arrives: ctx.set.arrives,
       reading: ctx.training.base.reading,
-      madeBy: madeByOf(ctx.setup.models.reference),
+      madeBy: madeByOf(roleModel(ctx, "reference")),
       measuredAt: (await stat(join(from, "matters.json"))).mtime.toISOString(),
     };
     await writeReference(home, from, record).catch((error) => {
@@ -1007,7 +1021,7 @@ export function createTrainer({
     const phase = phaseOf({ stoppable: true });
     const listed = new Map();
     for (const problem of problems) {
-      const references = [1, 2].map((index) => ({ round: 0, problem, index, of: 2, role: "reference", folder: referenceFolder(ctx, problem, index), model: setup.models.reference, reasoning: true }));
+      const references = [1, 2].map((index) => ({ round: 0, problem, index, of: 2, role: "reference", folder: referenceFolder(ctx, problem, index), model: roleModel(ctx, "reference"), reasoning: true }));
       const matters = add(phase, async () => {
         if (taken[problem.dir]?.reference) return;
         await allEnded(references.map((task) => runOne(ctx, task, phase)));
@@ -1270,7 +1284,7 @@ export function createTrainer({
     const toolPaths = new Set((await toolLibrary()).keys());
     let refusedAs = null;
     for (;;) {
-      const asked = await ask(ctx, "adjuster", { folder, message, schema: ADJUSTER_SCHEMA, model: ctx.setup.models.adjuster, session, call: { round: k, role: "adjuster" } });
+      const asked = await ask(ctx, "adjuster", { folder, message, schema: ADJUSTER_SCHEMA, model: roleModel(ctx, "adjuster"), session, call: { round: k, role: "adjuster" } });
       session = asked.session;
       await writeJson(sessionFile, { session });
       const { reason = "", expect = "", wanted = null } = asked.answer ?? {};
@@ -1298,7 +1312,7 @@ export function createTrainer({
           if (typeof answer?.names !== "boolean") throw new Error("The judge did not say whether the change names a problem.");
           return { names: answer.names, where: typeof answer.where === "string" ? answer.where : "" };
         };
-        const { answer } = await ask(ctx, "judge", { folder: scratch, message: namesMessage({ change: added, problems: ctx.all.map(problemText) }), schema: NAMES_SCHEMA, model: ctx.setup.models.judge, read: readNames, call: { round: k, role: "names" } });
+        const { answer } = await ask(ctx, "judge", { folder: scratch, message: namesMessage({ change: added, problems: ctx.all.map(problemText) }), schema: NAMES_SCHEMA, model: roleModel(ctx, "judge"), read: readNames, call: { round: k, role: "names" } });
         await rm(scratch, { recursive: true, force: true });
         if (answer.names) {
           const sentence = namesRefusal(answer.where, added);

@@ -113,11 +113,13 @@ export function updateTraining(home, id, change) {
  * definitions the reference runs on, by node, definition.json), and `base` records the place's fingerprint over the engine's
  * option keys of now and its reading print over the engine's per-agent options of now (`readingPrintOf`). The state
  * becomes `training`, and from then on the set-up never changes. Refused (409) when the set-up lacks one of the
- * `required` models: all four, but the reference when every problem's reference is taken from the library.
+ * `required` models: all four, but the reference when every problem's reference is taken from the library. `efforts`
+ * is the effort the reference, the judge and the adjuster run at (trainer.mjs `roleEfforts`), kept on the sheet.
  * @param {{ workflow: object, place: ReturnType<typeof placeOf>, definition: object, problemSet: string,
- *   optionKeys: string[], perAgentKeys: string[], startedFrom: string | null, modelKey?: Function, required?: string[] }} frozen
+ *   optionKeys: string[], perAgentKeys: string[], startedFrom: string | null, modelKey?: Function, required?: string[],
+ *   efforts?: { reference: string | null, judge: string | null, adjuster: string | null } }} frozen
  */
-export async function freezeTraining(home, id, { workflow, place, definition, problemSet, optionKeys, perAgentKeys, startedFrom = null, modelKey, required = ROLES }, { now = new Date() } = {}) {
+export async function freezeTraining(home, id, { workflow, place, definition, problemSet, optionKeys, perAgentKeys, startedFrom = null, modelKey, required = ROLES, efforts = { reference: null, judge: null, adjuster: null } }, { now = new Date() } = {}) {
   const training = await readTraining(home, id);
   if (!training) throw new TrainingStoreError(404, "No training has this id.");
   if (training.builtin) throw new TrainingStoreError(403, "A predefined training cannot be changed: Train makes it your own.");
@@ -141,7 +143,7 @@ export async function freezeTraining(home, id, { workflow, place, definition, pr
   await writeJson(join(base, "definition.json"), definition);
   return updateTraining(home, id, (stored) => {
     if (stored.state !== "set-up") throw new TrainingStoreError(409, "This training has started: its set-up is frozen on its sheet.");
-    return { ...stored, state: "training", closingCause: null, startedAt: now.toISOString(), startedFrom, base: { fingerprint: fingerprintOf(place, optionKeys, { modelKey }), optionKeys: [...optionKeys], reading: readingPrintOf(place, perAgentKeys, { agentId: stored.setup.agentId, modelKey }) } };
+    return { ...stored, state: "training", closingCause: null, startedAt: now.toISOString(), startedFrom, efforts, base: { fingerprint: fingerprintOf(place, optionKeys, { modelKey }), optionKeys: [...optionKeys], reading: readingPrintOf(place, perAgentKeys, { agentId: stored.setup.agentId, modelKey }) } };
   });
 }
 
@@ -395,7 +397,7 @@ async function readOwn(dir) {
 
 /** A training as a set-up is, before Train: every field of training.json but its id and createdAt. */
 function blank(name, setup) {
-  return { name, state: "set-up", stopReason: null, closingCause: null, startedAt: null, endedAt: null, setup, startedFrom: null, base: null, copiedFrom: null, taken: null, summary: null, applied: false };
+  return { name, state: "set-up", stopReason: null, closingCause: null, startedAt: null, endedAt: null, setup, startedFrom: null, efforts: null, base: null, copiedFrom: null, taken: null, summary: null, applied: false };
 }
 
 const queues = new Map();

@@ -42,6 +42,8 @@ What a training makes applies to that workflow, that agent, and that model only.
 
 A new set-up takes these three from your newest training. Which models you choose is yours; they are recorded on the training's sheet.
 
+You choose no effort for them: the reference, the judge and the adjuster each run with reasoning on where their model reasons, at the model's own level where it takes levels (never off), with thinking on where it only turns thinking on and off, and with no effort where it does not reason. What a model takes is what LittleWhale knows of it, or what you declared in its [model settings](providers-and-models.md#reasoning). The effort is fixed when you press **Train** and kept on the sheet. The model under training runs at the effort chosen for the agent.
+
 ### Problems
 
 *The problems, and which are kept aside.* Choose a **Problem set**: LittleWhale's, or one of yours (see [Making a problem set](#making-a-problem-set)). The set's kind of work shows under it. Each problem is a row: click it to read its text, and set its side with **Train**, **Aside**, or **Out**:
@@ -157,8 +159,8 @@ The rest of round 0 is taken from an earlier training of yours, problem by probl
 | What is taken | When the earlier training had |
 |---|---|
 | Version 0's runs of a problem, as many as the runs set (the missing ones are run) | the same workflow and agent, the same place as a whole (its harnesses' own options included), the same problem, the same matters for it as the reference taken, the same model to train at the same effort, starting from the same training, the same **The person's answer** and **Questions answered in a run**, and its step 2 ended |
-| Their judgements | besides that, the same judge model at the same effort; otherwise the runs are judged again |
-| The judgements of the reference's runs | the same judge model at the same effort, and the same reference runs |
+| Their judgements | besides that, the same judge model, run at the same effort; otherwise the runs are judged again |
+| The judgements of the reference's runs | the same judge model, run at the same effort, and the same reference runs |
 
 For each problem the runs come from one earlier training: the one that spares the most calls, the newest of those. What is taken is copied into the new training, so its sheet stands alone (its cost counts only what it ran), and the sheet says where each part came from. Nothing is taken from a step an earlier training left unfinished.
 

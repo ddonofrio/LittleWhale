@@ -17,6 +17,7 @@ import { families } from "../../engine/tools/index.mjs";
 import { descriptionOf } from "../../engine/tools/library.mjs";
 import { readBuiltins } from "../builtins.mjs";
 import { boardsApi } from "../boards-api.mjs";
+import { modelKey } from "../public/model-key.js";
 import { addedTexts, createTrainer, nowText, traceText } from "../trainer.mjs";
 import { NAMES_SCHEMA, adjusterFirstMessage } from "../training-roles.mjs";
 import { createTraining, readRounds, readTraining, trainingDir } from "../training-store.mjs";
@@ -946,6 +947,49 @@ test("a run's judgement for the adjuster gives each matter's text beside its cla
   assert.match(judgement, /\n1\. whole: Matter 1\n/);
   assert.match(judgement, /\n8\. none: Matter 8\n/);
   assert.match(judgement, /Remark: It does less\./);
+});
+
+// ---- The roles run with reasoning on ---------------------------------------------------------------------------
+
+/** A provider no table knows, and one of a kind whose models the tables know. */
+const REASONING_PROVIDERS = [
+  { id: "invented", kind: "custom", api: "openai", name: "Invented", baseURL: "https://models.invalid/v1", apiKey: "" },
+  { id: "tabled", kind: "openai", name: "Tabled", baseURL: "", apiKey: "" },
+];
+/** A runtime of those providers, with the model settings `settings()` gives when it is read. */
+const reasoningRuntime = (settings) => async () => ({ providers: REASONING_PROVIDERS, listings: async () => ({}), modelSettings: settings(), env: {}, mcpSecrets: {} });
+const TABLED = { ...model("gpt-5.1", "Tabled"), providerId: "tabled", providerName: "Tabled", vendor: "OpenAI" };
+/** Each distinct effort the calls were made at, in order. */
+const effortsOf = (calls) => [...new Set(calls.map((input) => input.model.effort ?? null))];
+
+test("the roles that measure and adjust run with reasoning on where their models reason; the model under training at the effort chosen for it", async (t) => {
+  const declared = { [modelKey("Invented", "judge")]: { reasoning: "effort" }, [modelKey("Invented", "small")]: { reasoning: "effort" } };
+  const models = { ...MODELS, trained: { ...MODELS.trained, effort: "low" }, adjuster: TABLED };
+  const s = await setUp(t, { setup: { rounds: 1, models }, adjust: NO_CHANGE, runtime: reasoningRuntime(() => declared) });
+  await s.run();
+  const roles = (name) => s.calls.roles.filter((input) => input.role === name);
+  assert.deepEqual(effortsOf(roles("judge")), ["medium"], "a model declared to take an effort: its default level, never off");
+  assert.deepEqual(effortsOf(roles("adjuster")), ["high"], "a model the tables know: its default level there");
+  assert.deepEqual(effortsOf(roles("matterLister")), [null], "a model that does not reason: no effort");
+  assert.deepEqual(effortsOf(s.calls.place.filter((input) => input.candidate === null)), [null], "the reference, on the same model, as the Matter Lister");
+  assert.deepEqual(effortsOf(s.calls.place.filter((input) => input.candidate !== null)), ["low"], "the model under training at the effort chosen for it");
+  assert.deepEqual((await s.training()).efforts, { reference: null, judge: "medium", adjuster: "high" }, "the sheet says the effort each role ran at");
+});
+
+test("judgements an earlier training made at another effort of the judge are not taken; its runs of version 0 are", async (t) => {
+  let declared = {};
+  const s = await setUp(t, { setup: { rounds: 1 }, adjust: NO_CHANGE, runtime: reasoningRuntime(() => declared) });
+  await s.run();
+  // The same judge model, now declared to take an effort: it runs at its default level, where it ran with none.
+  declared = { [modelKey("Invented", "judge")]: { reasoning: "effort" } };
+  const second = await s.another();
+  assert.equal(second.zero.length, 0, "version 0's runs are taken");
+  assert.equal(second.judgements.length, 12, "they and the reference's runs are judged again, at the judge's effort");
+  assert.deepEqual(effortsOf(second.judgements), ["medium"]);
+  const { taken } = await second.training();
+  assert.deepEqual([taken.desk.runs?.count, taken.desk.judgements, taken.desk.ceiling], [2, null, null]);
+  const third = await s.another();
+  assert.equal(third.judgements.length, 0, "at the same effort, the judgements are taken");
 });
 
 // ---- What a training takes from an earlier one ----------------------------------------------------------------

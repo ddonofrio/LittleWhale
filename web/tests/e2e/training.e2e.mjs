@@ -3,7 +3,8 @@
 // (training-place.mjs), and every role's answer is scripted: the model under training's text, the Matter Lister's
 // and the judge's structured output, the adjuster's edits. Two rounds: round 1's change gains nothing; round 2's
 // makes the judge mark the work above the band, so version 2 is confirmed, kept, shown by the closing measure, and
-// applies to the next run of the workflow with that model and not with another. Every model and provider is invented.
+// applies to the next run of the workflow with that model and not with another. The judge and the adjuster, declared to
+// take an effort, run with reasoning on. Every model and provider is invented.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -128,7 +129,9 @@ test("two rounds on the scripted model, the judge marking round 2 above the band
   const sheetModel = (id, name) => ({ key: modelKey("Invented", id), providerId: provider.id, providerName: "Scripted", modelId: id, name, vendor: "Invented", effort: null });
   const models = { trained: sheetModel("invented-small", "Invented Small"), reference: sheetModel("invented-strong", "Invented Strong"), judge: sheetModel("invented-judge", "Invented Judge"), adjuster: sheetModel("invented-adjuster", "Invented Adjuster") };
   const items = placeItems();
-  const runtime = async () => ({ providers: [provider], listings: async () => ({}), modelSettings: {}, env: {}, mcpSecrets: {} });
+  // The judge and the adjuster are declared to take an effort: they run with reasoning on, at their default level.
+  const modelSettings = { [modelKey("Invented", "invented-judge")]: { reasoning: "effort" }, [modelKey("Invented", "invented-adjuster")]: { reasoning: "effort" } };
+  const runtime = async () => ({ providers: [provider], listings: async () => ({}), modelSettings, env: {}, mcpSecrets: {} });
   const trainer = createTrainer({ home, engine: async () => engine, engineHome, runtime, items: async () => items });
   const [workflow] = items.workflows;
   const agentId = items.agents[0].id;
@@ -153,6 +156,15 @@ test("two rounds on the scripted model, the judge marking round 2 above the band
   assert.equal(training.summary.closing.shown, true, "shown on fresh runs");
   assert.equal(training.applied, true);
   assert.match(await readFile(join(home, "trainings", id, "versions", "2", "agents", "namer", "prompt.md"), "utf8"), new RegExp(GAIN));
+
+  // The judge's and the adjuster's every request carries their effort; the model under training, which takes none, and
+  // the reference, whose model does not reason, carry none.
+  const efforts = (id) => [...new Set(model.requestsFor(id).filter((request) => !isTitle(request)).map((request) => request.body.reasoning_effort ?? null))];
+  assert.deepEqual(efforts("invented-judge"), ["medium"]);
+  assert.deepEqual(efforts("invented-adjuster"), ["medium"]);
+  assert.deepEqual(efforts("invented-small"), [null]);
+  assert.deepEqual(efforts("invented-strong"), [null]);
+  assert.deepEqual(training.efforts, { reference: null, judge: "medium", adjuster: "medium" });
 
   // The adjuster's sheet of a tool holds what the model under training received for it in its runs.
   const received = model.requestsFor("invented-small").flatMap((request) => request.body.tools ?? []).find((tool) => tool.function?.name === "read")?.function;
