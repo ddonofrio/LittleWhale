@@ -506,9 +506,34 @@ function decideCreate(board, state, actor, action) {
   if (action.dependsOn !== undefined && (!Array.isArray(action.dependsOn) || !action.dependsOn.every((id) => typeof id === "string"))) return REFUSALS.malformed("create");
   const parent = parentFor(state, action);
   // An issue filed from a ticket makes that ticket wait for it, so it cannot wait for that ticket in turn.
-  const working = action.working ? ticketOf(state, action.working) : null;
-  if (action.ticketType === "issue" && working && working.assignee === actor.id && actor.kind === "team" && (action.dependsOn ?? []).includes(working.id)) return REFUSALS.issueOnWorking(working.id);
+  const working = filedFrom(state, actor, action);
+  if (working && (action.dependsOn ?? []).includes(working.id)) return REFUSALS.issueOnWorking(working.id);
   return dependencyProblem(state, `T-${state.counters.ticket + 1}`, action.dependsOn ?? [], parent, true);
+}
+
+/** The ticket an issue a `create` makes is filed from: the ticket the creating team works on, which then waits for the issue; or null. */
+function filedFrom(state, actor, action) {
+  const working = action.working ? ticketOf(state, action.working) : null;
+  return action.ticketType === "issue" && working && working.assignee === actor.id && actor.kind === "team" ? working : null;
+}
+
+/**
+ * The dependencies a `create` by `actor` (an id or an actor) names that the board already holds another way, as
+ * `{ id, held }` in the order given: held `ancestor`, a ticket the new ticket will be under (`parentFor`,
+ * `ancestorsOf`); held `waits`, for an issue a team files from the ticket it works on, that ticket, which will wait
+ * for the issue (`filedFrom`). The rules refuse them (`dependencyAncestor`, `issueOnWorking`); the board's tools
+ * leave them out of what they create, and say so.
+ */
+export function heldDependencies(board, state, actor, action) {
+  const found = asActor(board, actor);
+  const working = found ? filedFrom(state, found, action) : null;
+  const ancestors = ancestorsOf(state, parentFor(state, action));
+  const held = [];
+  for (const id of action.dependsOn ?? []) {
+    if (working && id === working.id) held.push({ id, held: "waits" });
+    else if (ancestors.includes(id)) held.push({ id, held: "ancestor" });
+  }
+  return held;
 }
 
 /** The parent of a ticket an action creates: the one it names, or, for a team working on a ticket, that ticket's parent, or the ticket itself when it has none. */

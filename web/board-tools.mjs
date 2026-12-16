@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { TICKET_ID } from "./boards-api.mjs";
 import { ticketText } from "./board-messages.mjs";
 import { ABORTS } from "./board-workspaces.mjs";
-import { CLOSED, LIMITS, PERSON, actorWords, allowedActions, decide, roleOf, workOf } from "./public/board.js";
+import { CLOSED, LIMITS, PERSON, actorWords, allowedActions, decide, heldDependencies, roleOf, workOf } from "./public/board.js";
 
 /**
  * The verdicts `ticket_finish` gives: the rules' actions that end a team's work on a ticket. A team that does not go
@@ -127,7 +127,7 @@ export function boardToolDeclarations(types) {
         untouched: text("What is not to be touched."),
         accepted: text("What the user can do or see when it is done."),
         evidence: text("What was seen that shows why: a command and its output, a link, or how to see the fault."),
-        dependsOn: { type: "array", items: ID_PROPERTY, description: "The ids of tickets that already exist and must be merged first." },
+        dependsOn: { type: "array", items: ID_PROPERTY, description: "The ids ticket_create answered for tickets beside this one that must be merged first. Your story is not one of them: this ticket is under it already." },
       }, ["type", "title", ...REQUIRED_PARTS]),
     },
     {
@@ -512,19 +512,25 @@ export function boardTools({ boards, uncommitted = null, home = null }) {
       const composed = ticketText(parts, workOf(type) === "checks");
       if (composed.length > LIMITS.description) refuse(`A ticket's parts have at most ${LIMITS.description} characters in all; yours have ${composed.length}. Shorten them.`);
       const description = await written(context, composed, LIMITS.description);
-      const dependsOn = dependsOnArg(context, args);
+      const given = dependsOnArg(context, args);
       // No column: the rules give the actor's own. The current ticket gives the default parent, its story.
-      const { state, events } = await act(context, { type: "create", ticketType: type, title, description, dependsOn, working: context.ticket?.id ?? null });
+      const action = { type: "create", ticketType: type, title, description, dependsOn: given, working: context.ticket?.id ?? null };
+      // A dependency the board already holds another way (a ticket the new one will be under, or the ticket an issue
+      // is filed from) is what the model meant and harms nothing: it is left out, and the answer says so.
+      const held = heldDependencies(context.board, context.state, context.actor, action);
+      const dependsOn = given.filter((id) => !held.some((item) => item.id === id));
+      const { state, events } = await act(context, { ...action, dependsOn });
       const created = state.tickets.find((item) => item.id === events.find((event) => event.type === "created").ticket);
+      const leftOut = held.map(({ id, held: how }) => ` ${id} was left out of dependsOn: ${how === "ancestor" ? `${created.id} is under ${id} already` : `${id} waits for ${created.id} already`}.`).join("");
       // An issue filed from the current ticket: the ticket now waits for it. A team that may advance it advances it
       // to wait; any other (a creator reviewing its own ticket) ends its turn, and the ticket waits where it is.
       const working = context.ticket && events.some((event) => event.type === "dependency" && event.ticket === context.ticket.id);
-      if (!working) return `Created ${created.id} in ${columnName(context.board, created.column)}${created.parent ? `, under ${created.parent}` : ""}.`;
+      if (!working) return `Created ${created.id} in ${columnName(context.board, created.column)}${created.parent ? `, under ${created.parent}` : ""}.${leftOut}`;
       const id = context.ticket.id;
       const now = state.tickets.find((item) => item.id === id);
       return allowedActions(context.board, state, now, context.actor).includes("advance")
-        ? `Created ${created.id}. Your ticket ${id} now waits for it and stays yours: file any other fault as its own issue, then advance ${id} with your note; it comes back to you when ${created.id} is in its branch.`
-        : `Created ${created.id}. Your ticket ${id} now waits for it: file any other fault as its own issue, then end your turn with one line; ${id} comes back to you, where you left it, when ${created.id} is in its branch.`;
+        ? `Created ${created.id}. Your ticket ${id} now waits for it and stays yours: file any other fault as its own issue, then advance ${id} with your note; it comes back to you when ${created.id} is in its branch.${leftOut}`
+        : `Created ${created.id}. Your ticket ${id} now waits for it: file any other fault as its own issue, then end your turn with one line; ${id} comes back to you, where you left it, when ${created.id} is in its branch.${leftOut}`;
     },
 
     async ticket_note(context, args) {

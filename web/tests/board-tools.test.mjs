@@ -9,7 +9,7 @@ import { CHECKED_TEXT } from "../board-messages.mjs";
 import { boardTools, PROJECT_ROOT, TOOL_NAMES, UNCOMMITTED, relativePaths } from "../board-tools.mjs";
 import { ABORTS } from "../board-workspaces.mjs";
 import { boardsApi } from "../boards-api.mjs";
-import { LIMITS, defaultBoard } from "../public/board.js";
+import { LIMITS, REFUSALS, defaultBoard } from "../public/board.js";
 
 const BOARD = "2e0a0b00-0000-4000-8000-000000000002";
 let root;
@@ -103,7 +103,9 @@ test("the five tools are declared for a linked run only, short, each with the fe
   assert.deepEqual(byName.ticket_create.required, ["type", "title", "story", "builds", "untouched", "accepted"]);
   assert.ok(byName.ticket_create.properties.type.enum.includes("development"));
   // Measured: a small model put the id a ticket was about to get in its own dependsOn; the description says what may go there.
-  assert.equal(byName.ticket_create.properties.dependsOn.description, "The ids of tickets that already exist and must be merged first.");
+  // Measured: in 13 of 51 runs of the Architect's training, a small model named the story it created tickets under in
+  // dependsOn (22 calls), at the first creation the only ticket that existed; the description says the story is above them.
+  assert.equal(byName.ticket_create.properties.dependsOn.description, "The ids ticket_create answered for tickets beside this one that must be merged first. Your story is not one of them: this ticket is under it already.");
   assert.deepEqual(Object.keys(byName.ticket_note.properties), ["text", "kind", "on"]);
   assert.deepEqual(byName.ticket_note.required, ["text"]);
   assert.deepEqual(byName.ticket_finish.properties.verdict.enum, ["advance", "return", "approve", "reopen", "cancel"]);
@@ -276,8 +278,10 @@ test("ticket_create: the caller's own column, under its story, with dependencies
   const child = await s.call(s.runOf("architect", "T-4"), "ticket_create", create("development", "Do it", { dependsOn: ["T-2"] }));
   assert.deepEqual(child, { text: "Created T-5 in To do, under T-4.", isError: false });
   assert.deepEqual((await s.ticket("T-5")).dependsOn, ["T-2"]);
-  // The rules' refusals: a dependency on an ancestor, a type the board does not have, a column it may not create in.
-  assert.match((await s.call(s.runOf("architect", "T-4"), "ticket_create", create("development", "x", { dependsOn: ["T-4"] }))).text, /T-4 is an ancestor of T-6/);
+  // A dependency on the story the ticket is created under is left out, and the answer says so.
+  assert.deepEqual(await s.call(s.runOf("architect", "T-4"), "ticket_create", create("development", "x", { dependsOn: ["T-4"] })), { text: "Created T-6 in To do, under T-4. T-4 was left out of dependsOn: T-6 is under T-4 already.", isError: false });
+  assert.deepEqual((await s.ticket("T-6")).dependsOn, []);
+  // The rules' refusals: a type the board does not have, a column it may not create in.
   assert.match((await s.call(s.runOf("architect", "T-4"), "ticket_create", create("epic", "x"))).text, /^"epic" is not a ticket type of this board\./);
 });
 
@@ -834,13 +838,41 @@ test("ticket_finish advance with one open issue says it in the singular", async 
   assert.equal((await s.call(run, "ticket_finish", { verdict: "advance" })).text, "T-3 is now in To do: it waits for T-4, which is not in the branch yet. Your work on it is over for now: it comes back to you when it is. End your turn with one line.");
 });
 
-test("ticket_create: a dependency on the id the new ticket would get, or on the ticket the issue is filed from, is refused with what is wrong", async () => {
+test("ticket_create: a dependency on the id the new ticket would get is refused; the ticket the issue is filed from, and its story, are left out, as the answer says", async () => {
   const s = await setUp();
   await qaAtWork(s);
   const run = s.runOf("qa", "T-3");
   assert.deepEqual(await s.call(run, "ticket_create", create("issue", "A fault", { dependsOn: ["T-4"] })), { text: 'dependsOn: "T-4" is not a ticket of this board. Tickets under your story T-1: T-2 "Index the notes" and T-3 "Search end to end".', isError: true });
-  assert.match((await s.call(run, "ticket_create", create("issue", "A fault", { dependsOn: ["T-3"] }))).text, /^T-3 is the ticket you work on: it will wait for the issue you file, so the issue cannot depend on it\./);
   assert.equal((await s.ticket("T-4")), null, "nothing was created");
+  // The board links the issue to the ticket it is filed from, which waits for it, and puts it under the story: both are held already.
+  assert.deepEqual(await s.call(run, "ticket_create", create("issue", "A fault", { dependsOn: ["T-3", "T-1", "T-2"] })), {
+    text: "Created T-4. Your ticket T-3 now waits for it and stays yours: file any other fault as its own issue, then advance T-3 with your note; it comes back to you when T-4 is in its branch. T-3 was left out of dependsOn: T-3 waits for T-4 already. T-1 was left out of dependsOn: T-4 is under T-1 already.",
+    isError: false,
+  });
+  const issue = await s.ticket("T-4");
+  assert.deepEqual([issue.parent, issue.dependsOn], ["T-1", ["T-2"]]);
+  assert.deepEqual((await s.ticket("T-3")).dependsOn, ["T-2", "T-4"]);
+  // The rules themselves still refuse the same action sent to the board, as the HTTP API and the Web page send it.
+  assert.equal((await s.boards.act(BOARD, { type: "create", actor: "qa", working: "T-3", ticketType: "issue", title: "Another", description: "x", dependsOn: ["T-3"] })).refusal, REFUSALS.issueOnWorking("T-3"));
+  assert.equal((await s.boards.act(BOARD, { type: "create", actor: "qa", working: "T-3", ticketType: "issue", title: "Another", description: "x", dependsOn: ["T-1"] })).refusal, REFUSALS.dependencyAncestor("T-5", "T-1"));
+});
+
+test("ticket_create: an ancestor above the parent is left out too, and every other wrong value keeps its refusal", async () => {
+  const s = await setUp();
+  await storyWithTask(s);
+  // A QA ticket under the development ticket T-2, itself under the story T-1.
+  await s.act({ type: "create", actor: "human", ticketType: "qa", title: "Check the index", description: "Check it.", column: "todo", parent: "T-2" });
+  await s.act({ type: "take", actor: "qa", ticket: "T-3" });
+  const run = s.runOf("qa", "T-3");
+  // A cancelled ticket beside it is still refused, with nothing created.
+  await s.act({ type: "create", actor: "human", ticketType: "story", title: "Dropped", description: "No.", column: "backlog" });
+  await s.act({ type: "cancel", actor: "human", ticket: "T-4" });
+  assert.deepEqual(await s.call(run, "ticket_create", create("issue", "A fault", { dependsOn: ["T-1", "T-4"] })), { text: REFUSALS.dependencyCancelled("T-5", "T-4"), isError: true });
+  assert.equal(await s.ticket("T-5"), null, "nothing was created");
+  const filed = await s.call(run, "ticket_create", create("issue", "A fault", { dependsOn: ["T-1"] }));
+  assert.equal(filed.isError, false, filed.text);
+  assert.match(filed.text, / T-1 was left out of dependsOn: T-5 is under T-1 already\.$/);
+  assert.deepEqual([(await s.ticket("T-5")).parent, (await s.ticket("T-5")).dependsOn], ["T-2", []]);
 });
 
 /** A story in Refinement taken by the architect, with T-2 and T-3 created under it through the tool; its run. */
@@ -865,6 +897,9 @@ test("ticket_create: a dependsOn value that is not a ticket of this board is nam
   // With the ids offered, the call goes through.
   assert.deepEqual(await s.call(run, "ticket_create", create("qa", "Check search", { dependsOn: ["T-3"] })), { text: "Created T-4 in To do, under T-1.", isError: false });
   assert.deepEqual((await s.ticket("T-4")).dependsOn, ["T-3"]);
+  // Measured: a small model named the story it worked on beside the ticket the new one checks; the story is left out, the other kept.
+  assert.deepEqual(await s.call(run, "ticket_create", create("qa", "Check the page", { dependsOn: ["T-1", "T-2"] })), { text: "Created T-5 in To do, under T-1. T-1 was left out of dependsOn: T-5 is under T-1 already.", isError: false });
+  assert.deepEqual((await s.ticket("T-5")).dependsOn, ["T-2"]);
 });
 
 test("ticket_create: a single id is a list of one, a repeated id counts once, and a long offer is cut with its count", async () => {
