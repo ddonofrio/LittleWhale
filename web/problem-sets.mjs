@@ -118,6 +118,8 @@ const SYSTEM = "system";
 const NOT_RECORDED = ["run", "revision", "at"];
 /** The fields of a `work` entry. */
 const WORK_FIELDS = ["type", "actor", "ticket", "files", "removed", "message", "commit"];
+/** The fields of a `called` entry: the board called a team on a ticket that came back to it, which it created. */
+const CALLED_FIELDS = ["type", "actor", "ticket"];
 /** A commit's full hash, as git writes it. */
 const HASH = /^[0-9a-f]{40}$/;
 
@@ -133,7 +135,9 @@ const relativePath = (value) => {
  * board's acts (`MOMENT_ACTS`), with that act's own fields, or a `work` entry, a commit of the team on the ticket's
  * branch, resolved to `{ type, actor, ticket, files, removed, message, commit?, folder, paths }`: `folder` the absolute
  * folder of its files and `paths` its files, relative and sorted (null and none for a commit that only removes), and
- * `commit`, when given, the hash the commit had when the moment was recorded. None when the file is absent. Or the sentence that says what
+ * `commit`, when given, the hash the commit had when the moment was recorded; or a `called` entry, `{ type, actor,
+ * ticket }`, the start of a call the board makes without a take (a ticket back with the team that created it). None
+ * when the file is absent. Or the sentence that says what
  * is wrong. The board's rules check each act when the moment is replayed (training-place.mjs).
  */
 async function readBefore(problemFolder, dir, arrives) {
@@ -179,7 +183,15 @@ async function readBefore(problemFolder, dir, arrives) {
       before.push({ type: "work", actor: entry.actor, ticket: entry.ticket, files, removed: [...(entry.removed ?? [])].sort(), message: entry.message, ...(entry.commit ? { commit: entry.commit } : {}), folder, paths: folder ? await filesUnder(folder) : [] });
       continue;
     }
-    if (!MOMENT_ACTS.includes(entry.type)) return `${here}.type is one of ${[...MOMENT_ACTS, "work"].join(", ")}: the board's other acts are the run's own`;
+    if (entry.type === "called") {
+      const extra = Object.keys(entry).find((key) => !CALLED_FIELDS.includes(key));
+      if (extra !== undefined) return `${here} has no field ${extra}: a called entry has type, actor and ticket`;
+      for (const field of ["actor", "ticket"]) if (!isText(entry[field])) return `${here}.${field} is a text that is not empty`;
+      if (entry.actor === SYSTEM) return `${here}.actor is ${SYSTEM}, which only the board's own acts name: merge-done and merge-ticket`;
+      before.push({ type: "called", actor: entry.actor, ticket: entry.ticket });
+      continue;
+    }
+    if (!MOMENT_ACTS.includes(entry.type)) return `${here}.type is one of ${[...MOMENT_ACTS, "work", "called"].join(", ")}: the board's other acts are the run's own`;
     if (BOARD_ACTS.includes(entry.type)) {
       if (entry.actor !== undefined && entry.actor !== SYSTEM) return `${here}.actor is ${SYSTEM} or left out: ${entry.type} is the board's own act`;
     } else if (!isText(entry.actor)) return `${here}.actor is a text that is not empty`;

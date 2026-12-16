@@ -1200,3 +1200,49 @@ test("a commit of a moment that only removes a file deletes it from the ticket's
   assert.equal(existsSync(join(workOf(folder, "T-2"), "src", "old.js")), false);
   assert.equal(readFileSync(join(workOf(folder, "T-2"), "src", "walls.js"), "utf8"), WALLS);
 });
+
+// A creator's call the board makes without a take: before it, the board brings the task's work up to date with the
+// branch above it, which a later fast-forward of that task needs when another task was merged meanwhile.
+
+/** Two tasks both taken, so cut from the story, before either is merged; each reviewed, then approved by its creator. */
+const twoTasksMerged = ({ secondCalled = true } = {}) => [
+  ...storyWith({ title: "Walls" }, { title: "Roof" }, { type: "qa", title: "Check the house", dependsOn: ["T-2", "T-3"] }),
+  { type: "take", actor: "developer", ticket: "T-2" },
+  commitOn("T-2", "work/1", "Add the walls"),
+  { type: "advance", actor: "developer", ticket: "T-2", note: "Built." },
+  { type: "take", actor: "developer", ticket: "T-3" },
+  commitOn("T-3", "work/2", "Add the roof"),
+  { type: "advance", actor: "developer", ticket: "T-3", note: "Built." },
+  ...reviewedBy("T-5"),
+  ...reviewedBy("T-6"),
+  { type: "called", actor: "architect", ticket: "T-2" },
+  { type: "approve", actor: "architect", ticket: "T-2", note: "Good." },
+  { type: "merge-done", actor: "system", ticket: "T-2" },
+  ...(secondCalled ? [{ type: "called", actor: "architect", ticket: "T-3" }] : []),
+  { type: "approve", actor: "architect", ticket: "T-3", note: "Good." },
+  { type: "merge-done", actor: "system", ticket: "T-3" },
+];
+const TWO_TASKS = { "work/1": { "src/walls.js": WALLS }, "work/2": { "src/roof.js": "export const roof = 1;\n" } };
+
+test("a creator's call listed as called has its place made as the board makes it: the task's work brought up to date with the story's branch, so that its merge after the other task's goes through, and QA is called", async (t) => {
+  const seen = {};
+  const { root, provider } = await setUp(t, lead("QA Lead", [() => call("ticket_finish", { verdict: "advance", note: "Every criterion seen met." })], seen));
+  const set = await momentSet(root, twoTasksMerged(), TWO_TASKS);
+  const folder = join(root, "run");
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(QA_FLOW, QA_LEAD), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder });
+  assert.equal(result.counted, true, result.stop ?? "");
+  const [story, walls, roof] = boardNow(folder).tickets;
+  assert.deepEqual([walls.column, roof.column], ["merged", "merged"]);
+  assert.match(gitIn(join(folder, "work"), ["log", "--format=%B", roof.branch]), new RegExp(`Merge ${story.branch} into ${roof.branch}\\n\\nMade by LittleWhale's Kanban board before a call on T-3`), "the board merged the story's branch into the second task's before its creator's call");
+  assert.equal(gitIn(join(folder, "work"), ["show", `${story.branch}:src/walls.js`]), WALLS.trim());
+  assert.equal(gitIn(join(folder, "work"), ["show", `${story.branch}:src/roof.js`]), "export const roof = 1;");
+  assert.match(seen.opening, /^You are QA on the board "Software development"\.\nA ticket to take: T-4, a qa ticket\./);
+});
+
+test("without the creator's call before it, the second task's merge does not go through, and the run says so naming the entry", async (t) => {
+  const { root, provider, conversation } = await setUp(t, lead("QA Lead", []));
+  const before = twoTasksMerged({ secondCalled: false });
+  const set = await momentSet(root, before, TWO_TASKS);
+  await assert.rejects(inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(QA_FLOW, QA_LEAD), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder: join(root, "run") }), { message: new RegExp(`^problems/it/before\\.json\\[${before.length - 1}\\] \\(merge-done of T-3 by system\\): the moment's files do not allow the merge it says happened: kanban/T-1-a-house has commits that kanban/T-3-roof does not have`) });
+  assert.equal(conversation().length, 0);
+});

@@ -52,7 +52,7 @@ before(async () => {
   await put("problem-sets/tasks/problems/walls/work/1/test/walls.test.js", "// walls\n");
   await put("problem-sets/merges/set.json", set([{ dir: "walls", name: "Walls", side: "train" }], momentsOnly));
   await put("problem-sets/merges/problems/walls/problem.md", "# Walls\n");
-  await put("problem-sets/merges/problems/walls/before.json", [MOMENT[0], { type: "attempt", actor: "architect", ticket: "T-1", arrival: 1 }, { type: "merge-done", actor: "system", ticket: "T-2" }, { type: "merge-ticket", ticket: "T-3" }]);
+  await put("problem-sets/merges/problems/walls/before.json", [MOMENT[0], { type: "attempt", actor: "architect", ticket: "T-1", arrival: 1 }, { type: "called", actor: "architect", ticket: "T-2" }, { type: "merge-done", actor: "system", ticket: "T-2" }, { type: "merge-ticket", ticket: "T-3" }]);
   await put("problem-sets/tasks/problems/alone/problem.md", "# Alone\nStory: As a person, I want nothing before.");
   const work = (fields = {}) => ({ type: "work", actor: "developer", ticket: "T-2", files: "work/1", message: "Add the walls", ...fields });
   for (const [slug, before, files = {}] of [
@@ -68,6 +68,9 @@ before(async () => {
     ["before-at", [{ type: "note", actor: "architect", ticket: "T-1", note: "Hi.", at: "2026-01-01T00:00:00.000Z" }]],
     ["before-merge-actor", [{ type: "merge-done", actor: "architect", ticket: "T-2" }]],
     ["before-system", [{ type: "take", actor: "system", ticket: "T-2" }]],
+    ["before-called-extra", [{ type: "called", actor: "architect", ticket: "T-2", note: "Back." }]],
+    ["before-called-system", [{ type: "called", actor: "system", ticket: "T-2" }]],
+    ["before-called-ticket", [{ type: "called", actor: "architect" }]],
     ["before-work-files", [work({ files: 3 })], { "work/1/a.js": "a" }],
     ["before-work-message", [work({ message: " " })], { "work/1/a.js": "a" }],
     ["before-work-outside", [work({ files: "../elsewhere" })]],
@@ -167,14 +170,14 @@ test("a moment of the board reads: its entries in order, each work entry with it
   assert.equal(folder, join(home, "problem-sets", "tasks", "problems", "walls", "work", "1"));
   assert.deepEqual(alone.before, [], "a problem that is a ticket has no moment");
   const merges = await readProblemSet(home, "merges");
-  assert.equal(merges.problem, null, "merge-done and merge-ticket name the board as its events do, system, or no actor");
-  assert.deepEqual(merges.problems[0].before.slice(-2), [{ type: "merge-done", actor: "system", ticket: "T-2" }, { type: "merge-ticket", ticket: "T-3" }]);
+  assert.equal(merges.problem, null, "merge-done and merge-ticket name the board as its events do, system, or no actor; a creator's call reads");
+  assert.deepEqual(merges.problems[0].before.slice(-3), [{ type: "called", actor: "architect", ticket: "T-2" }, { type: "merge-done", actor: "system", ticket: "T-2" }, { type: "merge-ticket", ticket: "T-3" }]);
   assert.equal(walls.folder, null);
 });
 
 test("a moment that does not read, or a problem's folder holding what is no part of a problem, is the set's first problem, said in a sentence", async () => {
   const problems = Object.fromEntries((await listProblemSets(home)).filter((each) => /^(before|above|place)-/.test(each.slug)).map((each) => [each.slug, each.problem]));
-  const types = "create, advance, ask, return, approve, reopen, cancel, note, user-approve, user-reject, move, take, attempt, merge-done, merge-ticket, work";
+  const types = "create, advance, ask, return, approve, reopen, cancel, note, user-approve, user-reject, move, take, attempt, merge-done, merge-ticket, work, called";
   const files = "files is a folder of the problem, inside its folder, beside problem.md and outside folder/";
   const recorded = "a moment holds no run, no revision and no time, which the run gives its own acts";
   const stray = "no part of a problem, which holds problem.md, folder/, before.json and the folders its work entries name";
@@ -187,6 +190,9 @@ test("a moment that does not read, or a problem's folder holding what is no part
     "before-json": "problems/walls/before.json: not valid JSON",
     "before-merge-actor": "problems/walls/before.json[0].actor is system or left out: merge-done is the board's own act",
     "before-system": "problems/walls/before.json[0].actor is system, which only the board's own acts name: merge-done and merge-ticket",
+    "before-called-extra": "problems/walls/before.json[0] has no field note: a called entry has type, actor and ticket",
+    "before-called-system": "problems/walls/before.json[0].actor is system, which only the board's own acts name: merge-done and merge-ticket",
+    "before-called-ticket": "problems/walls/before.json[0].ticket is a text that is not empty",
     "before-message": "problems/walls/before.json: only a problem that arrives on a board is a moment of a board",
     "before-no-actor": "problems/walls/before.json[0].actor is a text that is not empty",
     "before-no-type": "problems/walls/before.json[0].type is a text that is not empty",

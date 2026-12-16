@@ -10,8 +10,9 @@
 // model, with no model loaded).
 // The problem arrives where the workflow starts: as its user's first message, as the first message of the harness it
 // starts at, or on a board, where it is a ticket the person creates, or a moment of the board, what happened on it
-// before the team is called (`before.json`), replayed act by act as the board would have done it, with its commits and
-// merges made by git as the pump makes them; the call is then the first the board's queue offers the trained team,
+// before the team is called (`before.json`), replayed act by act as the board would have done it, each call's place
+// made as the pump makes it (a take's, and a creator's call the board makes without one), with its commits and merges
+// made by git as the pump makes them; the call is then the first the board's queue offers the trained team,
 // which the pump's own function turns into the message the board would send (board-pump.mjs `launchInputs`), always
 // in a new conversation. What the run left is what changed in the folder that call worked in. From there it goes through the workflow's
 // nodes and arrows by the state a person's run keeps (public/run.js: `sendFromUser`, `harnessAnswer`,
@@ -327,7 +328,7 @@ function ticketAct(board, arrives, problem) {
 /** How an entry of a moment is named in a sentence: `before.json[3] (advance of T-2 by developer)`. */
 function entryName(problem, index, entry) {
   const file = problem?.dir ? `problems/${problem.dir}/before.json` : "before.json";
-  const what = entry.type === "create" ? `create of a ${entry.ticketType ?? "ticket"}` : entry.type === "work" ? `work on ${entry.ticket}` : `${entry.type}${entry.ticket ? ` of ${entry.ticket}` : ""}`;
+  const what = entry.type === "create" ? `create of a ${entry.ticketType ?? "ticket"}` : entry.type === "work" ? `work on ${entry.ticket}` : entry.type === "called" ? `call on ${entry.ticket}` : `${entry.type}${entry.ticket ? ` of ${entry.ticket}` : ""}`;
   return `${file}[${index}] (${what}${entry.actor ? ` by ${entry.actor}` : ""})`;
 }
 
@@ -399,14 +400,19 @@ const CALL_ENDS = ["advance", "ask", "return", "approve", "reopen", "cancel", "a
  * - a board act through `on.act`, the board's own;
  * - a `take` with the place of that call made first, for the item the board's queue offers that team for that
  *   ticket, as the trained team's is (`on.placeFor`), kept for the `work` entries after it;
+ * - a `called` entry, a call the board makes without a take (a ticket back with the team that created it: the
+ *   queue's `review` item), with its place made the same way, the work brought up to date with the branch above it;
+ * - when a call ends (its team's verdict or attempt on its ticket), the folder made for that call alone closed, as
+ *   the pump's `finish` closes it (`closeAfter`);
  * - a `work` entry committed in that place (`on.commit`); when it gives the hash the commit had when the moment
  *   was recorded, every later entry's texts name the hash the run made in its place (`rehashed`);
  * - a `merge-done` once its branch is fast-forwarded into its parent's, or the base, as the pump's `merge` does
  *   (`on.fastForward`);
  * and after each act, the work folder of a ticket merged or cancelled (a merge ticket's when it is done) closed as the
  * pump's `closeTicket` closes it (`on.close`). `{ state, events, runs }`, the board after, every event of its acts,
- * and the board's calls at that moment: one per take, active while no later entry of that team ends it (`CALL_ENDS`
- * on that ticket), so that a team the list leaves mid-way is busy, as on the board it was; or `{ refusal }`, the
+ * and the board's calls at that moment: one per take or `called`, active while no later entry of that team ends it
+ * (`CALL_ENDS` on that ticket, or another call of that team: a team has one at a time) and its ticket did not move
+ * under it (the pump's `gaveVerdict`), so that a team the list leaves mid-way is busy, as on the board it was; or `{ refusal }`, the
  * sentence naming the entry that could not be done.
  * @param {object} board
  * @param {object} problem  a moment, as readProblemSet gives it
@@ -420,6 +426,11 @@ async function replay(board, problem, on) {
   const runs = [];
   /** Each recorded commit's hash → the hash of the commit the run made for it. */
   const hashes = new Map();
+  /** A call starts, by a take or by the board (`called`): the team's earlier call is over, since a team has one at a time. */
+  const start = (entry, arrival) => {
+    for (const run of runs) if (run.actor === entry.actor) run.active = false;
+    runs.push({ ticket: entry.ticket, arrival, actor: entry.actor, active: true });
+  };
   for (const [index, recorded] of problem.before.entries()) {
     const entry = rehashed(recorded, hashes);
     const name = entryName(problem, index, entry);
@@ -433,9 +444,18 @@ async function replay(board, problem, on) {
         if (entry.commit && made.hash) hashes.set(entry.commit, made.hash);
         continue;
       }
+      if (entry.type === "called") {
+        // A call the board makes without a take: a ticket back with the team that created it. Its place is made as
+        // the pump makes it, the work brought up to date with the branch above it, and the call starts.
+        const item = workFor(board, state, []).find((offered) => offered.kind === "review" && offered.ticket === entry.ticket && offered.actor === entry.actor);
+        if (!item) return { refusal: `${name}: the board's queue does not offer ${entry.ticket} back to ${entry.actor} as it stands.` };
+        places.set(entry.ticket, { ...(await on.placeFor(state, item)), actor: entry.actor });
+        start(entry, item.arrival);
+        continue;
+      }
       if (entry.type === "take") {
         const item = workFor(board, state, []).find((offered) => offered.kind === "take" && offered.ticket === entry.ticket && offered.actor === entry.actor);
-        if (item) places.set(entry.ticket, await on.placeFor(state, item));
+        if (item) places.set(entry.ticket, { ...(await on.placeFor(state, item)), actor: entry.actor });
       }
       if (entry.type === "merge-done") {
         const merge = mergeOf(state, entry.ticket, on.base);
@@ -446,12 +466,12 @@ async function replay(board, problem, on) {
       const done = await on.act(actOf(state, entry));
       if (done.refusal) return { refusal: `${name}: ${done.refusal}` };
       events.push(...done.events);
-      if (entry.type === "take") {
-        for (const run of runs) if (run.actor === entry.actor && run.ticket === entry.ticket) run.active = false;
-        runs.push({ ticket: entry.ticket, arrival: done.state.tickets.find((ticket) => ticket.id === entry.ticket)?.arrival ?? null, actor: entry.actor, active: true });
-      }
+      if (entry.type === "take") start(entry, done.state.tickets.find((ticket) => ticket.id === entry.ticket)?.arrival ?? null);
       if (CALL_ENDS.includes(entry.type)) for (const run of runs) if (run.actor === entry.actor && run.ticket === entry.ticket) run.active = false;
       if (entry.type === "take" && !places.has(entry.ticket)) return { refusal: `${name}: the board's queue does not offer ${entry.ticket} to ${entry.actor} as it stands.` };
+      // The call ended: a folder made for it alone is closed, as the pump's `finish` closes it; a task's own worktree stays.
+      const ended = CALL_ENDS.includes(entry.type) ? places.get(entry.ticket) : null;
+      const closeAfter = ended && ended.actor === entry.actor ? ended.closeAfter : null;
       for (const event of done.events) {
         if (event.type !== "moved" || !["merged", "cancelled", "done"].includes(roleOf(event.to))) continue;
         const ticket = done.state.tickets.find((item) => item.id === event.ticket);
@@ -461,11 +481,18 @@ async function replay(board, problem, on) {
         await on.close(ticket.id, !cancelled);
         places.delete(ticket.id);
       }
+      if (closeAfter) {
+        await on.close(closeAfter, true);
+        if (places.get(entry.ticket) === ended) places.delete(entry.ticket);
+      }
     } catch (error) {
       return { refusal: `${name}: ${error.message}` };
     }
   }
-  return { state: await on.read(), events, runs };
+  // A call whose ticket moved under it (gone, closed, arrived again, or another's) is over, by the pump's own test.
+  const state = await on.read();
+  for (const run of runs) if (run.active && gaveVerdict(state, { run: null, ticket: run.ticket, arrival: run.arrival, actor: run.actor, handed: [] })) run.active = false;
+  return { state, events, runs };
 }
 
 /**
@@ -513,7 +540,7 @@ async function poseInMemory(board, arrives, problem) {
       const where = await places.placeOf(board.id, board, now, item, directory);
       if (where.error) throw new Error(where.error);
       const ticket = now.tickets.find((entry) => entry.id === item.ticket) ?? null;
-      return { place: where.place, commits: mayCommit(item, ticket) && places.inWork(board.id, where.place.folder) };
+      return { place: where.place, commits: mayCommit(item, ticket) && places.inWork(board.id, where.place.folder), closeAfter: where.closeAfter ?? null };
     },
     commit: async () => ({ hash: null }),
     fastForward: async () => ({ merged: true }),
@@ -778,7 +805,7 @@ async function boardArrival({ home, work, board, arrives, problem, workflow, nod
       if (set.error) throw new Error(set.error);
     }
     const ticket = state.tickets.find((entry) => entry.id === item.ticket) ?? null;
-    return { place: where.place, commits: mayCommit(item, ticket) && places.inWork(scratch.id, where.place.folder) };
+    return { place: where.place, commits: mayCommit(item, ticket) && places.inWork(scratch.id, where.place.folder), closeAfter: where.closeAfter ?? null };
   };
   let posed;
   if (isMoment(problem)) {

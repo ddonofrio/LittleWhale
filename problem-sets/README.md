@@ -70,10 +70,13 @@ Most teams of a board work on what other teams made: a peer reviewer on a change
 | `merge-done` | the board merged a ticket in Done into its parent's branch, or into the project's branch for a ticket with no parent | `ticket`; `actor` left out or `system`, as the board's events name it |
 | `merge-ticket` | git could not merge it, and the board made a merge ticket for a merger | `ticket`; `actor` left out or `system` |
 | `work` | a team committed on its ticket's branch | see below |
+| `called` | the board called the team that created a ticket on it, back with it in Resolved or Feedback: a call that starts with no take | `ticket`, and nothing else |
 
 The board's other acts (`branch`, `snapshot`, `call`, `merge-held`) are the run's own: the run makes them as a board does. No entry carries `run`, `revision` or `at`: a recorded moment holds no run, no revision and no time, and the run gives its own acts theirs. `system` names only the board's own two acts.
 
-A `work` entry is the one entry that is not an act of the board:
+`work` and `called` are the two entries that are not acts of the board. The list holds the start of every call: a `take` for a call that takes a ticket, and a `called` for a call the board makes without one, such as the Architect's check of a task its review approved: `{ "type": "called", "actor": "architect", "ticket": "T-2" }`. Its place matters: before that call the board brings the task's work up to date with the branch above it, which a later merge of the task may need.
+
+A `work` entry:
 
 ```json
 { "type": "work", "actor": "developer", "ticket": "T-2", "files": "work/1", "removed": ["src/old.js"], "message": "Add the movement module", "commit": "bf06435e5684591dace1ad533af6d702c695c5b6" }
@@ -85,13 +88,15 @@ How the run does each entry:
 
 - an act of the board goes through the board's own rules; one they refuse stops the run, and the training window says so before Train, naming the entry and giving the board's own words: `problems/review/before.json[5] (advance of T-2 by developer): Only the actor T-2 is assigned to may advance it, …`;
 - a `take` makes the place of that call first, as the board makes it for the team: a worktree on the ticket's own branch, cut from its parent's, with the branches the board records;
+- a `called` makes the place of that call as the board makes it for a ticket back with its creator: where the ticket's work is checked out, brought up to date with the branch above it (git merges that branch in when the work does not hold it yet); a folder made for that call alone is closed when the call ends, as the board closes it;
+- a call of the list is over at its team's verdict or attempt on its ticket, when its ticket moved under it (closed, gone, back in a column, or given to someone else), or when the same team is called again: a team has one call at a time;
 - a `work` entry is committed in that place, with the author and trailer the board gives the team there (where no git identity is set, as in a training, LittleWhale, with no trailer); from then on, the texts of later entries name the commit by the hash the run made for it, when the entry gives its recorded `commit`;
 - a `merge-done` first merges the ticket's branch by git as the board does, as a fast-forward; when the moment's files do not allow it, the run stops and says so. The ticket's work folder is then closed, as the board closes it once a ticket is merged;
 - a `merge-ticket` changes no branch: joining them is the merger's work.
 
 Ids are the board's: `T-1`, `T-2`, … in the order tickets are created, those the board creates by itself counted (the review ticket a hand-over makes, a merge ticket). A text that names a ticket names it as the board numbers it.
 
-When the list is done, the team is called on **the first item the board's queue offers a team that runs the place's workflow**. A `take` with no later verdict or `attempt` of that team on that ticket is a call still under way: that team is busy, as it was on the board, and the run never goes on with its call. A moment after which the board calls no such team cannot be trained on that place, and the training window says so: `After what before.json lists, Software development calls no team that runs QA.` A creator called on its ticket back in Resolved or Feedback is not given it by a take: the list simply ends before that call.
+When the list is done, the team is called on **the first item the board's queue offers a team that runs the place's workflow**. A call of the list that is not over is still under way: that team is busy, as it was on the board, and the run never goes on with its call. A moment after which the board calls no such team cannot be trained on that place, and the training window says so: `After what before.json lists, Software development calls no team that runs QA.` So the list ends before the call the team is trained on: that call, listed as a `take` or a `called`, would already be made, and its team busy.
 
 The call always starts a new conversation: a recorded moment holds no team's conversation to go back to. What the run's output lists is what changed in the folder the call worked in, from the head and files it started with, committed or not; nothing the moment made is part of it.
 
@@ -130,7 +135,7 @@ The Developer built the walls of the house, test first, and handed the task over
 ]
 ```
 
-The set's `arrives` is `{ "on": "board", "board": "1e0a0240-0000-4000-8000-000000000001" }`. The Developer's advance made `T-3`, "Review T-2: Build the walls", in To do, so the board wakes the **Peer reviewer**: the set reaches the Peer Review workflow, and no other team's. The reviewer works in the task's worktree, which holds the Developer's commit. Add `{ "type": "take", "actor": "reviewer", "ticket": "T-3" }` and `{ "type": "advance", "actor": "reviewer", "ticket": "T-3", "note": "Holds." }`, and the task goes back to its creator in Resolved: the moment then wakes the Architect, on its creator's check.
+The set's `arrives` is `{ "on": "board", "board": "1e0a0240-0000-4000-8000-000000000001" }`. The Developer's advance made `T-3`, "Review T-2: Build the walls", in To do, so the board wakes the **Peer reviewer**: the set reaches the Peer Review workflow, and no other team's. The reviewer works in the task's worktree, which holds the Developer's commit. Add `{ "type": "take", "actor": "reviewer", "ticket": "T-3" }` and `{ "type": "advance", "actor": "reviewer", "ticket": "T-3", "note": "Holds." }`, and the task goes back to its creator in Resolved: the moment then wakes the Architect, on its creator's check. Add then `{ "type": "called", "actor": "architect", "ticket": "T-2" }`, `{ "type": "approve", "actor": "architect", "ticket": "T-2", "note": "Accepted." }` and `{ "type": "merge-done", "actor": "system", "ticket": "T-2" }`, and the task is merged into the story's branch: the story, all of its tasks merged, goes back to its creator, you, in Resolved, and the board calls no team; a QA task the Architect had created depending on `T-2` would now be QA's.
 
 A training keeps its own copy of the sides, so changing a problem's side for one training does not change the set. A problem's folder is copied for every run, never used in place.
 

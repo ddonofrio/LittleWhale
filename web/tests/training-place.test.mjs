@@ -237,3 +237,38 @@ test("a moment whose commit only removes a file of an earlier one reaches its te
   assert.equal(await arrivalProblem({ board, arrives: ON, workflow: await flow("peer-review"), nodeId: "team", problems: [moment(before)] }), null);
   assert.match(await momentText(board, moment(before), await flow("peer-review")), /### A commit on T-2 by Developer: Take the walls out\n- src\/walls\.js \(removed\)$/);
 });
+
+test("a creator's call the board makes without a take is an entry of its own: with its approval and the merge after it, the moment reaches the next team", async (t) => {
+  const board = await software(t);
+  const before = [...storyWith({ title: "Walls" }, { type: "qa", title: "Check the walls", dependsOn: ["T-2"] }), ...handOver("T-2"), ...reviewed("T-4"), { type: "called", actor: "architect", ticket: "T-2" }, { type: "approve", actor: "architect", ticket: "T-2", note: "Good." }, { type: "merge-done", actor: "system", ticket: "T-2" }];
+  assert.equal(await arrivalProblem({ board, arrives: ON, workflow: await flow("qa"), nodeId: "team", problems: [moment(before)] }), null);
+});
+
+test("a creator's call the board's queue does not offer, its ticket not back with that team, is refused naming the entry", async (t) => {
+  const board = await software(t);
+  const before = [...storyWith({ title: "Walls" }), ...handOver("T-2"), { type: "called", actor: "architect", ticket: "T-2" }];
+  assert.equal(await arrivalProblem({ board, arrives: ON, workflow: await flow("peer-review"), nodeId: "team", problems: [moment(before)] }), "before.json[8] (call on T-2 by architect): the board's queue does not offer T-2 back to architect as it stands.");
+});
+
+test("a creator left mid-way, its call with no verdict after it, is busy: the board calls another team next", async (t) => {
+  const board = await software(t);
+  const before = [...storyWith({ title: "Walls" }, { title: "Roof" }), ...handOver("T-2"), ...reviewed("T-4"), { type: "called", actor: "architect", ticket: "T-2" }, ...handOver("T-3")];
+  const at = async (name) => arrivalProblem({ board, arrives: ON, workflow: await flow(name), nodeId: "team", problems: [moment(before)] });
+  assert.equal(await at("architect"), "After what before.json lists, Software development calls no team that runs Architect.");
+  assert.equal(await at("peer-review"), null);
+  assert.equal(await arrivalProblem({ board, arrives: ON, workflow: await flow("architect"), nodeId: "team", problems: [moment(before.slice(0, -3))] }), "After what before.json lists, Software development calls no team that runs Architect.", "the list ends before the call the team is trained on: that call, listed, is already made");
+});
+
+test("a call of the list is over when its ticket moved under it, or when the same team is called again: that team is free", async (t) => {
+  const board = await software(t);
+  const at = async (name, before) => arrivalProblem({ board, arrives: ON, workflow: await flow(name), nodeId: "team", problems: [moment(before)] });
+  // The person reopened the creator's ticket while the creator's call ran: the call is over, and the creator, free, is called on its next ticket back.
+  const reopened = [...storyWith({ title: "Walls" }, { title: "Roof" }), ...handOver("T-2"), ...reviewed("T-4"), { type: "called", actor: "architect", ticket: "T-2" }, { type: "reopen", actor: "human", ticket: "T-2", note: "Not yet." }, ...handOver("T-3"), ...reviewed("T-5")];
+  assert.equal(await at("architect", reopened), null);
+  // A creator's second call, on another ticket, ends its first, left without a verdict: the creator is busy with the second only.
+  const twice = [...storyWith({ title: "Walls" }, { title: "Roof" }, { title: "Door" }), ...handOver("T-2"), ...reviewed("T-5"), { type: "called", actor: "architect", ticket: "T-2" }, ...handOver("T-3"), ...reviewed("T-6"), { type: "called", actor: "architect", ticket: "T-3" }, { type: "approve", actor: "architect", ticket: "T-3", note: "Good." }, ...handOver("T-4"), ...reviewed("T-7")];
+  assert.equal(await at("architect", twice), null, "the creator is free once its second call ended, and is called on the door, back with it");
+  // A take whose ticket the person cancelled is over: the team is free for its next ticket.
+  const cancelled = [...storyWith({ title: "Walls" }, { title: "Roof" }), { type: "take", actor: "developer", ticket: "T-2" }, { type: "cancel", actor: "human", ticket: "T-2", note: "Not needed." }];
+  assert.equal(await at("developer", cancelled), null, "the Developer is offered the roof");
+});
