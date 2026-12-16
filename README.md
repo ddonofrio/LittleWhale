@@ -101,6 +101,7 @@ It serves a desktop in the browser at `http://127.0.0.1:5173`. Add an inference 
 |---|---|
 | [`docs/`](docs/README.md) | The user guide: a quick start and every part of the Web interface. Go there to learn how to use LittleWhale, or to find the page a change that users see must update. |
 | [`engine/`](engine/README.md) | Little Whale Harness, the engine that runs a harness: its modules, features, tool families, and tests. Go there to understand or change how a harness runs. |
+| [`inference/`](inference/README.md) | Little Whale Inference Engine, the embedded Rust inference SDK. |
 | [`web/`](web/README.md) | The Web interface and its server: libraries, agents, swarms, harnesses, workflows, the Wizard, Kanban boards, and runs. Go there to change what the desktop shows or the HTTP API behind it. |
 | [`tools/`](tools/README.md) | The tool library: one JSON file per tool, with the description and parameters a model receives. Go there to see or add a tool an agent can be given. |
 | [`prompts/`](prompts/README.md) | The prompt library: LittleWhale's own prompts and other projects' copies. Go there to read or change what an agent or a tool tells a model. |

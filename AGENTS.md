@@ -37,6 +37,7 @@ Start at the [README](README.md); each folder's README lists the folders under i
 
 - [`docs/`](docs/README.md): the user guide; for using LittleWhale, and for the page a change users see must update.
 - [`engine/`](engine/README.md): Little Whale Harness, the engine that runs a harness; for how a harness runs. Its [DEVELOPMENT.md](engine/DEVELOPMENT.md) covers changing it, `npm run docs` included.
+- [`inference/`](inference/README.md): Little Whale Inference Engine, the embedded Rust inference SDK.
 - [`web/`](web/README.md): the Web interface and its server; for the desktop, its views, and the HTTP API.
 - [`tools/`](tools/README.md): the tool library, one tool per job; for what a model is told about a tool.
 - [`prompts/`](prompts/README.md): the prompt library, LittleWhale's own and other projects' copies; for what an agent or a tool tells a model.
