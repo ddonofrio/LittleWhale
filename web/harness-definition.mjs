@@ -54,7 +54,8 @@ export function modelSettingsKey(vendor, modelId) {
 
 /**
  * A model's sampling as the Web interface resolves it: Unsloth Studio's recommendation for the model, with the
- * values the user saved over it, in the definition's names. A top K of -1 (no limit) is left out.
+ * values the user saved over it, in the definition's names. A top K of -1 (no limit) is left out. A field neither
+ * gives is left out, so the provider keeps its own value (web/unsloth-sampling.mjs).
  * @param {string} modelId
  * @param {Record<string, number> | null} saved  the saved values, by Unsloth's names
  * @returns {Record<string, number>}

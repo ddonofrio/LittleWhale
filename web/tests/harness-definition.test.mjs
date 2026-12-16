@@ -104,7 +104,15 @@ test("Unsloth's sampling is sent in the definition's names, without a top K of n
   assert.equal(sampling.topK, undefined);
   assert.equal(sampling.minP, 0.05);
   assert.equal(sampling.temperature, 0.4);
-  for (const key of Object.keys(samplingOf("any-model"))) assert.ok(["temperature", "topP", "topK", "minP", "presencePenalty"].includes(key));
+  for (const key of Object.keys(samplingOf("qwen3-8b"))) assert.ok(["temperature", "topP", "topK", "minP", "presencePenalty"].includes(key));
+});
+
+test("a model Unsloth has no recommendation for is sent only what was saved for it, so its provider keeps its own", () => {
+  assert.deepEqual(samplingOf("plain-model"), {});
+  assert.deepEqual(samplingOf("plain-model", { temperature: 0.4 }), { temperature: 0.4 });
+  const agents = [{ ...CODER, models: [{ providerId: OPENROUTER.id, modelId: "plain-model", vendor: "" }] }, HELPER];
+  const built = build({}, { providers: [{ ...OPENROUTER, kind: "openai" }, LOCAL], agents });
+  assert.deepEqual(built.definition.agents[0].models[0].sampling, {});
 });
 
 test("providers go without keys; keys go in secrets, from the saved key or the provider's variable", () => {

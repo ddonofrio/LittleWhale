@@ -97,13 +97,14 @@ The vendor comes from the model id's organization prefix (`meta-llama/…`), els
 
 ## Model settings
 
-A click on a model (or Enter) opens its sampling settings: **temperature**, **top P**, **top K**, **min P**, and **presence penalty**. Each starts at its **default**, the value [Unsloth Studio](https://github.com/unslothai/unsloth) recommends for the model, shown beside it as "Default", resolved the way Unsloth's Chat UI does (`load_inference_config`):
+A click on a model (or Enter) opens its sampling settings: **temperature**, **top P**, **top K**, **min P**, and **presence penalty**. Each starts at its **default**, the value [Unsloth Studio](https://github.com/unslothai/unsloth) recommends for the model, shown beside it as "Default", resolved as Unsloth's `load_inference_config` does ([`unsloth-sampling.mjs`](unsloth-sampling.mjs)):
 
 1. the model's own Unsloth settings file, found by its id or one of Unsloth's aliases for it (`qwen/qwen3-32b` → `unsloth_Qwen3-32B.yaml`);
-2. then its family's defaults, the first of Unsloth's family patterns, longest first, found in the id (`qwen2.5-coder:7b` → `qwen2.5-coder`);
-3. then Unsloth's `default.yaml`, then Unsloth's fixed fallbacks.
+2. then its family's defaults, the first of Unsloth's family patterns, longest first, found in the id (`qwen2.5-coder:7b` → `qwen2.5-coder`).
 
-A model several providers serve takes the best match among its ids. The window says whether the defaults are the model's own, its family's, or the general ones. It opens just tall enough for its form, with the same margin below as above, and can be resized. A changed value is highlighted; **Confirm** or the close button saves, and **Reset to Default** puts back the defaults. Only the values that differ from the defaults are saved, in `~/.littlewhale/model-settings.json`, and the model's row then says "custom sampling".
+Unsloth then fills what is left from its `default.yaml` and fixed fallbacks, for any model, as its own server's defaults; LittleWhale does not, as the engine's `unsloth-families` table does not ([sampling](../engine/features/sampling/README.md)). A field neither gives has no default: it starts empty, with "Provider's own" in it and "No default: the provider's own" beside it, and a model with no file and no family says "There is no recommendation for this model; an empty field leaves the provider's own value." An empty field is not sent, so the provider keeps its own value.
+
+A model several providers serve takes the best match among its ids. The window says whether the defaults are the model's own or its family's. It opens just tall enough for its form, with the same margin below as above, and can be resized. A changed value is highlighted; **Confirm** or the close button saves, and **Reset to Default** puts back the defaults and empties a field with none. A value that differs from its default is saved, and a value typed in a field with no default is saved as typed, whatever it is ([`public/model-sampling.js`](public/model-sampling.js)); clearing it takes it away. The values go by `PUT /api/models/settings` `{ key, values }`, which replaces the model's saved values, into `~/.littlewhale/model-settings.json` as `{ "models": { "<model key>": { "temperature": 0.7, ... } } }`, and the model's row then says "custom sampling". A model's requests carry its defaults and its saved values ([`harness-definition.mjs`](harness-definition.mjs), `samplingOf`), and nothing else.
 
 The Unsloth files come from [`vendor/unsloth`](../vendor/unsloth/VENDORED.md). [`scripts/gen-unsloth-sampling.py`](scripts/gen-unsloth-sampling.py) turns them into `unsloth-sampling.generated.json`; [DEVELOPMENT.md](DEVELOPMENT.md#data-kept-in-step-with-vendored-files) says when to run it.
 

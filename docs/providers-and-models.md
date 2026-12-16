@@ -74,10 +74,12 @@ Click a model or press Enter or Space on its row to open its sampling settings.
 | **Min P** | Drops tokens less likely than this share of the most likely one |
 | **Presence penalty** | Discourages repeating tokens already used |
 
-Each starts at its **Default**: the value [Unsloth Studio](https://github.com/unslothai/unsloth) recommends for that model, found from the model's own settings, else its family's (for example `qwen2.5-coder`), else general defaults. The window says which of the three applies.
+Each starts at its **Default**: the value [Unsloth Studio](https://github.com/unslothai/unsloth) recommends for that model, found from the model's own settings, else its family's (for example `qwen2.5-coder`). The window says which applies.
+
+A setting with no recommendation has no default. Its field starts empty, shows "Provider's own", and says "No default: the provider's own" beside it: while it is empty, the provider's own value applies. For a model with no recommendation at all, the window says "There is no recommendation for this model; an empty field leaves the provider's own value."
 
 - A changed value is highlighted.
-- **Confirm** or the close button saves; only values that differ from the defaults are kept, and the model's row then says "custom sampling".
-- **Reset to Default** puts the defaults back.
+- **Confirm** or the close button saves. A value that differs from its default is kept; a value you type in a field with no default is kept as you typed it, whatever it is. Clear the field to take it away. The model's row then says "custom sampling".
+- **Reset to Default** puts the defaults back and empties the fields with none.
 
-These settings apply wherever an agent uses the model. They are saved in `~/.littlewhale/model-settings.json`.
+These settings apply wherever an agent uses the model: requests carry the defaults and the values you saved, and nothing else. They are saved in `~/.littlewhale/model-settings.json`.

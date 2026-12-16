@@ -1,7 +1,9 @@
 // A model's sampling settings, in their own window: temperature, top P, top K, min P, and presence penalty.
 // Each starts at Unsloth Studio's recommendation for the model (resolved by the server, see web/unsloth-sampling.mjs);
-// the window calls it the default. What the user changes is saved over it. Confirm and the close button save;
-// Reset to Default goes back to the default values. The window opens just tall enough for its form.
+// the window calls it the default. A field with no recommendation starts empty, and an empty field leaves the
+// provider's own value. What the user changes is saved over it (model-sampling.js). Confirm and the close button
+// save; Reset to Default goes back to the default values. The window opens just tall enough for its form.
+import { defaultText, sourceText, startValue, valuesToSave } from "/model-sampling.js";
 import { closeWindow, openWindow, setWindowCloseHandler } from "/window.js";
 
 const desktop = () => document.getElementById("desktop");
@@ -57,8 +59,9 @@ function showForm(win, model, { fields, defaults, source, saved }) {
     label.querySelector(".model-setting-name").textContent = field.label;
     const input = label.querySelector("input");
     Object.assign(input, { name: field.key, min: field.min, max: field.max, step: field.step });
-    input.value = String(saved?.[field.key] ?? defaults[field.key]);
-    label.querySelector(".model-setting-default").textContent = `Default: ${defaults[field.key]}`;
+    input.value = startValue(field, defaults, saved);
+    if (defaults[field.key] === undefined) input.placeholder = "Provider's own";
+    label.querySelector(".model-setting-default").textContent = defaultText(defaults[field.key]);
     input.addEventListener("input", () => mark(field));
     inputs.set(field.key, input);
     grid.append(label);
@@ -77,13 +80,8 @@ function showForm(win, model, { fields, defaults, source, saved }) {
     return field.integer ? Math.round(n) : n;
   }
 
-  // Only values that differ from Unsloth's are saved, so a later Unsloth update still reaches the rest.
   const save = async () => {
-    const values = {};
-    for (const field of fields) {
-      const value = valueOf(field);
-      if (value !== null && value !== defaults[field.key]) values[field.key] = value;
-    }
+    const values = valuesToSave(fields, Object.fromEntries(fields.map((field) => [field.key, valueOf(field)])), defaults);
     const response = await fetch("/api/models/settings", {
       method: "PUT",
       headers: { "content-type": "application/json" },
@@ -100,7 +98,7 @@ function showForm(win, model, { fields, defaults, source, saved }) {
   });
   form.querySelector('[data-action="reset"]').addEventListener("click", () => {
     for (const field of fields) {
-      inputs.get(field.key).value = String(defaults[field.key]);
+      inputs.get(field.key).value = startValue(field, defaults, null);
       mark(field);
     }
   });
@@ -108,12 +106,6 @@ function showForm(win, model, { fields, defaults, source, saved }) {
   body.replaceChildren(form);
   fitHeight(win, body);
   inputs.get("temperature")?.focus();
-}
-
-function sourceText(source) {
-  if (source.kind === "model") return "Defaults recommended for this model.";
-  if (source.kind === "family") return `Defaults recommended for the ${source.family} family.`;
-  return "General defaults; there is no recommendation for this model.";
 }
 
 /**
