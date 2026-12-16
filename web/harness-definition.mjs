@@ -9,17 +9,18 @@ import { createHash } from "node:crypto";
 import { promptText } from "./public/agent.js";
 import { CUSTOM, catalogEntry } from "./public/provider-catalog.js";
 import { SCALE, hasLevels } from "./public/reasoning-effort.js";
-import { effortCapabilities } from "./reasoning-effort.mjs";
+import { declaredReasoning, effortCapabilities } from "./reasoning-effort.mjs";
 import { findOption, presetOptions, sameValue } from "./public/harness-options.js";
 import { modelKey } from "./public/model-key.js";
 import { SAMPLING_FIELDS, unslothSamplingForIds } from "./unsloth-sampling.mjs";
 
 /**
  * The reasoning levels a model offers at a provider, as the Web knows them (reasoning-effort.mjs), lowest first;
- * null for a model that takes no level, only thinking on or off, or none. `listed` is the provider's listing of it.
+ * null for a model that takes no level, only thinking on or off, or none. `listed` is the provider's listing of it;
+ * `declared` what the user declared of its reasoning, which replaces what the tables say.
  */
-export function effortsOf(provider, modelId, listed = null) {
-  const caps = effortCapabilities(provider, modelId, listed?.reasoning ?? null);
+export function effortsOf(provider, modelId, listed = null, declared = null) {
+  const caps = effortCapabilities(provider, modelId, listed?.reasoning ?? null, declared);
   if (!hasLevels(caps)) return null;
   const levels = SCALE.filter((level) => caps.levels.includes(level) || (level === "none" && caps.supportsOff));
   return levels.length ? levels : null;
@@ -43,7 +44,7 @@ const SUMMARY_MIN_TOKENS = 256;
 const MAX_COMPACTION_ATTEMPTS = 10;
 
 /**
- * The key a model's saved sampling settings go by in model-settings.json: the model's key (public/model-key.js), the
+ * The key a model's saved settings go by in model-settings.json: the model's key (public/model-key.js), the
  * one GET /api/models gives each model.
  * @param {string} vendor
  * @param {string} modelId
@@ -231,7 +232,8 @@ export function workflowModelUse(harness, swarms, agents) {
  * @param {{ id: string, options: { id: string, perAgent?: boolean }[] }[] | null} [input.features]  the engine's
  *   option registry (`engine.options()`); an option it does not declare is left out and named. Null keeps all
  * @param {Record<string, object[]>} [input.listings]  provider id → its model listing (web/model-listing.mjs)
- * @param {Record<string, Record<string, number>>} [input.modelSettings]  saved sampling, by model settings key
+ * @param {Record<string, { sampling?: Record<string, number>, reasoning?: string }>} [input.modelSettings]  the saved
+ *   model settings, by model settings key: sampling, and how the model reasons as the user declared it
  * @param {Record<string, string | undefined>} [input.env]  where a provider's key comes from when none is saved
  * @param {Record<string, { env?: Record<string, string>, headers?: Record<string, string> }>} [input.mcpSecrets]  this
  *   harness's MCP servers' secrets, by server name; they go to the engine under `mcp:<name>`
@@ -275,9 +277,10 @@ export function harnessDefinition({ harness, swarms, agents, providers, prompts,
       }
       used.set(provider.id, provider);
       const listed = (listings[provider.id] ?? []).find((item) => item.id === model.modelId) ?? null;
-      const saved = modelSettings[modelSettingsKey(model.vendor || listed?.vendor || "", model.modelId)] ?? null;
+      const vendor = model.vendor || listed?.vendor || "";
+      const saved = modelSettings[modelSettingsKey(vendor, model.modelId)]?.sampling ?? null;
       const input = [...new Set((listed?.input ?? []).filter((kind) => kind === "text" || kind === "image"))];
-      const efforts = effortsOf(provider, model.modelId, listed);
+      const efforts = effortsOf(provider, model.modelId, listed, declaredReasoning(modelSettings, vendor, model.modelId));
       models.push({
         providerId: provider.id,
         modelId: model.modelId,

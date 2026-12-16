@@ -51,8 +51,8 @@ Each line is taken from the module's first comment, or from its code where it ha
 | File | What it holds |
 |---|---|
 | [`providers.js`](providers.js) | The Inference Providers view and a provider's form |
-| [`models.js`](models.js) | The Models view: vendors or providers as folders; a model opens its sampling settings |
-| [`model-settings.js`](model-settings.js) | A model's sampling settings, in their own window |
+| [`models.js`](models.js) | The Models view: vendors or providers as folders; a model opens its settings |
+| [`model-settings.js`](model-settings.js) | A model's settings, its sampling and how it reasons, in their own window |
 | [`prompts.js`](prompts.js) | The Prompts view: the prompt library as folders and prompts, and a prompt's window |
 | [`tools.js`](tools.js) | The Tools view: the tool library as folders and tools, and a tool's window |
 | [`agents.js`](agents.js) | The Agents view and an agent's form |
@@ -115,6 +115,7 @@ These modules touch no page; [`../server.mjs`](../server.mjs) or its modules imp
 | [`board.js`](board.js) | A Kanban board's rules: a definition checked, and every change to its tickets decided by `apply` |
 | [`provider-catalog.js`](provider-catalog.js) | The inference providers DeepSeek Harness supports |
 | [`reasoning-effort.js`](reasoning-effort.js) | The scale of reasoning-effort levels and the level a model starts at |
+| [`model-reasoning.js`](model-reasoning.js) | What a model's settings window says of how the model reasons, and the choices to declare it |
 | [`model-key.js`](model-key.js) | A model's key, vendor and id without the provider: what makes two listed models one model, and matches a training to its model |
 | [`favorites.js`](favorites.js) | The locations that can be favorites, their groups, and the default favorites |
 

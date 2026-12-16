@@ -3,7 +3,8 @@
 // reverted, and the conversation goes on from before that turn after a restart; a scheduled task comes due and its
 // answer reaches the run, held while the run is paused; a permission-mode change takes effect on the next call; and a harness with an MCP server
 // and an embeddings model opens, and its agent calls a tool of each, the server getting its secret; and a page an
-// agent draws with render_html is kept in the run's journal.
+// agent draws with render_html is kept in the run's journal; and the effort chosen for a model the user declared to
+// take one reaches the provider, on Chat Completions and on Responses.
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -44,27 +45,30 @@ function client(server) {
   };
 }
 
-/** A provider on the scripted model, one agent, its swarm, a harness, and a workflow from the user to it; then a run. */
-async function launch(api, model, { tools, options = {}, agentOptions = {}, harness = () => ({}) }) {
-  const provider = await api("POST", "/api/providers", { kind: "custom", name: "Scripted", baseURL: model.baseURL, api: "openai" });
-  const agent = await api("POST", "/api/agents", { name: "Worker", models: [{ providerId: provider.id, modelId: "lead" }], prompts: [{ text: "You work." }], tools });
+/**
+ * A provider on the scripted model (or `provider`, one saved already), one agent on its model `lead` (or `agentModel`),
+ * its swarm, a harness, and a workflow from the user to it; then a run.
+ */
+async function launch(api, model, { tools, options = {}, agentOptions = {}, harness = () => ({}), provider: saved = null, agentModel = null }) {
+  const provider = saved ?? (await api("POST", "/api/providers", { kind: "custom", name: "Scripted", baseURL: model.baseURL, api: "openai" }));
+  const agent = await api("POST", "/api/agents", { name: "Worker", models: [agentModel ?? { providerId: provider.id, modelId: "lead" }], prompts: [{ text: "You work." }], tools });
   const swarm = await api("POST", "/api/swarms", { name: "Solo", agents: [{ agentId: agent.id, startOnLaunch: true }] });
   const kilo = (await api("GET", "/api/harness/options")).presets.find((preset) => preset.id === "kilo").values;
   for (const [featureId, values] of Object.entries(options)) kilo[featureId] = { ...kilo[featureId], ...values };
-  const saved = await api("POST", "/api/harnesses", { name: "Doer", swarmIds: [swarm.id], options: kilo, agentOptions: agentOptions[0] ? { [agent.id]: agentOptions[0] } : {}, ...harness(provider) });
+  const doer = await api("POST", "/api/harnesses", { name: "Doer", swarmIds: [swarm.id], options: kilo, agentOptions: agentOptions[0] ? { [agent.id]: agentOptions[0] } : {}, ...harness(provider) });
   const workflow = await api("POST", "/api/workflows", {
     name: "Chat",
     startId: "u",
     nodes: [
       { id: "u", kind: "user", label: "User", x: 0, y: 0 },
-      { id: "h", kind: "harness", harnessId: saved.id, label: "Doer", x: 200, y: 0 },
+      { id: "h", kind: "harness", harnessId: doer.id, label: "Doer", x: 200, y: 0 },
     ],
     edges: [
       { from: "u", to: "h" },
       { from: "h", to: "u" },
     ],
   });
-  return { run: await api("POST", "/api/runs", { workflowId: workflow.id, name: "Chat", logGroup: { name: "Chat" }, environment: { name: "Chat" } }), harness: saved };
+  return { run: await api("POST", "/api/runs", { workflowId: workflow.id, name: "Chat", logGroup: { name: "Chat" }, environment: { name: "Chat" } }), harness: doer };
 }
 
 /** Wait until the run's last message is the harness's `text` and the turn is the user's; fail at once on an error. */
@@ -237,5 +241,36 @@ test("an agent draws a page with render_html, and the run's journal holds it", a
   const response = await fetch(`${server.url}/api/runs/${run.id}/page?id=${shown.show.htmlId}`);
   assert.equal(await response.text(), page);
   assert.equal(response.headers.get("content-security-policy"), "sandbox", "the page is never served as a page of the Web's");
+  model.assertDone();
+});
+
+test("the effort chosen for a model the user declared to take one reaches the provider, on Chat Completions and on Responses", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "littlewhale-e2e-declared-"));
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }));
+  const model = await startScriptedModel({
+    models: { "invented-thinker": { contextWindow: 32_000, maxOutput: 4096, script: [say("Thought on chat."), say("Thought on responses.")] } },
+    routes: [{ match: isTitle, respond: say("Working") }],
+  });
+  t.after(() => model.close());
+  const server = await startWebServer({ home, port: 0 });
+  t.after(() => server.close());
+  const api = client(server);
+  // A custom provider is called on Chat Completions; one of the openai kind, on Responses. The key is a test value.
+  const chat = await api("POST", "/api/providers", { kind: "custom", name: "Scripted", baseURL: model.baseURL, api: "openai" });
+  const responses = await api("POST", "/api/providers", { kind: "openai", name: "Scripted Responses", baseURL: model.baseURL, apiKey: "test-key" });
+  const listed = (await api("GET", "/api/models")).vendors.flatMap((group) => group.models).find((item) => item.providers.some((serving) => serving.modelId === "invented-thinker"));
+  assert.ok(listed.providers.every((serving) => !serving.effort.supportsReasoning), "no table knows the model");
+  await api("PUT", "/api/models/settings", { key: listed.key, values: {}, reasoning: "effort" });
+  const turns = () => model.requestsFor("invented-thinker").filter((request) => !isTitle(request));
+
+  for (const [provider, text, path] of [[chat, "Thought on chat.", "/v1/chat/completions"], [responses, "Thought on responses.", "/v1/responses"]]) {
+    const { run } = await launch(api, model, { tools: [], provider, agentModel: { providerId: provider.id, modelId: "invented-thinker", vendor: listed.vendor, effort: "high" } });
+    await api("POST", `/api/runs/${run.id}/messages`, { text: "Think." });
+    await answered(api, run.id, text);
+    const request = turns().at(-1);
+    assert.equal(request.path, path);
+    if (path === "/v1/responses") assert.equal(request.body.reasoning?.effort, "high");
+    else assert.equal(request.body.reasoning_effort, "high");
+  }
   model.assertDone();
 });

@@ -58,7 +58,7 @@ test("the server's models and the settings use one key", async (t) => {
   assert.deepEqual(model.providers.map((serving) => serving.modelId).sort(), ["ACME/tiny-coder-7b", "acme/Tiny-Coder-7B"]);
   assert.equal(model.key, modelKey(model.vendor, "acme/Tiny-Coder-7B"));
 
-  await call("PUT", "/api/models/settings", { key: model.key, values: { temperature: 0.3 } });
+  await call("PUT", "/api/models/settings", { key: model.key, values: { temperature: 0.3 }, reasoning: null });
   const modelSettings = JSON.parse(await readFile(join(home, "model-settings.json"), "utf8")).models;
   const [agentId, swarmId] = ["33333333-3333-4333-8333-333333333333", "55555555-5555-4555-8555-555555555555"];
   const models = model.providers.map((serving) => ({ providerId: serving.id, modelId: serving.modelId, vendor: model.vendor, effort: null }));

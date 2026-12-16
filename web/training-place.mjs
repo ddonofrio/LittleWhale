@@ -57,7 +57,7 @@ import { modelKey } from "./public/model-key.js";
 import { defaultLevel, hasLevels } from "./public/reasoning-effort.js";
 import { harnessAnswer, inputMessageFor, interactionResponse, openInteraction, sendFromUser, startState } from "./public/run.js";
 import { traceStats } from "./public/trace-stats.js";
-import { effortCapabilities } from "./reasoning-effort.mjs";
+import { declaredReasoning, effortCapabilities } from "./reasoning-effort.mjs";
 import { createRunNodes, engineNodeId } from "./run-nodes.mjs";
 import { addCosts, boardHarness, boardInteractionAnswer } from "./runs-api.mjs";
 import { CONVERSATIONS, readTrace } from "./trace-log.mjs";
@@ -680,7 +680,8 @@ async function placeOpening({ runtime, place, model, reasoning = false, training
   const listings = served.listings;
   const listed = ((await listings([model.providerId]))?.[model.providerId] ?? []).find((item) => item.id === model.modelId) ?? null;
   const provider = providers.find((item) => item.id === model.providerId);
-  const effort = reasoning && provider ? reasoningEffort(model.effort ?? null, effortCapabilities(provider, model.modelId, listed?.reasoning ?? null)) : (model.effort ?? null);
+  const declared = declaredReasoning(served.modelSettings ?? {}, model.vendor || listed?.vendor || "", model.modelId);
+  const effort = reasoning && provider ? reasoningEffort(model.effort ?? null, effortCapabilities(provider, model.modelId, listed?.reasoning ?? null, declared)) : (model.effort ?? null);
   const runModel = { providerId: model.providerId, modelId: model.modelId, name: model.name || listed?.name || model.modelId, vendor: model.vendor || listed?.vendor || "", providerName: model.providerName ?? provider?.name ?? "", effort };
   const index = new Map([...trainings].map(([key, entry]) => [key, { ...entry, version: settledVersion(entry.version) }]));
   if (candidate) index.set(indexKey(workflow.id, agentId, modelKey(runModel.vendor, runModel.modelId)), { training: candidate.training, version: settledVersion(candidate.version) });

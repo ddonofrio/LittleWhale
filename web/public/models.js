@@ -183,7 +183,7 @@ function row(model, provider) {
   if (model.created) facts.push(`released ${model.created}`);
   const meta = cell(facts.join(" · "), "model-meta");
   const custom = document.createElement("span");
-  custom.textContent = facts.length ? " · custom sampling" : "custom sampling";
+  custom.textContent = facts.length ? " · custom settings" : "custom settings";
   custom.dataset.modelKey = model.key;
   custom.hidden = !model.customized;
   meta.append(custom);

@@ -1,8 +1,11 @@
-// A model's sampling settings, in their own window: temperature, top P, top K, min P, and presence penalty.
-// Each starts at Unsloth Studio's recommendation for the model (resolved by the server, see web/unsloth-sampling.mjs);
-// the window calls it the default. A field with no recommendation starts empty, and an empty field leaves the
-// provider's own value. What the user changes is saved over it (model-sampling.js). Confirm and the close button
-// save; Reset to Default goes back to the default values. The window opens just tall enough for its form.
+// A model's settings, in their own window: its sampling (temperature, top P, top K, min P, and presence penalty) and
+// how it reasons. Each sampling field starts at Unsloth Studio's recommendation for the model (resolved by the server,
+// see web/unsloth-sampling.mjs); the window calls it the default. A field with no recommendation starts empty, and an
+// empty field leaves the provider's own value. What the user changes is saved over it (model-sampling.js). Reasoning
+// starts at what LittleWhale knows of the model, said beside it; the user may declare that the model takes an effort
+// or does not reason (model-reasoning.js). Confirm and the close button save; Reset to Default goes back to the
+// default values. The window opens just tall enough for its form.
+import { knownText, REASONING_CHOICES } from "/model-reasoning.js";
 import { defaultText, sourceText, startValue, valuesToSave } from "/model-sampling.js";
 import { closeWindow, openWindow, setWindowCloseHandler } from "/window.js";
 
@@ -31,7 +34,7 @@ export async function openModelSettings(model) {
   showForm(win, model, answer);
 }
 
-function showForm(win, model, { fields, defaults, source, saved }) {
+function showForm(win, model, { fields, defaults, source, saved, reasoning }) {
   const body = win.querySelector(".window-body");
   const form = document.createElement("form");
   form.className = "provider-form model-settings";
@@ -68,6 +71,19 @@ function showForm(win, model, { fields, defaults, source, saved }) {
   }
   for (const field of fields) mark(field);
 
+  // How the model reasons: what LittleWhale knows of it, or what the user declares.
+  const reasoningRow = document.createElement("label");
+  reasoningRow.className = "model-setting model-reasoning";
+  reasoningRow.innerHTML = `<span class="model-setting-name">Reasoning</span><select name="reasoning"></select><span class="model-setting-default"></span>`;
+  const reasoningSelect = reasoningRow.querySelector("select");
+  for (const choice of REASONING_CHOICES) reasoningSelect.append(new Option(choice.label, choice.value));
+  reasoningSelect.value = reasoning ?? "";
+  reasoningRow.querySelector(".model-setting-default").textContent = knownText(model.providers.map((p) => ({ providerName: p.name, modelId: p.modelId, effort: p.knownEffort })));
+  const markReasoning = () => reasoningRow.classList.toggle("changed", reasoningSelect.value !== "");
+  reasoningSelect.addEventListener("change", markReasoning);
+  markReasoning();
+  grid.append(reasoningRow);
+
   /** A field whose value differs from the default is highlighted. */
   function mark(field) {
     const value = valueOf(field);
@@ -82,14 +98,15 @@ function showForm(win, model, { fields, defaults, source, saved }) {
 
   const save = async () => {
     const values = valuesToSave(fields, Object.fromEntries(fields.map((field) => [field.key, valueOf(field)])), defaults);
+    const declared = reasoningSelect.value || null;
     const response = await fetch("/api/models/settings", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ key: model.key, values }),
+      body: JSON.stringify({ key: model.key, values, reasoning: declared }),
       keepalive: true,
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    document.dispatchEvent(new CustomEvent("model-settings-changed", { detail: { key: model.key, customized: Object.keys(values).length > 0 } }));
+    document.dispatchEvent(new CustomEvent("model-settings-changed", { detail: { key: model.key, customized: Object.keys(values).length > 0 || declared !== null } }));
   };
   setWindowCloseHandler(win, () => save().catch((error) => console.warn("LittleWhale: could not save the model settings.", error)));
   form.addEventListener("submit", (event) => {
@@ -101,6 +118,8 @@ function showForm(win, model, { fields, defaults, source, saved }) {
       inputs.get(field.key).value = startValue(field, defaults, null);
       mark(field);
     }
+    reasoningSelect.value = "";
+    markReasoning();
   });
 
   body.replaceChildren(form);

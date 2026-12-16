@@ -365,6 +365,22 @@ test("the reference runs with reasoning on where its model reasons", async (t) =
   assert.match(asChosen.stop, /does not support reasoning effort/);
 });
 
+test("a model the user declares to take an effort runs at the effort chosen, and the reference at its default level", async (t) => {
+  // The run's model is invented, so no table knows it; the person's declaration in the Models window gives it levels.
+  const { root, provider, conversation } = await setUp(t, () => say("Done."));
+  const place = messagePlace(provider, { tools: [TOOLS.read] });
+  const problem = { title: "Work", text: "Do the work.", folder: null };
+  const runtime = runtimeOf(provider, { modelSettings: { [modelKey("Invented", RUN_MODEL)]: { reasoning: "effort" } } });
+  const asChosen = await inPlace({ runtime, place, model: runModel(provider, "high"), problem, arrives: message, folder: join(root, "as-chosen") });
+  assert.equal(asChosen.counted, true, asChosen.stop ?? "");
+  assert.deepEqual(asChosen.definition.agents[0].models[0].efforts, ["none", "low", "medium", "high"]);
+  assert.equal(conversation().at(-1).body.reasoning_effort, "high", "the effort chosen reached the provider");
+  const reference = await inPlace({ runtime, place, model: runModel(provider, "none"), reasoning: true, problem, arrives: message, folder: join(root, "reference") });
+  assert.equal(reference.counted, true, reference.stop ?? "");
+  assert.equal(reference.definition.agents[0].models[0].effort, "medium");
+  assert.equal(conversation().at(-1).body.reasoning_effort, "medium", "reasoning on: the model's default level, never off");
+});
+
 test("a delete inside work/ is allowed once, any other approval is refused and counted, and a question nobody answers ends the run on it", async (t) => {
   const { root, provider, conversation } = await setUp(t, (request) => {
     const step = stepOf(request);

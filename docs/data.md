@@ -6,7 +6,7 @@ LittleWhale keeps everything you create in its home folder, `~/.littlewhale`. Se
 |---|---|
 | `providers.json` | Inference providers, **with their API keys in plain text**; readable only by your user |
 | `mcp-secrets.json` | MCP servers' secrets (environment values and headers); readable only by your user |
-| `model-settings.json` | Your sampling settings per model |
+| `model-settings.json` | Your settings per model: sampling, and how the model reasons, when you declared it |
 | `agents.json` | Your agents |
 | `swarms.json` | Your swarms |
 | `harnesses.json` | Your harnesses |

@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkProvider } from "./model-listing.mjs";
-import { effortCapabilities } from "./reasoning-effort.mjs";
+import { DECLARATIONS, declaredReasoning, effortCapabilities } from "./reasoning-effort.mjs";
 import { allPrompts, listPrompts, readPrompt } from "./prompt-library.mjs";
 import { allTools, listTools, readTool } from "./tool-library.mjs";
 import { engineFamilies } from "./engine-tools.mjs";
@@ -691,17 +691,21 @@ async function updateProviders(change) {
  * GET /api/models: the models of every online provider, grouped by vendor (who made the model, not who serves it).
  * A model several providers serve appears once, with each provider and the id it goes by there.
  * Returns {vendors: [{vendor, models: [{key, customized, name, contextWindow, maxOutput, input, price, created, description,
- * providers: [{id, name, modelId, price, effort}]}]}], online: <providers online>, providers: <providers saved>}.
- * `effort` is what reasoning effort the model takes at that provider (web/reasoning-effort.mjs).
+ * providers: [{id, name, modelId, price, effort, knownEffort}]}]}], online: <providers online>, providers: <providers saved>}.
+ * `effort` is what reasoning effort the model takes at that provider (web/reasoning-effort.mjs): what the user
+ * declared of the model in its settings, else what LittleWhale's tables know, which `knownEffort` always is.
  */
 async function listModels() {
-  const providers = await readProviders();
+  const [providers, settings] = await Promise.all([readProviders(), readModelSettings()]);
   const answers = await Promise.all(providers.map(checkProvider));
   const merged = new Map();
   providers.forEach((provider, i) => {
     for (const { reasoning, ...model } of answers[i].models ?? []) {
       const key = modelKey(model.vendor, model.id);
-      const serving = { id: provider.id, name: provider.name, modelId: model.id, price: model.price, effort: effortCapabilities(provider, model.id, reasoning) };
+      const knownEffort = effortCapabilities(provider, model.id, reasoning);
+      const declared = declaredReasoning(settings, model.vendor, model.id);
+      const effort = declared ? effortCapabilities(provider, model.id, reasoning, declared) : knownEffort;
+      const serving = { id: provider.id, name: provider.name, modelId: model.id, price: model.price, effort, knownEffort };
       const known = merged.get(key);
       if (!known) {
         const { id, ...fields } = model;
@@ -714,7 +718,6 @@ async function listModels() {
       if (known.name === known.providers[0].modelId && model.name !== model.id) known.name = model.name;
     }
   });
-  const settings = await readModelSettings();
   const vendors = new Map();
   for (const model of merged.values()) {
     model.customized = model.key in settings;
@@ -732,11 +735,15 @@ async function listModels() {
 }
 
 /**
- * A model's sampling settings: Unsloth Studio's recommendation, and what the user saved over it.
- *   GET /api/models/settings?key=<model key>&id=<model id>&id=…  {fields, defaults, source, saved}
- *       `id` repeats once per id the model goes by; the recommendation follows the best match among them.
- *   PUT /api/models/settings  {key, values}  saves `values` over the recommendation; empty values forget them
- * Model keys are the `key` of GET /api/models. Saved settings live in model-settings.json.
+ * A model's settings: its sampling (Unsloth Studio's recommendation, and what the user saved over it) and how it
+ * reasons, as the user declared it.
+ *   GET /api/models/settings?key=<model key>&id=<model id>&id=…  {fields, defaults, source, saved, reasoning}
+ *       `id` repeats once per id the model goes by; the recommendation follows the best match among them. `saved` is
+ *       the sampling saved, or null; `reasoning` the declaration ("effort" or "none"), or null
+ *   PUT /api/models/settings  {key, values, reasoning}  saves the model's settings whole: `values` over the
+ *       recommendation, and `reasoning`; empty values and a null reasoning forget the model
+ * Model keys are the `key` of GET /api/models. Saved settings live in model-settings.json, as
+ * {"models": {"<model key>": {"sampling": {...}, "reasoning": "effort" | "none"}}}, each part only when set.
  */
 async function modelSettingsApi(req, res) {
   const url = new URL(req.url ?? "/", "http://x");
@@ -744,25 +751,27 @@ async function modelSettingsApi(req, res) {
     const key = url.searchParams.get("key") ?? "";
     const ids = url.searchParams.getAll("id").filter(Boolean).slice(0, 20);
     const { values, source } = unslothSamplingForIds(ids);
-    const saved = (await readModelSettings())[key] ?? null;
-    json(res, 200, { fields: SAMPLING_FIELDS, defaults: values, source, saved });
+    const saved = (await readModelSettings())[key] ?? {};
+    json(res, 200, { fields: SAMPLING_FIELDS, defaults: values, source, saved: saved.sampling ?? null, reasoning: saved.reasoning ?? null });
     return;
   }
   if (req.method === "PUT") {
     const body = await readJson(req);
     const values = toSamplingValues(body?.values);
-    if (typeof body?.key !== "string" || !body.key || body.key.length > 400 || !values) {
-      json(res, 400, { error: "Expected {\"key\": \"<model key>\", \"values\": {\"temperature\": 0.7}}." });
+    const reasoning = body?.reasoning;
+    if (typeof body?.key !== "string" || !body.key || body.key.length > 400 || !values || !(reasoning === null || DECLARATIONS.includes(reasoning))) {
+      json(res, 400, { error: `Expected {"key": "<model key>", "values": {"temperature": 0.7}, "reasoning": ${[...DECLARATIONS.map((item) => `"${item}"`), "null"].join(" | ")}}.` });
       return;
     }
+    const entry = toModelSettings({ sampling: values, reasoning });
     writing = writing.catch(() => {}).then(async () => {
       const settings = await readModelSettings();
-      if (Object.keys(values).length) settings[body.key] = values;
+      if (entry) settings[body.key] = entry;
       else delete settings[body.key];
       await writeState(modelSettingsFile, { models: settings });
     });
     await writing;
-    json(res, 200, { key: body.key, saved: Object.keys(values).length ? values : null });
+    json(res, 200, { key: body.key, saved: entry?.sampling ?? null, reasoning: entry?.reasoning ?? null });
     return;
   }
   json(res, 404, { error: "Not found" });
@@ -780,13 +789,24 @@ function toSamplingValues(value) {
   return values;
 }
 
+/** A model's saved settings with only their valid, set parts: {sampling?, reasoning?}; null when nothing is set. */
+function toModelSettings(value) {
+  const sampling = toSamplingValues(value?.sampling);
+  const entry = {
+    ...(sampling && Object.keys(sampling).length ? { sampling } : {}),
+    ...(DECLARATIONS.includes(value?.reasoning) ? { reasoning: value.reasoning } : {}),
+  };
+  return Object.keys(entry).length ? entry : null;
+}
+
+/** The saved model settings, by model key: {sampling?, reasoning?} each (see modelSettingsApi). */
 async function readModelSettings() {
   try {
     const stored = JSON.parse(await readFile(modelSettingsFile, "utf8"));
     const settings = {};
     for (const [key, value] of Object.entries(stored?.models ?? {})) {
-      const values = toSamplingValues(value);
-      if (values && Object.keys(values).length) settings[key] = values;
+      const entry = toModelSettings(value);
+      if (entry) settings[key] = entry;
     }
     return settings;
   } catch (error) {

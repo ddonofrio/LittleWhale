@@ -84,7 +84,7 @@ test("a tool the engine does not run is left out and named", () => {
 
 test("a model carries its provider, id, effort, sampling, and what its provider's listing says", () => {
   const listings = { [OPENROUTER.id]: [{ id: "qwen/qwen3-8b", name: "Qwen: Qwen3 8B", contextWindow: 40960, maxOutput: 8192, input: ["text", "image", "file"] }] };
-  const saved = { [modelSettingsKey("Qwen", "qwen/qwen3-8b")]: { temperature: 0.3 } };
+  const saved = { [modelSettingsKey("Qwen", "qwen/qwen3-8b")]: { sampling: { temperature: 0.3 } } };
   const [first, second] = build({}, { listings, modelSettings: saved }).definition.agents[0].models;
   assert.deepEqual(first, { providerId: OPENROUTER.id, modelId: "qwen/qwen3-8b", name: "Qwen: Qwen3 8B", contextWindow: 40960, maxOutput: 8192, input: ["text", "image"], effort: "low", sampling: { ...samplingOf("qwen/qwen3-8b"), temperature: 0.3 } });
   assert.equal(second.effort, undefined);
@@ -97,6 +97,20 @@ test("a model carries the reasoning levels it offers at its provider, when it ta
   const built = build({}, { providers: [{ ...OPENROUTER, kind: "openai" }, LOCAL], agents: [{ ...CODER, models: [{ providerId: OPENROUTER.id, modelId: "gpt-5.1", vendor: "OpenAI", effort: "low" }] }, HELPER] });
   assert.deepEqual(built.definition.agents[0].models[0].efforts, ["none", "low", "medium", "high"]);
   assert.deepEqual(checkDefinition(built.definition, { features, families }).problems, []);
+});
+
+test("a model the user declares to take an effort carries Off, Low, Medium and High, and one declared not to reason none", () => {
+  const agent = (modelId, vendor, effort) => ({ ...CODER, models: [{ providerId: LOCAL.id, modelId, vendor, effort }] });
+  const declared = { [modelSettingsKey("Invented", "invented-model")]: { reasoning: "effort" } };
+  const built = build({}, { agents: [agent("invented-model", "Invented", "high"), HELPER], modelSettings: declared });
+  const [model] = built.definition.agents[0].models;
+  assert.deepEqual([model.effort, model.efforts], ["high", ["none", "low", "medium", "high"]]);
+  assert.deepEqual(checkDefinition(built.definition, { features, families }).problems, []);
+  // The same model with nothing declared takes no level, as before.
+  assert.equal(build({}, { agents: [agent("invented-model", "Invented", null), HELPER] }).definition.agents[0].models[0].efforts, undefined);
+  const silenced = { [modelSettingsKey("OpenAI", "gpt-5.1")]: { reasoning: "none" } };
+  const known = build({}, { providers: [{ ...OPENROUTER, kind: "openai" }, LOCAL], agents: [{ ...CODER, models: [{ providerId: OPENROUTER.id, modelId: "gpt-5.1", vendor: "OpenAI", effort: null }] }, HELPER], modelSettings: silenced });
+  assert.equal(known.definition.agents[0].models[0].efforts, undefined);
 });
 
 test("Unsloth's sampling is sent in the definition's names, without a top K of no limit", () => {

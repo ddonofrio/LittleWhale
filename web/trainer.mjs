@@ -24,7 +24,7 @@ import { modelKey } from "./public/model-key.js";
 import { openInteraction } from "./public/run.js";
 import { readProblemSet, readSetFolder } from "./problem-sets.mjs";
 import { readPrompt } from "./prompt-library.mjs";
-import { effortCapabilities } from "./reasoning-effort.mjs";
+import { declaredReasoning, effortCapabilities } from "./reasoning-effort.mjs";
 import { createRunNodes, engineNodeId } from "./run-nodes.mjs";
 import { addCosts, boardInteractionAnswer } from "./runs-api.mjs";
 import { readTool } from "./tool-library.mjs";
@@ -924,7 +924,8 @@ export function createTrainer({
         const served = await runtime();
         const provider = (served.providers ?? []).find((item) => item.id === trained.providerId);
         const listed = provider ? ((await served.listings([trained.providerId]))?.[trained.providerId] ?? []).find((item) => item.id === trained.modelId) : null;
-        const effort = provider ? reasoningEffort(trained.effort ?? null, effortCapabilities(provider, trained.modelId, listed?.reasoning ?? null)) : (trained.effort ?? null);
+        const declared = declaredReasoning(served.modelSettings ?? {}, trained.vendor || listed?.vendor || "", trained.modelId);
+        const effort = provider ? reasoningEffort(trained.effort ?? null, effortCapabilities(provider, trained.modelId, listed?.reasoning ?? null, declared)) : (trained.effort ?? null);
         version = startVersion({ workflow, harnesses, swarms, agents, prompts, agentId, effort });
       }
       await putVersion(folder, version);

@@ -66,15 +66,15 @@ test("values saved for a model with no recommendation are kept as given and sent
   };
   const key = "Other\nplain-model";
   const query = `/api/models/settings?${new URLSearchParams({ key, id: "plain-model" })}`;
-  assert.deepEqual(await call("GET", query), { fields: SAMPLING_FIELDS, defaults: {}, source: { kind: "default" }, saved: null });
+  assert.deepEqual(await call("GET", query), { fields: SAMPLING_FIELDS, defaults: {}, source: { kind: "default" }, saved: null, reasoning: null });
 
   const four = { temperature: 0.7, top_p: 0.95, min_p: 0.01, presence_penalty: 0 };
-  await call("PUT", "/api/models/settings", { key, values: four });
-  assert.deepEqual(JSON.parse(await readFile(join(home, "model-settings.json"), "utf8")).models[key], four);
+  await call("PUT", "/api/models/settings", { key, values: four, reasoning: null });
+  assert.deepEqual(JSON.parse(await readFile(join(home, "model-settings.json"), "utf8")).models[key], { sampling: four });
   assert.deepEqual((await call("GET", query)).saved, four);
   assert.deepEqual(samplingOf("plain-model", four), { temperature: 0.7, topP: 0.95, minP: 0.01, presencePenalty: 0 });
 
-  await call("PUT", "/api/models/settings", { key, values: {} });
+  await call("PUT", "/api/models/settings", { key, values: {}, reasoning: null });
   assert.equal(JSON.parse(await readFile(join(home, "model-settings.json"), "utf8")).models[key], undefined);
   assert.equal((await call("GET", query)).saved, null);
 });

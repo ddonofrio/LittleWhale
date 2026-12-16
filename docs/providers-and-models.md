@@ -66,7 +66,7 @@ The status bar shows the model count and how many configured providers are onlin
 
 ### Model settings (sampling)
 
-Click a model or press Enter or Space on its row to open its sampling settings.
+Click a model or press Enter or Space on its row to open its settings: its sampling, and how it [reasons](#reasoning).
 
 | Setting | What it does |
 |---|---|
@@ -81,7 +81,19 @@ Each starts at its **Default**: the value [Unsloth Studio](https://github.com/un
 A setting with no recommendation has no default. Its field starts empty, shows "Provider's own", and says "No default: the provider's own" beside it: while it is empty, the provider's own value applies. For a model with no recommendation at all, the window says "There is no recommendation for this model; an empty field leaves the provider's own value."
 
 - A changed value is highlighted.
-- **Confirm** or the close button saves. A value that differs from its default is kept; a value you type in a field with no default is kept as you typed it, whatever it is. Clear the field to take it away. The model's row then says "custom sampling".
-- **Reset to Default** puts the defaults back and empties the fields with none.
+- **Confirm** or the close button saves. A value that differs from its default is kept; a value you type in a field with no default is kept as you typed it, whatever it is. Clear the field to take it away. The model's row then says "custom settings".
+- **Reset to Default** puts the defaults back, empties the fields with none, and sets **Reasoning** back to **As LittleWhale knows it**.
 
 These settings apply wherever an agent uses the model: requests carry the defaults and the values you saved, and nothing else. On OpenAI, whose Responses API takes only a temperature and a top P, the other settings are not sent, and a notice says so. They are saved in `~/.littlewhale/model-settings.json`.
+
+#### Reasoning
+
+LittleWhale knows which models reason, and at which effort levels, from its own tables. The tables lag behind new models: a model they do not know takes no effort, so none is offered or sent. The last row of the window, **Reasoning**, says what LittleWhale knows of the model beside it ("Known: Off, Low, Medium, High", "Known: always on", "Known: thinking on or off", or "No reasoning known"; at each provider, when the providers that serve the model differ), and lets you say what the tables cannot know:
+
+| Choice | What it does |
+|---|---|
+| **As LittleWhale knows it** | The default: the tables decide |
+| **Takes an effort: Off, Low, Medium, High** | The model takes a reasoning effort: Off, Low, Medium, or High. It has no level of its own, so the provider's own applies until you choose one |
+| **Does not reason** | No effort is offered or sent |
+
+What you declare replaces the tables everywhere the model is used: the effort an [agent](agents.md#reasoning-effort) or a swarm offers for it, an [Agent training](agent-training.md) run with reasoning on, and the request, on Chat Completions and on OpenAI's Responses API alike. A changed choice is highlighted, and the model's row says "custom settings".

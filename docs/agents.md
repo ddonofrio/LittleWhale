@@ -37,6 +37,8 @@ Under each model chip is its reasoning effort. The list shows only the levels th
 
 Choosing the default again stores nothing, so the agent keeps following the model's own default.
 
+The levels come from LittleWhale's tables, which do not know every new model. For a model they do not know, or know wrongly, declare how it reasons in its [model settings](providers-and-models.md#reasoning); the list then offers what you declared.
+
 ### Prompts
 
 The system prompt is built in order from:

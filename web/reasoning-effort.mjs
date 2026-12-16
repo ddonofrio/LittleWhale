@@ -2,9 +2,11 @@
 // chat-runtime-store and external-providers, Unsloth 2026.12.4, AGPL-3.0). Unsloth decides by provider: fixed
 // tables for Anthropic, OpenAI, Gemini, Mistral, Kimi, and MiniMax models; OpenRouter's own listing; and, for the
 // rest, a models.dev snapshot that Unsloth bundles, kept here in data/unsloth-models-dev-reasoning.json (reasoning
-// fields only). Used by server.mjs for GET /api/models.
+// fields only). What the user declares of a model in the Models window (model-settings.json) replaces all of it.
+// Used by server.mjs for GET /api/models, by harness-definition.mjs for the definition, and by Agent training.
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync } from "node:fs";
+import { modelKey } from "./public/model-key.js";
 import { CUSTOM } from "./public/provider-catalog.js";
 import { SCALE } from "./public/reasoning-effort.js";
 
@@ -265,13 +267,43 @@ function isLocal(baseURL) {
   }
 }
 
+/** What the user may declare of how a model reasons: it takes an effort, or it does not reason. */
+export const DECLARATIONS = ["effort", "none"];
+
+/**
+ * What the user declared of how a model reasons, from the saved model settings (by model key, see server.mjs):
+ * "effort", "none", or null when nothing is declared and the tables decide.
+ * @param {Record<string, { reasoning?: string }>} modelSettings
+ * @param {string} vendor
+ * @param {string} modelId
+ * @returns {"effort" | "none" | null}
+ */
+export function declaredReasoning(modelSettings, vendor, modelId) {
+  const declared = modelSettings?.[modelKey(vendor ?? "", modelId)]?.reasoning;
+  return DECLARATIONS.includes(declared) ? declared : null;
+}
+
 /**
  * What a model supports, for a provider of LittleWhale. `reasoning` is OpenRouter's description of the model from
  * its listing, when it gives one. A custom provider on this machine is read as Unsloth reads the local models it
- * serves (llama.cpp); other custom providers take no effort, as in Unsloth without a reasoning setting.
+ * serves (llama.cpp); other custom providers take no effort, as in Unsloth without a reasoning setting. `declared`
+ * is what the user declared of the model (`declaredReasoning`), which replaces what the tables say: "effort" takes
+ * Off, Low, Medium, and High, with no level of its own, so the provider's own applies until one is chosen; "none"
+ * takes no effort.
+ * @param {object} provider
+ * @param {string} modelId
+ * @param {object | null} [reasoning]
+ * @param {"effort" | "none" | null} [declared]
  * @returns {import("./public/reasoning-effort.js").EffortCaps}
  */
-export function effortCapabilities(provider, modelId, reasoning = null) {
+export function effortCapabilities(provider, modelId, reasoning = null, declared = null) {
+  const known = knownCapabilities(provider, modelId, reasoning);
+  if (declared === "effort") return withType(effort(true, ["none", "low", "medium", "high"]), known.providerType);
+  if (declared === "none") return withType(thinking(), known.providerType);
+  return known;
+}
+
+function knownCapabilities(provider, modelId, reasoning) {
   const id = modelId.trim().toLowerCase();
   if (provider.kind === CUSTOM) {
     if (provider.api === "openai" && isLocal(provider.baseURL)) return withType(fromCatalog("llama_cpp", id, { anyProvider: true }) ?? thinking(), "llama_cpp");

@@ -1343,7 +1343,7 @@ details[open] > .sidebar-heading::after { transform: rotate(45deg); }
   .model-limit-label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--lw-muted); }
 }
 
-/* A model's sampling settings: one row per setting, with Unsloth's value beside it. */
+/* A model's settings: one row per setting, with its default beside it. */
 .model-settings-head .finder-title {
   margin-bottom: 4px;
 }
@@ -1387,8 +1387,19 @@ details[open] > .sidebar-heading::after { transform: rotate(45deg); }
   color: var(--lw-lilac);
 }
 
-.model-setting.changed input {
+.model-setting.changed input,
+.model-setting.changed select {
   border-color: var(--lw-lilac);
+}
+
+/* Reasoning: its choices take the width of a value and its default; what LittleWhale knows goes on a line below. */
+.provider-form .model-setting.model-reasoning {
+  grid-template-columns: 1fr 218px;
+  row-gap: 4px;
+}
+
+.model-reasoning .model-setting-default {
+  grid-column: 1 / -1;
 }
 
 /* A library view's path bar (Prompts, Tools): the folders from the top down to the one shown; each but the last
@@ -4767,6 +4778,7 @@ details[open] > .sidebar-heading::after { transform: rotate(45deg); }
     grid-template-columns: minmax(0, 1fr) 70px 82px;
     gap: 7px;
   }
+  .provider-form .model-setting.model-reasoning { grid-template-columns: minmax(0, 1fr) 159px; }
   .provider-form-buttons { flex-wrap: wrap; }
   .wizard-fields { padding: 20px 16px; }
   .window-body.workflow-body:not(.workflow-builtin) { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); }
