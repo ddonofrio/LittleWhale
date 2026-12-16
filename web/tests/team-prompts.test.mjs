@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
+import { agentCode } from "../../engine/features/agent-definition/rules.mjs";
 import { KIND_TEXT } from "../board-messages.mjs";
 import { TOOL_NAMES as BOARD_TOOLS, VERDICTS } from "../board-tools.mjs";
 import { promptSection } from "../public/agent.js";
@@ -669,6 +670,50 @@ test("the Developer team's lead gives each collaborator its brief in a form: a l
   assert.match(promptSection(team.lead.own, "How you work"), /\*\*Ask Code Scout\*\*[^\n]*the test files beside them, the command that runs the tests, and the documentation/);
   assert.match(scout, /^Tests: <[^>\n]*the test files[^>\n]*the command that runs them/m);
   assert.match(scout, /^Documentation: </m);
+});
+
+// What a night of runs on a small model showed of its leads: a lead holds tools that keep notes and one that calls its
+// team, and it took its note tools for tools that do the work: asked to list the project's files, it read its memory
+// forty times; with a test to write, it wrote its progress to memory thirty-six times. A lead that was told what its
+// note tools are, and which collaborator does each kind of work under the name it is launched with, sent the work on.
+
+/** The tools a lead holds that keep notes, by the names a model calls them. */
+const NOTE_TOOLS = { "vendor/deepseek-harness/planning/todo-write.json": "todo_write", "littlewhale/memory/memory-read.json": "memory_read", "littlewhale/memory/memory-write.json": "memory_write" };
+const LAUNCH_TOOL = "littlewhale/agents/subagent.json";
+
+test("a lead names a collaborator to launch only by the name its swarm launches it with", async () => {
+  let named = 0;
+  for (const { file, lead, collaborators } of await teams()) {
+    const codes = new Set(collaborators.map(({ agent }) => agentCode(agent.name)));
+    for (const [, code] of lead.own.matchAll(/"agent": "([^"]*)"/g)) {
+      named += 1;
+      assert.ok(codes.has(code), `${lead.file} launches "${code}", and ${file} lets it launch ${[...codes].join(", ")}`);
+    }
+  }
+  assert.ok(named >= 7, `${named} collaborators named to launch`);
+});
+
+test("a lead that says its tools keep notes only holds those tools and the one that calls its team, and names every collaborator it can launch", async () => {
+  const told = [];
+  for (const { lead, collaborators } of await teams()) {
+    const said = /^You have no tool that [^\n]*\. ((?:`\w+`(?:, | and )?)+) keep notes only: [^\n]*$/m.exec(lead.own);
+    if (!said) continue;
+    told.push(lead.agent.name);
+    const notes = [...said[1].matchAll(/`(\w+)`/g)].map((match) => match[1]).sort();
+    // What it says of its tools is true of its tools: the note tools it names are the ones it holds, and all it holds beside them calls its team.
+    assert.deepEqual(notes, lead.agent.tools.filter((tool) => NOTE_TOOLS[tool]).map((tool) => NOTE_TOOLS[tool]).sort(), `${lead.file}: the note tools it names are the ones it holds`);
+    assert.deepEqual(lead.agent.tools.filter((tool) => !NOTE_TOOLS[tool]), [LAUNCH_TOOL], `${lead.file}: beside its note tools it holds only the tool that calls its team`);
+    // Each collaborator is named in that paragraph by the name it is launched with, so that the work has somewhere to go.
+    for (const { agent } of collaborators) assert.ok(said[0].includes(`"agent": "${agentCode(agent.name)}"`), `${lead.file}: the paragraph names ${agent.name} as "${agentCode(agent.name)}"`);
+  }
+  // The leads whose runs showed it, and the one that holds the same tools before a story is designed.
+  for (const name of ["Developer", "QA Lead", "Viability Lead"]) assert.ok(told.includes(name), `the ${name} is told what its note tools are`);
+});
+
+test("a lead that keeps a list of steps is told when to write it, not to keep writing it", async () => {
+  for (const { lead } of await teams()) assert.doesNotMatch(lead.own, /`todo_write`[^\n.]*keep (them|it) current/, `${lead.file}: "keep them current" had a small model write its list forty times in a row`);
+  assert.match(await kanban("developer"), /Write the steps with `todo_write`, once at the start and once after each step is done\./);
+  assert.match(await kanban("qa-lead"), /Write them with `todo_write`, once now and once after each criterion is answered\./);
 });
 
 test("a collaborator that may answer blocked has a slot for what blocked it", async () => {
