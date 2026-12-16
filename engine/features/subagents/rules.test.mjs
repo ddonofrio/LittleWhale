@@ -8,8 +8,10 @@ import {
   closestNames,
   depthText,
   distance,
+  agentNeededText,
   emptyResultText,
-  launchNeedsText,
+  LABEL_LENGTH,
+  labelOf,
   launchableOf,
   launchableText,
   noModelText,
@@ -90,9 +92,28 @@ test("stop reasons map to task states, and an empty answer is said", () => {
   assert.match(unknownTaskText("x"), /No subagent you launched is named x/);
 });
 
-test("a launch left without what it needs is told what a launch needs, and how to continue one instead", () => {
-  assert.equal(launchNeedsText(["description"], true), "A launch needs description, prompt, and agent; this call has no description. To continue a subagent you launched, give its name as task_id with the prompt; nothing else is needed.");
-  assert.equal(launchNeedsText(["description", "agent"], false), "A launch needs description, prompt, and agent; this call has no description and no agent.");
+test("a launch without agent, where several may be launched, is told which, and how to continue one instead", () => {
+  assert.equal(
+    agentNeededText(["code-scout", "coder", "work-checker"], true),
+    "A launch needs the agent: one of code-scout, coder, work-checker. To continue a subagent you launched, give its name as task_id with the prompt; nothing else is needed.",
+  );
+  assert.equal(agentNeededText(["coder", "writer"], false), "A launch needs the agent: one of coder, writer.");
+});
+
+test("a label from a prompt is its first line with text, spaces collapsed", () => {
+  assert.equal(labelOf("Fix the bug in a.txt.\nThen run the tests."), "Fix the bug in a.txt.");
+  assert.equal(labelOf("\n  \n   Read   the\tlog \nand report."), "Read the log");
+  assert.equal(labelOf(""), "");
+});
+
+test("a label from a long first line is cut at a word, with an ellipsis", () => {
+  const line = "Find every caller of the parser in the engine and say which of them pass a blank string to it";
+  const label = labelOf(line);
+  assert.equal(label, "Find every caller of the parser in the engine and say which…");
+  assert.ok(label.length <= LABEL_LENGTH + 1);
+  assert.equal(labelOf("x".repeat(LABEL_LENGTH)), "x".repeat(LABEL_LENGTH));
+  assert.equal(labelOf("y".repeat(LABEL_LENGTH + 5)), `${"y".repeat(LABEL_LENGTH)}…`);
+  assert.equal(labelOf(`${"a".repeat(LABEL_LENGTH)} rest`), `${"a".repeat(LABEL_LENGTH)}…`);
 });
 
 test("the subagent model option is provider id slash model id, or nothing", () => {

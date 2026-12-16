@@ -11,7 +11,7 @@ Your swarm's limits on subagents apply to copies as well.
 
 ## Parameters
 
-- description: A short (3-5 word) description of the task, for display.
+- description: A short (3-5 word) label of the task, for display; left out, the first words of the prompt are shown.
 - prompt: What the copy should do now, and what to report back.
 - name: Optional name for the subagent, unique among the agents of this run: lower-case letters, digits, and hyphens, starting with a letter, at most 32 characters; lead is reserved.
 - background: true to return at once and receive the answer later as a message; false or omitted to wait for the answer.

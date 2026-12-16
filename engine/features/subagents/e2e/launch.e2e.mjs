@@ -299,21 +299,72 @@ test("continuing a subagent needs only task_id and prompt, and continues the sub
   assert.equal(new Set(h.eventsOf("agent").filter((event) => event.agentId === "coder").map((event) => event.session)).size, 2);
 });
 
-test("a launch without description or agent is refused with what a launch needs, and no session starts", async (t) => {
-  covers(t, "subagents#launch-needs-description-and-agent");
+test("a launch without description, or with a blank one, runs, and its label is the first words of its prompt", async (t) => {
+  covers(t, "subagents#label-from-prompt");
   const h = await harness(t, {
     features: FEATURES,
-    agents: [{ tools: ["subagent"] }, { id: "coder" }],
+    agents: [{ tools: ["subagent", "list_agents"] }, { id: "coder" }, { id: "writer" }],
+    swarm: { subagents: { ...SUBAGENTS, agentIds: ["coder", "writer"] } },
+    script: {
+      lead: [
+        call("subagent", { prompt: "\n  Fix the bug   in a.txt.\nThen run the tests.", agent: "coder" }),
+        call("subagent", { description: " ", prompt: "Write the notes.", agent: "writer" }),
+        call("list_agents", {}),
+        say("Done."),
+      ],
+      coder: [say("Fixed it.")],
+      writer: [say("Wrote them.")],
+    },
+  });
+  await h.send("Go.");
+  assert.equal(resultAt(h, 1), '<task id="coder-1" state="completed">\n<task_result>\nFixed it.\n</task_result>\n</task>');
+  assert.equal(resultAt(h, 2), '<task id="writer-1" state="completed">\n<task_result>\nWrote them.\n</task_result>\n</task>');
+  const list = resultAt(h, 3);
+  assert.match(list, /coder-1: Coder, [a-z]+, launched by lead\n  task: Fix the bug in a\.txt\.\n/);
+  assert.match(list, /writer-1: Writer, [a-z]+, launched by lead\n  task: Write the notes\.\n/);
+});
+
+test("a copy launched without description runs, and its label is the first words of its prompt", async (t) => {
+  covers(t, "subagents#label-from-prompt");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent_fork", "list_agents"] }, { id: "coder" }],
     swarm: { subagents: SUBAGENTS },
-    script: { lead: [call("subagent", { agent: "coder", prompt: "Fix it." }), call("subagent", { prompt: "Fix it." }), say("Refused.")], coder: [say("In.")] },
+    options: { subagents: { childContext: "model-chooses" } },
+    script: { lead: [call("subagent_fork", { prompt: "Check the side task." }), say("Fork answer."), call("list_agents", {}), say("Done.")] },
+  });
+  await h.send("Go.");
+  assert.match(resultAt(h, 2), /^<task id="lead-1" state="completed">\n<task_result>\nFork answer\./);
+  assert.match(resultAt(h, 3), /lead-1: Lead, [a-z]+, launched by lead\n  task: Check the side task\./);
+});
+
+test("a launch without agent goes to the one agent the caller may launch", async (t) => {
+  covers(t, "subagents#agent-left-out");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder" }, { id: "writer" }],
+    swarm: { subagents: SUBAGENTS },
+    script: { lead: [call("subagent", { prompt: "Fix the bug in a.txt.", agent: "" }), say("Done.")], coder: [say("Fixed it.")], writer: [say("In.")] },
+  });
+  await h.send("Go.");
+  assert.equal(resultAt(h, 1), '<task id="coder-1" state="completed">\n<task_result>\nFixed it.\n</task_result>\n</task>');
+  assert.equal(h.requests("writer").length, 0);
+});
+
+test("a launch without agent, where several may be launched, is refused with their names, and no session starts", async (t) => {
+  covers(t, "subagents#agent-left-out");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder" }, { id: "writer" }],
+    swarm: { subagents: { ...SUBAGENTS, agentIds: ["coder", "writer"] } },
+    script: { lead: [call("subagent", { description: "fix the bug", prompt: "Fix it." }), say("Refused.")], coder: [say("In.")], writer: [say("In.")] },
   });
   await h.send("Go.");
   assert.equal(
     resultAt(h, 1),
-    "Error: A launch needs description, prompt, and agent; this call has no description. To continue a subagent you launched, give its name as task_id with the prompt; nothing else is needed.",
+    "Error: A launch needs the agent: one of coder, writer. To continue a subagent you launched, give its name as task_id with the prompt; nothing else is needed.",
   );
-  assert.match(resultAt(h, 2), /this call has no description and no agent\./);
-  assert.equal(h.requests("coder").length, 0);
+  assert.equal(h.requests("coder").length + h.requests("writer").length, 0);
   assert.equal((await h.node.agents()).length, 1);
 });
 

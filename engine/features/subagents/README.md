@@ -27,6 +27,7 @@ The model reads (rules.mjs):
 
 - a finished launch, as Kilo Code's task tool: `<task id="coder-1" state="completed">`, `<task_result>`, the answer, `</task_result>`, `</task>`; a failed one with `<task_error>` and `This subagent session can be resumed: call the subagent tool again with task_id="coder-1" and a prompt describing how to continue or recover. Its prior context is preserved.`
 - a background launch: Kilo Code's `The task is working in the background. You will be notified automatically when it finishes. …`
+- a launch that names no agent goes to the one agent the caller may launch; where it may launch several, it is refused with `A launch needs the agent: one of coder, writer.`, and, where a subagent may be continued, `To continue a subagent you launched, give its name as task_id with the prompt; nothing else is needed.` A launch without `description` is labelled with the first line of its prompt, cut at a word to 60 characters (`labelOf`); the label is only shown, as list_agents's `task:`.
 - refusals: `This swarm does not let agents launch subagents.`, `This swarm does not let that agent be launched as a subagent.`, `This swarm has launched its 4 subagents; it launches no more. Finish the work with the agents that exist.`, `This swarm runs 1 subagent at a time. Wait for one to finish, or stop one you launched.`, the depth text, `Coder has no model, so it cannot be launched. …`, and for an unknown model the closest names.
 
 ## How it works

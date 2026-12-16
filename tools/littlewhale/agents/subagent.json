@@ -13,7 +13,7 @@
       "name": "description",
       "type": "string",
       "required": false,
-      "description": "Needed to launch: a short (3-5 word) description of the task, for display."
+      "description": "A short (3-5 word) label of the task, for display; left out, the first words of the prompt are shown."
     },
     {
       "name": "prompt",
@@ -25,7 +25,7 @@
       "name": "agent",
       "type": "string",
       "required": false,
-      "description": "Needed to launch: the agent, one of those listed in this tool's description."
+      "description": "Which agent to launch: one of those listed in this tool's description."
     },
     {
       "name": "name",

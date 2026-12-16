@@ -12,8 +12,8 @@
     {
       "name": "description",
       "type": "string",
-      "required": true,
-      "description": "A short (3-5 word) description of the task, for display."
+      "required": false,
+      "description": "A short (3-5 word) label of the task, for display; left out, the first words of the prompt are shown."
     },
     {
       "name": "prompt",

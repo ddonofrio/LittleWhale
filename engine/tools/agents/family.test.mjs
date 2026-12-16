@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import family, { harnessModels, optionRefusal } from "./family.mjs";
-import { inBackground, missingForLaunch, subagentParameters, withoutBlanks } from "./plugin.mjs";
+import { agentOfLaunch, inBackground, labelOfLaunch, subagentParameters, withoutBlanks } from "./plugin.mjs";
 import { descriptionOf, LIBRARY, libraryTool, parametersOf, replaceAppendix, withEfforts, withModels } from "./texts.mjs";
 import { problemsOfFamily } from "../../definition/options.mjs";
 
@@ -77,15 +77,30 @@ test("the subagent tool keeps task_id, model, background, and output_schema only
 });
 
 test("an optional text sent empty or blank is left out, and any other value is kept", () => {
-  assert.deepEqual(withoutBlanks({ prompt: "P", task_id: "", name: "  ", model: "\n" }), { prompt: "P" });
-  assert.deepEqual(withoutBlanks({ prompt: "", task_id: "none", name: "coder-2", model: "m" }), { prompt: "", task_id: "none", name: "coder-2", model: "m" });
+  assert.deepEqual(withoutBlanks({ prompt: "P", task_id: "", name: "  ", model: "\n", description: " ", agent: "" }), { prompt: "P" });
+  assert.deepEqual(withoutBlanks({ prompt: "", task_id: "none", name: "coder-2", model: "m", description: "D", agent: "coder" }), {
+    prompt: "",
+    task_id: "none",
+    name: "coder-2",
+    model: "m",
+    description: "D",
+    agent: "coder",
+  });
   assert.deepEqual(withoutBlanks({ description: "", name: "" }, ["name"]), { description: "" });
 });
 
-test("a launch needs description and agent; what a call left out is named in that order", () => {
-  assert.deepEqual(missingForLaunch({ prompt: "P" }), ["description", "agent"]);
-  assert.deepEqual(missingForLaunch({ prompt: "P", agent: "coder" }), ["description"]);
-  assert.deepEqual(missingForLaunch({ prompt: "P", agent: "", description: "" }), []);
+test("a launch without agent goes to the one agent the caller may launch, and to none when it may launch several", () => {
+  const one = [{ agentId: "coder", code: "coder" }];
+  const two = [...one, { agentId: "scout", code: "code-scout" }];
+  assert.equal(agentOfLaunch(undefined, one), "coder");
+  assert.equal(agentOfLaunch(undefined, two), undefined);
+  assert.equal(agentOfLaunch(undefined, []), undefined);
+  assert.equal(agentOfLaunch("spy", one), "spy");
+});
+
+test("a launch's label is its description, or the first words of its prompt when it gives none", () => {
+  assert.equal(labelOfLaunch({ description: "fix the bug", prompt: "Fix the bug in a.txt." }), "fix the bug");
+  assert.equal(labelOfLaunch({ prompt: "Fix the bug in a.txt.\nThen run the tests." }), "Fix the bug in a.txt.");
 });
 
 test("the harness's options withhold the fork tool, the model list, and the launch tools at depth 0", () => {

@@ -13,9 +13,9 @@ The harness appends the agents you can launch here, one per line: `- <agent>: <w
 
 ## Parameters
 
-- description: Needed to launch: a short (3-5 word) description of the task, for display.
+- description: A short (3-5 word) label of the task, for display; left out, the first words of the prompt are shown.
 - prompt: The complete, self-contained task for the subagent, with everything it needs to know.
-- agent: Needed to launch: the agent, one of those listed in this tool's description.
+- agent: Which agent to launch: one of those listed in this tool's description.
 - name: Optional name for the subagent, unique among the agents of this run: lower-case letters, digits, and hyphens, starting with a letter, at most 32 characters; lead is reserved. Omitted names are the agent and a number, such as coder-1.
 - task_id: To continue a subagent you launched before, even one that stopped with an error: its name. Continuing needs only task_id and prompt, which says what it should do next.
 - model: A model id from list_subagent_models to run the subagent on instead of its agent's own model.

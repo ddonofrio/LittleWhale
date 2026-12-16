@@ -60,16 +60,36 @@ export function unknownTaskText(taskId) {
 }
 
 /**
- * Sent when a launch (a call without task_id) leaves out a parameter a launch needs. Where subagents may be
- * continued, it also says what a continuation needs, since a call without description is often one.
- * @param {string[]} missing  the parameters left out, in the tool's order
+ * Sent when a launch (a call without task_id) names no agent and the caller may launch more than one. It names the
+ * agents as the launch tool's description lists them and, where subagents may be continued, what a continuation
+ * needs, since a call without agent is often one.
+ * @param {string[]} codes  the agents the caller may launch, in the swarm's order
  * @param {boolean} resumable  whether the harness lets a subagent be continued
  * @returns {string}
  */
-export function launchNeedsText(missing, resumable) {
-  const left = missing.map((parameter) => `no ${parameter}`).join(" and ");
-  const launch = `A launch needs description, prompt, and agent; this call has ${left}.`;
+export function agentNeededText(codes, resumable) {
+  const launch = `A launch needs the agent: one of ${codes.join(", ")}.`;
   return resumable ? `${launch} To continue a subagent you launched, give its name as task_id with the prompt; nothing else is needed.` : launch;
+}
+
+/** How long a label taken from a prompt may be, in characters, before it is cut at a word: a line of a list, not a paragraph. */
+export const LABEL_LENGTH = 60;
+
+/**
+ * The label of a launch that gives no description: the prompt's first line with text, its spaces collapsed, cut at
+ * a word to LABEL_LENGTH with an ellipsis when longer. The label is only shown, as list_agents shows it: `task: <label>`.
+ * @param {string} prompt
+ * @returns {string}
+ */
+export function labelOf(prompt) {
+  const line = String(prompt ?? "")
+    .split("\n")
+    .map((text) => text.replace(/\s+/g, " ").trim())
+    .find(Boolean) ?? "";
+  if (line.length <= LABEL_LENGTH) return line;
+  const cut = line.slice(0, LABEL_LENGTH);
+  const space = line[LABEL_LENGTH] === " " ? LABEL_LENGTH : cut.lastIndexOf(" ");
+  return `${(space > 0 ? cut.slice(0, space) : cut).replace(/[\s,;:.]+$/, "")}…`;
 }
 
 /**

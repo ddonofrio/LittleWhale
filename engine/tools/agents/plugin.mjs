@@ -4,7 +4,7 @@
 // choice through the agent-definition feature's, so that continuing the session keeps it. `structured_output` is
 // not registered here: DeepSeek Harness registers it in a subagent launched with an output schema.
 import { importDsh } from "../../runtime/dsh.mjs";
-import { backgroundText, closestNames, launchNeedsText, taskText, unknownModelText } from "../../features/subagents/rules.mjs";
+import { agentNeededText, backgroundText, closestNames, labelOf, taskText, unknownModelText } from "../../features/subagents/rules.mjs";
 import { agentListText, describeInstance } from "../../features/agent-messaging/rules.mjs";
 import { effortSetText, libraryTool, MODEL_UNKNOWN_TEXT, modelSetText, notALevelText, notYourModelText, parametersOf, replaceAppendix, withEfforts, withModels } from "./texts.mjs";
 
@@ -32,11 +32,11 @@ export function subagentParameters(config) {
   };
 }
 
-/** The launch tools' optional text parameters. A small model often fills one it means to leave out with "". */
-export const OPTIONAL_TEXTS = ["task_id", "name", "model"];
-
-/** The parameters a launch needs beyond the prompt, which the schema leaves optional because a continuation does not. */
-const LAUNCH_NEEDS = ["description", "agent"];
+/**
+ * The launch tools' optional text parameters. A small model often fills one it means to leave out with "".
+ * description and agent are a launch's; a continuation (task_id) does not read them.
+ */
+export const OPTIONAL_TEXTS = ["task_id", "name", "model", "description", "agent"];
 
 /**
  * The arguments with each of the named text parameters that is empty or only spaces left out, as if never sent.
@@ -50,12 +50,24 @@ export function withoutBlanks(args, names = OPTIONAL_TEXTS) {
 }
 
 /**
- * The parameters a launch needs that a call left out, in the tool's order.
- * @param {Record<string, unknown>} args
- * @returns {string[]}
+ * The agent a launch names, or, when it names none, the one agent the caller may launch. Undefined when it names
+ * none and the caller may launch several or none; the named one is checked against the list by the caller.
+ * @param {string | undefined} agent  the agent argument
+ * @param {{ agentId: string, code: string }[]} launchable
+ * @returns {string | undefined}
  */
-export function missingForLaunch(args) {
-  return LAUNCH_NEEDS.filter((parameter) => args[parameter] === undefined);
+export function agentOfLaunch(agent, launchable) {
+  if (agent !== undefined) return agent;
+  return launchable.length === 1 ? launchable[0].code : undefined;
+}
+
+/**
+ * A launch's label: its description, or the first words of its prompt when it gives none.
+ * @param {{ description?: string, prompt?: string }} args
+ * @returns {string}
+ */
+export function labelOfLaunch(args) {
+  return args.description ?? labelOf(args.prompt);
 }
 
 /**
@@ -108,16 +120,16 @@ export async function apply(ctx, config) {
         if (!config.resumeChild) throw toolError("RESUME_DISABLED", "This harness does not let a finished subagent be continued; launch a new one.");
         return launchResult(await subagents.resume({ caller: exec.agent, taskId: args.task_id, prompt: args.prompt, background, signal: exec.signal }));
       }
-      const missing = missingForLaunch(args);
-      if (missing.length) throw toolError("INVALID_ARGS", launchNeedsText(missing, config.resumeChild));
-      const target = config.launchable.find((entry) => entry.code === args.agent || entry.agentId === args.agent);
+      const agent = agentOfLaunch(args.agent, config.launchable);
+      if (agent === undefined && config.launchable.length > 1) throw toolError("INVALID_ARGS", agentNeededText(config.launchable.map((entry) => entry.code), config.resumeChild));
+      const target = config.launchable.find((entry) => entry.code === agent || entry.agentId === agent);
       if (!target) throw toolError("AGENT_NOT_LAUNCHABLE", "This swarm does not let that agent be launched as a subagent.");
       const fork = config.childContext === "fork";
       const outcome = await subagents.launch({
         caller: exec.agent,
         agentId: target.agentId,
         prompt: args.prompt,
-        label: args.description,
+        label: labelOfLaunch(args),
         name: args.name,
         background,
         fork,
@@ -132,7 +144,7 @@ export async function apply(ctx, config) {
       const outcome = await subagents.launch({
         caller: exec.agent,
         prompt: args.prompt,
-        label: args.description,
+        label: labelOfLaunch(args),
         name: args.name,
         background: inBackground(config.subagentResult, args.background),
         fork: true,
