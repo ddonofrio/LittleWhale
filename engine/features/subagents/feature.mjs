@@ -1,6 +1,6 @@
 // The subagents feature: an agent launches another agent of its swarm as a child session, within the swarm's
-// limits (subagents allowed, which agents, how many at the same time, how many in all) and the harness's depth,
-// and receives its answer in the tool result or later as a message. The swarm's limits are fields of the swarm
+// limits (subagents allowed, which agents, how many in all; past how many at the same time, a launch waits its turn)
+// and the harness's depth, and receives its answer in the tool result or later as a message. The swarm's limits are fields of the swarm
 // (definition/README.md); this feature's options are the harness's. The rules are rules.mjs; plugin.mjs applies
 // them; the agents tool family offers the tools.
 import { CHILD_CONTEXTS, MODEL_CHOICES, PARALLEL_SCOPES, parseModelRef, RESULT_DELIVERIES } from "./rules.mjs";
@@ -123,9 +123,14 @@ export default {
     { id: "description-lists-agents", text: "The launch tool's description lists exactly the agents the caller may launch, one line each, code then description.", on: "scripted" },
     { id: "not-launchable-refused", text: "Launching an agent the swarm does not list is refused with AGENT_NOT_LAUNCHABLE, and no session starts.", on: "scripted" },
     { id: "depth-limit", text: "An agent at the maximum depth is not offered the launch tool, and a call to it is refused.", on: "scripted" },
-    { id: "serial-limit", text: "A launch past the swarm's limit in all is refused, even after the earlier subagents finished.", on: "scripted" },
+    { id: "serial-limit", text: "A launch past the swarm's limit in all is refused at once, even after the earlier subagents finished, and while others wait for a place.", on: "scripted" },
     { id: "fork-counts-own-launches", text: "A branch of a saved session counts against the swarm's limit in all only the subagents launched after its fork, not those of the conversation it was cut from.", on: "scripted" },
-    { id: "parallel-limit", text: "A launch past the swarm's limit at the same time is refused while the others run, and admitted once one ends.", on: "scripted" },
+    { id: "parallel-limit-waits", text: "A launch past the swarm's limit at the same time waits for a place, starts once one ends, and returns its answer as if it had started at once; waiting launches start in the order they were made.", on: "scripted" },
+    { id: "waiting-cancelled", text: "Stopping a caller's turn cancels the launches it waits to start: none of them runs.", on: "scripted" },
+    { id: "continuation-waits", text: "A continuation of a finished subagent into a full swarm waits for a place as a launch does.", on: "scripted" },
+    { id: "waits-on-itself", text: "A launch whose wait could never end, every place being held by its caller or by agents that themselves wait, is refused with WAITS_ON_ITSELF, and nothing waits.", on: "scripted" },
+    { id: "background-waiting", text: "A launch in the background into a full swarm returns at once saying it waits for a free place, starts by itself when one is free, and its answer arrives later as a message.", on: "scripted" },
+    { id: "waiting-listed", text: "list_agents lists a launch that waits as waiting for a free place, and interrupt_agent stops it before it starts.", on: "scripted" },
     { id: "parallel-per-swarm", text: "Two swarms with a limit of one at a time each run one subagent at the same time.", on: "scripted" },
     { id: "error-resume", text: "A subagent that fails is reported in an error state with a hint naming its id, and the launch tool with that task_id continues the same session.", on: "scripted" },
     { id: "continue-with-prompt-only", text: "Continuing a subagent needs only task_id and prompt: the call runs without description or agent and continues the subagent named.", on: "scripted" },

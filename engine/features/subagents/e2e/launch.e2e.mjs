@@ -1,7 +1,7 @@
 // The subagents feature through the public API: launching an agent of the swarm in the foreground and the
-// background, the swarm's limits (allowed, launchable, in all, at the same time, per swarm or per tree), the
-// harness's depth, a forked context, the subagent's model, the tools kept from subagents, continuing a failed
-// subagent, and stopping a caller with its subagents.
+// background, the swarm's limits (allowed, launchable, in all, at the same time, per swarm or per tree, and the
+// launches that wait their turn for a place), the harness's depth, a forked context, the subagent's model, the tools
+// kept from subagents, continuing a failed subagent, and stopping a caller with its subagents.
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -17,8 +17,24 @@ const launch = (extra = {}) => call("subagent", { description: "fix the bug", pr
 /** A tool call's arguments as text, whether the log holds them as text or as an object. */
 const argumentsText = (args) => (typeof args === "string" ? args : JSON.stringify(args));
 
-/** Whether an event is a tool result that refuses a launch for the limit at the same time. */
-const parallelRefusal = (event) => event.event.type === "tool/result" && JSON.stringify(event.event.data).includes("subagent at a time");
+/** The feature events of launches waiting for a place, with one change (`waiting`, `started`, `cancelled`). */
+const waitingEvents = (h, change) => h.eventsOf("feature").filter((event) => event.name === "subagent-waiting" && event.data.change === change);
+
+/** Whether a feature event says a launch, by name when given, waits for a place. */
+const queued = (name) => (event) => event.name === "subagent-waiting" && event.data.change === "waiting" && (name === undefined || event.data.name === name);
+
+/** Whether a launch's tool result is an error. */
+const failed = (text) => text.startsWith("Error:");
+
+/** The sessions of the coder subagents, in the order they started. */
+const coderSessions = (h) => h.eventsOf("agent").filter((event) => event.agentId === "coder" && event.change === "started").map((event) => event.session);
+
+/** The index in the harness's events of a session's first log entry, and of its first turn's end. */
+const firstEntryOf = (h, session) => h.events.findIndex((event) => event.type === "session" && event.session === session);
+const firstTurnEndOf = (h, session) => h.events.findIndex((event) => event.type === "session" && event.session === session && event.event.type === "turn/end");
+
+/** A launch of the coder as one call of a batch, labelled and prompted by a letter. */
+const batched = (letter) => ({ name: "subagent", args: { description: letter, prompt: `${letter.toUpperCase()}.`, agent: "coder" } });
 
 /** The text of the last tool result in an agent's request at an index. */
 const resultAt = (h, index, agentId = "lead") => toolResults(h.requests(agentId)[index]).at(-1)?.text ?? "";
@@ -194,26 +210,218 @@ test("a branch counts only the subagents launched after its fork", async (t) => 
   assert.equal(h.requests("coder").length, 3);
 });
 
-test("a launch past the swarm's limit at the same time is refused while the other runs, and admitted after", async (t) => {
-  covers(t, "subagents#parallel-limit", "subagents.parallelScope:swarm");
-  // The first subagent answers only once the second launch of the batch has started, so it runs while that launch
-  // is admitted or refused. (The batch logs its results in call order, so the refusal itself is logged only after.)
-  const secondLaunch = (event) => event.event.type === "tool/call" && event.event.data.name === "subagent" && /"description":\s*"b"/.test(argumentsText(event.event.data.arguments));
+test("two launches in one step with one place: both answers come back, the second starts only after the first ends, and no call fails", async (t) => {
+  covers(t, "subagents#parallel-limit-waits", "subagents.parallelScope:swarm");
+  // The first subagent answers only once the second launch waits for its place; at that moment one coder has run.
+  let h;
+  let coderRequestsWhileWaiting = null;
+  h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder" }],
+    swarm: { subagents: { ...SUBAGENTS, parallel: 1 } },
+    script: {
+      lead: [calls([batched("a"), batched("b")]), say("Done.")],
+      coder: [
+        say("First.", {
+          until: async () => {
+            await h.seen("feature", queued("coder-2"));
+            coderRequestsWhileWaiting = h.requests("coder").length;
+          },
+        }),
+        say("Second."),
+      ],
+    },
+  });
+  const answer = await h.send("Go.");
+  assert.equal(answer.text, "Done.");
+  const results = toolResults(h.requests()[1]).map((item) => item.text);
+  assert.deepEqual(results, [
+    '<task id="coder-1" state="completed">\n<task_result>\nFirst.\n</task_result>\n</task>',
+    '<task id="coder-2" state="completed">\n<task_result>\nSecond.\n</task_result>\n</task>',
+  ]);
+  assert.equal(results.filter(failed).length, 0);
+  assert.equal(coderRequestsWhileWaiting, 1);
+  const [first, second] = coderSessions(h);
+  assert.ok(firstTurnEndOf(h, first) >= 0 && firstTurnEndOf(h, first) < firstEntryOf(h, second), "the second subagent started only after the first one's turn ended");
+  assert.deepEqual(
+    h.eventsOf("feature").filter((event) => event.name === "subagent-waiting").map((event) => [event.data.name, event.data.change, event.data.label, event.data.session]),
+    [
+      ["coder-2", "waiting", "b", h.node.session],
+      ["coder-2", "started", "b", h.node.session],
+    ],
+  );
+});
+
+test("three launches in one step with two places: two run, the third waits, and all three answers come back", async (t) => {
+  covers(t, "subagents#parallel-limit-waits");
+  let h;
+  let coderRequestsWhileWaiting = null;
+  // Both running subagents answer only once the third launch waits and both have been asked; no place is free yet,
+  // so at that moment exactly two coders have run.
+  const holdUntilQueued = async () => {
+    await h.seen("feature", queued("coder-3"));
+    await h.requested(2, "coder");
+    coderRequestsWhileWaiting ??= h.requests("coder").length;
+  };
+  h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder" }],
+    swarm: { subagents: { ...SUBAGENTS, parallel: 2 } },
+    script: {
+      lead: [calls([batched("a"), batched("b"), batched("c")]), say("Done.")],
+      coder: [say("One.", { until: holdUntilQueued }), say("Two.", { until: holdUntilQueued }), say("Three.")],
+    },
+  });
+  await h.send("Go.");
+  const results = toolResults(h.requests()[1]).map((item) => item.text);
+  assert.equal(results.filter((text) => /state="completed"/.test(text)).length, 3, results.join("\n"));
+  assert.equal(results.filter(failed).length, 0);
+  assert.match(results[2], /^<task id="coder-3" state="completed">/);
+  assert.equal(coderRequestsWhileWaiting, 2);
+  assert.deepEqual(waitingEvents(h, "waiting").map((event) => event.data.name), ["coder-3"]);
+  const [first, second, third] = coderSessions(h);
+  const firstEnd = Math.min(...[first, second].map((session) => firstTurnEndOf(h, session)).filter((index) => index >= 0));
+  assert.ok(firstEnd < firstEntryOf(h, third), "the third subagent started only after one of the first two ended");
+});
+
+test("a launch that waits for its place is cancelled when its caller's turn is stopped, and leaves nothing running", async (t) => {
+  covers(t, "subagents#waiting-cancelled");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder" }],
+    swarm: { subagents: { ...SUBAGENTS, parallel: 1 } },
+    script: { lead: [calls([batched("a"), batched("b")])], coder: [hang(), say("Never.")] },
+  });
+  const answered = h.send("Go.");
+  await h.seen("feature", queued("coder-2"));
+  await h.requested(1, "coder");
+  assert.equal(await h.node.stop("lead"), true);
+  const answer = await answered;
+  assert.equal(answer.stopped, true);
+  await h.seen("feature", (event) => event.name === "subagent-waiting" && event.data.change === "cancelled" && event.data.name === "coder-2");
+  assert.equal(waitingEvents(h, "started").length, 0);
+  assert.equal(coderSessions(h).length, 1);
+  assert.equal(h.requests("coder").length, 1);
+  const [coder] = coderSessions(h);
+  await h.seen("session", (event) => event.session === coder && event.event.type === "turn/end");
+  assert.ok((await h.node.agents()).every((agent) => agent.agentId !== "coder" || agent.status !== "running"));
+});
+
+test("a launch past the swarm's limit in all is refused at once while another launch waits, and is never held", async (t) => {
+  covers(t, "subagents#serial-limit");
+  let h;
+  h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder" }],
+    swarm: { subagents: { ...SUBAGENTS, parallel: 1, serial: 2 } },
+    script: {
+      lead: [calls([batched("a"), batched("b"), batched("c")]), say("Done.")],
+      coder: [say("First.", { until: () => h.seen("feature", queued("coder-2")) }), say("Second.")],
+    },
+  });
+  await h.send("Go.");
+  const results = toolResults(h.requests()[1]).map((item) => item.text);
+  assert.match(results[0], /state="completed"[\s\S]*First\./);
+  assert.match(results[1], /state="completed"[\s\S]*Second\./);
+  assert.equal(results[2], "Error: This swarm has launched its 2 subagents; it launches no more. Finish the work with the agents that exist.");
+  assert.deepEqual(waitingEvents(h, "waiting").map((event) => event.data.name), ["coder-2"]);
+  assert.equal(h.requests("coder").length, 2);
+});
+
+test("a continuation of a finished subagent waits for its place as a launch does", async (t) => {
+  covers(t, "subagents#continuation-waits");
   let h;
   h = await harness(t, {
     features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "coder" }],
     swarm: { subagents: { ...SUBAGENTS, parallel: 1 } },
     script: {
-      lead: [calls([{ name: "subagent", args: { description: "a", prompt: "A.", agent: "coder" } }, { name: "subagent", args: { description: "b", prompt: "B.", agent: "coder" } }]), launch(), say("Done.")],
-      coder: [say("First.", { until: () => h.seen("session", secondLaunch) }), say("Third.")],
+      lead: [launch(), calls([batched("b"), { name: "subagent", args: { task_id: "coder-1", prompt: "Go on with a.txt." } }]), say("Done.")],
+      coder: [say("Fixed a."), say("Fixed b.", { until: () => h.seen("feature", queued("coder-1")) }), say("Went on.")],
     },
   });
   await h.send("Go.");
-  const results = toolResults(h.requests()[1]).map((item) => item.text);
-  assert.equal(results.filter((text) => /state="completed"/.test(text)).length, 1, results.join("\n"));
-  assert.equal(results.filter((text) => /This swarm runs 1 subagent at a time\./.test(text)).length, 1, results.join("\n"));
-  assert.match(resultAt(h, 2), /state="completed"[\s\S]*Third\./);
+  const results = toolResults(h.requests()[2]).map((item) => item.text).slice(-2);
+  assert.deepEqual(results, [
+    '<task id="coder-2" state="completed">\n<task_result>\nFixed b.\n</task_result>\n</task>',
+    '<task id="coder-1" state="completed">\n<task_result>\nWent on.\n</task_result>\n</task>',
+  ]);
+  assert.deepEqual(waitingEvents(h, "started").map((event) => event.data.name), ["coder-1"]);
+  const last = h.requests("coder").at(-1);
+  assert.match(JSON.stringify(last.body.messages), /Fix the bug in a\.txt\..*Go on with a\.txt\./);
+});
+
+test("a launch whose wait could never end, its caller holding the one place, is refused with a reason", async (t) => {
+  covers(t, "subagents#waits-on-itself");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder", tools: ["subagent"] }],
+    swarm: { subagents: { ...SUBAGENTS, parallel: 1 } },
+    options: { subagents: { maxDepth: 2 } },
+    script: { lead: [launch(), say("Done.")], coder: [launch({ description: "deeper" }), say("Did it myself.")] },
+  });
+  await h.send("Go.");
+  assert.equal(
+    toolResults(h.requests("coder")[1]).at(-1).text,
+    "Error: This swarm runs 1 subagent at a time, and its one place is held by you or by an agent that is itself waiting, so this subagent could not start now. Launch it again once a subagent you wait for has answered, or stop one you launched.",
+  );
+  assert.match(resultAt(h, 1), /state="completed"[\s\S]*Did it myself\./);
+  assert.equal(waitingEvents(h, "waiting").length, 0);
+});
+
+test("in the background, a launch into a full swarm returns at once saying it waits, list_agents shows it waiting, and its answer arrives later", async (t) => {
+  covers(t, "subagents#background-waiting", "subagents#waiting-listed");
+  // The first subagent answers only once list_agents has been read, so the second still waits then.
+  let h;
+  h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent", "list_agents"] }, { id: "coder" }],
+    swarm: { subagents: { ...SUBAGENTS, parallel: 1 } },
+    options: { subagents: { subagentResult: "background" } },
+    script: {
+      lead: [calls([batched("a"), batched("b")]), call("list_agents", {}), say("Launched."), say("Noted."), say("Noted."), say("Noted.")],
+      coder: [say("First.", { until: () => h.requested(3) }), say("Second.")],
+    },
+  });
+  const answer = await h.send("Go.");
+  assert.equal(answer.text, "Launched.");
+  const [running, waiting] = toolResults(h.requests()[1]).map((item) => item.text);
+  assert.match(running, /^<task id="coder-1" state="running">\nThe task is working in the background\./);
+  assert.equal(
+    waiting,
+    [
+      '<task id="coder-2" state="waiting">',
+      "Your swarm runs 1 subagent at a time, so the task waits for a free place and starts by itself when one finishes. You will be notified automatically when it finishes.",
+      "DO NOT sleep, poll for progress, ask the task for status, or duplicate this task's work — avoid working with the same files or topics it is using.",
+      "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
+      "</task>",
+    ].join("\n"),
+  );
+  assert.match(resultAt(h, 2), /coder-2: Coder, waiting for a free place, launched by lead\n  task: b/);
+  await h.seen("session", (event) => event.session === h.node.session && JSON.stringify(event.event).includes("Second."));
+  const [first, second] = coderSessions(h);
+  assert.ok(firstTurnEndOf(h, first) < firstEntryOf(h, second), "the second subagent started only after the first one's turn ended");
+});
+
+test("interrupt_agent stops a launch that waits for its place before it starts", async (t) => {
+  covers(t, "subagents#waiting-listed");
+  let h;
+  h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent", "interrupt_agent"] }, { id: "coder" }],
+    swarm: { subagents: { ...SUBAGENTS, parallel: 1 } },
+    options: { subagents: { subagentResult: "background" } },
+    script: {
+      lead: [calls([batched("a"), batched("b")]), call("interrupt_agent", { agent: "coder-2" }), say("Stopped."), say("Noted."), say("Noted.")],
+      coder: [say("First.", { until: () => h.requested(3) }), say("Never.")],
+    },
+  });
+  await h.send("Go.");
+  assert.equal(resultAt(h, 2), "Stopped coder-2 before it started; nothing of it ran.");
+  await h.seen("session", (event) => event.session === h.node.session && JSON.stringify(event.event).includes("First."));
+  assert.equal(waitingEvents(h, "cancelled").length, 1);
+  assert.equal(waitingEvents(h, "started").length, 0);
+  assert.equal(h.requests("coder").length, 1);
 });
 
 test("two swarms with a limit of one at a time each run one subagent at the same time", async (t) => {
@@ -235,12 +443,97 @@ test("two swarms with a limit of one at a time each run one subagent at the same
   assert.match(resultAt(h, 1, "scout"), /state="completed"/);
 });
 
+test("send_message and wait_agent to a launch that waits for its place say it has not started", async (t) => {
+  covers(t, "subagents#waiting-listed");
+  let h;
+  h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent", "send_message", "wait_agent"] }, { id: "coder" }],
+    swarm: { subagents: { ...SUBAGENTS, parallel: 1 } },
+    options: { subagents: { subagentResult: "background" } },
+    script: {
+      lead: [calls([batched("a"), batched("b")]), call("send_message", { agent: "coder-2", message: "Hurry." }), call("wait_agent", { agents: ["coder-2"] }), say("Ok."), say("Noted."), say("Noted.")],
+      coder: [say("First.", { until: () => h.requested(4) }), say("Second.")],
+    },
+  });
+  await h.send("Go.");
+  assert.equal(resultAt(h, 2), "Error: coder-2 has not started yet: it waits for a free place and starts by itself.");
+  assert.equal(resultAt(h, 3), "Error: coder-2 has not started yet: it waits for a free place and starts by itself.");
+  await h.seen("session", (event) => event.session === h.node.session && JSON.stringify(event.event).includes("Second."));
+});
+
+/** Resolve after `ms` milliseconds: how long a scripted subagent takes, against a time limit of seconds. */
+const takes = (ms) => () => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The tool result of the lead's launch labelled `letter`, from its session log. */
+function launchResultOf(h, letter) {
+  const events = h.sessionEvents();
+  const called = events.find((event) => event.type === "tool/call" && event.data.name === "subagent" && new RegExp(`"description":\\s*"${letter}"`).test(argumentsText(event.data.arguments)));
+  return events.find((event) => event.type === "tool/result" && event.data?.message?.toolCallId === called?.data?.callId);
+}
+
+test("under a time limit, a launch that waited counts the limit from its start: two subagents that each take most of it both answer", async (t) => {
+  covers(t, "tool-call-timeout#limit-counts-own-work", "subagents#parallel-limit-waits");
+  const h = await harness(t, {
+    features: [...FEATURES, "tool-call-timeout"],
+    agents: [{ tools: ["subagent"] }, { id: "coder" }],
+    swarm: { subagents: { ...SUBAGENTS, parallel: 1 } },
+    options: { "tool-call-timeout": { toolTimeout: 3 } },
+    script: { lead: [calls([batched("a"), batched("b")]), say("Done.")], coder: [say("First.", { until: takes(2000) }), say("Second.", { until: takes(2000) })] },
+  });
+  await h.send("Go.");
+  const results = toolResults(h.requests()[1]).map((item) => item.text);
+  assert.deepEqual(results, [
+    '<task id="coder-1" state="completed">\n<task_result>\nFirst.\n</task_result>\n</task>',
+    '<task id="coder-2" state="completed">\n<task_result>\nSecond.\n</task_result>\n</task>',
+  ]);
+});
+
+test("under a time limit, a subagent that runs past it after waiting for its place times out, the limit counted from its start", async (t) => {
+  covers(t, "tool-call-timeout#limit-counts-own-work", "tool-call-timeout#times-out");
+  const h = await harness(t, {
+    features: [...FEATURES, "tool-call-timeout"],
+    agents: [{ tools: ["subagent"] }, { id: "coder" }],
+    swarm: { subagents: { ...SUBAGENTS, parallel: 1 } },
+    options: { "tool-call-timeout": { toolTimeout: 3 } },
+    script: { lead: [calls([batched("a"), batched("b")]), say("Done.")], coder: [say("First.", { until: takes(2000) }), say("Too slow.", { until: takes(20_000) })] },
+  });
+  const started = Date.now();
+  await h.send("Go.");
+  const elapsed = Date.now() - started;
+  const [first, second] = toolResults(h.requests()[1]).map((item) => item.text);
+  assert.match(first, /state="completed"[\s\S]*First\./);
+  assert.equal(second, "Error: tool call timed out after 3000ms");
+  assert.equal(launchResultOf(h, "b").data.error.code, "TOOL_TIMEOUT");
+  assert.ok(elapsed >= 2000 + 3000, `the second launch timed out ${elapsed} ms after the first launch, before its own limit had passed since its start`);
+});
+
+test("under a time limit, a caller stopped while its launch waits for a place ends that launch as aborted, not timed out", async (t) => {
+  covers(t, "subagents#waiting-cancelled", "tool-call-timeout#cancel-is-aborted");
+  const h = await harness(t, {
+    features: [...FEATURES, "tool-call-timeout"],
+    agents: [{ tools: ["subagent"] }, { id: "coder" }],
+    swarm: { subagents: { ...SUBAGENTS, parallel: 1 } },
+    options: { "tool-call-timeout": { toolTimeout: 30 } },
+    script: { lead: [calls([batched("a"), batched("b")])], coder: [hang()] },
+  });
+  const answered = h.send("Go.");
+  await h.seen("feature", queued("coder-2"));
+  await h.requested(1, "coder");
+  assert.equal(await h.node.stop("lead"), true);
+  assert.equal((await answered).stopped, true);
+  await h.seen("session", (event) => event.session === h.node.session && event.event.type === "tool/result" && launchResultOf(h, "b") !== undefined);
+  const result = launchResultOf(h, "b");
+  assert.equal(result.data.error.code, "ABORTED");
+  assert.doesNotMatch(JSON.stringify(result.data), /timed out/);
+});
+
 test("with the limit per tree, two root agents of one swarm each run one subagent at once; per swarm, one waits", async (t) => {
   covers(t, "subagents.parallelScope:tree");
   // Per tree, the first subagent answers only once the second has started, so both run at once; per swarm, only
-  // once the other launch has been refused.
+  // once the other launch waits for its place.
   let h;
-  const held = (scope) => (scope === "tree" ? () => h.requested(2, "coder") : () => h.seen("session", parallelRefusal));
+  const held = (scope) => (scope === "tree" ? () => h.requested(2, "coder") : () => h.seen("feature", queued()));
   const spec = (scope) => ({
     features: FEATURES,
     agents: [{ tools: ["subagent"] }, { id: "critic", tools: ["subagent"] }, { id: "coder" }],
@@ -253,11 +546,13 @@ test("with the limit per tree, two root agents of one swarm each run one subagen
   await tree.requested(2, "critic");
   assert.match(resultAt(tree, 1), /state="completed"/);
   assert.match(resultAt(tree, 1, "critic"), /state="completed"/);
+  assert.equal(waitingEvents(tree, "waiting").length, 0);
   const swarm = (h = await harness(t, spec("swarm")));
   await swarm.send("Go.");
   await swarm.requested(2, "critic");
-  const both = [resultAt(swarm, 1), resultAt(swarm, 1, "critic")];
-  assert.equal(both.filter((text) => /This swarm runs 1 subagent at a time\./.test(text)).length, 1, both.join("\n"));
+  assert.match(resultAt(swarm, 1), /state="completed"/);
+  assert.match(resultAt(swarm, 1, "critic"), /state="completed"/);
+  assert.equal(waitingEvents(swarm, "waiting").length, 1);
 });
 
 test("a failed subagent is reported with a resume hint, and the launch tool with its task_id continues the same session", async (t) => {

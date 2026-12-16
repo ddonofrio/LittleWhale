@@ -30,6 +30,7 @@ export default {
     { id: "times-out", text: "A tool call that runs past the limit is stopped and returns an error result saying it timed out, with the code TOOL_TIMEOUT; the turn goes on.", on: "scripted" },
     { id: "tool-limit-applies", text: "A tool that declares a shorter time limit of its own times out at that limit.", on: "scripted" },
     { id: "no-limit-runs-on", text: "With no limit, a tool that declares none runs until it returns.", on: "scripted" },
+    { id: "limit-counts-own-work", text: "A call that waits for its turn, such as a subagent launch waiting for a place, is not timed out while it waits: its whole limit counts from when its work starts.", on: "scripted" },
     { id: "cancel-is-aborted", text: "A call the user cancels before its limit ends as aborted, not as timed out.", on: "scripted" },
   ],
   /**

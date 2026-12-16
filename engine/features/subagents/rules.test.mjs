@@ -9,19 +9,26 @@ import {
   depthText,
   distance,
   agentNeededText,
+  backgroundWaitingText,
   emptyResultText,
   LABEL_LENGTH,
   labelOf,
   launchableOf,
   launchableText,
   noModelText,
+  notStartedText,
   parseModelRef,
+  placeFor,
   REFUSAL,
   resumeHint,
+  startFailedText,
   stateOf,
+  stoppedWaitingText,
   taskText,
   unknownModelText,
   unknownTaskText,
+  WAITING_STATUS,
+  waitIsStuck,
 } from "./rules.mjs";
 import { problemsOfFeature } from "../../definition/options.mjs";
 
@@ -32,20 +39,83 @@ test("the feature declares valid options with every preset", () => {
   assert.deepEqual(problemsOfFeature(feature), []);
 });
 
-test("a launch is admitted, or refused in order: disabled, not launchable, depth, in all, at the same time", () => {
-  assert.deepEqual(admitLaunch(swarm(), run()), { ok: true });
+test("a launch is admitted, or refused in order: disabled, not launchable, depth, in all", () => {
+  assert.deepEqual(admitLaunch(swarm(), run()), { ok: true, wait: false });
   assert.deepEqual(admitLaunch(swarm({ enabled: false }), run({ depth: 9 })), { ok: false, code: "SUBAGENTS_DISABLED", message: REFUSAL.SUBAGENTS_DISABLED() });
   assert.equal(admitLaunch(swarm(), run({ agentId: "other" })).code, "AGENT_NOT_LAUNCHABLE");
   assert.equal(admitLaunch(swarm(), run({ mode: "primary" })).code, "AGENT_NOT_LAUNCHABLE");
   assert.deepEqual(admitLaunch(swarm(), run({ depth: 1, launched: 9 })), { ok: false, code: "DEPTH_EXCEEDED", message: depthText(1, 1) });
   assert.deepEqual(admitLaunch(swarm(), run({ launched: 3, running: 9 })), { ok: false, code: "SERIAL_LIMIT", message: REFUSAL.SERIAL_LIMIT(3) });
-  assert.deepEqual(admitLaunch(swarm(), run({ running: 2 })), { ok: false, code: "PARALLEL_LIMIT", message: REFUSAL.PARALLEL_LIMIT(2) });
 });
 
-test("the refusals word their limits as web/swarm-harness.mjs did", () => {
+test("a launch into a full swarm waits its turn instead of being refused", () => {
+  assert.deepEqual(admitLaunch(swarm(), run({ running: 2 })), { ok: true, wait: true });
+  assert.deepEqual(admitLaunch(swarm(), run({ running: 5 })), { ok: true, wait: true });
+  assert.deepEqual(admitLaunch(swarm(), run({ running: 1 })), { ok: true, wait: false });
+});
+
+test("a launch waits behind those already waiting, even with a place free, so that they start in the order they were made", () => {
+  assert.deepEqual(admitLaunch(swarm(), run({ running: 1, waiting: 1 })), { ok: true, wait: true });
+  assert.deepEqual(placeFor({ running: 0, parallel: 1, waiting: 2 }), { ok: true, wait: true });
+  assert.deepEqual(placeFor({ running: 0, parallel: 1 }), { ok: true, wait: false });
+});
+
+test("the other refusals come before the wait: a launch past the limit in all is refused at once while others wait", () => {
+  assert.equal(admitLaunch(swarm(), run({ launched: 3, running: 2, waiting: 4 })).code, "SERIAL_LIMIT");
+  assert.equal(admitLaunch(swarm(), run({ depth: 1, running: 2, waiting: 1 })).code, "DEPTH_EXCEEDED");
+  assert.equal(admitLaunch(swarm(), run({ agentId: "other", running: 2 })).code, "AGENT_NOT_LAUNCHABLE");
+});
+
+test("a launch whose wait could never end is refused with its own sentence; one that would start at once is not", () => {
+  assert.deepEqual(admitLaunch(swarm(), run({ running: 2, stuck: true })), { ok: false, code: "WAITS_ON_ITSELF", message: REFUSAL.WAITS_ON_ITSELF(2) });
+  assert.deepEqual(admitLaunch(swarm(), run({ running: 1, stuck: true })), { ok: true, wait: false });
+});
+
+test("a wait is stuck only when every subagent holding a place is a waiting caller or an ancestor of one", () => {
+  const parents = { "coder-1": "lead", "coder-2": "coder-1", "coder-3": "lead", lead: null };
+  const parentOf = (session) => parents[session];
+  // A subagent that launches into a swarm of one place, which it holds itself.
+  assert.equal(waitIsStuck({ running: ["coder-1"], waitingCallers: ["coder-1"], parentOf }), true);
+  // Its child, holding the place, waits too: the place's holder is the caller.
+  assert.equal(waitIsStuck({ running: ["coder-1", "coder-2"], waitingCallers: ["coder-2"], parentOf }), true);
+  // Two subagents of two places each wait for a launch of their own.
+  assert.equal(waitIsStuck({ running: ["coder-1", "coder-3"], waitingCallers: ["coder-1", "coder-3"], parentOf }), true);
+  // The root agent holds no place, so its waits always end.
+  assert.equal(waitIsStuck({ running: ["coder-1"], waitingCallers: ["lead"], parentOf }), false);
+  // One holder that waits on nobody frees its place in time.
+  assert.equal(waitIsStuck({ running: ["coder-1", "coder-3"], waitingCallers: ["coder-1"], parentOf }), false);
+  assert.equal(waitIsStuck({ running: [], waitingCallers: ["coder-1"], parentOf }), false);
+});
+
+test("the refusals word their limits", () => {
   assert.equal(REFUSAL.SERIAL_LIMIT(1), "This swarm has launched its 1 subagent; it launches no more. Finish the work with the agents that exist.");
-  assert.equal(REFUSAL.PARALLEL_LIMIT(2), "This swarm runs 2 subagents at a time. Wait for one to finish, or stop one you launched.");
+  assert.equal(
+    REFUSAL.WAITS_ON_ITSELF(1),
+    "This swarm runs 1 subagent at a time, and its one place is held by you or by an agent that is itself waiting, so this subagent could not start now. Launch it again once a subagent you wait for has answered, or stop one you launched.",
+  );
+  assert.equal(
+    REFUSAL.WAITS_ON_ITSELF(2),
+    "This swarm runs 2 subagents at a time, and every place is held by you or by an agent that is itself waiting, so this subagent could not start now. Launch it again once a subagent you wait for has answered, or stop one you launched.",
+  );
   assert.match(depthText(1, 1), /current 1, maximum 1, remaining levels 0/);
+});
+
+test("a waiting subagent is said in plain words to the model and in list_agents", () => {
+  assert.equal(
+    backgroundWaitingText("coder-2", 1),
+    [
+      '<task id="coder-2" state="waiting">',
+      "Your swarm runs 1 subagent at a time, so the task waits for a free place and starts by itself when one finishes. You will be notified automatically when it finishes.",
+      "DO NOT sleep, poll for progress, ask the task for status, or duplicate this task's work — avoid working with the same files or topics it is using.",
+      "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
+      "</task>",
+    ].join("\n"),
+  );
+  assert.equal(notStartedText("coder-2"), "coder-2 has not started yet: it waits for a free place and starts by itself.");
+  assert.equal(notStartedText("coder-2", { caller: true }), "coder-2 has not started yet: it waits for a free place and starts by itself. Its answer will come to you as a message.");
+  assert.equal(stoppedWaitingText("coder-2", "lead"), "lead stopped coder-2 before it started; nothing of it ran.");
+  assert.equal(startFailedText("coder-2", "No room."), "coder-2 could not start after waiting for a place: No room.");
+  assert.equal(WAITING_STATUS, "waiting for a free place");
 });
 
 test("the launchable agents are the swarm's, in its order, without primary agents, and none while disabled", () => {

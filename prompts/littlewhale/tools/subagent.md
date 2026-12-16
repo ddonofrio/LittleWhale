@@ -7,7 +7,7 @@ used: Sent as the description of the `subagent` tool. Given to an agent of a swa
 
 Launch another agent of your swarm as a subagent to carry out a self-contained task, and get its answer. The subagent starts with its own instructions and tools and does not see this conversation, so the prompt must say everything it needs: the goal, the files or facts involved, and what to report back. Launch a subagent for work that is separate from yours and can be described in full; do small or tightly linked steps yourself.
 
-Your swarm limits how many subagents run at the same time and how many it launches in all; a launch past a limit is refused with the reason.
+Your swarm limits how many subagents it launches in all; a launch past that limit is refused with the reason.
 
 The harness appends the agents you can launch here, one per line: `- <agent>: <what it does>`.
 

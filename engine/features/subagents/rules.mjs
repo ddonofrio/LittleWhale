@@ -22,12 +22,17 @@ export const CLOSEST_COUNT = 3;
 
 const count = (n) => `${n} subagent${n === 1 ? "" : "s"}`;
 
-/** Refusals of a launch, each sent to the model as the tool's error. From web/swarm-harness.mjs. */
+/**
+ * Refusals of a launch, each sent to the model as the tool's error. The first three are web/swarm-harness.mjs's.
+ * WAITS_ON_ITSELF is sent when the swarm is full and every subagent holding a place is the caller or an agent that
+ * itself waits (for the caller, or for a launch of its own), so the launch could never start.
+ */
 export const REFUSAL = {
   SUBAGENTS_DISABLED: () => "This swarm does not let agents launch subagents.",
   AGENT_NOT_LAUNCHABLE: () => "This swarm does not let that agent be launched as a subagent.",
   SERIAL_LIMIT: (serial) => `This swarm has launched its ${count(serial)}; it launches no more. Finish the work with the agents that exist.`,
-  PARALLEL_LIMIT: (parallel) => `This swarm runs ${count(parallel)} at a time. Wait for one to finish, or stop one you launched.`,
+  WAITS_ON_ITSELF: (parallel) =>
+    `This swarm runs ${count(parallel)} at a time, and ${parallel === 1 ? "its one place is" : "every place is"} held by you or by an agent that is itself waiting, so this subagent could not start now. Launch it again once a subagent you wait for has answered, or stop one you launched.`,
 };
 
 /**
@@ -103,22 +108,56 @@ export function unknownModelText(model, closest) {
 }
 
 /**
- * Whether the caller's swarm lets it launch an agent now. The checks run in this order: the swarm allows
- * subagents, the agent is launchable (in the swarm's list, and not of mode primary), the depth, the swarm's launches
- * in all, then the subagents running at the same time.
+ * Whether the caller's swarm lets it launch an agent, and whether the launch starts now or waits its turn. The
+ * refusals come first, in this order: the swarm allows subagents, the agent is launchable (in the swarm's list, and
+ * not of mode primary), the depth, the swarm's launches in all (a waiting launch counts among them). A launch that
+ * passes them waits when the limit at the same time is reached or others already wait, since waiting launches start
+ * in the order they were made; it is refused only when its wait could never end (`stuck`, see `waitIsStuck`).
  * @param {{ subagents: { enabled: boolean, agentIds: string[], serial: number } }} swarm
- * @param {{ agentId: string, mode: string, depth: number, maxDepth: number, launched: number, running: number, parallel: number }} run
- *   the caller's depth; launches the swarm made so far; subagents running in the limit's scope; that limit
- * @returns {{ ok: true } | { ok: false, code: string, message: string }}
+ * @param {{ agentId: string, mode: string, depth: number, maxDepth: number, launched: number, running: number, parallel: number, waiting?: number, stuck?: boolean }} run
+ *   the caller's depth; launches the swarm made so far; subagents running in the limit's scope; that limit;
+ *   launches already waiting in that scope; whether every running subagent of that scope waits on a waiting launch
+ * @returns {{ ok: true, wait: boolean } | { ok: false, code: string, message: string }}
  */
-export function admitLaunch(swarm, { agentId, mode, depth, maxDepth, launched, running, parallel }) {
+export function admitLaunch(swarm, { agentId, mode, depth, maxDepth, launched, running, parallel, waiting = 0, stuck = false }) {
   const { enabled, agentIds, serial } = swarm.subagents;
   if (!enabled) return { ok: false, code: "SUBAGENTS_DISABLED", message: REFUSAL.SUBAGENTS_DISABLED() };
   if (!agentIds.includes(agentId) || mode === "primary") return { ok: false, code: "AGENT_NOT_LAUNCHABLE", message: REFUSAL.AGENT_NOT_LAUNCHABLE() };
   if (depth >= maxDepth) return { ok: false, code: "DEPTH_EXCEEDED", message: depthText(depth, maxDepth) };
   if (launched >= serial) return { ok: false, code: "SERIAL_LIMIT", message: REFUSAL.SERIAL_LIMIT(serial) };
-  if (running >= parallel) return { ok: false, code: "PARALLEL_LIMIT", message: REFUSAL.PARALLEL_LIMIT(parallel) };
-  return { ok: true };
+  return placeFor({ running, parallel, waiting, stuck });
+}
+
+/**
+ * Whether a launch or a continuation starts now or waits its turn for a place: it waits when the limit at the same
+ * time is reached or others already wait, since waiting launches start in the order they were made. It is refused
+ * only when its wait could never end (`stuck`, see `waitIsStuck`).
+ * @param {{ running: number, parallel: number, waiting?: number, stuck?: boolean }} scope
+ *   subagents running in the limit's scope; that limit; launches already waiting there; whether a wait could never end
+ * @returns {{ ok: true, wait: boolean } | { ok: false, code: string, message: string }}
+ */
+export function placeFor({ running, parallel, waiting = 0, stuck = false }) {
+  const wait = running >= parallel || waiting > 0;
+  if (wait && stuck) return { ok: false, code: "WAITS_ON_ITSELF", message: REFUSAL.WAITS_ON_ITSELF(parallel) };
+  return { ok: true, wait };
+}
+
+/**
+ * Whether a wait for a place could never end: every subagent holding a place is blocked, being the caller of a
+ * launch that waits and returns its answer, or an ancestor of one (an ancestor is taken as waiting for its
+ * descendant, as it does when it launched it in the foreground). A launch in the background blocks nobody, so its
+ * caller is not named among `waitingCallers`.
+ * @param {{ running: string[], waitingCallers: string[], parentOf: (session: string) => string | null | undefined }} input
+ *   the sessions holding a place in the limit's scope; the callers of the launches that wait for their answer,
+ *   the one being admitted included; the parent session of a session, or none for a root agent
+ * @returns {boolean}
+ */
+export function waitIsStuck({ running, waitingCallers, parentOf }) {
+  const blocked = new Set();
+  for (const caller of waitingCallers) {
+    for (let session = caller; session && !blocked.has(session); session = parentOf(session) ?? null) blocked.add(session);
+  }
+  return running.length > 0 && running.every((session) => blocked.has(session));
 }
 
 /**
@@ -213,6 +252,12 @@ export function taskText({ taskId, state, text }) {
   return [`<task id="${taskId}" state="${state}">`, `<${tag}>`, body, `</${tag}>`, "</task>"].join("\n");
 }
 
+/** Kilo Code's advice after a background launch (tool/task.ts `BACKGROUND_STARTED`), the same for one that waits. */
+const BACKGROUND_ADVICE = [
+  "DO NOT sleep, poll for progress, ask the task for status, or duplicate this task's work — avoid working with the same files or topics it is using.",
+  "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
+];
+
 /**
  * Sent when a launch runs in the background. Kilo Code's `BACKGROUND_STARTED` (tool/task.ts).
  * @param {string} taskId
@@ -222,11 +267,61 @@ export function backgroundText(taskId) {
   return [
     `<task id="${taskId}" state="running">`,
     "The task is working in the background. You will be notified automatically when it finishes.",
-    "DO NOT sleep, poll for progress, ask the task for status, or duplicate this task's work — avoid working with the same files or topics it is using.",
-    "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
+    ...BACKGROUND_ADVICE,
     "</task>",
   ].join("\n");
 }
+
+/**
+ * Sent when a launch in the background waits for a free place: it returned at once, as every background launch
+ * does, and starts by itself. Kilo Code's background text, with its first line saying the wait.
+ * @param {string} taskId
+ * @param {number} parallel  the swarm's limit at the same time
+ * @returns {string}
+ */
+export function backgroundWaitingText(taskId, parallel) {
+  return [
+    `<task id="${taskId}" state="waiting">`,
+    `Your swarm runs ${count(parallel)} at a time, so the task waits for a free place and starts by itself when one finishes. You will be notified automatically when it finishes.`,
+    ...BACKGROUND_ADVICE,
+    "</task>",
+  ].join("\n");
+}
+
+/**
+ * Sent when a continuation, a message, or a wait names a subagent whose launch, or an earlier continuation, still
+ * waits for a place. To the caller, who will receive its answer, it says so.
+ * @param {string} name
+ * @param {{ caller?: boolean }} [options]  whether it is sent to the agent that launched it
+ * @returns {string}
+ */
+export function notStartedText(name, { caller = false } = {}) {
+  const text = `${name} has not started yet: it waits for a free place and starts by itself.`;
+  return caller ? `${text} Its answer will come to you as a message.` : text;
+}
+
+/**
+ * Sent to the caller of a background launch that waited for a place and then could not start.
+ * @param {string} taskId
+ * @param {string} reason
+ * @returns {string}
+ */
+export function startFailedText(taskId, reason) {
+  return `${taskId} could not start after waiting for a place: ${reason}`;
+}
+
+/**
+ * The error a waiting launch ends with when another agent stops it before it starts.
+ * @param {string} taskId
+ * @param {string} by  the name of the agent that stopped it
+ * @returns {string}
+ */
+export function stoppedWaitingText(taskId, by) {
+  return `${by} stopped ${taskId} before it started; nothing of it ran.`;
+}
+
+/** How list_agents says a subagent that waits for a free place. */
+export const WAITING_STATUS = "waiting for a free place";
 
 /**
  * How a launch ended, as the task's state: completed, or error for every other stop.

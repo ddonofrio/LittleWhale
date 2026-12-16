@@ -28,8 +28,8 @@ Agents that do not start on launch wait to be launched as subagents.
 With **Let agents launch subagents** on:
 
 - **Agents that can be launched**: at least one agent of the swarm, the first by default.
-- **At the same time**: how many subagents may run at once (default 1).
-- **In all**: how many subagents the swarm launches, one after another (default 4). The harness refuses the next one.
+- **At the same time**: how many subagents may run at once (default 1). A launch beyond that is not refused: it waits for a free place and starts when one of the running subagents finishes, in the order the launches were made. The agent that launched it gets its answer as usual, and the harness's **Tool call time limit** counts from when the subagent starts, not from the launch; one that launched it in the background is told it waits. `list_agents` shows it as waiting for a free place, and stopping the agent that launched it cancels it. A subagent whose launch could never start, because every place is held by its own caller or by agents that are themselves waiting, is refused with the reason.
+- **In all**: how many subagents the swarm launches, one after another (default 4). A launch that waits for a place counts. The harness refuses the next one at once.
 - **Let agents stop subagents of the swarm that they did not launch**. An agent can always stop the subagents it launched.
 
 An agent chooses whom to launch by reading the launch tool's description, which lists the launchable agents with their **description for agents** (see [Agents](agents.md#the-agent-form)). Each agent is listed by a code made from its name, such as `explore` for Explore; when two agents' names give the same code, the second gets a number (`explore-2`), so give agents distinct names to keep their codes plain. Each running instance gets a unique name, such as `coder-1`, and `list_agents` lists them with their status.

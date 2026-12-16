@@ -117,6 +117,7 @@ A `feature` event carries what one feature emits beyond notices and shows. A cli
 | `research` | `deep-research-mode` | `session`, `run`, `phase`, and the phase's fields | Each phase of a deep research run: `started` (`question`), `planning`, `planned` and `approved` (`plan`), `step`, `step-completed`, `step-failed` (`position`, `action`, `title`, `input`, `sourceCount`), `synthesis`, `finished` (`status`, `text`, `sources`) ([deep-research-mode](../features/deep-research-mode/README.md)) |
 | `memory-omitted` | `memory` | `session`, `omitted` | The number of saved facts left out of an agent's context for its budget changed ([memory](../features/memory/README.md)) |
 | `memory-digest` | `memory` | `session`, `key` | In `digest` mode, a digest of the agent's turn was saved under `key` |
+| `subagent-waiting` | `subagents` | `session` (the caller's), `name`, `agentId`, `label`, `change` | A launch or a continuation waits for a free place because its swarm runs as many subagents as may run at once (`change`: `waiting`), then got one and starts (`started`), or was cancelled before it started (`cancelled`) ([subagents](../features/subagents/README.md)) |
 
 #### Channels and order
 

@@ -2,8 +2,11 @@
 // service, through which the agents family's messaging tools reach any instance of the node by name: a message
 // steers the target (read at its next step; an idle target starts a turn), list_agents describes every instance,
 // wait_agent waits for an agent's next answer, and interrupt_agent stops a target's turn when rules.mjs `canStop`
-// allows it. With `notifyParentOfUserSteer`, a user's message to a subagent also reaches its parent as a notice.
+// allows it. A subagent that waits for a free place (the subagents feature's queue) is listed as waiting, and
+// interrupt_agent stops it before it starts. With `notifyParentOfUserSteer`, a user's message to a subagent also
+// reaches its parent as a notice.
 import { importDsh } from "../../runtime/dsh.mjs";
+import { notStartedText, WAITING_STATUS } from "../subagents/rules.mjs";
 import { canStop, cannotStopText, deliveredText, goneText, messageHeader, SELF_MESSAGE_TEXT, steerNotice, unknownAgentText, waitTimeout } from "./rules.mjs";
 
 /** Cordis plugin name. */
@@ -85,7 +88,12 @@ export async function apply(ctx, config) {
     self: instance.session === String(caller?.id),
   });
   const callerOf = (agent) => registry.instanceOf(agent) ?? null;
+  /** The launches and continuations waiting for a place, from the subagents feature when it is mounted. */
+  const waitingNow = () => ctx.get("littlewhaleSubagents")?.waiting?.() ?? [];
+
   const target = (name_) => {
+    // A subagent waiting for a place has no turn to message or wait on yet, nor, for a new launch, an instance.
+    if (waitingNow().some((entry) => entry.name === name_)) throw toolError("NOT_STARTED", notStartedText(name_));
     const instance = registry.byName(name_);
     if (!instance) throw toolError("UNKNOWN_AGENT", unknownAgentText(name_));
     return instance;
@@ -115,11 +123,15 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * Every instance of the node.
+   * Every instance of the node, then the launches that wait for a place and have no instance yet.
    * @param {{ caller: object }} input
    */
   function list({ caller }) {
-    return registry.list().map((instance) => entryOf(instance, caller));
+    const waiting = waitingNow();
+    const held = new Set(waiting.map((entry) => entry.session));
+    const entries = registry.list().map((instance) => ({ ...entryOf(instance, caller), ...(held.has(instance.session) ? { status: WAITING_STATUS } : {}) }));
+    const fresh = waiting.filter((entry) => !entry.registered).map((entry) => ({ name: entry.name, agentName: registry.agents[entry.agentId]?.name ?? "Agent", status: WAITING_STATUS, launchedBy: entry.launchedBy, label: entry.label }));
+    return [...entries, ...fresh];
   }
 
   /**
@@ -166,8 +178,14 @@ export async function apply(ctx, config) {
    */
   function interrupt({ caller, name: targetName }) {
     const from = callerOf(caller);
-    const instance = target(targetName);
     const swarm = registry.swarm(from?.swarmId ?? null);
+    const waiting = waitingNow().find((entry) => entry.name === targetName);
+    if (waiting) {
+      if (!from || !canStop(from, { name: waiting.name, launchedBy: waiting.launchedBy }, swarm?.subagents ?? { stopOthers: false })) throw toolError("NOT_ALLOWED", cannotStopText(targetName, false));
+      ctx.get("littlewhaleSubagents").stopWaiting(targetName, from.name);
+      return `Stopped ${targetName} before it started; nothing of it ran.`;
+    }
+    const instance = target(targetName);
     if (!from || !canStop(from, instance, swarm?.subagents ?? { stopOthers: false })) {
       throw toolError("NOT_ALLOWED", cannotStopText(targetName, instance.launchedBy === null && instance.name !== from?.name));
     }

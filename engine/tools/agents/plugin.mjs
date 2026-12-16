@@ -4,7 +4,7 @@
 // choice through the agent-definition feature's, so that continuing the session keeps it. `structured_output` is
 // not registered here: DeepSeek Harness registers it in a subagent launched with an output schema.
 import { importDsh } from "../../runtime/dsh.mjs";
-import { agentNeededText, backgroundText, closestNames, labelOf, taskText, unknownModelText } from "../../features/subagents/rules.mjs";
+import { agentNeededText, backgroundText, backgroundWaitingText, closestNames, labelOf, taskText, unknownModelText } from "../../features/subagents/rules.mjs";
 import { agentListText, describeInstance } from "../../features/agent-messaging/rules.mjs";
 import { effortSetText, libraryTool, MODEL_UNKNOWN_TEXT, modelSetText, notALevelText, notYourModelText, parametersOf, replaceAppendix, withEfforts, withModels } from "./texts.mjs";
 
@@ -109,7 +109,10 @@ export async function apply(ctx, config) {
     return choice;
   };
 
-  const launchResult = (outcome) => (outcome.state === "running" ? backgroundText(outcome.taskId) : taskText(outcome));
+  const launchResult = (outcome) => {
+    if (outcome.state === "waiting") return backgroundWaitingText(outcome.taskId, outcome.parallel);
+    return outcome.state === "running" ? backgroundText(outcome.taskId) : taskText(outcome);
+  };
 
   const run = {
     async subagent(sent, exec) {
@@ -118,7 +121,7 @@ export async function apply(ctx, config) {
       // A continuation needs only task_id and the prompt; whatever else it carries is a launch's and is not read.
       if (args.task_id !== undefined) {
         if (!config.resumeChild) throw toolError("RESUME_DISABLED", "This harness does not let a finished subagent be continued; launch a new one.");
-        return launchResult(await subagents.resume({ caller: exec.agent, taskId: args.task_id, prompt: args.prompt, background, signal: exec.signal }));
+        return launchResult(await subagents.resume({ caller: exec.agent, taskId: args.task_id, prompt: args.prompt, background, signal: exec.signal, call: exec }));
       }
       const agent = agentOfLaunch(args.agent, config.launchable);
       if (agent === undefined && config.launchable.length > 1) throw toolError("INVALID_ARGS", agentNeededText(config.launchable.map((entry) => entry.code), config.resumeChild));
@@ -136,6 +139,7 @@ export async function apply(ctx, config) {
         picked: config.childModelChoice === "caller-may-pick" ? pickModel(args.model) : null,
         outputSchema: args.output_schema,
         signal: exec.signal,
+        call: exec,
       });
       return launchResult(outcome);
     },
@@ -149,6 +153,7 @@ export async function apply(ctx, config) {
         background: inBackground(config.subagentResult, args.background),
         fork: true,
         signal: exec.signal,
+        call: exec,
       });
       return launchResult(outcome);
     },
@@ -210,7 +215,7 @@ export async function apply(ctx, config) {
         description,
         parameters,
         output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: value }] },
-        // Launches run at once, as DeepSeek Harness's subagent tool runs them; the swarm's limits admit or refuse each.
+        // Launches run at once, as DeepSeek Harness's subagent tool runs them; the swarm's limits admit, hold, or refuse each.
         isConcurrencySafe: () => id !== "set_model" && id !== "set_reasoning_effort",
         async execute(args, exec) {
           if (!exec.agent) throw toolError("NO_AGENT", `${id} needs a calling agent.`);
