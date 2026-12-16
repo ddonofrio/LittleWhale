@@ -2,7 +2,7 @@
 // place gave the outside, in the order it was given: the lead's last answer; when the problem arrives on a board,
 // what the run did there (the tickets it created and where they ended, the notes written, the dependencies added, the
 // tickets it moved), where a question put to the person on a ticket and the person's answer are notes, and how many
-// calls the team was given and how the run ended; the questions
+// calls the team was given, how many of them ended in an error, and how the run ended; the questions
 // it put to the person in the run itself, each with its answer or the run's end on it; and the files it added, changed and deleted, with their counts:
 // for a team that works in a worktree on its ticket's branch, those its commits changed, and apart those it left
 // uncommitted. It is built from the run's data alone, and names no model: the judge
@@ -52,12 +52,25 @@ const ENDINGS = {
   tried: (ticket) => `The run ended when the board offered ${ticket} no more: it was tried too often without a verdict.`,
   waits: (ticket, waits) => (waits ? `The run ended with ${ticket} waiting: ${waits}` : `The run ended with ${ticket} waiting for other tickets.`),
   stopped: () => "The run was stopped by the person after its last call.",
-  error: () => "The run ended on an error of the team's call.",
+  error: () => "The run ended on a failure of the provider.",
 };
 
-/** The line of `# Calls of the team`: how many calls the team was given on its ticket, and how the run ended. */
-function callsLine({ count, ended, ticket, waits }) {
-  return `The team was called ${count} ${count === 1 ? "time" : "times"} on ${ticket}. ${ENDINGS[ended](ticket, waits)}`;
+/**
+ * What the calls that ended in an error were, as `# Calls of the team` says it after the count of calls: how many, and
+ * what a board does after one.
+ */
+function errorsLine(count, errors) {
+  if (!errors) return "";
+  const which = count === 1 ? "The call" : errors === count ? (count === 2 ? "Both calls" : `All ${count} calls`) : `${errors} of the calls`;
+  return ` ${which} ended in an error: the board counts no attempt for one, waits, and calls the team again.`;
+}
+
+/**
+ * The line of `# Calls of the team`: how many calls the team was given on its ticket, how many of them ended in an
+ * error, and how the run ended.
+ */
+function callsLine({ count, errors, ended, ticket, waits }) {
+  return `The team was called ${count} ${count === 1 ? "time" : "times"} on ${ticket}.${errorsLine(count, errors)} ${ENDINGS[ended](ticket, waits)}`;
 }
 
 /** One file of the diff: its status, its path, and its counts; a file with no line counts is binary. */
@@ -77,12 +90,12 @@ function fileLine({ path, status, added, removed }) {
  *   one of `added`, `changed`, `deleted`, and the counts of lines added and removed, null for a binary file.
  * - `uncommitted`: for a run whose team works in a worktree on its ticket's branch, where `diff` is what its commits
  *   changed, what its folder holds beyond its last commit, in the same form; null for a run in the directory.
- * - `calls`: for a run on a board, `{ count, ended, ticket, waits }`: how many calls the team was given, how the run
- *   ended (training-place.mjs `CALL_ENDINGS`), the ticket of its last call, and the board's sentence of what that
+ * - `calls`: for a run on a board, `{ count, errors, ended, ticket, waits }`: how many calls the team was given, how
+ *   many of them ended in an error, how the run ended (training-place.mjs `CALL_ENDINGS`), the ticket of its last call, and the board's sentence of what that
  *   ticket waits for when it ended waiting, else null; null when the problem arrives as a message.
  * - `questions`: the questions an agent put to the person in the run, in order, `{ asked, answer }`: `asked` the
  *   texts of one interaction's questions, `answer` the person's, or null for the one the run ended on.
- * @param {{ answer: string, before: { tickets: object[] } | null, after: { tickets: object[] } | null, diff: object[], uncommitted?: object[] | null, calls?: { count: number, ended: string, ticket: string, waits: string | null } | null, questions?: { asked: string[], answer: string | null }[] }} run
+ * @param {{ answer: string, before: { tickets: object[] } | null, after: { tickets: object[] } | null, diff: object[], uncommitted?: object[] | null, calls?: { count: number, errors: number, ended: string, ticket: string, waits: string | null } | null, questions?: { asked: string[], answer: string | null }[] }} run
  * @returns {string}
  */
 export function outputRecord({ answer, before, after, diff, uncommitted = null, calls = null, questions = [] }) {

@@ -101,7 +101,22 @@ const systemClock = {
 /** Why a board cannot work in its directory, or null: it has none, or one that is not an absolute path. */
 const folderProblem = (board) => (!board?.source?.folder ? PUMP_TEXT.noFolder : !isAbsolute(board.source.folder) ? PUMP_TEXT.notAbsolute(board.source.folder) : null);
 const isClosed = (ticket) => CLOSED.includes(roleOf(ticket.column));
-const keyOf = (ticket, arrival) => `${ticket}@${arrival}`;
+/** A ticket's arrival as one key, `<ticket>@<arrival>`: what the pump leaves out of the queue's runs (`queueRecords`). */
+export const keyOf = (ticket, arrival) => `${ticket}@${arrival}`;
+/**
+ * The calls the board's queue (board.js `workFor`) reads, without those on a ticket's arrival the pump tries again
+ * (`skip`: after a temporary failure of the team, or a resumed start that fell back to a new conversation), so that
+ * the queue offers that arrival again instead of reading it as called already. Pure.
+ * @param {{ ticket: string | null, arrival: number | null }[]} records  the board's call records
+ * @param {string[]} skip  the keys (`keyOf`) left out
+ */
+export const queueRecords = (records, skip) => records.filter((record) => !skip.includes(keyOf(record.ticket, record.arrival)));
+/**
+ * How long the `failures`-th temporary failure of a team in a row waits before the team is tried again: from
+ * `PUMP_LIMITS.first`, doubled each time, to `PUMP_LIMITS.most`. Pure.
+ * @param {number} failures  the temporary failures in a row, from 1
+ */
+export const waitAfter = (failures) => Math.min(PUMP_LIMITS.first * 2 ** (failures - 1), PUMP_LIMITS.most);
 /** An item of the queue as one key: its kind, ticket, arrival and actor. */
 const itemKey = (item) => `${item.kind}:${item.ticket}@${item.arrival}:${item.actor}`;
 /**
@@ -668,8 +683,6 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
     await boards.pause(id);
   }
 
-  /** How long the `failures`-th temporary failure in a row waits: from a minute, doubled each time, to fifteen. */
-  const waitAfter = (failures) => Math.min(PUMP_LIMITS.first * 2 ** (failures - 1), PUMP_LIMITS.most);
   /** The waits in place: the board's own (`waiting`), and each team's after its call failed for a while (`waits`). */
   const waitsOf = (data) => [data.waiting, ...Object.values(data.waits)].filter((entry) => entry && Date.parse(entry.until) > clock.now());
   /** Whether the board waits after the pump could not prepare a call (`wait`): nothing is launched meanwhile. */
@@ -781,7 +794,7 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
     if (state.paused) return false;
     if (holding(data, m).length > slotsOf(board) || sharesWith(data, m, starting.item, starting.key)) return false;
     const records = await runs.readBoardRuns(id);
-    return workFor(board, state, records.filter((record) => !data.skip.includes(keyOf(record.ticket, record.arrival)))).some((other) => itemKey(other) === starting.key);
+    return workFor(board, state, queueRecords(records, data.skip)).some((other) => itemKey(other) === starting.key);
   }
 
   // Launching.
@@ -918,7 +931,7 @@ export function boardPump({ boards, runs, workspaces: given, rules = async () =>
       state = await boards.readState(id);
       if (state.paused) break;
       records = await runs.readBoardRuns(id);
-      const items = workFor(board, state, records.filter((record) => !data.skip.includes(keyOf(record.ticket, record.arrival))));
+      const items = workFor(board, state, queueRecords(records, data.skip));
       const candidate = items.find((item) => !seen.has(itemKey(item)) && !sharesWith(data, m, item) && !teamWaits(data, item.actor));
       if (!candidate) break;
       seen.add(itemKey(candidate));

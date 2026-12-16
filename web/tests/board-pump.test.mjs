@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { KIND_TEXT } from "../board-messages.mjs";
-import { PUMP_LIMITS, PUMP_TEXT, boardPump, endActs, launchInputs, readRulesTemplate } from "../board-pump.mjs";
+import { PUMP_LIMITS, PUMP_TEXT, boardPump, endActs, keyOf, launchInputs, queueRecords, readRulesTemplate, waitAfter } from "../board-pump.mjs";
 import { boardsApi } from "../boards-api.mjs";
 import { LIMITS, defaultBoard } from "../public/board.js";
 
@@ -571,6 +571,23 @@ test("the end of a call is its acts: the call recorded, the context saved on wha
   assert.deepEqual(none[0].action, { type: "call", ticket: "T-1", actor: "developer", run: "r1", start: "fresh", cost: null });
   assert.deepEqual(types(endActs(state, running, { verdict: true, session: "s1", start: "resumed", attempt: true })), ["call", "snapshot:T-2", "snapshot:T-1"], "a verdict saves the context on its ticket, and counts no attempt");
   assert.deepEqual(types(endActs(state, running, { verdict: false, session: null, start: "fresh", attempt: false })), ["call"], "a failure for a while saves nothing and counts nothing");
+});
+
+test("the wait after a team's temporary failures in a row starts at a minute, doubles each time, and stops at fifteen", () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 20].map(waitAfter), [PUMP_LIMITS.first, 2 * PUMP_LIMITS.first, 4 * PUMP_LIMITS.first, 8 * PUMP_LIMITS.first, PUMP_LIMITS.most, PUMP_LIMITS.most, PUMP_LIMITS.most]);
+  assert.equal(PUMP_LIMITS.first, 60_000);
+  assert.equal(PUMP_LIMITS.most, 15 * 60_000);
+});
+
+test("the queue reads every call but those on an arrival the pump tries again", () => {
+  const records = [
+    { id: "r1", ticket: "T-1", arrival: 1 },
+    { id: "r2", ticket: "T-1", arrival: 2 },
+    { id: "r3", ticket: "T-2", arrival: 1 },
+  ];
+  assert.equal(keyOf("T-1", 2), "T-1@2");
+  assert.deepEqual(queueRecords(records, [keyOf("T-1", 2)]).map((record) => record.id), ["r1", "r3"]);
+  assert.deepEqual(queueRecords(records, []).map((record) => record.id), ["r1", "r2", "r3"]);
 });
 
 test("a resumed launch that fell back to a new conversation is stopped and launched again fresh, with the fresh message", async () => {

@@ -158,15 +158,18 @@ test("a run in a worktree lists what its commits changed, and apart what it left
   assert.match(outputRecord({ answer: "Done.", before: null, after: null, diff: [], uncommitted: [] }), /# Files committed on its branch\nNo file added, changed or deleted by a commit\.\n\n# Files not committed\nNothing: the folder holds only what was committed\.\n$/);
 });
 
-test("a run on a board says how many calls the team was given and how the run ended, after the board", () => {
+test("a run on a board says how many calls the team was given, how many ended in an error, and how the run ended, after the board", () => {
   const record = (calls) => outputRecord({ answer: "Done.", before, after, diff: [], calls });
   const section = (calls) => record(calls).split("\n\n").find((part) => part.startsWith("# Calls of the team"));
-  assert.ok(record({ count: 2, ended: "verdict", ticket: "T-1", waits: null }).indexOf("# On the board") < record({ count: 2, ended: "verdict", ticket: "T-1", waits: null }).indexOf("# Calls of the team"));
-  assert.equal(section({ count: 2, ended: "verdict", ticket: "T-1", waits: null }), "# Calls of the team\nThe team was called 2 times on T-1. The run ended on the team's verdict.");
-  assert.equal(section({ count: 1, ended: "person", ticket: "T-1", waits: null }), "# Calls of the team\nThe team was called 1 time on T-1. The run ended with T-1 waiting for the person.");
-  assert.equal(section({ count: 3, ended: "tried", ticket: "T-1", waits: null }), "# Calls of the team\nThe team was called 3 times on T-1. The run ended when the board offered T-1 no more: it was tried too often without a verdict.");
-  assert.equal(section({ count: 1, ended: "waits", ticket: "T-2", waits: "T-2 waits for T-3." }), "# Calls of the team\nThe team was called 1 time on T-2. The run ended with T-2 waiting: T-2 waits for T-3.");
-  assert.equal(section({ count: 4, ended: "stopped", ticket: "T-1", waits: null }), "# Calls of the team\nThe team was called 4 times on T-1. The run was stopped by the person after its last call.");
-  assert.equal(section({ count: 1, ended: "error", ticket: "T-1", waits: null }), "# Calls of the team\nThe team was called 1 time on T-1. The run ended on an error of the team's call.");
+  assert.ok(record({ count: 2, errors: 0, ended: "verdict", ticket: "T-1", waits: null }).indexOf("# On the board") < record({ count: 2, errors: 0, ended: "verdict", ticket: "T-1", waits: null }).indexOf("# Calls of the team"));
+  assert.equal(section({ count: 2, errors: 0, ended: "verdict", ticket: "T-1", waits: null }), "# Calls of the team\nThe team was called 2 times on T-1. The run ended on the team's verdict.");
+  assert.equal(section({ count: 1, errors: 0, ended: "person", ticket: "T-1", waits: null }), "# Calls of the team\nThe team was called 1 time on T-1. The run ended with T-1 waiting for the person.");
+  assert.equal(section({ count: 3, errors: 0, ended: "tried", ticket: "T-1", waits: null }), "# Calls of the team\nThe team was called 3 times on T-1. The run ended when the board offered T-1 no more: it was tried too often without a verdict.");
+  assert.equal(section({ count: 1, errors: 0, ended: "waits", ticket: "T-2", waits: "T-2 waits for T-3." }), "# Calls of the team\nThe team was called 1 time on T-2. The run ended with T-2 waiting: T-2 waits for T-3.");
+  assert.equal(section({ count: 4, errors: 0, ended: "stopped", ticket: "T-1", waits: null }), "# Calls of the team\nThe team was called 4 times on T-1. The run was stopped by the person after its last call.");
+  assert.equal(section({ count: 1, errors: 1, ended: "error", ticket: "T-1", waits: null }), "# Calls of the team\nThe team was called 1 time on T-1. The call ended in an error: the board counts no attempt for one, waits, and calls the team again. The run ended on a failure of the provider.");
+  assert.equal(section({ count: 3, errors: 2, ended: "verdict", ticket: "T-1", waits: null }), "# Calls of the team\nThe team was called 3 times on T-1. 2 of the calls ended in an error: the board counts no attempt for one, waits, and calls the team again. The run ended on the team's verdict.");
+  assert.equal(section({ count: 2, errors: 2, ended: "stopped", ticket: "T-1", waits: null }), "# Calls of the team\nThe team was called 2 times on T-1. Both calls ended in an error: the board counts no attempt for one, waits, and calls the team again. The run was stopped by the person after its last call.");
+  assert.equal(section({ count: 3, errors: 3, ended: "stopped", ticket: "T-1", waits: null }), "# Calls of the team\nThe team was called 3 times on T-1. All 3 calls ended in an error: the board counts no attempt for one, waits, and calls the team again. The run was stopped by the person after its last call.");
   assert.doesNotMatch(outputRecord({ answer: "Done.", before: null, after: null, diff: [] }), /Calls of the team/, "a message arrival has none");
 });

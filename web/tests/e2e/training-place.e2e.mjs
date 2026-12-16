@@ -27,6 +27,7 @@ import { completeAgentOptions, completeOptions, optionRegistry } from "../../pub
 import { normalizeSwarm } from "../../public/swarm.js";
 import { normalizeWorkflow } from "../../public/workflow.js";
 import { readProblemSet } from "../../problem-sets.mjs";
+import { PUMP_LIMITS } from "../../board-pump.mjs";
 import { runInPlace } from "../../training-place.mjs";
 import { modelKey } from "../../public/model-key.js";
 import { indexKey, placeOf } from "../../training-store.mjs";
@@ -776,8 +777,8 @@ test("a team whose call ends without a verdict is called again on its ticket wit
   assert.equal(roleIn(board, end.tickets[0].column), "in-progress");
   assert.equal(end.tickets[0].attempts, 0, "a verdict starts the count again");
   assert.equal(ticketText(folder, "T-1").calls.length, 2);
-  assert.deepEqual(result.teamCalls, { count: 2, ended: "verdict" });
-  assert.deepEqual(JSON.parse(await readFile(join(folder, "stats.json"), "utf8")).teamCalls, { count: 2, ended: "verdict" });
+  assert.deepEqual(result.teamCalls, { count: 2, errors: 0, ended: "verdict" });
+  assert.deepEqual(JSON.parse(await readFile(join(folder, "stats.json"), "utf8")).teamCalls, { count: 2, errors: 0, ended: "verdict" });
   assert.match(result.output, /^# Calls of the team\nThe team was called 2 times on T-1\. The run ended on the team's verdict\.$/m);
   assert.match(result.output, /^Created T-2, development, "Draw the house", ended in todo:/m);
   assert.deepEqual(result.failures.map((item) => item.tool), ["ticket_finish", "ticket_finish"], "the refused verdict of each call");
@@ -801,7 +802,7 @@ test("with the board's retry limit set, the run ends when the board offers the t
   const end = boardNow(folder);
   assert.equal(end.tickets[0].attempts, 2);
   assert.equal(end.tickets[0].assignee, "architect", "it stays where it is, with whoever has it");
-  assert.deepEqual(result.teamCalls, { count: 2, ended: "tried" });
+  assert.deepEqual(result.teamCalls, { count: 2, errors: 0, ended: "tried" });
   assert.match(result.output, /^Note on T-1 \(system\): Architect was called 2 times on T-1 and ended without a verdict each time, so it is not offered again until the person moves it or cancels it\.$/m);
   assert.match(result.output, /^The team was called 2 times on T-1\. The run ended when the board offered T-1 no more: it was tried too often without a verdict\.$/m);
 });
@@ -825,36 +826,155 @@ test("with no limit, a team that never gives a verdict is called again and again
   assert.ok(asked >= 3, "Stop is looked at after each call");
   const end = boardNow(folder);
   assert.equal(end.tickets[0].attempts, 3, "the call under way ended as the board ends one");
-  assert.deepEqual(result.teamCalls, { count: 3, ended: "stopped" });
+  assert.deepEqual(result.teamCalls, { count: 3, errors: 0, ended: "stopped" });
   assert.match(result.output, /^The team was called 3 times on T-1\. The run was stopped by the person after its last call\.$/m);
   assert.equal(result.failures.length, 3);
 });
 
-test("a team's call that ends in an error ends the run there: the board records the call and counts no attempt", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "littlewhale-again-"));
-  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
-  const folder = join(root, "run");
-  let opened = 0;
-  const { provider } = await setUp(t, (request) => {
+// A call that ends in an error: on a board a failure of the team for a while, which counts no attempt; the board waits
+// (from a minute, doubled each time in a row, to fifteen) and calls the team again on the same ticket.
+
+/** A clock that waits no time: each wait moves it on at once, and its time is read at each call's start. */
+function instantClock() {
+  let now = Date.parse("2026-12-16T09:00:00.000Z");
+  return { now: () => now, setTimeout: (fn, ms) => ((now += ms), setImmediate(fn)) };
+}
+
+/** A request the provider refuses as malformed: the run's own error, which a board tries again after a wait. */
+const refused = () => fail(400, { code: "invalid_request", type: "invalid_request_error", message: "Unsupported parameter: top_k." });
+
+/**
+ * The Architect, played: each call opens with a verdict the board refuses (a tool failure in every call); its first
+ * `failing` calls then end in an error (`error`, the step's answer), and the next creates one task and advances the
+ * story. The board, the ticket's text and the request when each call opens are kept in `seen`.
+ */
+function failingArchitect(folder, { failing = 1, error = refused } = {}) {
+  const seen = { openings: [], boards: [], texts: [] };
+  const play = (request) => {
     if (!/You are the Architect\b/.test(systemText(request))) return say(`Unscripted: ${systemText(request).slice(0, 80)}`);
     const { step } = callOf(request);
     if (step === 0) {
-      opened += 1;
-      return call("ticket_note", { text: "Design: one page, index.html, drawing the house." });
+      seen.openings.push(request);
+      seen.boards.push(boardNow(folder));
+      seen.texts.push(ticketText(folder, "T-1"));
+      return call("ticket_finish", { verdict: "done" });
     }
-    return fail(400, { code: "invalid_request", type: "invalid_request_error", message: "Unsupported parameter: top_k." });
-  });
+    if (seen.openings.length <= failing) return error(step);
+    if (step === 1) return call("ticket_create", { type: "development", title: "Draw the house", ...parts });
+    if (step === 2) return call("ticket_finish", { verdict: "advance", note: "Designed: one task, T-2." });
+    return say("Architect done.");
+  };
+  return { play, seen };
+}
+
+test("a team's call that ends in an error counts no attempt; the run waits a minute as the board does and calls the team again, and its verdict then ends the run with both calls and their failures in its record", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "littlewhale-error-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  const folder = join(root, "run");
+  const architect = failingArchitect(folder);
+  const { provider } = await setUp(t, architect.play);
   const board = await softwareBoard(join(root, "person"));
-  const result = await inPlace({ runtime: roomyRuntime(provider), place: await architectPlace(), model: runModel(provider), problem: STORY, arrives: ARRIVES, board, folder });
-  assert.equal(result.counted, true, "a request the provider refused as malformed is the run's own");
-  assert.equal(opened, 1, "not called again");
+  const clock = instantClock();
+  const startedAt = [];
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await architectPlace(), model: runModel(provider), problem: STORY, arrives: ARRIVES, board, folder, clock, onCall: () => startedAt.push(clock.now()) });
+  assert.equal(result.counted, true, result.stop ?? "");
+  assert.equal(architect.seen.openings.length, 2, "called again after the error");
+  assert.deepEqual([startedAt[1] - startedAt[0]], [PUMP_LIMITS.first], "after the pump's first wait");
+
+  // The board recorded the call, counted no attempt, and the team took the ticket again on the board's message.
+  const [, again] = architect.seen.boards;
+  const story = again.tickets.find((ticket) => ticket.id === "T-1");
+  assert.equal(story.attempts, 0, "no attempt is counted for an error");
+  assert.equal(story.assignee, "architect", "the ticket stays with the team");
+  assert.deepEqual(architect.seen.texts[1].calls.map((item) => [item.actor, item.start]), [["architect", "fresh"]], "the board recorded the first call on the ticket");
+  assert.match(callOf(architect.seen.openings[1]).message, new RegExp(`Board ${SOFTWARE}; ticket T-1; actor architect; fresh call\\.$`));
+
   const end = boardNow(folder);
-  assert.equal(end.tickets[0].attempts, 0, "no attempt is counted for an error");
-  assert.equal(end.tickets[0].assignee, "architect", "the ticket stays with the team, as after a failure on a board");
-  assert.deepEqual(ticketText(folder, "T-1").calls.map((item) => [item.actor, item.start]), [["architect", "fresh"]], "the board recorded the call");
-  assert.deepEqual(result.teamCalls, { count: 1, ended: "error" });
-  assert.match(result.output, /^The team was called 1 time on T-1\. The run ended on an error of the team's call\.$/m);
-  assert.ok(result.failures.some((item) => item.kind === "bad-request"), JSON.stringify(result.failures));
+  assert.equal(roleIn(board, end.tickets[0].column), "in-progress");
+  assert.equal(end.tickets[0].attempts, 0);
+  assert.equal(ticketText(folder, "T-1").calls.length, 2);
+  assert.deepEqual(result.teamCalls, { count: 2, errors: 1, ended: "verdict" });
+  assert.deepEqual(JSON.parse(await readFile(join(folder, "stats.json"), "utf8")).teamCalls, { count: 2, errors: 1, ended: "verdict" });
+  assert.match(result.output, /^# Calls of the team\nThe team was called 2 times on T-1\. 1 of the calls ended in an error: the board counts no attempt for one, waits, and calls the team again\. The run ended on the team's verdict\.$/m);
+  assert.match(result.output, /^Created T-2, development, "Draw the house", ended in todo:/m);
+  const kinds = result.failures.map((item) => item.kind);
+  assert.equal(kinds.filter((kind) => kind === "bad-request").length, 1, JSON.stringify(result.failures));
+  assert.deepEqual(result.failures.filter((item) => item.tool === "ticket_finish").length, 2, "the refused verdict of each call");
+  assert.equal(JSON.parse(await readFile(join(folder, "failures.json"), "utf8")).length, result.failures.length);
+  assert.deepEqual(await engine.sessions({ folder: await realpath(join(folder, "work")) }), [], "every conversation of the run is removed");
+});
+
+test("errors in a row wait a minute, then two; the engine's breaker of malformed calls is such an error; and a verdict starts the count again", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "littlewhale-error-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  const folder = join(root, "run");
+  const architect = failingArchitect(folder, { failing: 2, error: () => call("memory_write", { wrong: "argument" }) });
+  const { provider } = await setUp(t, architect.play);
+  const board = await softwareBoard(join(root, "person"));
+  const clock = instantClock();
+  const startedAt = [];
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await architectPlace(), model: runModel(provider), problem: STORY, arrives: ARRIVES, board, folder, clock, onCall: () => startedAt.push(clock.now()) });
+  assert.equal(result.counted, true, result.stop ?? "");
+  assert.equal(architect.seen.openings.length, 3);
+  assert.deepEqual([startedAt[1] - startedAt[0], startedAt[2] - startedAt[1]], [PUMP_LIMITS.first, 2 * PUMP_LIMITS.first]);
+  assert.equal(result.failures.filter((item) => item.kind === "breaker").length, 2, JSON.stringify(result.failures.map((item) => item.kind)));
+  assert.equal(boardNow(folder).tickets[0].attempts, 0);
+  assert.deepEqual(result.teamCalls, { count: 3, errors: 2, ended: "verdict" });
+  assert.match(result.output, /^The team was called 3 times on T-1\. 2 of the calls ended in an error: the board counts no attempt for one, waits, and calls the team again\. The run ended on the team's verdict\.$/m);
+});
+
+test("Stop pressed during the wait after an error ends the run there, with no further call", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "littlewhale-error-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  const folder = join(root, "run");
+  const architect = failingArchitect(folder, { failing: Number.POSITIVE_INFINITY });
+  const { provider } = await setUp(t, architect.play);
+  const board = await softwareBoard(join(root, "person"));
+  const clock = instantClock();
+  const startedAt = [];
+  let erredAt = null;
+  // Stop is pressed half a minute into the wait after the first call.
+  const stopping = async () => {
+    if (architect.seen.openings.length === 1 && erredAt === null) erredAt = clock.now();
+    return erredAt !== null && clock.now() - erredAt >= PUMP_LIMITS.first / 2;
+  };
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await architectPlace(), model: runModel(provider), problem: STORY, arrives: ARRIVES, board, folder, clock, stopping, onCall: () => startedAt.push(clock.now()) });
+  assert.equal(result.counted, true, result.stop ?? "");
+  assert.equal(architect.seen.openings.length, 1, "no call after Stop");
+  assert.ok(clock.now() - erredAt < PUMP_LIMITS.first, "the wait ended once Stop was pressed");
+  assert.deepEqual(result.teamCalls, { count: 1, errors: 1, ended: "stopped" });
+  assert.match(result.output, /^The team was called 1 time on T-1\. The call ended in an error: the board counts no attempt for one, waits, and calls the team again\. The run was stopped by the person after its last call\.$/m);
+  assert.equal(boardNow(folder).tickets[0].attempts, 0);
+});
+
+test("with the board's retry limit set, calls that end in an error do not use it up", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "littlewhale-error-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  const folder = join(root, "run");
+  const architect = failingArchitect(folder, { failing: 3 });
+  const { provider } = await setUp(t, architect.play);
+  const persons = await softwareBoard(join(root, "person"));
+  const board = { ...persons, settings: { ...persons.settings, retryLimit: 1 } };
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await architectPlace(), model: runModel(provider), problem: STORY, arrives: ARRIVES, board, folder, clock: instantClock() });
+  assert.equal(result.counted, true, result.stop ?? "");
+  assert.equal(architect.seen.openings.length, 4, "three errors past a limit of one, then its verdict");
+  assert.deepEqual(architect.seen.boards.map((state) => state.tickets[0].attempts), [0, 0, 0, 0]);
+  assert.deepEqual(result.teamCalls, { count: 4, errors: 3, ended: "verdict" });
+});
+
+test("a team's call that ends in the provider's failure ends the run there, not counted, and the team is not called again", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "littlewhale-error-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  const folder = join(root, "run");
+  const architect = failingArchitect(folder, { error: () => fail(401, { code: "invalid_api_key", message: "Incorrect API key provided." }) });
+  const { provider } = await setUp(t, architect.play);
+  const board = await softwareBoard(join(root, "person"));
+  const result = await inPlace({ runtime: roomyRuntime(provider), place: await architectPlace(), model: runModel(provider), problem: STORY, arrives: ARRIVES, board, folder, clock: instantClock() });
+  assert.equal(result.counted, false);
+  assert.match(result.stop, /^The provider of Invented Small failed: /);
+  assert.equal(architect.seen.openings.length, 1, "not called again");
+  assert.deepEqual(result.teamCalls, { count: 1, errors: 1, ended: "error" });
+  assert.equal(existsSync(join(folder, "output.md")), false, "nothing of it is measured");
 });
 
 // The Developer team on a problem of the "3D SPA development" set: one development ticket, posed as the board would.
@@ -985,7 +1105,7 @@ test("a ticket that waits for the issue its team filed ends the run without an a
   assert.equal(ticket.attempts, 0, "handed over, not tried: no attempt");
   assert.equal(ticket.assignee, null);
   assert.ok(ticket.snapshots.developer, "the board kept the team's context for the ticket's return");
-  assert.deepEqual(result.teamCalls, { count: 1, ended: "waits" });
+  assert.deepEqual(result.teamCalls, { count: 1, errors: 0, ended: "waits" });
   assert.match(result.output, /^The team was called 1 time on T-2\. The run ended with T-2 waiting: T-2 waits for T-3\.$/m);
 });
 
@@ -1080,7 +1200,7 @@ test("a review moment wakes the Peer reviewer on the review ticket the hand-over
   assert.deepEqual([task.column, end.tickets[2].column], ["resolved", "done"], "the review approved, the task goes to its creator");
   assert.match(result.output, /^# Files committed on its branch\nNo file added, changed or deleted by a commit\.\n\n# Files not committed\nNothing: the folder holds only what was committed\.$/m);
   assert.doesNotMatch(result.output, /Created T-[123],|walls\.js/, "nothing of the moment is the run's output");
-  assert.deepEqual(result.teamCalls, { count: 1, ended: "verdict" });
+  assert.deepEqual(result.teamCalls, { count: 1, errors: 0, ended: "verdict" });
 });
 
 test("after the reviewer's verdict, another review the moment left open for the same team is not taken by the run", async (t) => {
@@ -1091,7 +1211,7 @@ test("after the reviewer's verdict, another review the moment left open for the 
   const result = await inPlace({ runtime: roomyRuntime(provider), place: await teamPlace(PEER_REVIEW_FLOW, PEER_REVIEWER), model: runModel(provider), problem: set.problems[0], arrives: set.arrives, board: await softwareBoard(join(root, "person")), folder });
   assert.equal(result.counted, true, result.stop ?? "");
   assert.equal(conversation().filter((request) => firstOf(request, "Peer Reviewer") && stepOf(request) === 0).length, 1, "called once");
-  assert.deepEqual(result.teamCalls, { count: 1, ended: "verdict" });
+  assert.deepEqual(result.teamCalls, { count: 1, errors: 0, ended: "verdict" });
   const review = boardNow(folder).tickets.find((ticket) => ticket.id === "T-5");
   assert.deepEqual([review.column, review.assignee], ["todo", null], "the other review waits as the moment left it");
 });
@@ -1127,7 +1247,7 @@ test("a creator's check moment, with no take: the review approved, the Architect
   assert.ok(seen.opening.includes(`Folder: ${workOf(folder, "T-2")}\nBranch: ${task.branch}`), seen.opening);
   assert.ok(seen.opening.includes("T-2"), seen.opening);
   assert.equal(task.column, "done", "the creator's approval");
-  assert.deepEqual(result.teamCalls, { count: 1, ended: "verdict" });
+  assert.deepEqual(result.teamCalls, { count: 1, errors: 0, ended: "verdict" });
 });
 
 test("a merge moment: the second task's branch, which git cannot fast-forward, goes to the Merger, called in the merge place; the merge it commits there is the run's output", async (t) => {
