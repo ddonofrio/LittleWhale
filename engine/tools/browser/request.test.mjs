@@ -6,6 +6,7 @@ import {
 } from "./request.mjs";
 
 const RULES = { policy: { allowedDomains: [], blockedDomains: [] }, localOrigins: ["http://127.0.0.1:5000"], isFile: () => false };
+const NO_SERVER = "A page in the workspace opens by its path, with no server";
 const refused = (fn, message) => assert.throws(fn, (error) => error instanceof BrowserArgumentError && error.message === message);
 
 test("refs are read loosely as r<n>, and anything else is refused with a hint", () => {
@@ -56,11 +57,29 @@ test("an address is opened only over http(s), public or a named local origin, an
   assert.equal(navigationUrl("example.com/a", RULES), "https://example.com/a");
   assert.equal(navigationUrl("127.0.0.1:5000/x", RULES), "http://127.0.0.1:5000/x");
   refused(() => navigationUrl("http://192.168.1.1", RULES), "192.168.1.1 is not a public address, and the browser only opens public sites.");
-  refused(() => navigationUrl("http://localhost:3000", RULES), "localhost is a local address, and the browser only opens public sites.");
+  refused(() => navigationUrl("http://localhost:3000", RULES), `localhost is a local address, and the browser only opens public sites. ${NO_SERVER}, such as url "page.html".`);
   refused(() => navigationUrl("javascript:alert(1)", RULES), "only http and https pages can be opened.");
   refused(() => navigationUrl("", RULES), "url is empty.");
   refused(() => navigationUrl("https://a.bad.com/", { ...RULES, policy: { allowedDomains: [], blockedDomains: ["bad.com"] } }), "website access policy disallows a.bad.com.");
   refused(() => navigationUrl("https://duckduckgo.com/l/?uddg=http%3A%2F%2F10.0.0.1%2F", RULES), "10.0.0.1 is not a public address, and the browser only opens public sites.");
+});
+
+test("a refused address of this computer says that a page of the workspace opens by its path, with no server", () => {
+  const LOCAL = "is a local address, and the browser only opens public sites.";
+  refused(() => navigationUrl("http://localhost:8888/index.html", RULES), `localhost ${LOCAL} ${NO_SERVER}: url "index.html".`);
+  refused(() => navigationUrl("http://127.0.0.1:8080/out/page.html?x=1#top", RULES), `127.0.0.1 ${LOCAL} ${NO_SERVER}: url "out/page.html".`);
+  refused(() => navigationUrl("http://localhost:9999/My%20Page.html", RULES), `localhost ${LOCAL} ${NO_SERVER}: url "My Page.html".`);
+  // A path the tool would read as a site's name is given as ./path, which it reads as a file.
+  refused(() => navigationUrl("http://localhost:3000/README", RULES), `localhost ${LOCAL} ${NO_SERVER}: url "./README".`);
+  refused(() => navigationUrl("localhost:3000", RULES), `localhost ${LOCAL} ${NO_SERVER}, such as url "page.html".`);
+  refused(() => navigationUrl("http://[::1]:3000/out/", RULES), `::1 ${LOCAL} ${NO_SERVER}, such as url "page.html".`);
+  refused(() => navigationUrl("http://0.0.0.0:8000/index.html", RULES), `0.0.0.0 is not a public address, and the browser only opens public sites. ${NO_SERVER}: url "index.html".`);
+  refused(() => navigationUrl("http://app.localhost:5000/", RULES), `app.localhost is a local name, and the browser only opens public sites. ${NO_SERVER}, such as url "page.html".`);
+  // Another machine of the network, or a redirect link the model did not write, is not the workspace.
+  refused(() => navigationUrl("http://192.168.1.1/index.html", RULES), "192.168.1.1 is not a public address, and the browser only opens public sites.");
+  refused(() => navigationUrl("http://printer.local/index.html", RULES), "printer.local is a local name, and the browser only opens public sites.");
+  refused(() => navigationUrl("https://duckduckgo.com/l/?uddg=http%3A%2F%2Flocalhost%3A3000%2Fa.html", RULES), "localhost is a local address, and the browser only opens public sites.");
+  refused(() => validatedRequest("browser_navigate", { url: "http://localhost:8888/index.html" }, RULES), `localhost ${LOCAL} ${NO_SERVER}: url "index.html".`);
 });
 
 test("each tool's arguments become one action, checked as Studio checks them", () => {

@@ -13,7 +13,7 @@
       "name": "url",
       "type": "string",
       "required": true,
-      "description": "A full http(s) address; a workspace file by its path, such as \"page.html\" (a file:// URL of it works too); or \"back\", \"forward\" or \"reload\"."
+      "description": "A full http(s) address; a workspace file by its path, such as \"page.html\", with no server (a file:// URL of it works too); or \"back\", \"forward\" or \"reload\"."
     }
   ]
 }

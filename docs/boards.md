@@ -255,4 +255,4 @@ What a team writes on the board (a ticket's title and description, a note, a que
 
 - A board calls at most its **Teams at work at once** (from 1 to 8), never two calls of one team, on one ticket, or in one folder. Each board counts its own: two boards may each have teams at work at once.
 - The teams commit from a git worktree under the OS sandbox's **Commits from a git worktree** option, which works on macOS only ([Harnesses](harnesses.md#safety)).
-- QA and the Designer open pages by their file. A page served only by a server on this computer (a `localhost` address) is refused by their browser; they say so on the ticket.
+- QA and the Designer open pages by their file. A page served only by a server on this computer (a `localhost` address) is refused by their browser, which tells them that a page of their folder opens by its path with no server, naming the path when the address has one. A page that works only through a server, they report on the ticket.

@@ -270,6 +270,36 @@ export function workspaceFileNamed(target, isFile) {
 }
 
 /**
+ * Whether a host is this computer: a loopback address, the unspecified address a server says it listens on
+ * (`0.0.0.0`, `::`), or a `.localhost` name. LittleWhale's own.
+ * @param {string} hostname
+ * @returns {boolean}
+ */
+export function isThisComputer(hostname) {
+  const host = String(hostname ?? "").replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
+  return isLoopback(host) || host === "0.0.0.0" || host === "::" || host.endsWith(".localhost");
+}
+
+/**
+ * Added to the refusal of an address of this computer: a page of the workspace opens by its path, so a server the
+ * model started for it is not needed. Names the refused address's path, as browser_navigate reads a file, when it has
+ * one. LittleWhale's own.
+ * @param {string} url  an http(s) URL
+ * @returns {string}
+ */
+export function noServerHint(url) {
+  let path = new URL(url).pathname.replace(/^\/+/, "");
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // A malformed escape stays as written.
+  }
+  const lead = "A page in the workspace opens by its path, with no server";
+  if (!path || path.endsWith("/")) return `${lead}, such as url "page.html".`;
+  return `${lead}: url "${workspacePathOf(path) === path ? path : `./${path}`}".`;
+}
+
+/**
  * @typedef {{ policy: { allowedDomains: string[], blockedDomains: string[] }, localOrigins: string[] }} AddressRules
  */
 
@@ -280,7 +310,7 @@ export function workspaceFileNamed(target, isFile) {
  * @param {AddressRules} rules
  * @returns {string}
  */
-export function navigationUrl(raw, rules) {
+export function navigationUrl(raw, rules, redirected = false) {
   let url = String(raw ?? "").trim();
   if (!url) fail("url is empty.");
   if (url.length > MAX_URL_CHARS) fail("url is too long.");
@@ -299,13 +329,14 @@ export function navigationUrl(raw, rules) {
   if (refusal) fail(refusal.replace(/^Blocked: /, ""));
   const { hostname } = new URL(url);
   if (!namedOrigin(url, rules.localOrigins)) {
-    if (isLoopback(hostname)) fail(`${hostname.replace(/^\[|\]$/g, "")} is a local address, and the browser only opens public sites.`);
-    const problem = hostProblem(hostname);
-    if (problem) fail(`${problem}, and the browser only opens public sites.`);
+    const problem = isLoopback(hostname) ? `${hostname.replace(/^\[|\]$/g, "")} is a local address` : hostProblem(hostname);
+    // A server the model started on this computer serves the workspace's files, which the tool opens by their path.
+    const hint = !redirected && isThisComputer(hostname) ? ` ${noServerHint(url)}` : "";
+    if (problem) fail(`${problem}, and the browser only opens public sites.${hint}`);
   }
   // The tab opens a redirect link's target, so the target has to pass the same checks.
   const target = redirectTarget(url);
-  if (target !== null) navigationUrl(target, rules);
+  if (target !== null) navigationUrl(target, rules, true);
   return url;
 }
 

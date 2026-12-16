@@ -50,7 +50,7 @@ test("with no local origins named, a loopback address is refused as a local addr
   const site = await startSite(t);
   const h = await browserHarness(t, site, { local: [], tools: ["browser_navigate"], script: [call("browser_navigate", { url: `${site.main}/` }), say("Done.")] });
   await h.send(`Open ${site.main}/`);
-  assert.deepEqual(results(h), ["Error: 127.0.0.1 is a local address, and the browser only opens public sites."]);
+  assert.deepEqual(results(h), ['Error: 127.0.0.1 is a local address, and the browser only opens public sites. A page in the workspace opens by its path, with no server, such as url "page.html".']);
 });
 
 test("a loopback address opens only on an origin browserLocalOrigins names; another port of the same host is refused", async (t) => {
@@ -62,7 +62,7 @@ test("a loopback address opens only on an origin browserLocalOrigins names; anot
   });
   await h.send(`Open ${site.other}/away and ${site.main}/`);
   const [other, main] = results(h);
-  assert.equal(other, "Error: 127.0.0.1 is a local address, and the browser only opens public sites.");
+  assert.equal(other, 'Error: 127.0.0.1 is a local address, and the browser only opens public sites. A page in the workspace opens by its path, with no server: url "./away".');
   assert.match(main, /Page: Whale facts </);
 });
 

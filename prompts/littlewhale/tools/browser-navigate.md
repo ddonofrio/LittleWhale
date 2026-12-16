@@ -9,4 +9,4 @@ Open a web page in the browser, or a file from the workspace, such as an HTML pa
 
 ## Parameters
 
-- url (required): A full http(s) address; a workspace file by its path, such as "page.html" (a file:// URL of it works too); or "back", "forward" or "reload".
+- url (required): A full http(s) address; a workspace file by its path, such as "page.html", with no server (a file:// URL of it works too); or "back", "forward" or "reload".

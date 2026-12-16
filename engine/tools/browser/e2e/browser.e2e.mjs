@@ -36,6 +36,21 @@ test("browser_navigate opens a file of the environment, and its links to files b
   assert.match(next, /File: out\/other\.html\nThe other file\./);
 });
 
+test("browser_navigate refuses a server of the agent's own on this computer and names the file's path, which then opens", async (t) => {
+  covers(t, "tool.browser_navigate:workspace", "tool.browser_navigate:boundary");
+  const site = await startSite(t);
+  const h = await browserHarness(t, site, {
+    tools: ["browser_navigate"],
+    files: { "out/page.html": "<html><body><h1>Made here</h1></body></html>" },
+    // Nothing listens on this port: the address is refused before the browser loads anything.
+    script: [call("browser_navigate", { url: "http://localhost:8080/out/page.html" }), call("browser_navigate", { url: "out/page.html" }), say("Done.")],
+  });
+  await h.send("Open the page I made.");
+  const [refused, opened] = results(h);
+  assert.equal(refused, 'Error: localhost is a local address, and the browser only opens public sites. A page in the workspace opens by its path, with no server: url "out/page.html".');
+  assert.match(opened, /^<untrusted_web_content>\nFile: out\/page\.html\nOpened out\/page\.html from the workspace\.\n# Made here\n/);
+});
+
 test("browser_navigate back, forward, and reload move through the tab's history", async (t) => {
   covers(t, "tool.browser_navigate:history-moves");
   const site = await startSite(t);
