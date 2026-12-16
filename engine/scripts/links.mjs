@@ -88,7 +88,7 @@ export function linksOf(text) {
     .split("\n")
     .forEach((line, index) => {
       for (const match of line.matchAll(/\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) links.push({ target: match[1], line: index + 1 });
-      const reference = /^\s*\[[^\]]+\]:\s*(\S+)/.exec(line);
+      const reference = /^\s*\[(?!\^)[^\]]+\]:\s*(\S+)/.exec(line);
       if (reference) links.push({ target: reference[1], line: index + 1 });
     });
   return links.filter((link) => !/^[a-z][a-z0-9+.-]*:/i.test(link.target));
