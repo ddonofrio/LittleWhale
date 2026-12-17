@@ -66,3 +66,8 @@ pub const DELTA_INPUTS_SOURCE: &str = include_str!("delta_inputs.metal");
 pub const DELTA_INPUTS_ENTRY: &str = "lwie_delta_inputs";
 pub const DELTA_INPUTS_THREADGROUPS: u32 = 32;
 pub const DELTA_INPUTS_THREADS_PER_GROUP: u32 = 32;
+
+pub const DELTA_OUTPUT_SOURCE: &str = include_str!("delta_output.metal");
+pub const DELTA_OUTPUT_ENTRY: &str = "lwie_delta_output";
+pub const DELTA_OUTPUT_THREADGROUPS: u32 = 32;
+pub const DELTA_OUTPUT_THREADS_PER_GROUP: u32 = 32;

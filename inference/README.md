@@ -21,3 +21,5 @@ The [weight placement plan](src/weights.rs) keeps tensor bytes packed in device-
 The [recurrent convolution](src/conv_step.metal) uses a three-slot raw-history ring and writes activated values back into the QKV workspace. The [reference](src/conv.rs) exercises second-token carryover and wraparound.
 
 [Recurrent input preparation](src/delta_inputs.metal) normalizes Q/K in place and writes one decay/beta pair per value head. The update kernel reuses each pair across all its rows.
+
+[Recurrent output gating](src/delta_output.metal) applies head-local RMSNorm and SiLU(z) in a single pass in the same workspace, before the final recurrent projection.
