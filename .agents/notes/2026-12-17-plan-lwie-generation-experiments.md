@@ -1,6 +1,18 @@
 # Plan the next LWIE generation experiments
 
-The [generation research log](2026-12-17-lwie-generation-research.md) was reviewed on 2026-12-17 against the code it describes. This entry records what that review derived and the ordered steps it left for the next agent. **Nothing here was measured.** Every figure marked *derived* is arithmetic over numbers already in the log or its linked entries, and each step exists to replace one of them with a measurement.
+The [generation research log](2026-12-17-lwie-generation-research.md) was reviewed on 2026-12-17 against the code it describes. This entry records what that review derived and the ordered steps it left for the next agent. **The initial review did not make new measurements.** Figures marked *derived* come from prior runs; subsequent results are separated from the original plan below.
+
+## Execution status
+
+The calculations and gates below are the original plan. The subsequent measurements are in the [research closeout](2026-12-17-lwie-generation-research.md#round-closeout-what-is-settled).
+
+| Step | Outcome |
+| --- | --- |
+| 0. Noise floor | [Complete](2026-12-17-measure-lwie-decode-noise.md): twice median noise was 0.245% short and 0.083% at 3,000 in same-session replay. |
+| 1. One-position profile | [Complete](2026-12-17-profile-lwie-validated-decode.md): long-context attention accounted for most of the added time. [Alpha/beta fusion](2026-12-17-fuse-lwie-recurrent-gate-projections.md) cleared the A/B threshold; [the recurrent-output layout](2026-12-17-test-lwie-recurrent-output-layout.md) did not. |
+| 2. Multi-position attribution | [Complete; stop gate triggered](2026-12-17-attribute-lwie-batch-verifier.md). Shared projections dominated. Do not proceed to steps 3–5 in this round. |
+| 3–5. Batch changes, lookup acceptance and shipping A/B | Not run after the gate. The earlier verifier, rollback and oracle results remain controls, not evidence of real accepted-token speed. |
+| 6. Long-context evidence | Stage attribution is complete under step 1. The existing two-round, FP32-K/V comparison remains preliminary. Five alternating pairs and the comparator-default-K/V row are pending. FP16 K/V in LWIE is a separate maintainer decision, not an open implementation task. |
 
 **Scope** is the log's scope: single-stream greedy generation after the first token, OmniCoder-9B Q8_0, Apple M5 Pro, Metal. Weights, deployed precision, draft networks, multi-stream serving and prompt processing stay closed.
 
