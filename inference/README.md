@@ -55,3 +55,11 @@ The adapter builds one shader library and retains one pipeline per kernel during
 [Greedy output selection](src/output.rs) projects the final vector over the vocabulary and reduces the scores to a single ID on the GPU. Ties go to the smallest token ID. The host does not need to copy back the logits.
 
 [The Apple Silicon resident session](src/native_model.rs) reads GGUF payload directly into shared buffers sized using the device's actual limits. It processes prompt IDs in order, sends the vocabulary projection only at the last position, and waits once to read the selected ID. This is the intended execution path; full-model execution remains unverified.
+
+On Apple Silicon, the [first-token console](src/bin/lwie.rs) accepts one plain ASCII word (one Qwen pre-tokenizer segment) or explicit token IDs. It does not insert a chat template or BOS:
+
+```sh
+cargo run --release --manifest-path inference/Cargo.toml --bin lwie -- /path/to/omnicoder-9b-q8_0.gguf --word hello
+```
+
+This command loads the model into GPU-visible memory. Run it only when the machine has a free inference window. For parity tests with an externally rendered prompt, use `--ids` with that exact token sequence. Successful output records input IDs, first generated ID and its decoded bytes when available.
