@@ -7,3 +7,4 @@ pub mod metal;
 pub mod delta;
 pub mod attention;
 pub mod weights;
+pub mod conv;

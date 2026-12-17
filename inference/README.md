@@ -17,3 +17,5 @@ The [single-token recurrent step](src/delta_step.metal) updates the Qwen3.5 stat
 The [single-query attention kernel](src/attention_step.metal) works over the causal prefix without a device-memory logits buffer. Its [scalar reference](src/attention.rs) computes attention and applies the output gate for one head. Cache management, normalization and rotation are separate.
 
 The [weight placement plan](src/weights.rs) keeps tensor bytes packed in device-sized buffers and aligns tensor bindings without padding individual Q8_0 rows. This step computes addresses only.
+
+The [recurrent convolution](src/conv_step.metal) uses a three-slot raw-history ring and writes activated values back into the QKV workspace. The [reference](src/conv.rs) exercises second-token carryover and wraparound.

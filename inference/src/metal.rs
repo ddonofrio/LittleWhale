@@ -58,3 +58,6 @@ pub const DELTA_STEP_ENTRY: &str = "lwie_delta_step";
 
 pub const ATTENTION_STEP_SOURCE: &str = include_str!("attention_step.metal");
 pub const ATTENTION_STEP_ENTRY: &str = "lwie_attention_step";
+
+pub const CONV_STEP_SOURCE: &str = include_str!("conv_step.metal");
+pub const CONV_STEP_ENTRY: &str = "lwie_conv_step";
