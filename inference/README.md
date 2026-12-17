@@ -41,3 +41,5 @@ The [Apple Silicon encoder adapter](src/native_encoder.rs) translates those sche
 The adapter builds one shader library and retains one pipeline per kernel during setup. A failed initialization reports the missing shader or Metal compiler diagnostic and releases any pipelines already created. No pipeline compilation occurs in the token path.
 
 [The decode workspace planner](src/decode_workspace.rs) keeps state and caches separate for each layer while reusing mixer scratch across all layers. Reset clears the recurrent state and convolution history; each causal KV slot is written before it is read. The plan describes ranges only and allocates no Metal resources.
+
+[Model binding](src/model_bindings.rs) resolves the tensor upload ranges and all 32 layer bindings into a single buffer table before generating tokens. Mixer dispatch does not need to look up weights by name or translate workspace buffer IDs.
