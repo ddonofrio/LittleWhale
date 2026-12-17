@@ -2,7 +2,13 @@
 
 pub const HEAD: usize = 256;
 pub const ROTARY_PAIRS: usize = 32;
-pub const KV_SLOT_BYTES: usize = 4 * HEAD * std::mem::size_of::<f32>();
+/// Batch verification still compares full FP32 cache and logits.
+pub const KV_FP16_ENABLED: bool = cfg!(all(feature = "kv-fp16", not(feature = "batch-verify")));
+pub const KV_SLOT_BYTES: usize = 4 * HEAD * if KV_FP16_ENABLED {
+    std::mem::size_of::<u16>()
+} else {
+    std::mem::size_of::<f32>()
+};
 const ROPE_BASE: f32 = 10_000_000.0;
 
 /// One reusable row of (cos, sin) pairs for all layers at this absolute

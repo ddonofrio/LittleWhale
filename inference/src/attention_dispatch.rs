@@ -6,7 +6,7 @@
 
 use std::{io, mem::size_of};
 use crate::{
-    attention_inputs::{KvSlot, ROTARY_PAIRS},
+    attention_inputs::{KV_FP16_ENABLED, KvSlot, ROTARY_PAIRS},
     metal::{project_q8, Q8Dispatch, ATTENTION_INPUTS_THREADGROUPS, ATTENTION_INPUTS_THREADS_PER_GROUP},
     qwen35::{KV_WIDTH, WIDTH},
 };
@@ -134,8 +134,16 @@ impl AttentionDispatch {
         let key = work.key_cache.at(slot.byte_offset)?;
         let value = work.value_cache.at(slot.byte_offset)?;
         project_q8(encoder, &self.query, weights.query_gate, work.input, work.query_gate)?;
-        project_q8(encoder, &self.kv, weights.key, work.input, key)?;
-        project_q8(encoder, &self.kv, weights.value, work.input, value)?;
+        // Half slots cannot be destinations of the FP32 matvec. Stage
+        // K and V in the existing output and mixed ranges before they
+        // take their normal roles in the same attention schedule.
+        let (key_projection, value_projection) = if KV_FP16_ENABLED {
+            (work.output, work.mixed)
+        } else {
+            (key, value)
+        };
+        project_q8(encoder, &self.kv, weights.key, work.input, key_projection)?;
+        project_q8(encoder, &self.kv, weights.value, work.input, value_projection)?;
         encoder.buffer_barrier()?;
         self.mix_projected(encoder, weights, work, position)?;
         project_q8(encoder, &self.output, weights.output, work.mixed, work.output)?;
@@ -151,14 +159,24 @@ impl AttentionDispatch {
         let row_bytes = ROTARY_PAIRS * 2 * size_of::<f32>();
         let rotation = work.rotation_table.at(position.checked_mul(row_bytes).ok_or_else(invalid_range)?)?;
         let prefix = slot.prefix_tokens.to_le_bytes();
+        let key_projection = if KV_FP16_ENABLED { work.output } else { key };
         encoder.dispatch(
             Kernel::PrepareHeads, ATTENTION_INPUTS_THREADGROUPS, ATTENTION_INPUTS_THREADS_PER_GROUP,
-            &[work.query_gate, key, weights.query_norm, weights.key_norm, rotation],
+            &[work.query_gate, key_projection, weights.query_norm, weights.key_norm, rotation],
             Some((5, &self.epsilon_bytes)),
         )?;
         encoder.buffer_barrier()?;
+        #[allow(unused_mut)]
+        let mut kernel = self.kv_sharing.kernel(slot.prefix_tokens);
+        #[cfg(feature = "kv-fp16")]
+        if KV_FP16_ENABLED {
+            let value = work.value_cache.at(slot.byte_offset)?;
+            encoder.dispatch(Kernel::PackKvF16, 2, 128, &[work.output, work.mixed, key, value], None)?;
+            encoder.buffer_barrier()?;
+            kernel = if kernel == Kernel::Attention { Kernel::AttentionF16 } else { Kernel::AttentionSharedF16 };
+        }
         encoder.dispatch(
-            self.kv_sharing.kernel(slot.prefix_tokens), 4, 128, &[work.query_gate, work.key_cache, work.value_cache, work.mixed],
+            kernel, 4, 128, &[work.query_gate, work.key_cache, work.value_cache, work.mixed],
             Some((4, &prefix)),
         )?;
         encoder.buffer_barrier()

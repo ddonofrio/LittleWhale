@@ -33,7 +33,7 @@ fn second_slot_does_not_alias_first_and_prefix_excludes_future_slots() {
     let first = KvSlot::new(0, 3).unwrap();
     let second = KvSlot::new(1, 3).unwrap();
     assert_eq!((first.byte_offset, first.prefix_tokens), (0, 1));
-    assert_eq!((second.byte_offset, second.prefix_tokens), (4096, 2));
+    assert_eq!((second.byte_offset, second.prefix_tokens), (lwie::attention_inputs::KV_SLOT_BYTES, 2));
     assert!(KvSlot::new(3, 3).is_none());
     assert!(KvSlot::new(0, 0).is_none());
     assert!(KvSlot::new(usize::MAX, usize::MAX).is_none());

@@ -36,16 +36,20 @@ fn fixture() -> (Weights, Workspace) {
 fn two_positions_bind_the_current_slot_and_preserve_the_base_cache_addresses() {
     use Call::{Barrier, Dispatch};
     use Kernel::{Attention, PrepareHeads, Q8MatVec};
+    use lwie::attention_inputs::{KV_FP16_ENABLED, KV_SLOT_BYTES};
     let (weights, work) = fixture();
     let epsilon = 1e-6_f32;
     let plan = AttentionDispatch::new(3, epsilon).unwrap();
     let mut log = Log::default();
     for position in 0..2 {
+        let start = log.0.len();
         plan.encode(&mut log, &weights, &work, position).unwrap();
-        let k = at(9, 256 + 4096 * position);
-        let v = at(10, 512 + 4096 * position);
+        let k = at(9, 256 + KV_SLOT_BYTES * position);
+        let v = at(10, 512 + KV_SLOT_BYTES * position);
         let params = |rows: u32| Some((3, [rows.to_le_bytes(), 128_u32.to_le_bytes()].concat()));
-        assert_eq!(&log.0[position * 10..][..10], &[
+        let actual = &log.0[start..];
+        #[allow(unused_mut)]
+        let mut expected = vec![
             Dispatch(Q8MatVec, 2048, 128, vec![buf(1), buf(7), buf(8)], params(8192)),
             Dispatch(Q8MatVec, 256, 128, vec![buf(2), buf(7), k], params(1024)),
             Dispatch(Q8MatVec, 256, 128, vec![buf(3), buf(7), v], params(1024)),
@@ -58,7 +62,19 @@ fn two_positions_bind_the_current_slot_and_preserve_the_base_cache_addresses() {
             Barrier,
             Dispatch(Q8MatVec, 1024, 128, vec![buf(6), buf(12), buf(13)], params(4096)),
             Barrier,
-        ]);
+        ];
+        #[cfg(feature = "kv-fp16")]
+        if KV_FP16_ENABLED {
+            expected[1] = Dispatch(Q8MatVec, 256, 128, vec![buf(2), buf(7), buf(13)], params(1024));
+            expected[2] = Dispatch(Q8MatVec, 256, 128, vec![buf(3), buf(7), buf(12)], params(1024));
+            expected[4] = Dispatch(PrepareHeads, 20, 32, vec![buf(8), buf(13), buf(4), buf(5), at(11, 256 + 256 * position)],
+                                   Some((5, epsilon.to_le_bytes().to_vec())));
+            expected[6] = Dispatch(Kernel::AttentionF16, 4, 128, vec![buf(8), at(9, 256), at(10, 512), buf(12)],
+                                   Some((4, ((position + 1) as u32).to_le_bytes().to_vec())));
+            expected.splice(6..6, [Dispatch(Kernel::PackKvF16, 2, 128, vec![buf(13), buf(12), k, v], None), Barrier]);
+        }
+        let _ = KV_FP16_ENABLED;
+        assert_eq!(actual, expected);
     }
 }
 

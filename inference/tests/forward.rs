@@ -44,7 +44,10 @@ fn two_positions_cross_all_layers_and_end_at_output_norm() {
         let count = |k| log.kernels.iter().filter(|&&other| k == other).count();
         assert_eq!(count(Kernel::ResidualRms), 65);
         assert_eq!(count(Kernel::DeltaStep), 24);
-        assert_eq!(count(Kernel::Attention), 8);
+        let fp16 = lwie::attention_inputs::KV_FP16_ENABLED;
+        assert_eq!(count(Kernel::Attention), if fp16 { 0 } else { 8 });
+        #[cfg(feature = "kv-fp16")]
+        if fp16 { assert_eq!(count(Kernel::AttentionF16), 8); }
         assert_eq!(count(Kernel::FfnGateUp), 32);
         #[cfg(feature = "ffn-down-tile")]
         assert_eq!(count(Kernel::FfnDownTile), if cfg!(feature = "batch-verify") { 0 } else { 32 });
@@ -59,7 +62,7 @@ fn two_positions_cross_all_layers_and_end_at_output_norm() {
             assert_eq!(log.rms[2 + i * 2].0, next_norm);
             assert_eq!(&log.rms[2 + i * 2].2[4..], &1_u32.to_le_bytes());
         }
-        assert_eq!(log.barriers, 65 + 24 * 6 + 8 * 4 + 32 * 2);
+        assert_eq!(log.barriers, 65 + 24 * 6 + 8 * (4 + usize::from(fp16)) + 32 * 2);
     }
     let mut log = Log::default();
     assert!(dispatch.encode_hidden(&mut log, &model, 3).is_err());

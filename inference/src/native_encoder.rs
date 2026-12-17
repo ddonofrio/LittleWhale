@@ -72,12 +72,19 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_attention_shared", include_str!("attention_shared.metal"), 128),
     #[cfg(feature = "recurrent-gates-fused")]
     ("lwie_recurrent_gate_pair", include_str!("recurrent_gate_pair.metal"), 128),
+    #[cfg(feature = "kv-fp16")]
+    ("lwie_pack_kv_f16", include_str!("attention_fp16.metal"), 128),
+    #[cfg(feature = "kv-fp16")]
+    ("lwie_attention_step_f16", "", 128),
+    #[cfg(feature = "kv-fp16")]
+    ("lwie_attention_shared_f16", "", 128),
 ];
 
 #[cfg(feature = "vocab-prune")]
 const VOCAB_PIPELINE_BASE: usize = if cfg!(feature = "batch-verify") { 19 } else { 12 };
 
 fn pipeline_index(kernel: Kernel) -> usize {
+    let _optional_cache_pipelines = 3 * usize::from(cfg!(feature = "kv-fp16"));
     match kernel {
         Kernel::Q8MatVec => 0,
         Kernel::PrepareHeads => 1,
@@ -118,11 +125,17 @@ fn pipeline_index(kernel: Kernel) -> usize {
         #[cfg(feature = "vocab-prune")]
         Kernel::VocabExactKept => VOCAB_PIPELINE_BASE + 5,
         #[cfg(feature = "ffn-down-tile")]
-        Kernel::FfnDownTile => PIPELINE_SPECS.len() - 1 - usize::from(cfg!(feature = "kv-shared")) - usize::from(cfg!(feature = "recurrent-gates-fused")),
+        Kernel::FfnDownTile => PIPELINE_SPECS.len() - 1 - usize::from(cfg!(feature = "kv-shared")) - usize::from(cfg!(feature = "recurrent-gates-fused")) - _optional_cache_pipelines,
         #[cfg(feature = "kv-shared")]
-        Kernel::AttentionShared => PIPELINE_SPECS.len() - 1 - usize::from(cfg!(feature = "recurrent-gates-fused")),
+        Kernel::AttentionShared => PIPELINE_SPECS.len() - 1 - usize::from(cfg!(feature = "recurrent-gates-fused")) - _optional_cache_pipelines,
         #[cfg(feature = "recurrent-gates-fused")]
-        Kernel::RecurrentGatePair => PIPELINE_SPECS.len() - 1,
+        Kernel::RecurrentGatePair => PIPELINE_SPECS.len() - 1 - _optional_cache_pipelines,
+        #[cfg(feature = "kv-fp16")]
+        Kernel::PackKvF16 => PIPELINE_SPECS.len() - 3,
+        #[cfg(feature = "kv-fp16")]
+        Kernel::AttentionF16 => PIPELINE_SPECS.len() - 2,
+        #[cfg(feature = "kv-fp16")]
+        Kernel::AttentionSharedF16 => PIPELINE_SPECS.len() - 1,
     }
 }
 

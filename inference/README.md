@@ -102,3 +102,9 @@ Add `kv-shared` to the Cargo feature list to enable the [shared-cache attention 
 | `off` | Always use the original kernel. This is the only mode in a build without `kv-shared`. |
 
 For example, prefix the batch command above with `LWIE_KV_SHARING=auto:1900` and add `kv-shared` to its feature list. Auto counts the live causal prefix, not the allocated context capacity. The interactive CLI caps the context at 2,048 tokens; use the noninteractive CLI for runs beyond that cap, or a lower threshold to exercise sharing earlier in interactive mode.
+
+### Optional FP16 K/V cache storage
+
+Add `kv-fp16` to the Cargo feature list to store attention keys and values as binary16. The model weights stay Q8_0. The key is normalized and rotated before conversion; the attention kernels convert cached values to FP32 for the dot products, online softmax, and accumulation. Each K or V slot falls from 4,096 to 2,048 bytes. This does not change recurrent state storage.
+
+FP32 remains the default. `kv-fp16` works with both readers selected by `LWIE_KV_SHARING`. Since storing K/V in FP16 rounds the cache, do not assume identical output for every prompt. The `batch-verify` feature takes precedence and retains a FP32 cache for its diagnostics. See the [five-pair FP16 comparison](../.agents/notes/2026-12-17-add-lwie-fp16-kv-cache.md).
