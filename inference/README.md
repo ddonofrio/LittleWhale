@@ -37,3 +37,5 @@ The [two-token attention fixture](tests/attention_chain_metal.swift) checks dist
 [The Rust recurrent dispatch sequence](src/recurrent_dispatch.rs) uses the same encoder contract to order the Gated DeltaNet mixer. It reuses the raw-history ring and layer state across tokens, with barriers between dependent stages. The recording test checks bindings and order without opening a Metal device.
 
 The [Apple Silicon encoder adapter](src/native_encoder.rs) translates those schedules into Metal API calls through a [thin Objective-C bridge](src/native_encoder.m). It borrows prebuilt pipelines and buffers without submitting or waiting on the CPU. The model runner must still create those resources and own the command buffer.
+
+The adapter builds one shader library and retains one pipeline per kernel during setup. A failed initialization reports the missing shader or Metal compiler diagnostic and releases any pipelines already created. No pipeline compilation occurs in the token path.

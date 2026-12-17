@@ -2,7 +2,7 @@
 //! Allocation, pipeline compilation and command-buffer submission are separate.
 
 use std::{ffi::c_void, io, ptr};
-use crate::metal::{Encoder, Kernel, Slice};
+use crate::metal::{self, Encoder, Kernel, Slice};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -17,30 +17,100 @@ extern "C" {
         bindings: *const Binding, count: usize, bytes: *const u8, length: usize,
     ) -> i32;
     fn lwie_metal_buffer_barrier(encoder: *const c_void);
+    fn lwie_metal_library(
+        device: *const c_void, source: *const u8, length: usize, error: *mut u8, capacity: usize,
+    ) -> *const c_void;
+    fn lwie_metal_pipeline(
+        device: *const c_void, library: *const c_void, name: *const u8, length: usize,
+        threads: u32, error: *mut u8, capacity: usize,
+    ) -> *const c_void;
+    fn lwie_metal_release(object: *const c_void);
+}
+
+const PIPELINE_SPECS: [(&str, &str, u32); 7] = [
+    (metal::Q8_MATVEC_ENTRY, metal::Q8_MATVEC_SOURCE, 128),
+    (metal::ATTENTION_INPUTS_ENTRY, metal::ATTENTION_INPUTS_SOURCE, 32),
+    (metal::ATTENTION_STEP_ENTRY, metal::ATTENTION_STEP_SOURCE, 128),
+    (metal::CONV_STEP_ENTRY, metal::CONV_STEP_SOURCE, 128),
+    (metal::DELTA_INPUTS_ENTRY, metal::DELTA_INPUTS_SOURCE, 32),
+    (metal::DELTA_STEP_ENTRY, metal::DELTA_STEP_SOURCE, 128),
+    (metal::DELTA_OUTPUT_ENTRY, metal::DELTA_OUTPUT_SOURCE, 32),
+];
+
+fn pipeline_index(kernel: Kernel) -> usize {
+    match kernel {
+        Kernel::Q8MatVec => 0,
+        Kernel::PrepareHeads => 1,
+        Kernel::Attention => 2,
+        Kernel::Convolution => 3,
+        Kernel::DeltaInputs => 4,
+        Kernel::DeltaStep => 5,
+        Kernel::DeltaOutput => 6,
+    }
+}
+
+struct OwnedMetal(*const c_void);
+
+impl Drop for OwnedMetal {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { lwie_metal_release(self.0) };
+        }
+    }
 }
 
 pub(crate) struct Pipelines {
-    pub q8_matvec: *const c_void,
-    pub prepare_heads: *const c_void,
-    pub attention: *const c_void,
-    pub convolution: *const c_void,
-    pub delta_inputs: *const c_void,
-    pub delta_step: *const c_void,
-    pub delta_output: *const c_void,
+    states: [OwnedMetal; PIPELINE_SPECS.len()],
 }
 
 impl Pipelines {
-    fn get(&self, kernel: Kernel) -> *const c_void {
-        match kernel {
-            Kernel::Q8MatVec => self.q8_matvec,
-            Kernel::PrepareHeads => self.prepare_heads,
-            Kernel::Attention => self.attention,
-            Kernel::Convolution => self.convolution,
-            Kernel::DeltaInputs => self.delta_inputs,
-            Kernel::DeltaStep => self.delta_step,
-            Kernel::DeltaOutput => self.delta_output,
+    /// Compile one library and cache all pipelines before encoding any tokens.
+    ///
+    /// # Safety
+    /// The caller must pass a live MTLDevice for the duration of this call.
+    pub(crate) unsafe fn compile(device: *const c_void) -> io::Result<Self> {
+        if device.is_null() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Missing Metal device"));
         }
+        let mut source = String::new();
+        for (_, code, _) in PIPELINE_SPECS {
+            source.push_str(code);
+            source.push('\n');
+        }
+        let mut error = [0_u8; 1024];
+        let library = OwnedMetal(unsafe {
+            lwie_metal_library(device, source.as_ptr(), source.len(), error.as_mut_ptr(), error.len())
+        });
+        if library.0.is_null() {
+            return Err(setup_error("Metal library", &error));
+        }
+
+        let mut states = std::array::from_fn(|_| OwnedMetal(ptr::null()));
+        for (index, (name, _, threads)) in PIPELINE_SPECS.into_iter().enumerate() {
+            error.fill(0);
+            let handle = unsafe {
+                lwie_metal_pipeline(
+                    device, library.0, name.as_ptr(), name.len(), threads,
+                    error.as_mut_ptr(), error.len(),
+                )
+            };
+            if handle.is_null() {
+                return Err(setup_error(name, &error));
+            }
+            states[index] = OwnedMetal(handle);
+        }
+        Ok(Self { states })
     }
+
+    fn get(&self, kernel: Kernel) -> *const c_void {
+        self.states[pipeline_index(kernel)].0
+    }
+}
+
+fn setup_error(stage: &str, buffer: &[u8]) -> io::Error {
+    let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
+    let message = String::from_utf8_lossy(&buffer[..end]);
+    io::Error::other(format!("{stage}: {message}"))
 }
 
 pub(crate) struct MetalEncoder<'a> {
