@@ -25,3 +25,5 @@ The [recurrent convolution](src/conv_step.metal) uses a three-slot raw-history r
 [Recurrent output gating](src/delta_output.metal) applies head-local RMSNorm and SiLU(z) in a single pass in the same workspace, before the final recurrent projection.
 
 The [standalone Metal parity test](tests/delta_output_metal.swift) checks the real 32 × 128 launch and all output slots with synthetic data. On a Mac where GPU execution is available, run `swift inference/tests/delta_output_metal.swift inference/src/delta_output.metal` from the repository root. This checks the shader and dispatch contract, not the Rust host or model inference.
+
+The [two-token recurrent mixer fixture](tests/delta_chain_metal.swift) joins the convolution, input preparation and recurrent update in one GPU command buffer. Run `swift inference/tests/delta_chain_metal.swift inference/src` on a Mac with Metal available. It checks outputs, raw history and final state without weights or a model server.
