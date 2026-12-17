@@ -12,14 +12,18 @@ fn main() {
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"));
     let object = out.join("native_encoder.o");
+    // Match rustc's default deployment target for aarch64-apple-darwin.
+    let deployment = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "11.0".into());
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     run(Command::new("xcrun").args([
         "--sdk", "macosx", "clang", "-arch", "arm64", "-fobjc-arc", "-O2",
         "-c", "src/native_encoder.m", "-o",
-    ]).arg(&object));
+    ]).arg(&object).arg(format!("-mmacosx-version-min={deployment}")));
     run(Command::new("xcrun").args(["--sdk", "macosx", "ar", "crs"])
         .arg(out.join("liblwie_metal_bridge.a")).arg(&object));
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=lwie_metal_bridge");
     println!("cargo:rustc-link-lib=framework=Metal");
+    println!("cargo:rustc-link-lib=framework=Foundation");
     println!("cargo:rustc-link-lib=dylib=objc");
 }

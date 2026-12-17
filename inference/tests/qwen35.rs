@@ -1,4 +1,4 @@
-use lwie::{gguf::{Directory, Tensor, TensorType::F32}, qwen35::{bind, Mixer}};
+use lwie::{gguf::{Directory, Tensor, TensorType::{F32, Q8_0}}, qwen35::{bind, Mixer}};
 
 #[path = "fixtures/qwen35.rs"]
 mod fixture;
