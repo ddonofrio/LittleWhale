@@ -84,7 +84,7 @@ pub struct Slice {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, DeltaStep, DeltaOutput }
+pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, DeltaStep, DeltaOutput, ResidualRms }
 
 /// Adapter contract for a serial Metal compute encoder. Set only the supplied
 /// bindings, dispatch the exact geometry and propagate any backend error.
@@ -104,3 +104,6 @@ pub(crate) fn project_q8(encoder: &mut impl Encoder, shape: &Q8Dispatch, weights
         &[weights, input, result], Some((3, &shape.params_bytes())),
     )
 }
+
+pub const RESIDUAL_RMS_ENTRY: &str = "lwie_residual_rms";
+pub const RESIDUAL_RMS_SOURCE: &str = include_str!("residual_rms.metal");

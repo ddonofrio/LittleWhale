@@ -43,3 +43,5 @@ The adapter builds one shader library and retains one pipeline per kernel during
 [The decode workspace planner](src/decode_workspace.rs) keeps state and caches separate for each layer while reusing mixer scratch across all layers. Reset clears the recurrent state and convolution history; each causal KV slot is written before it is read. The plan describes ranges only and allocates no Metal resources.
 
 [Model binding](src/model_bindings.rs) resolves the tensor upload ranges and all 32 layer bindings into a single buffer table before generating tokens. Mixer dispatch does not need to look up weights by name or translate workspace buffer IDs.
+
+[Residual normalization](src/residual_rms.metal) can fuse an addition to the persistent hidden vector with the following RMSNorm. One workgroup handles all 4,096 channels, with only eight partial sums shared across SIMD groups.

@@ -27,7 +27,7 @@ extern "C" {
     fn lwie_metal_release(object: *const c_void);
 }
 
-const PIPELINE_SPECS: [(&str, &str, u32); 7] = [
+const PIPELINE_SPECS: [(&str, &str, u32); 8] = [
     (metal::Q8_MATVEC_ENTRY, metal::Q8_MATVEC_SOURCE, 128),
     (metal::ATTENTION_INPUTS_ENTRY, metal::ATTENTION_INPUTS_SOURCE, 32),
     (metal::ATTENTION_STEP_ENTRY, metal::ATTENTION_STEP_SOURCE, 128),
@@ -35,6 +35,7 @@ const PIPELINE_SPECS: [(&str, &str, u32); 7] = [
     (metal::DELTA_INPUTS_ENTRY, metal::DELTA_INPUTS_SOURCE, 32),
     (metal::DELTA_STEP_ENTRY, metal::DELTA_STEP_SOURCE, 128),
     (metal::DELTA_OUTPUT_ENTRY, metal::DELTA_OUTPUT_SOURCE, 32),
+    (metal::RESIDUAL_RMS_ENTRY, metal::RESIDUAL_RMS_SOURCE, crate::residual_rms::THREADS),
 ];
 
 fn pipeline_index(kernel: Kernel) -> usize {
@@ -46,6 +47,7 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::DeltaInputs => 4,
         Kernel::DeltaStep => 5,
         Kernel::DeltaOutput => 6,
+        Kernel::ResidualRms => 7,
     }
 }
 
