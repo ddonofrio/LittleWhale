@@ -52,3 +52,6 @@ impl Q8Dispatch {
         bytes
     }
 }
+
+pub const DELTA_STEP_SOURCE: &str = include_str!("delta_step.metal");
+pub const DELTA_STEP_ENTRY: &str = "lwie_delta_step";

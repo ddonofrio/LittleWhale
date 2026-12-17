@@ -4,3 +4,4 @@ pub mod bpe;
 pub mod qwen35;
 pub mod q8;
 pub mod metal;
+pub mod delta;
