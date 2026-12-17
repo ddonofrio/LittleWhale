@@ -5,3 +5,5 @@ LWIE is LittleWhale's embedded inference engine. The current Rust crate inspects
 Run the synthetic reader fixtures with `cargo test --manifest-path inference/Cargo.toml`. [The reader](src/gguf.rs) validates the Qwen3.5 architecture, Q8_0 and F32 tensor spans, and the data alignment. The format and block layout follow the [GGUF specification](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) and [pinned GGML type definitions](https://github.com/ggml-org/llama.cpp/blob/15f00d21603db490f0a563b12e85080ae44a91d6/ggml/src/ggml.c). The reader is an independent implementation and has no runtime dependencies.
 
 The byte-BPE core encodes individual pre-tokenized pieces and decodes each ordinary token to bytes. Qwen text segmentation, prompt formatting, weight loading and Metal execution are not implemented.
+
+The [model binder](src/qwen35.rs) verifies the target embedding, output head and 32 layer layouts without opening tensor data.
