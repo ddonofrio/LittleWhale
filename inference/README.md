@@ -13,3 +13,5 @@ The [scalar Q8_0 reference](src/q8.rs) decodes a packed row and computes its dot
 The [Metal source](src/q8_matvec.metal) and [launch contract](src/metal.rs) define a packed single-vector projection. A backend must still compile and dispatch the kernel before execution can be verified.
 
 The [single-token recurrent step](src/delta_step.metal) updates the Qwen3.5 state in place. Its [scalar reference](src/delta.rs) describes the operation independently of Metal. The kernel expects normalized queries and keys and transformed gates; it does not implement the rest of the recurrent layer.
+
+The [single-query attention kernel](src/attention_step.metal) works over the causal prefix without a device-memory logits buffer. Its [scalar reference](src/attention.rs) computes attention and applies the output gate for one head. Cache management, normalization and rotation are separate.

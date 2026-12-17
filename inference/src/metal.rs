@@ -55,3 +55,6 @@ impl Q8Dispatch {
 
 pub const DELTA_STEP_SOURCE: &str = include_str!("delta_step.metal");
 pub const DELTA_STEP_ENTRY: &str = "lwie_delta_step";
+
+pub const ATTENTION_STEP_SOURCE: &str = include_str!("attention_step.metal");
+pub const ATTENTION_STEP_ENTRY: &str = "lwie_attention_step";
