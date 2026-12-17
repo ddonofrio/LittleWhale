@@ -26,18 +26,29 @@ kernel void lwie_ffn_gate_up(
     float g = 0.0f, u = 0.0f;
     const uint chunk = (lane & 3u) * 8;
     for (uint block = lane >> 2; block < params.blocks; block += 8) {
+#ifdef LWIE_SPLIT_FFN
+        const ulong index = ulong(row) * params.blocks + block;
+        const ulong scale_base = ulong(params.rows) * params.blocks * 32;
+        device const uchar *g_values = gate + index * 32;
+        device const uchar *u_values = up + index * 32;
+        device const half *g_scales = (device const half *)(gate + scale_base);
+        device const half *u_scales = (device const half *)(up + scale_base);
+        const float gs = float(g_scales[index]), us = float(u_scales[index]);
+#else
         const ulong offset = base + ulong(block) * 34;
-        device const uchar *g_block = gate + offset;
-        device const uchar *u_block = up + offset;
+        device const uchar *g_values = gate + offset + 2;
+        device const uchar *u_values = up + offset + 2;
+        const float gs = lwie_ffn_q8_scale(gate + offset), us = lwie_ffn_q8_scale(up + offset);
+#endif
         float g_local = 0.0f, u_local = 0.0f;
         #pragma unroll
         for (uint i = 0; i < 8; ++i) {
             const float x = input[ulong(block) * 32 + chunk + i];
-            g_local = fma(float(as_type<char>(g_block[2 + chunk + i])), x, g_local);
-            u_local = fma(float(as_type<char>(u_block[2 + chunk + i])), x, u_local);
+            g_local = fma(float(as_type<char>(g_values[chunk + i])), x, g_local);
+            u_local = fma(float(as_type<char>(u_values[chunk + i])), x, u_local);
         }
-        g = fma(g_local, lwie_ffn_q8_scale(g_block), g);
-        u = fma(u_local, lwie_ffn_q8_scale(u_block), u);
+        g = fma(g_local, gs, g);
+        u = fma(u_local, us, u);
     }
     const float g_dot = simd_sum(g), u_dot = simd_sum(u);
     if (lane == 0) {

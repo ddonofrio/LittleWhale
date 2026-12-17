@@ -70,3 +70,38 @@ impl<'a> WeightPlan<'a> {
         self.placements.get(name).copied()
     }
 }
+
+/// Copy the exact Q8_0 bytes to contiguous signed-value and scale planes.
+pub(crate) fn split_q8_planes(src: &[u8], dst: &mut [u8]) -> io::Result<()> {
+    use crate::q8::{Q8_BYTES, Q8_VALUES};
+    if src.len() != dst.len() || src.len() % Q8_BYTES != 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid Q8_0 plane length"));
+    }
+    let blocks = src.len() / Q8_BYTES;
+    let (values, scales) = dst.split_at_mut(blocks * Q8_VALUES);
+    for ((block, value), scale) in src.chunks_exact(Q8_BYTES)
+        .zip(values.chunks_exact_mut(Q8_VALUES))
+        .zip(scales.chunks_exact_mut(2))
+    {
+        scale.copy_from_slice(&block[..2]);
+        value.copy_from_slice(&block[2..]);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn splits_q8_blocks_without_changing_or_padding_any_bytes() {
+        let source: Vec<u8> = (0..68).map(|i| (i * 193) as u8).collect();
+        let mut dest = [0; 68];
+        split_q8_planes(&source, &mut dest).unwrap();
+        assert_eq!(&dest[..32], &source[2..34]);
+        assert_eq!(&dest[32..64], &source[36..68]);
+        assert_eq!(&dest[64..66], &source[..2]);
+        assert_eq!(&dest[66..], &source[34..36]);
+        assert!(split_q8_planes(&source[..67], &mut dest).is_err());
+        assert!(split_q8_planes(&source[..67], &mut dest[..67]).is_err());
+    }
+}

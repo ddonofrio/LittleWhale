@@ -65,10 +65,19 @@ impl NativeModel {
                 "Couldn't allocate shared Metal memory",
             )?);
         }
+        let mut packed_ffn = Vec::new();
         for item in bindings.uploads() {
             reader.seek(SeekFrom::Start(item.source_offset))?;
-            reader.read_exact(buffer_bytes(&mut buffers, item.destination, item.byte_len)?)?;
+            let dest = buffer_bytes(&mut buffers, item.destination, item.byte_len)?;
+            if item.split_ffn {
+                packed_ffn.resize(item.byte_len, 0);
+                reader.read_exact(&mut packed_ffn)?;
+                crate::weights::split_q8_planes(&packed_ffn, dest)?;
+            } else {
+                reader.read_exact(dest)?;
+            }
         }
+        drop(packed_ffn);
         let rotation = bindings.workspace.rotation();
         let data = buffer_bytes(&mut buffers, rotation.start, rotation.byte_len)?;
         for (position, row) in data.chunks_exact_mut(crate::attention_inputs::ROTARY_PAIRS * 2 * size_of::<f32>()).enumerate() {

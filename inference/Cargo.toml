@@ -10,3 +10,5 @@ path = "src/lib.rs"
 
 [features]
 batch-verify = []
+# A/B gate/up layout; the default build remains the control.
+split-ffn = []

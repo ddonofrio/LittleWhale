@@ -111,6 +111,9 @@ impl Pipelines {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "Missing Metal device"));
         }
         let mut source = String::new();
+        if cfg!(feature = "split-ffn") {
+            source.push_str("#define LWIE_SPLIT_FFN 1\n");
+        }
         for &(_, code, _) in PIPELINE_SPECS {
             source.push_str(code);
             source.push('\n');

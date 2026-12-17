@@ -48,6 +48,8 @@ The adapter builds one shader library and retains one pipeline per kernel during
 
 [The dense FFN](src/ffn_gate_up.metal) consumes packed gate and up rows together, reads each input activation once per row pair and writes only the SiLU-gated result. Its down projection reuses the packed matvec and the shared decode workspace.
 
+The opt-in Cargo feature `split-ffn` repacks only FFN gate/up weights into value and scale planes at load time. It preserves the exact Q8_0 bytes and FP32 accumulation order. Omit the feature to use the packed control.
+
 [The hidden-vector forward schedule](src/forward.rs) encodes all 32 layers and the final normalization using an input embedding already in the hidden range. Its recording fixture checks two positions across all layers; embedding lookup, logits and command submission are separate.
 
 [Token embedding](src/embedding.metal) binds only the selected packed Q8_0 row and expands it directly into the GPU hidden vector. The token sequence then immediately starts the 32-layer hidden-vector schedule.

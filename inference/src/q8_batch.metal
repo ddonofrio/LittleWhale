@@ -45,14 +45,22 @@ template<uint N> inline void batch(device const uchar *gate, device const uchar 
  uint chunk=(lane&3)*8;
  float g[N]={0},u[N]={0};
  for(uint b=lane>>2;b<p.blocks;b+=8){
+#ifdef LWIE_SPLIT_FFN
+  const ulong index=ulong(row)*p.blocks+b, scale_base=ulong(p.rows)*p.blocks*32;
+  device const uchar *gv_bytes=gate+index*32,*uv_bytes=up+index*32;
+  const float gs=float(((device const half *)(gate+scale_base))[index]);
+  const float us=float(((device const half *)(up+scale_base))[index]);
+#else
   uint offset=(row*p.blocks+b)*34;
   device const uchar *gb=gate+offset,*ub=up+offset;
+  device const uchar *gv_bytes=gb+2,*uv_bytes=ub+2;
   float gs=float(as_type<half>(ushort(ushort(gb[0])|(ushort(gb[1])<<8))));
   float us=float(as_type<half>(ushort(ushort(ub[0])|(ushort(ub[1])<<8))));
+#endif
   float dg[N]={0},du[N]={0};
   #pragma unroll
   for(uint i=0;i<8;i++){
-   float gv=float(as_type<char>(gb[2+chunk+i])),uv=float(as_type<char>(ub[2+chunk+i]));
+   float gv=float(as_type<char>(gv_bytes[chunk+i])),uv=float(as_type<char>(uv_bytes[chunk+i]));
    #pragma unroll
    for(uint n=0;n<N;n++){
     float v=x[n*p.input_stride+b*32+chunk+i];

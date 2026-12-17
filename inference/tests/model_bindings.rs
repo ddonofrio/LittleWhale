@@ -30,6 +30,10 @@ fn shared_buffer_table_binds_all_427_tensors_to_the_right_roles() {
     assert!(work.key_cache.buffer < weights_base);
 
     for item in bindings.uploads() {
+        let is_ffn_pair = bindings.layers().iter().any(|l| {
+            item.destination == l.ffn_gate || item.destination == l.ffn_up
+        });
+        assert_eq!(item.split_ffn, cfg!(feature = "split-ffn") && is_ffn_pair);
         let buffer = item.destination.buffer;
         assert!(buffer >= weights_base);
         assert!(item.destination.byte_offset + item.byte_len <= bindings.buffer_lengths()[buffer]);
