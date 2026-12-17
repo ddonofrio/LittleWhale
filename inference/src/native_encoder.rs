@@ -48,6 +48,8 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_ffn_two", "", 128),
     #[cfg(feature = "batch-verify")]
     ("lwie_ffn_four", "", 128),
+    #[cfg(feature = "batch-verify")]
+    ("lwie_batch_state_copy", "", 128),
 ];
 
 fn pipeline_index(kernel: Kernel) -> usize {
@@ -72,6 +74,8 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::FfnTwo => 14,
         #[cfg(feature = "batch-verify")]
         Kernel::FfnFour => 15,
+        #[cfg(feature = "batch-verify")]
+        Kernel::BatchStateCopy => 16,
     }
 }
 

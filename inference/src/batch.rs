@@ -82,7 +82,7 @@ impl BatchDispatch {
 
     pub(crate) fn encode(
         &self, encoder: &mut impl Encoder, bindings: &Bindings, s: &BatchScratch,
-        position: usize, ids: &[u32],
+        position: usize, ids: &[u32], checkpoints: Option<&Checkpoints>,
     ) -> io::Result<()> {
         if ids.len() != s.n || position.checked_add(s.n).is_none_or(|end| end > bindings.workspace.capacity())
             || ids.iter().any(|&id| u64::from(id) >= VOCABULARY)
@@ -118,6 +118,10 @@ impl BatchDispatch {
                             beta:s.beta.at(i), history:work.history, gates:s.gates.at(i), state:work.state,
                             mixed:s.mixed.at(i), output:s.projected.at(i),
                         }, position+i)?;
+                        if let Some(checkpoints) = checkpoints.filter(|_| i+1<s.n) {
+                            checkpoints.save(encoder,index,i+1,work.state,work.history)?;
+                            encoder.buffer_barrier()?;
+                        }
                     }
                     project(encoder, q8, &[weights.output], s.mixed, s.projected, WIDTH_N, WIDTH_N)?;
                 }
@@ -189,4 +193,77 @@ fn project(encoder: &mut impl Encoder, kernel: Kernel, weights: &[Slice],
 
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, "Invalid native LWIE verification batch")
+}
+
+const STATE_BYTES: usize = RANK_N * crate::qwen35::RECURRENT_HEAD as usize
+    * crate::qwen35::RECURRENT_HEAD as usize * 4;
+const HISTORY_BYTES: usize = 3 * RECURRENT_QKV as usize * 4;
+
+pub(crate) struct Checkpoints { buffer: usize, n: usize }
+impl Checkpoints {
+    pub(crate) fn new(buffer: usize, n: usize) -> io::Result<Self> {
+        if !matches!(n, 2 | 4) { return Err(invalid()); }
+        Ok(Self {buffer,n})
+    }
+    pub(crate) fn byte_len(&self) -> usize {24 * (self.n-1) * (STATE_BYTES+HISTORY_BYTES)}
+
+    fn slots(&self, layer: usize, prefix: usize) -> io::Result<(Slice,Slice)> {
+        if layer>=32 || layer%4==3 || prefix==0 || prefix>=self.n { return Err(invalid()); }
+        let recurrent = layer-layer/4;
+        let byte_offset=(recurrent*(self.n-1)+prefix-1)*(STATE_BYTES+HISTORY_BYTES);
+        let state=Slice {buffer:self.buffer,byte_offset};
+        Ok((state,Slice {byte_offset:byte_offset+STATE_BYTES,..state}))
+    }
+
+    fn save(&self, e: &mut impl Encoder, layer:usize, prefix:usize,
+            state:Slice, history:Slice) -> io::Result<()> {
+        let (to_state,to_history)=self.slots(layer,prefix)?;
+        copy_recurrent(e,state,history,to_state,to_history)
+    }
+
+    /// Restore recurrent state for the accepted prefix. Attention simply
+    /// rolls back its logical length; later slots are dead and overwritten.
+    pub(crate) fn restore(&self,e:&mut impl Encoder,b:&Bindings,prefix:usize) -> io::Result<()> {
+        for (index,layer) in b.layers().iter().enumerate() {
+            if let BoundMixer::Recurrent{work,..}=&layer.mixer {
+                let (state,history)=self.slots(index,prefix)?;
+                copy_recurrent(e,state,history,work.state,work.history)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn copy_recurrent(e:&mut impl Encoder, state:Slice, history:Slice,
+                  to_state:Slice,to_history:Slice) -> io::Result<()> {
+    let groups=(STATE_BYTES+HISTORY_BYTES).div_ceil(16*128) as u32;
+    e.dispatch(Kernel::BatchStateCopy,groups,128,&[state,history,to_state,to_history],None)
+}
+
+#[derive(Debug,Eq,PartialEq)]
+pub(crate) struct Accepted { pub keep:usize, pub next:u32 }
+
+/// Slot zero is the already verified anchor. After each consumed candidate,
+/// output[i] is the target's next ID. Never accept beyond the first mismatch.
+pub(crate) fn agreement(anchor:u32, proposals:&[u32], output:&[u32]) -> io::Result<Accepted> {
+    if proposals.first()!=Some(&anchor) || proposals.len()!=output.len()
+        || !matches!(proposals.len(),2|4)
+    { return Err(invalid()); }
+    for i in 1..proposals.len() {
+        if proposals[i]!=output[i-1] {
+            return Ok(Accepted {keep:i,next:output[i-1]});
+        }
+    }
+    Ok(Accepted {keep:proposals.len(),next:output[output.len()-1]})
+}
+
+#[test]
+fn rejects_everything_after_first_mismatch() {
+    let known=[88557,175891,71349,11];
+    let out=[175891,71349,11,874];
+    assert_eq!(agreement(88557,&known,&out).unwrap(),Accepted{keep:4,next:874});
+    assert_eq!(agreement(88557,&[88557,220,71349,11],&out).unwrap(),Accepted{keep:1,next:175891});
+    assert_eq!(agreement(88557,&[88557,175891,220,11],&out).unwrap(),Accepted{keep:2,next:71349});
+    assert_eq!(agreement(88557,&[88557,175891,71349,220],&out).unwrap(),Accepted{keep:3,next:11});
+    assert!(agreement(220,&known,&out).is_err());
 }

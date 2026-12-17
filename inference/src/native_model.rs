@@ -193,7 +193,7 @@ impl Drop for Pending {
 #[cfg(all(test, feature = "batch-verify"))]
 mod batch_verification {
     use super::*;
-    use crate::{batch::{BatchDispatch, BatchScratch}, decode_workspace::Persistent};
+    use crate::{batch::{Accepted, BatchDispatch, BatchScratch, Checkpoints, agreement}, decode_workspace::Persistent};
     use std::{env, fs::File, io::BufReader, time::Instant};
 
     type Snapshot = Vec<Vec<u8>>;
@@ -221,29 +221,50 @@ mod batch_verification {
         max
     }
 
-    fn run_batch(model: &mut NativeModel, ids: &[u32]) -> (Vec<u32>,Snapshot) {
+    fn run_batch(model: &mut NativeModel, ids: &[u32], anchor: Option<u32>)
+        -> (Vec<u32>, Snapshot, Option<Accepted>)
+    {
         let s=BatchScratch::new(model.handles.len(),ids.len()).unwrap();
         assert!(s.byte_len <= unsafe { lwie_metal_max_buffer(model.device.0) });
         let mut scratch=vec![object(unsafe {lwie_metal_shared_buffer(model.device.0,s.byte_len)},
             "No verification workspace").unwrap()];
         let mut handles=model.handles.clone();
         handles.push(scratch[0].0);
+        let checkpoints=anchor.map(|_| {
+            let checkpoints=Checkpoints::new(handles.len(),ids.len()).unwrap();
+            assert!(checkpoints.byte_len()<=unsafe{lwie_metal_max_buffer(model.device.0)});
+            scratch.push(object(unsafe {
+                lwie_metal_shared_buffer(model.device.0,checkpoints.byte_len())
+            },"No checkpoint workspace").unwrap());
+            handles.push(scratch[1].0);
+            checkpoints
+        });
         let command=Pending::begin(&model.queue).unwrap();
         let mut encoder=unsafe {MetalEncoder::new(command.encoder.0,&model.pipelines,&handles).unwrap()};
         BatchDispatch::new(model.bindings.workspace.capacity(),1e-6).unwrap()
-            .encode(&mut encoder,&model.bindings,&s,model.position,ids).unwrap();
+            .encode(&mut encoder,&model.bindings,&s,model.position,ids,checkpoints.as_ref()).unwrap();
         command.finish().unwrap();
-        model.position+=ids.len();
+
 
         let local=|v:Slice| Slice {buffer:0,..v};
-        let tokens=(0..ids.len()).map(|i| {
+        let tokens: Vec<u32>=(0..ids.len()).map(|i| {
             let bytes=buffer_bytes(&mut scratch,local(s.token(i)),4).unwrap();
             u32::from_le_bytes(bytes.try_into().unwrap())
         }).collect();
-        let logits=(0..ids.len()).map(|i| {
+        let verdict=anchor.map(|anchor| agreement(anchor,ids,&tokens).unwrap());
+        if let Some(v)=&verdict {
+            if v.keep < ids.len() {
+                let restore=Pending::begin(&model.queue).unwrap();
+                let mut e=unsafe {MetalEncoder::new(restore.encoder.0,&model.pipelines,&handles).unwrap()};
+                checkpoints.as_ref().unwrap().restore(&mut e,&model.bindings,v.keep).unwrap();
+                restore.finish().unwrap();
+            }
+        }
+        model.position+=verdict.as_ref().map_or(ids.len(),|v| v.keep);
+        let logits=(0..if anchor.is_some() {0} else {ids.len()}).map(|i| {
             buffer_bytes(&mut scratch,local(s.logits(i)),VOCABULARY as usize*4).unwrap().to_vec()
         }).collect();
-        (tokens,logits)
+        (tokens,logits,verdict)
     }
 
     #[test]
@@ -272,7 +293,7 @@ mod batch_verification {
             model.reset().unwrap();
             assert_eq!(model.greedy(&prompt).unwrap(),88557);
             let start=Instant::now();
-            let (batch, batch_scores)=run_batch(&mut model,&candidates[..n]);
+            let (batch, batch_scores,_)=run_batch(&mut model,&candidates[..n],None);
             let batch_time=start.elapsed();
             let after=snapshot(&mut model,prompt.len()+n);
             assert_eq!(ids,batch);
@@ -285,4 +306,41 @@ mod batch_verification {
                 seq_time.as_secs_f64()*1000.0,batch_time.as_secs_f64()*1000.0);
         }
     }
+    #[test]
+    #[ignore = "loads the full model and runs GPU rollback; requires exclusive inference access"]
+    fn rejected_candidate_does_not_change_the_accepted_state() {
+        let file=File::open(env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0")).unwrap();
+        let len=file.metadata().unwrap().len();
+        let mut model=NativeModel::load(BufReader::new(file),len,32).unwrap();
+        let prompt=[1642,632,32779,401,1147,855,6245,11,401,185523,12371,874,220];
+        let known=[88557,175891,71349,11];
+        for keep in 1..=4 {
+            model.reset().unwrap();
+            assert_eq!(model.greedy(&prompt).unwrap(),known[0]);
+            let mut next=known[0];
+            for &id in &known[..keep] {
+                assert_eq!(next,id);
+                next=model.greedy(&[id]).unwrap();
+            }
+            let expected=snapshot(&mut model,prompt.len()+keep);
+            let after_correction=model.greedy(&[next]).unwrap();
+            let expected_later=snapshot(&mut model,prompt.len()+keep+1);
+
+            model.reset().unwrap();
+            assert_eq!(model.greedy(&prompt).unwrap(),known[0]);
+            let mut guesses=known;
+            if keep<4 { guesses[keep]=220; }
+            let (_,_,verdict)=run_batch(&mut model,&guesses,Some(known[0]));
+            let verdict=verdict.unwrap();
+            assert_eq!(verdict,Accepted{keep,next});
+            assert_eq!(model.position,prompt.len()+keep);
+            let actual=snapshot(&mut model,prompt.len()+keep);
+            let max=expected.iter().zip(&actual).map(|(a,b)|max_diff(a,b)).fold(0.,f32::max);
+            assert_eq!(model.greedy(&[verdict.next]).unwrap(),after_correction);
+            let later=snapshot(&mut model,prompt.len()+keep+1);
+            let later_max=expected_later.iter().zip(&later).map(|(a,b)|max_diff(a,b)).fold(0.,f32::max);
+            println!("keep={keep} verified_next={next} after_correction={after_correction} max_state_delta={max} max_later_delta={later_max}");
+        }
+    }
+
 }

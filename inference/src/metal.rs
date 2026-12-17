@@ -87,7 +87,8 @@ pub struct Slice {
 pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, DeltaStep, DeltaOutput, ResidualRms, FfnGateUp, Embedding, ArgmaxTiles, ArgmaxFinal, #[cfg(feature = "batch-verify")] Q8Two,
     #[cfg(feature = "batch-verify")] Q8Four,
     #[cfg(feature = "batch-verify")] FfnTwo,
-    #[cfg(feature = "batch-verify")] FfnFour, }
+    #[cfg(feature = "batch-verify")] FfnFour,
+    #[cfg(feature = "batch-verify")] BatchStateCopy, }
 
 /// Adapter contract for a serial Metal compute encoder. Set only the supplied
 /// bindings, dispatch the exact geometry and propagate any backend error.

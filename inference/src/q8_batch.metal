@@ -78,3 +78,16 @@ kernel void lwie_ffn_four(device const uchar *g [[buffer(0)]],device const uchar
  uint tg [[threadgroup_position_in_grid]],uint sg [[simdgroup_index_in_threadgroup]],uint lane [[thread_index_in_simdgroup]]) {
  batch<4>(g,u,x,y,p,tg,sg,lane);
 }
+
+// Preserve post-position recurrent state in GPU-visible scratch. All three
+// raw history slots are kept because a four-position batch can wrap the ring.
+kernel void lwie_batch_state_copy(
+    device const uint4 *state_in [[buffer(0)]], device const uint4 *history_in [[buffer(1)]],
+    device uint4 *state_out [[buffer(2)]], device uint4 *history_out [[buffer(3)]],
+    uint i [[thread_position_in_grid]]
+) {
+    constexpr uint state_vectors = (32 * 128 * 128) / 4;
+    constexpr uint history_vectors = (3 * 8192) / 4;
+    if (i < state_vectors) state_out[i] = state_in[i];
+    else if (i - state_vectors < history_vectors) history_out[i - state_vectors] = history_in[i - state_vectors];
+}
