@@ -84,7 +84,7 @@ pub struct Slice {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, DeltaStep, DeltaOutput, ResidualRms, FfnGateUp }
+pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, DeltaStep, DeltaOutput, ResidualRms, FfnGateUp, Embedding }
 
 /// Adapter contract for a serial Metal compute encoder. Set only the supplied
 /// bindings, dispatch the exact geometry and propagate any backend error.
@@ -110,3 +110,6 @@ pub const RESIDUAL_RMS_SOURCE: &str = include_str!("residual_rms.metal");
 
 pub const FFN_GATE_UP_ENTRY: &str = "lwie_ffn_gate_up";
 pub const FFN_GATE_UP_SOURCE: &str = include_str!("ffn_gate_up.metal");
+
+pub const EMBEDDING_ENTRY: &str = "lwie_embedding";
+pub const EMBEDDING_SOURCE: &str = include_str!("embedding.metal");

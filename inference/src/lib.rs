@@ -22,3 +22,4 @@ pub mod model_bindings;
 pub mod residual_rms;
 pub mod ffn;
 pub mod forward;
+pub mod embedding;

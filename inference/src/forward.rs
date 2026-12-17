@@ -8,7 +8,7 @@ use crate::{
     metal::Encoder,
     model_bindings::{Bindings, BoundMixer},
     recurrent_dispatch::RecurrentDispatch,
-    residual_rms,
+    embedding, residual_rms,
 };
 
 pub struct DecodeDispatch {
@@ -30,6 +30,22 @@ impl DecodeDispatch {
         })
     }
 
+    pub fn encode_token(
+        &self, encoder: &mut impl Encoder, bindings: &Bindings, position: usize, token: u32,
+    ) -> io::Result<()> {
+        self.check_position(bindings, position)?;
+        embedding::encode(encoder, bindings.embedding, bindings.workspace.hidden().start, token)?;
+        encoder.buffer_barrier()?;
+        self.encode_hidden(encoder, bindings, position)
+    }
+
+    fn check_position(&self, bindings: &Bindings, position: usize) -> io::Result<()> {
+        if position >= self.capacity || bindings.workspace.capacity() != self.capacity {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid decode position or capacity"));
+        }
+        Ok(())
+    }
+
     /// The caller has already placed the token's embedding in the hidden
     /// range and ordered any producer before this call. Return with the final
     /// normalized hidden vector ready for the output head, without readback.
@@ -38,9 +54,7 @@ impl DecodeDispatch {
     pub fn encode_hidden(
         &self, encoder: &mut impl Encoder, bindings: &Bindings, position: usize,
     ) -> io::Result<()> {
-        if position >= self.capacity || bindings.workspace.capacity() != self.capacity {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid decode position or capacity"));
-        }
+        self.check_position(bindings, position)?;
         let first = bindings.layers().first().ok_or_else(||
             io::Error::new(io::ErrorKind::InvalidData, "Empty decode model"))?;
         let hidden = bindings.workspace.hidden().start;

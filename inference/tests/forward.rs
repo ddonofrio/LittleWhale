@@ -58,3 +58,15 @@ fn two_positions_cross_all_layers_and_end_at_output_norm() {
     assert!(dispatch.encode_hidden(&mut log, &model, 3).is_err());
     assert!(log.kernels.is_empty());
 }
+
+#[test]
+fn token_entry_places_embedding_before_the_hidden_schedule() {
+    let model = Bindings::new(&fixture::directory(), 3, 2 * 1024 * 1024 * 1024).unwrap();
+    let dispatch = DecodeDispatch::new(&model, 1e-6).unwrap();
+    let mut log = Log::default();
+    assert!(dispatch.encode_token(&mut log, &model, 0, 248_320).is_err());
+    assert!(dispatch.encode_token(&mut log, &model, 3, 1).is_err());
+    assert!(log.kernels.is_empty());
+    dispatch.encode_token(&mut log, &model, 0, 123).unwrap();
+    assert_eq!(&log.kernels[..2], &[Kernel::Embedding, Kernel::ResidualRms]);
+}
