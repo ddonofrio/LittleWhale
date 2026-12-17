@@ -1,0 +1,3 @@
+# Verify the first LWIE token on Metal
+
+On Apple Silicon, the native release build opened OmniCoder 9B Q8_0 GGUF (9,527,501,120 bytes). Raw `hello` tokenized to 14556 and LWIE selected 11 (hex `2c`, comma). An independent process using `--ids 14556` repeated the result. The recurrent chain, attention chain and gated recurrent output fixtures passed on the GPU. The attention fixture now binds both RMS weight buffers and correctly includes the nonzero values of all four query heads in each active KV group. Host-side elapsed time includes model load; no throughput or cross-engine parity is claimed.

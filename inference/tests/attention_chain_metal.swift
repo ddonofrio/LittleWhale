@@ -92,6 +92,7 @@ func run() throws {
         encoder.setBuffer(qg[token], offset: 0, index: 0)
         encoder.setBuffer(keys, offset: token * slotBytes, index: 1)
         encoder.setBuffer(weights, offset: 0, index: 2)
+        encoder.setBuffer(weights, offset: 0, index: 3)
         let row: [Float] = (0..<32).flatMap { (pair: Int) -> [Float] in
             let phase = Double(token) * pow(10_000_000.0, -Double(pair) / 32.0)
             return [Float(cos(phase)), Float(sin(phase))]
@@ -127,10 +128,18 @@ func run() throws {
 
     let a = 1 / (1 + Double(epsilon) * Double(headWidth))
     let p = 1 / (1 + exp(-2 * a))
-    try close(outputs[0], blank.count, [3 * headWidth: 1, 4 * headWidth: 10], label: "token 0")
-    try close(outputs[1], blank.count,
-              [3 * headWidth: (2 * p + 10 * (1 - p)) * 0.5,
-               4 * headWidth: (20 * (1 - p) + 100 * p) * 0.75], label: "token 1")
+    var expected0: [Int: Double] = [:]
+    var expected1: [Int: Double] = [:]
+    // All four Q heads in each group use the same KV head. A zero Q
+    // produces uniform attention, not a zero result when V is nonzero.
+    for head in 0..<8 {
+        expected0[head * headWidth] = head < 4 ? 1 : 10
+        expected1[head * headWidth] = head < 4 ? 3 : 30
+    }
+    expected1[3 * headWidth] = (2 * p + 10 * (1 - p)) * 0.5
+    expected1[4 * headWidth] = (20 * (1 - p) + 100 * p) * 0.75
+    try close(outputs[0], blank.count, expected0, label: "token 0")
+    try close(outputs[1], blank.count, expected1, label: "token 1")
     let normalized = 4 * sqrt(a)
     var expectedKeys = [64: normalized, headWidth + 64: -normalized,
                         slotSize + 64: -normalized, slotSize + headWidth + 64: normalized]
