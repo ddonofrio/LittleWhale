@@ -1,0 +1,76 @@
+//! Resident 32-layer decode schedule. Resource ownership and embeddings are
+//! outside this module; the token path only sees resolved buffer slices.
+use std::io;
+
+use crate::{
+    attention_dispatch::AttentionDispatch,
+    ffn::{FfnDispatch, Weights as FfnWeights},
+    metal::Encoder,
+    model_bindings::{Bindings, BoundMixer},
+    recurrent_dispatch::RecurrentDispatch,
+    residual_rms,
+};
+
+pub struct DecodeDispatch {
+    attention: AttentionDispatch,
+    recurrent: RecurrentDispatch,
+    ffn: FfnDispatch,
+    capacity: usize,
+    epsilon: f32,
+}
+
+impl DecodeDispatch {
+    pub fn new(bindings: &Bindings, epsilon: f32) -> io::Result<Self> {
+        let capacity = bindings.workspace.capacity();
+        Ok(Self {
+            attention: AttentionDispatch::new(capacity, epsilon)?,
+            recurrent: RecurrentDispatch::new(capacity, epsilon)?,
+            ffn: FfnDispatch::new()?,
+            capacity, epsilon,
+        })
+    }
+
+    /// The caller has already placed the token's embedding in the hidden
+    /// range and ordered any producer before this call. Return with the final
+    /// normalized hidden vector ready for the output head, without readback.
+    /// On partial encoding failure the caller discards the command and resets
+    /// the session if previously submitted state may have changed.
+    pub fn encode_hidden(
+        &self, encoder: &mut impl Encoder, bindings: &Bindings, position: usize,
+    ) -> io::Result<()> {
+        if position >= self.capacity || bindings.workspace.capacity() != self.capacity {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid decode position or capacity"));
+        }
+        let first = bindings.layers().first().ok_or_else(||
+            io::Error::new(io::ErrorKind::InvalidData, "Empty decode model"))?;
+        let hidden = bindings.workspace.hidden().start;
+        let scratch = bindings.workspace.ffn();
+
+        residual_rms::encode(encoder, hidden, None, first.norm, scratch.normalized, self.epsilon)?;
+        encoder.buffer_barrier()?;
+        for (index, layer) in bindings.layers().iter().enumerate() {
+            match &layer.mixer {
+                BoundMixer::Recurrent { weights, work } =>
+                    self.recurrent.encode(encoder, weights, work, position)?,
+                BoundMixer::Attention { weights, work } =>
+                    self.attention.encode(encoder, weights, work, position)?,
+            }
+
+            // Mixer output is consumed before FFN reuses its scratch.
+            residual_rms::encode(encoder, hidden, Some(scratch.projected), layer.post_attention_norm,
+                                 scratch.normalized, self.epsilon)?;
+            encoder.buffer_barrier()?;
+            self.ffn.encode(encoder, &FfnWeights {
+                gate: layer.ffn_gate, up: layer.ffn_up, down: layer.ffn_down,
+            }, &scratch)?;
+
+            // Fuse this layer's FFN residual with the next layer's input
+            // norm (or the final output norm for the last layer).
+            let next_norm = bindings.layers().get(index + 1).map_or(bindings.output_norm, |l| l.norm);
+            residual_rms::encode(encoder, hidden, Some(scratch.projected), next_norm,
+                                 scratch.normalized, self.epsilon)?;
+            encoder.buffer_barrier()?;
+        }
+        Ok(())
+    }
+}

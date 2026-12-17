@@ -31,6 +31,8 @@ pub enum Persistent {
 }
 
 pub struct DecodeWorkspace {
+    capacity: usize,
+    hidden: Range,
     lengths: Vec<usize>,
     persistent: [Persistent; LAYERS],
     normalized: Range,
@@ -83,6 +85,7 @@ impl DecodeWorkspace {
         let rotation_bytes = capacity.checked_mul(ROTARY_PAIRS * 2 * FLOAT_BYTES).ok_or_else(invalid)?;
 
         let mut arena = Arena { lengths: Vec::new(), limit: device_limit };
+        let hidden = arena.place(WIDTH_BYTES)?;
         let normalized = arena.place(WIDTH_BYTES)?;
         let query_or_qkv = arena.place(QKV_BYTES.max(2 * WIDTH_BYTES))?;
         let z = arena.place(WIDTH_BYTES)?;
@@ -103,11 +106,13 @@ impl DecodeWorkspace {
         }
         let persistent = layers.try_into().map_err(|_| invalid())?;
         Ok(Self {
-            lengths: arena.lengths, persistent, normalized, query_or_qkv, z, alpha, beta,
+            lengths: arena.lengths, capacity, hidden, persistent, normalized, query_or_qkv, z, alpha, beta,
             gates, mixed, projected, rotation,
         })
     }
 
+    pub fn capacity(&self) -> usize { self.capacity }
+    pub fn hidden(&self) -> Range { self.hidden }
     pub fn buffer_lengths(&self) -> &[usize] { &self.lengths }
     pub fn rotation(&self) -> Range { self.rotation }
     pub fn persistent(&self) -> &[Persistent; LAYERS] { &self.persistent }

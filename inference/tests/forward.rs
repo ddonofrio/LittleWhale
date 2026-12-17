@@ -1,0 +1,60 @@
+#[path = "fixtures/qwen35.rs"]
+mod fixture;
+
+use std::io;
+use lwie::{forward::DecodeDispatch, metal::{Encoder, Kernel, Slice}, model_bindings::Bindings};
+
+#[derive(Default)]
+struct Log {
+    kernels: Vec<Kernel>,
+    rms: Vec<(Slice, Slice, [u8; 8])>,
+    barriers: usize,
+}
+
+impl Encoder for Log {
+    fn dispatch(&mut self, kernel: Kernel, _: u32, _: u32, buffers: &[Slice],
+                inline: Option<(usize, &[u8])>) -> io::Result<()> {
+        self.kernels.push(kernel);
+        if kernel == Kernel::ResidualRms {
+            let (index, bytes) = inline.unwrap();
+            assert_eq!(index, 4);
+            self.rms.push((buffers[2], buffers[1], bytes.try_into().unwrap()));
+        }
+        Ok(())
+    }
+
+    fn buffer_barrier(&mut self) -> io::Result<()> {
+        self.barriers += 1;
+        Ok(())
+    }
+}
+
+#[test]
+fn two_positions_cross_all_layers_and_end_at_output_norm() {
+    let model = Bindings::new(&fixture::directory(), 3, 2 * 1024 * 1024 * 1024).unwrap();
+    let dispatch = DecodeDispatch::new(&model, 1e-6).unwrap();
+    for position in 0..2 {
+        let mut log = Log::default();
+        dispatch.encode_hidden(&mut log, &model, position).unwrap();
+        let count = |k| log.kernels.iter().filter(|&&other| k == other).count();
+        assert_eq!(count(Kernel::ResidualRms), 65);
+        assert_eq!(count(Kernel::DeltaStep), 24);
+        assert_eq!(count(Kernel::Attention), 8);
+        assert_eq!(count(Kernel::FfnGateUp), 32);
+        assert_eq!(log.kernels.first(), Some(&Kernel::ResidualRms));
+        assert_eq!(log.kernels.last(), Some(&Kernel::ResidualRms));
+        assert_eq!(log.rms[0].0, model.layers()[0].norm);
+        assert_eq!(log.rms[0].1, model.workspace.hidden().start);
+        assert_eq!(&log.rms[0].2[4..], &0_u32.to_le_bytes());
+        for i in 0..32 {
+            assert_eq!(log.rms[1 + i * 2].0, model.layers()[i].post_attention_norm);
+            let next_norm = model.layers().get(i + 1).map_or(model.output_norm, |l| l.norm);
+            assert_eq!(log.rms[2 + i * 2].0, next_norm);
+            assert_eq!(&log.rms[2 + i * 2].2[4..], &1_u32.to_le_bytes());
+        }
+        assert_eq!(log.barriers, 65 + 24 * 6 + 8 * 4 + 32 * 2);
+    }
+    let mut log = Log::default();
+    assert!(dispatch.encode_hidden(&mut log, &model, 3).is_err());
+    assert!(log.kernels.is_empty());
+}

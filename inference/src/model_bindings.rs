@@ -35,7 +35,7 @@ pub struct Bindings {
     pub embedding: Slice,
     pub output_norm: Slice,
     pub output: Slice,
-    pub layers: Vec<BoundLayer>,
+    layers: Vec<BoundLayer>,
     lengths: Vec<usize>,
     uploads: Vec<Upload>,
 }
@@ -114,6 +114,7 @@ impl Bindings {
         })
     }
 
+    pub fn layers(&self) -> &[BoundLayer] { &self.layers }
     pub fn buffer_lengths(&self) -> &[usize] { &self.lengths }
     pub fn uploads(&self) -> &[Upload] { &self.uploads }
     pub fn reset_ranges(&self) -> impl Iterator<Item = Range> + '_ {

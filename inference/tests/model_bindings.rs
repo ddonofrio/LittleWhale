@@ -11,7 +11,7 @@ fn shared_buffer_table_binds_all_427_tensors_to_the_right_roles() {
     let bindings = Bindings::new(&directory, 16, limit).unwrap();
     let weights_base = bindings.workspace.buffer_lengths().len();
     assert_eq!(bindings.uploads().len(), 427);
-    assert_eq!(bindings.layers.len(), 32);
+    assert_eq!(bindings.layers().len(), 32);
 
     let assert_binding = |name, destination| {
         let expected = directory.tensors.iter().find(|t| t.name.as_str() == name).unwrap();
@@ -20,12 +20,12 @@ fn shared_buffer_table_binds_all_427_tensors_to_the_right_roles() {
     };
     assert_binding("token_embd.weight", bindings.embedding);
     assert_binding("output.weight", bindings.output);
-    assert_binding("blk.0.ffn_up.weight", bindings.layers[0].ffn_up);
-    let BoundMixer::Recurrent { weights, work } = &bindings.layers[0].mixer else { panic!() };
+    assert_binding("blk.0.ffn_up.weight", bindings.layers()[0].ffn_up);
+    let BoundMixer::Recurrent { weights, work } = &bindings.layers()[0].mixer else { panic!() };
     assert_binding("blk.0.attn_gate.weight", weights.z);
     assert_binding("blk.0.ssm_beta.weight", weights.beta);
     assert!(work.history.buffer < weights_base);
-    let BoundMixer::Attention { weights, work } = &bindings.layers[3].mixer else { panic!() };
+    let BoundMixer::Attention { weights, work } = &bindings.layers()[3].mixer else { panic!() };
     assert_binding("blk.3.attn_k.weight", weights.key);
     assert!(work.key_cache.buffer < weights_base);
 

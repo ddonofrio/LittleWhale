@@ -47,3 +47,5 @@ The adapter builds one shader library and retains one pipeline per kernel during
 [Residual normalization](src/residual_rms.metal) can fuse an addition to the persistent hidden vector with the following RMSNorm. One workgroup handles all 4,096 channels, with only eight partial sums shared across SIMD groups.
 
 [The dense FFN](src/ffn_gate_up.metal) consumes packed gate and up rows together, reads each input activation once per row pair and writes only the SiLU-gated result. Its down projection reuses the packed matvec and the shared decode workspace.
+
+[The hidden-vector forward schedule](src/forward.rs) encodes all 32 layers and the final normalization using an input embedding already in the hidden range. Its recording fixture checks two positions across all layers; embedding lookup, logits and command submission are separate.
