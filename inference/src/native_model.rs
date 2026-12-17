@@ -3,6 +3,7 @@
 
 use std::{ffi::c_void, mem::size_of, io::{self, Read, Seek, SeekFrom}, ptr, slice};
 use crate::{
+    attention_dispatch::KvSharing,
     attention_inputs::text_rotation,
     forward::DecodeDispatch,
     gguf,
@@ -106,6 +107,11 @@ impl NativeModel {
             bindings, dispatch, queue, pipelines, buffers, handles, position: 0, poisoned: false };
         model.reset()?;
         Ok(model)
+    }
+
+    /// Change the attention cache reader for subsequent tokens without resetting state.
+    pub fn set_kv_sharing(&mut self, policy: KvSharing) -> io::Result<()> {
+        self.dispatch.set_kv_sharing(policy)
     }
 
     /// The previous synchronous submission has completed before this method
@@ -476,4 +482,61 @@ mod batch_verification {
         }
     }
 
+}
+
+#[cfg(all(test, feature = "kv-shared"))]
+mod kv_sharing_verification {
+    use super::*;
+    use std::{env, fs::File, io::BufReader, time::Instant};
+
+    #[test]
+    #[ignore = "loads OmniCoder and measures Metal decodes; requires exclusive inference access"]
+    fn repeated_decode_from_the_same_prefix_matches_in_all_modes() {
+        let file = File::open(env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0")).unwrap();
+        let size = file.metadata().unwrap().len();
+        let mut model = NativeModel::load(BufReader::new(file), size, 2112).unwrap();
+        let seed = [1642, 632, 32779, 401, 1147, 855, 6245, 11, 401, 185523, 12371, 874, 220];
+        let prompt: Vec<u32> = seed.into_iter().cycle().take(2048).collect();
+        let ranges: Vec<_> = model.bindings.reset_ranges().collect();
+        for prefix in [512, 1900, 2048] {
+            model.set_kv_sharing(KvSharing::Off).unwrap();
+            let consumed = model.position;
+            let first = model.greedy(&prompt[consumed..prefix]).unwrap();
+            let backup: Vec<_> = ranges.iter().map(|r| {
+                buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().to_vec()
+            }).collect();
+            // The prefix KV slots are never written by the replay; the next
+            // write overwrites the first stale suffix slot before reading it.
+            let restore = |model: &mut NativeModel| {
+                for (r, saved) in ranges.iter().zip(&backup) {
+                    buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().copy_from_slice(saved);
+                }
+                model.position = prefix;
+            };
+            let candidate = if prefix == 2048 { KvSharing::auto() } else { KvSharing::Always };
+            let mut control = None;
+            let mut rates = [Vec::new(), Vec::new()];
+            for trial in 0..5 {
+                for offset in 0..2 {
+                    let i = (trial + offset) % 2;
+                    restore(&mut model);
+                    model.set_kv_sharing(if i == 0 { KvSharing::Off } else { candidate }).unwrap();
+                    let mut ids = Vec::with_capacity(48);
+                    let mut id = first;
+                    let start = Instant::now();
+                    for _ in 0..48 {
+                        id = model.greedy(&[id]).unwrap();
+                        ids.push(id);
+                    }
+                    rates[i].push(48.0 / start.elapsed().as_secs_f64());
+                    if let Some(previous) = &control { assert_eq!(previous, &ids); }
+                    else { control = Some(ids); }
+                }
+            }
+            restore(&mut model);
+            for rate in &mut rates { rate.sort_by(f64::total_cmp); }
+            println!("KV_AB prefix={prefix} candidate={candidate:?} off={:?} test={:?} median_off={:.4} median_test={:.4}",
+                rates[0], rates[1], rates[0][2], rates[1][2]);
+        }
+    }
 }

@@ -1,6 +1,6 @@
 use std::{io, process::ExitCode};
 
-const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]";
+const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off";
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use apple::run;
@@ -9,7 +9,7 @@ use apple::run;
 mod apple {
     use super::*;
     use std::{env, fs::File, io::{BufReader, Write}, time::Instant};
-    use lwie::{bpe::ByteBpe, native_model::NativeModel, text};
+    use lwie::{attention_dispatch::KvSharing, bpe::ByteBpe, native_model::NativeModel, text};
 
     fn invalid() -> io::Error { io::Error::new(io::ErrorKind::InvalidInput, USAGE) }
 
@@ -102,6 +102,11 @@ mod apple {
             [n, value] => Some(("--text", value.as_str(), count(n)?)),
             _ => return Err(invalid()),
         };
+        let kv_sharing = match env::var("LWIE_KV_SHARING") {
+            Ok(raw) => Some(raw.parse::<KvSharing>()?),
+            Err(env::VarError::NotPresent) => None,
+            Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
+        };
         let file = File::open(path)?;
         let len = file.metadata()?.len();
         let mut reader = BufReader::new(file);
@@ -114,10 +119,12 @@ mod apple {
             if mode != "--ids" { println!("input_text={value:?}"); }
             let capacity = ids.len().checked_add(max - 1).ok_or_else(invalid)?;
             let mut model = NativeModel::load(reader, len, capacity)?;
+            if let Some(policy) = kv_sharing { model.set_kv_sharing(policy)?; }
             eprintln!("load_ms={:.1}", loaded.elapsed().as_secs_f64()*1000.0);
             generate(&mut model, &tokenizer, &ids, max, true)
         } else {
-            let model = NativeModel::load(reader, len, 2048)?;
+            let mut model = NativeModel::load(reader, len, 2048)?;
+            if let Some(policy) = kv_sharing { model.set_kv_sharing(policy)?; }
             eprintln!("load_ms={:.1}; enter N TEXT, /exit to quit", loaded.elapsed().as_secs_f64()*1000.0);
             interactive(model, &tokenizer)
         }

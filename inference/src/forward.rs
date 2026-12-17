@@ -3,7 +3,7 @@
 use std::io;
 
 use crate::{
-    attention_dispatch::AttentionDispatch,
+    attention_dispatch::{AttentionDispatch, KvSharing},
     ffn::{FfnDispatch, Weights as FfnWeights},
     metal::Encoder,
     model_bindings::{Bindings, BoundMixer},
@@ -30,6 +30,10 @@ impl DecodeDispatch {
             output: OutputDispatch::new()?,
             capacity, epsilon,
         })
+    }
+
+    pub(crate) fn set_kv_sharing(&mut self, policy: KvSharing) -> io::Result<()> {
+        self.attention.set_kv_sharing(policy)
     }
 
     /// Enqueue one token and select the next ID without a logits readback.

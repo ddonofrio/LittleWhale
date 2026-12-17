@@ -68,6 +68,8 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_vocab_exact_kept", "", 128),
     #[cfg(feature = "ffn-down-tile")]
     ("lwie_ffn_down_tile", include_str!("ffn_down_tile.metal"), 128),
+    #[cfg(feature = "kv-shared")]
+    ("lwie_attention_shared", include_str!("attention_shared.metal"), 128),
 ];
 
 #[cfg(feature = "vocab-prune")]
@@ -114,7 +116,9 @@ fn pipeline_index(kernel: Kernel) -> usize {
         #[cfg(feature = "vocab-prune")]
         Kernel::VocabExactKept => VOCAB_PIPELINE_BASE + 5,
         #[cfg(feature = "ffn-down-tile")]
-        Kernel::FfnDownTile => PIPELINE_SPECS.len() - 1,
+        Kernel::FfnDownTile => PIPELINE_SPECS.len() - 1 - usize::from(cfg!(feature = "kv-shared")),
+        #[cfg(feature = "kv-shared")]
+        Kernel::AttentionShared => PIPELINE_SPECS.len() - 1,
     }
 }
 

@@ -83,3 +83,16 @@ cargo run --release --manifest-path inference/Cargo.toml \
 The combined build measured **32.97 tokens/s** versus **32.85 tokens/s** with just `vocab-prune,ffn-down-tile`, a **0.35%** median gain in post-first-token decode across five paired Quijote runs. Keep the final space in the prompt. For the rate, divide `decode_tokens` by `decode_ms / 1000`; it excludes model loading and time to first token. The five Quijote pairs and two held-out prompt pairs matched all 100 generated token IDs and their decoded bytes. See the [combined benchmark](../.agents/notes/2026-12-17-measure-lwie-gate-up-reuse.md), [vocabulary test](../.agents/notes/2026-12-17-measure-lwie-vocabulary-pruning.md), and [FFN down test](../.agents/notes/2026-12-17-measure-lwie-ffn-down-tiles.md).
 
 The build uses the same GGUF and Q8_0 precision. These features remain opt-in. Leave out `batch-verify` to reproduce the measured combination: when enabled, it uses the packed vocabulary and FFN-down projections for full-logit verification.
+
+### Optional shared K/V cache reads
+
+Add `kv-shared` to the Cargo feature list to enable the [shared-cache attention kernel](src/attention_shared.metal). Four query heads reuse each 16-token K/V tile in threadgroup memory. The cache stays FP32 and per-head reduction order is unchanged. Set `LWIE_KV_SHARING` when launching the console:
+
+| Value | Selection |
+| --- | --- |
+| `auto` | Default in a `kv-shared` build. Share K/V starting at 2,048 visible tokens, including the current position. |
+| `auto:1900` | Set a different positive threshold, here 1,900 tokens. |
+| `always` | Share K/V at every position; useful for comparisons, not needed at short context. |
+| `off` | Always use the original kernel. This is the only mode in a build without `kv-shared`. |
+
+For example, prefix the batch command above with `LWIE_KV_SHARING=auto:1900` and add `kv-shared` to its feature list. Auto counts the live causal prefix, not the allocated context capacity. The interactive CLI caps the context at 2,048 tokens; use the noninteractive CLI for runs beyond that cap, or a lower threshold to exercise sharing earlier in interactive mode.

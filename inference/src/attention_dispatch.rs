@@ -13,6 +13,53 @@ use crate::{
 
 pub use crate::metal::{Encoder, Kernel, Slice};
 
+/// Select the cache reader independently of the maximum context allocation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KvSharing {
+    Off,
+    Always,
+    Auto(std::num::NonZeroU32),
+}
+
+impl KvSharing {
+    pub const DEFAULT_THRESHOLD: u32 = 2048;
+
+    pub fn auto() -> Self {
+        Self::Auto(std::num::NonZeroU32::new(Self::DEFAULT_THRESHOLD).unwrap())
+    }
+
+    fn kernel(self, _tokens: u32) -> Kernel {
+        #[cfg(feature = "kv-shared")]
+        match self {
+            Self::Always => return Kernel::AttentionShared,
+            Self::Auto(threshold) if _tokens >= threshold.get() => return Kernel::AttentionShared,
+            _ => {}
+        }
+        Kernel::Attention
+    }
+}
+
+impl Default for KvSharing {
+    fn default() -> Self {
+        if cfg!(feature = "kv-shared") { Self::auto() } else { Self::Off }
+    }
+}
+
+impl std::str::FromStr for KvSharing {
+    type Err = io::Error;
+
+    fn from_str(value: &str) -> io::Result<Self> {
+        match value {
+            "off" => Ok(Self::Off),
+            "always" => Ok(Self::Always),
+            "auto" => Ok(Self::auto()),
+            _ => value.strip_prefix("auto:").and_then(|n| n.parse().ok()).map(Self::Auto)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,
+                    "LWIE_KV_SHARING must be off, always, auto, or auto:<positive threshold>")),
+        }
+    }
+}
+
 impl Slice {
     fn at(self, bytes: usize) -> io::Result<Self> {
         let byte_offset = self.byte_offset.checked_add(bytes).ok_or_else(invalid_range)?;
@@ -50,6 +97,7 @@ pub struct AttentionDispatch {
     output: Q8Dispatch,
     capacity: usize,
     epsilon_bytes: [u8; 4],
+    kv_sharing: KvSharing,
 }
 
 impl AttentionDispatch {
@@ -64,7 +112,16 @@ impl AttentionDispatch {
             output: Q8Dispatch::new(WIDTH as usize, WIDTH as usize)?,
             capacity,
             epsilon_bytes: epsilon.to_le_bytes(),
+            kv_sharing: KvSharing::default(),
         })
+    }
+
+    pub(crate) fn set_kv_sharing(&mut self, policy: KvSharing) -> io::Result<()> {
+        if !cfg!(feature = "kv-shared") && policy != KvSharing::Off {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "Shared attention requires the kv-shared Cargo feature"));
+        }
+        self.kv_sharing = policy;
+        Ok(())
     }
 
     /// Enqueue one token without waits or readback. The input is already
@@ -101,10 +158,38 @@ impl AttentionDispatch {
         )?;
         encoder.buffer_barrier()?;
         encoder.dispatch(
-            Kernel::Attention, 4, 128, &[work.query_gate, work.key_cache, work.value_cache, work.mixed],
+            self.kv_sharing.kernel(slot.prefix_tokens), 4, 128, &[work.query_gate, work.key_cache, work.value_cache, work.mixed],
             Some((4, &prefix)),
         )?;
         encoder.buffer_barrier()
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modes_parse_and_reject_invalid_thresholds() {
+        assert_eq!("auto".parse::<KvSharing>().unwrap(), KvSharing::auto());
+        assert_eq!("always".parse::<KvSharing>().unwrap(), KvSharing::Always);
+        assert_eq!("off".parse::<KvSharing>().unwrap(), KvSharing::Off);
+        for bad in ["auto:0", "auto:", "auto:-1", "auto:4294967296", "fast"] {
+            assert!(bad.parse::<KvSharing>().is_err(), "{bad}");
+        }
+    }
+
+    #[cfg(feature = "kv-shared")]
+    #[test]
+    fn modes_use_the_visible_prefix_including_the_current_token() {
+        let auto=KvSharing::auto();
+        assert_eq!(auto.kernel(2047), Kernel::Attention);
+        assert_eq!(auto.kernel(2048), Kernel::AttentionShared);
+        let custom="auto:1900".parse::<KvSharing>().unwrap();
+        assert_eq!(custom.kernel(1899), Kernel::Attention);
+        assert_eq!(custom.kernel(1900), Kernel::AttentionShared);
+        assert_eq!(KvSharing::Always.kernel(1), Kernel::AttentionShared);
+        assert_eq!(KvSharing::Off.kernel(u32::MAX), Kernel::Attention);
+    }
 }
