@@ -61,3 +61,8 @@ pub const ATTENTION_STEP_ENTRY: &str = "lwie_attention_step";
 
 pub const CONV_STEP_SOURCE: &str = include_str!("conv_step.metal");
 pub const CONV_STEP_ENTRY: &str = "lwie_conv_step";
+
+pub const DELTA_INPUTS_SOURCE: &str = include_str!("delta_inputs.metal");
+pub const DELTA_INPUTS_ENTRY: &str = "lwie_delta_inputs";
+pub const DELTA_INPUTS_THREADGROUPS: u32 = 32;
+pub const DELTA_INPUTS_THREADS_PER_GROUP: u32 = 32;

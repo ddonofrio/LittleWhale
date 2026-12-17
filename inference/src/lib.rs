@@ -8,3 +8,4 @@ pub mod delta;
 pub mod attention;
 pub mod weights;
 pub mod conv;
+pub mod delta_inputs;

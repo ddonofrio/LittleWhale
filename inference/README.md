@@ -19,3 +19,5 @@ The [single-query attention kernel](src/attention_step.metal) works over the cau
 The [weight placement plan](src/weights.rs) keeps tensor bytes packed in device-sized buffers and aligns tensor bindings without padding individual Q8_0 rows. This step computes addresses only.
 
 The [recurrent convolution](src/conv_step.metal) uses a three-slot raw-history ring and writes activated values back into the QKV workspace. The [reference](src/conv.rs) exercises second-token carryover and wraparound.
+
+[Recurrent input preparation](src/delta_inputs.metal) normalizes Q/K in place and writes one decay/beta pair per value head. The update kernel reuses each pair across all its rows.
