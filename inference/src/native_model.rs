@@ -540,3 +540,66 @@ mod kv_sharing_verification {
         }
     }
 }
+
+#[cfg(all(test, feature = "kv-shared"))]
+mod decode_noise {
+    use super::*;
+    use std::{env, fs::{self, File}, io::BufReader, time::Instant};
+
+    #[test]
+    #[ignore = "loads OmniCoder and measures A/A Metal decode; requires exclusive inference access"]
+    fn measure_paired_decode_noise() {
+        let path = env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0");
+        let fixture = fs::read_to_string(env::var_os("LWIE_TEST_LONG_IDS")
+            .expect("point at the verified 3,000-ID comparison prompt")).unwrap();
+        let long: Vec<u32> = fixture.trim().trim_start_matches('[').trim_end_matches(']')
+            .split(',').map(|s| s.trim().parse().unwrap()).collect();
+        assert_eq!(long.len(), 3000);
+        let short = [1642, 632, 32779, 401, 1147, 855, 6245, 11, 401, 185523, 12371, 874, 220];
+        let f = File::open(path).unwrap();
+        let size = f.metadata().unwrap().len();
+        let mut model = NativeModel::load(BufReader::new(f), size, 3099).unwrap();
+        let ranges: Vec<_> = model.bindings.reset_ranges().collect();
+
+        for prompt in [&short[..], &long[..]] {
+            model.reset().unwrap();
+            model.set_kv_sharing(KvSharing::auto()).unwrap();
+            let first = model.greedy(prompt).unwrap();
+            let state: Vec<_> = ranges.iter().map(|r| {
+                buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().to_vec()
+            }).collect();
+            let restore = |model: &mut NativeModel| {
+                for (r, saved) in ranges.iter().zip(&state) {
+                    buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().copy_from_slice(saved);
+                }
+                // Prefix KV slots are never written by the replay; each suffix
+                // slot is overwritten before it is read again.
+                model.position = prompt.len();
+            };
+            let mut reference = None;
+            let mut run = |model: &mut NativeModel| {
+                restore(model);
+                let mut ids = Vec::with_capacity(100);
+                ids.push(first);
+                let start = Instant::now();
+                for i in 0..99 {
+                    ids.push(model.greedy(&[ids[i]]).unwrap());
+                }
+                let rate = 99.0 / start.elapsed().as_secs_f64();
+                if let Some(expected) = &reference {
+                    assert_eq!(&ids, expected);
+                } else {
+                    reference = Some(ids);
+                }
+                rate
+            };
+            let _warm = run(&mut model);
+            for pair in 0..7 {
+                let first = run(&mut model);
+                let second = run(&mut model);
+                let (a,b) = if pair % 2 == 0 { (first,second) } else { (second,first) };
+                println!("NOISE context={} pair={} A={a:.6} B={b:.6}",prompt.len(), pair + 1);
+            }
+        }
+    }
+}
