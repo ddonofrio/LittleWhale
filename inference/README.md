@@ -64,6 +64,8 @@ cargo run --release --manifest-path inference/Cargo.toml --bin lwie -- /path/to/
 
 Replace the count and prompt with `--interactive` to load the model once. At the `louie>` prompt, enter `N TEXT` for each independent request. The session keeps weights and pipelines, resets the model state between requests and releases memory on `/exit` or EOF. The interactive context is capped at 2,048 consumed tokens; the output cap is 256. The executable also accepts `--ids` for exact token sequences.
 
+Read the [generation research log](../.agents/notes/2026-12-17-lwie-generation-research.md) for measured results, negative experiments and open routes.
+
 ## Validated Q8_0 decode settings
 
 For OmniCoder-9B Q8_0 on the Apple M5 Pro, use these three opt-in Cargo features together for the fastest single-stream decode configuration measured so far:
