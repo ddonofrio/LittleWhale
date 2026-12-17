@@ -1,0 +1,54 @@
+//! Host-side ABI for the first packed Metal kernel. No Metal device is opened here.
+
+use std::{io, mem::size_of};
+use crate::q8::{Q8_BYTES, Q8_VALUES};
+
+pub const Q8_MATVEC_SOURCE: &str = include_str!("q8_matvec.metal");
+pub const Q8_MATVEC_ENTRY: &str = "lwie_q8_matvec";
+/// Check the compiled pipeline's execution width before submitting this launch.
+pub const Q8_SIMD_WIDTH: u32 = 32;
+const ROWS_PER_GROUP: u32 = 4;
+
+pub struct Q8Dispatch {
+    pub threadgroups: u32,
+    pub threads_per_group: u32,
+    pub weights_bytes: usize,
+    pub input_bytes: usize,
+    pub output_bytes: usize,
+    rows: u32,
+    blocks: u32,
+}
+
+impl Q8Dispatch {
+    pub fn new(rows: usize, columns: usize) -> io::Result<Self> {
+        fn invalid() -> io::Error {
+            io::Error::new(io::ErrorKind::InvalidInput, "Invalid Metal Q8_0 matrix dimensions")
+        }
+
+        if rows == 0 || columns == 0 || columns % Q8_VALUES != 0 {
+            return Err(invalid());
+        }
+        let blocks = columns / Q8_VALUES;
+        let shader_rows = u32::try_from(rows).map_err(|_| invalid())?;
+        let shader_blocks = u32::try_from(blocks).map_err(|_| invalid())?;
+        let threadgroups = 1 + (shader_rows - 1) / ROWS_PER_GROUP;
+        Ok(Self {
+            threadgroups,
+            threads_per_group: ROWS_PER_GROUP * Q8_SIMD_WIDTH,
+            weights_bytes: rows.checked_mul(blocks).and_then(|n| n.checked_mul(Q8_BYTES))
+                .ok_or_else(invalid)?,
+            input_bytes: columns.checked_mul(size_of::<f32>()).ok_or_else(invalid)?,
+            output_bytes: rows.checked_mul(size_of::<f32>()).ok_or_else(invalid)?,
+            rows: shader_rows,
+            blocks: shader_blocks,
+        })
+    }
+
+    /// Byte payload for buffer 3. Buffers 0 through 2 hold weights, input and output.
+    pub fn params_bytes(&self) -> [u8; 8] {
+        let mut bytes = [0; 8];
+        bytes[..4].copy_from_slice(&self.rows.to_le_bytes());
+        bytes[4..].copy_from_slice(&self.blocks.to_le_bytes());
+        bytes
+    }
+}
