@@ -37,7 +37,13 @@ impl DecodeDispatch {
         &self, encoder: &mut impl Encoder, bindings: &Bindings, position: usize, token: u32,
     ) -> io::Result<()> {
         self.encode_token(encoder, bindings, position, token)?;
-        self.output.encode(encoder, bindings.output, &bindings.workspace.output())
+        let work = bindings.workspace.output();
+        #[cfg(feature = "vocab-prune")]
+        if let Some(arena) = bindings.vocab_prune {
+            crate::vocab_prune::encode(encoder, bindings.output, &work, arena)?;
+            return OutputDispatch::select(encoder, &work);
+        }
+        self.output.encode(encoder, bindings.output, &work)
     }
 
     pub fn encode_token(

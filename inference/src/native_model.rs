@@ -68,6 +68,14 @@ impl NativeModel {
         let mut packed_ffn = Vec::new();
         for item in bindings.uploads() {
             reader.seek(SeekFrom::Start(item.source_offset))?;
+            #[cfg(feature = "vocab-prune")]
+            if let Some(arena) = bindings.vocab_prune.filter(|_| item.destination == bindings.output) {
+                let (weights, scratch) = buffers.split_at_mut(arena.buffer);
+                let dest = buffer_bytes(weights, item.destination, item.byte_len)?;
+                let norms = buffer_bytes(scratch, Slice { buffer: 0, ..arena }, VOCABULARY as usize * 8)?;
+                crate::vocab_prune::load(&mut reader, dest, norms)?;
+                continue;
+            }
             let dest = buffer_bytes(&mut buffers, item.destination, item.byte_len)?;
             if item.split_ffn {
                 packed_ffn.resize(item.byte_len, 0);

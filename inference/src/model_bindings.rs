@@ -36,6 +36,8 @@ pub struct Bindings {
     pub embedding: Slice,
     pub output_norm: Slice,
     pub output: Slice,
+    #[cfg(feature = "vocab-prune")]
+    pub(crate) vocab_prune: Option<Slice>,
     layers: Vec<BoundLayer>,
     lengths: Vec<usize>,
     uploads: Vec<Upload>,
@@ -72,6 +74,14 @@ impl Bindings {
         for &len in plan.buffer_lengths() {
             lengths.push(usize::try_from(len).map_err(|_| invalid_binding())?);
         }
+        #[cfg(feature = "vocab-prune")]
+        let vocab_prune = if crate::vocab_prune::ENABLED {
+            let len = crate::vocab_prune::BYTES;
+            if len > device_limit { return Err(invalid_binding()); }
+            let buffer = lengths.len();
+            lengths.push(len);
+            Some(Slice { buffer, byte_offset: 0 })
+        } else { None };
         let upload = |tensor: &Tensor| -> io::Result<Upload> {
             let item = plan.placement(&tensor.name).ok_or_else(invalid_binding)?;
             let buffer = base.checked_add(item.buffer).ok_or_else(invalid_binding)?;
@@ -114,6 +124,8 @@ impl Bindings {
         Ok(Self {
             embedding: resolve(layout.embedding)?, output_norm: resolve(layout.output_norm)?,
             output: resolve(layout.output)?, layers, workspace, lengths, uploads,
+            #[cfg(feature = "vocab-prune")]
+            vocab_prune,
         })
     }
 

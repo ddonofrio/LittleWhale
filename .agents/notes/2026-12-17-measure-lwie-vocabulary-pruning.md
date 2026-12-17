@@ -1,0 +1,7 @@
+# Measure lossless vocabulary pruning in LWIE
+
+The optional [vocabulary projection](../../inference/src/vocab_prune.metal) used a high-nibble proxy, a conservative Cauchy bound and a threshold from four exact scores on the GPU. Rows whose bound was strictly below that threshold never read their low plane. Survivors reconstructed the original signed bytes and used the same FP32 FMA and reduction order as the packed projection. The [loader](../../inference/src/vocab_prune.rs) streamed the two planes in place of the original matrix without duplicating it. Metadata and per-step scratch totalled about four megabytes.
+
+A standalone one-copy Metal experiment measured 3.63 ms dense and 2.84 ms filtered over twelve captured positions; the top four and surviving logits matched bitwise. This did not measure physical DRAM bytes. In the actual runner, five paired M5 Pro runs with the original OmniCoder Q8_0 and the Quijote prompt including its trailing space improved median post-first decode from 32.02 to 32.66 tokens/s (+2.0%, all five pairs). Both additional prompts, a code prefix and a French-capital prefix, also improved in their one paired run each. All seven pairs yielded identical input IDs, 100 generated IDs and decoded output bytes. The paired results are about steady-state generation, not time to first token.
+
+The packed projection remained the default. The experiments do not establish parity for arbitrary models or provide a dense logits path; `batch-verify` retains the packed projection when both options are enabled.

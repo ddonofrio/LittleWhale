@@ -54,7 +54,22 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_q8_eight", "", 128),
     #[cfg(feature = "batch-verify")]
     ("lwie_ffn_eight", "", 128),
+    #[cfg(feature = "vocab-prune")]
+    ("lwie_vocab_norm", include_str!("vocab_prune.metal"), 128),
+    #[cfg(feature = "vocab-prune")]
+    ("lwie_vocab_high", "", 128),
+    #[cfg(feature = "vocab-prune")]
+    ("lwie_vocab_seed_tile", "", 128),
+    #[cfg(feature = "vocab-prune")]
+    ("lwie_vocab_seed_all", "", 128),
+    #[cfg(feature = "vocab-prune")]
+    ("lwie_vocab_exact_seed", "", 128),
+    #[cfg(feature = "vocab-prune")]
+    ("lwie_vocab_exact_kept", "", 128),
 ];
+
+#[cfg(feature = "vocab-prune")]
+const VOCAB_PIPELINE_BASE: usize = if cfg!(feature = "batch-verify") { 19 } else { 12 };
 
 fn pipeline_index(kernel: Kernel) -> usize {
     match kernel {
@@ -84,6 +99,18 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::Q8Eight => 17,
         #[cfg(feature = "batch-verify")]
         Kernel::FfnEight => 18,
+        #[cfg(feature = "vocab-prune")]
+        Kernel::VocabNorm => VOCAB_PIPELINE_BASE,
+        #[cfg(feature = "vocab-prune")]
+        Kernel::VocabHigh => VOCAB_PIPELINE_BASE + 1,
+        #[cfg(feature = "vocab-prune")]
+        Kernel::VocabSeedTile => VOCAB_PIPELINE_BASE + 2,
+        #[cfg(feature = "vocab-prune")]
+        Kernel::VocabSeedAll => VOCAB_PIPELINE_BASE + 3,
+        #[cfg(feature = "vocab-prune")]
+        Kernel::VocabExactSeed => VOCAB_PIPELINE_BASE + 4,
+        #[cfg(feature = "vocab-prune")]
+        Kernel::VocabExactKept => VOCAB_PIPELINE_BASE + 5,
     }
 }
 

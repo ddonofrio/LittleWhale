@@ -77,7 +77,13 @@ fn greedy_pass_projects_then_reduces_the_vocabulary_to_one_id() {
     let dispatch = DecodeDispatch::new(&model, 1e-6).unwrap();
     let mut log = Log::default();
     dispatch.encode_greedy(&mut log, &model, 0, 123).unwrap();
-    assert_eq!(&log.kernels[log.kernels.len()-4..], &[
-        Kernel::ResidualRms, Kernel::Q8MatVec, Kernel::ArgmaxTiles, Kernel::ArgmaxFinal,
-    ]);
+    #[cfg(any(not(feature = "vocab-prune"), feature = "batch-verify"))]
+    let tail = &[Kernel::ResidualRms, Kernel::Q8MatVec, Kernel::ArgmaxTiles, Kernel::ArgmaxFinal][..];
+    #[cfg(all(feature = "vocab-prune", not(feature = "batch-verify")))]
+    let tail = &[
+        Kernel::ResidualRms, Kernel::VocabNorm, Kernel::VocabHigh, Kernel::VocabSeedTile,
+        Kernel::VocabSeedAll, Kernel::VocabExactSeed, Kernel::VocabExactKept,
+        Kernel::ArgmaxTiles, Kernel::ArgmaxFinal,
+    ][..];
+    assert!(log.kernels.ends_with(tail));
 }

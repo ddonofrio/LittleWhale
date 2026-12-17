@@ -25,6 +25,9 @@ pub mod forward;
 pub mod embedding;
 pub mod output;
 
+#[cfg(feature = "vocab-prune")]
+mod vocab_prune;
+
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod native_model;
 
