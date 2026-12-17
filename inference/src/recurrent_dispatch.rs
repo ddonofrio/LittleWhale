@@ -68,12 +68,22 @@ impl RecurrentDispatch {
         if position >= self.capacity {
             return Err(invalid_range());
         }
-        let oldest = ((position % 3) as u32).to_le_bytes();
         project_q8(encoder, &self.qkv, weights.qkv, work.input, work.qkv)?;
         project_q8(encoder, &self.square, weights.z, work.input, work.z)?;
         project_q8(encoder, &self.rank, weights.alpha, work.input, work.alpha)?;
         project_q8(encoder, &self.rank, weights.beta, work.input, work.beta)?;
         encoder.buffer_barrier()?;
+        self.mix_projected(encoder, weights, work, position)?;
+        project_q8(encoder, &self.square, weights.output, work.mixed, work.output)?;
+        encoder.buffer_barrier()
+    }
+    /// Projected inputs are private per position; history and state are
+    /// shared and must be mutated in ascending position order.
+    pub(crate) fn mix_projected(
+        &self, encoder: &mut impl Encoder, weights: &Weights, work: &Workspace, position: usize,
+    ) -> io::Result<()> {
+        if position >= self.capacity { return Err(invalid_range()); }
+        let oldest = ((position % 3) as u32).to_le_bytes();
         encoder.dispatch(
             Kernel::Convolution, 64, 128, &[work.qkv, work.history, weights.convolution],
             Some((3, &oldest)),
@@ -93,10 +103,9 @@ impl RecurrentDispatch {
             Kernel::DeltaOutput, DELTA_OUTPUT_THREADGROUPS, DELTA_OUTPUT_THREADS_PER_GROUP,
             &[work.mixed, work.z, weights.norm], Some((3, &self.epsilon_bytes)),
         )?;
-        encoder.buffer_barrier()?;
-        project_q8(encoder, &self.square, weights.output, work.mixed, work.output)?;
         encoder.buffer_barrier()
     }
+
 }
 
 fn invalid_range() -> io::Error {

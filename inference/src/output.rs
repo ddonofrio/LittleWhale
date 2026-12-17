@@ -33,6 +33,10 @@ impl OutputDispatch {
     {
         project_q8(encoder, &self.projection, weights, work.normalized, work.logits)?;
         encoder.buffer_barrier()?;
+        Self::select(encoder, work)
+    }
+
+    pub(crate) fn select(encoder: &mut impl Encoder, work: &Workspace) -> io::Result<()> {
         encoder.dispatch(
             Kernel::ArgmaxTiles, TILES as u32, 128, &[work.logits, work.tiles],
             Some((2, &(VOCABULARY as u32).to_le_bytes())),

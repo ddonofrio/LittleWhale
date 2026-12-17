@@ -76,14 +76,24 @@ impl AttentionDispatch {
         let slot = KvSlot::new(position, self.capacity).ok_or_else(invalid_range)?;
         let key = work.key_cache.at(slot.byte_offset)?;
         let value = work.value_cache.at(slot.byte_offset)?;
-        let row_bytes = ROTARY_PAIRS * 2 * size_of::<f32>();
-        let rotation = work.rotation_table.at(position.checked_mul(row_bytes).ok_or_else(invalid_range)?)?;
-        let prefix = slot.prefix_tokens.to_le_bytes();
-
         project_q8(encoder, &self.query, weights.query_gate, work.input, work.query_gate)?;
         project_q8(encoder, &self.kv, weights.key, work.input, key)?;
         project_q8(encoder, &self.kv, weights.value, work.input, value)?;
         encoder.buffer_barrier()?;
+        self.mix_projected(encoder, weights, work, position)?;
+        project_q8(encoder, &self.output, weights.output, work.mixed, work.output)?;
+        encoder.buffer_barrier()
+    }
+    /// Q/G, K and V are already projected. Normalize the current Q/K and
+    /// read exactly the causal prefix, even if later slots are populated.
+    pub(crate) fn mix_projected(
+        &self, encoder: &mut impl Encoder, weights: &Weights, work: &Workspace, position: usize,
+    ) -> io::Result<()> {
+        let slot = KvSlot::new(position, self.capacity).ok_or_else(invalid_range)?;
+        let key = work.key_cache.at(slot.byte_offset)?;
+        let row_bytes = ROTARY_PAIRS * 2 * size_of::<f32>();
+        let rotation = work.rotation_table.at(position.checked_mul(row_bytes).ok_or_else(invalid_range)?)?;
+        let prefix = slot.prefix_tokens.to_le_bytes();
         encoder.dispatch(
             Kernel::PrepareHeads, ATTENTION_INPUTS_THREADGROUPS, ATTENTION_INPUTS_THREADS_PER_GROUP,
             &[work.query_gate, key, weights.query_norm, weights.key_norm, rotation],
@@ -94,8 +104,7 @@ impl AttentionDispatch {
             Kernel::Attention, 4, 128, &[work.query_gate, work.key_cache, work.value_cache, work.mixed],
             Some((4, &prefix)),
         )?;
-        encoder.buffer_barrier()?;
-        project_q8(encoder, &self.output, weights.output, work.mixed, work.output)?;
         encoder.buffer_barrier()
     }
+
 }

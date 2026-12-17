@@ -25,6 +25,8 @@ extern "C" {
 }
 
 pub struct NativeModel {
+    #[cfg(all(test, feature = "batch-verify"))]
+    device: OwnedMetal,
     bindings: Bindings,
     dispatch: DecodeDispatch,
     queue: OwnedMetal,
@@ -76,7 +78,10 @@ impl NativeModel {
         }
 
         let handles = buffers.iter().map(|object| object.0).collect();
-        let mut model = Self { bindings, dispatch, queue, pipelines, buffers, handles, position: 0, poisoned: false };
+        let mut model = Self {
+            #[cfg(all(test, feature = "batch-verify"))]
+            device,
+            bindings, dispatch, queue, pipelines, buffers, handles, position: 0, poisoned: false };
         model.reset()?;
         Ok(model)
     }
@@ -183,4 +188,101 @@ impl Pending {
 
 impl Drop for Pending {
     fn drop(&mut self) { self.end(); }
+}
+
+#[cfg(all(test, feature = "batch-verify"))]
+mod batch_verification {
+    use super::*;
+    use crate::{batch::{BatchDispatch, BatchScratch}, decode_workspace::Persistent};
+    use std::{env, fs::File, io::BufReader, time::Instant};
+
+    type Snapshot = Vec<Vec<u8>>;
+
+    fn snapshot(model: &mut NativeModel, consumed: usize) -> Snapshot {
+        model.bindings.workspace.persistent().iter().flat_map(|p| match *p {
+            Persistent::Recurrent { history, state } => [(history.start, history.byte_len),(state.start,state.byte_len)],
+            Persistent::Attention { key, value } => {
+                let len=consumed*crate::attention_inputs::KV_SLOT_BYTES;
+                [(key.start,len),(value.start,len)]
+            }
+        }).map(|(start,len)| buffer_bytes(&mut model.buffers,start,len).unwrap().to_vec()).collect()
+    }
+
+    fn max_diff(a: &[u8], b: &[u8]) -> f32 {
+        assert_eq!(a.len(),b.len());
+        let mut max=0.0_f32;
+        for (i,(a,b)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+            let a=f32::from_le_bytes(a.try_into().unwrap());
+            let b=f32::from_le_bytes(b.try_into().unwrap());
+            let gap=(a-b).abs();
+            assert!(gap <= 2e-5 + a.abs()*2e-5,"float {i}: sequential {a}, batch {b}");
+            max=max.max(gap);
+        }
+        max
+    }
+
+    fn run_batch(model: &mut NativeModel, ids: &[u32]) -> (Vec<u32>,Snapshot) {
+        let s=BatchScratch::new(model.handles.len(),ids.len()).unwrap();
+        assert!(s.byte_len <= unsafe { lwie_metal_max_buffer(model.device.0) });
+        let mut scratch=vec![object(unsafe {lwie_metal_shared_buffer(model.device.0,s.byte_len)},
+            "No verification workspace").unwrap()];
+        let mut handles=model.handles.clone();
+        handles.push(scratch[0].0);
+        let command=Pending::begin(&model.queue).unwrap();
+        let mut encoder=unsafe {MetalEncoder::new(command.encoder.0,&model.pipelines,&handles).unwrap()};
+        BatchDispatch::new(model.bindings.workspace.capacity(),1e-6).unwrap()
+            .encode(&mut encoder,&model.bindings,&s,model.position,ids).unwrap();
+        command.finish().unwrap();
+        model.position+=ids.len();
+
+        let local=|v:Slice| Slice {buffer:0,..v};
+        let tokens=(0..ids.len()).map(|i| {
+            let bytes=buffer_bytes(&mut scratch,local(s.token(i)),4).unwrap();
+            u32::from_le_bytes(bytes.try_into().unwrap())
+        }).collect();
+        let logits=(0..ids.len()).map(|i| {
+            buffer_bytes(&mut scratch,local(s.logits(i)),VOCABULARY as usize*4).unwrap().to_vec()
+        }).collect();
+        (tokens,logits)
+    }
+
+    #[test]
+    #[ignore = "loads the full model and runs GPU verification; requires exclusive inference access"]
+    fn known_positions_match_sequential_logits_and_state() {
+        let file=File::open(env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0")).unwrap();
+        let len=file.metadata().unwrap().len();
+        let mut model=NativeModel::load(BufReader::new(file),len,32).unwrap();
+        let prompt=[1642,632,32779,401,1147,855,6245,11,401,185523,12371,874,220];
+        let candidates=[88557,175891,71349,11];
+        for n in [2,4] {
+            model.reset().unwrap();
+            assert_eq!(model.greedy(&prompt).unwrap(),88557);
+            let mut ids=Vec::new();
+            let mut scores=Vec::new();
+            let start=Instant::now();
+            for &id in &candidates[..n] {
+                ids.push(model.greedy(&[id]).unwrap());
+                scores.push(buffer_bytes(&mut model.buffers,model.bindings.workspace.output().logits,
+                    VOCABULARY as usize*4).unwrap().to_vec());
+            }
+            let seq_time=start.elapsed();
+            let before=snapshot(&mut model,prompt.len()+n);
+            let seq_next=model.greedy(&[ids[n-1]]).unwrap();
+
+            model.reset().unwrap();
+            assert_eq!(model.greedy(&prompt).unwrap(),88557);
+            let start=Instant::now();
+            let (batch, batch_scores)=run_batch(&mut model,&candidates[..n]);
+            let batch_time=start.elapsed();
+            let after=snapshot(&mut model,prompt.len()+n);
+            assert_eq!(ids,batch);
+            let logit_gap=scores.iter().zip(&batch_scores).map(|(a,b)|max_diff(a,b))
+                .fold(0.0,f32::max);
+            let state_gap=before.iter().zip(&after).map(|(a,b)|max_diff(a,b)).fold(0.0,f32::max);
+            let next=model.greedy(&[batch[n-1]]).unwrap();
+            assert_eq!(next,seq_next);
+            println!("batch={n} matched_ids={batch:?} max_logit_delta={logit_gap:.8} max_state_delta={state_gap:.8} next={next} seq_diagnostic_ms={:.2} batch_diagnostic_ms={:.2}",
+                seq_time.as_secs_f64()*1000.0,batch_time.as_secs_f64()*1000.0);
+        }
+    }
 }

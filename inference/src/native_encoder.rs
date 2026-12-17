@@ -27,7 +27,7 @@ extern "C" {
     fn lwie_metal_release(object: *const c_void);
 }
 
-const PIPELINE_SPECS: [(&str, &str, u32); 12] = [
+const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     (metal::Q8_MATVEC_ENTRY, metal::Q8_MATVEC_SOURCE, 128),
     (metal::ATTENTION_INPUTS_ENTRY, metal::ATTENTION_INPUTS_SOURCE, 32),
     (metal::ATTENTION_STEP_ENTRY, metal::ATTENTION_STEP_SOURCE, 128),
@@ -40,6 +40,14 @@ const PIPELINE_SPECS: [(&str, &str, u32); 12] = [
     (metal::EMBEDDING_ENTRY, metal::EMBEDDING_SOURCE, 128),
     (metal::ARGMAX_TILES_ENTRY, metal::ARGMAX_SOURCE, 128),
     (metal::ARGMAX_FINAL_ENTRY, "", 128), // Both entries share the same source.
+    #[cfg(feature = "batch-verify")]
+    ("lwie_q8_two", metal::Q8_BATCH_SOURCE, 128),
+    #[cfg(feature = "batch-verify")]
+    ("lwie_q8_four", "", 128),
+    #[cfg(feature = "batch-verify")]
+    ("lwie_ffn_two", "", 128),
+    #[cfg(feature = "batch-verify")]
+    ("lwie_ffn_four", "", 128),
 ];
 
 fn pipeline_index(kernel: Kernel) -> usize {
@@ -56,6 +64,14 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::Embedding => 9,
         Kernel::ArgmaxTiles => 10,
         Kernel::ArgmaxFinal => 11,
+        #[cfg(feature = "batch-verify")]
+        Kernel::Q8Two => 12,
+        #[cfg(feature = "batch-verify")]
+        Kernel::Q8Four => 13,
+        #[cfg(feature = "batch-verify")]
+        Kernel::FfnTwo => 14,
+        #[cfg(feature = "batch-verify")]
+        Kernel::FfnFour => 15,
     }
 }
 
@@ -83,7 +99,7 @@ impl Pipelines {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "Missing Metal device"));
         }
         let mut source = String::new();
-        for (_, code, _) in PIPELINE_SPECS {
+        for &(_, code, _) in PIPELINE_SPECS {
             source.push_str(code);
             source.push('\n');
         }
@@ -96,7 +112,7 @@ impl Pipelines {
         }
 
         let mut states = std::array::from_fn(|_| OwnedMetal(ptr::null()));
-        for (index, (name, _, threads)) in PIPELINE_SPECS.into_iter().enumerate() {
+        for (index, (name, _, threads)) in PIPELINE_SPECS.iter().copied().enumerate() {
             error.fill(0);
             let handle = unsafe {
                 lwie_metal_pipeline(
@@ -165,7 +181,7 @@ impl Encoder for MetalEncoder<'_> {
         }
         let (bytes, length) = match inline {
             None => (ptr::null(), 0),
-            Some((index, data)) if index == buffers.len() && matches!(data.len(), 4 | 8) =>
+            Some((index, data)) if index == buffers.len() && matches!(data.len(), 4 | 8 | 16) =>
                 (data.as_ptr(), data.len()),
             Some(_) => return Err(invalid()),
         };
