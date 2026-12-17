@@ -1,0 +1,7 @@
+# Test LWIE recurrent output weight layouts
+
+The [validated decode profile](2026-12-17-profile-lwie-validated-decode.md) identified recurrent output as a large projection at around 1.65 ms per generated token. The next test used all 24 of its real OmniCoder-9B Q8_0 matrices on the M5 Pro, preserving the original bytes and each scalar FP32 accumulation order. Thirty rotated Metal rounds compared packed control (1.530 ms), split planes (1.521 ms), tiled single-row (1.508 ms), tiled two-row (1.527 ms) and tiled four-row reuse (1.491 ms). Each variant matched all 98,304 output values in each round bit for bit.
+
+The winning four-row layout then ran against the packed projection in the same resident model, with the previously validated features active. Each of seven alternating pairs per context started from the same recurrent state and causal KV prefix, matched all 100 generated IDs, and timed the 99 post-first-token steps. Short Quijote gave a median paired change of -0.005% (range -0.129% to +0.246%, three of seven wins); the 3,000-token input gave +0.022% (range -0.063% to +0.112%, six of seven wins). Both were below twice the [paired noise floor](2026-12-17-measure-lwie-decode-noise.md): 0.245% and 0.083%, respectively. The stage-only gain did not establish a motor gain; no new layout was integrated.
+
+Local receipts: `.tmp/lwie-recurrent-output.YZbs0W/bench.log`, `full.log`, and `summary.log`. No default, weight, format, or prefill code changed.
