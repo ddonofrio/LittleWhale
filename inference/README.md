@@ -4,7 +4,7 @@ LWIE is LittleWhale's embedded inference engine. The current Rust crate inspects
 
 Run the synthetic reader fixtures with `cargo test --manifest-path inference/Cargo.toml`. [The reader](src/gguf.rs) validates the Qwen3.5 architecture, Q8_0 and F32 tensor spans, and the data alignment. The format and block layout follow the [GGUF specification](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) and [pinned GGML type definitions](https://github.com/ggml-org/llama.cpp/blob/15f00d21603db490f0a563b12e85080ae44a91d6/ggml/src/ggml.c). The reader is an independent implementation and has no runtime dependencies.
 
-The byte-BPE core encodes individual pre-tokenized pieces and decodes each ordinary token to bytes. Qwen text segmentation, prompt formatting, weight loading and Metal execution are not implemented.
+The byte-BPE core encodes pre-tokenized pieces and decodes ordinary tokens to bytes. The Apple Silicon console adds Qwen text segmentation and runs the model on Metal. It does not apply a chat template.
 
 The [model binder](src/qwen35.rs) verifies the target embedding, output head and 32 layer layouts without opening tensor data.
 
@@ -48,15 +48,13 @@ The adapter builds one shader library and retains one pipeline per kernel during
 
 [The dense FFN](src/ffn_gate_up.metal) consumes packed gate and up rows together, reads each input activation once per row pair and writes only the SiLU-gated result. Its down projection reuses the packed matvec and the shared decode workspace.
 
-The opt-in Cargo feature `split-ffn` repacks only FFN gate/up weights into value and scale planes at load time. It preserves the exact Q8_0 bytes and FP32 accumulation order. Omit the feature to use the packed control.
-
 [The hidden-vector forward schedule](src/forward.rs) encodes all 32 layers and the final normalization using an input embedding already in the hidden range. Its recording fixture checks two positions across all layers; embedding lookup, logits and command submission are separate.
 
 [Token embedding](src/embedding.metal) binds only the selected packed Q8_0 row and expands it directly into the GPU hidden vector. The token sequence then immediately starts the 32-layer hidden-vector schedule.
 
 [Greedy output selection](src/output.rs) projects the final vector over the vocabulary and reduces the scores to a single ID on the GPU. Ties go to the smallest token ID. The host does not need to copy back the logits.
 
-[The Apple Silicon resident session](src/native_model.rs) reads GGUF payload directly into shared buffers sized using the device's actual limits. It processes prompt IDs in order, sends the vocabulary projection only at the last position, and waits once to read the selected ID. This is the intended execution path; full-model execution remains unverified.
+[The Apple Silicon resident session](src/native_model.rs) reads GGUF payload directly into shared buffers sized using the device's actual limits. It processes prompt IDs in order, sends the vocabulary projection only at the last position, and waits once to read the selected ID.
 
 On Apple Silicon, the [console](src/bin/lwie.rs) accepts a token limit followed by a raw Unicode prompt. Quote the prompt to preserve whitespace; no chat template or BOS is inserted.
 
@@ -66,6 +64,22 @@ cargo run --release --manifest-path inference/Cargo.toml --bin lwie -- /path/to/
 
 Replace the count and prompt with `--interactive` to load the model once. At the `louie>` prompt, enter `N TEXT` for each independent request. The session keeps weights and pipelines, resets the model state between requests and releases memory on `/exit` or EOF. The interactive context is capped at 2,048 consumed tokens; the output cap is 256. The executable also accepts `--ids` for exact token sequences.
 
-The opt-in Cargo feature `vocab-prune` repacks only the vocabulary projection into lossless Q8_0 bit planes. It builds an upper score bound from the high plane, scores four candidates exactly on the GPU, then reads the low plane only for rows that can still enter the top four. Final greedy selection uses the full Q8_0 weights and the original FP32 accumulation order for every surviving row. It does not expose a dense logits vector. The packed route remains the default; when `batch-verify` is also enabled, it takes precedence because its checks compare every logit.
+## Validated Q8_0 decode settings
 
-The opt-in Cargo feature `ffn-down-tile` repacks only FFN down weights into four-row tiles with separate value and scale planes. Its [Metal projection](src/ffn_down_tile.metal) reuses the same activation loads for four output rows without changing the Q8_0 bytes or FP32 accumulation order. It can be combined with `vocab-prune`. With `batch-verify`, the packed down projection takes precedence.
+For OmniCoder-9B Q8_0 on the Apple M5 Pro, use these three opt-in Cargo features together for the fastest single-stream decode configuration measured so far:
+
+```sh
+cargo run --release --manifest-path inference/Cargo.toml \
+  --features vocab-prune,ffn-down-tile,split-ffn --bin lwie -- \
+  /path/to/omnicoder-9b-q8_0.gguf 100 "En un lugar de la mancha, de cuyo nombre no "
+```
+
+| Feature | What it changes |
+| --- | --- |
+| `vocab-prune` | Uses the high bits to bound vocabulary scores, then reads the low bits only for rows that can still enter the top four. Surviving rows are scored with the original Q8_0 weights and FP32 accumulation order. |
+| `ffn-down-tile` | Tiles the FFN down weights and reuses activation loads across four output rows. |
+| `split-ffn` | Stores the FFN gate/up signed values and scales in separate planes. |
+
+The combined build measured **32.97 tokens/s** versus **32.85 tokens/s** with just `vocab-prune,ffn-down-tile`, a **0.35%** median gain in post-first-token decode across five paired Quijote runs. Keep the final space in the prompt. For the rate, divide `decode_tokens` by `decode_ms / 1000`; it excludes model loading and time to first token. The five Quijote pairs and two held-out prompt pairs matched all 100 generated token IDs and their decoded bytes. See the [combined benchmark](../.agents/notes/2026-12-17-measure-lwie-gate-up-reuse.md), [vocabulary test](../.agents/notes/2026-12-17-measure-lwie-vocabulary-pruning.md), and [FFN down test](../.agents/notes/2026-12-17-measure-lwie-ffn-down-tiles.md).
+
+The build uses the same GGUF and Q8_0 precision. These features remain opt-in. Leave out `batch-verify` to reproduce the measured combination: when enabled, it uses the packed vocabulary and FFN-down projections for full-logit verification.
