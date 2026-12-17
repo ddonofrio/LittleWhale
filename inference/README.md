@@ -63,3 +63,5 @@ cargo run --release --manifest-path inference/Cargo.toml --bin lwie -- /path/to/
 ```
 
 This command loads the model into GPU-visible memory. Run it only when the machine has a free inference window. For parity tests with an externally rendered prompt, use `--ids` with that exact token sequence. Successful output records input IDs, first generated ID and its decoded bytes when available.
+
+Use `--max-tokens N` to feed generated IDs back into the same Metal session until EOS or the limit (default 1, maximum 256). For a raw prompt using ASCII letters, spaces and commas, pass `--text` and quote the prompt so the shell preserves whitespace. For arbitrary prompts use `--ids` with precomputed IDs. No chat template is applied.
