@@ -104,3 +104,61 @@ const void *lwie_metal_pipeline(const void *raw_device, const void *raw_library,
 void lwie_metal_release(const void *object) {
     (void)(__bridge_transfer id)object;
 }
+
+// Resource creation and command submission are only called by an explicit
+// model load/step. Creating or compiling the bridge does not open a device.
+const void *lwie_metal_device(void) {
+    return (__bridge_retained const void *)MTLCreateSystemDefaultDevice();
+}
+
+size_t lwie_metal_max_buffer(const void *raw_device) {
+    return ((__bridge id<MTLDevice>)raw_device).maxBufferLength;
+}
+
+uint64_t lwie_metal_working_set(const void *raw_device) {
+    return ((__bridge id<MTLDevice>)raw_device).recommendedMaxWorkingSetSize;
+}
+
+const void *lwie_metal_queue(const void *raw_device) {
+    return (__bridge_retained const void *)[(__bridge id<MTLDevice>)raw_device newCommandQueue];
+}
+
+const void *lwie_metal_shared_buffer(const void *raw_device, size_t length) {
+    id<MTLDevice> device = (__bridge id<MTLDevice>)raw_device;
+    return (__bridge_retained const void *)[device newBufferWithLength:length
+                                                             options:MTLResourceStorageModeShared];
+}
+
+uint8_t *lwie_metal_buffer_range(const void *raw_buffer, size_t offset, size_t length) {
+    id<MTLBuffer> buffer = (__bridge id<MTLBuffer>)raw_buffer;
+    if (!buffer || offset > buffer.length || length > buffer.length - offset) return NULL;
+    uint8_t *contents = buffer.contents;
+    return contents ? contents + offset : NULL;
+}
+
+int lwie_metal_begin(const void *raw_queue, const void **command, const void **encoder) {
+    @autoreleasepool {
+        id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)raw_queue;
+        id<MTLCommandBuffer> cb = [queue commandBuffer];
+        id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeSerial];
+        if (!cb || !ce) return 1;
+        *command = (__bridge_retained const void *)cb;
+        *encoder = (__bridge_retained const void *)ce;
+        return 0;
+    }
+}
+
+void lwie_metal_end(const void *raw_encoder) {
+    [(__bridge id<MTLComputeCommandEncoder>)raw_encoder endEncoding];
+}
+
+int lwie_metal_submit(const void *raw_command, uint8_t *error, size_t capacity) {
+    @autoreleasepool {
+        id<MTLCommandBuffer> cb = (__bridge id<MTLCommandBuffer>)raw_command;
+        [cb commit];
+        [cb waitUntilCompleted];
+        if (cb.status == MTLCommandBufferStatusCompleted) return 0;
+        copy_error(error, capacity, cb.error.localizedDescription ?: @"Metal command did not complete");
+        return 1;
+    }
+}

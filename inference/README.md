@@ -53,3 +53,5 @@ The adapter builds one shader library and retains one pipeline per kernel during
 [Token embedding](src/embedding.metal) binds only the selected packed Q8_0 row and expands it directly into the GPU hidden vector. The token sequence then immediately starts the 32-layer hidden-vector schedule.
 
 [Greedy output selection](src/output.rs) projects the final vector over the vocabulary and reduces the scores to a single ID on the GPU. Ties go to the smallest token ID. The host does not need to copy back the logits.
+
+[The Apple Silicon resident session](src/native_model.rs) reads GGUF payload directly into shared buffers sized using the device's actual limits. It processes prompt IDs in order, sends the vocabulary projection only at the last position, and waits once to read the selected ID. This is the intended execution path; full-model execution remains unverified.

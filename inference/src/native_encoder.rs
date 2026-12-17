@@ -59,7 +59,7 @@ fn pipeline_index(kernel: Kernel) -> usize {
     }
 }
 
-struct OwnedMetal(*const c_void);
+pub(crate) struct OwnedMetal(pub(crate) *const c_void);
 
 impl Drop for OwnedMetal {
     fn drop(&mut self) {
@@ -117,7 +117,7 @@ impl Pipelines {
     }
 }
 
-fn setup_error(stage: &str, buffer: &[u8]) -> io::Error {
+pub(crate) fn setup_error(stage: &str, buffer: &[u8]) -> io::Error {
     let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
     let message = String::from_utf8_lossy(&buffer[..end]);
     io::Error::other(format!("{stage}: {message}"))
