@@ -15,6 +15,8 @@ pub struct Upload {
     pub source_offset: u64,
     pub byte_len: usize,
     pub split_ffn: bool,
+    #[cfg(feature = "ffn-down-tile")]
+    pub(crate) tile_down: bool,
 }
 
 pub enum BoundMixer {
@@ -89,7 +91,10 @@ impl Bindings {
             let byte_len = usize::try_from(item.len).map_err(|_| invalid_binding())?;
             let split_ffn = cfg!(feature = "split-ffn") &&
                 (tensor.name.ends_with(".ffn_gate.weight") || tensor.name.ends_with(".ffn_up.weight"));
-            Ok(Upload { destination: Slice { buffer, byte_offset }, source_offset: item.source, byte_len, split_ffn })
+            Ok(Upload { destination: Slice { buffer, byte_offset }, source_offset: item.source, byte_len, split_ffn,
+                #[cfg(feature = "ffn-down-tile")]
+                tile_down: crate::ffn::TILE_DOWN && tensor.name.ends_with(".ffn_down.weight"),
+            })
         };
         let resolve = |tensor: &Tensor| upload(tensor).map(|p| p.destination);
         let uploads = ordered.iter().map(|&tensor| upload(tensor)).collect::<io::Result<_>>()?;

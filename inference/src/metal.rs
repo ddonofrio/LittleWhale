@@ -103,6 +103,8 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     VocabExactSeed,
     #[cfg(feature = "vocab-prune")]
     VocabExactKept,
+    #[cfg(feature = "ffn-down-tile")]
+    FfnDownTile,
 }
 
 /// Adapter contract for a serial Metal compute encoder. Set only the supplied

@@ -7,6 +7,9 @@ use crate::{
     qwen35::{FFN, WIDTH},
 };
 
+#[cfg(feature = "ffn-down-tile")]
+pub(crate) const TILE_DOWN: bool = !cfg!(feature = "batch-verify");
+
 pub struct FfnDispatch {
     gate_up: Q8Dispatch,
     down: Q8Dispatch,
@@ -44,6 +47,12 @@ impl FfnDispatch {
             Some((4, &self.gate_up.params_bytes())),
         )?;
         encoder.buffer_barrier()?;
+        #[cfg(feature = "ffn-down-tile")]
+        if TILE_DOWN {
+            encoder.dispatch(Kernel::FfnDownTile, self.down.threadgroups / 4, self.down.threads_per_group,
+                &[weights.down, work.activated, work.projected], None)?;
+            return encoder.buffer_barrier();
+        }
         project_q8(encoder, &self.down, weights.down, work.activated, work.projected)?;
         encoder.buffer_barrier()
     }

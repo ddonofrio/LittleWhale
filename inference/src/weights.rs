@@ -105,3 +105,48 @@ mod tests {
         assert!(split_q8_planes(&source[..67], &mut dest[..67]).is_err());
     }
 }
+
+#[cfg(feature = "ffn-down-tile")]
+pub(crate) fn load_tiled_down(reader: &mut impl io::Read, dest: &mut [u8]) -> io::Result<()> {
+    tile_down(reader, dest, crate::qwen35::WIDTH as usize, crate::qwen35::FFN as usize / 32)
+}
+
+#[cfg(feature = "ffn-down-tile")]
+fn tile_down(reader: &mut impl io::Read, dest: &mut [u8], rows: usize, blocks: usize) -> io::Result<()> {
+    use crate::q8::{Q8_BYTES, Q8_VALUES};
+    if rows % 4 != 0 || dest.len() != rows * blocks * Q8_BYTES || blocks == 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid Q8_0 down projection shape"));
+    }
+    let (values, scales) = dest.split_at_mut(rows * blocks * Q8_VALUES);
+    let mut tile = vec![0; 4 * blocks * Q8_BYTES];
+    for g in 0..rows / 4 {
+        reader.read_exact(&mut tile)?;
+        for row in 0..4 {
+            for b in 0..blocks {
+                let src = (row * blocks + b) * Q8_BYTES;
+                let dst = (g * blocks + b) * 4 + row;
+                values[dst * Q8_VALUES..][..Q8_VALUES].copy_from_slice(&tile[src + 2..][..Q8_VALUES]);
+                scales[dst * 2..][..2].copy_from_slice(&tile[src..][..2]);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "ffn-down-tile"))]
+#[test]
+fn tiling_preserves_the_signed_bytes_and_scales_of_each_q8_row() {
+    let source: Vec<u8> = (0..8 * 3 * 34).map(|i| (i * 193) as u8).collect();
+    let mut dest = vec![0; source.len()];
+    tile_down(&mut &source[..], &mut dest, 8, 3).unwrap();
+    for row in 0..8 {
+        for b in 0..3 {
+            let at = (row * 3 + b) * 34;
+            let block = (row / 4 * 3 + b) * 4 + row % 4;
+            assert_eq!(dest[block * 32..][..32], source[at + 2..][..32]);
+            assert_eq!(dest[8 * 3 * 32 + block * 2..][..2], source[at..][..2]);
+        }
+    }
+    assert!(tile_down(&mut &source[..source.len()-1], &mut dest, 8, 3).is_err());
+    assert!(tile_down(&mut &source[..], &mut dest, 7, 3).is_err());
+}

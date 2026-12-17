@@ -13,3 +13,4 @@ batch-verify = []
 # A/B gate/up layout; the default build remains the control.
 split-ffn = []
 vocab-prune = []
+ffn-down-tile = []

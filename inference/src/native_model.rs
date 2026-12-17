@@ -77,6 +77,11 @@ impl NativeModel {
                 continue;
             }
             let dest = buffer_bytes(&mut buffers, item.destination, item.byte_len)?;
+            #[cfg(feature = "ffn-down-tile")]
+            if item.tile_down {
+                crate::weights::load_tiled_down(&mut reader, dest)?;
+                continue;
+            }
             if item.split_ffn {
                 packed_ffn.resize(item.byte_len, 0);
                 reader.read_exact(&mut packed_ffn)?;

@@ -12,9 +12,14 @@ struct Log {
 }
 
 impl Encoder for Log {
-    fn dispatch(&mut self, kernel: Kernel, _: u32, _: u32, buffers: &[Slice],
+    fn dispatch(&mut self, kernel: Kernel, _groups: u32, _threads: u32, buffers: &[Slice],
                 inline: Option<(usize, &[u8])>) -> io::Result<()> {
         self.kernels.push(kernel);
+        #[cfg(feature = "ffn-down-tile")]
+        if kernel == Kernel::FfnDownTile {
+            assert_eq!((_groups, _threads, buffers.len()), (256, 128, 3));
+            assert!(inline.is_none());
+        }
         if kernel == Kernel::ResidualRms {
             let (index, bytes) = inline.unwrap();
             assert_eq!(index, 4);
@@ -41,6 +46,8 @@ fn two_positions_cross_all_layers_and_end_at_output_norm() {
         assert_eq!(count(Kernel::DeltaStep), 24);
         assert_eq!(count(Kernel::Attention), 8);
         assert_eq!(count(Kernel::FfnGateUp), 32);
+        #[cfg(feature = "ffn-down-tile")]
+        assert_eq!(count(Kernel::FfnDownTile), if cfg!(feature = "batch-verify") { 0 } else { 32 });
         assert_eq!(log.kernels.first(), Some(&Kernel::ResidualRms));
         assert_eq!(log.kernels.last(), Some(&Kernel::ResidualRms));
         assert_eq!(log.rms[0].0, model.layers()[0].norm);

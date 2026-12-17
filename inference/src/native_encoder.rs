@@ -66,6 +66,8 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_vocab_exact_seed", "", 128),
     #[cfg(feature = "vocab-prune")]
     ("lwie_vocab_exact_kept", "", 128),
+    #[cfg(feature = "ffn-down-tile")]
+    ("lwie_ffn_down_tile", include_str!("ffn_down_tile.metal"), 128),
 ];
 
 #[cfg(feature = "vocab-prune")]
@@ -111,6 +113,8 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::VocabExactSeed => VOCAB_PIPELINE_BASE + 4,
         #[cfg(feature = "vocab-prune")]
         Kernel::VocabExactKept => VOCAB_PIPELINE_BASE + 5,
+        #[cfg(feature = "ffn-down-tile")]
+        Kernel::FfnDownTile => PIPELINE_SPECS.len() - 1,
     }
 }
 
