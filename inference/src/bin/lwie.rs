@@ -39,6 +39,8 @@ mod apple {
         let mut generated = Vec::with_capacity(max);
         let mut bytes = Vec::new();
         let mut id = model.greedy(ids)?;
+        let first = started.elapsed();
+        let decode_started = Instant::now();
         for step in 0..max {
             generated.push(id);
             if id == tokenizer.eos() { break; }
@@ -48,6 +50,7 @@ mod apple {
             }
             if step + 1 < max { id = model.greedy(&[id])?; }
         }
+        let decode = decode_started.elapsed();
         let decoded = String::from_utf8_lossy(&bytes);
         if verbose {
             if max == 1 { println!("output_id={}", generated[0]); }
@@ -58,6 +61,8 @@ mod apple {
         } else {
             println!("{decoded}");
         }
+        eprintln!("first_token_ms={:.1} decode_ms={:.1} decode_tokens={}",
+            first.as_secs_f64()*1000.0, decode.as_secs_f64()*1000.0, generated.len().saturating_sub(1));
         eprintln!("generation_ms={:.1} tokens={}", started.elapsed().as_secs_f64()*1000.0, generated.len());
         Ok(())
     }

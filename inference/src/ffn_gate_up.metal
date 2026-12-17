@@ -3,13 +3,9 @@ using namespace metal;
 
 struct LwieFfnParams { uint rows; uint blocks; };
 
-inline float lwie_ffn_q8_scale(device const uchar *block, uint lane) {
-    float scale = 0.0f;
-    if (lane == 0) {
-        const ushort raw = ushort(ushort(block[0]) | (ushort(block[1]) << 8));
-        scale = float(as_type<half>(raw));
-    }
-    return simd_broadcast(scale, 0);
+inline float lwie_ffn_q8_scale(device const uchar *block) {
+    const ushort raw = ushort(ushort(block[0]) | (ushort(block[1]) << 8));
+    return float(as_type<half>(raw));
 }
 
 // A SIMD32 computes one gate/up row pair. Read each activation once per
@@ -28,15 +24,20 @@ kernel void lwie_ffn_gate_up(
     if (row >= params.rows) return;
     const ulong base = ulong(row) * ulong(params.blocks) * 34;
     float g = 0.0f, u = 0.0f;
-    for (uint block = 0; block < params.blocks; ++block) {
+    const uint chunk = (lane & 3u) * 8;
+    for (uint block = lane >> 2; block < params.blocks; block += 8) {
         const ulong offset = base + ulong(block) * 34;
         device const uchar *g_block = gate + offset;
         device const uchar *u_block = up + offset;
-        const float x = input[ulong(block) * 32 + lane];
-        const float g_scale = lwie_ffn_q8_scale(g_block, lane);
-        const float u_scale = lwie_ffn_q8_scale(u_block, lane);
-        g = fma(float(as_type<char>(g_block[2 + lane])) * g_scale, x, g);
-        u = fma(float(as_type<char>(u_block[2 + lane])) * u_scale, x, u);
+        float g_local = 0.0f, u_local = 0.0f;
+        #pragma unroll
+        for (uint i = 0; i < 8; ++i) {
+            const float x = input[ulong(block) * 32 + chunk + i];
+            g_local = fma(float(as_type<char>(g_block[2 + chunk + i])), x, g_local);
+            u_local = fma(float(as_type<char>(u_block[2 + chunk + i])), x, u_local);
+        }
+        g = fma(g_local, lwie_ffn_q8_scale(g_block), g);
+        u = fma(u_local, lwie_ffn_q8_scale(u_block), u);
     }
     const float g_dot = simd_sum(g), u_dot = simd_sum(u);
     if (lane == 0) {
