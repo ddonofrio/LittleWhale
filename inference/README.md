@@ -7,3 +7,5 @@ Run the synthetic reader fixtures with `cargo test --manifest-path inference/Car
 The byte-BPE core encodes individual pre-tokenized pieces and decodes each ordinary token to bytes. Qwen text segmentation, prompt formatting, weight loading and Metal execution are not implemented.
 
 The [model binder](src/qwen35.rs) verifies the target embedding, output head and 32 layer layouts without opening tensor data.
+
+The [scalar Q8_0 reference](src/q8.rs) decodes a packed row and computes its dot product for correctness checks. It is not the Metal inference path.
