@@ -39,3 +39,5 @@ The [two-token attention fixture](tests/attention_chain_metal.swift) checks dist
 The [Apple Silicon encoder adapter](src/native_encoder.rs) translates those schedules into Metal API calls through a [thin Objective-C bridge](src/native_encoder.m). It borrows prebuilt pipelines and buffers without submitting or waiting on the CPU. The model runner must still create those resources and own the command buffer.
 
 The adapter builds one shader library and retains one pipeline per kernel during setup. A failed initialization reports the missing shader or Metal compiler diagnostic and releases any pipelines already created. No pipeline compilation occurs in the token path.
+
+[The decode workspace planner](src/decode_workspace.rs) keeps state and caches separate for each layer while reusing mixer scratch across all layers. Reset clears the recurrent state and convolution history; each causal KV slot is written before it is read. The plan describes ranges only and allocates no Metal resources.
