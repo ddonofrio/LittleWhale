@@ -20,9 +20,10 @@ test("glob or grep mounts tool-fs-search, and no tool-fs when no fs tool is aske
   assert.deepEqual(out.preset, [{ id: "tool-fs-search", name: "@deepseek-ai/dsh-tool-fs-search", config: { sampleOverCapGlobResults: false } }]);
 });
 
-test("grep mounts the root plugin that answers a search with no file to search, and glob alone does not", () => {
+test("glob or grep mounts the root plugin that keeps a listing to the project and answers a search with no file to search", () => {
   assert.deepEqual(files.compile({ tools: ["grep"] }).root, [{ id: "littlewhale-files", name: PLUGIN }]);
-  assert.equal(files.compile({ tools: ["glob"] }).root, undefined);
+  assert.deepEqual(files.compile({ tools: ["glob"] }).root, [{ id: "littlewhale-files", name: PLUGIN }]);
+  assert.equal(files.compile({ tools: ["read", "write"] }).root, undefined);
 });
 
 test("ask_user_question needs a client that answers questions", () => {

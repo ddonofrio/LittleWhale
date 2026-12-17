@@ -73,3 +73,5 @@ Some tools need more than being listed in an agent:
 - the five tools a [Kanban board](boards.md) gives its teams (`board_read`, `ticket_create`, `ticket_note`, `ticket_finish`, `ticket_ask`) are not in the library and are in no agent's list: the board gives them to the lead of each team it calls, for the ticket it called it on.
 
 A tool that cannot be offered in a run is left out, and the run's journal says which and why.
+
+What LittleWhale keeps inside an agent's folder, the `.littlewhale` folder (the home and temporary folder of the commands the agent runs, LittleWhale's own records), is not your project's: `glob` never lists it, so its list and its limit of 100 paths cover your project's files only.

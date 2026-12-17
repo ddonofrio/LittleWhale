@@ -19,10 +19,10 @@ agents: [{ id: "writer", tools: ["read", "write", "edit", "glob", "grep"], … }
 | `write` | `file_path`, `content` | `valid`, `boundary`, `live` |
 | `edit` | `file_path`, `old_string`, `new_string`, `replace_all` | `valid` |
 | `apply_patch` | `input`: a patch with `*** Add File:`, `*** Update File:`, `*** Delete File:`, `*** Move to:` | `valid` |
-| `glob` | `pattern`, `path` | `valid`, `empty` |
+| `glob` | `pattern`, `path` | `valid`, `empty`, `engine-folder` |
 | `grep` | `pattern`, `path`, `include` | `valid`, `empty`, `failure` |
 
-`boundary` is tested for one reading and one writing tool; the environment feature's tests cover the rule for each value of `outside`. `invalid-arguments` and `limits` are DeepSeek Harness's own behavior and get classes when a feature changes them.
+`engine-folder` is a listing in a folder that holds a `.littlewhale` folder, at its top or deeper, or kept under one. `boundary` is tested for one reading and one writing tool; the environment feature's tests cover the rule for each value of `outside`. `invalid-arguments` and `limits` are DeepSeek Harness's own behavior and get classes when a feature changes them.
 
 ## How it works
 
@@ -30,7 +30,9 @@ agents: [{ id: "writer", tools: ["read", "write", "edit", "glob", "grep"], … }
 
 What a `write` or an `edit` may do from what the agent's session has read is the [read-before-edit](../../features/read-before-edit/README.md) feature's: it is that feature that lets a `write` create again a file the agent read and then removed, since a whole-file write over nothing has nothing to lose.
 
-A search that ran over no file has succeeded. `tool-fs-search` answers it as ripgrep ends it: with an explicit `path`, ripgrep exits 1 and the result is `No matches found`; with no `path`, ripgrep prints "No files were searched" and exits 2, the status of every error, and the tool fails with `grep search failed (exit 2)`. So, for an agent with `grep`, the family mounts a root plugin, [`plugin.mjs`](plugin.mjs) (`littlewhale-files`). When a grep call found no match or failed with `SEARCH_FAILED`, it runs ripgrep's `--files` with the call's `include` and `path`, in the agent's working directory, and reads only its exit status ([`search.mjs`](search.mjs)): 1, no file listed, makes the call a success with no match (`tools/execute`) whose result says so (`tools/post-execute`):
+What LittleWhale keeps inside an agent's folder, the `.littlewhale` folder, is not the project's: it holds the private home and temp given to the processes an agent starts ([process-environment](../../features/process-environment/README.md), [os-sandbox](../../features/os-sandbox/README.md)), and LittleWhale's own records. `glob` runs ripgrep with `--no-ignore --hidden` and leaves out only version-control folders, so it would list npm's logs and Node's compile cache as the project's files, and, ordered by modification time and cut at 100 paths, let them take the project's places. So the family mounts a root plugin, [`plugin.mjs`](plugin.mjs) (`littlewhale-files`), for an agent with `glob` or `grep`. When a glob call's value lists a path in a `.littlewhale` folder inside the folder searched ([`listing.mjs`](listing.mjs), the folder name being the pull-request tools' `ENGINE_FOLDER`), it returns from `tools/execute` the value without those paths, in the same order; the tool pipeline renders it again through `glob`'s own output contract, and `glob`'s own post-execute saves the complete list when the rest is past the cap. The model reads what the call would give if the folder were not there: the same order, the cap counted over the project's files, `No files found` when only the folder matched, and nothing of it when the call's own `path` points inside it. The folders above the search do not count: they are where the agent's folder itself is kept, and LittleWhale's home is a `.littlewhale` folder too, so a path listed outside the working directory, which `glob` gives absolute, is judged by its folders below the call's `path`. A listing with no such path is left as the tool gave it. Nothing is refused, and no other tool is touched.
+
+A search that ran over no file has succeeded. `tool-fs-search` answers it as ripgrep ends it: with an explicit `path`, ripgrep exits 1 and the result is `No matches found`; with no `path`, ripgrep prints "No files were searched" and exits 2, the status of every error, and the tool fails with `grep search failed (exit 2)`. So the same root plugin, for an agent with `grep`, looks again: when a grep call found no match or failed with `SEARCH_FAILED`, it runs ripgrep's `--files` with the call's `include` and `path`, in the agent's working directory, and reads only its exit status ([`search.mjs`](search.mjs)): 1, no file listed, makes the call a success with no match (`tools/execute`) whose result says so (`tools/post-execute`):
 
 - with a filter: `No file in the folder matches the filter "*.{html,js,ts}", so nothing was searched (hidden and git-ignored files are skipped).`, naming the `path` in place of "the folder" when one was given;
 - without one: `There is no file to search in the folder (hidden and git-ignored files are skipped).`
@@ -45,4 +47,6 @@ The tools are DeepSeek Harness's (MIT), mounted as LittleWhale's `web/runtime/ds
 
 - Only `write` has a live test.
 - The listing that tells a search with no file from a failed one costs one more ripgrep run, only for a grep call that found nothing; it stops at the first file listed.
+- `glob` still walks the `.littlewhale` folder and drops its paths afterwards, so they share the tool's 20 MB raw-output budget and its time-out with the project's; a folder whose plumbing alone passed them would fail the call. Leaving it out costs no extra ripgrep run.
+- `glob`'s description, DeepSeek Harness's, says it lists hidden and ignored files; that holds for the project's files, and the `.littlewhale` folder is the one hidden folder it leaves out besides version control's.
 - `glob` and `grep` come together: mounting `tool-fs-search` registers both, and the surface hides the one the agent lacks.
