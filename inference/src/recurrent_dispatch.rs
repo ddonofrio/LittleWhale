@@ -40,6 +40,7 @@ pub struct Workspace {
 pub struct RecurrentDispatch {
     qkv: Q8Dispatch,
     square: Q8Dispatch,
+    #[cfg(not(feature = "recurrent-gates-fused"))]
     rank: Q8Dispatch,
     capacity: usize,
     epsilon_bytes: [u8; 4],
@@ -54,6 +55,7 @@ impl RecurrentDispatch {
         Ok(Self {
             qkv: Q8Dispatch::new(RECURRENT_QKV as usize, width)?,
             square: Q8Dispatch::new(width, width)?,
+            #[cfg(not(feature = "recurrent-gates-fused"))]
             rank: Q8Dispatch::new(RECURRENT_RANK as usize, width)?,
             capacity,
             epsilon_bytes: epsilon.to_le_bytes(),
@@ -70,8 +72,16 @@ impl RecurrentDispatch {
         }
         project_q8(encoder, &self.qkv, weights.qkv, work.input, work.qkv)?;
         project_q8(encoder, &self.square, weights.z, work.input, work.z)?;
-        project_q8(encoder, &self.rank, weights.alpha, work.input, work.alpha)?;
-        project_q8(encoder, &self.rank, weights.beta, work.input, work.beta)?;
+        #[cfg(feature = "recurrent-gates-fused")]
+        encoder.dispatch(
+            Kernel::RecurrentGatePair, (RECURRENT_RANK / 2) as u32, 128,
+            &[weights.alpha, weights.beta, work.input, work.alpha, work.beta], None,
+        )?;
+        #[cfg(not(feature = "recurrent-gates-fused"))]
+        {
+            project_q8(encoder, &self.rank, weights.alpha, work.input, work.alpha)?;
+            project_q8(encoder, &self.rank, weights.beta, work.input, work.beta)?;
+        }
         encoder.buffer_barrier()?;
         self.mix_projected(encoder, weights, work, position)?;
         project_q8(encoder, &self.square, weights.output, work.mixed, work.output)?;

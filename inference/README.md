@@ -86,6 +86,10 @@ The combined build measured **32.97 tokens/s** versus **32.85 tokens/s** with ju
 
 The build uses the same GGUF and Q8_0 precision. These features remain opt-in. Leave out `batch-verify` to reproduce the measured combination: when enabled, it uses the packed vocabulary and FFN-down projections for full-logit verification.
 
+### Optional recurrent gate fusion
+
+Add `recurrent-gates-fused` to use one [Metal dispatch](src/recurrent_gate_pair.metal) for the independent alpha and beta projections instead of two. This avoids 24 launches per generated token without repacking weights or changing the Q8_0 arithmetic. It stays off by default.
+
 ### Optional shared K/V cache reads
 
 Add `kv-shared` to the Cargo feature list to enable the [shared-cache attention kernel](src/attention_shared.metal). Four query heads reuse each 16-token K/V tile in threadgroup memory. The cache stays FP32 and per-head reduction order is unchanged. Set `LWIE_KV_SHARING` when launching the console:

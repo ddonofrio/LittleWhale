@@ -70,6 +70,8 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_ffn_down_tile", include_str!("ffn_down_tile.metal"), 128),
     #[cfg(feature = "kv-shared")]
     ("lwie_attention_shared", include_str!("attention_shared.metal"), 128),
+    #[cfg(feature = "recurrent-gates-fused")]
+    ("lwie_recurrent_gate_pair", include_str!("recurrent_gate_pair.metal"), 128),
 ];
 
 #[cfg(feature = "vocab-prune")]
@@ -116,9 +118,11 @@ fn pipeline_index(kernel: Kernel) -> usize {
         #[cfg(feature = "vocab-prune")]
         Kernel::VocabExactKept => VOCAB_PIPELINE_BASE + 5,
         #[cfg(feature = "ffn-down-tile")]
-        Kernel::FfnDownTile => PIPELINE_SPECS.len() - 1 - usize::from(cfg!(feature = "kv-shared")),
+        Kernel::FfnDownTile => PIPELINE_SPECS.len() - 1 - usize::from(cfg!(feature = "kv-shared")) - usize::from(cfg!(feature = "recurrent-gates-fused")),
         #[cfg(feature = "kv-shared")]
-        Kernel::AttentionShared => PIPELINE_SPECS.len() - 1,
+        Kernel::AttentionShared => PIPELINE_SPECS.len() - 1 - usize::from(cfg!(feature = "recurrent-gates-fused")),
+        #[cfg(feature = "recurrent-gates-fused")]
+        Kernel::RecurrentGatePair => PIPELINE_SPECS.len() - 1,
     }
 }
 

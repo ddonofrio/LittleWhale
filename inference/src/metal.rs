@@ -107,6 +107,8 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     FfnDownTile,
     #[cfg(feature = "kv-shared")]
     AttentionShared,
+    #[cfg(feature = "recurrent-gates-fused")]
+    RecurrentGatePair,
 }
 
 /// Adapter contract for a serial Metal compute encoder. Set only the supplied

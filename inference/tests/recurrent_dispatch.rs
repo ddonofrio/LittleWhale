@@ -59,8 +59,12 @@ fn five_tokens_reuse_state_and_temporaries_and_wrap_the_raw_history() {
         assert_eq!(&log.calls[start..], &[
             Dispatch(Q8MatVec, 2048, 128, vec![buf(1), buf(10), buf(11)], params(8192)),
             Dispatch(Q8MatVec, 1024, 128, vec![buf(2), buf(10), buf(12)], params(4096)),
+            #[cfg(not(feature = "recurrent-gates-fused"))]
             Dispatch(Q8MatVec, 8, 128, vec![buf(3), buf(10), buf(13)], params(32)),
+            #[cfg(not(feature = "recurrent-gates-fused"))]
             Dispatch(Q8MatVec, 8, 128, vec![buf(4), buf(10), buf(14)], params(32)),
+            #[cfg(feature = "recurrent-gates-fused")]
+            Dispatch(Kernel::RecurrentGatePair, 16, 128, vec![buf(3), buf(4), buf(10), buf(13), buf(14)], None),
             Barrier,
             Dispatch(Convolution, 64, 128, vec![buf(11), buf(15), buf(5)],
                      Some((3, slot.to_le_bytes().to_vec()))),
