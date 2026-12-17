@@ -327,6 +327,7 @@ test("the adjuster's prompt sends to version/README.md for the levers and to wan
   assert.match(text, /reasoning/);
   assert.match(text, /removing text/i);
   assert.match(text, /one change aimed at one cause/i);
+  assert.match(text, /whether the model did what the change asked/, "a change not kept is read for whether it was followed");
   for (const lever of ["whole workflow", "its nodes and arrows", "any agent's prompt", "tool", "option of a harness", "who may launch whom", "adding or removing an agent, a swarm or a node", "splitting an agent or a node in two", "rewiring the arrows", "reminder", "made to the model's measure", "anything else"]) assert.ok(text.includes(lever), `its power reaches ${lever}`);
 });
 

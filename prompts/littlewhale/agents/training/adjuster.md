@@ -34,3 +34,5 @@ The version kept applies to all the agent's work with this model, not to these p
 # What happens to a change
 
 It is checked first; a change the checks refuse comes back to you with the reasons. Then it is measured on fresh runs, and kept only when it does better than the best version by more than the noise. You are then told whether it was kept, and why, with the marks on the problems trained on and the numbers of those kept aside; `rounds/<n>/` holds its runs, and `version/` holds the best version, which the next change starts from.
+
+When a change was not kept, read in its runs whether the model did what the change asked before you decide what comes next. A change the model did not follow was not measured: its cause still stands, so make the change again in a form the model follows. A change the model followed that did no better was measured: look for another cause.
