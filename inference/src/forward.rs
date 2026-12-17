@@ -8,13 +8,14 @@ use crate::{
     metal::Encoder,
     model_bindings::{Bindings, BoundMixer},
     recurrent_dispatch::RecurrentDispatch,
-    embedding, residual_rms,
+    embedding, output::OutputDispatch, residual_rms,
 };
 
 pub struct DecodeDispatch {
     attention: AttentionDispatch,
     recurrent: RecurrentDispatch,
     ffn: FfnDispatch,
+    output: OutputDispatch,
     capacity: usize,
     epsilon: f32,
 }
@@ -26,8 +27,17 @@ impl DecodeDispatch {
             attention: AttentionDispatch::new(capacity, epsilon)?,
             recurrent: RecurrentDispatch::new(capacity, epsilon)?,
             ffn: FfnDispatch::new()?,
+            output: OutputDispatch::new()?,
             capacity, epsilon,
         })
+    }
+
+    /// Enqueue one token and select the next ID without a logits readback.
+    pub fn encode_greedy(
+        &self, encoder: &mut impl Encoder, bindings: &Bindings, position: usize, token: u32,
+    ) -> io::Result<()> {
+        self.encode_token(encoder, bindings, position, token)?;
+        self.output.encode(encoder, bindings.output, &bindings.workspace.output())
     }
 
     pub fn encode_token(

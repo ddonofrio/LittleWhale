@@ -51,3 +51,5 @@ The adapter builds one shader library and retains one pipeline per kernel during
 [The hidden-vector forward schedule](src/forward.rs) encodes all 32 layers and the final normalization using an input embedding already in the hidden range. Its recording fixture checks two positions across all layers; embedding lookup, logits and command submission are separate.
 
 [Token embedding](src/embedding.metal) binds only the selected packed Q8_0 row and expands it directly into the GPU hidden vector. The token sequence then immediately starts the 32-layer hidden-vector schedule.
+
+[Greedy output selection](src/output.rs) projects the final vector over the vocabulary and reduces the scores to a single ID on the GPU. Ties go to the smallest token ID. The host does not need to copy back the logits.

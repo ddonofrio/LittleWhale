@@ -3,10 +3,10 @@
 
 use std::{io, mem::size_of};
 use crate::{
-    attention_dispatch, recurrent_dispatch, ffn,
+    attention_dispatch, recurrent_dispatch, ffn, output,
     attention_inputs::{KvSlot, KV_SLOT_BYTES, ROTARY_PAIRS},
     metal::Slice,
-    qwen35::{FFN, LAYERS, RECURRENT_HEAD, RECURRENT_QKV, RECURRENT_RANK, WIDTH},
+    qwen35::{FFN, LAYERS, RECURRENT_HEAD, RECURRENT_QKV, RECURRENT_RANK, VOCABULARY, WIDTH},
 };
 
 const ALIGNMENT: usize = 256;
@@ -44,6 +44,9 @@ pub struct DecodeWorkspace {
     mixed: Range,
     projected: Range,
     rotation: Range,
+    logits: Range,
+    tiles: Range,
+    token: Range,
 }
 
 struct Arena {
@@ -95,6 +98,9 @@ impl DecodeWorkspace {
         let mixed = arena.place((FFN as usize * FLOAT_BYTES).max(WIDTH_BYTES))?;
         let projected = arena.place(WIDTH_BYTES)?;
         let rotation = arena.place(rotation_bytes)?;
+        let logits = arena.place(VOCABULARY as usize * FLOAT_BYTES)?;
+        let tiles = arena.place(output::TILES * 2 * FLOAT_BYTES)?;
+        let token = arena.place(size_of::<u32>())?;
 
         let mut layers = Vec::with_capacity(LAYERS);
         for layer in 0..LAYERS {
@@ -107,7 +113,7 @@ impl DecodeWorkspace {
         let persistent = layers.try_into().map_err(|_| invalid())?;
         Ok(Self {
             lengths: arena.lengths, capacity, hidden, persistent, normalized, query_or_qkv, z, alpha, beta,
-            gates, mixed, projected, rotation,
+            gates, mixed, projected, rotation, logits, tiles, token,
         })
     }
 
@@ -124,6 +130,15 @@ impl DecodeWorkspace {
             Persistent::Recurrent { history, state } => Some([history, state]),
             Persistent::Attention { .. } => None,
         }).flatten()
+    }
+
+    pub fn output(&self) -> output::Workspace {
+        output::Workspace {
+            normalized: self.normalized.start,
+            logits: self.logits.start,
+            tiles: self.tiles.start,
+            token: self.token.start,
+        }
     }
 
     pub fn ffn(&self) -> ffn::Workspace {

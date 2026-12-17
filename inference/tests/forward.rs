@@ -70,3 +70,14 @@ fn token_entry_places_embedding_before_the_hidden_schedule() {
     dispatch.encode_token(&mut log, &model, 0, 123).unwrap();
     assert_eq!(&log.kernels[..2], &[Kernel::Embedding, Kernel::ResidualRms]);
 }
+
+#[test]
+fn greedy_pass_projects_then_reduces_the_vocabulary_to_one_id() {
+    let model = Bindings::new(&fixture::directory(), 3, 2 * 1024 * 1024 * 1024).unwrap();
+    let dispatch = DecodeDispatch::new(&model, 1e-6).unwrap();
+    let mut log = Log::default();
+    dispatch.encode_greedy(&mut log, &model, 0, 123).unwrap();
+    assert_eq!(&log.kernels[log.kernels.len()-4..], &[
+        Kernel::ResidualRms, Kernel::Q8MatVec, Kernel::ArgmaxTiles, Kernel::ArgmaxFinal,
+    ]);
+}

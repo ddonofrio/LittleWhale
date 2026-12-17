@@ -23,3 +23,4 @@ pub mod residual_rms;
 pub mod ffn;
 pub mod forward;
 pub mod embedding;
+pub mod output;
