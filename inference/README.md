@@ -56,12 +56,10 @@ The adapter builds one shader library and retains one pipeline per kernel during
 
 [The Apple Silicon resident session](src/native_model.rs) reads GGUF payload directly into shared buffers sized using the device's actual limits. It processes prompt IDs in order, sends the vocabulary projection only at the last position, and waits once to read the selected ID. This is the intended execution path; full-model execution remains unverified.
 
-On Apple Silicon, the [first-token console](src/bin/lwie.rs) accepts one plain ASCII word (one Qwen pre-tokenizer segment) or explicit token IDs. It does not insert a chat template or BOS:
+On Apple Silicon, the [console](src/bin/lwie.rs) accepts a token limit followed by a raw Unicode prompt. Quote the prompt to preserve whitespace; no chat template or BOS is inserted.
 
 ```sh
-cargo run --release --manifest-path inference/Cargo.toml --bin lwie -- /path/to/omnicoder-9b-q8_0.gguf --word hello
+cargo run --release --manifest-path inference/Cargo.toml --bin lwie -- /path/to/omnicoder-9b-q8_0.gguf 10 "En un lugar de la mancha, de cuyo nombre no "
 ```
 
-This command loads the model into GPU-visible memory. Run it only when the machine has a free inference window. For parity tests with an externally rendered prompt, use `--ids` with that exact token sequence. Successful output records input IDs, first generated ID and its decoded bytes when available.
-
-Use `--max-tokens N` to feed generated IDs back into the same Metal session until EOS or the limit (default 1, maximum 256). For a raw prompt using ASCII letters, spaces and commas, pass `--text` and quote the prompt so the shell preserves whitespace. For arbitrary prompts use `--ids` with precomputed IDs. No chat template is applied.
+Replace the count and prompt with `--interactive` to load the model once. At the `louie>` prompt, enter `N TEXT` for each independent request. The session keeps weights and pipelines, resets the model state between requests and releases memory on `/exit` or EOF. The interactive context is capped at 2,048 consumed tokens; the output cap is 256. The executable also accepts `--ids` for exact token sequences.

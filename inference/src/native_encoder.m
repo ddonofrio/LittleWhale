@@ -162,3 +162,25 @@ int lwie_metal_submit(const void *raw_command, uint8_t *error, size_t capacity) 
         return 1;
     }
 }
+
+// Return contiguous ICU match ends in UTF-16 code units.
+size_t lwie_qwen_piece_ends(const uint8_t *bytes, size_t length, size_t *ends, size_t capacity) {
+    @autoreleasepool {
+        NSString *text = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+        NSRegularExpression *regex = [NSRegularExpression
+            regularExpressionWithPattern:@"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?[\\p{L}\\p{M}]+|\\p{N}| ?[^\\s\\p{L}\\p{M}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
+            options:0 error:NULL];
+        if (!text || !regex) return SIZE_MAX;
+        NSArray<NSTextCheckingResult *> *matches = [regex matchesInString:text options:0
+                                                                    range:NSMakeRange(0, text.length)];
+        if (matches.count > capacity) return SIZE_MAX;
+        size_t used = 0, end = 0;
+        for (NSTextCheckingResult *match in matches) {
+            NSRange range = match.range;
+            if (range.location != end || !range.length) return SIZE_MAX;
+            end = NSMaxRange(range);
+            ends[used++] = end;
+        }
+        return end == text.length ? used : SIZE_MAX;
+    }
+}
