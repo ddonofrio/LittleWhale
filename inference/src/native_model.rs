@@ -274,8 +274,8 @@ mod batch_verification {
         let len=file.metadata().unwrap().len();
         let mut model=NativeModel::load(BufReader::new(file),len,32).unwrap();
         let prompt=[1642,632,32779,401,1147,855,6245,11,401,185523,12371,874,220];
-        let candidates=[88557,175891,71349,11];
-        for n in [2,4] {
+        let candidates=[88557,175891,71349,11,874,6185,40437,27801];
+        for n in [2,4,8] {
             model.reset().unwrap();
             assert_eq!(model.greedy(&prompt).unwrap(),88557);
             let mut ids=Vec::new();
@@ -340,6 +340,117 @@ mod batch_verification {
             let later=snapshot(&mut model,prompt.len()+keep+1);
             let later_max=expected_later.iter().zip(&later).map(|(a,b)|max_diff(a,b)).fold(0.,f32::max);
             println!("keep={keep} verified_next={next} after_correction={after_correction} max_state_delta={max} max_later_delta={later_max}");
+        }
+    }
+
+    /// A fast local lookup only: no extra model, no access to future output.
+    /// Search longest recent suffix whose earlier occurrence has three followers.
+    fn lookup(history: &[u32], anchor: u32) -> Option<[u32;4]> {
+        for len in (2..=6.min(history.len()+1)).rev() {
+            if history.len()<len+3 { continue; }
+            let suffix=&history[history.len()+1-len..];
+            for index in (0..=history.len()-len-3).rev() {
+                if history[index..index+len-1]==*suffix && history[index+len-1]==anchor {
+                    return Some([anchor,history[index+len],history[index+len+1],history[index+len+2]]);
+                }
+            }
+        }
+        None
+    }
+
+    struct ResidentTrial {
+        scratch: BatchScratch,
+        checkpoint: Checkpoints,
+        handles: Vec<*const c_void>,
+        buffers: Vec<OwnedMetal>,
+        dispatch: BatchDispatch,
+    }
+
+    impl ResidentTrial {
+        fn new(model: &NativeModel, n:usize) -> Self {
+            let scratch=BatchScratch::new(model.handles.len(),n).unwrap();
+            let checkpoint=Checkpoints::new(model.handles.len()+1,n).unwrap();
+            let mut handles=model.handles.clone();
+            let mut buffers=Vec::new();
+            for len in [scratch.byte_len,checkpoint.byte_len()] {
+                assert!(len<=unsafe{lwie_metal_max_buffer(model.device.0)});
+                let buffer=object(unsafe{lwie_metal_shared_buffer(model.device.0,len)},"No resident trial buffer").unwrap();
+                handles.push(buffer.0);
+                buffers.push(buffer);
+            }
+            let dispatch=BatchDispatch::new(model.bindings.workspace.capacity(),1e-6).unwrap();
+            Self{scratch,checkpoint,handles,buffers,dispatch}
+        }
+
+        fn verify(&mut self, model:&mut NativeModel, ids:&[u32]) -> Accepted {
+            let command=Pending::begin(&model.queue).unwrap();
+            let mut e=unsafe{MetalEncoder::new(command.encoder.0,&model.pipelines,&self.handles).unwrap()};
+            self.dispatch.encode(&mut e,&model.bindings,&self.scratch,model.position,ids,Some(&self.checkpoint)).unwrap();
+            command.finish().unwrap();
+            let mut out=vec![0;ids.len()];
+            for (i,dest) in out.iter_mut().enumerate() {
+                let v=self.scratch.token(i);
+                let bytes=buffer_bytes(&mut self.buffers,Slice{buffer:0,..v},4).unwrap();
+                *dest=u32::from_le_bytes(bytes.try_into().unwrap());
+            }
+            let verdict=agreement(ids[0],ids,&out).unwrap();
+            if verdict.keep<4 {
+                let restore=Pending::begin(&model.queue).unwrap();
+                let mut e=unsafe{MetalEncoder::new(restore.encoder.0,&model.pipelines,&self.handles).unwrap()};
+                self.checkpoint.restore(&mut e,&model.bindings,verdict.keep).unwrap();
+                restore.finish().unwrap();
+            }
+            model.position+=verdict.keep;
+            verdict
+        }
+    }
+
+    #[test]
+    #[ignore = "loads the full model; diagnostic for acceptance and generation throughput"]
+    fn measure_accepted_quijote_tokens_against_sequential() {
+        let file=File::open(env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0")).unwrap();
+        let len=file.metadata().unwrap().len();
+        let mut model=NativeModel::load(BufReader::new(file),len,128).unwrap();
+        let prompt=[1642,632,32779,401,1147,855,6245,11,401,185523,12371,874,220];
+        let first=model.greedy(&prompt).unwrap();
+        let mut reference=vec![first];
+        let begin=Instant::now();
+        for _ in 1..100 { reference.push(model.greedy(&[reference[reference.len()-1]]).unwrap()); }
+        let base=begin.elapsed().as_secs_f64();
+        println!("sequential: generated=100 decode_ms={:.2} tok_s={:.2}",base*1000.,99./base);
+        for (mode,n) in [("oracle_4",4),("oracle_8",8),("real_lookup",4)] {
+            let mut trial=ResidentTrial::new(&model,n);
+            model.reset().unwrap();
+            let mut next=model.greedy(&prompt).unwrap();
+            let mut emitted=Vec::new();
+            let mut history=prompt.to_vec();
+            let (mut batches,mut guesses,mut accepted,mut restores)=(0,0,0,0);
+            let start=Instant::now();
+            while emitted.len()<100 {
+                let remaining=100-emitted.len();
+                if remaining==1 {emitted.push(next);break;}
+                let candidates = if remaining <= n {None} else if mode.starts_with("oracle") {
+                    // Ideal-candidate control. The real proposer never sees this.
+                    Some(reference[emitted.len()..emitted.len()+n].to_vec())
+                } else {lookup(&history,next).map(|ids| ids.to_vec())};
+                if let Some(ids)=candidates {
+                    assert_eq!(ids[0],next);
+                    let verdict=trial.verify(&mut model,&ids);
+                    batches+=1; guesses+=n-1; accepted+=verdict.keep-1;
+                    restores+=usize::from(verdict.keep<n);
+                    emitted.extend_from_slice(&ids[..verdict.keep]);
+                    history.extend_from_slice(&ids[..verdict.keep]);
+                    next=verdict.next;
+                } else {
+                    emitted.push(next);
+                    history.push(next);
+                    next=model.greedy(&[next]).unwrap();
+                }
+            }
+            let sec=start.elapsed().as_secs_f64();
+            assert_eq!(reference,emitted);
+            println!("{mode}: generated=100 batches={batches} guessed={guesses} accepted={accepted} restores={restores} decode_ms={:.2} tok_s={:.2}",
+                sec*1000.,99./sec);
         }
     }
 

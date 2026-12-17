@@ -88,7 +88,9 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     #[cfg(feature = "batch-verify")] Q8Four,
     #[cfg(feature = "batch-verify")] FfnTwo,
     #[cfg(feature = "batch-verify")] FfnFour,
-    #[cfg(feature = "batch-verify")] BatchStateCopy, }
+    #[cfg(feature = "batch-verify")] BatchStateCopy,
+    #[cfg(feature = "batch-verify")] Q8Eight,
+    #[cfg(feature = "batch-verify")] FfnEight, }
 
 /// Adapter contract for a serial Metal compute encoder. Set only the supplied
 /// bindings, dispatch the exact geometry and propagate any backend error.

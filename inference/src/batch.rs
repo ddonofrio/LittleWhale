@@ -34,7 +34,7 @@ pub(crate) struct BatchScratch {
 
 impl BatchScratch {
     pub(crate) fn new(buffer: usize, n: usize) -> io::Result<Self> {
-        if !matches!(n, 2 | 4) { return Err(invalid()); }
+        if !matches!(n, 2 | 4 | 8) { return Err(invalid()); }
         let mut len = 0;
         let mut add = |width: usize| {
             let words = width.div_ceil(64) * 64;
@@ -87,8 +87,12 @@ impl BatchDispatch {
         if ids.len() != s.n || position.checked_add(s.n).is_none_or(|end| end > bindings.workspace.capacity())
             || ids.iter().any(|&id| u64::from(id) >= VOCABULARY)
         { return Err(invalid()); }
-        let q8 = if s.n == 2 { Kernel::Q8Two } else { Kernel::Q8Four };
-        let ff = if s.n == 2 { Kernel::FfnTwo } else { Kernel::FfnFour };
+        let (q8, ff) = match s.n {
+            2 => (Kernel::Q8Two,Kernel::FfnTwo),
+            4 => (Kernel::Q8Four,Kernel::FfnFour),
+            8 => (Kernel::Q8Eight,Kernel::FfnEight),
+            _ => return Err(invalid()),
+        };
 
         for (i, &id) in ids.iter().enumerate() {
             embedding::encode(encoder, bindings.embedding, s.hidden.at(i), id)?;
@@ -202,7 +206,7 @@ const HISTORY_BYTES: usize = 3 * RECURRENT_QKV as usize * 4;
 pub(crate) struct Checkpoints { buffer: usize, n: usize }
 impl Checkpoints {
     pub(crate) fn new(buffer: usize, n: usize) -> io::Result<Self> {
-        if !matches!(n, 2 | 4) { return Err(invalid()); }
+        if !matches!(n, 2 | 4 | 8) { return Err(invalid()); }
         Ok(Self {buffer,n})
     }
     pub(crate) fn byte_len(&self) -> usize {24 * (self.n-1) * (STATE_BYTES+HISTORY_BYTES)}
@@ -247,7 +251,7 @@ pub(crate) struct Accepted { pub keep:usize, pub next:u32 }
 /// output[i] is the target's next ID. Never accept beyond the first mismatch.
 pub(crate) fn agreement(anchor:u32, proposals:&[u32], output:&[u32]) -> io::Result<Accepted> {
     if proposals.first()!=Some(&anchor) || proposals.len()!=output.len()
-        || !matches!(proposals.len(),2|4)
+        || !matches!(proposals.len(),2|4|8)
     { return Err(invalid()); }
     for i in 1..proposals.len() {
         if proposals[i]!=output[i-1] {

@@ -91,3 +91,15 @@ kernel void lwie_batch_state_copy(
     if (i < state_vectors) state_out[i] = state_in[i];
     else if (i - state_vectors < history_vectors) history_out[i - state_vectors] = history_in[i - state_vectors];
 }
+
+kernel void lwie_q8_eight(device const uchar *w [[buffer(0)]],device const float *x [[buffer(1)]],
+ device float *y [[buffer(2)]],constant LwieBatchParams &p [[buffer(3)]],
+ uint tg [[threadgroup_position_in_grid]],uint sg [[simdgroup_index_in_threadgroup]],uint lane [[thread_index_in_simdgroup]]) {
+ shared_mv<8>(w,x,y,p,tg,sg,lane);
+}
+
+kernel void lwie_ffn_eight(device const uchar *g [[buffer(0)]],device const uchar *u [[buffer(1)]],
+ device const float *x [[buffer(2)]],device float *y [[buffer(3)]],constant LwieBatchParams &p [[buffer(4)]],
+ uint tg [[threadgroup_position_in_grid]],uint sg [[simdgroup_index_in_threadgroup]],uint lane [[thread_index_in_simdgroup]]) {
+ batch<8>(g,u,x,y,p,tg,sg,lane);
+}

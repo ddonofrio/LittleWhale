@@ -50,6 +50,10 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_ffn_four", "", 128),
     #[cfg(feature = "batch-verify")]
     ("lwie_batch_state_copy", "", 128),
+    #[cfg(feature = "batch-verify")]
+    ("lwie_q8_eight", "", 128),
+    #[cfg(feature = "batch-verify")]
+    ("lwie_ffn_eight", "", 128),
 ];
 
 fn pipeline_index(kernel: Kernel) -> usize {
@@ -76,6 +80,10 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::FfnFour => 15,
         #[cfg(feature = "batch-verify")]
         Kernel::BatchStateCopy => 16,
+        #[cfg(feature = "batch-verify")]
+        Kernel::Q8Eight => 17,
+        #[cfg(feature = "batch-verify")]
+        Kernel::FfnEight => 18,
     }
 }
 
