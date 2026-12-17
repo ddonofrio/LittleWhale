@@ -17,3 +17,6 @@ ffn-down-tile = []
 kv-shared = []
 recurrent-gates-fused = []
 kv-fp16 = []
+
+# Experimental layer-major prompt processing. Disabled at runtime by default.
+prefill-blocked = []

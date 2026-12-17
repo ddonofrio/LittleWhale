@@ -66,6 +66,32 @@ Replace the count and prompt with `--interactive` to load the model once. At the
 
 Read the [generation research log and round closeout](../.agents/notes/2026-12-17-lwie-generation-research.md) for measured results, negative experiments and open routes. The [next experiments](../.agents/notes/2026-12-17-plan-lwie-generation-experiments.md) derived from it are ordered steps, each with a decision gate.
 
+## Experimental blocked prefill
+
+Build with `prefill-blocked` and set `LWIE_PREFILL=blocked` to process known
+prompt positions in layer-major blocks. The default `serial` mode and
+single-token generation are unchanged. The command below uses the opt-in FP16
+K/V cache and is a reproducible 3,000-input-token check:
+
+```sh
+prompt="$(cat inference/tests/fixtures/python_decode_3000.py; printf x)"
+prompt="${prompt%x}"
+LWIE_PREFILL=blocked cargo run --release --manifest-path inference/Cargo.toml \
+  --features prefill-blocked,kv-fp16,kv-shared --bin lwie -- \
+  /path/to/omnicoder-9b-q8_0.gguf 21 "$prompt"
+```
+
+The feature reuses one scratch buffer for the positions in a block and one
+packed projection matrix at a time. Q8_0 weight bytes are unchanged; batched
+projections sum in a different FP32 order, so results are not promised to be
+bit-for-bit identical to the serial path. Prompts below 33 tokens use the
+serial path. Blocked prefill currently requires ordinary Q8_0 FFN layout:
+do not combine it with `split-ffn` or `ffn-down-tile`.
+
+The [prefill experiment log](../.agents/notes/2026-12-18-batch-lwie-prefill.md)
+describes the benchmarks and numerical checks. Compare `first_token_ms`
+separately from loading and steady-state generation.
+
 ## Validated Q8_0 decode settings
 
 For OmniCoder-9B Q8_0 on the Apple M5 Pro, use these three opt-in Cargo features together for the fastest single-stream decode configuration measured so far:

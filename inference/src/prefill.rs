@@ -1,0 +1,246 @@
+//! Layer-major processing of known prompt positions. Never selects a token;
+//! the ordinary decode path handles the real last input position and output.
+use std::io;
+
+use crate::{
+    attention_inputs::{KV_FP16_ENABLED, KV_SLOT_BYTES, KvSlot, ROTARY_PAIRS},
+    embedding,
+    metal::{Encoder, Kernel, Slice},
+    model_bindings::{Bindings, BoundMixer},
+    qwen35::{FFN, KV_WIDTH, RECURRENT_QKV, RECURRENT_RANK, WIDTH},
+    residual_rms,
+};
+
+const HIDDEN: usize = WIDTH as usize;
+const INTERMEDIATE: usize = FFN as usize;
+const KEY_VALUE: usize = KV_WIDTH as usize;
+const QKV: usize = RECURRENT_QKV as usize;
+const RANK: usize = RECURRENT_RANK as usize;
+const CHUNK_WIDTHS: [usize; 4] = [512, 64, 32, 4];
+pub(crate) const MIN_PROMPT: usize = 33;
+
+#[derive(Clone, Copy)]
+struct Plane {
+    slice: Slice,
+    stride: usize,
+}
+
+impl Plane {
+    fn at(self, position: usize) -> Slice {
+        Slice {
+            byte_offset: self.slice.byte_offset + position * self.stride * 4,
+            ..self.slice
+        }
+    }
+}
+
+struct Workspace {
+    n: usize,
+    len: usize,
+    hidden: Plane,
+    norm: Plane,
+    qkv: Plane,
+    z: Plane,
+    alpha: Plane,
+    beta: Plane,
+    gates: Plane,
+    mixed: Plane,
+    projected: Plane,
+    activated: Plane,
+    gate: Plane,
+    up: Plane,
+    key: Plane,
+    value: Plane,
+    packed: Slice,
+}
+
+impl Workspace {
+    fn new(buffer: usize, n: usize) -> Self {
+        let mut len = 0;
+        let mut plane = |width: usize| {
+            let stride = width.div_ceil(64) * 64;
+            let slice = Slice { buffer, byte_offset: len };
+            len += stride * 4 * n;
+            Plane { slice, stride }
+        };
+        let hidden = plane(HIDDEN);
+        let norm = plane(HIDDEN);
+        let qkv = plane(QKV);
+        let z = plane(HIDDEN);
+        let alpha = plane(RANK);
+        let beta = plane(RANK);
+        let gates = plane(2 * RANK);
+        let mixed = plane(HIDDEN);
+        let projected = plane(HIDDEN);
+        let activated = plane(INTERMEDIATE);
+        let gate = plane(INTERMEDIATE);
+        let up = plane(INTERMEDIATE);
+        let key = plane(KEY_VALUE);
+        let value = plane(KEY_VALUE);
+        let packed = Slice { buffer, byte_offset: len };
+        // One reusable matrix; no extra copy of the complete model.
+        len += HIDDEN * INTERMEDIATE / 32 * 34;
+        Self { n, len, hidden, norm, qkv, z, alpha, beta, gates, mixed, projected,
+            activated, gate, up, key, value, packed }
+    }
+
+    fn project(&self, e: &mut impl Encoder, weights: Slice, input: Plane, output: Plane,
+               rows: usize, cols: usize) -> io::Result<()> {
+        let p = params([rows as u32, (cols/32) as u32, input.stride as u32,
+            output.stride as u32, (self.n/32) as u32]);
+        if self.n == 4 {
+            return e.dispatch(Kernel::Q8Four,(rows/4) as u32,128,
+                &[weights,input.slice,output.slice], Some((3,&p[..16])));
+        }
+        // Read ordinary Q8_0 and transpose its blocks and scales, preserving
+        // their exact bytes. Keep the existing resident layout for generation.
+        e.dispatch(Kernel::PrefillPack,(rows/16*(cols/256)) as u32,128,
+            &[weights,self.packed],Some((2,&p)))?;
+        e.buffer_barrier()?;
+        e.dispatch(Kernel::PrefillTile,(rows/32*(self.n/32)) as u32,128,
+            &[self.packed,input.slice,output.slice],Some((3,&p)))?;
+        e.buffer_barrier()
+    }
+
+    fn normalize(&self,e:&mut impl Encoder, residual:Option<Plane>, weights:Slice) -> io::Result<()> {
+        let p=params([1e-6f32.to_bits(),u32::from(residual.is_some())]);
+        e.dispatch(Kernel::PrefillRms,self.n as u32,residual_rms::THREADS,
+            &[self.hidden.slice,residual.unwrap_or(self.hidden).slice,weights,self.norm.slice],Some((4,&p[..8])))?;
+        e.buffer_barrier()
+    }
+
+    fn encode(&self,e:&mut impl Encoder, b:&Bindings, start:usize, tokens:&[u32])->io::Result<()> {
+        debug_assert_eq!(tokens.len(),self.n);
+        for (i,&id) in tokens.iter().enumerate() {embedding::encode(e,b.embedding,self.hidden.at(i),id)?;}
+        e.buffer_barrier()?;
+        self.normalize(e,None,b.layers().first().ok_or_else(unsupported)?.norm)?;
+        for (index,layer) in b.layers().iter().enumerate() {
+            let last=index+1==b.layers().len();
+            match &layer.mixer {
+                BoundMixer::Recurrent {weights:w,work}=>{
+                    for (tensor,plane,rows) in [(w.qkv,self.qkv,QKV),(w.z,self.z,HIDDEN),
+                        (w.alpha,self.alpha,RANK),(w.beta,self.beta,RANK)] {
+                        self.project(e,tensor,self.norm,plane,rows,HIDDEN)?;
+                    }
+                    e.buffer_barrier()?;
+                    let p=params([self.n as u32,(start%3) as u32]);
+                    e.dispatch(Kernel::PrefillConv,64,128,
+                        &[self.qkv.slice,work.history,w.convolution],Some((3,&p[..8])))?;
+                    e.buffer_barrier()?;
+                    let eps=1e-6f32.to_le_bytes();
+                    e.dispatch(Kernel::PrefillDeltaInputs,(self.n*32) as u32,32,
+                        &[self.qkv.slice,self.alpha.slice,self.beta.slice,w.dt_bias,w.a,self.gates.slice],Some((6,&eps)))?;
+                    e.buffer_barrier()?;
+                    e.dispatch(Kernel::PrefillDeltaStep,1024,128,
+                        &[self.qkv.slice,self.gates.slice,work.state,self.mixed.slice],Some((4,&p[..4])))?;
+                    e.buffer_barrier()?;
+                    e.dispatch(Kernel::PrefillDeltaOutput,(self.n*32) as u32,32,
+                        &[self.mixed.slice,self.z.slice,w.norm],Some((3,&eps)))?;
+                    e.buffer_barrier()?;
+                    self.project(e,w.output,self.mixed,self.projected,HIDDEN,HIDDEN)?;
+                }
+                BoundMixer::Attention {weights:w,work}=>{
+                    if !last { self.project(e,w.query_gate,self.norm,self.qkv,2*HIDDEN,HIDDEN)?; }
+                    let slot=KvSlot::new(start,b.workspace.capacity()).ok_or_else(unsupported)?;
+                    let key=offset(work.key_cache,slot.byte_offset);
+                    let value=offset(work.value_cache,slot.byte_offset);
+                    let targets=if KV_FP16_ENABLED {(self.key,self.value)} else {
+                        (Plane {slice:key,stride:KV_SLOT_BYTES/4}, Plane {slice:value,stride:KV_SLOT_BYTES/4})
+                    };
+                    self.project(e,w.key,self.norm,targets.0,KEY_VALUE,HIDDEN)?;
+                    self.project(e,w.value,self.norm,targets.1,KEY_VALUE,HIDDEN)?;
+                    e.buffer_barrier()?;
+                    let rope=offset(work.rotation_table,start*ROTARY_PAIRS*8);
+                    let eps=1e-6f32.to_le_bytes();
+                    let prep=if last {Kernel::PrefillKeys} else {Kernel::PrefillPrepare};
+                    e.dispatch(prep,(self.n*if last{4}else{20}) as u32,32,
+                        &[self.qkv.slice,targets.0.slice,w.query_norm,w.key_norm,rope],Some((5,&eps)))?;
+                    e.buffer_barrier()?;
+                    #[cfg(feature="kv-fp16")]
+                    if KV_FP16_ENABLED {
+                        e.dispatch(Kernel::PackKvF16,(self.n*2) as u32,128,
+                            &[self.key.slice,self.value.slice,key,value],None)?;
+                        e.buffer_barrier()?;
+                    }
+                    // Later decode only observes this last layer's cached K/V.
+                    if last { return Ok(()); }
+                    let attention=if KV_FP16_ENABLED {Kernel::PrefillAttentionHalf} else {Kernel::PrefillAttention};
+                    e.dispatch(attention,(self.n*4) as u32,128,
+                        &[self.qkv.slice,work.key_cache,work.value_cache,self.mixed.slice],Some((4,&(start as u32).to_le_bytes())))?;
+                    e.buffer_barrier()?;
+                    self.project(e,w.output,self.mixed,self.projected,HIDDEN,HIDDEN)?;
+                }
+            }
+            e.buffer_barrier()?;
+            self.normalize(e,Some(self.projected),layer.post_attention_norm)?;
+            if self.n==4 {
+                let p=params([INTERMEDIATE as u32,(HIDDEN/32) as u32,HIDDEN as u32,INTERMEDIATE as u32]);
+                e.dispatch(Kernel::FfnFour,(INTERMEDIATE/4) as u32,128,
+                    &[layer.ffn_gate,layer.ffn_up,self.norm.slice,self.activated.slice],Some((4,&p[..16])))?;
+            } else {
+                self.project(e,layer.ffn_gate,self.norm,self.gate,INTERMEDIATE,HIDDEN)?;
+                self.project(e,layer.ffn_up,self.norm,self.up,INTERMEDIATE,HIDDEN)?;
+                e.dispatch(Kernel::PrefillActivate,(INTERMEDIATE*self.n/128) as u32,128,
+                    &[self.gate.slice,self.up.slice,self.activated.slice],None)?;
+            }
+            e.buffer_barrier()?;
+            self.project(e,layer.ffn_down,self.activated,self.projected,HIDDEN,INTERMEDIATE)?;
+            e.buffer_barrier()?;
+            let next_norm=b.layers().get(index+1).map_or(b.output_norm,|l|l.norm);
+            self.normalize(e,Some(self.projected),next_norm)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct Plan {
+    widths: [Workspace; CHUNK_WIDTHS.len()],
+}
+
+impl Plan {
+    pub(crate) fn new(buffer:usize)->Self {
+        Self {widths:CHUNK_WIDTHS.map(|n|Workspace::new(buffer,n))}
+    }
+
+    pub(crate) fn bytes(&self)->usize { self.widths[0].len }
+
+    /// Encode full blocks, retaining at least the last ID for greedy decode.
+    pub(crate) fn encode(&self,e:&mut impl Encoder,b:&Bindings,start:usize,
+                         tokens:&[u32])->io::Result<usize> {
+        let mut consumed=0;
+        for work in &self.widths {
+            while consumed+work.n<tokens.len() {
+                work.encode(e,b,start+consumed,&tokens[consumed..consumed+work.n])?;
+                consumed+=work.n;
+            }
+        }
+        Ok(consumed)
+    }
+}
+
+fn offset(s:Slice,bytes:usize)->Slice {Slice {byte_offset:s.byte_offset+bytes,..s}}
+
+fn params<const N:usize>(words:[u32;N])->[u8;20] {
+    assert!(N<=5);
+    let mut bytes=[0;20];
+    for (out,word) in bytes.chunks_exact_mut(4).zip(words) {out.copy_from_slice(&word.to_le_bytes());}
+    bytes
+}
+
+fn unsupported()->io::Error {io::Error::other("Invalid blocked prefill layout")}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smaller_blocks_fit_the_reused_workspace_with_aligned_slices() {
+        let p=Plan::new(9);
+        for w in p.widths {
+            assert_eq!(w.packed.buffer,9);
+            assert_eq!(w.packed.byte_offset%256,0);
+            assert_eq!(w.len,w.packed.byte_offset+HIDDEN*INTERMEDIATE/32*34);
+            assert!(w.len<=Workspace::new(9,512).len);
+        }
+    }
+}

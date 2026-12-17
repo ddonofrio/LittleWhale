@@ -40,19 +40,19 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     (metal::EMBEDDING_ENTRY, metal::EMBEDDING_SOURCE, 128),
     (metal::ARGMAX_TILES_ENTRY, metal::ARGMAX_SOURCE, 128),
     (metal::ARGMAX_FINAL_ENTRY, "", 128), // Both entries share the same source.
-    #[cfg(feature = "batch-verify")]
+    #[cfg(any(feature = "batch-verify", feature = "prefill-blocked"))]
     ("lwie_q8_two", metal::Q8_BATCH_SOURCE, 128),
-    #[cfg(feature = "batch-verify")]
+    #[cfg(any(feature = "batch-verify", feature = "prefill-blocked"))]
     ("lwie_q8_four", "", 128),
-    #[cfg(feature = "batch-verify")]
+    #[cfg(any(feature = "batch-verify", feature = "prefill-blocked"))]
     ("lwie_ffn_two", "", 128),
-    #[cfg(feature = "batch-verify")]
+    #[cfg(any(feature = "batch-verify", feature = "prefill-blocked"))]
     ("lwie_ffn_four", "", 128),
-    #[cfg(feature = "batch-verify")]
+    #[cfg(any(feature = "batch-verify", feature = "prefill-blocked"))]
     ("lwie_batch_state_copy", "", 128),
-    #[cfg(feature = "batch-verify")]
+    #[cfg(any(feature = "batch-verify", feature = "prefill-blocked"))]
     ("lwie_q8_eight", "", 128),
-    #[cfg(feature = "batch-verify")]
+    #[cfg(any(feature = "batch-verify", feature = "prefill-blocked"))]
     ("lwie_ffn_eight", "", 128),
     #[cfg(feature = "vocab-prune")]
     ("lwie_vocab_norm", include_str!("vocab_prune.metal"), 128),
@@ -78,12 +78,37 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_attention_step_f16", "", 128),
     #[cfg(feature = "kv-fp16")]
     ("lwie_attention_shared_f16", "", 128),
+    #[cfg(feature = "prefill-blocked")]
+    ("lwie_prefill_pack", include_str!("prefill.metal"), 128),
+    #[cfg(feature = "prefill-blocked")]
+    ("lwie_prefill_tile_packed", "", 128),
+    #[cfg(feature = "prefill-blocked")]
+    ("lwie_prefill_activate", "", 128),
+    #[cfg(feature = "prefill-blocked")]
+    ("lwie_prefill_conv", "", 128),
+    #[cfg(feature = "prefill-blocked")]
+    ("lwie_prefill_delta_inputs", "", 32),
+    #[cfg(feature = "prefill-blocked")]
+    ("lwie_prefill_delta_step", "", 128),
+    #[cfg(feature = "prefill-blocked")]
+    ("lwie_prefill_delta_output", "", 32),
+    #[cfg(feature = "prefill-blocked")]
+    ("lwie_prefill_attention_inputs", "", 32),
+    #[cfg(feature = "prefill-blocked")]
+    ("lwie_prefill_keys", "", 32),
+    #[cfg(feature = "prefill-blocked")]
+    ("lwie_prefill_attention", "", 128),
+    #[cfg(feature = "prefill-blocked")]
+    ("lwie_prefill_attention_half", "", 128),
+    #[cfg(feature = "prefill-blocked")]
+    ("lwie_prefill_rms", "", 256),
 ];
 
 #[cfg(feature = "vocab-prune")]
-const VOCAB_PIPELINE_BASE: usize = if cfg!(feature = "batch-verify") { 19 } else { 12 };
+const VOCAB_PIPELINE_BASE: usize = if cfg!(any(feature = "batch-verify", feature = "prefill-blocked")) { 19 } else { 12 };
 
 fn pipeline_index(kernel: Kernel) -> usize {
+    let _standard_len = PIPELINE_SPECS.len() - 12 * usize::from(cfg!(feature = "prefill-blocked"));
     let _optional_cache_pipelines = 3 * usize::from(cfg!(feature = "kv-fp16"));
     match kernel {
         Kernel::Q8MatVec => 0,
@@ -100,11 +125,11 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::ArgmaxFinal => 11,
         #[cfg(feature = "batch-verify")]
         Kernel::Q8Two => 12,
-        #[cfg(feature = "batch-verify")]
+        #[cfg(any(feature = "batch-verify", feature = "prefill-blocked"))]
         Kernel::Q8Four => 13,
         #[cfg(feature = "batch-verify")]
         Kernel::FfnTwo => 14,
-        #[cfg(feature = "batch-verify")]
+        #[cfg(any(feature = "batch-verify", feature = "prefill-blocked"))]
         Kernel::FfnFour => 15,
         #[cfg(feature = "batch-verify")]
         Kernel::BatchStateCopy => 16,
@@ -112,6 +137,30 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::Q8Eight => 17,
         #[cfg(feature = "batch-verify")]
         Kernel::FfnEight => 18,
+        #[cfg(feature = "prefill-blocked")]
+        Kernel::PrefillPack => _standard_len,
+        #[cfg(feature = "prefill-blocked")]
+        Kernel::PrefillTile => _standard_len + 1,
+        #[cfg(feature = "prefill-blocked")]
+        Kernel::PrefillActivate => _standard_len + 2,
+        #[cfg(feature = "prefill-blocked")]
+        Kernel::PrefillConv => _standard_len + 3,
+        #[cfg(feature = "prefill-blocked")]
+        Kernel::PrefillDeltaInputs => _standard_len + 4,
+        #[cfg(feature = "prefill-blocked")]
+        Kernel::PrefillDeltaStep => _standard_len + 5,
+        #[cfg(feature = "prefill-blocked")]
+        Kernel::PrefillDeltaOutput => _standard_len + 6,
+        #[cfg(feature = "prefill-blocked")]
+        Kernel::PrefillPrepare => _standard_len + 7,
+        #[cfg(feature = "prefill-blocked")]
+        Kernel::PrefillKeys => _standard_len + 8,
+        #[cfg(feature = "prefill-blocked")]
+        Kernel::PrefillAttention => _standard_len + 9,
+        #[cfg(feature = "prefill-blocked")]
+        Kernel::PrefillAttentionHalf => _standard_len + 10,
+        #[cfg(feature = "prefill-blocked")]
+        Kernel::PrefillRms => _standard_len + 11,
         #[cfg(feature = "vocab-prune")]
         Kernel::VocabNorm => VOCAB_PIPELINE_BASE,
         #[cfg(feature = "vocab-prune")]
@@ -125,17 +174,17 @@ fn pipeline_index(kernel: Kernel) -> usize {
         #[cfg(feature = "vocab-prune")]
         Kernel::VocabExactKept => VOCAB_PIPELINE_BASE + 5,
         #[cfg(feature = "ffn-down-tile")]
-        Kernel::FfnDownTile => PIPELINE_SPECS.len() - 1 - usize::from(cfg!(feature = "kv-shared")) - usize::from(cfg!(feature = "recurrent-gates-fused")) - _optional_cache_pipelines,
+        Kernel::FfnDownTile => _standard_len - 1 - usize::from(cfg!(feature = "kv-shared")) - usize::from(cfg!(feature = "recurrent-gates-fused")) - _optional_cache_pipelines,
         #[cfg(feature = "kv-shared")]
-        Kernel::AttentionShared => PIPELINE_SPECS.len() - 1 - usize::from(cfg!(feature = "recurrent-gates-fused")) - _optional_cache_pipelines,
+        Kernel::AttentionShared => _standard_len - 1 - usize::from(cfg!(feature = "recurrent-gates-fused")) - _optional_cache_pipelines,
         #[cfg(feature = "recurrent-gates-fused")]
-        Kernel::RecurrentGatePair => PIPELINE_SPECS.len() - 1 - _optional_cache_pipelines,
+        Kernel::RecurrentGatePair => _standard_len - 1 - _optional_cache_pipelines,
         #[cfg(feature = "kv-fp16")]
-        Kernel::PackKvF16 => PIPELINE_SPECS.len() - 3,
+        Kernel::PackKvF16 => _standard_len - 3,
         #[cfg(feature = "kv-fp16")]
-        Kernel::AttentionF16 => PIPELINE_SPECS.len() - 2,
+        Kernel::AttentionF16 => _standard_len - 2,
         #[cfg(feature = "kv-fp16")]
-        Kernel::AttentionSharedF16 => PIPELINE_SPECS.len() - 1,
+        Kernel::AttentionSharedF16 => _standard_len - 1,
     }
 }
 
@@ -248,7 +297,7 @@ impl Encoder for MetalEncoder<'_> {
         }
         let (bytes, length) = match inline {
             None => (ptr::null(), 0),
-            Some((index, data)) if index == buffers.len() && matches!(data.len(), 4 | 8 | 16) =>
+            Some((index, data)) if index == buffers.len() && matches!(data.len(), 4 | 8 | 16 | 20) =>
                 (data.as_ptr(), data.len()),
             Some(_) => return Err(invalid()),
         };

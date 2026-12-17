@@ -36,3 +36,6 @@ pub mod text;
 
 #[cfg(all(test, feature = "batch-verify", target_os = "macos", target_arch = "aarch64"))]
 mod batch;
+
+#[cfg(all(feature = "prefill-blocked", target_os = "macos", target_arch = "aarch64"))]
+mod prefill;

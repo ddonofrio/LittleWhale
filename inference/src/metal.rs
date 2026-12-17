@@ -85,12 +85,36 @@ pub struct Slice {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, DeltaStep, DeltaOutput, ResidualRms, FfnGateUp, Embedding, ArgmaxTiles, ArgmaxFinal, #[cfg(feature = "batch-verify")] Q8Two,
-    #[cfg(feature = "batch-verify")] Q8Four,
+    #[cfg(any(feature = "batch-verify", feature = "prefill-blocked"))] Q8Four,
     #[cfg(feature = "batch-verify")] FfnTwo,
-    #[cfg(feature = "batch-verify")] FfnFour,
+    #[cfg(any(feature = "batch-verify", feature = "prefill-blocked"))] FfnFour,
     #[cfg(feature = "batch-verify")] BatchStateCopy,
     #[cfg(feature = "batch-verify")] Q8Eight,
     #[cfg(feature = "batch-verify")] FfnEight,
+    #[cfg(feature = "prefill-blocked")]
+    PrefillPack,
+    #[cfg(feature = "prefill-blocked")]
+    PrefillTile,
+    #[cfg(feature = "prefill-blocked")]
+    PrefillActivate,
+    #[cfg(feature = "prefill-blocked")]
+    PrefillConv,
+    #[cfg(feature = "prefill-blocked")]
+    PrefillDeltaInputs,
+    #[cfg(feature = "prefill-blocked")]
+    PrefillDeltaStep,
+    #[cfg(feature = "prefill-blocked")]
+    PrefillDeltaOutput,
+    #[cfg(feature = "prefill-blocked")]
+    PrefillPrepare,
+    #[cfg(feature = "prefill-blocked")]
+    PrefillKeys,
+    #[cfg(feature = "prefill-blocked")]
+    PrefillAttention,
+    #[cfg(feature = "prefill-blocked")]
+    PrefillAttentionHalf,
+    #[cfg(feature = "prefill-blocked")]
+    PrefillRms,
     #[cfg(feature = "vocab-prune")]
     VocabNorm,
     #[cfg(feature = "vocab-prune")]
@@ -149,5 +173,5 @@ pub const ARGMAX_TILES_ENTRY: &str = "lwie_argmax_tiles";
 pub const ARGMAX_FINAL_ENTRY: &str = "lwie_argmax_final";
 pub const ARGMAX_SOURCE: &str = include_str!("argmax.metal");
 
-#[cfg(feature = "batch-verify")]
+#[cfg(any(feature = "batch-verify", feature = "prefill-blocked"))]
 pub const Q8_BATCH_SOURCE: &str = include_str!("q8_batch.metal");

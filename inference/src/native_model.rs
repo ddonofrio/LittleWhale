@@ -25,8 +25,20 @@ extern "C" {
     fn lwie_metal_submit(command: *const c_void, error: *mut u8, capacity: usize) -> i32;
 }
 
+#[cfg(feature = "prefill-blocked")]
+struct BlockedPrefill {
+    _buffer: OwnedMetal,
+    plan: crate::prefill::Plan,
+}
+
 pub struct NativeModel {
-    #[cfg(all(test, feature = "batch-verify"))]
+    #[cfg(feature = "prefill-blocked")]
+    blocked_prefill: Option<BlockedPrefill>,
+    #[cfg(feature = "prefill-blocked")]
+    prefill_enabled: bool,
+    #[cfg(feature = "prefill-blocked")]
+    resident_bytes: u64,
+    #[cfg(any(all(test, feature = "batch-verify"), feature = "prefill-blocked"))]
     device: OwnedMetal,
     bindings: Bindings,
     dispatch: DecodeDispatch,
@@ -102,7 +114,13 @@ impl NativeModel {
 
         let handles = buffers.iter().map(|object| object.0).collect();
         let mut model = Self {
-            #[cfg(all(test, feature = "batch-verify"))]
+            #[cfg(feature = "prefill-blocked")]
+            blocked_prefill: None,
+            #[cfg(feature = "prefill-blocked")]
+            prefill_enabled: false,
+            #[cfg(feature = "prefill-blocked")]
+            resident_bytes: bytes,
+            #[cfg(any(all(test, feature = "batch-verify"), feature = "prefill-blocked"))]
             device,
             bindings, dispatch, queue, pipelines, buffers, handles, position: 0, poisoned: false };
         model.reset()?;
@@ -112,6 +130,43 @@ impl NativeModel {
     /// Change the attention cache reader for subsequent tokens without resetting state.
     pub fn set_kv_sharing(&mut self, policy: KvSharing) -> io::Result<()> {
         self.dispatch.set_kv_sharing(policy)
+    }
+
+    /// Enable the experimental layer-major prompt path. The default and
+    /// single-token generation stay serial. Scratch is allocated on demand.
+    pub fn set_blocked_prefill(&mut self, enabled: bool) -> io::Result<()> {
+        #[cfg(not(feature = "prefill-blocked"))]
+        if enabled {
+            return Err(io::Error::new(io::ErrorKind::Unsupported,
+                "Blocked prefill requires the prefill-blocked Cargo feature"));
+        }
+        #[cfg(feature = "prefill-blocked")]
+        {
+            if enabled && (cfg!(feature = "split-ffn") ||
+                cfg!(all(feature = "ffn-down-tile", not(feature = "batch-verify")))) {
+                return Err(io::Error::new(io::ErrorKind::Unsupported,
+                    "Blocked prefill currently requires ordinary Q8_0 FFN weights"));
+            }
+            self.prefill_enabled=enabled;
+            if !enabled && self.blocked_prefill.take().is_some() {self.handles.pop();}
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "prefill-blocked")]
+    fn allocate_blocked_prefill(&mut self)->io::Result<()> {
+        if self.blocked_prefill.is_some() {return Ok(());}
+        let plan=crate::prefill::Plan::new(self.handles.len());
+        let bytes=plan.bytes();
+        let limit=unsafe{lwie_metal_max_buffer(self.device.0)};
+        let recommended=unsafe{lwie_metal_working_set(self.device.0)};
+        if bytes>limit || (recommended!=0 && self.resident_bytes.checked_add(bytes as u64).is_none_or(|n|n>recommended)) {
+            return Err(io::Error::other("Blocked prefill scratch exceeds the Metal working set"));
+        }
+        let buffer=object(unsafe{lwie_metal_shared_buffer(self.device.0,bytes)},"Couldn't allocate blocked prefill scratch")?;
+        self.handles.push(buffer.0);
+        self.blocked_prefill=Some(BlockedPrefill {_buffer:buffer,plan});
+        Ok(())
     }
 
     /// The previous synchronous submission has completed before this method
@@ -144,13 +199,24 @@ impl NativeModel {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "Token outside the supported vocabulary"));
         }
 
+        #[cfg(feature = "prefill-blocked")]
+        let use_blocked=self.prefill_enabled && tokens.len()>=crate::prefill::MIN_PROMPT;
+        #[cfg(feature = "prefill-blocked")]
+        if use_blocked { self.allocate_blocked_prefill()?; }
         let command = Pending::begin(&self.queue)?;
         {
             // The buffers match the validated binding plan. All are retained
             // until the synchronous command completes; this is its sole encoder.
             let mut encoder = unsafe { MetalEncoder::new(command.encoder.0, &self.pipelines, &self.handles)? };
-            for (offset, &token) in prefix.iter().enumerate() {
-                self.dispatch.encode_token(&mut encoder, &self.bindings, self.position + offset, token)?;
+            #[cfg(feature = "prefill-blocked")]
+            let consumed=if use_blocked {
+                self.blocked_prefill.as_ref().unwrap().plan.encode(
+                    &mut encoder,&self.bindings,self.position,tokens)?
+            } else {0};
+            #[cfg(not(feature = "prefill-blocked"))]
+            let consumed=0;
+            for (offset, &token) in prefix[consumed..].iter().enumerate() {
+                self.dispatch.encode_token(&mut encoder, &self.bindings, self.position + consumed + offset, token)?;
             }
             self.dispatch.encode_greedy(&mut encoder, &self.bindings, end - 1, last)?;
         }
@@ -602,4 +668,71 @@ mod decode_noise {
             }
         }
     }
+}
+
+
+#[cfg(all(test, feature = "prefill-blocked", not(feature = "split-ffn"),
+          not(all(feature = "ffn-down-tile", not(feature = "batch-verify")))))]
+mod blocked_prefill_checks {
+    use super::*;
+    use std::{env,fs::File,io::BufReader};
+    #[test]
+    #[ignore = "loads OmniCoder and requires exclusive access to the GPU"]
+    fn blocked_prefill_preserves_greedy_tokens_at_boundaries_and_continuation() {
+        let path=env::var_os("LWIE_TEST_GGUF").unwrap();
+        let file=File::open(path).unwrap();
+        let size=file.metadata().unwrap().len();
+        let mut reader=BufReader::new(file);
+        let tokenizer=crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut reader,size).unwrap()).unwrap();
+        let quijote=crate::text::encode(&tokenizer,"En un lugar de la mancha, de cuyo nombre no ").unwrap();
+        let unicode=crate::text::encode(&tokenizer,"¡Qué alegría! 12 🐋. La investigación continúa: café, pingüino, 日本語, ‘merges’ y ñ.\n").unwrap();
+        let source=(0..60).map(|i|format!("Registro {i:03}. La fila número {i} dice: café 🐋, precio €{i}.42. ¿Qué significa en español? 日本語: 速度と精度。\n")).collect::<String>();
+        let text=crate::text::encode(&tokenizer,&source).unwrap();
+        let python=crate::text::encode(&tokenizer,include_str!("../tests/fixtures/python_decode_3000.py")).unwrap();
+        assert_eq!(python.len(),3000);
+        let mut model=NativeModel::load(reader,size,1200).unwrap();
+        let base_handles=model.handles.len();
+        let eval=|m:&mut NativeModel, first:u32| {
+            let logits=buffer_bytes(&mut m.buffers,m.bindings.workspace.output().logits,VOCABULARY as usize*4).unwrap().chunks_exact(4)
+                .map(|b|f32::from_le_bytes(b.try_into().unwrap())).collect::<Vec<_>>();
+            let mut ids=vec![first];
+            for i in 0..8 {ids.push(m.greedy(&[ids[i]]).unwrap());}
+            (logits,ids)
+        };
+        let cases=[
+            ("quijote",quijote.as_slice(),0),("unicode",unicode.as_slice(),0),
+            ("code-31",&python[..31],0),("code-32",&python[..32],0),("code-33",&python[..33],0),
+            ("text-63",&text[..63],0),("text-64",&text[..64],0),("text-65",&text[..65],0),
+            ("code-511",&python[..511],0),("text-512",&text[..512],0),("code-513",&python[..513],0),
+            ("text-continued",&text[..296],17),("code-continued",&python[..587],27),
+        ];
+        let mut differences=0;
+        for (name,ids,offset) in cases {
+            model.set_blocked_prefill(false).unwrap();
+            assert_eq!(model.handles.len(),base_handles);
+            model.reset().unwrap();
+            if offset>0 {model.greedy(&ids[..offset]).unwrap();}
+            let expected=model.greedy(&ids[offset..]).unwrap();
+            let (a,expected)=eval(&mut model,expected);
+            model.reset().unwrap();
+            if offset>0 {model.greedy(&ids[..offset]).unwrap();}
+            model.set_blocked_prefill(true).unwrap();
+            assert_eq!(model.handles.len(),base_handles);
+            let first=model.greedy(&ids[offset..]).unwrap();
+            assert_eq!(model.handles.len(),base_handles+usize::from(ids.len()-offset>=crate::prefill::MIN_PROMPT));
+            let (b,got)=eval(&mut model,first);
+            let mut max=0f32;let mut rms=0f64;
+            for (&a,&b) in a.iter().zip(&b) {let d=(a-b).abs(); assert!(d.is_finite()); max=max.max(d);rms+=f64::from(d).powi(2);}
+            rms=(rms/a.len() as f64).sqrt();
+            let best=a[expected[0] as usize];
+            let next=a.iter().enumerate().filter(|(i,_)|*i!=expected[0] as usize).map(|(_,x)|*x).fold(f32::NEG_INFINITY,f32::max);
+            let same=got==expected;
+            differences+=usize::from(!same);
+            println!("CORPUS {name} n={} offset={offset} serial={expected:?} batch={got:?} same={same} max_logit_delta={max:.8} rms={rms:.8} serial_top_gap={:.8}",ids.len(),best-next);
+        }
+        assert_eq!(differences,0);
+        model.set_blocked_prefill(false).unwrap();
+        assert_eq!(model.handles.len(),base_handles);
+    }
+
 }
