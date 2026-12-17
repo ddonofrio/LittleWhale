@@ -13,6 +13,8 @@
 | Continue optimizing the verifier | At widths 2/4/8 with checkpoints: 37.15/67.58/146.52 ms, or 1.20×/2.18×/4.72× the matching 31.03 ms serial control. At width four, shared projections accounted for 63.79 of 69.96 instrumented ms. The remainder was below the 10% gate at all widths, even when it included unassigned time. | [Gate closed](2026-12-17-attribute-lwie-batch-verifier.md). Do not resume batch optimization or proposer work in this round. |
 | Strengthen the comparison with llama.cpp | **+9.2% decode** was observed at 3,000 tokens in two runs per engine, same input IDs and output bytes, with llama.cpp using FP32 K/V. This is not the larger comparison requested by the plan. | **Open validation:** five alternating pairs per engine, then repeat against the comparator's default K/V separately. No new kernel required. |
 
+The subsequent [3,000-token Python benchmark](2026-12-17-compare-lwie-python-decode.md) used all five validated features. In five alternating pairs, LWIE measured 27.39 tok/s against 24.99 for llama.cpp with FP32 K/V (+9.66% paired), but trailed llama.cpp's default FP16 K/V at 31.76 tok/s (−13.77% paired). The output bytes matched for this fixture. This is separate from the original prose benchmark.
+
 ## Results to keep in view
 
 | Benchmark | Result | What it establishes |
