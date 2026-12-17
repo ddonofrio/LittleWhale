@@ -7,15 +7,11 @@
 use std::{io, mem::size_of};
 use crate::{
     attention_inputs::{KvSlot, ROTARY_PAIRS},
-    metal::{Q8Dispatch, ATTENTION_INPUTS_THREADGROUPS, ATTENTION_INPUTS_THREADS_PER_GROUP},
+    metal::{project_q8, Q8Dispatch, ATTENTION_INPUTS_THREADGROUPS, ATTENTION_INPUTS_THREADS_PER_GROUP},
     qwen35::{KV_WIDTH, WIDTH},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Slice {
-    pub buffer: usize,
-    pub byte_offset: usize,
-}
+pub use crate::metal::{Encoder, Kernel, Slice};
 
 impl Slice {
     fn at(self, bytes: usize) -> io::Result<Self> {
@@ -26,19 +22,6 @@ impl Slice {
 
 fn invalid_range() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, "Invalid full-attention buffer range or token position")
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kernel { Q8MatVec, PrepareHeads, Attention }
-
-/// Adapter contract for a serial Metal compute encoder. Set only the supplied
-/// bindings, dispatch the exact geometry and propagate any backend error.
-pub trait Encoder {
-    fn dispatch(
-        &mut self, kernel: Kernel, threadgroups: u32, threads_per_group: u32,
-        buffers: &[Slice], inline: Option<(usize, &[u8])>,
-    ) -> io::Result<()>;
-    fn buffer_barrier(&mut self) -> io::Result<()>;
 }
 
 pub struct Weights {
@@ -97,9 +80,9 @@ impl AttentionDispatch {
         let rotation = work.rotation_table.at(position.checked_mul(row_bytes).ok_or_else(invalid_range)?)?;
         let prefix = slot.prefix_tokens.to_le_bytes();
 
-        Self::project(encoder, &self.query, weights.query_gate, work.input, work.query_gate)?;
-        Self::project(encoder, &self.kv, weights.key, work.input, key)?;
-        Self::project(encoder, &self.kv, weights.value, work.input, value)?;
+        project_q8(encoder, &self.query, weights.query_gate, work.input, work.query_gate)?;
+        project_q8(encoder, &self.kv, weights.key, work.input, key)?;
+        project_q8(encoder, &self.kv, weights.value, work.input, value)?;
         encoder.buffer_barrier()?;
         encoder.dispatch(
             Kernel::PrepareHeads, ATTENTION_INPUTS_THREADGROUPS, ATTENTION_INPUTS_THREADS_PER_GROUP,
@@ -112,16 +95,7 @@ impl AttentionDispatch {
             Some((4, &prefix)),
         )?;
         encoder.buffer_barrier()?;
-        Self::project(encoder, &self.output, weights.output, work.mixed, work.output)?;
+        project_q8(encoder, &self.output, weights.output, work.mixed, work.output)?;
         encoder.buffer_barrier()
-    }
-
-    fn project(encoder: &mut impl Encoder, shape: &Q8Dispatch, weights: Slice, input: Slice, result: Slice)
-        -> io::Result<()>
-    {
-        encoder.dispatch(
-            Kernel::Q8MatVec, shape.threadgroups, shape.threads_per_group,
-            &[weights, input, result], Some((3, &shape.params_bytes())),
-        )
     }
 }

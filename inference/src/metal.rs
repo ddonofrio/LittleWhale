@@ -76,3 +76,31 @@ pub const ATTENTION_INPUTS_SOURCE: &str = include_str!("attention_inputs.metal")
 pub const ATTENTION_INPUTS_ENTRY: &str = "lwie_attention_inputs";
 pub const ATTENTION_INPUTS_THREADGROUPS: u32 = 20;
 pub const ATTENTION_INPUTS_THREADS_PER_GROUP: u32 = 32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slice {
+    pub buffer: usize,
+    pub byte_offset: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, DeltaStep, DeltaOutput }
+
+/// Adapter contract for a serial Metal compute encoder. Set only the supplied
+/// bindings, dispatch the exact geometry and propagate any backend error.
+pub trait Encoder {
+    fn dispatch(
+        &mut self, kernel: Kernel, threadgroups: u32, threads_per_group: u32,
+        buffers: &[Slice], inline: Option<(usize, &[u8])>,
+    ) -> io::Result<()>;
+    fn buffer_barrier(&mut self) -> io::Result<()>;
+}
+
+pub(crate) fn project_q8(encoder: &mut impl Encoder, shape: &Q8Dispatch, weights: Slice, input: Slice, result: Slice)
+    -> io::Result<()>
+{
+    encoder.dispatch(
+        Kernel::Q8MatVec, shape.threadgroups, shape.threads_per_group,
+        &[weights, input, result], Some((3, &shape.params_bytes())),
+    )
+}

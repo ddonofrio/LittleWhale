@@ -33,3 +33,5 @@ The [two-token recurrent mixer fixture](tests/delta_chain_metal.swift) joins the
 The [two-token attention fixture](tests/attention_chain_metal.swift) checks distinct K/V slices, the causal prefix, the Q-to-KV head boundary, intact gates and a nonzero rotary position. Run `swift inference/tests/attention_chain_metal.swift inference/src` on a Mac with Metal available. It uses synthetic projected Q/K/V, not model weights or the Rust host.
 
 [The Rust attention dispatch sequence](src/attention_dispatch.rs) orders the projections, head preparation, attention and output projection for a serial Metal encoder. It binds projections directly to current K/V slots and inserts barriers between dependent stages. Native encoder implementation and execution remain separate.
+
+[The Rust recurrent dispatch sequence](src/recurrent_dispatch.rs) uses the same encoder contract to order the Gated DeltaNet mixer. It reuses the raw-history ring and layer state across tokens, with barriers between dependent stages. The recording test checks bindings and order without opening a Metal device.
