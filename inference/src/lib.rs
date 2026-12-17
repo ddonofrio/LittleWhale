@@ -20,3 +20,4 @@ mod native_encoder;
 pub mod decode_workspace;
 pub mod model_bindings;
 pub mod residual_rms;
+pub mod ffn;

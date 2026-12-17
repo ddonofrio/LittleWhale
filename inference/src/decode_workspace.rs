@@ -3,10 +3,10 @@
 
 use std::{io, mem::size_of};
 use crate::{
-    attention_dispatch, recurrent_dispatch,
+    attention_dispatch, recurrent_dispatch, ffn,
     attention_inputs::{KvSlot, KV_SLOT_BYTES, ROTARY_PAIRS},
     metal::Slice,
-    qwen35::{LAYERS, RECURRENT_HEAD, RECURRENT_QKV, RECURRENT_RANK, WIDTH},
+    qwen35::{FFN, LAYERS, RECURRENT_HEAD, RECURRENT_QKV, RECURRENT_RANK, WIDTH},
 };
 
 const ALIGNMENT: usize = 256;
@@ -89,7 +89,7 @@ impl DecodeWorkspace {
         let alpha = arena.place(RANK_BYTES)?;
         let beta = arena.place(RANK_BYTES)?;
         let gates = arena.place(2 * RANK_BYTES)?;
-        let mixed = arena.place(WIDTH_BYTES)?;
+        let mixed = arena.place((FFN as usize * FLOAT_BYTES).max(WIDTH_BYTES))?;
         let projected = arena.place(WIDTH_BYTES)?;
         let rotation = arena.place(rotation_bytes)?;
 
@@ -119,6 +119,14 @@ impl DecodeWorkspace {
             Persistent::Recurrent { history, state } => Some([history, state]),
             Persistent::Attention { .. } => None,
         }).flatten()
+    }
+
+    pub fn ffn(&self) -> ffn::Workspace {
+        ffn::Workspace {
+            normalized: self.normalized.start,
+            activated: self.mixed.start,
+            projected: self.projected.start,
+        }
     }
 
     pub fn attention(&self, layer: usize) -> Option<attention_dispatch::Workspace> {
