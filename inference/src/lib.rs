@@ -6,3 +6,4 @@ pub mod q8;
 pub mod metal;
 pub mod delta;
 pub mod attention;
+pub mod weights;
