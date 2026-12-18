@@ -72,6 +72,13 @@ pub const DELTA_OUTPUT_ENTRY: &str = "lwie_delta_output";
 pub const DELTA_OUTPUT_THREADGROUPS: u32 = 32;
 pub const DELTA_OUTPUT_THREADS_PER_GROUP: u32 = 32;
 
+/// Positions per chunk of the chunked attention reader. Chunks start at the
+/// absolute positions ATTENTION_CHUNK * c whatever the context length; the
+/// Metal source receives this value as `LWIE_ATTENTION_CHUNK`.
+pub const ATTENTION_CHUNK: u32 = 64;
+/// Floats per chunk partial: 256 unnormalized outputs, maximum, sum, padding.
+pub const ATTENTION_RECORD_FLOATS: usize = 260;
+
 pub const ATTENTION_INPUTS_SOURCE: &str = include_str!("attention_inputs.metal");
 pub const ATTENTION_INPUTS_ENTRY: &str = "lwie_attention_inputs";
 pub const ATTENTION_INPUTS_THREADGROUPS: u32 = 20;
@@ -159,6 +166,12 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     AttentionF16,
     #[cfg(feature = "kv-fp16")]
     AttentionSharedF16,
+    #[cfg(feature = "attention-chunked")]
+    AttentionChunks,
+    #[cfg(feature = "attention-chunked")]
+    AttentionChunksF16,
+    #[cfg(feature = "attention-chunked")]
+    AttentionMerge,
 }
 
 /// Adapter contract for a serial Metal compute encoder. Set only the supplied

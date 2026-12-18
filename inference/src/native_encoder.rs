@@ -112,14 +112,22 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_prefill_tile_interleaved", "", 128),
     #[cfg(feature="prefill-blocked")]
     ("lwie_prefill_cache_live", "", 128),
-
+    // Keep the chunked readers last; CHUNKED_PIPELINES counts them.
+    #[cfg(feature = "attention-chunked")]
+    ("lwie_attention_chunks", include_str!("attention_chunked.metal"), 128),
+    #[cfg(feature = "attention-chunked")]
+    ("lwie_attention_chunks_f16", "", 128),
+    #[cfg(feature = "attention-chunked")]
+    ("lwie_attention_merge", "", 64),
 ];
+
+const CHUNKED_PIPELINES: usize = if cfg!(feature = "attention-chunked") { 3 } else { 0 };
 
 #[cfg(feature = "vocab-prune")]
 const VOCAB_PIPELINE_BASE: usize = if cfg!(any(feature = "batch-verify", feature = "prefill-blocked")) { 19 } else { 12 };
 
 fn pipeline_index(kernel: Kernel) -> usize {
-    let _standard_len = PIPELINE_SPECS.len() - 16 * usize::from(cfg!(feature = "prefill-blocked")) - usize::from(cfg!(feature="prefill-hybrid"));
+    let _standard_len = PIPELINE_SPECS.len() - CHUNKED_PIPELINES - 16 * usize::from(cfg!(feature = "prefill-blocked")) - usize::from(cfg!(feature="prefill-hybrid"));
     let _optional_cache_pipelines = 3 * usize::from(cfg!(feature = "kv-fp16"));
     match kernel {
         Kernel::Q8MatVec => 0,
@@ -181,7 +189,7 @@ fn pipeline_index(kernel: Kernel) -> usize {
         #[cfg(feature="prefill-hybrid")]
         Kernel::PrefillTileInterleaved => _standard_len + 15,
         #[cfg(feature="prefill-blocked")]
-        Kernel::PrefillCacheLive => PIPELINE_SPECS.len()-1,
+        Kernel::PrefillCacheLive => PIPELINE_SPECS.len()-1-CHUNKED_PIPELINES,
         #[cfg(feature="prefill-fp16")]
         Kernel::PrefillHalfWeight | Kernel::PrefillHalfProjection | Kernel::PrefillHalfInput | Kernel::PrefillHalfTile64 | Kernel::PrefillHalfTile128x32 | Kernel::PrefillHalfDeltaTwo =>
             unreachable!("FP16 prefill uses a separate Metal library"),
@@ -209,6 +217,12 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::AttentionF16 => _standard_len - 2,
         #[cfg(feature = "kv-fp16")]
         Kernel::AttentionSharedF16 => _standard_len - 1,
+        #[cfg(feature = "attention-chunked")]
+        Kernel::AttentionChunks => PIPELINE_SPECS.len() - 3,
+        #[cfg(feature = "attention-chunked")]
+        Kernel::AttentionChunksF16 => PIPELINE_SPECS.len() - 2,
+        #[cfg(feature = "attention-chunked")]
+        Kernel::AttentionMerge => PIPELINE_SPECS.len() - 1,
     }
 }
 
@@ -242,6 +256,9 @@ impl Pipelines {
         let mut source = String::new();
         if cfg!(feature = "split-ffn") {
             source.push_str("#define LWIE_SPLIT_FFN 1\n");
+        }
+        if cfg!(feature = "attention-chunked") {
+            source.push_str(&format!("#define LWIE_ATTENTION_CHUNK {}\n", metal::ATTENTION_CHUNK));
         }
         for &(_, code, _) in PIPELINE_SPECS {
             source.push_str(code);
@@ -396,5 +413,43 @@ impl Encoder for MetalEncoder<'_> {
         // Encodes a GPU-side dependency without committing or waiting.
         unsafe { lwie_metal_buffer_barrier(self.encoder) };
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_kernels_map_to_their_own_pipelines() {
+        let name = |kernel| PIPELINE_SPECS[pipeline_index(kernel)].0;
+        assert_eq!(name(Kernel::Attention), metal::ATTENTION_STEP_ENTRY);
+        assert_eq!(name(Kernel::ArgmaxFinal), metal::ARGMAX_FINAL_ENTRY);
+        #[cfg(feature = "kv-shared")]
+        assert_eq!(name(Kernel::AttentionShared), "lwie_attention_shared");
+        #[cfg(feature = "kv-fp16")]
+        {
+            assert_eq!(name(Kernel::PackKvF16), "lwie_pack_kv_f16");
+            assert_eq!(name(Kernel::AttentionF16), "lwie_attention_step_f16");
+            assert_eq!(name(Kernel::AttentionSharedF16), "lwie_attention_shared_f16");
+        }
+        #[cfg(feature = "ffn-down-tile")]
+        assert_eq!(name(Kernel::FfnDownTile), "lwie_ffn_down_tile");
+        #[cfg(feature = "recurrent-gates-fused")]
+        assert_eq!(name(Kernel::RecurrentGatePair), "lwie_recurrent_gate_pair");
+        #[cfg(feature = "prefill-blocked")]
+        {
+            assert_eq!(name(Kernel::PrefillPack), "lwie_prefill_pack");
+            assert_eq!(name(Kernel::PrefillAttentionPairHalf), "lwie_prefill_attention_pair_half");
+            assert_eq!(name(Kernel::PrefillCacheLive), "lwie_prefill_cache_live");
+        }
+        #[cfg(feature = "prefill-hybrid")]
+        assert_eq!(name(Kernel::PrefillTileInterleaved), "lwie_prefill_tile_interleaved");
+        #[cfg(feature = "attention-chunked")]
+        {
+            assert_eq!(name(Kernel::AttentionChunks), "lwie_attention_chunks");
+            assert_eq!(name(Kernel::AttentionChunksF16), "lwie_attention_chunks_f16");
+            assert_eq!(name(Kernel::AttentionMerge), "lwie_attention_merge");
+        }
     }
 }

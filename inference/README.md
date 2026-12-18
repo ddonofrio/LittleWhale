@@ -172,6 +172,19 @@ Add `kv-fp16` to the Cargo feature list to store attention keys and values as bi
 
 FP32 remains the default. `kv-fp16` works with both readers selected by `LWIE_KV_SHARING`. Since storing K/V in FP16 rounds the cache, do not assume identical output for every prompt. The `batch-verify` feature takes precedence and retains a FP32 cache for its diagnostics. See the [five-pair FP16 comparison](../.agents/notes/2026-12-17-add-lwie-fp16-kv-cache.md).
 
+### Optional chunked attention reader
+
+Add `attention-chunked` to the Cargo feature list to read the attention cache with the [chunked kernels](src/attention_chunked.metal) during generation. The context is split into chunks of 64 positions that always start at the same absolute positions (0, 64, 128, …). One threadgroup reads one chunk of one K/V head once for its four query heads. It computes the scores in the original order, then a softmax and value sum for that chunk. A second dispatch merges the chunks in order with log-sum-exp and applies the output gate. When the context fits in one chunk, the first dispatch writes the result and the merge is skipped. The cache layout is unchanged, and the reader works with both cache precisions (`kv-fp16` on or off). The chunk partials take about 1 KiB per chunk of the context capacity for each of the 16 query heads, shared by all layers: about 0.8 MiB at 3,100 positions.
+
+Scores are bit-identical to the original kernels. The softmax sums the same terms in a different order, so logits can differ in the last bits. Set `LWIE_ATTENTION` when launching the console:
+
+| Value | Selection |
+| --- | --- |
+| `chunked` | Default in an `attention-chunked` build. Use the chunked reader at every position. `LWIE_KV_SHARING` has no effect, since every chunk already serves the four query heads of its K/V head from one read. |
+| `legacy` | Use the single-pass readers, chosen by `LWIE_KV_SHARING` as before. This is the only mode in a build without `attention-chunked`. |
+
+The fixture [attention_chunked_metal.swift](tests/attention_chunked_metal.swift) checks both kernels against a Float64 oracle and the original kernel. Run it from the repository root with `swift inference/tests/attention_chunked_metal.swift inference/src`. The fixture [attention_chunked_timing_metal.swift](tests/attention_chunked_timing_metal.swift) times either reader per layer, with the arguments `inference/src legacy` or `inference/src chunked`. See the [chunked attention measurements](../.agents/notes/2026-12-18-lwie-chunked-attention.md).
+
 ### Optional FP16 prefill on M5 Pro
 
 Build with `prefill-fp16` (includes `prefill-hybrid`) and select

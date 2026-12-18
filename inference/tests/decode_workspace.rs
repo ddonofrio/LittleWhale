@@ -26,6 +26,14 @@ fn layers_keep_private_state_but_reuse_mixer_scratch() {
             }
         }
     }
+    #[cfg(feature = "attention-chunked")]
+    {
+        let partials = plan.partials();
+        assert_eq!(Some(partials.byte_len), lwie::attention_dispatch::attention_partials_bytes(capacity));
+        assert_eq!(plan.attention(3).unwrap().partials, partials.start);
+        assert_eq!(plan.attention(31).unwrap().partials, partials.start);
+        ranges.push(partials);
+    }
     assert_eq!((recurrent, attention, plan.reset_ranges().count()), (24, 8, 48));
     assert!(plan.buffer_lengths().iter().all(|length| *length <= cap));
     ranges.sort_by_key(|r| (r.start.buffer, r.start.byte_offset));

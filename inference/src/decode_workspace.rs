@@ -47,6 +47,8 @@ pub struct DecodeWorkspace {
     logits: Range,
     tiles: Range,
     token: Range,
+    #[cfg(feature = "attention-chunked")]
+    partials: Range,
 }
 
 struct Arena {
@@ -101,6 +103,8 @@ impl DecodeWorkspace {
         let logits = arena.place(VOCABULARY as usize * FLOAT_BYTES)?;
         let tiles = arena.place(output::TILES * 2 * FLOAT_BYTES)?;
         let token = arena.place(size_of::<u32>())?;
+        #[cfg(feature = "attention-chunked")]
+        let partials = arena.place(attention_dispatch::attention_partials_bytes(capacity).ok_or_else(invalid)?)?;
 
         let mut layers = Vec::with_capacity(LAYERS);
         for layer in 0..LAYERS {
@@ -114,6 +118,8 @@ impl DecodeWorkspace {
         Ok(Self {
             lengths: arena.lengths, capacity, hidden, persistent, normalized, query_or_qkv, z, alpha, beta,
             gates, mixed, projected, rotation, logits, tiles, token,
+            #[cfg(feature = "attention-chunked")]
+            partials,
         })
     }
 
@@ -121,6 +127,9 @@ impl DecodeWorkspace {
     pub fn hidden(&self) -> Range { self.hidden }
     pub fn buffer_lengths(&self) -> &[usize] { &self.lengths }
     pub fn rotation(&self) -> Range { self.rotation }
+    /// Chunk partials of the chunked attention reader, shared by all attention layers.
+    #[cfg(feature = "attention-chunked")]
+    pub fn partials(&self) -> Range { self.partials }
     pub fn persistent(&self) -> &[Persistent; LAYERS] { &self.persistent }
 
     /// Start a fresh session by zeroing these ranges. K/V slots beyond the
@@ -155,6 +164,8 @@ impl DecodeWorkspace {
             input: self.normalized.start, query_gate: self.query_or_qkv.start,
             key_cache: key.start, value_cache: value.start, rotation_table: self.rotation.start,
             mixed: self.mixed.start, output: self.projected.start,
+            #[cfg(feature = "attention-chunked")]
+            partials: self.partials.start,
         })
     }
 

@@ -17,6 +17,8 @@ ffn-down-tile = []
 kv-shared = []
 recurrent-gates-fused = []
 kv-fp16 = []
+# Decode attention split into fixed context chunks and merged; LWIE_ATTENTION selects it.
+attention-chunked = []
 
 # Experimental layer-major prompt processing. Disabled at runtime by default.
 prefill-blocked = []

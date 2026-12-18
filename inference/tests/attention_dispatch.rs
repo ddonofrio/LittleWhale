@@ -1,5 +1,5 @@
 use std::io;
-use lwie::attention_dispatch::{AttentionDispatch, Encoder, Kernel, Slice, Weights, Workspace};
+use lwie::attention_dispatch::{AttentionDispatch, AttentionPath, Encoder, Kernel, Slice, Weights, Workspace};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Call {
@@ -29,7 +29,9 @@ fn fixture() -> (Weights, Workspace) {
                key_norm: buf(5), output: buf(6) },
      Workspace { input: buf(7), query_gate: buf(8), key_cache: at(9, 256),
                  value_cache: at(10, 512), rotation_table: at(11, 256), mixed: buf(12),
-                 output: buf(13) })
+                 output: buf(13),
+                 #[cfg(feature = "attention-chunked")]
+                 partials: at(14, 1024) })
 }
 
 #[test]
@@ -39,7 +41,8 @@ fn two_positions_bind_the_current_slot_and_preserve_the_base_cache_addresses() {
     use lwie::attention_inputs::{KV_FP16_ENABLED, KV_SLOT_BYTES};
     let (weights, work) = fixture();
     let epsilon = 1e-6_f32;
-    let plan = AttentionDispatch::new(3, epsilon).unwrap();
+    let mut plan = AttentionDispatch::new(3, epsilon).unwrap();
+    plan.set_attention_path(AttentionPath::Legacy).unwrap();
     let mut log = Log::default();
     for position in 0..2 {
         let start = log.0.len();
@@ -89,4 +92,43 @@ fn invalid_position_and_overflow_do_not_encode_any_work() {
     assert!(log.0.is_empty());
     assert!(AttentionDispatch::new(0, 1e-6).is_err());
     assert!(AttentionDispatch::new(2, f32::NAN).is_err());
+}
+
+#[test]
+fn chunked_path_requires_its_feature() {
+    let mut plan = AttentionDispatch::new(3, 1e-6).unwrap();
+    assert_eq!(plan.set_attention_path(AttentionPath::Chunked).is_ok(), cfg!(feature = "attention-chunked"));
+}
+
+/// Kernel A covers every chunk and K/V head of the visible prefix; kernel B
+/// follows only once the prefix spans more than one chunk.
+#[cfg(feature = "attention-chunked")]
+#[test]
+fn chunked_reader_launches_one_group_per_chunk_and_head_and_merges_past_one_chunk() {
+    use lwie::{attention_inputs::KV_FP16_ENABLED, metal::ATTENTION_CHUNK};
+    let (weights, work) = fixture();
+    let c = ATTENTION_CHUNK as usize;
+    let plan = AttentionDispatch::new(3 * c + 1, 1e-6).unwrap();
+    let reader = if KV_FP16_ENABLED { Kernel::AttentionChunksF16 } else { Kernel::AttentionChunks };
+    let partials = at(14, 1024);
+    for (position, chunks) in [(0, 1), (c - 1, 1), (c, 2), (2 * c, 3), (3 * c, 4)] {
+        let mut log = Log::default();
+        plan.encode(&mut log, &weights, &work, position).unwrap();
+        let tokens = (position + 1) as u32;
+        let params = [tokens.to_le_bytes(), 1_u32.to_le_bytes()].concat();
+        let start = log.0.iter().position(|call| matches!(call, Call::Dispatch(k, ..) if *k == reader)).unwrap();
+        let mut expected = vec![
+            Call::Dispatch(reader, 4 * chunks, 128, vec![buf(8), at(9, 256), at(10, 512), buf(12), partials],
+                           Some((5, params.clone()))),
+            Call::Barrier,
+        ];
+        if chunks > 1 {
+            expected.push(Call::Dispatch(Kernel::AttentionMerge, 16, 64, vec![buf(8), partials, buf(12)],
+                                         Some((3, params.clone()))));
+            expected.push(Call::Barrier);
+        }
+        assert_eq!(&log.0[start..start + expected.len()], &expected[..], "position {position}");
+        assert!(matches!(log.0[start + expected.len()], Call::Dispatch(Kernel::Q8MatVec, ..)));
+        assert!(!log.0.iter().any(|call| matches!(call, Call::Dispatch(Kernel::Attention, ..))));
+    }
 }

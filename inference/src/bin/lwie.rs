@@ -1,6 +1,6 @@
 use std::{io, process::ExitCode};
 
-const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial";
+const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial";
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use apple::run;
@@ -9,7 +9,7 @@ use apple::run;
 mod apple {
     use super::*;
     use std::{env, fs::File, io::{BufReader, Write}, time::Instant};
-    use lwie::{attention_dispatch::KvSharing, bpe::ByteBpe, native_model::NativeModel, text};
+    use lwie::{attention_dispatch::{AttentionPath, KvSharing}, bpe::ByteBpe, native_model::NativeModel, text};
 
     fn invalid() -> io::Error { io::Error::new(io::ErrorKind::InvalidInput, USAGE) }
 
@@ -107,6 +107,11 @@ mod apple {
             Err(env::VarError::NotPresent) => None,
             Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
         };
+        let attention_path = match env::var("LWIE_ATTENTION") {
+            Ok(raw) => Some(raw.parse::<AttentionPath>()?),
+            Err(env::VarError::NotPresent) => None,
+            Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
+        };
         let (blocked_prefill,hybrid_prefill,fp16_prefill)=match env::var("LWIE_PREFILL") {
             Ok(raw) if raw=="blocked"=>(true,false,false),
             Ok(raw) if raw=="hybrid"=>(true,true,false),
@@ -128,6 +133,7 @@ mod apple {
             let capacity = ids.len().checked_add(max - 1).ok_or_else(invalid)?;
             let mut model = NativeModel::load(reader, len, capacity)?;
             if let Some(policy) = kv_sharing { model.set_kv_sharing(policy)?; }
+            if let Some(path) = attention_path { model.set_attention_path(path)?; }
             model.set_blocked_prefill(blocked_prefill)?;
             model.set_hybrid_prefill(hybrid_prefill)?;
             model.set_fp16_prefill(fp16_prefill)?;
@@ -136,6 +142,7 @@ mod apple {
         } else {
             let mut model = NativeModel::load(reader, len, 2048)?;
             if let Some(policy) = kv_sharing { model.set_kv_sharing(policy)?; }
+            if let Some(path) = attention_path { model.set_attention_path(path)?; }
             model.set_blocked_prefill(blocked_prefill)?;
             model.set_hybrid_prefill(hybrid_prefill)?;
             model.set_fp16_prefill(fp16_prefill)?;

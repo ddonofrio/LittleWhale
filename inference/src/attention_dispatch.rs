@@ -7,7 +7,10 @@
 use std::{io, mem::size_of};
 use crate::{
     attention_inputs::{KV_FP16_ENABLED, KvSlot, ROTARY_PAIRS},
-    metal::{project_q8, Q8Dispatch, ATTENTION_INPUTS_THREADGROUPS, ATTENTION_INPUTS_THREADS_PER_GROUP},
+    metal::{
+        project_q8, Q8Dispatch, ATTENTION_CHUNK, ATTENTION_INPUTS_THREADGROUPS,
+        ATTENTION_INPUTS_THREADS_PER_GROUP, ATTENTION_RECORD_FLOATS,
+    },
     qwen35::{KV_WIDTH, WIDTH},
 };
 
@@ -60,6 +63,52 @@ impl std::str::FromStr for KvSharing {
     }
 }
 
+/// Select the decode attention reader. `Chunked` splits the visible context
+/// into chunks of `ATTENTION_CHUNK` positions at fixed absolute boundaries,
+/// one threadgroup per chunk and K/V head, then merges the chunks in order.
+/// `Legacy` runs the single-pass readers chosen by `KvSharing`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AttentionPath {
+    Legacy,
+    Chunked,
+}
+
+impl Default for AttentionPath {
+    fn default() -> Self {
+        if cfg!(feature = "attention-chunked") { Self::Chunked } else { Self::Legacy }
+    }
+}
+
+impl std::str::FromStr for AttentionPath {
+    type Err = io::Error;
+
+    fn from_str(value: &str) -> io::Result<Self> {
+        match value {
+            "chunked" => Ok(Self::Chunked),
+            "legacy" => Ok(Self::Legacy),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidInput, "LWIE_ATTENTION must be chunked or legacy")),
+        }
+    }
+}
+
+/// Chunks covering `tokens` visible positions; chunk c starts at ATTENTION_CHUNK * c.
+pub const fn attention_chunks(tokens: u32) -> u32 {
+    tokens.div_ceil(ATTENTION_CHUNK)
+}
+
+/// The merge dispatch runs only when the context spans more than one chunk;
+/// otherwise the chunk kernel writes the gated output itself.
+pub const fn attention_merges(tokens: u32) -> bool {
+    attention_chunks(tokens) > 1
+}
+
+/// Bytes of chunk partials for one query row at this context capacity:
+/// 16 query heads per chunk, one record each.
+pub fn attention_partials_bytes(capacity: usize) -> Option<usize> {
+    capacity.div_ceil(ATTENTION_CHUNK as usize)
+        .checked_mul(16 * ATTENTION_RECORD_FLOATS * size_of::<f32>())
+}
+
 impl Slice {
     fn at(self, bytes: usize) -> io::Result<Self> {
         let byte_offset = self.byte_offset.checked_add(bytes).ok_or_else(invalid_range)?;
@@ -89,6 +138,9 @@ pub struct Workspace {
     pub rotation_table: Slice,
     pub mixed: Slice,
     pub output: Slice,
+    /// Chunk partials of the chunked reader, `attention_partials_bytes` long.
+    #[cfg(feature = "attention-chunked")]
+    pub partials: Slice,
 }
 
 pub struct AttentionDispatch {
@@ -98,6 +150,7 @@ pub struct AttentionDispatch {
     capacity: usize,
     epsilon_bytes: [u8; 4],
     kv_sharing: KvSharing,
+    path: AttentionPath,
 }
 
 impl AttentionDispatch {
@@ -113,6 +166,7 @@ impl AttentionDispatch {
             capacity,
             epsilon_bytes: epsilon.to_le_bytes(),
             kv_sharing: KvSharing::default(),
+            path: AttentionPath::default(),
         })
     }
 
@@ -121,6 +175,14 @@ impl AttentionDispatch {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "Shared attention requires the kv-shared Cargo feature"));
         }
         self.kv_sharing = policy;
+        Ok(())
+    }
+
+    pub fn set_attention_path(&mut self, path: AttentionPath) -> io::Result<()> {
+        if !cfg!(feature = "attention-chunked") && path == AttentionPath::Chunked {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "Chunked attention requires the attention-chunked Cargo feature"));
+        }
+        self.path = path;
         Ok(())
     }
 
@@ -175,6 +237,10 @@ impl AttentionDispatch {
             encoder.buffer_barrier()?;
             kernel = if kernel == Kernel::Attention { Kernel::AttentionF16 } else { Kernel::AttentionSharedF16 };
         }
+        #[cfg(feature = "attention-chunked")]
+        if self.path == AttentionPath::Chunked {
+            return self.encode_chunked(encoder, work, slot.prefix_tokens);
+        }
         encoder.dispatch(
             kernel, 4, 128, &[work.query_gate, work.key_cache, work.value_cache, work.mixed],
             Some((4, &prefix)),
@@ -182,6 +248,26 @@ impl AttentionDispatch {
         encoder.buffer_barrier()
     }
 
+    /// Kernel A over all chunks and K/V heads of one query row, then kernel B
+    /// when the row spans more than one chunk.
+    #[cfg(feature = "attention-chunked")]
+    fn encode_chunked(&self, encoder: &mut impl Encoder, work: &Workspace, tokens: u32) -> io::Result<()> {
+        let mut params = [0_u8; 8];
+        params[..4].copy_from_slice(&tokens.to_le_bytes());
+        params[4..].copy_from_slice(&1_u32.to_le_bytes());
+        let kernel = if KV_FP16_ENABLED { Kernel::AttentionChunksF16 } else { Kernel::AttentionChunks };
+        encoder.dispatch(
+            kernel, attention_chunks(tokens) * 4, 128,
+            &[work.query_gate, work.key_cache, work.value_cache, work.mixed, work.partials],
+            Some((5, &params)),
+        )?;
+        if attention_merges(tokens) {
+            encoder.buffer_barrier()?;
+            encoder.dispatch(Kernel::AttentionMerge, 16, 64, &[work.query_gate, work.partials, work.mixed],
+                Some((3, &params)))?;
+        }
+        encoder.buffer_barrier()
+    }
 }
 
 #[cfg(test)]
@@ -196,6 +282,40 @@ mod tests {
         for bad in ["auto:0", "auto:", "auto:-1", "auto:4294967296", "fast"] {
             assert!(bad.parse::<KvSharing>().is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn chunks_start_at_fixed_positions_and_merge_only_past_one_chunk() {
+        let c = ATTENTION_CHUNK;
+        for (tokens, chunks) in [(1, 1), (c - 1, 1), (c, 1), (c + 1, 2), (2 * c, 2), (2 * c + 1, 3), (3000, 3000_u32.div_ceil(c))] {
+            assert_eq!(attention_chunks(tokens), chunks, "{tokens}");
+            assert_eq!(attention_merges(tokens), chunks > 1, "{tokens}");
+        }
+        assert!(!attention_merges(c) && attention_merges(c + 1));
+    }
+
+    #[test]
+    fn partials_hold_one_record_per_head_and_chunk_of_the_capacity() {
+        let record = ATTENTION_RECORD_FLOATS * 4;
+        assert_eq!(ATTENTION_RECORD_FLOATS % 4, 0, "records stay float4-aligned");
+        let c = ATTENTION_CHUNK as usize;
+        assert_eq!(attention_partials_bytes(1), Some(16 * record));
+        assert_eq!(attention_partials_bytes(c), Some(16 * record));
+        assert_eq!(attention_partials_bytes(c + 1), Some(32 * record));
+        assert_eq!(attention_partials_bytes(3099), Some(3099_usize.div_ceil(c) * 16 * record));
+        assert_eq!(attention_partials_bytes(usize::MAX), None);
+    }
+
+    #[test]
+    fn paths_parse_and_default_to_the_built_feature() {
+        assert_eq!("chunked".parse::<AttentionPath>().unwrap(), AttentionPath::Chunked);
+        assert_eq!("legacy".parse::<AttentionPath>().unwrap(), AttentionPath::Legacy);
+        assert!("auto".parse::<AttentionPath>().is_err());
+        let expected = if cfg!(feature = "attention-chunked") { AttentionPath::Chunked } else { AttentionPath::Legacy };
+        assert_eq!(AttentionPath::default(), expected);
+        let mut plan = AttentionDispatch::new(8, 1e-6).unwrap();
+        assert_eq!(plan.set_attention_path(AttentionPath::Chunked).is_ok(), cfg!(feature = "attention-chunked"));
+        assert!(plan.set_attention_path(AttentionPath::Legacy).is_ok());
     }
 
     #[cfg(feature = "kv-shared")]

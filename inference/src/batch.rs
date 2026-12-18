@@ -146,6 +146,8 @@ impl BatchDispatch {
                             input:s.norm.at(i), query_gate:s.qkv.at(i), key_cache:work.key_cache,
                             value_cache:work.value_cache, rotation_table:work.rotation_table,
                             mixed:s.mixed.at(i), output:s.projected.at(i),
+                            #[cfg(feature = "attention-chunked")]
+                            partials:work.partials,
                         }, position+i)?;
                     }
                     project(encoder, q8, &[weights.output], s.mixed, s.projected, WIDTH_N, WIDTH_N)?;

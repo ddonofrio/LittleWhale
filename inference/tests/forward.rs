@@ -45,9 +45,16 @@ fn two_positions_cross_all_layers_and_end_at_output_norm() {
         assert_eq!(count(Kernel::ResidualRms), 65);
         assert_eq!(count(Kernel::DeltaStep), 24);
         let fp16 = lwie::attention_inputs::KV_FP16_ENABLED;
-        assert_eq!(count(Kernel::Attention), if fp16 { 0 } else { 8 });
+        let chunked = cfg!(feature = "attention-chunked");
+        assert_eq!(count(Kernel::Attention), if fp16 || chunked { 0 } else { 8 });
         #[cfg(feature = "kv-fp16")]
-        if fp16 { assert_eq!(count(Kernel::AttentionF16), 8); }
+        if fp16 { assert_eq!(count(Kernel::AttentionF16), if chunked { 0 } else { 8 }); }
+        #[cfg(feature = "attention-chunked")]
+        {
+            let reader = if fp16 { Kernel::AttentionChunksF16 } else { Kernel::AttentionChunks };
+            assert_eq!(count(reader), 8);
+            assert_eq!(count(Kernel::AttentionMerge), 0, "two positions fit one chunk");
+        }
         assert_eq!(count(Kernel::FfnGateUp), 32);
         #[cfg(feature = "ffn-down-tile")]
         assert_eq!(count(Kernel::FfnDownTile), if cfg!(feature = "batch-verify") { 0 } else { 32 });

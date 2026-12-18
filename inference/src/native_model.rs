@@ -3,7 +3,7 @@
 
 use std::{ffi::c_void, mem::size_of, io::{self, Read, Seek, SeekFrom}, ptr, slice};
 use crate::{
-    attention_dispatch::KvSharing,
+    attention_dispatch::{AttentionPath, KvSharing},
     attention_inputs::text_rotation,
     forward::DecodeDispatch,
     gguf,
@@ -148,6 +148,12 @@ impl NativeModel {
     /// Change the attention cache reader for subsequent tokens without resetting state.
     pub fn set_kv_sharing(&mut self, policy: KvSharing) -> io::Result<()> {
         self.dispatch.set_kv_sharing(policy)
+    }
+
+    /// Choose the chunked or legacy attention reader for subsequent tokens
+    /// without resetting state. Chunked needs the attention-chunked feature.
+    pub fn set_attention_path(&mut self, path: AttentionPath) -> io::Result<()> {
+        self.dispatch.set_attention_path(path)
     }
 
     /// Enable the experimental layer-major prompt path. The default and
@@ -1194,5 +1200,98 @@ mod fp16_prefill_checks {
         }
         model.set_fp16_prefill(false).unwrap();
         assert!(!model.half_prefill);
+    }
+}
+
+#[cfg(all(test, feature = "attention-chunked"))]
+mod chunked_attention_measurement {
+    use super::*;
+    use std::{env, fs::File, io::BufReader, time::Instant};
+
+    fn median(values: &mut [f64]) -> f64 {
+        values.sort_by(f64::total_cmp);
+        values[values.len() / 2]
+    }
+
+    /// Same-session paired decode: the prompt is consumed once with the
+    /// legacy reader, then every run restores that recurrent state and causal
+    /// K/V prefix and generates 100 IDs with one reader. Pairs alternate their
+    /// order; A/A pairs of the legacy reader give the noise.
+    #[test]
+    #[ignore = "loads OmniCoder and times Metal decode; requires exclusive inference access"]
+    fn measure_chunked_against_legacy_attention() {
+        let file = File::open(env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0")).unwrap();
+        let size = file.metadata().unwrap().len();
+        let mut reader = BufReader::new(file);
+        let tokenizer = crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut reader, size).unwrap()).unwrap();
+        let python = crate::text::encode(&tokenizer, include_str!("../tests/fixtures/python_decode_3000.py")).unwrap();
+        assert_eq!(python.len(), 3000);
+        let quijote = [1642, 632, 32779, 401, 1147, 855, 6245, 11, 401, 185523, 12371, 874, 220];
+        let pairs: usize = env::var("LWIE_TEST_PAIRS").map_or(7, |v| v.parse().unwrap());
+        let mut model = NativeModel::load(reader, size, 3100).unwrap();
+        let ranges: Vec<_> = model.bindings.reset_ranges().collect();
+        println!("CHUNKED kv_fp16={} chunk={}", crate::attention_inputs::KV_FP16_ENABLED, crate::metal::ATTENTION_CHUNK);
+        let mut mismatches = Vec::new();
+
+        let only = env::var("LWIE_TEST_TEXT").ok();
+        for (name, prompt) in [("quijote", &quijote[..]), ("python", &python[..])] {
+            if only.as_deref().is_some_and(|text| text != name) { continue; }
+            // End to end: each reader consumes the prompt and generates 100 IDs.
+            let mut whole = Vec::new();
+            for path in [AttentionPath::Legacy, AttentionPath::Chunked] {
+                model.reset().unwrap();
+                model.set_attention_path(path).unwrap();
+                let mut ids = vec![model.greedy(prompt).unwrap()];
+                for i in 0..99 { ids.push(model.greedy(&[ids[i]]).unwrap()); }
+                whole.push(ids);
+            }
+            println!("CHUNKED text={name} context={} end_to_end_ids_equal={}", prompt.len(), whole[0] == whole[1]);
+            if whole[0] != whole[1] { mismatches.push(name); }
+
+            model.reset().unwrap();
+            model.set_attention_path(AttentionPath::Legacy).unwrap();
+            let first = model.greedy(prompt).unwrap();
+            let state: Vec<_> = ranges.iter().map(|r| {
+                buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().to_vec()
+            }).collect();
+            let run = |model: &mut NativeModel, path: AttentionPath| {
+                for (r, saved) in ranges.iter().zip(&state) {
+                    buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().copy_from_slice(saved);
+                }
+                // Prefix K/V slots are never written by the replay; each suffix
+                // slot is overwritten before it is read again.
+                model.position = prompt.len();
+                model.set_attention_path(path).unwrap();
+                let mut ids = Vec::with_capacity(100);
+                ids.push(first);
+                let start = Instant::now();
+                for i in 0..99 { ids.push(model.greedy(&[ids[i]]).unwrap()); }
+                (start.elapsed().as_secs_f64() * 1000.0 / 99.0, ids)
+            };
+            let (_, reference) = run(&mut model, AttentionPath::Legacy);
+            let _ = run(&mut model, AttentionPath::Chunked);
+            let (mut gains, mut noise) = (Vec::new(), Vec::new());
+            for pair in 0..pairs {
+                let order = if pair % 2 == 0 { [AttentionPath::Legacy, AttentionPath::Chunked] }
+                            else { [AttentionPath::Chunked, AttentionPath::Legacy] };
+                let mut times = [0.0; 2];
+                for path in order {
+                    let (ms, ids) = run(&mut model, path);
+                    assert_eq!(ids, reference, "{name}: {path:?} changed the generated IDs");
+                    times[usize::from(path == AttentionPath::Chunked)] = ms;
+                }
+                let (a, _) = run(&mut model, AttentionPath::Legacy);
+                let (b, _) = run(&mut model, AttentionPath::Legacy);
+                let aa = if pair % 2 == 0 { a - b } else { b - a };
+                println!("CHUNKED text={name} pair={} legacy_ms={:.4} chunked_ms={:.4} diff_ms={:.4} aa_diff_ms={aa:.4}",
+                    pair + 1, times[0], times[1], times[0] - times[1]);
+                gains.push(times[0] - times[1]);
+                noise.push(aa.abs());
+            }
+            let (low, high) = (gains.iter().copied().fold(f64::MAX, f64::min), gains.iter().copied().fold(f64::MIN, f64::max));
+            println!("CHUNKED text={name} context={} ids_equal=true saved_ms_per_token median={:.4} min={low:.4} max={high:.4} aa_abs_median={:.4} aa_abs_max={:.4}",
+                prompt.len(), median(&mut gains), median(&mut noise.clone()), noise.iter().copied().fold(0.0, f64::max));
+        }
+        assert!(mismatches.is_empty(), "end-to-end IDs differ on {mismatches:?}");
     }
 }
