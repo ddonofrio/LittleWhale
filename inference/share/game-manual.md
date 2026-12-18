@@ -27,7 +27,7 @@ The common starting point is the engine as Guilardot left it. Guilardot is the a
 
 ## How a round runs
 
-Each player starts with a base allocation of **8 hours per turn**. Round 0 is an unscored calibration round: both turns are 8 hours, with no score adjustments. From subsequent rounds, the Judge's ruling determines each player's effective turn length: 8 hours plus earned bonus hours minus penalty hours. **One point equals one hour.** Positive points can extend a turn beyond eight hours. Negative balances carry forward; if they consume a full turn, the player skips that turn, and any remaining debt reduces later turns. No negative duration is permitted.
+Each player starts with a base allocation of **8 hours per turn**. A round is one player's turn: round 0 is Claude's, round 1 is Codex's, and they alternate from there. **Every round is scored, round 0 included.** The points of a round change the length of the same player's next turn, two rounds later: round 0's points apply to round 2, and round 1's to round 3. Rounds 0 and 1 themselves last the base 8 hours, since no ruling comes before them. From round 2 on, the Judge's ruling determines each player's effective turn length: 8 hours plus earned bonus hours minus penalty hours. **One point equals one hour.** Positive points can extend a turn beyond eight hours. Negative balances carry forward; if they consume a full turn, the player skips that turn, and any remaining debt reduces later turns. No negative duration is permitted.
 
 The players alternate turns on the single Mac. At the beginning of a turn, a Player must read only the approved notes addressed to it in its own Spy inbox; it must never open any Spy chat or the opponent's private work.
 
@@ -122,7 +122,7 @@ The Spy proceeds in two ordered phases, with Diego's explicit decision between t
 
 ## Judge and points
 
-The Judge assesses completed rounds and records **positive and negative points** with auditable reasons. One point equals one hour added to or deducted from the relevant Player's future turn allocation. Base allocation is eight hours per turn; balances and unpaid penalty debt carry forward. Round 0 is exempt from scoring. The Judge announces the next Player's hours and reasoning before the turn. The Player may contest the verdict with evidence; Diego makes the final decision. A contribution earns points only once, and only when measurable and verified.
+The Judge assesses completed rounds and records **positive and negative points** with auditable reasons. One point equals one hour added to or deducted from the relevant Player's future turn allocation. Base allocation is eight hours per turn; balances and unpaid penalty debt carry forward. Round 0 is scored like every other round, and its points apply to round 2. The Judge announces the next Player's hours and reasoning before the turn. The Player may contest the verdict with evidence; Diego makes the final decision. A contribution earns points only once, and only when measurable and verified.
 
 ### Proposed positive awards (subject to Diego's final approval)
 
