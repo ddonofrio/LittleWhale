@@ -26,6 +26,7 @@ struct HybridEncoder<'a> {
     handles: &'a [*const c_void],
     weight: Option<(Slice,u32)>,
     dense: &'a mut [f32],
+    interleaved_pack: bool,
 }
 
 fn percent(m: u32, k: u32, n: u32) -> u32 {
@@ -84,6 +85,7 @@ impl HybridEncoder<'_> {
         let tile_rows=if kernel==Kernel::PrefillTileWide {64}else{32};
         let cpu_rows=m*percent(m,k,n)/100/tile_rows*tile_rows;
         let gpu_rows=m-cpu_rows;
+        let kernel=if self.interleaved_pack {Kernel::PrefillTileInterleaved} else {kernel};
         if cpu_rows as usize*k as usize > self.dense.len() {
             return Err(io::Error::other("Hybrid FP32 scratch too small"));
         }
@@ -118,6 +120,19 @@ impl Encoder for HybridEncoder<'_> {
         if kernel==Kernel::PrefillPack {
             if let Some((_,params))=inline {
                 self.weight=Some((bindings[0],word(params,4)));
+                let [m,k,n,tile_rows]=[word(params,0),word(params,1)*32,word(params,2),word(params,3)];
+                self.interleaved_pack=tile_rows==64 && n>=384 && percent(m,k,n)!=0;
+                #[cfg(test)]
+                if std::env::var_os("LWIE_TEST_ROW_MAJOR_PACK").is_some() {
+                    self.interleaved_pack=false;
+                }
+                if self.interleaved_pack {
+                    let mut p: [u8;20]=params.try_into().unwrap();
+                    // The CPU retains the original weight layout. Only
+                    // the GPU scratch uses the interleaved destination.
+                    p[16]|=4;
+                    return self.encoder()?.dispatch(kernel,groups,threads,bindings,Some((2,&p)));
+                }
             }
         }
         if matches!(kernel,Kernel::PrefillTile|Kernel::PrefillTileWide) {
@@ -140,6 +155,7 @@ pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]
     let mut encoder=HybridEncoder {
         queue:&model.queue,pending:Some(Pending::begin(&model.queue)?),pipelines:&model.pipelines,
         handles:&model.handles,weight:None,dense,
+        interleaved_pack:false,
     };
     let plan=&model.blocked_prefill.as_ref().ok_or_else(||io::Error::other("No blocked prefill plan"))?.plan;
     let consumed=plan.encode_hybrid(&mut encoder,&model.bindings,model.position,tokens)?;

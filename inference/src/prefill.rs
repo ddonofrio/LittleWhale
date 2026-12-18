@@ -120,16 +120,17 @@ impl Workspace {
         }
         // Read ordinary Q8_0 and transpose its blocks and scales, preserving
         // their exact bytes. Keep the existing resident layout for generation.
-        let mut pack=p;
-        pack[16..20].copy_from_slice(&(layout as u32).to_le_bytes());
-        e.dispatch(Kernel::PrefillPack,(rows/16*(cols/256)) as u32,128,
-            &[weights,self.packed],Some((2,&pack)))?;
-        e.buffer_barrier()?;
         let (kernel, tile_rows) = if self.wide_rows && rows % 64 == 0 {
             (Kernel::PrefillTileWide, 64)
         } else {
             (Kernel::PrefillTile, 32)
         };
+        // The pack shader uses rows, blocks and source layout. The
+        // hybrid encoder uses the other words for projection geometry.
+        let pack=params([rows as u32,(cols/32) as u32,self.n as u32,tile_rows as u32,layout as u32]);
+        e.dispatch(Kernel::PrefillPack,(rows/16*(cols/256)) as u32,128,
+            &[weights,self.packed],Some((2,&pack)))?;
+        e.buffer_barrier()?;
         e.dispatch(kernel,(rows/tile_rows*(self.n/32)) as u32,128,
             &[self.packed,input.slice,output.slice],Some((3,&p)))?;
         e.buffer_barrier()

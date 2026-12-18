@@ -110,7 +110,10 @@ generation are unchanged, and `serial` remains the default.
 For prompts above 1,024 tokens, hybrid prefill can process up to 1,024
 positions per block instead of 512. The larger scratch buffer adds about
 132 MiB; the engine keeps the smaller blocks if the new allocation would
-exceed Metal's limits or fails.
+exceed Metal's limits or fails. Eligible wide hybrid projections also
+[interleave their Q8 scratch by eight rows](../.agents/notes/2026-12-18-lwie-interleave-q8-prefill.md)
+for contiguous vector loads. This changes neither the resident model
+bytes nor the FP32 operands.
 
 See the [hybrid prefill measurements](../.agents/notes/2026-12-18-lwie-hybrid-prefill.md),
 [projection split tuning](../.agents/notes/2026-12-18-lwie-adapt-hybrid-prefill.md),

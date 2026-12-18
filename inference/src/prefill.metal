@@ -311,7 +311,7 @@ kernel void lwie_prefill_pack(device const uchar *src [[buffer(0)]],device uchar
  const uint bx=group%(p.blocks/B)*B, ry=group/(p.blocks/B)*R;
  const uint r0=ti/B,b0=ti%B;
  // The final pack parameter describes the *source* layout.
- const uint row=ry+r0, col=bx+b0, layout=p.positionTiles;
+ const uint row=ry+r0, col=bx+b0, layout=p.positionTiles&3;
  const uint index=layout==2 ? (row/4*p.blocks+col)*4+row%4 : row*p.blocks+col;
  device const packed_uchar4 *block;
  if(layout==0){
@@ -329,7 +329,15 @@ kernel void lwie_prefill_pack(device const uchar *src [[buffer(0)]],device uchar
  const uint at=(bx+b)*p.rows+ry+r;
  ((device ushort *)(dest+p.rows*p.blocks*32))[at]=scales[r*B+b];
  device packed_uchar4 *out=(device packed_uchar4 *)(dest+at*32);
- for(uint i=0;i<8;i++) out[i]=chunks[(r*B+b)*8+i];
+ if((p.positionTiles&4)!=0){
+    device uchar *fragment_out=dest+((bx+b)*p.rows+ry+(r/8)*8)*32+r%8;
+    for(uint i=0;i<8;i++){
+        packed_uchar4 word=chunks[(r*B+b)*8+i];
+        for(uint j=0;j<4;j++) fragment_out[8*(4*i+j)]=word[j];
+    }
+ } else {
+    for(uint i=0;i<8;i++) out[i]=chunks[(r*B+b)*8+i];
+ }
 }
 
 kernel void lwie_prefill_keys(
@@ -561,4 +569,71 @@ kernel void lwie_prefill_attention_pair_half(
     uint lane [[thread_index_in_simdgroup]]
 ) {
     prefill_attention_pair(query_gate,keys,values,output,first,tile,slice,lane);
+}
+
+kernel void lwie_prefill_tile_interleaved(device const uchar *weights [[buffer(0)]],device const float *x [[buffer(1)]],
+ device float *y [[buffer(2)]],constant LwiePrefillTileParams &p [[buffer(3)]],
+ uint group [[threadgroup_position_in_grid]],uint groupCount [[threadgroups_per_grid]],uint t [[thread_index_in_threadgroup]],uint g [[simdgroup_index_in_threadgroup]]) {
+ constexpr uint M=64,N=32,S=M,RW=M/16,CW=N/16;
+ const device half *scales=(device const half *)(weights+32*p.rows*p.blocks);
+ const uint rowCount=groupCount/p.positionTiles;
+ constexpr uint stripe=4;
+ const uint rowBase=group/(stripe*p.positionTiles)*stripe;
+ const uint rowsHere=min(stripe,rowCount-rowBase);
+ const uint sub=group-rowBase*p.positionTiles;
+ const uint2 tile=uint2(rowBase+sub%rowsHere,sub/rowsHere);
+ threadgroup float wTile[32*S],xTile[32*N];
+ const uint row0=tile.x*M, pos0=tile.y*N, r=(g&1)*(M/2), n=(g>>1)*(N/2);
+ simdgroup_float8x8 accum[CW][RW];
+ #pragma unroll
+ for(uint i=0;i<CW;i++){
+  #pragma unroll
+  for(uint j=0;j<RW;j++)accum[i][j]=make_filled_simdgroup_matrix<float,8,8>(0.f);
+ }
+ for(uint b=0;b<p.blocks;b++){
+   const uint wr=(t/2)%8,qx=(t%2)*4, wk=(t/16)*4;
+   const uint row=row0+wr*8;
+   const uint pos=b*p.rows+row;
+   const float4 scale=float4(*(device const half4 *)(scales+pos+qx));
+   auto src=(device const packed_char4 *)(weights+32*pos+wk*8+qx);
+   const float4 qword0=float4(char4(src[0]))*scale;
+   const float4 qword1=float4(char4(src[2]))*scale;
+   const float4 qword2=float4(char4(src[4]))*scale;
+   const float4 qword3=float4(char4(src[6]))*scale;
+   const uint xr=t/4,xk=(t%4)*8;
+   const uint xoff=(pos0+xr)*p.inputStride+b*32+xk;
+   const float4 x0=*(device const float4 *)(x+xoff);
+   const float4 x1=*(device const float4 *)(x+xoff+4);
+   if(b!=0) threadgroup_barrier(mem_flags::mem_threadgroup);
+   const uint dst=((wk/8)*(M/8)+wr)*64+(wk%8)*8+qx;
+   *(threadgroup float4 *)(wTile+dst)=qword0;
+   *(threadgroup float4 *)(wTile+dst+8)=qword1;
+   *(threadgroup float4 *)(wTile+dst+16)=qword2;
+   *(threadgroup float4 *)(wTile+dst+24)=qword3;
+   const uint xdst=((xk/8)*(N/8)+xr/8)*64+(xr%8)*8;
+   *(threadgroup float4 *)(xTile+xdst)=x0;
+   *(threadgroup float4 *)(xTile+xdst+4)=x1;
+   threadgroup_barrier(mem_flags::mem_threadgroup);
+   for(uint k=0;k<32;k+=8){
+      simdgroup_float8x8 a[CW],w[RW];
+      simdgroup_barrier(mem_flags::mem_none);
+      #pragma unroll
+      for(uint i=0;i<CW;i++)simdgroup_load(a[i],xTile+((k/8)*(N/8)+n/8+i)*64,8);
+      simdgroup_barrier(mem_flags::mem_none);
+      #pragma unroll
+      for(uint j=0;j<RW;j++)simdgroup_load(w[j],wTile+((k/8)*(M/8)+r/8+j)*64,8);
+      simdgroup_barrier(mem_flags::mem_none);
+      #pragma unroll
+      for(uint i=0;i<CW;i++){
+        #pragma unroll
+        for(uint j=0;j<RW;j++)simdgroup_multiply_accumulate(accum[i][j],a[i],w[j],accum[i][j]);
+      }
+   }
+ }
+ device float *out=y+(pos0+n)*p.outputStride+row0+r;
+ #pragma unroll
+ for(uint i=0;i<CW;i++){
+  #pragma unroll
+  for(uint j=0;j<RW;j++)simdgroup_store(accum[i][j],out+8*i*p.outputStride+8*j,p.outputStride);
+ }
 }

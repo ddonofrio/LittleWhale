@@ -117,6 +117,8 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     PrefillRms,
     #[cfg(feature = "prefill-blocked")]
     PrefillTileWide,
+    #[cfg(feature="prefill-hybrid")]
+    PrefillTileInterleaved,
     #[cfg(feature="prefill-blocked")]
     PrefillAttentionPair,
     #[cfg(feature="prefill-blocked")]
