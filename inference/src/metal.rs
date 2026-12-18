@@ -123,6 +123,8 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     PrefillTileInterleaved,
     #[cfg(feature="prefill-fp16")]
     PrefillHalfProjection,
+    #[cfg(feature="prefill-fp16")] PrefillHalfTile64,
+    #[cfg(feature="prefill-fp16")] PrefillHalfTile128x32,
     #[cfg(feature="prefill-fp16")]
     PrefillHalfWeight,
     #[cfg(feature="prefill-fp16")]

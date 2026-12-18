@@ -169,7 +169,14 @@ impl Encoder for HybridEncoder<'_> {
                     let mut args=[0u8;20];
                     args.copy_from_slice(p.1);
                     args[8..12].copy_from_slice(&k.to_le_bytes());
-                    return enc.dispatch(Kernel::PrefillHalfProjection,m/64*(n/32),128,&[w,x,bindings[2]],Some((3,&args)));
+                    let (tile,rows,positions,workers)=if n%64==0 {
+                        (Kernel::PrefillHalfTile64,64,64,64)
+                    } else if m%128==0 {
+                        (Kernel::PrefillHalfTile128x32,128,32,128)
+                    } else {
+                        (Kernel::PrefillHalfProjection,64,32,128)
+                    };
+                    return enc.dispatch(tile,m/rows*(n/positions),workers,&[w,x,bindings[2]],Some((3,&args)));
                 }
                 if percent(m,k,n)!=0 {
                     return self.project(kernel,threads,bindings,p);
