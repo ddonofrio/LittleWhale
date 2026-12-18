@@ -89,6 +89,9 @@ These are Diego's directions. His stories and examples show a way of thinking. T
 - **Direct the cores; do not leave them to the scheduler.** Find out what the system lets you control, measure which kind of core suits which task, watch where the threads actually run, and correct it when they land somewhere else. llama.cpp cannot do this because it must run on every machine.
 - **Assembly for critical CPU code.** Treat hand-written assembly as nearly mandatory for the performance-critical code that runs on the CPU. Write it against the manuals of this processor, and align everything, code and data, the way they specify.
 - **Keep looking at the model as well.** It may have inefficiencies that converting its data removes, and its data should be laid out and aligned in memory the way this chip reads best.
+- **Apply each gain where it helps.** Many improvements help in one regime and hurt in another, for example with a short window against a long one. The engine can compute which regime it is in, so such an improvement is applied dynamically, only where it gains, and is not discarded for the cases where it loses.
+- **Add up the small gains.** Try whatever can add, keep every gain however small, and fit each one so that it always adds and costs the other cases as little as possible.
+- **Before discarding an idea, try its smaller version.** An idea whose full form costs too much (a table of 12 GB, say) may pay in part: a tenth of it, or only the entries a request really uses.
 - **Closed routes and small gains.** Diego suspects that routes were closed too early and that gains of about 1% were dropped that should have been added up. He also said that while LWIE is far from the reference, 1% gains may not be the first place to look. The measurement rules settle both points.
 
 ## Measurement rules
@@ -111,6 +114,9 @@ Text and length are two independent choices, and each test picks what it needs.
 - **The test sets the length.** A worst case at 3,000 tokens of context uses Don Quixote at that length. The first Don Quixote test was short only because it was an early experiment.
 - **Report every figure with its text and its context length.**
 - **Every test runs two requests in parallel, each with 50,000 tokens of context.** This model is meant for coding locally, with a large window and more than one request at a time, so that is the case to measure and to optimize. Design the set of tests first, run all of them once on the reference engine, and keep those results as the fixed reference for every later comparison.
+- **Run the model the way its authors recommend.** The tests use the recommended sampling parameters (temperature, top-p, top-k and the rest) and the model's chat format, the same on the reference engine and on LWIE: run that way the model loops less and works better. A request that asks for a file comes with a tool to write it; the call is not executed, and it does not matter whether the model gets the call right: what counts is that it generates all the tokens.
+- **The three tests.** New code: a complete game as a single HTML file. A text the model knows by heart: the GPL license written into `LICENSE.md`, in Markdown, in English. Prose that is hard to predict: Don Quixote as context, with a request for a summary.
+- **Processing the prompt counts as much as generating.** The engine must process a prompt in the reference engine's time or less.
 
 ## The shared directory
 
@@ -236,6 +242,9 @@ The rules were first written on 2026-12-18, before the first turn. These were ad
 14. 2026-12-18, round 0. A round is two turns, and every round is scored, round 0 included ("Turns and rounds").
 15. 2026-12-18, round 0. A game log in the shared directory records what has happened and the state of play, with facts about the game only ("The shared directory").
 16. 2026-12-18, round 0. Every test runs two requests in parallel, each with 50,000 tokens of context; the set of tests is designed first and run once on the reference engine as the fixed reference ("Test texts").
+17. 2026-12-18, round 0. The tests use the sampling parameters and the chat format the model's authors recommend, the same on both engines, and requests that write a file come with a tool to write it; what counts is that all the tokens are generated, not whether the tool call is well formed ("Test texts").
+18. 2026-12-18, round 0. Processing the prompt must take the reference engine's time or less ("Test texts").
+19. 2026-12-18, round 0. Gains are applied where they help, small ones are added up, and an idea is tried in its smaller version before it is discarded ("How to look for gains").
 
 ## Tools installed on the machine
 
