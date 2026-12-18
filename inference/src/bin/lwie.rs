@@ -14,7 +14,7 @@ mod apple {
     fn invalid() -> io::Error { io::Error::new(io::ErrorKind::InvalidInput, USAGE) }
 
     fn count(value: &str) -> io::Result<usize> {
-        value.parse().ok().filter(|n| (1..=256).contains(n)).ok_or_else(invalid)
+        value.parse().ok().filter(|n| (1..=1024).contains(n)).ok_or_else(invalid)
     }
 
     fn encode(mode: &str, value: &str, tokenizer: &ByteBpe) -> io::Result<Vec<u32>> {

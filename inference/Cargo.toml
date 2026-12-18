@@ -24,3 +24,16 @@ prefill-blocked = []
 # Experimental concurrent CPU/GPU FP32 projections on M5 Pro.
 prefill-hybrid = ["prefill-blocked"]
 prefill-fp16 = ["prefill-hybrid"]
+
+# Speculative step: the acceptance rule, the proposers and the offline
+# acceptance simulator `lwie-accept` (pure Rust, no GPU).
+speculative = []
+
+[[bin]]
+name = "lwie"
+path = "src/bin/lwie.rs"
+
+[[bin]]
+name = "lwie-accept"
+path = "src/bin/lwie-accept.rs"
+required-features = ["speculative"]

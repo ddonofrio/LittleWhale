@@ -39,3 +39,14 @@ mod batch;
 
 #[cfg(all(feature = "prefill-blocked", target_os = "macos", target_arch = "aarch64"))]
 mod prefill;
+
+// Pure Rust: the acceptance rule and the proposers of the speculative step.
+// The batch verifier's tests use the same acceptance rule.
+#[cfg(any(feature = "speculative", all(test, feature = "batch-verify")))]
+pub mod agreement;
+
+#[cfg(feature = "speculative")]
+pub mod propose;
+
+#[cfg(feature = "speculative")]
+pub mod simulate;

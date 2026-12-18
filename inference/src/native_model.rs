@@ -396,7 +396,7 @@ impl Drop for Pending {
 #[cfg(all(test, feature = "batch-verify"))]
 mod batch_verification {
     use super::*;
-    use crate::{batch::{Accepted, BatchDispatch, BatchScratch, Checkpoints, agreement}, decode_workspace::Persistent};
+    use crate::{agreement::{Accepted, agreement}, batch::{BatchDispatch, BatchScratch, Checkpoints}, decode_workspace::Persistent};
     use std::{env, fs::File, io::BufReader, time::Instant};
 
     type Snapshot = Vec<Vec<u8>>;
@@ -454,7 +454,7 @@ mod batch_verification {
             let bytes=buffer_bytes(&mut scratch,local(s.token(i)),4).unwrap();
             u32::from_le_bytes(bytes.try_into().unwrap())
         }).collect();
-        let verdict=anchor.map(|anchor| agreement(anchor,ids,&tokens).unwrap());
+        let verdict=anchor.map(|anchor| { assert_eq!(ids[0],anchor); agreement(ids,&tokens).unwrap() });
         if let Some(v)=&verdict {
             if v.keep < ids.len() {
                 let restore=Pending::begin(&model.queue).unwrap();
@@ -596,7 +596,7 @@ mod batch_verification {
                 let bytes=buffer_bytes(&mut self.buffers,Slice{buffer:0,..v},4).unwrap();
                 *dest=u32::from_le_bytes(bytes.try_into().unwrap());
             }
-            let verdict=agreement(ids[0],ids,&out).unwrap();
+            let verdict=agreement(ids,&out).unwrap();
             if verdict.keep<4 {
                 let restore=Pending::begin(&model.queue).unwrap();
                 let mut e=unsafe{MetalEncoder::new(restore.encoder.0,&model.pipelines,&self.handles).unwrap()};

@@ -62,7 +62,7 @@ On Apple Silicon, the [console](src/bin/lwie.rs) accepts a token limit followed 
 cargo run --release --manifest-path inference/Cargo.toml --bin lwie -- /path/to/omnicoder-9b-q8_0.gguf 10 "En un lugar de la mancha, de cuyo nombre no "
 ```
 
-Replace the count and prompt with `--interactive` to load the model once. At the `louie>` prompt, enter `N TEXT` for each independent request. The session keeps weights and pipelines, resets the model state between requests and releases memory on `/exit` or EOF. The interactive context is capped at 2,048 consumed tokens; the output cap is 256. The executable also accepts `--ids` for exact token sequences.
+Replace the count and prompt with `--interactive` to load the model once. At the `louie>` prompt, enter `N TEXT` for each independent request. The session keeps weights and pipelines, resets the model state between requests and releases memory on `/exit` or EOF. The interactive context is capped at 2,048 consumed tokens; the output cap is 1,024 tokens. The executable also accepts `--ids` for exact token sequences.
 
 Read the [generation research log and round closeout](../.agents/notes/2026-12-17-lwie-generation-research.md) for measured results, negative experiments and open routes. The [next experiments](../.agents/notes/2026-12-17-plan-lwie-generation-experiments.md) derived from it are ordered steps, each with a decision gate.
 
@@ -182,3 +182,36 @@ logits. Stored Q8_0 weights and single-token generation are unchanged.
 This explicit option requires Metal TensorOps and up to 120 MiB of
 temporary projection buffers in addition to the hybrid workspace. See the
 [measured comparison](../.agents/notes/2026-12-18-lwie-prefill-fp16.md).
+
+## Speculative step: proposers and the acceptance simulator
+
+The `speculative` feature holds the pure-Rust half of an exact speculative
+step: [the acceptance rule](src/agreement.rs), [the proposer
+interface and the suffix-lookup proposer](src/propose.rs), and [an offline
+acceptance simulator](src/simulate.rs). A pass consumes the anchor (the last
+emitted token) and the proposed tokens; it keeps the longest prefix of
+proposals that equal the model's own greedy tokens, plus the model's token
+after it, so the output stays that of plain greedy generation. An empty
+proposal is a plain single step. The engine does not run a speculative pass
+yet; the feature changes nothing in the default build or the console.
+
+Because the pass accepts only greedy tokens, the acceptance of a proposer
+that uses no model follows from a dump of the greedy IDs alone. The
+`lwie-accept` binary replays a dump pass by pass and prints passes, tokens
+emitted, mean tokens per pass, the share of passes with no proposal, and
+projected tokens per second for cost tables of the pass by width. By default it
+also runs an oracle that knows the future, as the ceiling. The two default cost
+tables are predictions from the code study, not measurements; pass measured
+ones with `--costs 1:30,2:34,4:35,8:39`.
+
+```sh
+cargo run --release --manifest-path inference/Cargo.toml --features speculative \
+  --bin lwie-accept -- --n 2,4,8,16 --histogram dump.json
+```
+
+A dump is JSON with at least `case`, `prompt_ids` and `output_ids` (the
+console's `input_ids` and `output_ids`, first output token included).
+`--min-match`, `--alpha` and `--choice recent|frequent` set the suffix
+proposer; `--time` times it instead. See the [proposer log
+entry](../.agents/notes/2026-12-18-lwie-proposers-and-acceptance.md) for the
+first acceptance table.

@@ -243,31 +243,3 @@ fn copy_recurrent(e:&mut impl Encoder, state:Slice, history:Slice,
     let groups=(STATE_BYTES+HISTORY_BYTES).div_ceil(16*128) as u32;
     e.dispatch(Kernel::BatchStateCopy,groups,128,&[state,history,to_state,to_history],None)
 }
-
-#[derive(Debug,Eq,PartialEq)]
-pub(crate) struct Accepted { pub keep:usize, pub next:u32 }
-
-/// Slot zero is the already verified anchor. After each consumed candidate,
-/// output[i] is the target's next ID. Never accept beyond the first mismatch.
-pub(crate) fn agreement(anchor:u32, proposals:&[u32], output:&[u32]) -> io::Result<Accepted> {
-    if proposals.first()!=Some(&anchor) || proposals.len()!=output.len()
-        || !matches!(proposals.len(),2|4|8)
-    { return Err(invalid()); }
-    for i in 1..proposals.len() {
-        if proposals[i]!=output[i-1] {
-            return Ok(Accepted {keep:i,next:output[i-1]});
-        }
-    }
-    Ok(Accepted {keep:proposals.len(),next:output[output.len()-1]})
-}
-
-#[test]
-fn rejects_everything_after_first_mismatch() {
-    let known=[88557,175891,71349,11];
-    let out=[175891,71349,11,874];
-    assert_eq!(agreement(88557,&known,&out).unwrap(),Accepted{keep:4,next:874});
-    assert_eq!(agreement(88557,&[88557,220,71349,11],&out).unwrap(),Accepted{keep:1,next:175891});
-    assert_eq!(agreement(88557,&[88557,175891,220,11],&out).unwrap(),Accepted{keep:2,next:71349});
-    assert_eq!(agreement(88557,&[88557,175891,71349,220],&out).unwrap(),Accepted{keep:3,next:11});
-    assert!(agreement(220,&known,&out).is_err());
-}
