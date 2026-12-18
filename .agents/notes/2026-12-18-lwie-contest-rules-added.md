@@ -33,7 +33,7 @@ This file holds the rules Diego sets after the [contest rules](2026-12-18-lwie-c
 3. **Coordinator and helpers (2026-12-18, round 0).** On each side the coordinator is the provider's frontier model, and the helpers it hands work to are the provider's model for normal use.
 4. **Assembly for critical CPU code (2026-12-18, round 0).** Treat hand-written assembly as nearly mandatory for the performance-critical code that runs on the CPU. Write it against the manuals of this processor, and align everything, code and data, the way they specify.
 5. **Rules stay paired (2026-12-18, round 0).** The rules Diego sets during the contest are written in this file, and each new rule is applied on the other side as "How this file is kept" says. Writing this file is the only thing an agent does on the other side's branch.
-6. **Installing tools (2026-12-18, round 0).** An agent may install whatever tools the work needs. It installs them for the whole machine and on the `PATH`, not inside its own working folders, and lists them under "Tools installed on the machine" below, so that the other side can use them too.
+6. **Installing tools (2026-12-18, round 0).** An agent may install whatever tools the work needs. It installs them for the whole machine and on the `PATH`, not inside its own working folders, so that the other side can use them. What an agent installs can hint at its strategy, so telling the other side is decided the way sharing a tool is: at the closing talk of its turn the agent proposes to Diego which installs to list under "Tools installed on the machine" below, and Diego decides.
 
 ## Tools installed on the machine
 
