@@ -17,6 +17,8 @@ extern "C" {
     fn lwie_metal_device() -> *const c_void;
     fn lwie_metal_max_buffer(device: *const c_void) -> usize;
     fn lwie_metal_working_set(device: *const c_void) -> u64;
+    #[cfg(feature = "prefill-blocked")]
+    fn lwie_metal_is_m5_pro(device: *const c_void) -> bool;
     fn lwie_metal_queue(device: *const c_void) -> *const c_void;
     fn lwie_metal_shared_buffer(device: *const c_void, len: usize) -> *const c_void;
     fn lwie_metal_buffer_range(buffer: *const c_void, offset: usize, len: usize) -> *mut u8;
@@ -151,7 +153,8 @@ impl NativeModel {
     #[cfg(feature = "prefill-blocked")]
     fn allocate_blocked_prefill(&mut self)->io::Result<()> {
         if self.blocked_prefill.is_some() {return Ok(());}
-        let plan=crate::prefill::Plan::new(self.handles.len());
+        let wide_rows=unsafe {lwie_metal_is_m5_pro(self.device.0)};
+        let plan=crate::prefill::Plan::new(self.handles.len(),wide_rows);
         let bytes=plan.bytes();
         let limit=unsafe{lwie_metal_max_buffer(self.device.0)};
         let recommended=unsafe{lwie_metal_working_set(self.device.0)};

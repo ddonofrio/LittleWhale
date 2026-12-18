@@ -412,3 +412,55 @@ kernel void lwie_prefill_rms(
         normalized[col] = (local[part] * scale) * weights[col];
     }
 }
+
+kernel void lwie_prefill_tile_wide(device const uchar *weights [[buffer(0)]],device const float *x [[buffer(1)]],
+ device float *y [[buffer(2)]],constant LwiePrefillTileParams &p [[buffer(3)]],
+ uint group [[threadgroup_position_in_grid]],uint t [[thread_index_in_threadgroup]],uint g [[simdgroup_index_in_threadgroup]]) {
+ constexpr uint M=64,N=32,S=M+4,RW=M/16,CW=N/16;
+ const uint2 tile=uint2(group/p.positionTiles,group%p.positionTiles);
+ const device half *scales=(device const half *)(weights+32*p.rows*p.blocks);
+ threadgroup float wTile[32*S],xTile[32*N];
+ const uint row0=tile.x*M, pos0=tile.y*N, r=(g&1)*(M/2), n=(g>>1)*(N/2);
+ simdgroup_float8x8 accum[CW][RW];
+ #pragma unroll
+ for(uint i=0;i<CW;i++){
+  #pragma unroll
+  for(uint j=0;j<RW;j++)accum[i][j]=make_filled_simdgroup_matrix<float,8,8>(0.f);
+ }
+ for(uint b=0;b<p.blocks;b++){
+   for(uint job=t;job<M*4;job+=128){
+      const uint v=job/4,i=(job%4)*8;
+      const uint pos=b*p.rows+row0+v;
+      const float scale=float(scales[pos]);
+      auto block=(device const packed_char4 *)(weights+32*pos+i);
+      const float4 a=float4(char4(block[0]))*scale,z=float4(char4(block[1]))*scale;
+      for(uint k=0;k<4;k++){wTile[(i+k)*S+v]=a[k];wTile[(i+k+4)*S+v]=z[k];}
+   }
+   for(uint job=t;job<N*4;job+=128){
+      const uint v=job/4,i=(job%4)*8;
+      const uint xoff=(pos0+v)*p.inputStride+b*32+i;
+      *(threadgroup float4 *)(xTile+v*32+i)=*(device const float4 *)(x+xoff);
+      *(threadgroup float4 *)(xTile+v*32+i+4)=*(device const float4 *)(x+xoff+4);
+   }
+   threadgroup_barrier(mem_flags::mem_threadgroup);
+   for(uint k=0;k<32;k+=8){
+      simdgroup_float8x8 a[CW],w[RW];
+      #pragma unroll
+      for(uint i=0;i<CW;i++)simdgroup_load(a[i],xTile+(n+8*i)*32+k,32);
+      #pragma unroll
+      for(uint j=0;j<RW;j++)simdgroup_load(w[j],wTile+k*S+r+8*j,S);
+      #pragma unroll
+      for(uint i=0;i<CW;i++){
+        #pragma unroll
+        for(uint j=0;j<RW;j++)simdgroup_multiply_accumulate(accum[i][j],a[i],w[j],accum[i][j]);
+      }
+   }
+   threadgroup_barrier(mem_flags::mem_threadgroup);
+ }
+ device float *out=y+(pos0+n)*p.outputStride+row0+r;
+ #pragma unroll
+ for(uint i=0;i<CW;i++){
+  #pragma unroll
+  for(uint j=0;j<RW;j++)simdgroup_store(accum[i][j],out+8*i*p.outputStride+8*j,p.outputStride);
+ }
+}

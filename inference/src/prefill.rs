@@ -42,6 +42,7 @@ impl Plane {
 }
 
 struct Workspace {
+    wide_rows: bool,
     n: usize,
     len: usize,
     hidden: Plane,
@@ -62,7 +63,7 @@ struct Workspace {
 }
 
 impl Workspace {
-    fn new(buffer: usize, n: usize) -> Self {
+    fn new(buffer: usize, n: usize, wide_rows: bool) -> Self {
         let mut len = 0;
         let mut plane = |width: usize| {
             let stride = width.div_ceil(64) * 64;
@@ -87,7 +88,7 @@ impl Workspace {
         let packed = Slice { buffer, byte_offset: len };
         // One reusable matrix; no extra copy of the complete model.
         len += HIDDEN * INTERMEDIATE / 32 * 34;
-        Self { n, len, hidden, norm, qkv, z, alpha, beta, gates, mixed, projected,
+        Self { wide_rows, n, len, hidden, norm, qkv, z, alpha, beta, gates, mixed, projected,
             activated, gate, up, key, value, packed }
     }
 
@@ -120,7 +121,12 @@ impl Workspace {
         e.dispatch(Kernel::PrefillPack,(rows/16*(cols/256)) as u32,128,
             &[weights,self.packed],Some((2,&pack)))?;
         e.buffer_barrier()?;
-        e.dispatch(Kernel::PrefillTile,(rows/32*(self.n/32)) as u32,128,
+        let (kernel, tile_rows) = if self.wide_rows && rows % 64 == 0 {
+            (Kernel::PrefillTileWide, 64)
+        } else {
+            (Kernel::PrefillTile, 32)
+        };
+        e.dispatch(kernel,(rows/tile_rows*(self.n/32)) as u32,128,
             &[self.packed,input.slice,output.slice],Some((3,&p)))?;
         e.buffer_barrier()
     }
@@ -223,8 +229,8 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
-    pub(crate) fn new(buffer:usize)->Self {
-        Self {widths:CHUNK_WIDTHS.map(|n|Workspace::new(buffer,n))}
+    pub(crate) fn new(buffer:usize,wide_rows:bool)->Self {
+        Self {widths:CHUNK_WIDTHS.map(|n|Workspace::new(buffer,n,wide_rows))}
     }
 
     pub(crate) fn bytes(&self)->usize { self.widths[0].len }
@@ -260,12 +266,12 @@ mod tests {
 
     #[test]
     fn smaller_blocks_fit_the_reused_workspace_with_aligned_slices() {
-        let p=Plan::new(9);
+        let p=Plan::new(9,false);
         for w in p.widths {
             assert_eq!(w.packed.buffer,9);
             assert_eq!(w.packed.byte_offset%256,0);
             assert_eq!(w.len,w.packed.byte_offset+HIDDEN*INTERMEDIATE/32*34);
-            assert!(w.len<=Workspace::new(9,512).len);
+            assert!(w.len<=Workspace::new(9,512,false).len);
         }
     }
 }

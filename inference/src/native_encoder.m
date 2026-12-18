@@ -184,3 +184,9 @@ size_t lwie_qwen_piece_ends(const uint8_t *bytes, size_t length, size_t *ends, s
         return end == text.length ? used : SIZE_MAX;
     }
 }
+
+
+bool lwie_metal_is_m5_pro(const void *raw_device) {
+    id<MTLDevice> device = (__bridge id<MTLDevice>)raw_device;
+    return [device.name isEqualToString:@"Apple M5 Pro"];
+}
