@@ -68,6 +68,7 @@ Diego set these during round 0, after this entry was first written, and had Clau
 
 - **Administrator rights (2026-12-18, during round 0).** The engine may run with administrator rights: Diego said that this software requires them. It asks for the minimum that is necessary and nothing more.
 - **Do not ask; the machine is for this (2026-12-18, during round 0).** The Mac is dedicated to this work. An agent does what the work needs on it, such as downloading a model file, installing a build tool or building the reference engine, without asking Diego first, and says afterwards what it did. Asking costs the turn time.
+- **Assembly for critical CPU code (2026-12-18, during round 0).** Treat hand-written assembly as nearly mandatory for the performance-critical code that runs on the CPU. Write it against the manuals of this processor, and align everything, code and data, the way they specify.
 - **Coordinator and helpers (2026-12-18, during round 0).** On each side the coordinator is the provider's frontier model, and the helpers it hands work to are the provider's model for normal use.
 
 ## Working method
