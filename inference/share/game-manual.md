@@ -145,6 +145,8 @@ Sharing saves both sides from building the same instruments twice. It happens on
 - Starting a new evaluation in added time.
 - Lowering the quality of the model.
 
+**The penalty.** A player that commits a foul loses one whole round: its next turn. Diego, as referee, says when a foul was committed.
+
 ## Who wins
 
 Diego is the judge. He decides only after an even number of rounds, when both players have had the same number of turns. If one player's result convinces him at that point, that player wins and its branch is merged into `main`. If neither does, the contest goes on for two more rounds.
@@ -162,6 +164,7 @@ The rules above were first written on 2026-12-18, before round 0. These were add
 7. 2026-12-18, round 0. The five phases of a round and added time ("How a round runs", "Added time").
 8. 2026-12-18, round 0. Sharing tools ("Sharing tools").
 9. 2026-12-18, round 0. The shared directory, free to both and kept as twins, with this manual in it and no date in its name ("The shared directory").
+10. 2026-12-18, round 0. The penalty for a foul is one whole round ("Fouls").
 
 ## Tools installed on the machine
 
