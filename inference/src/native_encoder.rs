@@ -110,13 +110,15 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_prefill_attention_pair_half", "", 128),
     #[cfg(feature="prefill-hybrid")]
     ("lwie_prefill_tile_interleaved", "", 128),
+    #[cfg(feature="prefill-blocked")]
+    ("lwie_prefill_cache_live", "", 128),
 ];
 
 #[cfg(feature = "vocab-prune")]
 const VOCAB_PIPELINE_BASE: usize = if cfg!(any(feature = "batch-verify", feature = "prefill-blocked")) { 19 } else { 12 };
 
 fn pipeline_index(kernel: Kernel) -> usize {
-    let _standard_len = PIPELINE_SPECS.len() - 15 * usize::from(cfg!(feature = "prefill-blocked")) - usize::from(cfg!(feature="prefill-hybrid"));
+    let _standard_len = PIPELINE_SPECS.len() - 16 * usize::from(cfg!(feature = "prefill-blocked")) - usize::from(cfg!(feature="prefill-hybrid"));
     let _optional_cache_pipelines = 3 * usize::from(cfg!(feature = "kv-fp16"));
     match kernel {
         Kernel::Q8MatVec => 0,
@@ -177,6 +179,8 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::PrefillAttentionPairHalf => _standard_len + 14,
         #[cfg(feature="prefill-hybrid")]
         Kernel::PrefillTileInterleaved => _standard_len + 15,
+        #[cfg(feature="prefill-blocked")]
+        Kernel::PrefillCacheLive => PIPELINE_SPECS.len()-1,
         #[cfg(feature = "vocab-prune")]
         Kernel::VocabNorm => VOCAB_PIPELINE_BASE,
         #[cfg(feature = "vocab-prune")]

@@ -257,7 +257,7 @@ impl NativeModel {
         }
 
         #[cfg(feature = "prefill-blocked")]
-        let use_blocked=self.prefill_enabled && tokens.len()>=crate::prefill::MIN_PROMPT;
+        let use_blocked=self.prefill_enabled && tokens.len()>=crate::prefill::min_prompt();
         #[cfg(feature = "prefill-blocked")]
         if use_blocked {
             #[cfg(feature="prefill-hybrid")]
@@ -867,6 +867,82 @@ mod blocked_prefill_checks {
             println!("PAIR_EXACT n={n}: exact live state and logits, first={got}");
         }
         env::remove_var("LWIE_TEST_SINGLE_PREFILL_ATTENTION");
+    }
+
+    #[cfg(feature="prefill-hybrid")]
+    #[test]
+    #[ignore = "loads OmniCoder and requires exclusive access to the GPU; run alone"]
+    fn padded_tail_preserves_live_state() {
+        use crate::decode_workspace::Persistent;
+
+        let file = File::open(env::var_os("LWIE_TEST_GGUF").unwrap()).unwrap();
+        let size = file.metadata().unwrap().len();
+        let mut reader = BufReader::new(file);
+        let tokenizer = crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut reader, size).unwrap()).unwrap();
+        let python = crate::text::encode(&tokenizer, include_str!("../tests/fixtures/python_decode_3000.py")).unwrap();
+        let quijote = crate::text::encode(&tokenizer, "En un lugar de la mancha, de cuyo nombre no ").unwrap();
+        let unicode = crate::text::encode(&tokenizer, "¡Qué alegría! 12 🐋. La investigación continúa: café, pingüino, 日本語, ‘merges’ y ñ.\n").unwrap();
+        let mut model = NativeModel::load(reader, size, 3020).unwrap();
+        model.set_blocked_prefill(true).unwrap();
+        model.set_hybrid_prefill(true).unwrap();
+
+        // Copy both live entries and the one following entry; padding may not touch the next cache slot.
+        let snapshot = |m:&mut NativeModel, n| {
+            let mut blobs = m.bindings.workspace.persistent().iter().flat_map(|p| match *p {
+                Persistent::Recurrent {history,state} => [(history.start,history.byte_len),(state.start,state.byte_len)],
+                Persistent::Attention {key,value} => [(key.start,(n+1)*crate::attention_inputs::KV_SLOT_BYTES),
+                    (value.start,(n+1)*crate::attention_inputs::KV_SLOT_BYTES)]
+            }).map(|(start,len)| buffer_bytes(&mut m.buffers,start,len).unwrap().to_vec()).collect::<Vec<_>>();
+            blobs.push(buffer_bytes(&mut m.buffers,m.bindings.workspace.output().logits,VOCABULARY as usize*4).unwrap().to_vec());
+            blobs
+        };
+        for (name, ids, offset) in [
+            ("code-16",&python[..16],0),("code-17",&python[..17],0),("code-25",&python[..25],0),
+            ("code-31",&python[..31],0),("code-32",&python[..32],0),("code-57",&python[..57],0),("code-529",&python[..529],0),
+            ("quijote",quijote.as_slice(),0),("unicode",unicode.as_slice(),0),
+            ("nonzero-start",&python[..46],17),("code-3000",&python[..3000],0),
+        ] {
+            let mut run = |padded| {
+                env::set_var("LWIE_TEST_LEGACY_PREFILL_TAIL","1");
+                model.reset().unwrap();
+                for layer in model.bindings.workspace.persistent() {
+                    if let Persistent::Attention {key,value} = *layer {
+                        let slot = crate::attention_inputs::KV_SLOT_BYTES;
+                        for range in [key,value] {
+                            let start = Slice { byte_offset: range.start.byte_offset+ids.len()*slot, ..range.start };
+                            buffer_bytes(&mut model.buffers, start, slot).unwrap().fill(0x5a);
+                        }
+                    }
+                }
+                if offset > 0 { model.greedy(&ids[..offset]).unwrap(); }
+                if padded { env::remove_var("LWIE_TEST_LEGACY_PREFILL_TAIL"); }
+                let first = model.greedy(&ids[offset..]).unwrap();
+                let snap = snapshot(&mut model, ids.len());
+                let mut out = vec![first];
+                for i in 0..4 { out.push(model.greedy(&[out[i]]).unwrap()); }
+                env::remove_var("LWIE_TEST_LEGACY_PREFILL_TAIL");
+                (snap, out)
+            };
+            let (before, ids_a) = run(false);
+            let (after, ids_b) = run(true);
+            let count = before.len()-1;
+            for (i,(a,b)) in before[..count].iter().zip(&after[..count]).enumerate() {
+                if matches!(model.bindings.workspace.persistent()[i/2], Persistent::Attention{..}) {
+                    let slot = crate::attention_inputs::KV_SLOT_BYTES;
+                    assert!(a[a.len()-slot..].iter().chain(&b[b.len()-slot..]).all(|&x| x == 0x5a),
+                        "{name}: a kernel wrote to the next cache slot");
+                }
+            }
+            let mut max = 0f32;
+            for (a,b) in before[count].chunks_exact(4).zip(after[count].chunks_exact(4)) {
+                let d = (f32::from_le_bytes(a.try_into().unwrap())-f32::from_le_bytes(b.try_into().unwrap())).abs();
+                assert!(d.is_finite(),"{name}: nonfinite logit delta");
+                max=max.max(d);
+            }
+            println!("PAD_EXACT_GREEDY {name} n={} offset={offset} ids={ids_b:?} max_logit_delta={max:.8}",ids.len());
+            assert_eq!(ids_a, ids_b, "{name}");
+            assert!(max < 0.05, "{name}: max logit delta {max}");
+        }
     }
 
     #[test]

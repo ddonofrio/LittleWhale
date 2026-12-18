@@ -17,7 +17,18 @@ const KEY_VALUE: usize = KV_WIDTH as usize;
 const QKV: usize = RECURRENT_QKV as usize;
 const RANK: usize = RECURRENT_RANK as usize;
 const CHUNK_WIDTHS: [usize; 2] = [512, 4];
-pub(crate) const MIN_PROMPT: usize = 33;
+const TILE: usize = 32;
+const MIN_PADDED_TAIL: usize = 16;
+pub(crate) const MIN_PROMPT: usize = MIN_PADDED_TAIL + 1;
+
+#[cfg(test)]
+fn legacy_tail() -> bool { std::env::var_os("LWIE_TEST_LEGACY_PREFILL_TAIL").is_some() }
+#[cfg(not(test))]
+fn legacy_tail() -> bool { false }
+
+pub(crate) fn min_prompt() -> usize {
+    if legacy_tail() { TILE + 1 } else { MIN_PROMPT }
+}
 #[cfg(feature="prefill-hybrid")]
 const HYBRID_FULL_WIDTH: usize = 1024;
 #[cfg(feature="prefill-hybrid")]
@@ -47,7 +58,8 @@ impl Plane {
 
 struct Workspace {
     wide_rows: bool,
-    n: usize,
+    n: usize,          // Live positions allowed to update model state.
+    storage_n: usize,  // Physical width of the independent projection plane.
     len: usize,
     hidden: Plane,
     norm: Plane,
@@ -92,7 +104,7 @@ impl Workspace {
         let packed = Slice { buffer, byte_offset: len };
         // One reusable matrix; no extra copy of the complete model.
         len += HIDDEN * INTERMEDIATE / 32 * 34;
-        Self { wide_rows, n, len, hidden, norm, qkv, z, alpha, beta, gates, mixed, projected,
+        Self { wide_rows, n, storage_n:n, len, hidden, norm, qkv, z, alpha, beta, gates, mixed, projected,
             activated, gate, up, key, value, packed }
     }
 
@@ -104,11 +116,11 @@ impl Workspace {
     fn project_layout(&self,e:&mut impl Encoder, weights:Slice,input:Plane,output:Plane,
                       rows:usize,cols:usize,layout:WeightLayout)->io::Result<()> {
         let p = params([rows as u32, (cols/32) as u32, input.stride as u32,
-            output.stride as u32, (self.n/32) as u32]);
-        if self.n == 4 {
+            output.stride as u32, (self.storage_n/32) as u32]);
+        if self.storage_n == 4 {
             #[cfg(feature = "ffn-down-tile")]
             if matches!(layout,WeightLayout::DownTiles) {
-                for i in 0..self.n {
+                for i in 0..self.storage_n {
                     e.dispatch(Kernel::FfnDownTile,(rows/16) as u32,128,
                         &[weights,input.at(i),output.at(i)],None)?;
                 }
@@ -127,11 +139,11 @@ impl Workspace {
         };
         // The pack shader uses rows, blocks and source layout. The
         // hybrid encoder uses the other words for projection geometry.
-        let pack=params([rows as u32,(cols/32) as u32,self.n as u32,tile_rows as u32,layout as u32]);
+        let pack=params([rows as u32,(cols/32) as u32,self.storage_n as u32,tile_rows as u32,layout as u32]);
         e.dispatch(Kernel::PrefillPack,(rows/16*(cols/256)) as u32,128,
             &[weights,self.packed],Some((2,&pack)))?;
         e.buffer_barrier()?;
-        e.dispatch(kernel,(rows/tile_rows*(self.n/32)) as u32,128,
+        e.dispatch(kernel,(rows/tile_rows*(self.storage_n/32)) as u32,128,
             &[self.packed,input.slice,output.slice],Some((3,&p)))?;
         e.buffer_barrier()
     }
@@ -178,7 +190,8 @@ impl Workspace {
                     let slot=KvSlot::new(start,b.workspace.capacity()).ok_or_else(unsupported)?;
                     let key=offset(work.key_cache,slot.byte_offset);
                     let value=offset(work.value_cache,slot.byte_offset);
-                    let targets=if KV_FP16_ENABLED {(self.key,self.value)} else {
+                    let padded=self.n!=self.storage_n;
+                    let targets=if KV_FP16_ENABLED || padded {(self.key,self.value)} else {
                         (Plane {slice:key,stride:KV_SLOT_BYTES/4}, Plane {slice:value,stride:KV_SLOT_BYTES/4})
                     };
                     self.project(e,w.key,self.norm,targets.0,KEY_VALUE,HIDDEN)?;
@@ -193,6 +206,11 @@ impl Workspace {
                     #[cfg(feature="kv-fp16")]
                     if KV_FP16_ENABLED {
                         e.dispatch(Kernel::PackKvF16,(self.n*2) as u32,128,
+                            &[self.key.slice,self.value.slice,key,value],None)?;
+                        e.buffer_barrier()?;
+                    }
+                    if padded && !KV_FP16_ENABLED {
+                        e.dispatch(Kernel::PrefillCacheLive,(self.n*2) as u32,128,
                             &[self.key.slice,self.value.slice,key,value],None)?;
                         e.buffer_barrier()?;
                     }
@@ -215,7 +233,7 @@ impl Workspace {
             }
             e.buffer_barrier()?;
             self.normalize(e,Some(self.projected),layer.post_attention_norm)?;
-            if self.n==4 {
+            if self.storage_n==4 {
                 let p=params([INTERMEDIATE as u32,(HIDDEN/32) as u32,HIDDEN as u32,INTERMEDIATE as u32]);
                 e.dispatch(Kernel::FfnFour,(INTERMEDIATE/4) as u32,128,
                     &[layer.ffn_gate,layer.ffn_up,self.norm.slice,self.activated.slice],Some((4,&p[..16])))?;
@@ -295,11 +313,22 @@ impl Plan {
         }
         // Keep the remaining complete 32-position tiles in a single block
         // so each projection packs its weights only once for this tail.
-        let tail = (tokens.len() - 1 - consumed) / 32 * 32;
+        let tail = (tokens.len() - 1 - consumed) / TILE * TILE;
         if tail != 0 {
             let work = Workspace::new(full.hidden.slice.buffer, tail, full.wide_rows);
             work.encode(e, b, start + consumed, &tokens[consumed..consumed + tail])?;
             consumed += tail;
+        }
+        // The last partial tile uses the existing workspace. Projection
+        // lanes do not exchange data across positions; stateful dispatches
+        // and cache writes see only the live prefix, not its padding.
+        let remaining = tokens.len() - 1 - consumed;
+        if remaining >= MIN_PADDED_TAIL && !legacy_tail() {
+            debug_assert!(remaining < TILE);
+            let mut work = Workspace::new(full.hidden.slice.buffer, TILE, full.wide_rows);
+            work.n = remaining;
+            work.encode(e, b, start + consumed, &tokens[consumed..consumed+remaining])?;
+            return Ok(consumed + remaining);
         }
         let small = &self.widths[1];
         while consumed + small.n < tokens.len() {

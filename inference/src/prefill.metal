@@ -637,3 +637,13 @@ kernel void lwie_prefill_tile_interleaved(device const uchar *weights [[buffer(0
   for(uint j=0;j<RW;j++)simdgroup_store(accum[i][j],out+8*i*p.outputStride+8*j,p.outputStride);
  }
 }
+
+// Save only real positions from the temporary projections. Padding may
+// occupy the projection plane but must never touch a persistent cache slot.
+kernel void lwie_prefill_cache_live(
+    device const float4 *keys [[buffer(0)]],device const float4 *values [[buffer(1)]],
+    device float4 *key_cache [[buffer(2)]],device float4 *value_cache [[buffer(3)]],
+    uint i [[thread_position_in_grid]]) {
+    key_cache[i]=keys[i];
+    value_cache[i]=values[i];
+}
