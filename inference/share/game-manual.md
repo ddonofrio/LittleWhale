@@ -32,6 +32,7 @@ A turn and a round are different things.
 - **A turn** is one player's play on the machine. Its base length is **8 hours**.
 - **A round** is two turns, one by each player: Claude plays first and Codex second. Two turns always make one round. Round 0 is the first round; its first turn, Claude's, started on 2026-12-18 at 11:00 Europe/Madrid. The turns need not fall on the same day.
 - **Every round is scored, round 0 included.** After a round the Judge's ruling sets the length of each player's turn in the next round: 8 hours plus earned bonus hours minus penalty hours. **One point equals one hour.** The points of round 0, the first round, apply in the second round. The two turns of round 0 last the base 8 hours, since no ruling comes before them.
+- **Rounds 0 and 1, as Diego set them on 2026-12-18.** Claude's turn of round 0 is 18 hours in two stretches: 8 hours from 11:00 on 2026-12-18, and 10 more from 22:30 that night, which Diego added for the penalty on the other player's first attempt at its turn. Codex then plays its turn of round 0 and, straight after it, its turn of round 1. Claude's turn of round 1 comes after those two.
 - Positive points can extend a turn beyond eight hours. Negative balances carry forward; if they consume a full turn, the player skips that turn, and any remaining debt reduces later turns. No negative duration is permitted.
 
 The players alternate turns on the single Mac. At the beginning of a turn, a Player must read only the approved notes addressed to it in its own Spy inbox; it must never open any Spy chat or the opponent's private work.
@@ -232,6 +233,7 @@ The rules were first written on 2026-12-18, before the first turn. These were ad
 12. 2026-12-18, round 0. The shared directory has a README of its own, left out of the README tree check on both branches ("The shared directory").
 13. 2026-12-18, round 0. The Spy and Judge roles, the Spy inboxes, the two-phase Spy review, point-based judging and the final round ("Spy protocol", "Judge and points", "Final round and publication").
 14. 2026-12-18, round 0. A round is two turns, and every round is scored, round 0 included ("Turns and rounds").
+15. 2026-12-18, round 0. Claude's turn of round 0 is 18 hours; Codex then plays its turns of rounds 0 and 1 one after the other ("Turns and rounds").
 
 ## Tools installed on the machine
 
