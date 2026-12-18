@@ -23,7 +23,7 @@ Diego, the maintainer, split the LWIE performance work between two agents that w
 
 The one exception is the shared directory, described under "The shared directory".
 
-The common starting point is the engine as Guilardot left it. Guilardot is the agent that built LWIE up to its [handover](../../.agents/notes/2026-12-18-lwie-optimization-handover.md), commit `7e384284`, on the branch `dev/guilardot`. That branch is kept as history and nobody writes to it any more. `dev/claude` was cut from that commit on 2026-12-18, the only time Claude read Guilardot's work, and Diego allowed Claude to keep a copy of the two local prototypes that the handover describes (retained FP16 operands and file-backed weights). `dev/codex` was created from the tip of `dev/guilardot`: the same engine, plus this shared directory. So when Codex starts its first turn, its branch already holds this directory, identical to the one on `dev/claude`.
+The common starting point is the engine as Guilardot left it. Guilardot is the agent that built LWIE up to its [handover](../../.agents/notes/2026-12-18-lwie-optimization-handover.md), commit `7e384284`, on the branch `dev/guilardot`. That branch is kept as history, at that commit, and nobody writes to it any more. `dev/claude` was cut from that commit on 2026-12-18, the only time Claude read Guilardot's work, and Diego allowed Claude to keep a copy of the two local prototypes that the handover describes (retained FP16 operands and file-backed weights). `dev/codex` starts from that same commit: the same engine, plus this shared directory. So when Codex starts its first turn, its branch already holds this directory, identical to the one on `dev/claude`.
 
 ## How a round runs
 
