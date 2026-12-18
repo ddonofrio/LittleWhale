@@ -185,6 +185,8 @@ Scores are bit-identical to the original kernels. The softmax sums the same term
 
 The fixture [attention_chunked_metal.swift](tests/attention_chunked_metal.swift) checks both kernels against a Float64 oracle and the original kernel. Run it from the repository root with `swift inference/tests/attention_chunked_metal.swift inference/src`. The fixture [attention_chunked_timing_metal.swift](tests/attention_chunked_timing_metal.swift) times either reader per layer, with the arguments `inference/src legacy` or `inference/src chunked`. See the [chunked attention measurements](../.agents/notes/2026-12-18-lwie-chunked-attention.md).
 
+The same kernels also take up to eight query rows at consecutive positions in one launch, for a speculative pass. `AttentionDispatch::encode_chunked_rows` reads them from the blocked prefill's `qkv` plane and writes its `mixed` plane. Each row sees the cache up to its own position, and its output is bit-identical to a one-row launch at that position. Generation still launches one row. A build with `speculative` sizes the chunk partials for eight rows, about 6.2 MiB at 3,100 positions. See the [multi-row measurements](../.agents/notes/2026-12-18-lwie-chunked-attention-rows.md).
+
 ### Optional FP16 prefill on M5 Pro
 
 Build with `prefill-fp16` (includes `prefill-hybrid`) and select

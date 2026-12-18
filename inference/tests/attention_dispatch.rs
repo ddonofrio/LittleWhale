@@ -132,3 +132,40 @@ fn chunked_reader_launches_one_group_per_chunk_and_head_and_merges_past_one_chun
         assert!(!log.0.iter().any(|call| matches!(call, Call::Dispatch(Kernel::Attention, ..))));
     }
 }
+
+/// n rows in one launch: kernel A covers every row, chunk and K/V head up to
+/// the block's last position; kernel B runs once the last row spans more than
+/// one chunk. Invalid row counts and blocks past the capacity encode nothing.
+#[cfg(feature = "attention-chunked")]
+#[test]
+fn chunked_rows_launch_every_row_chunk_and_head_of_the_block() {
+    use lwie::{attention_dispatch::ATTENTION_MAX_ROWS, attention_inputs::KV_FP16_ENABLED, metal::ATTENTION_CHUNK};
+    let (_, work) = fixture();
+    let c = ATTENTION_CHUNK as usize;
+    let capacity = 3000;
+    let plan = AttentionDispatch::new(capacity, 1e-6).unwrap();
+    let reader = if KV_FP16_ENABLED { Kernel::AttentionChunksF16 } else { Kernel::AttentionChunks };
+    let (queries, outputs, partials) = (buf(20), buf(21), at(14, 1024));
+    for (start, rows) in [(0, 1), (0, 2), (10, 4), (c - 2, 4), (c, 8), (c - 8, 8), (capacity - 8, 8)] {
+        let mut log = Log::default();
+        plan.encode_chunked_rows(&mut log, &work, queries, outputs, start, rows).unwrap();
+        let chunks = (start + rows).div_ceil(c) as u32;
+        let params = [((start + 1) as u32).to_le_bytes(), (rows as u32).to_le_bytes()].concat();
+        let mut expected = vec![
+            Call::Dispatch(reader, rows as u32 * chunks * 4, 128,
+                           vec![queries, at(9, 256), at(10, 512), outputs, partials], Some((5, params.clone()))),
+            Call::Barrier,
+        ];
+        if chunks > 1 {
+            expected.push(Call::Dispatch(Kernel::AttentionMerge, rows as u32 * 16, 64,
+                                         vec![queries, partials, outputs], Some((3, params.clone()))));
+            expected.push(Call::Barrier);
+        }
+        assert_eq!(log.0, expected, "start {start}, rows {rows}");
+    }
+    let mut log = Log::default();
+    for (start, rows) in [(0, 0), (0, ATTENTION_MAX_ROWS + 1), (capacity - 7, 8), (usize::MAX, 1)] {
+        assert!(plan.encode_chunked_rows(&mut log, &work, queries, outputs, start, rows).is_err(), "{start} {rows}");
+    }
+    assert!(log.0.is_empty());
+}

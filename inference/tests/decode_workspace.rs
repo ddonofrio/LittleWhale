@@ -29,7 +29,7 @@ fn layers_keep_private_state_but_reuse_mixer_scratch() {
     #[cfg(feature = "attention-chunked")]
     {
         let partials = plan.partials();
-        assert_eq!(Some(partials.byte_len), lwie::attention_dispatch::attention_partials_bytes(capacity));
+        assert_eq!(Some(partials.byte_len), lwie::attention_dispatch::attention_partials_bytes(capacity, lwie::decode_workspace::PARTIAL_ROWS));
         assert_eq!(plan.attention(3).unwrap().partials, partials.start);
         assert_eq!(plan.attention(31).unwrap().partials, partials.start);
         ranges.push(partials);
@@ -67,5 +67,14 @@ fn reject_zero_capacity_and_unrepresentable_cache_or_state() {
     let limit = 2 * 1024 * 1024;
     assert!(DecodeWorkspace::new(8, limit - 1).is_err());
     assert!(DecodeWorkspace::new(limit / KV_SLOT_BYTES + 1, limit).is_err());
-    assert!(DecodeWorkspace::new(limit / KV_SLOT_BYTES, limit).is_ok());
+    let largest = limit / KV_SLOT_BYTES;
+    // With eight rows the chunk partials outgrow an FP16 cache, so they also
+    // decide whether the largest cache that fits the limit is accepted.
+    #[cfg(feature = "attention-chunked")]
+    let fits = lwie::attention_dispatch::attention_partials_bytes(largest, lwie::decode_workspace::PARTIAL_ROWS)
+        .is_some_and(|bytes| bytes <= limit);
+    #[cfg(not(feature = "attention-chunked"))]
+    let fits = true;
+    assert_eq!(DecodeWorkspace::new(largest, limit).is_ok(), fits);
+    assert!(DecodeWorkspace::new(largest / 2, limit).is_ok());
 }

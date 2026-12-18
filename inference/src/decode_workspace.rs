@@ -10,6 +10,10 @@ use crate::{
 };
 
 const ALIGNMENT: usize = 256;
+/// Query rows the chunk partials hold: a speculative pass reads up to
+/// `ATTENTION_MAX_ROWS` positions at once, plain generation one.
+#[cfg(feature = "attention-chunked")]
+pub const PARTIAL_ROWS: usize = if cfg!(feature = "speculative") { attention_dispatch::ATTENTION_MAX_ROWS } else { 1 };
 const FLOAT_BYTES: usize = size_of::<f32>();
 const WIDTH_BYTES: usize = WIDTH as usize * FLOAT_BYTES;
 const QKV_BYTES: usize = RECURRENT_QKV as usize * FLOAT_BYTES;
@@ -104,7 +108,8 @@ impl DecodeWorkspace {
         let tiles = arena.place(output::TILES * 2 * FLOAT_BYTES)?;
         let token = arena.place(size_of::<u32>())?;
         #[cfg(feature = "attention-chunked")]
-        let partials = arena.place(attention_dispatch::attention_partials_bytes(capacity).ok_or_else(invalid)?)?;
+        let partials = arena.place(attention_dispatch::attention_partials_bytes(capacity, PARTIAL_ROWS)
+            .ok_or_else(invalid)?)?;
 
         let mut layers = Vec::with_capacity(LAYERS);
         for layer in 0..LAYERS {

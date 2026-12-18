@@ -5,6 +5,8 @@ import Metal
 // single-query kernels, with FP32 and FP16 caches. Run from the repository
 // root: swift inference/tests/attention_chunked_metal.swift inference/src
 // The chunk size is read from src/metal.rs, so the test covers the shipped one.
+// The second part launches n query rows at consecutive positions in one pass
+// and checks each row bit for bit against a single-row launch.
 // Optimized builds drop precondition messages; report and exit instead.
 func check(_ condition: Bool, _ message: @autoclosure () -> String = "check failed") {
     if !condition { print(message()); fflush(stdout); exit(1) }
@@ -199,3 +201,96 @@ for (length, kind) in cases {
 }
 print(String(format: "Chunk %d: all %d cases passed; worst error legacy %.2e, chunked %.2e", chunk,
              cases.count * 2, worst.legacy, worst.chunked))
+
+// Multi-row launches: rows at positions start, ..., start + n - 1, each seeing
+// the cache up to its own position. Every row must equal, bit for bit, a
+// single-row launch at that position over the same cache.
+let maxRows = 8
+let queryRows = buffer(maxRows * 8192 * 4)
+let rowsOut = buffer(maxRows * 4096 * 4), singleOut = buffer(maxRows * 4096 * 4)
+let rowsPartials = buffer(maxRows * 16 * ((capacity + chunk - 1) / chunk) * 260 * 4)
+let qr = queryRows.contents().assumingMemoryBound(to: Float.self)
+let aPipelines = ["", "_f16"].map { pipeline(chunkedLibrary, "lwie_attention_chunks" + $0) }
+let mergePipeline = pipeline(chunkedLibrary, "lwie_attention_merge")
+
+// One launch of kernel A and, when needed, B: `rows` rows whose first sees
+// `tokens` positions, queries and outputs at the given row offsets.
+func launch(_ half: Bool, tokens: Int, rows: Int, queryRow: Int, out: MTLBuffer, outRow: Int) {
+    var params: (UInt32, UInt32) = (UInt32(tokens), UInt32(rows))
+    let chunks = (tokens + rows - 1 + chunk - 1) / chunk
+    let (k, v) = half ? (keys16, values16) : (keys32, values32)
+    let command = queue.makeCommandBuffer()!
+    let e = command.makeComputeCommandEncoder()!
+    e.setComputePipelineState(aPipelines[half ? 1 : 0])
+    e.setBuffer(queryRows, offset: queryRow * 8192 * 4, index: 0)
+    e.setBuffer(k, offset: 0, index: 1); e.setBuffer(v, offset: 0, index: 2)
+    e.setBuffer(out, offset: outRow * 4096 * 4, index: 3); e.setBuffer(rowsPartials, offset: 0, index: 4)
+    e.setBytes(&params, length: 8, index: 5)
+    e.dispatchThreadgroups(MTLSize(width: rows * chunks * 4, height: 1, depth: 1),
+                           threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
+    if chunks > 1 {
+        e.setComputePipelineState(mergePipeline)
+        e.setBuffer(queryRows, offset: queryRow * 8192 * 4, index: 0)
+        e.setBuffer(rowsPartials, offset: 0, index: 1)
+        e.setBuffer(out, offset: outRow * 4096 * 4, index: 2)
+        e.setBytes(&params, length: 8, index: 3)
+        e.dispatchThreadgroups(MTLSize(width: rows * 16, height: 1, depth: 1),
+                               threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+    }
+    e.endEncoding()
+    command.commit()
+    command.waitUntilCompleted()
+    check(command.status == .completed, "Metal failed: \(String(describing: command.error))")
+}
+
+// Poison slots from `from` up to `to` (exclusive) or restore them from `saved`.
+func poison(_ from: Int, _ to: Int) {
+    for index in (from * 1024)..<(to * 1024) {
+        k32[index] = .nan; v32[index] = .nan; k16[index] = .nan; v16[index] = .nan
+    }
+}
+
+var rowCases = 0
+for n in [2, 4, 8] {
+    for start in [0, 10, chunk - n / 2, chunk, 2 * chunk, 3000 - n] {
+        fill(start + n, .random)
+        for i in 0..<(maxRows * 8192) { qr[i] = random() * 4 }
+        let saved = (0..<(n * 1024)).map { (k32[start * 1024 + $0], v32[start * 1024 + $0],
+                                            k16[start * 1024 + $0], v16[start * 1024 + $0]) }
+        func restore() {
+            for (i, x) in saved.enumerated() {
+                let index = start * 1024 + i
+                k32[index] = x.0; v32[index] = x.1; k16[index] = x.2; v16[index] = x.3
+            }
+        }
+        for half in [false, true] {
+            let label = "rows n=\(n) start=\(start) \(half ? "FP16" : "FP32")"
+            let a = rowsOut.contents().assumingMemoryBound(to: Float.self)
+            let b = singleOut.contents().assumingMemoryBound(to: Float.self)
+            // All rows at once over the whole block, each against its single-row launch.
+            restore()
+            launch(half, tokens: start + 1, rows: n, queryRow: 0, out: rowsOut, outRow: 0)
+            for r in 0..<n {
+                launch(half, tokens: start + r + 1, rows: 1, queryRow: r, out: singleOut, outRow: r)
+            }
+            for i in 0..<(n * 4096) {
+                check(a[i].isFinite && a[i].bitPattern == b[i].bitPattern,
+                      "\(label): row \(i / 4096) channel \(i % 4096) is \(a[i]), single row \(b[i])")
+            }
+            // Row r with every slot after its own position poisoned, including
+            // the later rows of its block: it must not change.
+            for r in 0..<(n - 1) {
+                restore()
+                poison(start + r + 1, start + n)
+                launch(half, tokens: start + 1, rows: n, queryRow: 0, out: rowsOut, outRow: 0)
+                for i in (r * 4096)..<((r + 1) * 4096) {
+                    check(a[i].isFinite && a[i].bitPattern == b[i].bitPattern,
+                          "\(label): row \(r) read past its position at channel \(i % 4096)")
+                }
+            }
+            rowCases += 1
+        }
+        print("rows n=\(n) start=\(start): every row bit-equal to its single-row launch, FP32 and FP16; later slots unread")
+    }
+}
+print("Chunk \(chunk): all \(rowCases) multi-row cases bit-equal per row")

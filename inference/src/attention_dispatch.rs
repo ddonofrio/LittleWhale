@@ -102,11 +102,15 @@ pub const fn attention_merges(tokens: u32) -> bool {
     attention_chunks(tokens) > 1
 }
 
-/// Bytes of chunk partials for one query row at this context capacity:
-/// 16 query heads per chunk, one record each.
-pub fn attention_partials_bytes(capacity: usize) -> Option<usize> {
+/// Most query rows one launch of the chunked reader takes.
+pub const ATTENTION_MAX_ROWS: usize = 8;
+
+/// Bytes of chunk partials for `rows` query rows at this context capacity:
+/// per row, 16 query heads per chunk, one record each.
+pub fn attention_partials_bytes(capacity: usize, rows: usize) -> Option<usize> {
     capacity.div_ceil(ATTENTION_CHUNK as usize)
-        .checked_mul(16 * ATTENTION_RECORD_FLOATS * size_of::<f32>())
+        .checked_mul(16 * ATTENTION_RECORD_FLOATS * size_of::<f32>())?
+        .checked_mul(rows)
 }
 
 impl Slice {
@@ -138,7 +142,8 @@ pub struct Workspace {
     pub rotation_table: Slice,
     pub mixed: Slice,
     pub output: Slice,
-    /// Chunk partials of the chunked reader, `attention_partials_bytes` long.
+    /// Chunk partials of the chunked reader, `attention_partials_bytes(capacity, rows)`
+    /// long for the most rows any launch uses.
     #[cfg(feature = "attention-chunked")]
     pub partials: Slice,
 }
@@ -239,7 +244,7 @@ impl AttentionDispatch {
         }
         #[cfg(feature = "attention-chunked")]
         if self.path == AttentionPath::Chunked {
-            return self.encode_chunked(encoder, work, slot.prefix_tokens);
+            return self.encode_chunked_rows(encoder, work, work.query_gate, work.mixed, position, 1);
         }
         encoder.dispatch(
             kernel, 4, 128, &[work.query_gate, work.key_cache, work.value_cache, work.mixed],
@@ -248,22 +253,56 @@ impl AttentionDispatch {
         encoder.buffer_barrier()
     }
 
-    /// Kernel A over all chunks and K/V heads of one query row, then kernel B
-    /// when the row spans more than one chunk.
+    /// Encode one layer's chunked attention for `rows` query rows at the
+    /// consecutive positions `start, ..., start + rows - 1`, in one dispatch of
+    /// kernel A and, when the last row spans more than one chunk, one of kernel
+    /// B. Plain generation calls it with one row.
+    ///
+    /// The caller provides, before this call and behind a buffer barrier:
+    /// - `queries`: `rows` rows of 8,192 FP32 values, row r at byte offset
+    ///   r * 32,768. In each row, query head h holds its 256 query values,
+    ///   already RMS-normalized and rotated, at h * 512, followed by its 256
+    ///   gate values. This is the blocked prefill's `qkv` plane after
+    ///   `PrefillPrepare`.
+    /// - The K and V of every position `0 ..= start + rows - 1` in
+    ///   `work.key_cache` and `work.value_cache` at their causal slots, K
+    ///   normalized and rotated, both in the cache precision (FP16 when
+    ///   `KV_FP16_ENABLED`, so after `PackKvF16`). The block's own positions
+    ///   must be written too, as the blocked prefill does before its attention.
+    ///   Slots after `start + rows - 1` are never read.
+    /// - `work.partials` at least `attention_partials_bytes(capacity, rows)`
+    ///   long; the decode workspace sizes it for `ATTENTION_MAX_ROWS` rows when
+    ///   built with `speculative`, otherwise for one.
+    ///
+    /// It writes `outputs`: `rows` rows of 4,096 FP32 values, row r at byte
+    /// offset r * 16,384, head h at h * 256, each the gated attention output of
+    /// position start + r over positions 0 ..= start + r. This is the blocked
+    /// prefill's `mixed` plane. Each row is bit-identical to a one-row call at
+    /// its position over the same cache. A trailing buffer barrier is encoded.
+    /// Queries and outputs must not overlap the partials or each other.
     #[cfg(feature = "attention-chunked")]
-    fn encode_chunked(&self, encoder: &mut impl Encoder, work: &Workspace, tokens: u32) -> io::Result<()> {
+    pub fn encode_chunked_rows(
+        &self, encoder: &mut impl Encoder, work: &Workspace, queries: Slice, outputs: Slice,
+        start: usize, rows: usize,
+    ) -> io::Result<()> {
+        if rows == 0 || rows > ATTENTION_MAX_ROWS {
+            return Err(invalid_range());
+        }
+        let last = start.checked_add(rows).filter(|&end| end <= self.capacity).ok_or_else(invalid_range)?;
+        let tokens = u32::try_from(start + 1).map_err(|_| invalid_range())?;
+        let end = u32::try_from(last).map_err(|_| invalid_range())?;
         let mut params = [0_u8; 8];
         params[..4].copy_from_slice(&tokens.to_le_bytes());
-        params[4..].copy_from_slice(&1_u32.to_le_bytes());
+        params[4..].copy_from_slice(&(rows as u32).to_le_bytes());
         let kernel = if KV_FP16_ENABLED { Kernel::AttentionChunksF16 } else { Kernel::AttentionChunks };
         encoder.dispatch(
-            kernel, attention_chunks(tokens) * 4, 128,
-            &[work.query_gate, work.key_cache, work.value_cache, work.mixed, work.partials],
+            kernel, rows as u32 * attention_chunks(end) * 4, 128,
+            &[queries, work.key_cache, work.value_cache, outputs, work.partials],
             Some((5, &params)),
         )?;
-        if attention_merges(tokens) {
+        if attention_merges(end) {
             encoder.buffer_barrier()?;
-            encoder.dispatch(Kernel::AttentionMerge, 16, 64, &[work.query_gate, work.partials, work.mixed],
+            encoder.dispatch(Kernel::AttentionMerge, rows as u32 * 16, 64, &[queries, work.partials, outputs],
                 Some((3, &params)))?;
         }
         encoder.buffer_barrier()
@@ -299,11 +338,15 @@ mod tests {
         let record = ATTENTION_RECORD_FLOATS * 4;
         assert_eq!(ATTENTION_RECORD_FLOATS % 4, 0, "records stay float4-aligned");
         let c = ATTENTION_CHUNK as usize;
-        assert_eq!(attention_partials_bytes(1), Some(16 * record));
-        assert_eq!(attention_partials_bytes(c), Some(16 * record));
-        assert_eq!(attention_partials_bytes(c + 1), Some(32 * record));
-        assert_eq!(attention_partials_bytes(3099), Some(3099_usize.div_ceil(c) * 16 * record));
-        assert_eq!(attention_partials_bytes(usize::MAX), None);
+        assert_eq!(attention_partials_bytes(1, 1), Some(16 * record));
+        assert_eq!(attention_partials_bytes(c, 1), Some(16 * record));
+        assert_eq!(attention_partials_bytes(c + 1, 1), Some(32 * record));
+        assert_eq!(attention_partials_bytes(3099, 1), Some(3099_usize.div_ceil(c) * 16 * record));
+        for rows in [2, 4, ATTENTION_MAX_ROWS] {
+            assert_eq!(attention_partials_bytes(3099, rows), Some(rows * 3099_usize.div_ceil(c) * 16 * record));
+        }
+        assert_eq!(attention_partials_bytes(usize::MAX, 1), None);
+        assert_eq!(attention_partials_bytes(1 << 40, usize::MAX), None);
     }
 
     #[test]
