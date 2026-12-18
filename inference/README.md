@@ -107,8 +107,11 @@ not keep an additional copy of the model. The two paths join before the next
 operation uses the result. Below 256 batched positions, Metal handles all
 rows. From 256 to 383 positions, Accelerate handles about 10% of the FFN
 rows. From 384 positions, it handles about 20% of the FFN and selected
-large mixer rows, aligned to tile boundaries. Token selection and
-generation are unchanged, and `serial` remains the default.
+large mixer rows, aligned to tile boundaries. From 960 batched positions,
+eight independent Accelerate calls handle about 28% of the eligible rows.
+This adds about 15.4 MiB to the reusable FP32 workspace, which is covered by
+the working-set guard. See the [wide prefill comparison](../.agents/notes/2026-12-18-lwie-rebalance-wide-prefill.md).
+Token selection and generation are unchanged, and `serial` remains the default.
 
 For prompts above 1,024 tokens, hybrid prefill can process up to 1,024
 positions per block instead of 512. The larger scratch buffer adds about

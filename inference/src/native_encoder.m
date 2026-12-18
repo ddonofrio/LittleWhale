@@ -194,6 +194,7 @@ bool lwie_metal_is_m5_pro(const void *raw_device) {
 #ifdef LWIE_PREFILL_HYBRID
 #include <arm_neon.h>
 #include <Accelerate/Accelerate.h>
+#include <dispatch/dispatch.h>
 void lwie_hybrid_commit(const void *cb) {
     [(__bridge id<MTLCommandBuffer>)cb commit];
 }
@@ -205,7 +206,7 @@ int lwie_hybrid_wait(const void *cb) {
 void lwie_hybrid_product(const uint8_t *weights, const float *input, float *output,
                          float *dense, uint32_t m, uint32_t k, uint32_t n,
                          uint32_t xstride, uint32_t ystride, uint32_t start,
-                         uint32_t layout) {
+                         uint32_t layout, uint32_t partitions) {
     const uint32_t blocks=k/32;
     float *tile=dense;
     for(uint32_t row=start;row<m;row++) {
@@ -227,7 +228,19 @@ void lwie_hybrid_product(const uint8_t *weights, const float *input, float *outp
             }
         }
     }
-    cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasTrans,n,m-start,k,1,input,xstride,
-                dense,k,0,output+start,ystride);
+    if (partitions == 1) {
+        cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasTrans,n,m-start,k,1,input,xstride,
+                    dense,k,0,output+start,ystride);
+        return;
+    }
+    const uint32_t rows=m-start;
+    // Each job owns aligned output columns across all prompt positions.
+    // The blocking join keeps both the input and dense scratch alive.
+    dispatch_apply(partitions,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^(size_t part) {
+        const uint32_t lo=(uint32_t)(rows*part/partitions)/16*16;
+        const uint32_t hi=part+1==partitions ? rows:(uint32_t)(rows*(part+1)/partitions)/16*16;
+        if (hi>lo) cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasTrans,n,hi-lo,k,1,input,xstride,
+                               dense+(size_t)lo*k,k,0,output+start+lo,ystride);
+    });
 }
 #endif

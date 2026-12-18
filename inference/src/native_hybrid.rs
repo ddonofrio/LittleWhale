@@ -4,9 +4,11 @@
 use super::*;
 use crate::metal::{Encoder, Kernel};
 
-pub(super) const WORKSPACE_WORDS: usize = 4096 * 12288 / 5;
+pub(super) const WORKSPACE_WORDS: usize = 4096 * 12288 * WIDE_CPU_PERCENT as usize / 100;
 pub(super) const MIN_PROMPT: usize = 257;
 const CPU_PERCENT: u32 = 20;
+const WIDE_CPU_PERCENT: u32 = 28;
+const WIDE_MIN_POSITIONS: u32 = 960;
 const MIN_POSITIONS: u32 = 256;
 
 extern "C" {
@@ -15,7 +17,7 @@ extern "C" {
     fn lwie_hybrid_product(
         weights: *const u8, input: *const f32, output: *mut f32,
         dense: *mut f32, m: u32, k: u32, n: u32, xstride: u32,
-        ystride: u32, start: u32, layout: u32,
+        ystride: u32, start: u32, layout: u32, partitions: u32,
     );
 }
 
@@ -39,7 +41,10 @@ fn percent(m: u32, k: u32, n: u32) -> u32 {
         return if is_ffn { 10 } else { 0 };
     }
     let is_large_projection = k == 4096 && matches!(m, 4096 | 8192);
-    if is_ffn || is_large_projection { CPU_PERCENT } else { 0 }
+    if !(is_ffn || is_large_projection) { return 0; }
+    #[cfg(test)]
+    if std::env::var_os("LWIE_TEST_SERIAL_HYBRID_BLAS").is_some() { return CPU_PERCENT; }
+    if n >= WIDE_MIN_POSITIONS { WIDE_CPU_PERCENT } else { CPU_PERCENT }
 }
 
 #[cfg(test)]
@@ -53,7 +58,10 @@ mod tests {
             assert_eq!(percent(m, k, 256), if ffn { 10 } else { 0 });
             assert_eq!(percent(m, k, 352), if ffn { 10 } else { 0 });
             assert_eq!(percent(m, k, 384), 20);
-            for n in [256, 384, 512] {
+            assert_eq!(percent(m, k, 928), 20);
+            assert_eq!(percent(m, k, 960), 28);
+            assert_eq!(percent(m, k, 1024), 28);
+            for n in [256, 384, 512, 960, 1024] {
                 for tile in [32, 64] {
                     let rows = m * percent(m, k, n) / 100 / tile * tile;
                     assert!(rows as usize * k as usize <= WORKSPACE_WORDS);
@@ -83,7 +91,9 @@ impl HybridEncoder<'_> {
     fn project(&mut self, kernel:Kernel, threads:u32,b:&[Slice],p:(usize,&[u8])) -> io::Result<()> {
         let [m,k,xs,ys,n]=[word(p.1,0),word(p.1,1)*32,word(p.1,2),word(p.1,3),word(p.1,4)*32];
         let tile_rows=if kernel==Kernel::PrefillTileWide {64}else{32};
-        let cpu_rows=m*percent(m,k,n)/100/tile_rows*tile_rows;
+        let share=percent(m,k,n);
+        let partitions=if share==WIDE_CPU_PERCENT {8}else{1};
+        let cpu_rows=m*share/100/tile_rows*tile_rows;
         let gpu_rows=m-cpu_rows;
         let kernel=if self.interleaved_pack {Kernel::PrefillTileInterleaved} else {kernel};
         if cpu_rows as usize*k as usize > self.dense.len() {
@@ -104,7 +114,7 @@ impl HybridEncoder<'_> {
         // overlap even within a cache line. Join before any further dispatch.
         unsafe {
             lwie_hybrid_commit(gpu.buffer.0);
-            lwie_hybrid_product(w,x.cast(),y.cast(),self.dense.as_mut_ptr(),m,k,n,xs,ys,gpu_rows,layout);
+            lwie_hybrid_product(w,x.cast(),y.cast(),self.dense.as_mut_ptr(),m,k,n,xs,ys,gpu_rows,layout,partitions);
             if lwie_hybrid_wait(gpu.buffer.0)!=0 {
                 return Err(io::Error::other("Hybrid Metal projection did not complete"));
             }
