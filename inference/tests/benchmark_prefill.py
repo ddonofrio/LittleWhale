@@ -8,6 +8,8 @@ Metal work stopped while running this on the M5 Pro.
 """
 import argparse
 import ast
+from contextlib import contextmanager
+import fcntl
 import json
 import math
 import os
@@ -15,6 +17,7 @@ from pathlib import Path
 import re
 import statistics
 import subprocess
+import tempfile
 
 
 ORDERS = (("lwie", "default", "fp32"), ("fp32", "lwie", "default"), ("default", "fp32", "lwie"))
@@ -33,13 +36,27 @@ def read_ids(path):
     return ids
 
 
-def verify_idle():
+@contextmanager
+def exclusive_run(lock_path=None):
+    """Serialize instances of this runner on the current Mac account."""
+    if lock_path is None:
+        lock_path = Path(tempfile.gettempdir()) / "lwie-prefill-benchmark.lock"
+    with lock_path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("Another LWIE prefill comparison is running") from exc
+        yield
+
+
+def verify_idle(engine_names=()):
     power = subprocess.check_output(["pmset", "-g", "batt"], text=True).splitlines()[0]
     if power != "Now drawing from 'AC Power'":
         raise RuntimeError("Run the benchmark on AC power")
     procs = subprocess.check_output(["ps", "-axo", "comm="], text=True)
     pattern = r"(^|/)(lwie(?:-[0-9a-f]+)?|llama-(?:cli|completion|server)|projection-hybrid.*)$"
-    if re.search(pattern, procs, re.M):
+    active = {Path(proc.strip()).name for proc in procs.splitlines() if proc.strip()}
+    if re.search(pattern, procs, re.M) or active.intersection(engine_names):
         raise RuntimeError("Another model or GPU benchmark is running")
     if subprocess.run(["lsof", "-nP", "-iTCP:8888", "-sTCP:LISTEN"], capture_output=True).returncode == 0:
         raise RuntimeError("An inference server is listening on port 8888")
@@ -77,6 +94,12 @@ def main():
     for name in ("lwie", "llama-probe", "model", "ids", "out"):
         parser.add_argument("--"+name, type=Path, required=True)
     args = parser.parse_args()
+    with exclusive_run():
+        run(args)
+
+
+def run(args):
+    engine_names = {p.name for p in (args.lwie, args.lwie.resolve(), args.llama_probe, args.llama_probe.resolve())}
     opts = dict(os.environ, LWIE_PREFILL="hybrid")
     for flag in ("GGML_METAL_TENSOR_DISABLE", "GGML_METAL_TENSOR_ENABLE", "LWIE_KV_SHARING"):
         opts.pop(flag, None)
@@ -88,7 +111,7 @@ def main():
     for i, order in enumerate(ORDERS, 1):
         row = {}
         for mode in order:
-            verify_idle()
+            verify_idle(engine_names)
             exe = args.lwie if mode == "lwie" else args.llama_probe
             argv = [str(exe.resolve()), str(args.model.resolve())]
             if mode == "lwie":
