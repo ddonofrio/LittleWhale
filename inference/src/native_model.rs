@@ -28,6 +28,8 @@ extern "C" {
     fn lwie_metal_max_buffer(device: *const c_void) -> usize;
     fn lwie_metal_working_set(device: *const c_void) -> u64;
     #[cfg(feature = "prefill-blocked")]
+    fn lwie_metal_allocated(device: *const c_void) -> u64;
+    #[cfg(feature = "prefill-blocked")]
     fn lwie_metal_is_m5_pro(device: *const c_void) -> bool;
     fn lwie_metal_queue(device: *const c_void) -> *const c_void;
     fn lwie_metal_shared_buffer(device: *const c_void, len: usize) -> *const c_void;
@@ -170,6 +172,10 @@ impl NativeModel {
 
     /// Positions the session holds, prompt and generation together.
     pub fn capacity(&self) -> usize { self.bindings.workspace.capacity() }
+
+    /// Bytes the Metal device has allocated for this process.
+    #[cfg(feature = "prefill-blocked")]
+    pub fn metal_allocated_bytes(&self) -> u64 { unsafe { lwie_metal_allocated(self.device.0) } }
 
     /// Positions consumed so far.
     pub fn position(&self) -> usize { self.position }

@@ -115,6 +115,10 @@ size_t lwie_metal_max_buffer(const void *raw_device) {
     return ((__bridge id<MTLDevice>)raw_device).maxBufferLength;
 }
 
+uint64_t lwie_metal_allocated(const void *raw_device) {
+    return ((__bridge id<MTLDevice>)raw_device).currentAllocatedSize;
+}
+
 uint64_t lwie_metal_working_set(const void *raw_device) {
     return ((__bridge id<MTLDevice>)raw_device).recommendedMaxWorkingSetSize;
 }

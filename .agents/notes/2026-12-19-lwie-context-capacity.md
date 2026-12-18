@@ -1,0 +1,9 @@
+# Make the LWIE context capacity a run-time setting
+
+The contest now measures prompts of 50,000 tokens. The engine itself was already sized by its capacity (the K/V ranges, the rotation rows, the chunk partials, the MTP head's cache and the working-set guard all follow it), but the [console](../../inference/src/bin/lwie.rs) allocated exactly the prompt plus the continuation, capped the interactive session at 2,048 positions, and took prompts only on its command line.
+
+- `LWIE_CAPACITY=N` sets the positions the session allocates; one-shot generation refuses a capacity below what the prompt and the continuation need, and the interactive session uses it instead of 2,048.
+- `--ids-file PATH` reads the prompt's IDs from a file, and `--tokenize-file PATH` prints a text file's IDs without loading the weights.
+- The console prints `context_capacity` and, with `prefill-blocked`, the Metal bytes allocated after loading and after the prompt.
+
+At `LWIE_CAPACITY=51200` with `kv-fp16`, the parts that grow with the capacity are the K and V of the eight attention layers, 1,600 MiB (4 KiB per position per layer), the rotation rows, 12.5 MiB, and the chunk partials, 12.7 MiB per query row (101.6 MiB for the eight rows of a `speculative` build). In the validated build (`prefill-fp16,kv-fp16,kv-shared,split-ffn,ffn-down-tile,recurrent-gates-fused,vocab-prune,attention-chunked,speculative,mtp`) at that capacity Metal reported 11,372,412,928 bytes allocated after loading and 11,703,500,800 after an 8,000-ID prompt with `LWIE_PREFILL=fp16` (the blocked prefill's 1,024-wide scratch; the 120 MiB of FP16 staging is released after the prompt). A model-free test lays out that workspace under a 256 MiB buffer limit and checks that every cache range stays whole inside one buffer. See the [inference README](../../inference/README.md).

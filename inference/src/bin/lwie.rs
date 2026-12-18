@@ -1,6 +1,6 @@
 use std::{io, process::ExitCode};
 
-const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with speculative): LWIE_SPECULATE=lookup|mtp|off\nEnvironment (with mtp): LWIE_MTP_GGUF=HEAD.gguf LWIE_MTP_DRAFT=1..8 LWIE_MTP_VOCAB=exact|rows:N|high|high:N[,...] LWIE_MTP_START=prompt|generated LWIE_MTP_CATCH_UP=lazy|eager";
+const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,... | --ids-file PATH) [--max-tokens N]\n       lwie MODEL.gguf --tokenize-file PATH (prints the IDs of a text file)\nEnvironment: LWIE_CAPACITY=N context positions to allocate (default: the prompt and the continuation; 2048 interactive)\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with speculative): LWIE_SPECULATE=lookup|mtp|off\nEnvironment (with mtp): LWIE_MTP_GGUF=HEAD.gguf LWIE_MTP_DRAFT=1..8 LWIE_MTP_VOCAB=exact|rows:N|high|high:N[,...] LWIE_MTP_START=prompt|generated LWIE_MTP_CATCH_UP=lazy|eager";
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use apple::run;
@@ -21,6 +21,7 @@ mod apple {
         let ids = match mode {
             "--text" => text::encode(tokenizer, value)?,
             "--word" if value.bytes().all(|b| b.is_ascii_alphabetic()) => tokenizer.encode_piece(value)?,
+            "--ids-file" => return super::ids_from(&std::fs::read_to_string(value)?),
             "--ids" => value.split(',').map(|piece| {
                 let id: u32 = piece.parse().map_err(|_| invalid())?;
                 if u64::from(id) >= lwie::qwen35::VOCABULARY { return Err(invalid()); }
@@ -40,6 +41,8 @@ mod apple {
         let mut bytes = Vec::new();
         let mut id = model.greedy(ids)?;
         let first = started.elapsed();
+        #[cfg(feature = "prefill-blocked")]
+        eprintln!("metal_allocated_after_prompt_bytes={}", model.metal_allocated_bytes());
         let decode_started = Instant::now();
         for step in 0..max {
             generated.push(id);
@@ -120,8 +123,8 @@ mod apple {
                 let (n, prompt) = line.split_once(' ').ok_or_else(invalid)?;
                 let max = count(n)?;
                 let ids = encode("--text", prompt, tokenizer)?;
-                if ids.len().checked_add(max - 1).is_none_or(|n| n > 2048) {
-                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "Prompt and continuation exceed 2048 tokens"));
+                if ids.len().checked_add(max - 1).is_none_or(|n| n > model.capacity()) {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "Prompt and continuation exceed the context capacity"));
                 }
                 model.reset()?;
                 generate(&mut model, tokenizer, &ids, max, false)
@@ -145,6 +148,12 @@ mod apple {
         };
         let kv_sharing = match env::var("LWIE_KV_SHARING") {
             Ok(raw) => Some(raw.parse::<KvSharing>()?),
+            Err(env::VarError::NotPresent) => None,
+            Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
+        };
+        let requested_capacity = match env::var("LWIE_CAPACITY") {
+            Ok(raw) => Some(raw.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(|| io::Error::new(
+                io::ErrorKind::InvalidInput, "LWIE_CAPACITY must be a positive number of positions"))?),
             Err(env::VarError::NotPresent) => None,
             Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
         };
@@ -180,6 +189,12 @@ mod apple {
         let mut reader = BufReader::new(file);
         let tokenizer = ByteBpe::from_gguf(lwie::gguf::read_tokenizer(&mut reader, len)?)?;
         let loaded = Instant::now();
+        // Tokenize a file and stop, without loading the weights.
+        if let Some(("--tokenize-file", value, _)) = command {
+            let ids = text::encode(&tokenizer, &std::fs::read_to_string(value)?)?;
+            println!("{ids:?}");
+            return Ok(());
+        }
         if let Some((mode, value, max)) = command {
             let ids = encode(mode, value, &tokenizer)?;
             println!("backend=LWIE/Metal gguf_bytes={len}");
@@ -196,7 +211,9 @@ mod apple {
             let mtp_draft = lwie::native_model::mtp::draft_length_from_env()?;
             #[cfg(feature = "mtp")]
             let capacity = capacity + mtp_draft.unwrap_or(0);
+            let capacity = super::capacity(capacity, requested_capacity)?;
             let mut model = NativeModel::load(reader, len, capacity)?;
+            println!("context_capacity={capacity}");
             if let Some(policy) = kv_sharing { model.set_kv_sharing(policy)?; }
             #[cfg(feature = "speculative")]
             if speculate {
@@ -213,6 +230,8 @@ mod apple {
             model.set_hybrid_prefill(hybrid_prefill)?;
             model.set_fp16_prefill(fp16_prefill)?;
             eprintln!("load_ms={:.1}", loaded.elapsed().as_secs_f64()*1000.0);
+            #[cfg(feature = "prefill-blocked")]
+            eprintln!("metal_allocated_bytes={}", model.metal_allocated_bytes());
             #[cfg(feature = "speculative")]
             #[cfg(feature = "mtp")]
             if speculate && env::var("LWIE_SPECULATE").as_deref() == Ok("mtp") {
@@ -226,7 +245,7 @@ mod apple {
             }
             generate(&mut model, &tokenizer, &ids, max, true)
         } else {
-            let mut model = NativeModel::load(reader, len, 2048)?;
+            let mut model = NativeModel::load(reader, len, requested_capacity.unwrap_or(2048))?;
             if let Some(policy) = kv_sharing { model.set_kv_sharing(policy)?; }
             if let Some(path) = attention_path { model.set_attention_path(path)?; }
             model.set_blocked_prefill(blocked_prefill)?;
@@ -235,6 +254,48 @@ mod apple {
             eprintln!("load_ms={:.1}; enter N TEXT, /exit to quit", loaded.elapsed().as_secs_f64()*1000.0);
             interactive(model, &tokenizer)
         }
+    }
+}
+
+/// The context capacity to allocate: `needed` positions, or the requested
+/// capacity when one is given, which must hold them.
+fn capacity(needed: usize, requested: Option<usize>) -> io::Result<usize> {
+    match requested {
+        None => Ok(needed),
+        Some(n) if n >= needed => Ok(n),
+        Some(n) => Err(io::Error::new(io::ErrorKind::InvalidInput,
+            format!("LWIE_CAPACITY={n} is below the {needed} positions the prompt and continuation need"))),
+    }
+}
+
+/// Token IDs from a file: decimal numbers separated by anything else, so a
+/// JSON list and a comma- or whitespace-separated list both read.
+fn ids_from(text: &str) -> io::Result<Vec<u32>> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "The IDs file holds an invalid token ID");
+    let ids = text.split(|c: char| !c.is_ascii_digit()).filter(|piece| !piece.is_empty()).map(|piece| {
+        piece.parse::<u32>().ok().filter(|&id| u64::from(id) < lwie::qwen35::VOCABULARY).ok_or_else(invalid)
+    }).collect::<io::Result<Vec<_>>>()?;
+    if ids.is_empty() { return Err(invalid()); }
+    Ok(ids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_capacity_is_the_need_unless_a_larger_one_is_asked_for() {
+        assert_eq!(capacity(3_100, None).unwrap(), 3_100);
+        assert_eq!(capacity(51_024, Some(51_200)).unwrap(), 51_200);
+        assert!(capacity(51_024, Some(50_000)).is_err());
+    }
+
+    #[test]
+    fn an_ids_file_reads_json_and_plain_lists() {
+        assert_eq!(ids_from("[1, 22, 333]\n").unwrap(), [1, 22, 333]);
+        assert_eq!(ids_from("1,22\n333").unwrap(), [1, 22, 333]);
+        assert!(ids_from("[]").is_err());
+        assert!(ids_from("[248320]").is_err());
     }
 }
 

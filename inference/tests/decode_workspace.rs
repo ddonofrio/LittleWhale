@@ -78,3 +78,30 @@ fn reject_zero_capacity_and_unrepresentable_cache_or_state() {
     assert_eq!(DecodeWorkspace::new(largest, limit).is_ok(), fits);
     assert!(DecodeWorkspace::new(largest / 2, limit).is_ok());
 }
+
+/// A 50,000-token prompt plus 1,024 generated tokens, with slack: the K/V of
+/// the eight attention layers, the rotation rows and the chunk partials are
+/// the parts that grow with the capacity; each range stays inside one buffer
+/// even when the device limit makes the arena split them across buffers.
+#[test]
+fn a_long_context_workspace_lays_out_every_cache_in_whole_ranges() {
+    let capacity = 51_200;
+    let limit = 256 * 1024 * 1024;
+    let plan = DecodeWorkspace::new(capacity, limit).unwrap();
+    let kv: usize = plan.persistent().iter().map(|p| match *p {
+        Persistent::Attention { key, value } => {
+            assert_eq!(key.byte_len, capacity * KV_SLOT_BYTES);
+            assert!(key.start.byte_offset + key.byte_len <= plan.buffer_lengths()[key.start.buffer]);
+            assert!(value.start.byte_offset + value.byte_len <= plan.buffer_lengths()[value.start.buffer]);
+            key.byte_len + value.byte_len
+        }
+        Persistent::Recurrent { .. } => 0,
+    }).sum();
+    assert_eq!(kv, 8 * 2 * capacity * KV_SLOT_BYTES);
+    #[cfg(feature = "kv-fp16")]
+    assert_eq!(kv, 1_677_721_600);
+    assert_eq!(plan.rotation().byte_len, capacity * 32 * 2 * 4);
+    #[cfg(feature = "attention-chunked")]
+    assert_eq!(plan.partials().byte_len, 800 * 16 * 260 * 4 * lwie::decode_workspace::PARTIAL_ROWS);
+    assert!(plan.buffer_lengths().len() > 1 && plan.buffer_lengths().iter().all(|&l| l <= limit));
+}
