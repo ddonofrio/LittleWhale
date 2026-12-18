@@ -15,7 +15,7 @@ Diego, the maintainer, split the LWIE performance work between two agents that w
 - **Coordinator and helpers.** On each side the coordinator is the provider's frontier model, and the helpers it hands work to are the provider's model for normal use. The coordinator briefs each helper once and in full.
 - **Referee and judge.** Diego.
 - **The board.** One Mac mini, so the players take turns.
-- **The rule book.** This manual, in the [shared directory](ABOUT.md), identical on both branches.
+- **The rule book.** This manual, in the [shared directory](README.md), identical on both branches.
 
 ## The golden rule
 
@@ -105,7 +105,7 @@ Text and length are two independent choices, and each test picks what it needs.
 - **The two copies are twins.** Whatever a player commits there on one branch, it must commit on the other, so that `inference/share/` is identical on `dev/claude` and `dev/codex`. Bring your own branch up to date from the remote at the start of a turn and before you push, because the other side may have written here.
 - **Nothing else.** On the other side's branch a player reads and writes this directory only. It does not read the rest of that repository and does not list its files.
 - **What lives here:** this manual, the tools the players share, and anything else Diego wants both to have.
-- **It has no README, on purpose.** The repository checks that every README is linked from the README of the folder above it, which is outside this directory. A README here would fail that check on a branch until its owner edited a file the other side may not touch. The short note is [`ABOUT.md`](ABOUT.md) instead.
+- **Its README stands alone.** The repository checks that every README is linked from the README of the folder above it. That check leaves this directory out, on both branches, so that nothing here depends on a file outside it; a tool shared here may bring a README of its own.
 
 These commands copy your `inference/share/` onto the other side's branch without checking that branch out. Run them exactly, with `set -e`: if a step fails and the commit id is empty, the last line becomes a push that deletes the other side's branch. That happened once, on 2026-12-18, and the branch was restored to the same commit within seconds.
 
@@ -169,6 +169,7 @@ The rules above were first written on 2026-12-18, before round 0. These were add
 9. 2026-12-18, round 0. The shared directory, free to both and kept as twins, with this manual in it and no date in its name ("The shared directory").
 10. 2026-12-18, round 0. The penalty for a foul is one whole round ("Fouls").
 11. 2026-12-18, round 0. The second player is Codex, on `dev/codex`; `dev/guilardot` is kept as history ("Players and pieces", "The golden rule").
+12. 2026-12-18, round 0. The shared directory has a README of its own, left out of the README tree check on both branches ("The shared directory").
 
 ## Tools installed on the machine
 

@@ -18,6 +18,11 @@ const EXEMPT = {
   "boards/littlewhale/rules/DEVELOPMENT.md": "content a board gives to another project",
 };
 
+// The shared directory of the LWIE contest (inference/share/game-manual.md): two branches keep it identical, and
+// neither may write on the other outside it, so nothing in it can depend on a README above it.
+const SHARED = "inference/share";
+const shared = (path) => path === SHARED || path.startsWith(`${SHARED}/`);
+
 const FILES = ownFiles();
 const READMES = new Set(FILES.filter((path) => posix.basename(path) === "README.md").map((path) => posix.dirname(path)));
 
@@ -106,7 +111,7 @@ function layoutOfAgents() {
 
 test("every folder that holds a README is linked from the README of the nearest folder above it that has one", () => {
   const missing = [...READMES]
-    .filter((folder) => folder !== ".")
+    .filter((folder) => folder !== "." && !shared(folder))
     .map((folder) => ({ folder, above: readmeAbove(folder) }))
     .filter(({ folder, above }) => !linksFolder(posix.join(above, "README.md"), folder));
   const report = missing.map(({ folder, above }) => `${posix.join(above, "README.md")}: add a line for ${folder}/ that links ${folder}/README.md and says what it holds and when to go there`).join("\n");
@@ -114,7 +119,7 @@ test("every folder that holds a README is linked from the README of the nearest 
 });
 
 test("every DEVELOPMENT.md is linked from the README beside it", () => {
-  const missing = FILES.filter((path) => posix.basename(path) === "DEVELOPMENT.md" && !EXEMPT[path]).filter((path) => {
+  const missing = FILES.filter((path) => posix.basename(path) === "DEVELOPMENT.md" && !EXEMPT[path] && !shared(path)).filter((path) => {
     const folder = posix.dirname(path);
     return !READMES.has(folder) || !targetsOf(posix.join(folder, "README.md")).has(path);
   });
@@ -152,6 +157,7 @@ test("every top-level folder of the repository is named in the root README's Rep
 
 test("the exempt files exist, so that an exemption does not outlive its file", () => {
   for (const path of Object.keys(EXEMPT)) assert.ok(FILES.includes(path), `engine/scripts/readme-tree.test.mjs: remove ${path} from EXEMPT, since it is gone`);
+  assert.ok(READMES.has(SHARED), `engine/scripts/readme-tree.test.mjs: remove SHARED, since ${SHARED}/README.md is gone`);
 });
 
 test("the index readers take the folders a row or an item is about, not those its description names", () => {
