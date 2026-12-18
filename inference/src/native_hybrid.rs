@@ -154,6 +154,21 @@ impl Encoder for HybridEncoder<'_> {
                 }
             }
         }
+        #[cfg(feature="prefill-fp16")]
+        if self.half_slots.is_some() && kernel==Kernel::PrefillDeltaStep && groups==1024 && threads==128 {
+            if let Some((4,p))=inline {
+                let width=word(p,0);
+                if width>=256 {
+                    #[cfg(test)]
+                    let enabled=std::env::var_os("LWIE_TEST_SINGLE_DELTA_ROW").is_none();
+                    #[cfg(not(test))]
+                    let enabled=true;
+                    if enabled {
+                        return self.encoder()?.dispatch(Kernel::PrefillHalfDeltaTwo,groups/2,threads,bindings,inline);
+                    }
+                }
+            }
+        }
         if matches!(kernel,Kernel::PrefillTile|Kernel::PrefillTileWide) {
             if let Some(p)=inline {
                 let [m,k,n]=[word(p.1,0),word(p.1,1)*32,word(p.1,4)*32];

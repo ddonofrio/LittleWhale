@@ -183,7 +183,7 @@ fn pipeline_index(kernel: Kernel) -> usize {
         #[cfg(feature="prefill-blocked")]
         Kernel::PrefillCacheLive => PIPELINE_SPECS.len()-1,
         #[cfg(feature="prefill-fp16")]
-        Kernel::PrefillHalfWeight | Kernel::PrefillHalfProjection | Kernel::PrefillHalfInput | Kernel::PrefillHalfTile64 | Kernel::PrefillHalfTile128x32 =>
+        Kernel::PrefillHalfWeight | Kernel::PrefillHalfProjection | Kernel::PrefillHalfInput | Kernel::PrefillHalfTile64 | Kernel::PrefillHalfTile128x32 | Kernel::PrefillHalfDeltaTwo =>
             unreachable!("FP16 prefill uses a separate Metal library"),
         #[cfg(feature = "vocab-prune")]
         Kernel::VocabNorm => VOCAB_PIPELINE_BASE,
@@ -225,7 +225,7 @@ impl Drop for OwnedMetal {
 pub(crate) struct Pipelines {
     states: [OwnedMetal; PIPELINE_SPECS.len()],
     #[cfg(feature="prefill-fp16")]
-    half: Option<[OwnedMetal;5]>,
+    half: Option<[OwnedMetal;6]>,
     #[cfg(feature="prefill-fp16")]
     half_checked:bool,
 }
@@ -279,7 +279,7 @@ impl Pipelines {
     }
 
     #[cfg(feature="prefill-fp16")]
-    unsafe fn compile_half(device: *const c_void) -> Option<[OwnedMetal;5]> {
+    unsafe fn compile_half(device: *const c_void) -> Option<[OwnedMetal;6]> {
         // Metal TensorOps is optional. Do not make the baseline library
         // depend on these headers, even when this Cargo feature is enabled.
         let source=include_str!("prefill_half.metal");
@@ -287,7 +287,7 @@ impl Pipelines {
         let lib=OwnedMetal(unsafe {lwie_metal_library(device,source.as_ptr(),source.len(),error.as_mut_ptr(),error.len())});
         if lib.0.is_null() {return None;}
         let mut result=std::array::from_fn(|_|OwnedMetal(ptr::null()));
-        for (i,name) in ["lwie_prefill_half_weight","lwie_prefill_half_projection","lwie_prefill_half_input","lwie_prefill_half_tile64","lwie_prefill_half_tile128x32"].iter().enumerate() {
+        for (i,name) in ["lwie_prefill_half_weight","lwie_prefill_half_projection","lwie_prefill_half_input","lwie_prefill_half_tile64","lwie_prefill_half_tile128x32","lwie_prefill_half_delta_two"].iter().enumerate() {
             let pipeline=OwnedMetal(unsafe {
                 lwie_metal_pipeline(device,lib.0,name.as_ptr(),name.len(),if i==3 {64} else {128},error.as_mut_ptr(),error.len())
             });
@@ -316,6 +316,7 @@ impl Pipelines {
             Kernel::PrefillHalfInput=>Some(2),
             Kernel::PrefillHalfTile64=>Some(3),
             Kernel::PrefillHalfTile128x32=>Some(4),
+            Kernel::PrefillHalfDeltaTwo=>Some(5),
             _=>None,
         } {return self.half.as_ref().map_or(ptr::null(),|p|p[i].0);}
         self.states[pipeline_index(kernel)].0

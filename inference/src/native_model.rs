@@ -927,6 +927,49 @@ mod blocked_prefill_checks {
         model.set_hybrid_prefill(false).unwrap();
     }
 
+    #[cfg(feature="prefill-fp16")]
+    #[test]
+    #[ignore = "loads OmniCoder and requires exclusive access to the GPU; run alone"]
+    fn delta_two_preserves_live_state_and_logits() {
+        use crate::decode_workspace::Persistent;
+        let file=File::open(env::var_os("LWIE_TEST_GGUF").unwrap()).unwrap();
+        let size=file.metadata().unwrap().len();
+        let mut reader=BufReader::new(file);
+        let tokenizer=crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut reader,size).unwrap()).unwrap();
+        let python=crate::text::encode(&tokenizer,include_str!("../tests/fixtures/python_decode_3000.py")).unwrap();
+        assert_eq!(python.len(),3000);
+        let python=python.repeat(2);
+        let mut model=NativeModel::load(reader,size,6004).unwrap();
+        model.set_blocked_prefill(true).unwrap();
+        let snapshot=|m:&mut NativeModel,n| {
+            let mut blobs=m.bindings.workspace.persistent().iter().flat_map(|p|match *p {
+                Persistent::Recurrent{history,state}=>[(history.start,history.byte_len),(state.start,state.byte_len)],
+                Persistent::Attention{key,value}=>[(key.start,n*crate::attention_inputs::KV_SLOT_BYTES),(value.start,n*crate::attention_inputs::KV_SLOT_BYTES)]
+            }).map(|(start,len)|buffer_bytes(&mut m.buffers,start,len).unwrap().to_vec()).collect::<Vec<_>>();
+            blobs.push(buffer_bytes(&mut m.buffers,m.bindings.workspace.output().logits,VOCABULARY as usize*4).unwrap().to_vec());
+            blobs
+        };
+        model.set_fp16_prefill(true).unwrap();
+        for (offset,n) in [(0,385),(17,1042),(0,3000),(0,6000)] {
+            env::set_var("LWIE_TEST_SINGLE_DELTA_ROW","1");
+            model.reset().unwrap();
+            if offset>0 {model.greedy(&python[..offset]).unwrap();}
+            let expected=model.greedy(&python[offset..n]).unwrap();
+            let state=snapshot(&mut model,n);
+            let next=model.greedy(&[expected]).unwrap();
+            env::remove_var("LWIE_TEST_SINGLE_DELTA_ROW");
+            model.reset().unwrap();
+            if offset>0 {model.greedy(&python[..offset]).unwrap();}
+            let got=model.greedy(&python[offset..n]).unwrap();
+            let after=snapshot(&mut model,n);
+            assert_eq!(expected,got);
+            assert!(state==after,"case {n} changed the state, K/V cache or logits");
+            assert_eq!(next,model.greedy(&[got]).unwrap());
+            println!("DELTA_TWO_EXACT n={n} offset={offset}: exact live state and logits, first={got}");
+        }
+        env::remove_var("LWIE_TEST_SINGLE_DELTA_ROW");
+    }
+
     #[cfg(feature="prefill-hybrid")]
     #[test]
     #[ignore = "loads OmniCoder and requires exclusive access to the GPU; run alone"]
