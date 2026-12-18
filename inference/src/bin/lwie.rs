@@ -1,6 +1,6 @@
 use std::{io, process::ExitCode};
 
-const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with speculative): LWIE_SPECULATE=lookup|off";
+const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with speculative): LWIE_SPECULATE=lookup|off\nEnvironment (with mtp): LWIE_MTP_GGUF=HEAD.gguf LWIE_MTP_DRAFT=1..8 LWIE_MTP_VOCAB=exact|rows:N|high|high:N[,...] LWIE_MTP_START=prompt|generated";
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use apple::run;
@@ -189,6 +189,11 @@ mod apple {
             #[cfg(not(feature = "speculative"))]
             let slack = 0;
             let capacity = ids.len().checked_add(max - 1 + slack).ok_or_else(invalid)?;
+            // MTP shadow drafting writes the head's cache up to k positions past the last token.
+            #[cfg(feature = "mtp")]
+            let mtp_draft = lwie::native_model::mtp::draft_length_from_env()?;
+            #[cfg(feature = "mtp")]
+            let capacity = capacity + mtp_draft.unwrap_or(0);
             let mut model = NativeModel::load(reader, len, capacity)?;
             if let Some(policy) = kv_sharing { model.set_kv_sharing(policy)?; }
             #[cfg(feature = "speculative")]
@@ -208,6 +213,10 @@ mod apple {
             eprintln!("load_ms={:.1}", loaded.elapsed().as_secs_f64()*1000.0);
             #[cfg(feature = "speculative")]
             if speculate { return generate_speculative(&mut model, &tokenizer, &ids, max); }
+            #[cfg(feature = "mtp")]
+            if let Some(k) = mtp_draft {
+                return lwie::native_model::mtp::shadow_console(&mut model, &ids, max, k, tokenizer.eos());
+            }
             generate(&mut model, &tokenizer, &ids, max, true)
         } else {
             let mut model = NativeModel::load(reader, len, 2048)?;

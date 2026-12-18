@@ -17,6 +17,12 @@ use crate::{
 #[path="native_hybrid.rs"]
 mod hybrid;
 
+// The MTP head's GPU half: a child module, so that it shares this session's
+// buffers, queue and pipelines without widening the session's interface.
+#[cfg(feature = "mtp")]
+#[path = "mtp_session.rs"]
+pub mod mtp;
+
 extern "C" {
     fn lwie_metal_device() -> *const c_void;
     fn lwie_metal_max_buffer(device: *const c_void) -> usize;

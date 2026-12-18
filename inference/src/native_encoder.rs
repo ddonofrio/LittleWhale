@@ -157,18 +157,27 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_spec_vocab_16", "", crate::spec_q8::SHAPES[3][3].threads()),
     #[cfg(feature = "speculative")]
     ("lwie_spec_copy", "", 256),
+
+    // The MTP head: an embedding whose token ID is on the GPU, a row copy.
+    #[cfg(feature = "mtp")]
+    ("lwie_mtp_embed", include_str!("mtp.metal"), 128),
+    #[cfg(feature = "mtp")]
+    ("lwie_mtp_copy", "", 128),
 ];
 
 /// Pipelines of the appended groups, in table order.
 const CHUNKED_PIPELINES: usize = if cfg!(feature = "attention-chunked") { 3 } else { 0 };
 const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 17 } else { 0 };
+const MTP_PIPELINES: usize = if cfg!(feature = "mtp") { 2 } else { 0 };
 /// The table up to the appended groups, which the older offsets count from.
-const BASE_LEN: usize = PIPELINE_SPECS.len() - CHUNKED_PIPELINES - SPEC_PIPELINES;
+const BASE_LEN: usize = PIPELINE_SPECS.len() - CHUNKED_PIPELINES - SPEC_PIPELINES - MTP_PIPELINES;
 
 #[cfg(feature = "attention-chunked")]
 const CHUNKED_PIPELINE_BASE: usize = BASE_LEN;
 #[cfg(feature = "speculative")]
 const SPEC_PIPELINE_BASE: usize = BASE_LEN + CHUNKED_PIPELINES;
+#[cfg(feature = "mtp")]
+const MTP_PIPELINE_BASE: usize = BASE_LEN + CHUNKED_PIPELINES + SPEC_PIPELINES;
 
 #[cfg(feature = "vocab-prune")]
 const VOCAB_PIPELINE_BASE: usize = if cfg!(any(feature = "batch-verify", feature = "prefill-blocked")) { 19 } else { 12 };
@@ -274,6 +283,10 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::Spec(layout, width) => SPEC_PIPELINE_BASE + layout.index() * 4 + width.index(),
         #[cfg(feature = "speculative")]
         Kernel::SpecCopy => SPEC_PIPELINE_BASE + 16,
+        #[cfg(feature = "mtp")]
+        Kernel::MtpEmbed => MTP_PIPELINE_BASE,
+        #[cfg(feature = "mtp")]
+        Kernel::MtpCopy => MTP_PIPELINE_BASE + 1,
     }
 }
 
@@ -387,6 +400,10 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         Kernel::Spec(layout, width) => metal::SPEC_ENTRIES[layout.index()][width.index()],
         #[cfg(feature = "speculative")]
         Kernel::SpecCopy => "lwie_spec_copy",
+        #[cfg(feature = "mtp")]
+        Kernel::MtpEmbed => "lwie_mtp_embed",
+        #[cfg(feature = "mtp")]
+        Kernel::MtpCopy => "lwie_mtp_copy",
     }
 }
 
@@ -676,6 +693,8 @@ mod pipeline_table {
                 all.push(Kernel::Spec(layout, width));
             }
         }
+        #[cfg(feature = "mtp")]
+        all.extend([Kernel::MtpEmbed, Kernel::MtpCopy]);
         all
     }
 
@@ -695,5 +714,6 @@ mod pipeline_table {
         for (index, count) in reached.into_iter().enumerate() {
             assert!(count <= 1, "{} is reached {count} times", PIPELINE_SPECS[index].0);
         }
+
     }
 }

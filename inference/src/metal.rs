@@ -176,6 +176,11 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     Spec(SpecLayout, SpecWidth),
     #[cfg(feature = "speculative")]
     SpecCopy,
+    // MTP head: embed a token held on the GPU, copy one hidden row.
+    #[cfg(feature = "mtp")]
+    MtpEmbed,
+    #[cfg(feature = "mtp")]
+    MtpCopy,
 }
 
 /// Resident weight layout read by an exact multi-position projection.

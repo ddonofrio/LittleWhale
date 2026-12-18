@@ -283,3 +283,56 @@ checks](src/speculate_check.rs) compare a pass and every rollback with plain
 steps (tokens, logits, recurrent state, history and K/V, bit for bit) and
 measure speculative against plain generation on greedy dumps. Results are in
 the [log entry](../.agents/notes/2026-12-18-lwie-speculative-step.md).
+
+## MTP head: the model's own draft proposer
+
+Qwen3.5-9B ships one extra decoder layer, the multi-token-prediction (MTP)
+head, which predicts the token after next from the trunk's final normalized
+hidden state and the embedding of the next token. The OmniCoder GGUF does not
+carry it; a second GGUF does (the base Qwen3.5-9B Q8_0, or OmniCoder with the
+head grafted on). The `mtp` feature, which implies `speculative`, reads only
+the 15 `blk.32.*` head tensors from that file with the same bounded directory
+reader, and refuses a file whose head tensors are missing or have the wrong
+shape or type, naming the tensor. The head uses the trunk's resident
+embedding and output matrix. It adds 258.6 MB of weights and its own K/V
+cache, which takes 4 KiB per position with `kv-fp16` and 8 KiB without it.
+
+[The pure half](src/mtp.rs) binds the tensors, plans the head's buffers, sizes
+the draft vocabulary variants and computes the acceptance statistic. [The GPU
+half](src/mtp_session.rs) encodes the head with the trunk's own kernels: RMS
+norm, the Q8_0 projections, the attention layer, the FFN and the vocabulary
+selection. It adds [two small kernels](src/mtp.metal): an embedding that reads
+its token ID from a GPU buffer, and a row copy. The head computes in the
+trunk's decode scratch between trunk steps. It never writes the trunk's
+state, cache or selected token, so plain generation is unchanged. A
+speculative loop calls `MtpHead::encode_draft`, `encode_catch_up` and
+`encode_keep`. Their documentation states what the caller leaves on the GPU
+and what each call leaves behind.
+
+Shadow drafting checks the wiring. The console generates plainly, one token
+per step, and after every step drafts the next k tokens with the head without
+using them. It then replays the speculative loop over those drafts. For each
+vocabulary variant and draft length from 1 to k, it prints the mean tokens per
+pass and the share of passes that accepted each chain position. It prints
+them over the first 301 output tokens and over the whole output. The prompt
+is consumed serially.
+
+```sh
+LWIE_MTP_GGUF=/path/to/Qwen3.5-9B-Q8_0.gguf LWIE_MTP_DRAFT=4 LWIE_MTP_VOCAB=exact,rows:131072 \
+cargo run --release --manifest-path inference/Cargo.toml \
+  --features vocab-prune,ffn-down-tile,split-ffn,kv-fp16,mtp --bin lwie -- \
+  /path/to/omnicoder-9b-q8_0.gguf --ids 1642,632,32779,401,1147,855,6245,11,401,185523,12371,874,220 --max-tokens 300
+```
+
+| Variable | Meaning |
+| --- | --- |
+| `LWIE_MTP_GGUF` | The GGUF that holds the head. Setting it turns shadow drafting on. |
+| `LWIE_MTP_DRAFT` | Tokens drafted per step, 1 to 8. The default is 4. |
+| `LWIE_MTP_VOCAB` | Up to four comma-separated ways to choose a drafted token. `exact` searches the whole vocabulary, as the trunk does. `rows:N` takes the exact arg-max of the first N rows; byte-BPE IDs follow merge order, so low IDs are the frequent pieces. `high` and `high:N` use the high-nibble scores of the `vocab-prune` layout, over all rows or the first N. The default is `exact`. |
+| `LWIE_MTP_START` | With `prompt`, the default, the head's cache covers every position. With `generated`, it starts empty at the first generated token. |
+
+The ignored test `native_model::mtp::measurement::measure_draft_cost` times
+the head's pieces on the GPU, by command-buffer time. It reads the model paths
+from `LWIE_TEST_GGUF` and `LWIE_MTP_GGUF`. See the [MTP proposer log
+entry](../.agents/notes/2026-12-18-lwie-mtp-proposer.md) for the measured
+acceptance and cost.
