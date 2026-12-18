@@ -76,6 +76,31 @@ pub fn carry(available: usize, p: f64) -> usize {
     best.0
 }
 
+/// How many tokens the MTP head should draft, and the loop carry, when each
+/// drafted token costs `per_draft` plain steps to make: the count with the
+/// most expected tokens per unit of cost (the pass and its drafts) under
+/// acceptance estimate `p`, and none unless that beats a plain step. Unlike
+/// `carry`, every count up to `available` is weighed, because every drafted
+/// token is paid for whether a wider pass would hold more or not.
+pub fn carry_drafted(available: usize, p: f64, per_draft: f64) -> usize {
+    let mut best = (0, 1.0 / PASS_COST[0].1);
+    for carried in 1..=available.min(MAX_WIDTH - 1) {
+        let Some(&(_, pass)) = PASS_COST.iter().find(|&&(w, _)| w > carried) else { break };
+        let rate = expected_tokens(carried, p) / (pass + carried as f64 * per_draft);
+        if rate > best.1 { best = (carried, rate); }
+    }
+    best.0
+}
+
+/// Expected tokens per plain step's worth of cost of a pass carrying
+/// `carried` proposals under estimate `p`, each proposal also costing
+/// `per_proposal` plain steps to make; a plain step (none carried) rates 1.
+pub fn pass_rate(carried: usize, p: f64, per_proposal: f64) -> f64 {
+    if carried == 0 { return 1.0 / PASS_COST[0].1; }
+    let cost = PASS_COST.iter().find(|&&(w, _)| w > carried).map_or(f64::INFINITY, |&(_, c)| c);
+    expected_tokens(carried, p) / (cost + carried as f64 * per_proposal)
+}
+
 /// Running estimate of the chance that a proposal is accepted once those
 /// before it were. Each judged proposal moves it by `WEIGHT`; a round that
 /// had proposals but carried none drifts it back towards `PRIOR`, so a
@@ -239,6 +264,13 @@ impl Scratch {
         Self { hidden, norm, qkv, alpha, beta, z, gates, mixed, projected, activated, key, value, logits, tiles,
             tokens, archive, archive_bytes, snapshot, len }
     }
+
+    /// Position `i`'s final normalized hidden state (after `output_norm`),
+    /// the row the vocabulary read; valid until the next pass.
+    pub(crate) fn final_row(&self, i: usize) -> Slice { self.norm.at(i) }
+
+    /// Bytes from one position's final row to the next.
+    pub(crate) fn final_stride(&self) -> usize { self.norm.stride * 4 }
 
     /// Byte range of position `i`'s selected token.
     pub(crate) fn token(&self, i: usize) -> Slice { at(self.tokens, i * 4) }
@@ -456,6 +488,32 @@ mod tests {
                     let (_, cost) = PASS_COST.iter().copied().find(|&(w, _)| w > c).unwrap();
                     assert!(expected_tokens(c, p) / cost > 1.0 / PASS_COST[0].1, "p {p} k {k}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn drafts_that_cost_to_make_are_drafted_only_when_they_repay_their_cost() {
+        assert_eq!(carry_drafted(0, 0.99, 0.08), 0);
+        // Free drafts that are always right fill the widest pass.
+        assert_eq!(carry_drafted(7, 0.99, 0.0), 7);
+        // Drafts right about two times in three are kept short.
+        let short = carry_drafted(7, 0.67, 0.077);
+        assert!((1..=3).contains(&short), "{short}");
+        // Drafts right nine times in ten, at the high:131072 cost, go longer.
+        assert!(carry_drafted(7, 0.9, 0.077) > short);
+        // A draft dearer than a plain step is never made.
+        assert_eq!(carry_drafted(7, 0.9, 1.0), 0);
+        for p in [0.0, 0.3, 0.5, 0.67, 0.8, 0.95, 1.0] {
+            for d in [0.0, 0.04, 0.077, 0.135, 0.3] {
+                let c = carry_drafted(7, p, d);
+                assert!(c < MAX_WIDTH);
+                if c > 0 {
+                    let (_, cost) = PASS_COST.iter().copied().find(|&(w, _)| w > c).unwrap();
+                    assert!(expected_tokens(c, p) / (cost + c as f64 * d) > 1.0, "p {p} d {d}");
+                }
+                // A dearer draft is never longer.
+                assert!(carry_drafted(7, p, d + 0.05) <= c, "p {p} d {d}");
             }
         }
     }

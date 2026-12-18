@@ -503,6 +503,258 @@ impl MtpHead {
         }
         Ok(unsafe { lwie_metal_gpu_seconds(command.buffer.0) } * 1000.0)
     }
+
+    /// Cost of one drafted token with the loop's vocabulary variant (the
+    /// first), in plain steps of `PLAIN_STEP_MS`: the head's layer plus the
+    /// vocabulary step, as measured in C7 (exact) or derived from the bytes
+    /// each variant reads at the bandwidth its kernel reached.
+    pub fn draft_cost(&self) -> f64 {
+        const LAYER_MS: f64 = 1.0;
+        let vocab_ms = match self.variants[0] {
+            DraftVocab::Exact => 3.2,
+            DraftVocab::High(n) => f64::from(n) * 2304.0 / 215e6,
+            DraftVocab::Rows(n) => f64::from(n) * 4352.0 / 245e6,
+        };
+        (LAYER_MS + vocab_ms) / PLAIN_STEP_MS
+    }
+
+    /// The second submission of a speculative cycle, after the pass's tokens
+    /// were read and judged: in one command buffer, the rollback of the
+    /// rejected positions (`replay`: the pass's start and kept count), the
+    /// head's catch-up of `kept` (the IDs consumed at `start, ...`), the
+    /// pending row moved to the last kept position, and a draft of `k`
+    /// tokens after `anchor`, the model's token at `start + kept.len()`.
+    ///
+    /// `hidden` says where the kept positions' final normalized hidden states
+    /// are: in the pass's final rows, or (one kept position at most, a plain
+    /// step) in the decode scratch, which this keeps before the catch-up
+    /// overwrites it. With no kept IDs and `Hidden::Decode`, only the pending
+    /// row is loaded from the decode scratch (after a blocked prefill). Returns
+    /// the drafted IDs.
+    #[cfg(feature = "speculative")]
+    fn cycle_tail(&mut self, model: &mut NativeModel, replay: Option<(usize, usize)>, start: usize, kept: &[u32],
+                  hidden: Hidden, anchor: u32, k: usize) -> io::Result<Vec<u32>> {
+        if replay.is_none() && kept.is_empty() && k == 0 && hidden == Hidden::Pass { return Ok(Vec::new()); }
+        let handles = self.handles(model);
+        let base = model.handles.len();
+        let command = Pending::begin(&model.queue)?;
+        {
+            let mut e = unsafe { MetalEncoder::new(command.encoder.0, &model.pipelines, &handles)? };
+            let b = &model.bindings;
+            let spec = &model.speculation.as_ref().ok_or_else(|| io::Error::other("Speculation is not enabled"))?.scratch;
+            if let Some((at, keep)) = replay { spec.encode_replay(&mut e, b, at, keep)?; }
+            let pending = self.pending(base);
+            match hidden {
+                Hidden::Decode => {
+                    if kept.len() > 1 { return Err(bad("A plain step keeps one position")); }
+                    let temporary = self.slice(self.plan.work().hidden_out, base);
+                    e.dispatch(Kernel::MtpCopy, 32, 128, &[b.workspace.ffn().normalized, temporary], None)?;
+                    e.buffer_barrier()?;
+                    self.encode_catch_up(&mut e, b, base, start, kept, pending, 0)?;
+                    self.encode_keep(&mut e, base, temporary)?;
+                }
+                Hidden::Pass if !kept.is_empty() => {
+                    self.encode_catch_up(&mut e, b, base, start, &kept[..1], pending, 0)?;
+                    self.encode_catch_up(&mut e, b, base, start + 1, &kept[1..], spec.final_row(0), spec.final_stride())?;
+                    self.encode_keep(&mut e, base, spec.final_row(kept.len() - 1))?;
+                }
+                Hidden::Pass => {}
+            }
+            if k > 0 {
+                self.encode_draft(&mut e, b, base, Token::Host(anchor), pending, start + kept.len(), k, 0)?;
+            }
+        }
+        model.poisoned = true;
+        command.finish()?;
+        model.poisoned = false;
+        Ok(self.read_drafts(k)?.swap_remove(0))
+    }
+}
+
+/// A plain step's length in milliseconds, the unit of the draft cost (C5's
+/// plain steps took 30.6 to 32.1 ms).
+pub const PLAIN_STEP_MS: f64 = 31.0;
+
+/// Where a cycle's kept positions left their final normalized hidden states.
+#[cfg(feature = "speculative")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Hidden { Decode, Pass }
+
+/// What a speculative generation with the head did.
+#[cfg(feature = "speculative")]
+#[derive(Clone, Debug, Default)]
+pub struct LoopStats {
+    /// Passes by width; index 1 counts plain steps.
+    pub passes: [usize; crate::speculate::MAX_WIDTH + 1],
+    /// (passes, proposals carried, proposals accepted) by source.
+    pub lookup: (usize, usize, usize),
+    pub head: (usize, usize, usize),
+    /// Tokens the head drafted, used or not.
+    pub drafted: usize,
+    /// Second submissions and their total wall time.
+    pub tails: usize,
+    pub tail_ms: f64,
+}
+
+#[cfg(feature = "speculative")]
+impl LoopStats {
+    pub fn total(&self) -> usize { self.passes.iter().sum() }
+}
+
+/// Consume `prompt` and keep the head ready to draft after it: serially with
+/// the head's catch-up at every position (origin 0), or, when blocked prefill
+/// is on, through the model's own prefill with the head's cache starting
+/// empty at the first generated token. Returns the model's first token.
+#[cfg(feature = "speculative")]
+pub fn prefill_with_head(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u32]) -> io::Result<u32> {
+    #[cfg(feature = "prefill-blocked")]
+    let blocked = model.prefill_enabled;
+    #[cfg(not(feature = "prefill-blocked"))]
+    let blocked = false;
+    if !blocked {
+        head.reset(model.position)?;
+        return Ok(head.shadow_greedy(model, prompt, 0)?.next);
+    }
+    head.reset(model.position + prompt.len())?;
+    let first = model.greedy(prompt)?;
+    head.cycle_tail(model, None, model.position, &[], Hidden::Decode, first, 0)?;
+    Ok(first)
+}
+
+/// Continue greedy generation from `first`, the model's token after the
+/// prompt, with the suffix lookup and the MTP head as proposers, until `max`
+/// tokens (`first` included) or `eos`. The model has consumed the prompt and
+/// the head is ready to draft after it (`prefill_with_head`).
+///
+/// Each cycle: the lookup's proposal when the policy would carry it (it is
+/// free); otherwise the head's drafts made at the end of the previous cycle;
+/// the pass and its verdict; then one more command buffer with the rollback,
+/// the head's catch-up of the kept positions and, unless the lookup will
+/// propose next, a draft whose length the policy weighs against its cost.
+/// Each proposer has its own acceptance estimate. Every token still comes
+/// from a verified pass, so the output is that of plain greedy steps.
+#[cfg(feature = "speculative")]
+pub fn generate_mtp(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u32], first: u32, max: usize, eos: u32)
+    -> io::Result<(Vec<u32>, LoopStats)>
+{
+    use crate::{agreement::agreement, propose::{Proposer, SuffixConfig, SuffixLookup},
+        speculate::{carry, carry_drafted, pass_rate, width_for, Acceptance, MAX_WIDTH}};
+    let mut lookup = SuffixLookup::new(SuffixConfig::default());
+    lookup.reserve(model.capacity());
+    lookup.observe(prompt);
+    lookup.observe(&[first]);
+    let per_draft = head.draft_cost();
+    let (mut from_lookup, mut from_head) = (Acceptance::new(), Acceptance::new());
+    let mut stats = LoopStats::default();
+    let mut generated = Vec::with_capacity(max + MAX_WIDTH);
+    generated.push(first);
+    let mut id = first;
+    let mut guesses = Vec::with_capacity(64);
+    // Which proposer the pass after the anchor at `at` uses, and how many
+    // tokens the head drafts for it: the lookup's proposal (free) when its
+    // expected rate is at least the head's net of the drafts' cost; otherwise
+    // the head's draft of the length the policy weighs worth its cost.
+    let plan = |model: &NativeModel, guesses: &[u32], lookup_p: f64, head_p: f64, at: usize, left: usize| {
+        let room = model.capacity().saturating_sub(at + 1).min(left);
+        let k = carry_drafted(MAX_DRAFT.min(MAX_WIDTH - 1), head_p, per_draft).min(room);
+        let carried = carry(guesses.len(), lookup_p);
+        if carried > 0 && pass_rate(carried, lookup_p, 0.0) >= pass_rate(k, head_p, per_draft) { (true, 0) } else { (false, k) }
+    };
+    lookup.propose(MAX_WIDTH - 1, &mut guesses);
+    let (mut use_lookup, k) = plan(model, &guesses, from_lookup.0, from_head.0, model.position, max.saturating_sub(1));
+    let mut drafts = head.cycle_tail(model, None, model.position, &[], Hidden::Pass, id, k)?;
+    stats.drafted += drafts.len();
+    let mut pass = Vec::with_capacity(MAX_WIDTH);
+    while generated.len() < max && id != eos {
+        let room = model.capacity().saturating_sub(model.position + 1);
+        let (proposals, estimate) = if use_lookup { (&guesses, &mut from_lookup) } else { (&drafts, &mut from_head) };
+        let carried = carry(proposals.len(), estimate.0).min(room);
+        if carried == 0 && !proposals.is_empty() { estimate.idle(); }
+        pass.clear();
+        pass.push(id);
+        pass.extend_from_slice(&proposals[..carried]);
+        let start = model.position;
+        let (keep, next, hidden, replay) = if pass.len() == 1 {
+            (1, model.greedy(&pass)?, Hidden::Decode, None)
+        } else {
+            let output = model.run_pass(&pass)?;
+            let verdict = agreement(&pass, &output)?;
+            model.position += verdict.keep;
+            (verdict.keep, verdict.next, Hidden::Pass, (verdict.keep < pass.len()).then_some((start, verdict.keep)))
+        };
+        stats.passes[if pass.len() == 1 { 1 } else { width_for(pass.len()).map_or(1, |w| w.positions()) }] += 1;
+        if carried > 0 {
+            estimate.judge(carried, keep - 1);
+            let source = if use_lookup { &mut stats.lookup } else { &mut stats.head };
+            source.0 += 1;
+            source.1 += carried;
+            source.2 += keep - 1;
+            if use_lookup { lookup.feedback(carried, keep - 1); }
+        }
+        let mut emitted = pass[1..keep].to_vec();
+        emitted.push(next);
+        // The lookup's guesses that were not carried cost nothing to judge:
+        // compare them with what the pass emitted, as far as it reached, so
+        // that its estimate follows the text while the head proposes.
+        if !use_lookup && !guesses.is_empty() {
+            let seen = guesses.len().min(emitted.len());
+            let hits = guesses.iter().zip(&emitted).take_while(|(g, e)| g == e).count();
+            from_lookup.judge(seen, hits);
+        }
+        lookup.observe(&emitted);
+        for token in emitted {
+            if generated.len() == max || id == eos { break; }
+            generated.push(token);
+            id = token;
+        }
+        let done = generated.len() >= max || id == eos;
+        guesses.clear();
+        if !done { lookup.propose(MAX_WIDTH - 1, &mut guesses); }
+        let k = if done { 0 } else {
+            let (lookup_next, k) = plan(model, &guesses, from_lookup.0, from_head.0, model.position, max - generated.len());
+            use_lookup = lookup_next;
+            k
+        };
+        let started = std::time::Instant::now();
+        drafts = head.cycle_tail(model, replay, start, &pass[..keep], hidden, next, k)?;
+        stats.tail_ms += started.elapsed().as_secs_f64() * 1e3;
+        stats.tails += 1;
+        stats.drafted += drafts.len();
+    }
+    Ok((generated, stats))
+}
+
+/// The console's `LWIE_SPECULATE=mtp`: load the head named by `LWIE_MTP_GGUF`
+/// with the vocabulary step of `LWIE_MTP_VOCAB` (default `high:131072` with
+/// `vocab-prune`, `exact` otherwise), consume the prompt with it, generate
+/// with lookup and head, and print what the plain console prints.
+#[cfg(feature = "speculative")]
+pub fn speculative_console(model: &mut NativeModel, ids: &[u32], max: usize, eos: u32) -> io::Result<()> {
+    let path = std::env::var_os("LWIE_MTP_GGUF").ok_or_else(|| bad("LWIE_SPECULATE=mtp needs LWIE_MTP_GGUF"))?;
+    let default = if cfg!(feature = "vocab-prune") { "high:131072" } else { "exact" };
+    let variant: DraftVocab = std::env::var("LWIE_MTP_VOCAB").unwrap_or_else(|_| default.into()).parse()?;
+    let loaded = std::time::Instant::now();
+    let mut head = MtpHead::load(model, path)?;
+    head.set_variants(&[variant])?;
+    eprintln!("mtp_load_ms={:.1} mtp_resident_bytes={} mtp_vocab={variant:?} draft_cost_steps={:.3}",
+        loaded.elapsed().as_secs_f64() * 1000.0, head.resident_bytes(), head.draft_cost());
+    let trunk = model.bindings.buffer_lengths().iter().map(|&n| n as u64).sum::<u64>();
+    let scratch = model.speculation.as_ref().map_or(0, |s| s.scratch.len);
+    eprintln!("resident_bytes trunk={trunk} speculative_scratch={scratch} mtp_head={} total={}",
+        head.resident_bytes(), trunk + scratch as u64 + head.resident_bytes());
+    let started = std::time::Instant::now();
+    let first = prefill_with_head(model, &mut head, ids)?;
+    let first_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let decode = std::time::Instant::now();
+    let (generated, stats) = generate_mtp(model, &mut head, ids, first, max, eos)?;
+    let decode_ms = decode.elapsed().as_secs_f64() * 1000.0;
+    println!("output_ids={generated:?}");
+    eprintln!("first_token_ms={first_ms:.1} decode_ms={decode_ms:.1} decode_tokens={}", generated.len().saturating_sub(1));
+    let by_width: Vec<_> = [1, 2, 4, 8].iter().map(|&w| format!("{w}:{}", stats.passes[w])).collect();
+    eprintln!("speculative_passes={} by_width={} lookup={:?} head={:?} drafted={} tail_ms_per_cycle={:.3} tokens_per_pass={:.3}",
+        stats.total(), by_width.join(","), stats.lookup, stats.head, stats.drafted,
+        stats.tail_ms / stats.tails.max(1) as f64, generated.len().saturating_sub(1) as f64 / stats.total().max(1) as f64);
+    Ok(())
 }
 
 /// Shadow drafting over a whole generation: every token plain greedy
@@ -587,6 +839,156 @@ pub fn shadow_console(model: &mut NativeModel, ids: &[u32], max: usize, k: usize
         println!("mtp_drafts variant={name} {:?}", drafts);
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "speculative"))]
+mod loop_measurement {
+    use super::*;
+    use std::{env, fs, io::BufReader, time::Instant};
+
+    fn int_array(text: &str, key: &str) -> Vec<u32> {
+        let start = text.find(&format!("\"{key}\"")).expect("key in dump");
+        let open = start + text[start..].find('[').unwrap();
+        let close = open + text[open..].find(']').unwrap();
+        text[open + 1..close].split(',').map(|s| s.trim().parse().unwrap()).collect()
+    }
+
+    fn stats3(v: &[f64]) -> (f64, f64, f64) {
+        let mut s = v.to_vec();
+        s.sort_by(f64::total_cmp);
+        (s[s.len() / 2], s[0], s[s.len() - 1])
+    }
+
+    /// Same session per case: the prompt is consumed once serially with the
+    /// head's catch-up and the state saved (recurrent ranges and the head's
+    /// pending row; no run writes a prompt K/V slot). Then plain steps, the
+    /// lookup loop and the lookup-plus-head loop generate from that state,
+    /// restored before each run, in an order that rotates every round. Every
+    /// run's IDs are checked against the dump (or, for the deep prose case,
+    /// against the plain run).
+    #[test]
+    #[ignore = "loads OmniCoder and the MTP head and generates thousands of tokens; requires exclusive machine access"]
+    fn mtp_measure_against_plain_and_lookup() {
+        let gguf = env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0");
+        let head_path = env::var_os("LWIE_MTP_GGUF").expect("point at the MTP GGUF");
+        let rounds: usize = env::var("LWIE_MTP_ROUNDS").map_or(5, |v| v.parse().unwrap());
+        let only = env::var("LWIE_MTP_CASES").ok();
+        let variant: DraftVocab = env::var("LWIE_MTP_VOCAB").unwrap_or_else(|_| "high:131072".into()).parse().unwrap();
+        let base_lengths: Vec<usize> = env::var("LWIE_MTP_TOKENS").map_or(vec![100, 300, 512],
+            |v| v.split(',').map(|s| s.parse().unwrap()).collect());
+        let file = File::open(&gguf).unwrap();
+        let size = file.metadata().unwrap().len();
+        let tokenizer = crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut BufReader::new(file), size).unwrap()).unwrap();
+        let mut cases: Vec<(String, Vec<u32>, Option<Vec<u32>>)> = Vec::new();
+        if let Some(dir) = env::var_os("LWIE_TEST_DUMPS") {
+            let mut paths: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+            paths.sort();
+            for path in paths {
+                let text = fs::read_to_string(&path).unwrap();
+                cases.push((path.file_stem().unwrap().to_string_lossy().into(),
+                    int_array(&text, "prompt_ids"), Some(int_array(&text, "output_ids"))));
+            }
+        }
+        let deep = crate::text::encode(&tokenizer, include_str!("../tests/fixtures/quijote_deep_3000.txt")).unwrap();
+        cases.push(("quijote-deep".into(), deep, None));
+        let mut failures = Vec::new();
+        for (case, prompt, expected) in cases {
+            if only.as_ref().is_some_and(|o| !o.split(',').any(|c| c == case)) { continue; }
+            let max = base_lengths.iter().copied().max().unwrap();
+            let mut model = NativeModel::load(BufReader::new(File::open(&gguf).unwrap()), size,
+                prompt.len() + max + 2 * crate::speculate::MAX_WIDTH).unwrap();
+            model.enable_speculation().unwrap();
+            let mut head = MtpHead::load(&model, &head_path).unwrap();
+            head.set_variants(&[variant]).unwrap();
+            let started = Instant::now();
+            let first = prefill_with_head(&mut model, &mut head, &prompt).unwrap();
+            println!("MTP_CASE {case} prompt={} first_token_ms={:.0} variant={variant:?} draft_cost={:.3}",
+                prompt.len(), started.elapsed().as_secs_f64() * 1e3, head.draft_cost());
+            let start = model.position;
+            let ranges: Vec<_> = model.bindings.reset_ranges().collect();
+            let saved: Vec<Vec<u8>> = ranges.iter()
+                .map(|r| buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().to_vec()).collect();
+            let pending = head.plan.work().pending;
+            let saved_pending = buffer_bytes(&mut head.buffers, pending, WIDTH_BYTES).unwrap().to_vec();
+            let restore = |model: &mut NativeModel, head: &mut MtpHead| {
+                for (r, bytes) in ranges.iter().zip(&saved) {
+                    buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().copy_from_slice(bytes);
+                }
+                buffer_bytes(&mut head.buffers, pending, WIDTH_BYTES).unwrap().copy_from_slice(&saved_pending);
+                model.position = start;
+            };
+            let plain = |model: &mut NativeModel, n: usize| {
+                let mut got = vec![first];
+                while got.len() < n { let next = model.greedy(&[*got.last().unwrap()]).unwrap(); got.push(next); }
+                got
+            };
+            let reference = match expected {
+                Some(ids) => ids,
+                None => {
+                    restore(&mut model, &mut head);
+                    let ids = plain(&mut model, max);
+                    let mut bytes = Vec::new();
+                    for &id in &ids { bytes.extend(tokenizer.decode_bytes(id).unwrap_or_default()); }
+                    println!("MTP_DEEP_TEXT {:?}", String::from_utf8_lossy(&bytes));
+                    println!("MTP_DEEP_IDS {ids:?}");
+                    ids
+                }
+            };
+            if first != reference[0] { failures.push(format!("{case}: first token {first} against {}", reference[0])); }
+            let mut lengths = base_lengths.clone();
+            match case.as_str() { "quijote-13" => lengths.push(284), "quijote-3000" => lengths.push(87), _ => {} }
+            for &tokens in &lengths {
+                let want = &reference[..tokens];
+                let mut rates = [Vec::new(), Vec::new(), Vec::new()];
+                let (mut lookup_stats, mut mtp_stats) = (None, None);
+                for round in 0..rounds {
+                    for slot in 0..3 {
+                        let mode = (round + slot) % 3;
+                        restore(&mut model, &mut head);
+                        let t = Instant::now();
+                        let got = match mode {
+                            0 => plain(&mut model, tokens),
+                            1 => {
+                                let mut proposer = crate::propose::SuffixLookup::new(Default::default());
+                                proposer.reserve(model.capacity());
+                                crate::propose::Proposer::observe(&mut proposer, &prompt);
+                                crate::propose::Proposer::observe(&mut proposer, &[first]);
+                                let (got, stats) = crate::speculate::generate(&mut model, &mut proposer, first, tokens, u32::MAX).unwrap();
+                                lookup_stats = Some(stats);
+                                got
+                            }
+                            _ => {
+                                let (got, stats) = generate_mtp(&mut model, &mut head, &prompt, first, tokens, u32::MAX).unwrap();
+                                mtp_stats = Some(stats);
+                                got
+                            }
+                        };
+                        let seconds = t.elapsed().as_secs_f64();
+                        if got != want {
+                            let at = got.iter().zip(want).position(|(a, b)| a != b).unwrap_or(got.len().min(want.len()));
+                            failures.push(format!("{case} {tokens} mode {mode}: first differing ID at {at}"));
+                        }
+                        rates[mode].push((tokens - 1) as f64 / seconds);
+                    }
+                }
+                let gain = |m: usize| stats3(&rates[m].iter().zip(&rates[0]).map(|(s, p)| (s / p - 1.0) * 100.0).collect::<Vec<_>>());
+                let ((p, p0, p1), (l, l0, l1), (m, m0, m1)) = (stats3(&rates[0]), stats3(&rates[1]), stats3(&rates[2]));
+                let ((lg, lg0, lg1), (mg, mg0, mg1)) = (gain(1), gain(2));
+                let ls = lookup_stats.unwrap();
+                let ms = mtp_stats.unwrap();
+                println!("MTP_RATE {case} context={} tokens={tokens} plain={p:.2} [{p0:.2},{p1:.2}] lookup={l:.2} [{l0:.2},{l1:.2}] \
+                    mtp={m:.2} [{m0:.2},{m1:.2}] lookup_gain={lg:.1}% [{lg0:.1},{lg1:.1}] mtp_gain={mg:.1}% [{mg0:.1},{mg1:.1}]",
+                    prompt.len());
+                println!("MTP_STATS {case} tokens={tokens} lookup_only: passes={} by_width=1:{},2:{},4:{},8:{} proposed={} accepted={} tpp={:.3} \
+                    | mtp: passes={} by_width=1:{},2:{},4:{},8:{} lookup={:?} head={:?} drafted={} tail_ms={:.3} tpp={:.3}",
+                    ls.total(), ls.passes[1], ls.passes[2], ls.passes[4], ls.passes[8], ls.proposed, ls.accepted,
+                    (tokens - 1) as f64 / ls.total() as f64,
+                    ms.total(), ms.passes[1], ms.passes[2], ms.passes[4], ms.passes[8], ms.lookup, ms.head, ms.drafted,
+                    ms.tail_ms / ms.tails.max(1) as f64, (tokens - 1) as f64 / ms.total() as f64);
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+    }
 }
 
 #[cfg(test)]

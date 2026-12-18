@@ -1,6 +1,6 @@
 use std::{io, process::ExitCode};
 
-const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with speculative): LWIE_SPECULATE=lookup|off\nEnvironment (with mtp): LWIE_MTP_GGUF=HEAD.gguf LWIE_MTP_DRAFT=1..8 LWIE_MTP_VOCAB=exact|rows:N|high|high:N[,...] LWIE_MTP_START=prompt|generated";
+const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with speculative): LWIE_SPECULATE=lookup|mtp|off\nEnvironment (with mtp): LWIE_MTP_GGUF=HEAD.gguf LWIE_MTP_DRAFT=1..8 LWIE_MTP_VOCAB=exact|rows:N|high|high:N[,...] LWIE_MTP_START=prompt|generated";
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use apple::run;
@@ -164,11 +164,13 @@ mod apple {
         // Plain generation stays the default, also in a speculative build.
         let speculate = match env::var("LWIE_SPECULATE") {
             Ok(raw) if raw == "lookup" && cfg!(feature = "speculative") => true,
+            // The MTP head as the second proposer, after the lookup.
+            Ok(raw) if raw == "mtp" && cfg!(feature = "mtp") => true,
             Ok(raw) if raw == "lookup" => return Err(io::Error::new(io::ErrorKind::Unsupported,
                 "LWIE_SPECULATE=lookup requires the speculative Cargo feature")),
             Ok(raw) if raw == "off" => false,
             Err(env::VarError::NotPresent) => false,
-            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "LWIE_SPECULATE must be lookup or off")),
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "LWIE_SPECULATE must be lookup, mtp or off")),
         };
         if speculate && command.is_none() {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "LWIE_SPECULATE applies to one-shot generation"));
@@ -211,6 +213,11 @@ mod apple {
             model.set_hybrid_prefill(hybrid_prefill)?;
             model.set_fp16_prefill(fp16_prefill)?;
             eprintln!("load_ms={:.1}", loaded.elapsed().as_secs_f64()*1000.0);
+            #[cfg(feature = "speculative")]
+            #[cfg(feature = "mtp")]
+            if speculate && env::var("LWIE_SPECULATE").as_deref() == Ok("mtp") {
+                return lwie::native_model::mtp::speculative_console(&mut model, &ids, max, tokenizer.eos());
+            }
             #[cfg(feature = "speculative")]
             if speculate { return generate_speculative(&mut model, &tokenizer, &ids, max); }
             #[cfg(feature = "mtp")]

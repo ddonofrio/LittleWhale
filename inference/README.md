@@ -336,3 +336,38 @@ the head's pieces on the GPU, by command-buffer time. It reads the model paths
 from `LWIE_TEST_GGUF` and `LWIE_MTP_GGUF`. See the [MTP proposer log
 entry](../.agents/notes/2026-12-18-lwie-mtp-proposer.md) for the measured
 acceptance and cost.
+
+### The head in the speculative loop
+
+`LWIE_SPECULATE=mtp`, in a build with `mtp` and with `LWIE_MTP_GGUF` set,
+runs speculative generation with two proposers: the suffix lookup and the
+head. `LWIE_SPECULATE=lookup` keeps meaning the lookup alone. Every token
+still comes from a verified pass, so the output is that of plain greedy steps.
+
+A cycle has two command buffers:
+
+1. The pass, over the anchor and the carried proposals. Its tokens are read
+   back and judged.
+2. Everything that depends on the verdict, together: the rollback of the
+   rejected positions, the head's catch-up of the kept positions from the
+   pass's own final normalized rows, and the head's draft of the next
+   proposals from the kept anchor.
+
+The policy that weighs a pass's cost against its expected tokens chooses the
+proposer and the draft length. It keeps one acceptance estimate per proposer.
+A drafted token costs about 0.08 plain steps with the default vocabulary step,
+`high:131072`. The lookup's proposal is used when its expected rate is at
+least the head's net of that cost, and then the head does not draft.
+`LWIE_MTP_VOCAB` selects another vocabulary step.
+
+With a serial prompt the head catches up on every prompt position. With
+`LWIE_PREFILL=blocked`, `hybrid` or `fp16`, its cache starts empty at the
+first generated token: the blocked prefill does not compute the final hidden
+state of the positions it consumes.
+
+The ignored test `native_model::mtp::loop_measurement::mtp_measure_against_plain_and_lookup`
+compares plain steps, the lookup loop and the two-proposer loop in one
+session per dump. It reads `LWIE_TEST_GGUF`, `LWIE_MTP_GGUF` and
+`LWIE_TEST_DUMPS`, plus the [deep prose fixture](tests/fixtures/quijote_deep_3000.txt),
+a passage from the middle of the Second Part of Don Quixote (Project Gutenberg
+ebook 2000). See the [loop log entry](../.agents/notes/2026-12-18-lwie-mtp-speculative-loop.md).
