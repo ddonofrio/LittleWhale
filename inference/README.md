@@ -90,7 +90,9 @@ serial path. Blocked prefill also reads FFN weights stored by `split-ffn` and
 
 The [prefill experiment log](../.agents/notes/2026-12-18-batch-lwie-prefill.md)
 describes the benchmarks and numerical checks. Compare `first_token_ms`
-separately from loading and steady-state generation.
+separately from loading and steady-state generation. On M5 Pro, tiled
+prefill [shares K/V reads across adjacent query positions](../.agents/notes/2026-12-18-lwie-pair-prefill-attention.md)
+without changing their causal prefix or arithmetic order.
 
 ### Optional hybrid prefill on M5 Pro
 

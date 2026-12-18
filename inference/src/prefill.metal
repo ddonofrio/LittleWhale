@@ -475,3 +475,90 @@ kernel void lwie_prefill_tile_wide(device const uchar *weights [[buffer(0)]],dev
   for(uint j=0;j<RW;j++)simdgroup_store(accum[i][j],out+8*i*p.outputStride+8*j,p.outputStride);
  }
 }
+
+template<typename T>
+static inline void prefill_attention_pair(
+    device const float *query_gate,
+    device const T *keys, device const T *values, device float *output,
+    uint first, uint tile, uint slice, uint lane
+) {
+    constexpr uint S=2;
+    const uint group=tile%4, position=tile/4*S, head=group*4+slice;
+    query_gate+=position*8192+head*512;
+    output+=position*4096+head*256;
+    const uint tokens=first+position+1;
+    float q[S][8], weighted[S][8];
+    float maximum[S], normalizer[S];
+    #pragma unroll
+    for(uint i=0;i<S;i++){
+        maximum[i]=-INFINITY;
+        normalizer[i]=0.0f;
+        #pragma unroll
+        for(uint p=0;p<8;p++){
+            q[i][p]=query_gate[i*8192+lane+p*32];
+            weighted[i][p]=0.0f;
+        }
+    }
+
+    // The pair has the same ordered causal prefix except for one token.
+    // Reuse each K/V read across both queries; keep softmax states separate.
+    for(uint t=0;t<tokens+1;t++){
+        const ulong base=ulong(t)*1024+group*256+lane;
+        float product[S]={0.0f,0.0f};
+        #pragma unroll
+        for(uint p=0;p<8;p++){
+            const float k=float(keys[base+p*32]);
+            #pragma unroll
+            for(uint i=0;i<S;i++) product[i]=fma(q[i][p],k,product[i]);
+        }
+        float keep[S],add[S];
+        #pragma unroll
+        for(uint i=0;i<S;i++){
+            const float score=simd_sum(product[i])*0.0625f;
+            const float next=max(score,maximum[i]);
+            keep[i]=exp(maximum[i]-next);
+            add[i]=exp(score-next);
+            if(t<tokens+i) {
+                normalizer[i]=fma(normalizer[i],keep[i],add[i]);
+                maximum[i]=next;
+            }
+        }
+        #pragma unroll
+        for(uint p=0;p<8;p++){
+            const float v=float(values[base+p*32]);
+            #pragma unroll
+            for(uint i=0;i<S;i++){
+                if(t<tokens+i) weighted[i][p]=fma(v,add[i],weighted[i][p]*keep[i]);
+            }
+        }
+    }
+    #pragma unroll
+    for(uint i=0;i<S;i++){
+        #pragma unroll
+        for(uint p=0;p<8;p++){
+            const uint col=lane+p*32;
+            const float gate=query_gate[i*8192+256+col];
+            output[i*4096+col]=(weighted[i][p]/normalizer[i])/(1.0f+exp(-gate));
+        }
+    }
+}
+
+kernel void lwie_prefill_attention_pair(
+    device const float *query_gate [[buffer(0)]],
+    device const float *keys [[buffer(1)]], device const float *values [[buffer(2)]],
+    device float *output [[buffer(3)]], constant uint &first [[buffer(4)]],
+    uint tile [[threadgroup_position_in_grid]], uint slice [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    prefill_attention_pair(query_gate,keys,values,output,first,tile,slice,lane);
+}
+
+kernel void lwie_prefill_attention_pair_half(
+    device const float *query_gate [[buffer(0)]],
+    device const half *keys [[buffer(1)]], device const half *values [[buffer(2)]],
+    device float *output [[buffer(3)]], constant uint &first [[buffer(4)]],
+    uint tile [[threadgroup_position_in_grid]], uint slice [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    prefill_attention_pair(query_gate,keys,values,output,first,tile,slice,lane);
+}

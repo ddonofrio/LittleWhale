@@ -197,8 +197,16 @@ impl Workspace {
                     }
                     // Later decode only observes this last layer's cached K/V.
                     if last { return Ok(()); }
-                    let attention=if KV_FP16_ENABLED {Kernel::PrefillAttentionHalf} else {Kernel::PrefillAttention};
-                    e.dispatch(attention,(self.n*4) as u32,128,
+                    let paired=self.wide_rows && self.n>=32;
+                    #[cfg(test)]
+                    let paired=paired && std::env::var_os("LWIE_TEST_SINGLE_PREFILL_ATTENTION").is_none();
+                    let attention=match (KV_FP16_ENABLED,paired) {
+                        (true,true)=>Kernel::PrefillAttentionPairHalf,
+                        (false,true)=>Kernel::PrefillAttentionPair,
+                        (true,false)=>Kernel::PrefillAttentionHalf,
+                        (false,false)=>Kernel::PrefillAttention,
+                    };
+                    e.dispatch(attention,(self.n*if paired {2}else{4}) as u32,128,
                         &[self.qkv.slice,work.key_cache,work.value_cache,self.mixed.slice],Some((4,&(start as u32).to_le_bytes())))?;
                     e.buffer_barrier()?;
                     self.project(e,w.output,self.mixed,self.projected,HIDDEN,HIDDEN)?;

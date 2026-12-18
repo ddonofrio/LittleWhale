@@ -117,6 +117,10 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     PrefillRms,
     #[cfg(feature = "prefill-blocked")]
     PrefillTileWide,
+    #[cfg(feature="prefill-blocked")]
+    PrefillAttentionPair,
+    #[cfg(feature="prefill-blocked")]
+    PrefillAttentionPairHalf,
     #[cfg(feature = "vocab-prune")]
     VocabNorm,
     #[cfg(feature = "vocab-prune")]
