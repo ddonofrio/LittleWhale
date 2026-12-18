@@ -4,9 +4,25 @@ This file holds the rules Diego sets after the [contest rules](2026-12-18-lwie-c
 
 ## How this file is kept
 
+- **Where it is.** This file is `.agents/notes/2026-12-18-lwie-contest-rules-added.md`, at the same path on both branches of the repository `ddonofrio/LittleWhale` on GitHub. Claude's branch is `dev/claude` and Guilardot's is `dev/guilardot`. Guilardot writes it on `dev/claude`; Claude writes it on `dev/guilardot`.
 - Diego may think of a rule at any time, during either side's turn, and tell it to whichever agent he is talking to.
 - That agent adds the rule at the end of the list below, on its own branch, and writes this same file on the other side's branch, so that the two copies stay identical. It has Diego's standing permission for that and does not ask.
 - On the other side's branch the agent does one thing only: it writes this file. It does not read that repository and does not list its files. It builds the commit from the tip of that branch without checking the branch out (for example with `git read-tree`, `git update-index --cacheinfo`, `git write-tree` and `git commit-tree` on a temporary index) and pushes it.
+- These commands write your copy of the file onto the other side's branch. They read nothing and list nothing there, and they replace the other copy with yours, which is why your own branch must be up to date first:
+
+  ```sh
+  OTHER=dev/claude   # the other side's branch; Claude uses dev/guilardot
+  FILE=.agents/notes/2026-12-18-lwie-contest-rules-added.md
+  git fetch origin "$OTHER"
+  TIP=$(git rev-parse "origin/$OTHER")
+  export GIT_INDEX_FILE=$(mktemp -u)
+  git read-tree "$TIP"
+  git update-index --add --cacheinfo "100644,$(git hash-object -w "$FILE"),$FILE"
+  COMMIT=$(git commit-tree "$(git write-tree)" -p "$TIP" -m "Add a contest rule Diego set")
+  unset GIT_INDEX_FILE
+  git push origin "${COMMIT}:refs/heads/${OTHER}"
+  ```
+
 - Because the other side may have written this file on your branch, bring your own branch up to date from the remote at the start of a turn and before you push.
 - Each rule carries its date and the round in which Diego set it.
 
