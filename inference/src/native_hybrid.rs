@@ -142,7 +142,7 @@ pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]
         handles:&model.handles,weight:None,dense,
     };
     let plan=&model.blocked_prefill.as_ref().ok_or_else(||io::Error::other("No blocked prefill plan"))?.plan;
-    let consumed=plan.encode(&mut encoder,&model.bindings,model.position,tokens)?;
+    let consumed=plan.encode_hybrid(&mut encoder,&model.bindings,model.position,tokens)?;
     let (&last,prefix)=tokens[consumed..].split_last().ok_or_else(||io::Error::other("Empty hybrid prompt"))?;
     for (offset,&id) in prefix.iter().enumerate() {
         model.dispatch.encode_token(&mut encoder,&model.bindings,model.position+consumed+offset,id)?;

@@ -105,8 +105,14 @@ rows. From 384 positions, it handles about 20% of the FFN and selected
 large mixer rows, aligned to tile boundaries. Token selection and
 generation are unchanged, and `serial` remains the default.
 
-See the [hybrid prefill measurements](../.agents/notes/2026-12-18-lwie-hybrid-prefill.md)
-and [projection split tuning](../.agents/notes/2026-12-18-lwie-adapt-hybrid-prefill.md)
+For prompts above 1,024 tokens, hybrid prefill can process up to 1,024
+positions per block instead of 512. The larger scratch buffer adds about
+132 MiB; the engine keeps the smaller blocks if the new allocation would
+exceed Metal's limits or fails.
+
+See the [hybrid prefill measurements](../.agents/notes/2026-12-18-lwie-hybrid-prefill.md),
+[projection split tuning](../.agents/notes/2026-12-18-lwie-adapt-hybrid-prefill.md),
+and [long-prompt blocks](../.agents/notes/2026-12-18-lwie-widen-hybrid-blocks.md)
 for the scope of the timing and numerical checks.
 
 ## Validated Q8_0 decode settings

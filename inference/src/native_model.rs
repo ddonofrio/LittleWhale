@@ -188,17 +188,39 @@ impl NativeModel {
     }
 
     #[cfg(feature = "prefill-blocked")]
-    fn allocate_blocked_prefill(&mut self)->io::Result<()> {
-        if self.blocked_prefill.is_some() {return Ok(());}
+    fn allocate_blocked_prefill(&mut self,wide_hybrid:bool)->io::Result<()> {
+        #[cfg(not(feature="prefill-hybrid"))]
+        let _=wide_hybrid;
+        let current=self.blocked_prefill.as_ref();
+        let slot=self.handles.len()-usize::from(current.is_some());
         let wide_rows=unsafe {lwie_metal_is_m5_pro(self.device.0)};
-        let plan=crate::prefill::Plan::new(self.handles.len(),wide_rows);
-        let bytes=plan.bytes();
+        let base=||crate::prefill::Plan::new(slot,wide_rows);
         let limit=unsafe{lwie_metal_max_buffer(self.device.0)};
         let recommended=unsafe{lwie_metal_working_set(self.device.0)};
-        if bytes>limit || (recommended!=0 && self.resident_bytes.checked_add(bytes as u64).is_none_or(|n|n>recommended)) {
+        let fits=|next:usize,old:usize,extra:usize| {
+            next<=limit && (recommended==0 || self.resident_bytes.checked_add((next+old+extra) as u64)
+                .is_some_and(|n|n<=recommended))
+        };
+        #[cfg(feature="prefill-hybrid")]
+        if wide_hybrid && !current.is_some_and(|b|b.plan.has_wide_hybrid()) {
+            let plan=base().with_wide_hybrid();
+            let old=current.map_or(0,|b|b.plan.bytes());
+            if fits(plan.bytes(),old,hybrid::WORKSPACE_WORDS*size_of::<f32>()) {
+                let raw=unsafe {lwie_metal_shared_buffer(self.device.0,plan.bytes())};
+                if let Ok(buffer)=object(raw,"Could not allocate wide prefill scratch") {
+                    if current.is_some() {self.handles[slot]=buffer.0;}
+                    else {self.handles.push(buffer.0);}
+                    self.blocked_prefill=Some(BlockedPrefill {_buffer:buffer,plan});
+                    return Ok(());
+                }
+            }
+        }
+        if current.is_some() {return Ok(());}
+        let plan=base();
+        if !fits(plan.bytes(),0,0) {
             return Err(io::Error::other("Blocked prefill scratch exceeds the Metal working set"));
         }
-        let buffer=object(unsafe{lwie_metal_shared_buffer(self.device.0,bytes)},"Couldn't allocate blocked prefill scratch")?;
+        let buffer=object(unsafe{lwie_metal_shared_buffer(self.device.0,plan.bytes())},"Couldn't allocate blocked prefill scratch")?;
         self.handles.push(buffer.0);
         self.blocked_prefill=Some(BlockedPrefill {_buffer:buffer,plan});
         Ok(())
@@ -237,7 +259,13 @@ impl NativeModel {
         #[cfg(feature = "prefill-blocked")]
         let use_blocked=self.prefill_enabled && tokens.len()>=crate::prefill::MIN_PROMPT;
         #[cfg(feature = "prefill-blocked")]
-        if use_blocked { self.allocate_blocked_prefill()?; }
+        if use_blocked {
+            #[cfg(feature="prefill-hybrid")]
+            let wide_hybrid=self.hybrid_enabled && tokens.len()>=crate::prefill::MIN_WIDE_HYBRID_PROMPT;
+            #[cfg(not(feature="prefill-hybrid"))]
+            let wide_hybrid=false;
+            self.allocate_blocked_prefill(wide_hybrid)?;
+        }
         #[cfg(feature="prefill-hybrid")]
         if use_blocked && self.hybrid_enabled && tokens.len()>=hybrid::MIN_PROMPT {
             self.poisoned=true;
@@ -745,7 +773,7 @@ mod blocked_prefill_checks {
             blobs.push(buffer_bytes(&mut m.buffers,m.bindings.workspace.output().logits,VOCABULARY as usize*4).unwrap().to_vec());
             blobs
         };
-        for n in [257,385,509,513,3000] {
+        for n in [257,385,509,513,1024,1025,1535,2049,3000] {
             model.set_hybrid_prefill(false).unwrap();
             model.reset().unwrap();
             let expected=model.greedy(&python[..n]).unwrap();

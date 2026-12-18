@@ -18,6 +18,10 @@ const QKV: usize = RECURRENT_QKV as usize;
 const RANK: usize = RECURRENT_RANK as usize;
 const CHUNK_WIDTHS: [usize; 2] = [512, 4];
 pub(crate) const MIN_PROMPT: usize = 33;
+#[cfg(feature="prefill-hybrid")]
+const HYBRID_FULL_WIDTH: usize = 1024;
+#[cfg(feature="prefill-hybrid")]
+pub(crate) const MIN_WIDE_HYBRID_PROMPT: usize = HYBRID_FULL_WIDTH + 1;
 
 #[derive(Clone, Copy)]
 enum WeightLayout {
@@ -226,21 +230,56 @@ impl Workspace {
 
 pub(crate) struct Plan {
     widths: [Workspace; CHUNK_WIDTHS.len()],
+    #[cfg(feature="prefill-hybrid")]
+    wide_hybrid: Option<Workspace>,
 }
 
 impl Plan {
     pub(crate) fn new(buffer:usize,wide_rows:bool)->Self {
-        Self {widths:CHUNK_WIDTHS.map(|n|Workspace::new(buffer,n,wide_rows))}
+        Self {
+            widths: CHUNK_WIDTHS.map(|n| Workspace::new(buffer, n, wide_rows)),
+            #[cfg(feature="prefill-hybrid")]
+            wide_hybrid: None,
+        }
     }
 
-    pub(crate) fn bytes(&self)->usize { self.widths[0].len }
+    pub(crate) fn bytes(&self)->usize {
+        #[cfg(feature="prefill-hybrid")]
+        if let Some(full)=&self.wide_hybrid { return full.len; }
+        self.widths[0].len
+    }
+
+    #[cfg(feature="prefill-hybrid")]
+    pub(crate) fn with_wide_hybrid(mut self) -> Self {
+        let w=&self.widths[0];
+        self.wide_hybrid=Some(Workspace::new(w.hidden.slice.buffer,HYBRID_FULL_WIDTH,w.wide_rows));
+        self
+    }
+
+    #[cfg(feature="prefill-hybrid")]
+    pub(crate) fn has_wide_hybrid(&self)->bool { self.wide_hybrid.is_some() }
+
+    #[cfg(feature="prefill-hybrid")]
+    pub(crate) fn encode_hybrid(&self,e:&mut impl Encoder,b:&Bindings,start:usize,
+                                tokens:&[u32])->io::Result<usize> {
+        let full=if tokens.len()>=MIN_WIDE_HYBRID_PROMPT {
+            self.wide_hybrid.as_ref().unwrap_or(&self.widths[0])
+        } else {
+            &self.widths[0]
+        };
+        self.encode_with_width(e,b,start,tokens,full)
+    }
 
     /// Encode full blocks, retaining at least the last ID for greedy decode.
     pub(crate) fn encode(&self,e:&mut impl Encoder,b:&Bindings,start:usize,
                          tokens:&[u32])->io::Result<usize> {
+        self.encode_with_width(e,b,start,tokens,&self.widths[0])
+    }
+
+    fn encode_with_width(&self,e:&mut impl Encoder,b:&Bindings,start:usize,
+                         tokens:&[u32],full:&Workspace)->io::Result<usize> {
         if tokens.is_empty() { return Ok(0); }
         let mut consumed=0;
-        let full = &self.widths[0];
         while consumed + full.n < tokens.len() {
             full.encode(e, b, start + consumed, &tokens[consumed..consumed + full.n])?;
             consumed += full.n;
@@ -276,6 +315,21 @@ fn unsupported()->io::Error {io::Error::other("Invalid blocked prefill layout")}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature="prefill-hybrid")]
+    #[test]
+    fn wide_hybrid_plan_fits_every_complete_tail_tile() {
+        let p=Plan::new(9,true);
+        let small=p.bytes();
+        let p=p.with_wide_hybrid();
+        assert_eq!(p.widths[0].n,512);
+        assert!(p.has_wide_hybrid());
+        assert_eq!(p.bytes(),Workspace::new(9,1024,true).len);
+        assert!(p.bytes()>small);
+        for n in (32..1024).step_by(32) {
+            assert!(Workspace::new(9,n,true).len<=p.bytes());
+        }
+    }
 
     #[test]
     fn smaller_blocks_fit_the_reused_workspace_with_aligned_slices() {
