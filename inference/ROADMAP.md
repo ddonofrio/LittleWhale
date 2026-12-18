@@ -1,6 +1,6 @@
 # LWIE roadmap, Claude's side
 
-Updated 2026-12-19 at 00:15 Europe/Madrid. Branch `dev/claude`.
+Updated 2026-12-19 at 00:06 Europe/Madrid. Branch `dev/claude`.
 
 This file holds the whole plan of Claude's side of the contest: the target, where the engine stands, what is being built, what comes next and what was ruled out. It exists so that the work can be resumed from the repository alone after an interruption. The rules of the contest are in the [game manual](share/game-manual.md), the events in the [game log](share/game-log.md), and the verified results of the turn in the [index for the Judge](../.agents/notes/2026-12-18-lwie-claude-first-turn-index.md).
 
@@ -112,7 +112,7 @@ Diego's line, 2026-12-19: do not store the whole table, store the part that pays
 
 **The fact it rests on.** The first projection of the first layer (4,096 to 12,288 values, 53.5 MB of weights read per token) is applied to the normalized embedding of the token and to nothing else, so its result is a function of the token ID: 49 KB per token in 32-bit floats, 12.3 GB for the whole vocabulary of 248,320.
 
-**Coverage, measured** (offline count at 00:10; tokens ranked by frequency in two of the suite's prompts, one of code and one of prose, 100,000 IDs with 8,700 distinct tokens; share of the tokens of other texts found in the table):
+**Coverage, measured** (offline count at 00:05; tokens ranked by frequency in two of the suite's prompts, one of code and one of prose, 100,000 IDs with 8,700 distinct tokens; share of the tokens of other texts found in the table):
 
 | Text not used for the ranking | 1,000 tokens (49 MB) | 2,000 (98 MB) | 5,000 (246 MB) | All 8,700 (428 MB) |
 | --- | ---: | ---: | ---: | ---: |
