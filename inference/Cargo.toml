@@ -20,3 +20,6 @@ kv-fp16 = []
 
 # Experimental layer-major prompt processing. Disabled at runtime by default.
 prefill-blocked = []
+
+# Experimental concurrent CPU/GPU FP32 projections on M5 Pro.
+prefill-hybrid = ["prefill-blocked"]

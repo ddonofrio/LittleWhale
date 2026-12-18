@@ -190,3 +190,44 @@ bool lwie_metal_is_m5_pro(const void *raw_device) {
     id<MTLDevice> device = (__bridge id<MTLDevice>)raw_device;
     return [device.name isEqualToString:@"Apple M5 Pro"];
 }
+
+#ifdef LWIE_PREFILL_HYBRID
+#include <arm_neon.h>
+#include <Accelerate/Accelerate.h>
+void lwie_hybrid_commit(const void *cb) {
+    [(__bridge id<MTLCommandBuffer>)cb commit];
+}
+int lwie_hybrid_wait(const void *cb) {
+    id<MTLCommandBuffer> command=(__bridge id<MTLCommandBuffer>)cb;
+    [command waitUntilCompleted];
+    return command.status != MTLCommandBufferStatusCompleted;
+}
+void lwie_hybrid_product(const uint8_t *weights, const float *input, float *output,
+                         float *dense, uint32_t m, uint32_t k, uint32_t n,
+                         uint32_t xstride, uint32_t ystride, uint32_t start,
+                         uint32_t layout) {
+    const uint32_t blocks=k/32;
+    float *tile=dense;
+    for(uint32_t row=start;row<m;row++) {
+        for(uint32_t b=0;b<blocks;b++) {
+            size_t index=layout==2 ? (row/4*blocks+b)*4+row%4 : row*blocks+b;
+            const uint8_t *values=layout==0 ? weights+index*34+2 : weights+index*32;
+            const uint8_t *scale=layout==0 ? weights+index*34 : weights+(size_t)m*k+index*2;
+            _Float16 dh;
+            memcpy(&dh,scale,2);
+            float d=(float)dh;
+            for(int j=0;j<2;j++) {
+                int8x16_t q=vld1q_s8((const int8_t *)(values+16*j));
+                int16x8_t a=vmovl_s8(vget_low_s8(q)),b=vmovl_high_s8(q);
+                vst1q_f32(tile+0,vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(vget_low_s16(a))),d));
+                vst1q_f32(tile+4,vmulq_n_f32(vcvtq_f32_s32(vmovl_high_s16(a)),d));
+                vst1q_f32(tile+8,vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(vget_low_s16(b))),d));
+                vst1q_f32(tile+12,vmulq_n_f32(vcvtq_f32_s32(vmovl_high_s16(b)),d));
+                tile+=16;
+            }
+        }
+    }
+    cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasTrans,n,m-start,k,1,input,xstride,
+                dense,k,0,output+start,ystride);
+}
+#endif

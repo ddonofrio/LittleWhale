@@ -1,6 +1,6 @@
 use std::{io, process::ExitCode};
 
-const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|serial";
+const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|serial";
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use apple::run;
@@ -107,11 +107,12 @@ mod apple {
             Err(env::VarError::NotPresent) => None,
             Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
         };
-        let blocked_prefill=match env::var("LWIE_PREFILL") {
-            Ok(raw) if raw=="blocked"=>true,
-            Ok(raw) if raw=="serial"=>false,
-            Err(env::VarError::NotPresent)=>false,
-            _=>return Err(io::Error::new(io::ErrorKind::InvalidInput,"LWIE_PREFILL must be blocked or serial")),
+        let (blocked_prefill,hybrid_prefill)=match env::var("LWIE_PREFILL") {
+            Ok(raw) if raw=="blocked"=>(true,false),
+            Ok(raw) if raw=="hybrid"=>(true,true),
+            Ok(raw) if raw=="serial"=>(false,false),
+            Err(env::VarError::NotPresent)=>(false,false),
+            _=>return Err(io::Error::new(io::ErrorKind::InvalidInput,"LWIE_PREFILL must be blocked, hybrid, or serial")),
         };
         let file = File::open(path)?;
         let len = file.metadata()?.len();
@@ -127,12 +128,14 @@ mod apple {
             let mut model = NativeModel::load(reader, len, capacity)?;
             if let Some(policy) = kv_sharing { model.set_kv_sharing(policy)?; }
             model.set_blocked_prefill(blocked_prefill)?;
+            model.set_hybrid_prefill(hybrid_prefill)?;
             eprintln!("load_ms={:.1}", loaded.elapsed().as_secs_f64()*1000.0);
             generate(&mut model, &tokenizer, &ids, max, true)
         } else {
             let mut model = NativeModel::load(reader, len, 2048)?;
             if let Some(policy) = kv_sharing { model.set_kv_sharing(policy)?; }
             model.set_blocked_prefill(blocked_prefill)?;
+            model.set_hybrid_prefill(hybrid_prefill)?;
             eprintln!("load_ms={:.1}; enter N TEXT, /exit to quit", loaded.elapsed().as_secs_f64()*1000.0);
             interactive(model, &tokenizer)
         }

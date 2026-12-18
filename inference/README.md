@@ -92,6 +92,19 @@ The [prefill experiment log](../.agents/notes/2026-12-18-batch-lwie-prefill.md)
 describes the benchmarks and numerical checks. Compare `first_token_ms`
 separately from loading and steady-state generation.
 
+### Optional hybrid prefill on M5 Pro
+
+Build with `prefill-hybrid` (which includes `prefill-blocked`) and select
+`LWIE_PREFILL=hybrid` to share a subset of large FFN projection rows between
+Metal and Accelerate. The CPU expands its original Q8_0 rows into a reusable
+FP32 workspace and runs concurrently with the independent GPU rows. It does
+not keep an additional copy of the model. The two paths join before the next
+operation uses the result. Short blocks still use Metal, and output token
+selection and generation are unchanged. `serial` remains the default.
+
+See the [hybrid prefill measurements](../.agents/notes/2026-12-18-lwie-hybrid-prefill.md)
+for the scope of the timing and numerical checks.
+
 ## Validated Q8_0 decode settings
 
 For OmniCoder-9B Q8_0 on the Apple M5 Pro, use these three opt-in Cargo features together for the fastest single-stream decode configuration measured so far:

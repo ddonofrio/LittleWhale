@@ -15,10 +15,15 @@ fn main() {
     // Match rustc's default deployment target for aarch64-apple-darwin.
     let deployment = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "11.0".into());
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
-    run(Command::new("xcrun").args([
-        "--sdk", "macosx", "clang", "-arch", "arm64", "-fobjc-arc", "-O2",
-        "-c", "src/native_encoder.m", "-o",
-    ]).arg(&object).arg(format!("-mmacosx-version-min={deployment}")));
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_PREFILL_HYBRID");
+    let hybrid = env::var_os("CARGO_FEATURE_PREFILL_HYBRID").is_some();
+    let mut clang=Command::new("xcrun");
+    clang.args(["--sdk","macosx","clang","-arch","arm64","-fobjc-arc","-O2"]);
+    if hybrid {clang.arg("-DLWIE_PREFILL_HYBRID");}
+    clang.args(["-c","src/native_encoder.m","-o"]).arg(&object)
+        .arg(format!("-mmacosx-version-min={deployment}"));
+    run(&mut clang);
+    if hybrid {println!("cargo:rustc-link-lib=framework=Accelerate");}
     run(Command::new("xcrun").args(["--sdk", "macosx", "ar", "crs"])
         .arg(out.join("liblwie_metal_bridge.a")).arg(&object));
     println!("cargo:rustc-link-search=native={}", out.display());

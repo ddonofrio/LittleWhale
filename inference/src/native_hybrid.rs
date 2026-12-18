@@ -1,0 +1,117 @@
+//! Hybrid FP32 prefill projections. The GPU and CPU write separate complete
+//! output rows, aligned to the tile size, and both must finish before the next
+//! encoder can consume the result. Steady-state generation never enters here.
+use super::*;
+use crate::metal::{Encoder, Kernel};
+
+pub(super) const WORKSPACE_WORDS: usize = 4096 * 12288 / 5;
+pub(super) const MIN_PROMPT: usize = 257;
+const CPU_PERCENT: u32 = 20;
+const MIN_POSITIONS: u32 = 256;
+
+extern "C" {
+    fn lwie_hybrid_commit(command: *const c_void);
+    fn lwie_hybrid_wait(command: *const c_void) -> i32;
+    fn lwie_hybrid_product(
+        weights: *const u8, input: *const f32, output: *mut f32,
+        dense: *mut f32, m: u32, k: u32, n: u32, xstride: u32,
+        ystride: u32, start: u32, layout: u32,
+    );
+}
+
+struct HybridEncoder<'a> {
+    queue: &'a OwnedMetal,
+    pending: Option<Pending>,
+    pipelines: &'a Pipelines,
+    handles: &'a [*const c_void],
+    weight: Option<(Slice,u32)>,
+    dense: &'a mut [f32],
+}
+
+fn word(bytes: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes(bytes[i*4..(i+1)*4].try_into().unwrap())
+}
+
+impl HybridEncoder<'_> {
+    fn encoder(&self) -> io::Result<MetalEncoder<'_>> {
+        let pending=self.pending.as_ref().ok_or_else(||io::Error::other("Missing hybrid encoder"))?;
+        unsafe {MetalEncoder::new(pending.encoder.0,self.pipelines,self.handles)}
+    }
+
+    fn range(&self, s: Slice, bytes: usize) -> io::Result<*mut u8> {
+        let handle=self.handles.get(s.buffer).ok_or_else(||io::Error::other("Missing hybrid buffer"))?;
+        let ptr=unsafe {lwie_metal_buffer_range(*handle,s.byte_offset,bytes)};
+        if ptr.is_null() {Err(io::Error::other("Invalid hybrid buffer range"))} else {Ok(ptr)}
+    }
+
+    fn project(&mut self, kernel:Kernel, threads:u32,b:&[Slice],p:(usize,&[u8])) -> io::Result<()> {
+        let [m,k,xs,ys,n]=[word(p.1,0),word(p.1,1)*32,word(p.1,2),word(p.1,3),word(p.1,4)*32];
+        let tile_rows=if kernel==Kernel::PrefillTileWide {64}else{32};
+        let cpu_rows=m*CPU_PERCENT/100/tile_rows*tile_rows;
+        let gpu_rows=m-cpu_rows;
+        if cpu_rows as usize*k as usize > self.dense.len() {
+            return Err(io::Error::other("Hybrid FP32 scratch too small"));
+        }
+        let (source,layout)=self.weight.take().ok_or_else(||io::Error::other("Missing hybrid weight layout"))?;
+        let w=self.range(source,(m*k/32*34) as usize)?;
+        let x=self.range(b[1],((n-1)*xs+k) as usize*4)?;
+        let y=self.range(b[2],((n-1)*ys+m) as usize*4)?;
+
+        // This wait makes the current input and packed weight prefix ready.
+        self.pending.take().ok_or_else(||io::Error::other("Missing hybrid command"))?.finish()?;
+        let mut gpu=Pending::begin(self.queue)?;
+        unsafe {MetalEncoder::new(gpu.encoder.0,self.pipelines,self.handles)?}
+            .dispatch(kernel,gpu_rows/tile_rows*(n/32),threads,b,Some(p))?;
+        gpu.end();
+        // Both readers see complete input/weights. The output segments do not
+        // overlap even within a cache line. Join before any further dispatch.
+        unsafe {
+            lwie_hybrid_commit(gpu.buffer.0);
+            lwie_hybrid_product(w,x.cast(),y.cast(),self.dense.as_mut_ptr(),m,k,n,xs,ys,gpu_rows,layout);
+            if lwie_hybrid_wait(gpu.buffer.0)!=0 {
+                return Err(io::Error::other("Hybrid Metal projection did not complete"));
+            }
+        }
+        self.pending=Some(Pending::begin(self.queue)?);
+        Ok(())
+    }
+}
+
+impl Encoder for HybridEncoder<'_> {
+    fn dispatch(&mut self,kernel:Kernel,groups:u32,threads:u32,bindings:&[Slice],
+                inline:Option<(usize,&[u8])>) -> io::Result<()> {
+        if kernel==Kernel::PrefillPack {
+            if let Some((_,params))=inline {
+                self.weight=Some((bindings[0],word(params,4)));
+            }
+        }
+        if matches!(kernel,Kernel::PrefillTile|Kernel::PrefillTileWide) {
+            if let Some(p)=inline {
+                let [m,k,n]=[word(p.1,0),word(p.1,1)*32,word(p.1,4)*32];
+                if n>=MIN_POSITIONS && matches!((m,k),(12288,4096)|(4096,12288)) {
+                    return self.project(kernel,threads,bindings,p);
+                }
+            }
+        }
+        self.encoder()?.dispatch(kernel,groups,threads,bindings,inline)
+    }
+
+    fn buffer_barrier(&mut self)->io::Result<()> {
+        self.encoder()?.buffer_barrier()
+    }
+}
+
+pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]) -> io::Result<()> {
+    let mut encoder=HybridEncoder {
+        queue:&model.queue,pending:Some(Pending::begin(&model.queue)?),pipelines:&model.pipelines,
+        handles:&model.handles,weight:None,dense,
+    };
+    let plan=&model.blocked_prefill.as_ref().ok_or_else(||io::Error::other("No blocked prefill plan"))?.plan;
+    let consumed=plan.encode(&mut encoder,&model.bindings,model.position,tokens)?;
+    let (&last,prefix)=tokens[consumed..].split_last().ok_or_else(||io::Error::other("Empty hybrid prompt"))?;
+    for (offset,&id) in prefix.iter().enumerate() {
+        model.dispatch.encode_token(&mut encoder,&model.bindings,model.position+consumed+offset,id)?;
+    }
+    model.dispatch.encode_greedy(&mut encoder,&model.bindings,end-1,last)?;
+    encoder.pending.take().ok_or_else(||io::Error::other("Missing hybrid command"))?.finish()
+}

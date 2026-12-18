@@ -13,6 +13,10 @@ use crate::{
     qwen35::VOCABULARY,
 };
 
+#[cfg(feature="prefill-hybrid")]
+#[path="native_hybrid.rs"]
+mod hybrid;
+
 extern "C" {
     fn lwie_metal_device() -> *const c_void;
     fn lwie_metal_max_buffer(device: *const c_void) -> usize;
@@ -34,6 +38,10 @@ struct BlockedPrefill {
 }
 
 pub struct NativeModel {
+    #[cfg(feature="prefill-hybrid")]
+    hybrid_enabled: bool,
+    #[cfg(feature="prefill-hybrid")]
+    hybrid_dense: Vec<f32>,
     #[cfg(feature = "prefill-blocked")]
     blocked_prefill: Option<BlockedPrefill>,
     #[cfg(feature = "prefill-blocked")]
@@ -116,6 +124,10 @@ impl NativeModel {
 
         let handles = buffers.iter().map(|object| object.0).collect();
         let mut model = Self {
+            #[cfg(feature="prefill-hybrid")]
+            hybrid_enabled: false,
+            #[cfg(feature="prefill-hybrid")]
+            hybrid_dense: Vec::new(),
             #[cfg(feature = "prefill-blocked")]
             blocked_prefill: None,
             #[cfg(feature = "prefill-blocked")]
@@ -145,7 +157,32 @@ impl NativeModel {
         #[cfg(feature = "prefill-blocked")]
         {
             self.prefill_enabled=enabled;
+            #[cfg(feature="prefill-hybrid")]
+            if !enabled {
+                self.hybrid_enabled=false;
+                self.hybrid_dense=Vec::new();
+            }
             if !enabled && self.blocked_prefill.take().is_some() {self.handles.pop();}
+        }
+        Ok(())
+    }
+
+    /// Enable concurrent CPU/GPU FP32 FFN projections for blocked prefill.
+    /// The M5 Pro path is experimental and must be requested explicitly.
+    pub fn set_hybrid_prefill(&mut self, enabled:bool) -> io::Result<()> {
+        #[cfg(not(feature="prefill-hybrid"))]
+        if enabled {
+            return Err(io::Error::new(io::ErrorKind::Unsupported,
+                "Hybrid prefill requires the prefill-hybrid Cargo feature"));
+        }
+        #[cfg(feature="prefill-hybrid")]
+        {
+            if enabled && !unsafe {lwie_metal_is_m5_pro(self.device.0)} {
+                return Err(io::Error::new(io::ErrorKind::Unsupported,"Hybrid prefill requires an M5 Pro"));
+            }
+            if enabled {self.set_blocked_prefill(true)?;}
+            self.hybrid_enabled=enabled;
+            if !enabled {self.hybrid_dense=Vec::new();}
         }
         Ok(())
     }
@@ -201,6 +238,16 @@ impl NativeModel {
         let use_blocked=self.prefill_enabled && tokens.len()>=crate::prefill::MIN_PROMPT;
         #[cfg(feature = "prefill-blocked")]
         if use_blocked { self.allocate_blocked_prefill()?; }
+        #[cfg(feature="prefill-hybrid")]
+        if use_blocked && self.hybrid_enabled && tokens.len()>=hybrid::MIN_PROMPT {
+            self.poisoned=true;
+            let mut dense=std::mem::take(&mut self.hybrid_dense);
+            dense.resize(hybrid::WORKSPACE_WORDS,0.);
+            let result=hybrid::execute(self,tokens,end,&mut dense);
+            self.hybrid_dense=dense;
+            result?;
+            return self.read_selected_token(end);
+        }
         let command = Pending::begin(&self.queue)?;
         {
             // The buffers match the validated binding plan. All are retained
@@ -220,6 +267,10 @@ impl NativeModel {
         }
         self.poisoned = true;
         command.finish()?;
+        self.read_selected_token(end)
+    }
+
+    fn read_selected_token(&mut self,end:usize)->io::Result<u32> {
         let token = buffer_bytes(&mut self.buffers, self.bindings.workspace.output().token, 4)?;
         let id = u32::from_le_bytes([token[0], token[1], token[2], token[3]]);
         if u64::from(id) >= VOCABULARY {
@@ -673,6 +724,43 @@ mod decode_noise {
 mod blocked_prefill_checks {
     use super::*;
     use std::{env,fs::File,io::BufReader};
+    #[cfg(feature="prefill-hybrid")]
+    #[test]
+    #[ignore = "loads OmniCoder and requires exclusive access to the GPU; run alone"]
+    fn hybrid_preserves_live_state_and_logits() {
+        use crate::decode_workspace::Persistent;
+        let file=File::open(env::var_os("LWIE_TEST_GGUF").unwrap()).unwrap();
+        let size=file.metadata().unwrap().len();
+        let mut reader=BufReader::new(file);
+        let tokenizer=crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut reader,size).unwrap()).unwrap();
+        let python=crate::text::encode(&tokenizer,include_str!("../tests/fixtures/python_decode_3000.py")).unwrap();
+        assert_eq!(python.len(),3000);
+        let mut model=NativeModel::load(reader,size,3000).unwrap();
+        model.set_blocked_prefill(true).unwrap();
+        let snapshot=|m:&mut NativeModel,n| {
+            let mut blobs=m.bindings.workspace.persistent().iter().flat_map(|p|match *p {
+                Persistent::Recurrent{history,state}=>[(history.start,history.byte_len),(state.start,state.byte_len)],
+                Persistent::Attention{key,value}=>[(key.start,n*crate::attention_inputs::KV_SLOT_BYTES),(value.start,n*crate::attention_inputs::KV_SLOT_BYTES)]
+            }).map(|(start,len)|buffer_bytes(&mut m.buffers,start,len).unwrap().to_vec()).collect::<Vec<_>>();
+            blobs.push(buffer_bytes(&mut m.buffers,m.bindings.workspace.output().logits,VOCABULARY as usize*4).unwrap().to_vec());
+            blobs
+        };
+        for n in [257,509,513,3000] {
+            model.set_hybrid_prefill(false).unwrap();
+            model.reset().unwrap();
+            let expected=model.greedy(&python[..n]).unwrap();
+            let state=snapshot(&mut model,n);
+            model.set_hybrid_prefill(true).unwrap();
+            model.reset().unwrap();
+            let got=model.greedy(&python[..n]).unwrap();
+            let after=snapshot(&mut model,n);
+            assert_eq!(expected,got);
+            assert!(state==after,"case {n} changed the state, K/V cache or logits");
+            println!("HYBRID_EXACT n={n}: exact live state and logits, first={got}");
+        }
+        model.set_hybrid_prefill(false).unwrap();
+    }
+
     #[test]
     #[ignore = "loads OmniCoder and requires exclusive access to the GPU"]
     fn blocked_prefill_preserves_greedy_tokens_at_boundaries_and_continuation() {
