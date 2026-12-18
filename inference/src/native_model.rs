@@ -850,21 +850,47 @@ mod blocked_prefill_checks {
             blobs.push(buffer_bytes(&mut m.buffers,m.bindings.workspace.output().logits,VOCABULARY as usize*4).unwrap().to_vec());
             blobs
         };
-        for n in [385,1025,3000,6000] {
+        let next_cache_slots=|m:&NativeModel,pos:usize| {
+            m.bindings.workspace.persistent().iter().filter_map(|p|match *p {
+                Persistent::Attention{key,value}=>Some([key,value]),
+                _=>None,
+            }).flatten().map(|r|Slice{
+                byte_offset:r.start.byte_offset+pos*crate::attention_inputs::KV_SLOT_BYTES,
+                ..r.start
+            }).collect::<Vec<_>>()
+        };
+        for (offset,n) in [(0,385),(0,1025),(0,3000),(0,6000),(17,1024),(17,1025),(63,1985),(257,3000)] {
+            let end=offset+n;
+            let slots=next_cache_slots(&model,end);
+            assert!(!slots.is_empty());
             model.set_hybrid_prefill(true).unwrap();
-            env::set_var("LWIE_TEST_SERIAL_HYBRID_BLAS","1");
-            model.reset().unwrap();
-            let expected=model.greedy(&python[..n]).unwrap();
-            let state=snapshot(&mut model,n);
-            let next=model.greedy(&[expected]).unwrap();
-            env::remove_var("LWIE_TEST_SERIAL_HYBRID_BLAS");
-            model.reset().unwrap();
-            let got=model.greedy(&python[..n]).unwrap();
-            let after=snapshot(&mut model,n);
+            let mut arm=|parallel:bool| {
+                model.reset().unwrap();
+                // Both arms build the identical unoptimized prefix. We
+                // compare only the projection split for the following block.
+                env::set_var("LWIE_TEST_SERIAL_HYBRID_BLAS","1");
+                if offset!=0 {model.greedy(&python[..offset]).unwrap();}
+                if parallel {env::remove_var("LWIE_TEST_SERIAL_HYBRID_BLAS");}
+                for &slot in &slots {
+                    buffer_bytes(&mut model.buffers,slot,crate::attention_inputs::KV_SLOT_BYTES)
+                        .unwrap().fill(0xa7);
+                }
+                let first=model.greedy(&python[offset..end]).unwrap();
+                for &slot in &slots {
+                    assert!(buffer_bytes(&mut model.buffers,slot,crate::attention_inputs::KV_SLOT_BYTES)
+                        .unwrap().iter().all(|&b|b==0xa7),"offset {offset}, {n} IDs wrote past the live cache");
+                }
+                let state=snapshot(&mut model,end);
+                let next=model.greedy(&[first]).unwrap();
+                env::remove_var("LWIE_TEST_SERIAL_HYBRID_BLAS");
+                (first,next,state)
+            };
+            let (expected,expected_next,state)=arm(false);
+            let (got,next,after)=arm(true);
             assert_eq!(expected,got);
-            assert_eq!(next,model.greedy(&[got]).unwrap());
-            assert!(state==after,"case {n} changed the state, K/V cache or logits");
-            println!("BLAS_WORKERS_BITWISE n={n} first={got}");
+            assert_eq!(expected_next,next);
+            assert!(state==after,"case {n} at offset {offset} changed the state, K/V cache or logits");
+            println!("BLAS_WORKERS_BITWISE n={n} offset={offset} first={got}");
         }
         model.set_hybrid_prefill(false).unwrap();
     }
