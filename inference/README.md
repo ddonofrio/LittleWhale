@@ -344,14 +344,23 @@ runs speculative generation with two proposers: the suffix lookup and the
 head. `LWIE_SPECULATE=lookup` keeps meaning the lookup alone. Every token
 still comes from a verified pass, so the output is that of plain greedy steps.
 
-A cycle has two command buffers:
+A cycle has one or two command buffers:
 
-1. The pass, over the anchor and the carried proposals. Its tokens are read
+1. The pass, over the anchor and the carried proposals, followed by copies of
+   its final normalized rows into the head's backlog ring. Its tokens are read
    back and judged.
-2. Everything that depends on the verdict, together: the rollback of the
-   rejected positions, the head's catch-up of the kept positions from the
-   pass's own final normalized rows, and the head's draft of the next
-   proposals from the kept anchor.
+2. Only when something depends on the verdict: the rollback of the rejected
+   positions, and, when the head drafts next, the head's catch-up of every
+   position kept since it last drafted, then its draft of the next proposals
+   from the kept anchor.
+
+The catch-up is lazy: while the lookup does the proposing, the head's cache
+is not kept current, and a fully accepted pass needs no second buffer. The
+ring holds 1,024 rows (16 MiB); when the positions waiting for the head would
+overflow it, the head catches up on all of them at the start of the next
+pass's buffer. Either way the head's cache ends up as an eager catch-up
+leaves it, so its drafts are the same. `LWIE_MTP_CATCH_UP=eager` restores
+the catch-up in every cycle's second buffer; `lazy` is the default.
 
 The policy that weighs a pass's cost against its expected tokens chooses the
 proposer and the draft length. It keeps one acceptance estimate per proposer.
@@ -371,3 +380,12 @@ session per dump. It reads `LWIE_TEST_GGUF`, `LWIE_MTP_GGUF` and
 `LWIE_TEST_DUMPS`, plus the [deep prose fixture](tests/fixtures/quijote_deep_3000.txt),
 a passage from the middle of the Second Part of Don Quixote (Project Gutenberg
 ebook 2000). See the [loop log entry](../.agents/notes/2026-12-18-lwie-mtp-speculative-loop.md).
+
+The ignored test `native_model::mtp::switch_measurement::mtp_measure_switch`
+times one switch, old against new with an A/A pair, in one session per case
+(`LWIE_MTP_SWITCH=catch-up`, or `lookup` for the lazy loop against the lookup
+alone). `native_model::mtp::lazy_check::lazy_catch_up_leaves_the_eager_cache`
+checks that the lazy catch-up, with the ring's bound forced, leaves the head's
+cache and drafts as the eager one does. See the [lazy catch-up log
+entry](../.agents/notes/2026-12-18-lwie-lazy-catch-up-and-tail-draft.md), which
+also says why drafting at the tail of the pass was left out.

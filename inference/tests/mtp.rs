@@ -155,15 +155,17 @@ fn the_plan_places_every_head_tensor_once_with_the_trunk_layouts() {
     assert_eq!(work.key_cache.buffer, 0);
     assert!(work.value_cache.byte_offset >= work.key_cache.byte_offset + capacity * slot);
     let ranges = [work.key_cache, work.value_cache, work.embedding, work.concat, work.residual,
-                  work.hidden_out, work.pending, work.tokens, work.no_cutoff];
+                  work.hidden_out, work.pending, work.tokens, work.no_cutoff, work.backlog];
     for pair in ranges.windows(2) { assert!(pair[0].byte_offset < pair[1].byte_offset); }
-    assert!(work.no_cutoff.byte_offset + 16 <= lengths[0]);
+    assert!(work.backlog.byte_offset + mtp::BACKLOG_ROWS * 4096 * 4 <= lengths[0]);
     // The concatenated input is twice the width; tokens hold every chain of every variant.
     assert!(work.residual.byte_offset - work.concat.byte_offset >= 8192 * 4);
     assert!(work.no_cutoff.byte_offset - work.tokens.byte_offset >= mtp::MAX_VARIANTS * mtp::MAX_DRAFT * 4);
     assert_eq!(plan.resident_bytes(), lengths.iter().map(|&n| n as u64).sum::<u64>());
     assert!(plan.resident_bytes() >= HEAD_BYTES + 2 * (capacity * slot) as u64);
-    assert!(plan.resident_bytes() < HEAD_BYTES + 2 * (capacity * slot) as u64 + (1 << 20));
+    let backlog = (mtp::BACKLOG_ROWS * 4096 * 4) as u64;
+    assert!(plan.resident_bytes() >= HEAD_BYTES + 2 * (capacity * slot) as u64 + backlog);
+    assert!(plan.resident_bytes() < HEAD_BYTES + 2 * (capacity * slot) as u64 + backlog + (1 << 20));
 }
 
 #[test]

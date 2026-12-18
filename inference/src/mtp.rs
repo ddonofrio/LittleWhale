@@ -33,6 +33,9 @@ pub const HEAD_BYTES: u64 = 258_557_952;
 pub const MAX_DRAFT: usize = 8;
 /// Vocabulary variants one shadow run can draft with side by side.
 pub const MAX_VARIANTS: usize = 4;
+/// Rows of the backlog ring that a lazy catch-up keeps the trunk's final
+/// hidden states in until the head needs them: 16 MiB.
+pub const BACKLOG_ROWS: usize = 1024;
 
 fn invalid(message: String) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, message) }
 
@@ -167,6 +170,9 @@ pub struct HeadWork {
     pub tokens: Slice,
     /// Four NaN floats: a cutoff that prunes no vocabulary row.
     pub no_cutoff: Slice,
+    /// `BACKLOG_ROWS` rows of 4,096 FP32: the trunk's final normalized hidden
+    /// state at position q in row `q % BACKLOG_ROWS`, kept for a lazy catch-up.
+    pub backlog: Slice,
 }
 
 pub struct HeadPlan {
@@ -202,6 +208,7 @@ impl HeadPlan {
             pending: place(WIDTH_BYTES)?,
             tokens: place(MAX_VARIANTS * MAX_DRAFT * size_of::<u32>())?,
             no_cutoff: place(4 * size_of::<f32>())?,
+            backlog: place(BACKLOG_ROWS * WIDTH_BYTES)?,
         };
         if used > device_limit { return Err(bad()); }
         let mut lengths = vec![used];

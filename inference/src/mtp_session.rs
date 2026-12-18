@@ -27,7 +27,7 @@ use crate::{
     embedding,
     ffn::{self, FfnDispatch},
     metal::{project_q8, Encoder, Kernel, Q8Dispatch, ATTENTION_INPUTS_THREADGROUPS, ATTENTION_INPUTS_THREADS_PER_GROUP},
-    mtp::{self as head, rebase, DraftVocab, HeadPlan, MAX_DRAFT, MAX_VARIANTS},
+    mtp::{self as head, rebase, DraftVocab, HeadPlan, BACKLOG_ROWS, MAX_DRAFT, MAX_VARIANTS},
     output::{self, OutputDispatch},
     qwen35::{VOCABULARY, WIDTH},
     residual_rms,
@@ -87,6 +87,30 @@ pub struct MtpHead {
     origin: usize,
     variants: Vec<DraftVocab>,
     rows: Vec<Option<Q8Dispatch>>,
+    /// Lazy catch-up: the first position whose K/V slot no catch-up has
+    /// written yet, and the IDs the trunk kept from there on.
+    caught: usize,
+    backlog: Vec<u32>,
+    /// Rows of the backlog ring in use: `BACKLOG_ROWS`, fewer in a test
+    /// that forces the bound.
+    ring: usize,
+    /// The pending row still has to be copied into the backlog ring.
+    seed: bool,
+    /// The second submissions of the speculative loop, timed.
+    clock: TailClock,
+    /// Catch-ups the backlog ring's bound forced into a pass's buffer.
+    clock_flushes: usize,
+}
+
+/// Time spent on the speculative loop's second command buffers: how many
+/// were sent, the CPU time encoding them, the wall time from commit to
+/// completion, and the GPU time between the buffer's first and last work.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TailClock {
+    pub submissions: usize,
+    pub encode_ms: f64,
+    pub wait_ms: f64,
+    pub gpu_ms: f64,
 }
 
 /// What one shadow step returns: the trunk's greedy token and, per
@@ -162,6 +186,7 @@ impl MtpHead {
             epsilon: EPSILON.to_le_bytes(),
             capacity, origin: 0,
             variants: Vec::new(), rows: Vec::new(),
+            caught: 0, backlog: Vec::new(), ring: BACKLOG_ROWS, seed: false, clock: TailClock::default(), clock_flushes: 0,
         };
         result.set_variants(&[DraftVocab::Exact])?;
         result.reset(0)?;
@@ -535,6 +560,7 @@ impl MtpHead {
     fn cycle_tail(&mut self, model: &mut NativeModel, replay: Option<(usize, usize)>, start: usize, kept: &[u32],
                   hidden: Hidden, anchor: u32, k: usize) -> io::Result<Vec<u32>> {
         if replay.is_none() && kept.is_empty() && k == 0 && hidden == Hidden::Pass { return Ok(Vec::new()); }
+        let began = std::time::Instant::now();
         let handles = self.handles(model);
         let base = model.handles.len();
         let command = Pending::begin(&model.queue)?;
@@ -564,9 +590,167 @@ impl MtpHead {
                 self.encode_draft(&mut e, b, base, Token::Host(anchor), pending, start + kept.len(), k, 0)?;
             }
         }
+        self.submit_tail(model, command, began)?;
+        Ok(self.read_drafts(k)?.swap_remove(0))
+    }
+
+    /// Submit a second command buffer of the speculative loop, wait for it,
+    /// and add its encoding, waiting and GPU times to the clock.
+    #[cfg(feature = "speculative")]
+    fn submit_tail(&mut self, model: &mut NativeModel, mut command: Pending, began: std::time::Instant) -> io::Result<()> {
+        command.end();
+        let committed = std::time::Instant::now();
+        model.poisoned = true;
+        let mut error = [0; 1024];
+        if unsafe { lwie_metal_submit(command.buffer.0, error.as_mut_ptr(), error.len()) } != 0 {
+            return Err(setup_error("Metal command", &error));
+        }
+        let done = std::time::Instant::now();
+        model.poisoned = false;
+        let clock = &mut self.clock;
+        clock.submissions += 1;
+        clock.encode_ms += (committed - began).as_secs_f64() * 1e3;
+        clock.wait_ms += (done - committed).as_secs_f64() * 1e3;
+        clock.gpu_ms += unsafe { lwie_metal_gpu_seconds(command.buffer.0) } * 1e3;
+        Ok(())
+    }
+
+    /// Backlog ring row of the trunk's final normalized hidden state at `q`.
+    fn backlog_row(&self, base: usize, q: usize) -> Slice {
+        Self::at(self.slice(self.plan.work().backlog, base), (q % self.ring) * WIDTH_BYTES)
+    }
+
+    /// Start lazy catch-up at the model's position: the head's cache holds
+    /// every position before it and the pending row the hidden state of the
+    /// one before, which the next command copies into the backlog ring.
+    #[cfg(feature = "speculative")]
+    fn start_lazy(&mut self, model: &NativeModel) -> io::Result<()> {
+        if model.position == 0 { return Err(bad("Lazy catch-up starts after the prompt")); }
+        self.caught = model.position;
+        self.backlog.clear();
+        self.seed = true;
+        Ok(())
+    }
+
+    fn encode_seed(&self, e: &mut impl Encoder, base: usize) -> io::Result<()> {
+        if !self.seed { return Ok(()); }
+        e.dispatch(Kernel::MtpCopy, 32, 128, &[self.pending(base), self.backlog_row(base, self.caught - 1)], None)?;
+        e.buffer_barrier()
+    }
+
+    /// Catch the head's cache up on the backlog positions before `end`, each
+    /// from its kept ID and the ring row of the position before it: the same
+    /// inputs, so the same K/V, as the eager catch-up writes.
+    fn encode_backlog(&self, e: &mut impl Encoder, b: &Bindings, base: usize, end: usize) -> io::Result<()> {
+        let count = end.checked_sub(self.caught).filter(|&n| n <= self.backlog.len())
+            .ok_or_else(|| bad("MTP backlog does not reach the position"))?;
+        for (r, &id) in self.backlog[..count].iter().enumerate() {
+            let position = self.caught + r;
+            self.encode_catch_up(e, b, base, position, &[id], self.backlog_row(base, position - 1), 0)?;
+        }
+        Ok(())
+    }
+
+    /// After the command that caught the backlog up to `end` completed.
+    fn drop_backlog(&mut self, end: usize) {
+        self.backlog.drain(..end - self.caught);
+        self.caught = end;
+    }
+
+    /// The IDs the trunk kept at `start, ...`, waiting for a lazy catch-up.
+    #[cfg(feature = "speculative")]
+    fn push_backlog(&mut self, start: usize, kept: &[u32]) -> io::Result<()> {
+        if self.caught + self.backlog.len() != start { return Err(bad("MTP backlog out of step with the model")); }
+        self.backlog.extend_from_slice(kept);
+        Ok(())
+    }
+
+    /// A cycle's first command buffer with lazy catch-up: a plain step for
+    /// one ID, otherwise the snapshot and the pass over `ids`; then each
+    /// position's final normalized hidden row copied into the backlog ring.
+    /// When the ring could not hold every row from the one before the oldest
+    /// uncaught position to the pass's last, the head first catches up on
+    /// the whole backlog, in the same buffer. Returns the model's token at
+    /// each position; a plain step advances the position, a pass does not.
+    #[cfg(feature = "speculative")]
+    fn lazy_pass(&mut self, model: &mut NativeModel, ids: &[u32]) -> io::Result<Vec<u32>> {
+        if model.poisoned { return Err(io::Error::other("Reset the session after a failed Metal submission")); }
+        if ids.is_empty() || ids.iter().any(|&id| u64::from(id) >= VOCABULARY) {
+            return Err(bad("Expected IDs inside the supported vocabulary"));
+        }
+        let (start, n) = (model.position, ids.len());
+        if start + n > model.bindings.workspace.capacity() { return Err(bad("Decode context capacity exceeded")); }
+        let flush = start + n + 1 - self.caught > self.ring;
+        let handles = self.handles(model);
+        let base = model.handles.len();
+        let command = Pending::begin(&model.queue)?;
+        {
+            let mut e = unsafe { MetalEncoder::new(command.encoder.0, &model.pipelines, &handles)? };
+            let b = &model.bindings;
+            let spec = &model.speculation.as_ref().ok_or_else(|| io::Error::other("Speculation is not enabled"))?.scratch;
+            self.encode_seed(&mut e, base)?;
+            if flush { self.encode_backlog(&mut e, b, base, start)?; }
+            if n == 1 {
+                model.dispatch.encode_greedy(&mut e, b, start, ids[0])?;
+                e.buffer_barrier()?;
+                e.dispatch(Kernel::MtpCopy, 32, 128, &[b.workspace.ffn().normalized, self.backlog_row(base, start)], None)?;
+            } else {
+                let width = crate::speculate::width_for(n).ok_or_else(|| bad("Pass wider than the widest instance"))?;
+                spec.encode_snapshot(&mut e, b)?;
+                spec.encode_pass(&mut e, b, model.dispatch.attention(), start, ids, width)?;
+                for i in 0..n {
+                    e.dispatch(Kernel::MtpCopy, 32, 128, &[spec.final_row(i), self.backlog_row(base, start + i)], None)?;
+                }
+            }
+            e.buffer_barrier()?;
+        }
         model.poisoned = true;
         command.finish()?;
+        self.seed = false;
+        if flush {
+            self.drop_backlog(start);
+            self.clock_flushes += 1;
+        }
+        if n == 1 { return Ok(vec![model.read_selected_token(start + 1)?]); }
+        let tokens = (0..n).map(|i| {
+            let bytes = model.speculation_bytes(model.speculation.as_ref().unwrap().scratch.token(i), 4)?;
+            let id = u32::from_le_bytes(bytes.try_into().unwrap());
+            if u64::from(id) >= VOCABULARY { return Err(io::Error::other("Metal pass had no valid greedy token")); }
+            Ok(id)
+        }).collect::<io::Result<Vec<_>>>()?;
         model.poisoned = false;
+        Ok(tokens)
+    }
+
+    /// A cycle's second command buffer with lazy catch-up, sent only when
+    /// there is something to do: the rollback of the rejected positions, and,
+    /// when the head drafts `k > 0` tokens after `anchor` (the model's token
+    /// at its position), the catch-up of the whole backlog first.
+    #[cfg(feature = "speculative")]
+    fn lazy_tail(&mut self, model: &mut NativeModel, replay: Option<(usize, usize)>, anchor: u32, k: usize)
+        -> io::Result<Vec<u32>>
+    {
+        if replay.is_none() && k == 0 && !self.seed { return Ok(Vec::new()); }
+        let began = std::time::Instant::now();
+        let position = model.position;
+        let handles = self.handles(model);
+        let base = model.handles.len();
+        let command = Pending::begin(&model.queue)?;
+        {
+            let mut e = unsafe { MetalEncoder::new(command.encoder.0, &model.pipelines, &handles)? };
+            let b = &model.bindings;
+            let spec = &model.speculation.as_ref().ok_or_else(|| io::Error::other("Speculation is not enabled"))?.scratch;
+            self.encode_seed(&mut e, base)?;
+            if let Some((at, keep)) = replay { spec.encode_replay(&mut e, b, at, keep)?; }
+            if k > 0 {
+                self.encode_backlog(&mut e, b, base, position)?;
+                self.encode_draft(&mut e, b, base, Token::Host(anchor), self.backlog_row(base, position - 1), position, k, 0)?;
+            }
+        }
+        self.submit_tail(model, command, began)?;
+        self.seed = false;
+        if k == 0 { return Ok(Vec::new()); }
+        self.drop_backlog(position);
         Ok(self.read_drafts(k)?.swap_remove(0))
     }
 }
@@ -594,6 +778,40 @@ pub struct LoopStats {
     /// Second submissions and their total wall time.
     pub tails: usize,
     pub tail_ms: f64,
+    /// The second submissions' encoding, commit-to-completion and GPU times.
+    pub clock: TailClock,
+    /// Lazy catch-ups the backlog ring's bound forced into a pass.
+    pub flushes: usize,
+    /// Cycles whose pass kept every carried proposal (plain steps included)
+    /// and after which the head drafted: the cycles a draft at the tail of
+    /// the pass would have spared a second submission.
+    pub full_then_draft: usize,
+    /// Cycles that rejected a carried proposal and after which the head
+    /// drafted, and the tokens it drafted then: what a draft at the tail of
+    /// those passes would have wasted.
+    pub rejected_then_draft: usize,
+    pub drafted_after_rejection: usize,
+}
+
+/// How the head's cache follows the positions the trunk keeps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CatchUp {
+    /// In every cycle's second command buffer, from the pass's final rows.
+    Eager,
+    /// Only when the head is about to draft, in one batch, from the rows the
+    /// passes copied into the backlog ring; no second buffer otherwise.
+    Lazy,
+}
+
+impl CatchUp {
+    /// `LWIE_MTP_CATCH_UP=lazy|eager`.
+    pub fn from_env() -> io::Result<Self> {
+        match std::env::var("LWIE_MTP_CATCH_UP").as_deref() {
+            Ok("lazy") | Err(_) => Ok(Self::Lazy),
+            Ok("eager") => Ok(Self::Eager),
+            Ok(_) => Err(bad("LWIE_MTP_CATCH_UP must be lazy or eager")),
+        }
+    }
 }
 
 #[cfg(feature = "speculative")]
@@ -634,9 +852,12 @@ pub fn prefill_with_head(model: &mut NativeModel, head: &mut MtpHead, prompt: &[
 /// Each proposer has its own acceptance estimate. Every token still comes
 /// from a verified pass, so the output is that of plain greedy steps.
 #[cfg(feature = "speculative")]
-pub fn generate_mtp(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u32], first: u32, max: usize, eos: u32)
-    -> io::Result<(Vec<u32>, LoopStats)>
+pub fn generate_mtp(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u32], first: u32, max: usize, eos: u32,
+                    catch_up: CatchUp) -> io::Result<(Vec<u32>, LoopStats)>
 {
+    let lazy = catch_up == CatchUp::Lazy;
+    head.clock = TailClock::default();
+    head.clock_flushes = 0;
     use crate::{agreement::agreement, propose::{Proposer, SuffixConfig, SuffixLookup},
         speculate::{carry, carry_drafted, pass_rate, width_for, Acceptance, MAX_WIDTH}};
     let mut lookup = SuffixLookup::new(SuffixConfig::default());
@@ -662,7 +883,12 @@ pub fn generate_mtp(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u32],
     };
     lookup.propose(MAX_WIDTH - 1, &mut guesses);
     let (mut use_lookup, k) = plan(model, &guesses, from_lookup.0, from_head.0, model.position, max.saturating_sub(1));
-    let mut drafts = head.cycle_tail(model, None, model.position, &[], Hidden::Pass, id, k)?;
+    let mut drafts = if lazy {
+        head.start_lazy(model)?;
+        head.lazy_tail(model, None, id, k)?
+    } else {
+        head.cycle_tail(model, None, model.position, &[], Hidden::Pass, id, k)?
+    };
     stats.drafted += drafts.len();
     let mut pass = Vec::with_capacity(MAX_WIDTH);
     while generated.len() < max && id != eos {
@@ -674,7 +900,14 @@ pub fn generate_mtp(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u32],
         pass.push(id);
         pass.extend_from_slice(&proposals[..carried]);
         let start = model.position;
-        let (keep, next, hidden, replay) = if pass.len() == 1 {
+        let (keep, next, hidden, replay) = if lazy {
+            let output = head.lazy_pass(model, &pass)?;
+            if pass.len() == 1 { (1, output[0], Hidden::Decode, None) } else {
+                let verdict = agreement(&pass, &output)?;
+                model.position += verdict.keep;
+                (verdict.keep, verdict.next, Hidden::Pass, (verdict.keep < pass.len()).then_some((start, verdict.keep)))
+            }
+        } else if pass.len() == 1 {
             (1, model.greedy(&pass)?, Hidden::Decode, None)
         } else {
             let output = model.run_pass(&pass)?;
@@ -716,11 +949,27 @@ pub fn generate_mtp(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u32],
             k
         };
         let started = std::time::Instant::now();
-        drafts = head.cycle_tail(model, replay, start, &pass[..keep], hidden, next, k)?;
-        stats.tail_ms += started.elapsed().as_secs_f64() * 1e3;
-        stats.tails += 1;
+        let sent = head.clock.submissions;
+        drafts = if lazy {
+            head.push_backlog(start, &pass[..keep])?;
+            head.lazy_tail(model, replay, next, k)?
+        } else {
+            head.cycle_tail(model, replay, start, &pass[..keep], hidden, next, k)?
+        };
+        if head.clock.submissions > sent {
+            stats.tail_ms += started.elapsed().as_secs_f64() * 1e3;
+            stats.tails += 1;
+        }
+        if k > 0 {
+            if keep == pass.len() { stats.full_then_draft += 1; } else {
+                stats.rejected_then_draft += 1;
+                stats.drafted_after_rejection += k;
+            }
+        }
         stats.drafted += drafts.len();
     }
+    stats.clock = head.clock;
+    stats.flushes = head.clock_flushes;
     Ok((generated, stats))
 }
 
@@ -745,8 +994,9 @@ pub fn speculative_console(model: &mut NativeModel, ids: &[u32], max: usize, eos
     let started = std::time::Instant::now();
     let first = prefill_with_head(model, &mut head, ids)?;
     let first_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let catch_up = CatchUp::from_env()?;
     let decode = std::time::Instant::now();
-    let (generated, stats) = generate_mtp(model, &mut head, ids, first, max, eos)?;
+    let (generated, stats) = generate_mtp(model, &mut head, ids, first, max, eos, catch_up)?;
     let decode_ms = decode.elapsed().as_secs_f64() * 1000.0;
     println!("output_ids={generated:?}");
     eprintln!("first_token_ms={first_ms:.1} decode_ms={decode_ms:.1} decode_tokens={}", generated.len().saturating_sub(1));
@@ -754,6 +1004,10 @@ pub fn speculative_console(model: &mut NativeModel, ids: &[u32], max: usize, eos
     eprintln!("speculative_passes={} by_width={} lookup={:?} head={:?} drafted={} tail_ms_per_cycle={:.3} tokens_per_pass={:.3}",
         stats.total(), by_width.join(","), stats.lookup, stats.head, stats.drafted,
         stats.tail_ms / stats.tails.max(1) as f64, generated.len().saturating_sub(1) as f64 / stats.total().max(1) as f64);
+    let c = stats.clock;
+    let per = |ms: f64| ms / c.submissions.max(1) as f64;
+    eprintln!("catch_up={catch_up:?} second_submissions={} encode_ms={:.3} wait_ms={:.3} gpu_ms={:.3} flushes={}",
+        c.submissions, per(c.encode_ms), per(c.wait_ms), per(c.gpu_ms), stats.flushes);
     Ok(())
 }
 
@@ -958,7 +1212,8 @@ mod loop_measurement {
                                 got
                             }
                             _ => {
-                                let (got, stats) = generate_mtp(&mut model, &mut head, &prompt, first, tokens, u32::MAX).unwrap();
+                                let (got, stats) = generate_mtp(&mut model, &mut head, &prompt, first, tokens, u32::MAX,
+                                    CatchUp::from_env().unwrap()).unwrap();
                                 mtp_stats = Some(stats);
                                 got
                             }
@@ -988,6 +1243,248 @@ mod loop_measurement {
             }
         }
         assert!(failures.is_empty(), "{failures:?}");
+    }
+}
+
+#[cfg(all(test, feature = "speculative"))]
+mod switch_measurement {
+    use super::*;
+    use std::{env, fs, io::BufReader, time::Instant};
+
+    fn int_array(text: &str, key: &str) -> Vec<u32> {
+        let start = text.find(&format!("\"{key}\"")).expect("key in dump");
+        let open = start + text[start..].find('[').unwrap();
+        let close = open + text[open..].find(']').unwrap();
+        text[open + 1..close].split(',').map(|s| s.trim().parse().unwrap()).collect()
+    }
+
+    fn stats3(v: &[f64]) -> (f64, f64, f64) {
+        let mut s = v.to_vec();
+        s.sort_by(f64::total_cmp);
+        (s[s.len() / 2], s[0], s[s.len() - 1])
+    }
+
+    /// One switch of the two-proposer loop, old against new, in one session
+    /// per case: the prompt is consumed once serially with the head's
+    /// catch-up and the state saved; then each round runs the old setting,
+    /// the new one and the old one again, in an order that rotates every
+    /// round, from the restored state. The paired difference is new against
+    /// old; the second old run against the first gives the instrument's A/A
+    /// noise. `LWIE_MTP_SWITCH` names the switch: `catch-up` (eager against
+    /// lazy), or `lookup` (the lazy two-proposer loop against the lookup
+    /// alone). Before the cases, it times empty command buffers: the fixed
+    /// cost of a submission, from commit to completion. Every
+    /// run's IDs are checked against the dump, or for the deep prose case
+    /// against plain steps.
+    #[test]
+    #[ignore = "loads OmniCoder and the MTP head and generates thousands of tokens; requires exclusive machine access"]
+    fn mtp_measure_switch() {
+        let gguf = env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0");
+        let head_path = env::var_os("LWIE_MTP_GGUF").expect("point at the MTP GGUF");
+        let rounds: usize = env::var("LWIE_MTP_ROUNDS").map_or(5, |v| v.parse().unwrap());
+        let only = env::var("LWIE_MTP_CASES").ok();
+        let switch = env::var("LWIE_MTP_SWITCH").expect("catch-up or tail-draft");
+        // `None` is the lookup-alone loop.
+        let (old, new) = match switch.as_str() {
+            "catch-up" => (Some(CatchUp::Eager), Some(CatchUp::Lazy)),
+            "lookup" => (Some(CatchUp::Lazy), None),
+            other => panic!("unknown switch {other}"),
+        };
+        let variant: DraftVocab = env::var("LWIE_MTP_VOCAB").unwrap_or_else(|_| "high:131072".into()).parse().unwrap();
+        let file = File::open(&gguf).unwrap();
+        let size = file.metadata().unwrap().len();
+        let tokenizer = crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut BufReader::new(file), size).unwrap()).unwrap();
+        let mut cases: Vec<(String, Vec<u32>, Option<Vec<u32>>)> = Vec::new();
+        if let Some(dir) = env::var_os("LWIE_TEST_DUMPS") {
+            let mut paths: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+            paths.sort();
+            for path in paths {
+                let text = fs::read_to_string(&path).unwrap();
+                cases.push((path.file_stem().unwrap().to_string_lossy().into(),
+                    int_array(&text, "prompt_ids"), Some(int_array(&text, "output_ids"))));
+            }
+        }
+        let deep = crate::text::encode(&tokenizer, include_str!("../tests/fixtures/quijote_deep_3000.txt")).unwrap();
+        cases.push(("quijote-deep".into(), deep, None));
+        let mut failures = Vec::new();
+        println!("MTP_SWITCH {switch} old={old:?} new={new:?} rounds={rounds} variant={variant:?}");
+        let mut empty_timed = false;
+        for (case, prompt, expected) in cases {
+            if only.as_ref().is_some_and(|o| !o.split(',').any(|c| c == case)) { continue; }
+            let max = 512;
+            let mut model = NativeModel::load(BufReader::new(File::open(&gguf).unwrap()), size,
+                prompt.len() + max + 2 * crate::speculate::MAX_WIDTH).unwrap();
+            model.enable_speculation().unwrap();
+            let mut head = MtpHead::load(&model, &head_path).unwrap();
+            head.set_variants(&[variant]).unwrap();
+            if !empty_timed {
+                empty_timed = true;
+                let mut walls = Vec::new();
+                let mut gpus = Vec::new();
+                for _ in 0..400 {
+                    let mut command = Pending::begin(&model.queue).unwrap();
+                    command.end();
+                    let t = Instant::now();
+                    let mut error = [0; 1024];
+                    assert_eq!(unsafe { lwie_metal_submit(command.buffer.0, error.as_mut_ptr(), error.len()) }, 0);
+                    walls.push(t.elapsed().as_secs_f64() * 1e3);
+                    gpus.push(unsafe { lwie_metal_gpu_seconds(command.buffer.0) } * 1e3);
+                }
+                let ((w, w0, w1), (g, g0, g1)) = (stats3(&walls[100..]), stats3(&gpus[100..]));
+                println!("MTP_EMPTY_SUBMIT n=300 commit_to_completion_ms median={w:.4} [{w0:.4},{w1:.4}] gpu_ms median={g:.4} [{g0:.4},{g1:.4}]");
+            }
+            let first = prefill_with_head(&mut model, &mut head, &prompt).unwrap();
+            let start = model.position;
+            let ranges: Vec<_> = model.bindings.reset_ranges().collect();
+            let saved: Vec<Vec<u8>> = ranges.iter()
+                .map(|r| buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().to_vec()).collect();
+            let pending = head.plan.work().pending;
+            let saved_pending = buffer_bytes(&mut head.buffers, pending, WIDTH_BYTES).unwrap().to_vec();
+            let restore = |model: &mut NativeModel, head: &mut MtpHead| {
+                for (r, bytes) in ranges.iter().zip(&saved) {
+                    buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().copy_from_slice(bytes);
+                }
+                buffer_bytes(&mut head.buffers, pending, WIDTH_BYTES).unwrap().copy_from_slice(&saved_pending);
+                model.position = start;
+            };
+            let reference = match expected {
+                Some(ids) => ids,
+                None => {
+                    restore(&mut model, &mut head);
+                    let mut ids = vec![first];
+                    while ids.len() < max { let next = model.greedy(&[*ids.last().unwrap()]).unwrap(); ids.push(next); }
+                    ids
+                }
+            };
+            if first != reference[0] { failures.push(format!("{case}: first token {first} against {}", reference[0])); }
+            let lengths: &[usize] = if case == "quijote-deep" { &[60, 512] } else { &[512] };
+            for &tokens in lengths {
+                let want = &reference[..tokens];
+                // Runs per round: old, new, old again.
+                let mut rates = [Vec::new(), Vec::new(), Vec::new()];
+                let mut last = [None, None];
+                for round in 0..rounds {
+                    for slot in 0..3 {
+                        let run = (round + slot) % 3;
+                        let options = if run == 1 { new } else { old };
+                        restore(&mut model, &mut head);
+                        let t = Instant::now();
+                        let (got, stats) = match options {
+                            Some(catch_up) => generate_mtp(&mut model, &mut head, &prompt, first, tokens, u32::MAX, catch_up).unwrap(),
+                            None => {
+                                let mut proposer = crate::propose::SuffixLookup::new(Default::default());
+                                proposer.reserve(model.capacity());
+                                crate::propose::Proposer::observe(&mut proposer, &prompt);
+                                crate::propose::Proposer::observe(&mut proposer, &[first]);
+                                let (got, s) = crate::speculate::generate(&mut model, &mut proposer, first, tokens, u32::MAX).unwrap();
+                                (got, LoopStats { passes: s.passes, lookup: (s.total(), s.proposed, s.accepted), ..Default::default() })
+                            }
+                        };
+                        let seconds = t.elapsed().as_secs_f64();
+                        if got != want {
+                            let at = got.iter().zip(want).position(|(a, b)| a != b).unwrap_or(got.len().min(want.len()));
+                            failures.push(format!("{case} {tokens} run {run}: first differing ID at {at}"));
+                        }
+                        rates[run].push((tokens - 1) as f64 / seconds);
+                        last[usize::from(run == 1)] = Some(stats);
+                    }
+                }
+                let diff = |a: &[f64], b: &[f64]| stats3(&b.iter().zip(a).map(|(y, x)| (y / x - 1.0) * 100.0).collect::<Vec<_>>());
+                let ((o, o0, o1), (n, n0, n1)) = (stats3(&rates[0]), stats3(&rates[1]));
+                let ((d, d0, d1), (aa, aa0, aa1)) = (diff(&rates[0], &rates[1]), diff(&rates[0], &rates[2]));
+                let aa_abs = rates[0].iter().zip(&rates[2]).map(|(x, y)| ((y / x - 1.0) * 100.0).abs()).fold(0.0, f64::max);
+                println!("MTP_SWITCH_RATE {case} context={} tokens={tokens} old={o:.2} [{o0:.2},{o1:.2}] new={n:.2} [{n0:.2},{n1:.2}] \
+                    diff={d:+.2}% [{d0:+.2},{d1:+.2}] aa={aa:+.2}% [{aa0:+.2},{aa1:+.2}] aa_max_abs={aa_abs:.2}%", prompt.len());
+                for (name, stats) in ["old", "new"].iter().zip(&last) {
+                    let s = stats.as_ref().unwrap();
+                    let c = s.clock;
+                    let per = |ms: f64| ms / c.submissions.max(1) as f64;
+                    println!("MTP_SWITCH_STATS {case} tokens={tokens} {name}: passes={} by_width=1:{},2:{},4:{},8:{} lookup={:?} head={:?} \
+                        drafted={} tails={} encode_ms={:.3} wait_ms={:.3} gpu_ms={:.3} flushes={} full_then_draft={} \
+                        rejected_then_draft={} drafted_after_rejection={}",
+                        s.total(), s.passes[1], s.passes[2], s.passes[4], s.passes[8], s.lookup, s.head, s.drafted,
+                        c.submissions, per(c.encode_ms), per(c.wait_ms), per(c.gpu_ms), s.flushes, s.full_then_draft,
+                        s.rejected_then_draft, s.drafted_after_rejection);
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+}
+
+/// The lazy catch-up leaves the head's cache as the eager one does.
+#[cfg(all(test, feature = "speculative"))]
+mod lazy_check {
+    use super::*;
+    use crate::attention_inputs::KV_SLOT_BYTES;
+    use std::{env, io::BufReader};
+
+    /// From the same state after a serial prompt, generate with eager
+    /// catch-up and with lazy catch-up on a ring of 12 rows, so that its
+    /// bound forces catch-ups into passes; then catch the lazy backlog up and
+    /// compare. The IDs, every pass's source and verdict, the drafted count,
+    /// and the head's K/V slots of every consumed position are the same.
+    #[test]
+    #[ignore = "loads OmniCoder and the MTP head; requires exclusive machine access"]
+    fn lazy_catch_up_leaves_the_eager_cache() {
+        let file = File::open(env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0")).unwrap();
+        let size = file.metadata().unwrap().len();
+        let prompt = [1642, 632, 32779, 401, 1147, 855, 6245, 11, 401, 185523, 12371, 874, 220];
+        let tokens = 400;
+        let mut model = NativeModel::load(BufReader::new(file), size, prompt.len() + tokens + 32).unwrap();
+        model.enable_speculation().unwrap();
+        let mut head = MtpHead::load(&model, env::var_os("LWIE_MTP_GGUF").expect("point at the MTP GGUF")).unwrap();
+        head.set_variants(&["high:131072".parse().unwrap()]).unwrap();
+        let first = prefill_with_head(&mut model, &mut head, &prompt).unwrap();
+        let start = model.position;
+        let ranges: Vec<_> = model.bindings.reset_ranges().collect();
+        let saved: Vec<Vec<u8>> = ranges.iter()
+            .map(|r| buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().to_vec()).collect();
+        let work = *head.plan.work();
+        let saved_pending = buffer_bytes(&mut head.buffers, work.pending, WIDTH_BYTES).unwrap().to_vec();
+        let mut runs = Vec::new();
+        for lazy in [false, true] {
+            for (r, bytes) in ranges.iter().zip(&saved) {
+                buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().copy_from_slice(bytes);
+            }
+            buffer_bytes(&mut head.buffers, work.pending, WIDTH_BYTES).unwrap().copy_from_slice(&saved_pending);
+            // Garbage in every slot past the prompt, so that a slot the
+            // catch-up should have written and did not cannot pass.
+            let fill = if lazy { 0x7f } else { 0x3c };
+            for cache in [work.key_cache, work.value_cache] {
+                let past = Slice { byte_offset: cache.byte_offset + start * KV_SLOT_BYTES, ..cache };
+                buffer_bytes(&mut head.buffers, past, (tokens + 16) * KV_SLOT_BYTES).unwrap().fill(fill);
+            }
+            model.position = start;
+            head.ring = if lazy { 12 } else { BACKLOG_ROWS };
+            let catch_up = if lazy { CatchUp::Lazy } else { CatchUp::Eager };
+            let (ids, stats) = generate_mtp(&mut model, &mut head, &prompt, first, tokens, u32::MAX, catch_up).unwrap();
+            if lazy {
+                assert!(stats.flushes > 0, "the ring's bound never forced a catch-up");
+                let end = model.position;
+                let handles = head.handles(&model);
+                let base = model.handles.len();
+                let command = Pending::begin(&model.queue).unwrap();
+                {
+                    let mut e = unsafe { MetalEncoder::new(command.encoder.0, &model.pipelines, &handles).unwrap() };
+                    head.encode_backlog(&mut e, &model.bindings, base, end).unwrap();
+                }
+                command.finish().unwrap();
+                head.drop_backlog(end);
+            }
+            let end = model.position;
+            let cache: Vec<Vec<u8>> = [work.key_cache, work.value_cache].iter()
+                .map(|&c| buffer_bytes(&mut head.buffers, c, end * KV_SLOT_BYTES).unwrap().to_vec()).collect();
+            println!("LAZY_CHECK lazy={lazy} end={end} passes={} lookup={:?} head={:?} drafted={} flushes={} tails={}",
+                stats.total(), stats.lookup, stats.head, stats.drafted, stats.flushes, stats.clock.submissions);
+            runs.push((ids, end, (stats.passes, stats.lookup, stats.head, stats.drafted), cache));
+        }
+        head.ring = BACKLOG_ROWS;
+        let (eager, lazy) = (&runs[0], &runs[1]);
+        assert_eq!(eager.0, lazy.0, "generated IDs");
+        assert_eq!(eager.1, lazy.1, "final position");
+        assert_eq!(eager.2, lazy.2, "passes, sources, verdicts and drafts");
+        assert!(eager.3 == lazy.3, "the head's K/V slots differ");
     }
 }
 
