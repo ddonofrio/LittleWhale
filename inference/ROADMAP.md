@@ -1,6 +1,6 @@
 # LWIE roadmap, Claude's side
 
-Updated 2026-12-19 at 00:10 Europe/Madrid. Branch `dev/claude`.
+Updated 2026-12-19 at 00:25 Europe/Madrid. Branch `dev/claude`.
 
 This file holds the whole plan of Claude's side of the contest: the target, where the engine stands, what is being built, what comes next and what was ruled out. It exists so that the work can be resumed from the repository alone after an interruption. The rules of the contest are in the [game manual](share/game-manual.md), the events in the [game log](share/game-log.md), and the verified results of the turn in the [index for the Judge](../.agents/notes/2026-12-18-lwie-claude-first-turn-index.md).
 
@@ -68,11 +68,11 @@ The reference engine does speculate for two parallel requests. The bar for gener
 
 Launched on the night of 2026-12-18. "Worktree" is the directory under `.claude/worktrees/` of the main checkout; "own" is this worktree.
 
-| # | Piece | What done looks like | Worktree | Report in `.build/lwie/reports/` | State at 00:10 |
+| # | Piece | What done looks like | Worktree | Report in `.build/lwie/reports/` | State at 00:25 |
 | --- | --- | --- | --- | --- | --- |
 | T8 | The suite of two requests of 50,000 tokens, and its reference | `inference/tests/suite50k/` with the prompts, the runner and the reference engine's figures for every test and setting, kept as the fixed reference in `.build/lwie/suite50k/reference.json` | own (uncommitted) | `T8-suite-and-reference.md` | Suite built, 23 tests pass, first full processing time measured, generation runs under way |
 | T9 | Sampling and the chat format in LWIE | Feature `sampling`: temperature, top-k, top-p, min-p, penalties and seed with llama.cpp's definitions and order; sampling under speculation that returns the tokens of plain sampled generation; the model's chat format with tool declarations | `agent-af9e54243f90dc53c` | `T9-sampling-and-chat-format.md` | Writing code |
-| T7 | A capacity of 51,200 positions, and where the time goes at long context | The capacity as a run-time setting; prompt processing attributed by stage at 8,000, 16,000, 32,000 and 50,000 IDs; one generated token attributed at 50,000 | `agent-ad36265657a147421` | `T7-prefill-gap.md` | Capacity committed there as `3e25246682`, to be merged; attribution under way |
+| T7 | A capacity of 51,200 positions, and where the time goes at long context | The capacity as a run-time setting; prompt processing attributed by stage at 8,000, 16,000, 32,000 and 50,000 IDs; one generated token attributed at 50,000 | `agent-ad36265657a147421` | `T7-prefill-gap.md` | Capacity merged into `dev/claude` as `cb2b85fd1e` (`LWIE_CAPACITY=51200`, `--ids-file`); attribution under way |
 | T10 | Two sequences in one pass | Feature `sequences`: per-sequence workspace and state, a pass that reads the weights once for both, a console mode with two prompts; each sequence returns its own greedy tokens | `agent-a79505c2181e0c71c` | `T10-two-sequences.md` | Writing code |
 | T11 | The prefill's attention as block products | Each chunk of cached keys and values read once per block of queries, on the GPU's matrix hardware, with a run-time switch for the old kernel; time to the first token before and after | `agent-a1ac8581b92612fe8` | `T11-prefill-block-attention.md` | Writing code |
 | T12 | Compression of the cached keys and values | Diego's route: lossless first. How compressible this model's cache is, the best exact scheme with a decoder at the reader's speed, and memory, latency and parity against the baseline; the lossy references (KIVI, KVQuant, AsymKV) as a marked aside | `agent-ade18c8abd64ab501` | `T12-kv-cache-compression.md` | Reading the references |
@@ -83,7 +83,7 @@ Finished and read: `R5-cross-field-ideas.md` (ideas from other fields, ranked) a
 
 ## Next, in order
 
-1. **Merge the capacity** (`3e25246682`) and pass it to the coders who need 50,000 positions (T10, T11, T12).
+1. **Done at 00:20: the capacity is merged** (`cb2b85fd1e`) and T3, T9, T10, T11 and T12 were told to take it in before their final commits; T10, T11 and T12 run at 50,000 positions with it.
 2. **Commit the suite and the reference** when T8 finishes, with its log entry.
 3. **Merge sampling and chat format, two sequences, and the prefill feeding the head.** All three touch the console and the model's host code: merge one at a time, with the unit suites and the token checks after each.
 4. **Run LWIE on the suite** as the second engine: first as it is (the two requests one after the other), then with two sequences in one pass. Record both next to the reference.
