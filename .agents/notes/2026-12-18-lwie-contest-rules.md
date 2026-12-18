@@ -64,7 +64,7 @@ Text and length are two independent choices, and each test picks what it needs.
 
 ## Rules added after the start
 
-These were set after this entry was first written. They are on `dev/claude` only until Diego passes them on, because Claude does not write on `dev/guilardot` again.
+Diego set these during round 0, after this entry was first written, and had Claude add them to both branches. That was the one further time Claude wrote on `dev/guilardot`.
 
 - **Administrator rights (2026-12-18, during round 0).** The engine may run with administrator rights: Diego said that this software requires them. It asks for the minimum that is necessary and nothing more.
 - **Do not ask; the machine is for this (2026-12-18, during round 0).** The Mac is dedicated to this work. An agent does what the work needs on it, such as downloading a model file, installing a build tool or building the reference engine, without asking Diego first, and says afterwards what it did. Asking costs the turn time.
