@@ -1,6 +1,6 @@
 # LWIE roadmap, Claude's side
 
-Updated 2026-12-19 at 00:00 Europe/Madrid. Branch `dev/claude`.
+Updated 2026-12-19 at 00:15 Europe/Madrid. Branch `dev/claude`.
 
 This file holds the whole plan of Claude's side of the contest: the target, where the engine stands, what is being built, what comes next and what was ruled out. It exists so that the work can be resumed from the repository alone after an interruption. The rules of the contest are in the [game manual](share/game-manual.md), the events in the [game log](share/game-log.md), and the verified results of the turn in the [index for the Judge](../.agents/notes/2026-12-18-lwie-claude-first-turn-index.md).
 
@@ -98,13 +98,43 @@ Each waits for the coders who are changing the same files. Gains are estimates u
 
 | Gain | Estimate | Exact | Where it applies |
 | --- | --- | --- | --- |
-| Per-request table of the first layer's projections: computed the first time a token appears, reused after (Diego's question: a tenth of the 12.3 GB table instead of all of it) | 0.6% per token, about 0.2 ms; about 250 MB for a prompt of 50,000 tokens | Bit-identical | Plain generation and speculation; 82% to 100% of generated tokens are already in the context |
+| Table of the first layer's projection by token: the most frequent tokens precomputed, the request's own tokens added as they appear, a miss computed the normal way (Diego's idea; see the research section below) | 0.6% per token, about 0.2 ms, when every column of the pass hits | Bit-identical | Plain generation and speculation; coverage measured below |
 | Draft vocabulary of the 8,192 most frequent IDs plus the tokens of the context, with a fall back to the full step when misses climb | 1.2 ms per drafted token, 6% to 9% per cycle | Yes (it only changes the draft) | Where the head drafts |
 | Draft length and width from the head's own confidence | 3% to 8% on prose | Yes | Where the head drafts |
 | Two state buffers with deferred replay in place of the snapshot copy | 0.95 ms per pass, 2.5% to 3% | Bit-identical | Every speculative pass |
 | Measure, then remove, the gaps between dispatches and the host's round trips | Up to 1 to 1.4 ms per step | Yes | Every step |
 | Wide and shallow trees: the head's second choice as a sibling | 5% to 8% on hard prose, nothing on easy text | Yes | Hard text only |
 | The draft subset held in a CPU cluster's cache and scored with SME | Up to 0.1 ms per draft | Yes | After the draft vocabulary |
+
+## Research: precomputing what depends only on the token
+
+Diego's line, 2026-12-19: do not store the whole table, store the part that pays, and compute the rest the normal way. Everything here is to be evaluated; only the coverage count is measured.
+
+**The fact it rests on.** The first projection of the first layer (4,096 to 12,288 values, 53.5 MB of weights read per token) is applied to the normalized embedding of the token and to nothing else, so its result is a function of the token ID: 49 KB per token in 32-bit floats, 12.3 GB for the whole vocabulary of 248,320.
+
+**Coverage, measured** (offline count at 00:10; tokens ranked by frequency in two of the suite's prompts, one of code and one of prose, 100,000 IDs with 8,700 distinct tokens; share of the tokens of other texts found in the table):
+
+| Text not used for the ranking | 1,000 tokens (49 MB) | 2,000 (98 MB) | 5,000 (246 MB) | All 8,700 (428 MB) |
+| --- | ---: | ---: | ---: | ---: |
+| Prompt of code, 50,000 IDs | 65.8% | 71.0% | 79.0% | 82.6% |
+| Prompt of prose, 50,000 IDs | 72.4% | 80.6% | 89.6% | 94.6% |
+| Generated code (five outputs of 512 to 1,024 tokens) | 57% to 83% | 67% to 84% | 72% to 86% | 80% to 87% |
+| Generated prose (two outputs of 512 tokens) | 67% to 80% | 78% to 91% | 92% to 95% | 99% to 99.6% |
+
+A prompt of 50,000 IDs holds only 4,400 to 5,000 distinct tokens. A ranking beyond 8,700 tokens needs a larger corpus.
+
+**What bounds the gain.** A hit saves the read of 53.5 MB out of 8.43 GB, 0.6% of a plain step. A pass over several positions (speculation, two sequences) reads the matrix once for all its columns, so the read is saved only when every column hits; a partial hit saves that column's arithmetic. Coverage therefore matters more as passes widen: at 90% per column, eight columns all hit 43% of the time.
+
+**Variants to evaluate**, all exact, each falling back to the normal computation on a miss:
+
+1. **A fixed table of the N most frequent tokens,** built when the model loads or stored beside the weights, shared by all requests. N comes from the coverage curve and from what is left of the memory margin (1,000 tokens are 49 MB; the whole extra GiB would hold 20,000).
+2. **The request's own tokens added as they appear.** It picks up what a fixed table cannot know: the identifiers and names of this request. The two combine.
+3. **In the prefill, this projection once per distinct token, not once per position:** about ten times fewer columns for that one projection at 50,000 tokens, with no table kept.
+4. **The precomputed values kept in the token's embedding record** (Diego): one lookup that returns the embedding, its first-layer norm and the projection. Evaluate what the engine spends today on the lookup, the dequantization and the first norm; expected small.
+5. **The same question for the prediction head:** whether any of its projections applies to the token's embedding alone.
+6. **The other end, the vocabulary step:** 1.08 GB of the 8.43 GB read per token. The engine already bounds every row from its high bits and reads the low bits only for rows that can still reach the top (`vocab-prune`). To evaluate: bounds precomputed per block of rows so that whole blocks are skipped; scoring the frequent tokens and the context's tokens first to set the threshold early; and what sampling with top-k 20 needs from it.
+
+**First measurements when a coder is free:** the GPU time of that projection alone by number of columns (the 0.6% is arithmetic on bytes, not a timing); the coverage curve with a ranking from a larger corpus; the hit rate per pass, not per token, on the suite's outputs.
 
 ## To measure before building
 
