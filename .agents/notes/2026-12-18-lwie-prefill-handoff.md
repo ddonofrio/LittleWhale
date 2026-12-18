@@ -1,5 +1,7 @@
 # Hand off the LWIE prefill performance investigation
 
+For the latest published state, memory investigation, and machine handover, see the [current optimization handover](2026-12-18-lwie-optimization-handover.md). The results below are the earlier strict-FP32 baseline.
+
 ## Result
 
 The [opt-in hybrid prefill](../../inference/README.md#optional-hybrid-prefill-on-m5-pro) on the Mac mini M5 Pro reaches the first greedy token for the 3,000-ID Python fixture in **7.65 s**, versus **93.69 s** in the [original serial baseline](2026-12-18-batch-lwie-prefill.md). The published runtime is [6d45e42d](https://github.com/ddonofrio/LittleWhale/commit/6d45e42d1f833d092c0302a4a8f6091655619ac9). The stored OmniCoder Q8_0 and FP32 projection operands were preserved. Serial is still the default, and generation after the first token was not optimized in this investigation.
