@@ -40,7 +40,7 @@ int main(int argc, char** argv) {
     std::istringstream parser(raw);
     std::vector<llama_token> ids;
     for (llama_token t; parser>>t;) ids.push_back(t);
-    if (ids.size()!=3000) return 65;
+    if (ids.size()!=3000 && ids.size()!=6000) return 65;
     llama_backend_init();
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = 99;
@@ -48,7 +48,7 @@ int main(int argc, char** argv) {
     if (!model) return 66;
     Stats stats{std::string(argv[3]) == "fp32"};
     auto cp = llama_context_default_params();
-    cp.n_ctx=3100; cp.n_batch=2048; cp.n_ubatch=512; cp.n_threads=5; cp.n_threads_batch=5;
+    cp.n_ctx=static_cast<uint32_t>(ids.size())+100; cp.n_batch=2048; cp.n_ubatch=512; cp.n_threads=5; cp.n_threads_batch=5;
     cp.type_k=GGML_TYPE_F16; cp.type_v=GGML_TYPE_F16;
     cp.cb_eval=eval_cb; cp.cb_eval_user_data=&stats;
     auto ctx = llama_init_from_model(model,cp);
