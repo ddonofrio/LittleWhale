@@ -112,6 +112,7 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_prefill_tile_interleaved", "", 128),
     #[cfg(feature="prefill-blocked")]
     ("lwie_prefill_cache_live", "", 128),
+
 ];
 
 #[cfg(feature = "vocab-prune")]
@@ -181,6 +182,9 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::PrefillTileInterleaved => _standard_len + 15,
         #[cfg(feature="prefill-blocked")]
         Kernel::PrefillCacheLive => PIPELINE_SPECS.len()-1,
+        #[cfg(feature="prefill-fp16")]
+        Kernel::PrefillHalfWeight | Kernel::PrefillHalfProjection | Kernel::PrefillHalfInput =>
+            unreachable!("FP16 prefill uses a separate Metal library"),
         #[cfg(feature = "vocab-prune")]
         Kernel::VocabNorm => VOCAB_PIPELINE_BASE,
         #[cfg(feature = "vocab-prune")]
@@ -220,6 +224,10 @@ impl Drop for OwnedMetal {
 
 pub(crate) struct Pipelines {
     states: [OwnedMetal; PIPELINE_SPECS.len()],
+    #[cfg(feature="prefill-fp16")]
+    half: Option<[OwnedMetal;3]>,
+    #[cfg(feature="prefill-fp16")]
+    half_checked:bool,
 }
 
 impl Pipelines {
@@ -261,10 +269,53 @@ impl Pipelines {
             }
             states[index] = OwnedMetal(handle);
         }
-        Ok(Self { states })
+        Ok(Self {
+            states,
+            #[cfg(feature="prefill-fp16")]
+            half: None,
+            #[cfg(feature="prefill-fp16")]
+            half_checked:false,
+        })
     }
 
+    #[cfg(feature="prefill-fp16")]
+    unsafe fn compile_half(device: *const c_void) -> Option<[OwnedMetal;3]> {
+        // Metal TensorOps is optional. Do not make the baseline library
+        // depend on these headers, even when this Cargo feature is enabled.
+        let source=include_str!("prefill_half.metal");
+        let mut error=[0u8;1024];
+        let lib=OwnedMetal(unsafe {lwie_metal_library(device,source.as_ptr(),source.len(),error.as_mut_ptr(),error.len())});
+        if lib.0.is_null() {return None;}
+        let mut result=std::array::from_fn(|_|OwnedMetal(ptr::null()));
+        for (i,name) in ["lwie_prefill_half_weight","lwie_prefill_half_projection","lwie_prefill_half_input"].iter().enumerate() {
+            let pipeline=OwnedMetal(unsafe {
+                lwie_metal_pipeline(device,lib.0,name.as_ptr(),name.len(),128,error.as_mut_ptr(),error.len())
+            });
+            if pipeline.0.is_null() {return None;}
+            result[i]=pipeline;
+        }
+        Some(result)
+    }
+
+    #[cfg(feature="prefill-fp16")]
+    pub(crate) unsafe fn try_enable_half_prefill(&mut self,device:*const c_void) {
+        if !self.half_checked {
+            self.half=unsafe {Self::compile_half(device)};
+            self.half_checked=true;
+        }
+    }
+
+    #[cfg(feature="prefill-fp16")]
+    pub(crate) fn supports_half_prefill(&self)->bool { self.half.is_some() }
+
     fn get(&self, kernel: Kernel) -> *const c_void {
+        #[cfg(feature="prefill-fp16")]
+        if let Some(i)=match kernel {
+            Kernel::PrefillHalfWeight=>Some(0),
+            Kernel::PrefillHalfProjection=>Some(1),
+            Kernel::PrefillHalfInput=>Some(2),
+            _=>None,
+        } {return self.half.as_ref().map_or(ptr::null(),|p|p[i].0);}
         self.states[pipeline_index(kernel)].0
     }
 }

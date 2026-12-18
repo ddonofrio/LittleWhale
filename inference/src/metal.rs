@@ -121,6 +121,12 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     PrefillCacheLive,
     #[cfg(feature="prefill-hybrid")]
     PrefillTileInterleaved,
+    #[cfg(feature="prefill-fp16")]
+    PrefillHalfProjection,
+    #[cfg(feature="prefill-fp16")]
+    PrefillHalfWeight,
+    #[cfg(feature="prefill-fp16")]
+    PrefillHalfInput,
     #[cfg(feature="prefill-blocked")]
     PrefillAttentionPair,
     #[cfg(feature="prefill-blocked")]

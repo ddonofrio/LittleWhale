@@ -93,6 +93,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("lwie", "llama-probe", "model", "ids", "out"):
         parser.add_argument("--"+name, type=Path, required=True)
+    parser.add_argument("--lwie-prefill", choices=("hybrid", "fp16"), default="hybrid")
     args = parser.parse_args()
     with exclusive_run():
         run(args)
@@ -100,7 +101,7 @@ def main():
 
 def run(args):
     engine_names = {p.name for p in (args.lwie, args.lwie.resolve(), args.llama_probe, args.llama_probe.resolve())}
-    opts = dict(os.environ, LWIE_PREFILL="hybrid")
+    opts = dict(os.environ, LWIE_PREFILL=args.lwie_prefill)
     for flag in ("GGML_METAL_TENSOR_DISABLE", "GGML_METAL_TENSOR_ENABLE", "LWIE_KV_SHARING"):
         opts.pop(flag, None)
     ids = read_ids(args.ids)
@@ -137,7 +138,7 @@ def run(args):
             print(f"{i} {mode:7s} {result['ms']:.2f} ms, token {first}", flush=True)
         rows.append(row)
         (args.out / "partial.json").write_text(json.dumps(rows, indent=2)+"\n")
-    summary = dict(input_tokens=len(ids), first_id=first, runs=rows,
+    summary = dict(input_tokens=len(ids), first_id=first, runs=rows, lwie_prefill=args.lwie_prefill,
                    median_ms={mode: statistics.median(row[mode]["ms"] for row in rows) for mode in ORDERS[0]})
     (args.out / "summary.json").write_text(json.dumps(summary, indent=2)+"\n")
 

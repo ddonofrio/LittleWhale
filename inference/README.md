@@ -171,3 +171,14 @@ For example, prefix the batch command above with `LWIE_KV_SHARING=auto:1900` and
 Add `kv-fp16` to the Cargo feature list to store attention keys and values as binary16. The model weights stay Q8_0. The key is normalized and rotated before conversion; the attention kernels convert cached values to FP32 for the dot products, online softmax, and accumulation. Each K or V slot falls from 4,096 to 2,048 bytes. This does not change recurrent state storage.
 
 FP32 remains the default. `kv-fp16` works with both readers selected by `LWIE_KV_SHARING`. Since storing K/V in FP16 rounds the cache, do not assume identical output for every prompt. The `batch-verify` feature takes precedence and retains a FP32 cache for its diagnostics. See the [five-pair FP16 comparison](../.agents/notes/2026-12-17-add-lwie-fp16-kv-cache.md).
+
+### Optional FP16 prefill on M5 Pro
+
+Build with `prefill-fp16` (includes `prefill-hybrid`) and select
+`LWIE_PREFILL=fp16`. Eligible prompt projections stage temporary FP16
+operands and accumulate in FP32 on Metal TensorOps. This can change the
+logits. Stored Q8_0 weights and single-token generation are unchanged.
+`LWIE_PREFILL=hybrid` still uses strict FP32 and serial is the default.
+This explicit option requires Metal TensorOps and up to 120 MiB of
+temporary projection buffers in addition to the hybrid workspace. See the
+[measured comparison](../.agents/notes/2026-12-18-lwie-prefill-fp16.md).

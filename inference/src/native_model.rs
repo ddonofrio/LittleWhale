@@ -38,6 +38,8 @@ struct BlockedPrefill {
 }
 
 pub struct NativeModel {
+    #[cfg(feature="prefill-fp16")]
+    half_prefill:bool,
     #[cfg(feature="prefill-hybrid")]
     hybrid_enabled: bool,
     #[cfg(feature="prefill-hybrid")]
@@ -124,6 +126,8 @@ impl NativeModel {
 
         let handles = buffers.iter().map(|object| object.0).collect();
         let mut model = Self {
+            #[cfg(feature="prefill-fp16")]
+            half_prefill:false,
             #[cfg(feature="prefill-hybrid")]
             hybrid_enabled: false,
             #[cfg(feature="prefill-hybrid")]
@@ -182,7 +186,35 @@ impl NativeModel {
             }
             if enabled {self.set_blocked_prefill(true)?;}
             self.hybrid_enabled=enabled;
-            if !enabled {self.hybrid_dense=Vec::new();}
+            if !enabled {
+                self.hybrid_dense=Vec::new();
+                #[cfg(feature="prefill-fp16")]
+                {self.half_prefill=false;}
+            }
+        }
+        Ok(())
+    }
+
+    /// Enable explicit M5 Pro prefill with FP16 operands and FP32 accumulation.
+    /// The stored model and the steady-state decode path are unchanged.
+    pub fn set_fp16_prefill(&mut self,enabled:bool)->io::Result<()> {
+        #[cfg(not(feature="prefill-fp16"))]
+        if enabled {
+            return Err(io::Error::new(io::ErrorKind::Unsupported,"FP16 prefill requires the prefill-fp16 Cargo feature"));
+        }
+        #[cfg(feature="prefill-fp16")]
+        {
+            if enabled {
+                if !unsafe{lwie_metal_is_m5_pro(self.device.0)} {
+                    return Err(io::Error::new(io::ErrorKind::Unsupported,"FP16 prefill requires an M5 Pro"));
+                }
+                unsafe{self.pipelines.try_enable_half_prefill(self.device.0);}
+                if !self.pipelines.supports_half_prefill() {
+                    return Err(io::Error::new(io::ErrorKind::Unsupported,"FP16 prefill requires Metal TensorOps"));
+                }
+                self.set_hybrid_prefill(true)?;
+            }
+            self.half_prefill=enabled;
         }
         Ok(())
     }
@@ -1071,4 +1103,53 @@ mod blocked_prefill_checks {
         assert_eq!(model.handles.len(),base_handles);
     }
 
+}
+
+#[cfg(all(test, feature="prefill-fp16", not(feature="vocab-prune")))]
+mod fp16_prefill_checks {
+    use super::*;
+    use std::{env,fs::File,io::BufReader};
+
+    #[test]
+    #[ignore="loads the 9B model and requires exclusive GPU access"]
+    fn prefill_fp16_is_opt_in_and_preserves_fixture_first_ids() {
+        let f=File::open(env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0")).unwrap();
+        let size=f.metadata().unwrap().len();
+        let mut reader=BufReader::new(f);
+        let tokenizer=crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut reader,size).unwrap()).unwrap();
+        let ids=crate::text::encode(&tokenizer,include_str!("../tests/fixtures/python_decode_3000.py")).unwrap();
+        assert_eq!(ids.len(),3000);
+        let ids=ids.repeat(2);
+        let mut model=NativeModel::load(reader,size,6100).unwrap();
+        model.set_hybrid_prefill(true).unwrap();
+        assert!(!model.half_prefill);
+        let logits=|m:&mut NativeModel| {
+            buffer_bytes(&mut m.buffers,m.bindings.workspace.output().logits,VOCABULARY as usize*4)
+                .unwrap().chunks_exact(4).map(|p|f32::from_le_bytes(p.try_into().unwrap())).collect::<Vec<_>>()
+        };
+        for (start,n) in [(0,385),(17,1025),(0,3000),(0,6000)] {
+            let mut arm=|half:bool|{
+                model.set_fp16_prefill(false).unwrap();
+                model.reset().unwrap();
+                if start!=0 {model.greedy(&ids[..start]).unwrap();}
+                model.set_fp16_prefill(half).unwrap();
+                let first=model.greedy(&ids[start..start+n]).unwrap();
+                (first,logits(&mut model))
+            };
+            let (expected,base)=arm(false);
+            let (actual,candidate)=arm(true);
+            assert_eq!(expected,actual,"fixture first ID at {start}+{n}");
+            let mut squared=0.0f64;
+            let mut max=0.0f32;
+            for (a,b) in base.iter().zip(&candidate) {
+                let diff=(a-b).abs();
+                assert!(diff.is_finite());
+                squared+=f64::from(diff).powi(2);
+                max=max.max(diff);
+            }
+            println!("FP16_PREFILL n={n} offset={start} first={actual} rms={:.6} max={max:.6}",(squared/base.len() as f64).sqrt());
+        }
+        model.set_fp16_prefill(false).unwrap();
+        assert!(!model.half_prefill);
+    }
 }

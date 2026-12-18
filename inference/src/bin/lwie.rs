@@ -1,6 +1,6 @@
 use std::{io, process::ExitCode};
 
-const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|serial";
+const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial";
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use apple::run;
@@ -107,12 +107,13 @@ mod apple {
             Err(env::VarError::NotPresent) => None,
             Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
         };
-        let (blocked_prefill,hybrid_prefill)=match env::var("LWIE_PREFILL") {
-            Ok(raw) if raw=="blocked"=>(true,false),
-            Ok(raw) if raw=="hybrid"=>(true,true),
-            Ok(raw) if raw=="serial"=>(false,false),
-            Err(env::VarError::NotPresent)=>(false,false),
-            _=>return Err(io::Error::new(io::ErrorKind::InvalidInput,"LWIE_PREFILL must be blocked, hybrid, or serial")),
+        let (blocked_prefill,hybrid_prefill,fp16_prefill)=match env::var("LWIE_PREFILL") {
+            Ok(raw) if raw=="blocked"=>(true,false,false),
+            Ok(raw) if raw=="hybrid"=>(true,true,false),
+            Ok(raw) if raw=="fp16"=>(true,true,true),
+            Ok(raw) if raw=="serial"=>(false,false,false),
+            Err(env::VarError::NotPresent)=>(false,false,false),
+            _=>return Err(io::Error::new(io::ErrorKind::InvalidInput,"LWIE_PREFILL must be blocked, hybrid, fp16, or serial")),
         };
         let file = File::open(path)?;
         let len = file.metadata()?.len();
@@ -129,6 +130,7 @@ mod apple {
             if let Some(policy) = kv_sharing { model.set_kv_sharing(policy)?; }
             model.set_blocked_prefill(blocked_prefill)?;
             model.set_hybrid_prefill(hybrid_prefill)?;
+            model.set_fp16_prefill(fp16_prefill)?;
             eprintln!("load_ms={:.1}", loaded.elapsed().as_secs_f64()*1000.0);
             generate(&mut model, &tokenizer, &ids, max, true)
         } else {
@@ -136,6 +138,7 @@ mod apple {
             if let Some(policy) = kv_sharing { model.set_kv_sharing(policy)?; }
             model.set_blocked_prefill(blocked_prefill)?;
             model.set_hybrid_prefill(hybrid_prefill)?;
+            model.set_fp16_prefill(fp16_prefill)?;
             eprintln!("load_ms={:.1}; enter N TEXT, /exit to quit", loaded.elapsed().as_secs_f64()*1000.0);
             interactive(model, &tokenizer)
         }

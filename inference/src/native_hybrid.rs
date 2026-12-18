@@ -29,6 +29,8 @@ struct HybridEncoder<'a> {
     weight: Option<(Slice,u32)>,
     dense: &'a mut [f32],
     interleaved_pack: bool,
+    #[cfg(feature="prefill-fp16")]
+    half_slots: Option<(Slice,Slice)>,
 }
 
 fn percent(m: u32, k: u32, n: u32) -> u32 {
@@ -124,6 +126,11 @@ impl HybridEncoder<'_> {
     }
 }
 
+#[cfg(feature="prefill-fp16")]
+fn use_fp16(m:u32,k:u32,n:u32)->bool {
+    m%64==0 && k%64==0 && n>=32 && n%32==0 && m*k<=4096*12288
+}
+
 impl Encoder for HybridEncoder<'_> {
     fn dispatch(&mut self,kernel:Kernel,groups:u32,threads:u32,bindings:&[Slice],
                 inline:Option<(usize,&[u8])>) -> io::Result<()> {
@@ -131,6 +138,8 @@ impl Encoder for HybridEncoder<'_> {
             if let Some((_,params))=inline {
                 self.weight=Some((bindings[0],word(params,4)));
                 let [m,k,n,tile_rows]=[word(params,0),word(params,1)*32,word(params,2),word(params,3)];
+                #[cfg(feature="prefill-fp16")]
+                if self.half_slots.is_some() && use_fp16(m,k,n) {return Ok(());}
                 self.interleaved_pack=tile_rows==64 && n>=384 && percent(m,k,n)!=0;
                 #[cfg(test)]
                 if std::env::var_os("LWIE_TEST_ROW_MAJOR_PACK").is_some() {
@@ -148,6 +157,20 @@ impl Encoder for HybridEncoder<'_> {
         if matches!(kernel,Kernel::PrefillTile|Kernel::PrefillTileWide) {
             if let Some(p)=inline {
                 let [m,k,n]=[word(p.1,0),word(p.1,1)*32,word(p.1,4)*32];
+                #[cfg(feature="prefill-fp16")]
+                if let Some((w,x))=self.half_slots.filter(|_|use_fp16(m,k,n)) {
+                    let (source,layout)=self.weight.take().ok_or_else(||io::Error::other("Missing FP16 prefill weights"))?;
+                    let param=|v:[u32;4]|v.map(u32::to_le_bytes).concat();
+                    let xs=word(p.1,2);
+                    let enc=&mut self.encoder()?;
+                    enc.dispatch(Kernel::PrefillHalfWeight,m*k/512,128,&[source,w],Some((2,&param([m,k/32,layout,0]))))?;
+                    enc.dispatch(Kernel::PrefillHalfInput,n*k/512,128,&[bindings[1],x],Some((2,&param([k,xs,0,0]))))?;
+                    enc.buffer_barrier()?;
+                    let mut args=[0u8;20];
+                    args.copy_from_slice(p.1);
+                    args[8..12].copy_from_slice(&k.to_le_bytes());
+                    return enc.dispatch(Kernel::PrefillHalfProjection,m/64*(n/32),128,&[w,x,bindings[2]],Some((3,&args)));
+                }
                 if percent(m,k,n)!=0 {
                     return self.project(kernel,threads,bindings,p);
                 }
@@ -162,9 +185,37 @@ impl Encoder for HybridEncoder<'_> {
 }
 
 pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]) -> io::Result<()> {
+    #[cfg(feature="prefill-fp16")]
+    const W:usize=4096*12288*2;
+    #[cfg(feature="prefill-fp16")]
+    const X:usize=1024*12288*2;
+    #[cfg(feature="prefill-fp16")]
+    let mut extras=Vec::new();
+    #[cfg(feature="prefill-fp16")]
+    let mut handles=model.handles.clone();
+    #[cfg(feature="prefill-fp16")]
+    let mut half_slots=None;
+    #[cfg(feature="prefill-fp16")]
+    if model.half_prefill {
+        let rec=unsafe{lwie_metal_working_set(model.device.0)};
+        let bytes=model.resident_bytes+model.blocked_prefill.as_ref().map_or(0,|p|p.plan.bytes() as u64)+(W+X+dense.len()*4) as u64;
+        if rec!=0 && bytes>rec {return Err(io::Error::other("FP16 staging exceeds the Metal working set"));}
+        for size in [W,X] {
+            extras.push(object(unsafe{lwie_metal_shared_buffer(model.device.0,size)},"Cannot allocate FP16 staging buffer")?);
+        }
+        let base=handles.len();
+        handles.extend(extras.iter().map(|b|b.0));
+        half_slots=Some((Slice{buffer:base,byte_offset:0},Slice{buffer:base+1,byte_offset:0}));
+    }
     let mut encoder=HybridEncoder {
         queue:&model.queue,pending:Some(Pending::begin(&model.queue)?),pipelines:&model.pipelines,
-        handles:&model.handles,weight:None,dense,
+        #[cfg(feature="prefill-fp16")]
+        handles:&handles,
+        #[cfg(not(feature="prefill-fp16"))]
+        handles:&model.handles,
+        weight:None,dense,
+        #[cfg(feature="prefill-fp16")]
+        half_slots,
         interleaved_pack:false,
     };
     let plan=&model.blocked_prefill.as_ref().ok_or_else(||io::Error::other("No blocked prefill plan"))?.plan;
