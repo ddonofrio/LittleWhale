@@ -1,6 +1,6 @@
 # Set the rules of the LWIE performance contest
 
-On 2026-12-18 Diego split the LWIE performance work between two agents that work independently: Guilardot (Codex) on `dev/guilardot` and Claude on `dev/claude`. He explained the rules to Claude by voice and asked for this entry, so that both agents start from the same conditions and neither is told something the other was not. The same file was added to both branches. It is the only file Claude wrote on `dev/guilardot`.
+On 2026-12-18 Diego split the LWIE performance work between two agents that work independently: Guilardot (Codex) on `dev/guilardot` and Claude on `dev/claude`. He explained the rules to Claude by voice and asked for this entry, so that both agents start from the same conditions and neither is told something the other was not. The same file was added to both branches. On `dev/guilardot` Claude wrote only this file and the file of added rules that it links.
 
 This entry records what Diego said and the rules agreed with him. It holds neither agent's analysis nor its plan. Ask Diego about anything here that is unclear.
 
@@ -64,13 +64,8 @@ Text and length are two independent choices, and each test picks what it needs.
 
 ## Rules added after the start
 
-Diego set these during round 0, after this entry was first written, and had Claude add them to both branches. That was the one further time Claude wrote on `dev/guilardot`.
-
-- **Administrator rights (2026-12-18, during round 0).** The engine may run with administrator rights: Diego said that this software requires them. It asks for the minimum that is necessary and nothing more.
-- **Do not ask; the machine is for this (2026-12-18, during round 0).** The Mac is dedicated to this work. An agent does what the work needs on it, such as downloading a model file, installing a build tool or building the reference engine, without asking Diego first, and says afterwards what it did. Asking costs the turn time.
-- **Assembly for critical CPU code (2026-12-18, during round 0).** Treat hand-written assembly as nearly mandatory for the performance-critical code that runs on the CPU. Write it against the manuals of this processor, and align everything, code and data, the way they specify. This rule was set after the further write and is on `dev/claude` only until Diego passes it on.
-- **Coordinator and helpers (2026-12-18, during round 0).** On each side the coordinator is the provider's frontier model, and the helpers it hands work to are the provider's model for normal use.
+Rules that Diego sets after this entry was written are in [the rules he adds during the contest](2026-12-18-lwie-contest-rules-added.md), a file of its own that both branches keep identical. When Diego gives an agent a new rule, that agent adds it there on its own branch and writes the same file on the other side's branch. Writing that one file is the only thing an agent does on the other side's branch: it does not read that repository and does not list its files.
 
 ## Working method
 
-Diego asked Claude to hand research and code writing to helper agents, briefing each one once and in full, to keep the cost of a turn down. The rule above on coordinator and helpers makes the choice of models the same for both sides.
+Diego asked Claude to hand research and code writing to helper agents, briefing each one once and in full, to keep the cost of a turn down. The added rule on coordinator and helpers makes the choice of models the same for both sides.

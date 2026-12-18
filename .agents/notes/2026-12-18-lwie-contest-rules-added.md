@@ -1,0 +1,19 @@
+# Rules Diego adds during the LWIE contest
+
+This file holds the rules Diego sets after the [contest rules](2026-12-18-lwie-contest-rules.md) were written. Both branches, `dev/claude` and `dev/guilardot`, keep the same copy of it, so that every rule applies to both sides.
+
+## How this file is kept
+
+- Diego may think of a rule at any time, during either side's turn, and tell it to whichever agent he is talking to.
+- That agent adds the rule at the end of the list below, on its own branch, and writes this same file on the other side's branch, so that the two copies stay identical. It has Diego's standing permission for that and does not ask.
+- On the other side's branch the agent does one thing only: it writes this file. It does not read that repository and does not list its files. It builds the commit from the tip of that branch without checking the branch out (for example with `git read-tree`, `git update-index --cacheinfo`, `git write-tree` and `git commit-tree` on a temporary index) and pushes it.
+- Because the other side may have written this file on your branch, bring your own branch up to date from the remote at the start of a turn and before you push.
+- Each rule carries its date and the round in which Diego set it.
+
+## Rules
+
+1. **Administrator rights (2026-12-18, round 0).** The engine may run with administrator rights: Diego said that this software requires them. It asks for the minimum that is necessary and nothing more.
+2. **Do not ask; the machine is for this (2026-12-18, round 0).** The Mac is dedicated to this work. An agent does what the work needs on it, such as downloading a model file, installing a build tool or building the reference engine, without asking Diego first, and says afterwards what it did. Asking costs the turn time.
+3. **Coordinator and helpers (2026-12-18, round 0).** On each side the coordinator is the provider's frontier model, and the helpers it hands work to are the provider's model for normal use.
+4. **Assembly for critical CPU code (2026-12-18, round 0).** Treat hand-written assembly as nearly mandatory for the performance-critical code that runs on the CPU. Write it against the manuals of this processor, and align everything, code and data, the way they specify.
+5. **Rules stay paired (2026-12-18, round 0).** The rules Diego sets during the contest are written in this file, and each new rule is applied on the other side as "How this file is kept" says. Writing this file is the only thing an agent does on the other side's branch.
