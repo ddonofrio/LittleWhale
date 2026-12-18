@@ -1,6 +1,6 @@
 # Index of Claude's first turn, for the Judge
 
-Round 0, first turn: Claude, branch `dev/claude`, 2026-12-18, 11:00 to 19:00 Europe/Madrid. This page says what the turn claims, where each claim's evidence is, and what the evidence does not show. Each linked entry holds its own tables, conditions and commands. Figures are tokens per second of generation after the first token, on the Mac mini M5 Pro, against stock llama.cpp b13368 with the same model file.
+Round 0, first turn: Claude, branch `dev/claude`. The turn has two stretches: 2026-12-18 from 11:00 to 19:00 Europe/Madrid, and 10 more hours from 22:30, which Diego added (the [game log](../../inference/share/game-log.md) has the ruling). This page says what the turn claims, where each claim's evidence is, and what the evidence does not show. Each linked entry holds its own tables, conditions and commands. Figures are tokens per second of generation after the first token, on the Mac mini M5 Pro, against stock llama.cpp b13368 with the same model file.
 
 ## Claims and their evidence
 
@@ -15,6 +15,15 @@ Round 0, first turn: Claude, branch `dev/claude`, 2026-12-18, 11:00 to 19:00 Eur
 | 7 | llama.cpp with that same head is the fair reference, and it already passes 60 tokens/s on Python | 72 to 83 on the Python and code cases | [reference](2026-12-18-llama-draft-mtp-reference.md) | none |
 | 8 | With both engines using the head, LWIE was ahead in all 19 cells measured | by 3% to 68% | [head to head](2026-12-18-lwie-speculation-with-head-against-llama.md), [loop](2026-12-18-lwie-mtp-speculative-loop.md) | `dd0dc106bc` |
 
+### Second stretch of the turn (from 22:30 on 2026-12-18)
+
+Diego added 10 hours to this turn and, during them, changed the test conditions: every test now runs two requests in parallel, each with 50,000 tokens of context, with the model's recommended sampling and chat format. The figures in the table above were measured under the earlier conditions, one request with at most 3,000 tokens of context. Results of the second stretch are added here as they are verified.
+
+| # | Claim | Figure | Evidence | Code |
+| --- | --- | --- | --- | --- |
+| 9 | The idle CPU cores cannot read weights beside the GPU in plain generation, and a cache-resident working set costs the GPU nothing | each CPU GB/s costs the GPU 0.94 to 0.98 GB/s; a 6 MiB set reads at 518 GB/s under SME with no cost; a spinning helper answers in under 0.1 microseconds | [bus sharing](2026-12-18-lwie-cpu-gpu-bus-sharing.md) | `74b512bef9` |
+| 10 | A lossless, smaller weight format cannot pay for itself on this file | 7.671 bits of entropy per 8-bit weight: at most 4.1% to save | [weight entropy](2026-12-18-lwie-q8-weight-entropy.md) | `f8bbeb649b` |
+
 To repeat a figure, open its entry: each states the build features, the environment variables and the script. The runner is `inference/tests/benchmark_generation.py`; the README sections of [the engine](../../inference/README.md) describe each option.
 
 ## What the evidence does not show
@@ -25,7 +34,7 @@ To repeat a figure, open its entry: each states the build features, the environm
 - **The target of 60 tokens/s is not met on new prose:** 46 on the first 60 tokens of the Second Part passage, 43 to 47 before the repetition on the other two Don Quixote cases.
 - **Under a blocked prefill the head starts without the prompt,** which costs about 5% to 10% on those cases.
 - **Time to the first token at 3,000 IDs is still 2% to 3% behind llama.cpp.**
-- **The maintainer's idea of using the idle CPU cores was not tested.** It was set aside by arithmetic, not by measurement, against the measurement rules. No assembly was written.
+- **The maintainer's idea of using the idle CPU cores was not tested in the first 8 hours.** It was set aside by arithmetic, not by measurement, against the measurement rules. It was measured in the second stretch (claim 9), with the CPU loops in hand-written assembly; what the cores can usefully do within those limits is still to be built.
 - **The OmniCoder GGUF holds the base Qwen3.5-9B weights** (398 of 427 tensors byte-identical), so nothing here says anything about a fine-tune.
 
 ## Conduct of the turn
