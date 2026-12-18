@@ -13,3 +13,14 @@ Three alternating fresh process pairs per case compared the finished change with
 At 385 real positions the 28% branch is inactive; the observed timing was mixed. The separate prototype campaign gave paired improvements of 4.48% and 3.99% at 3,000 and 6,000, each in all three pairs. No campaigns were pooled. Each real pair preserved the full sampled output ID sequence and bytes.
 
 A dedicated test checked the recurrent history and state, live K/V, all first logits, and the next greedy token with FP16 and FP32 K/V at 385, 1,025, 3,000 and 6,000 positions. Local logs and timing pairs are under `.tmp/lwie-prefill-accelerate-ready/`; CPU slab calibration and the earlier layout comparisons are under `.tmp/lwie-prefill-accelerate-layout/`.
+
+## Comparison with llama.cpp after rebalancing
+
+The [reproducible runner](2026-12-18-lwie-prefill-benchmark-runner.md) measured the new runtime in three rotated fresh-process rounds per size against pinned llama.cpp b13368. The prompt IDs, Q8_0 GGUF and FP16 K/V were identical. Values are median times to first token, excluding load and tokenization.
+
+| Prompt IDs | LWIE FP32 | llama.cpp stock | llama.cpp FP32 Q8 projections | First ID |
+| ---: | ---: | ---: | ---: | ---: |
+| 3,000 | 7,648.20 ms | 2,737.78 ms | 7,601.62 ms | 727 |
+| 6,000 | 14,657.50 ms | 5,748.00 ms | 15,530.70 ms | 12,237 |
+
+For 3,000 IDs, LWIE was 0.6% slower by median than the matched-projection reference, winning one of the three rounds. For 6,000 it was 5.6% faster by median, winning all three rounds. Stock llama.cpp still finished about 2.8x and 2.6x sooner. Stock uses FP16 operands with FP32 accumulation for its Q8 tensor kernel; the diagnostic reference forces the FP32 projection route. The two comparisons are distinct. These runs were not pooled with the LWIE-only A/B above. Logs live under `.tmp/lwie-prefill-accelerate-ready/compare-{3000,6000}/`.
