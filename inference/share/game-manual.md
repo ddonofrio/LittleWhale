@@ -110,7 +110,7 @@ Text and length are two independent choices, and each test picks what it needs.
 - **The text sets how predictable the output is.** Don Quixote, in old Castilian, is the worst case: nothing can be guessed ahead, so both engines are compared like with like. A very well-trodden Python function, such as one that converts a string to upper case under a comment that says so, is the best case: what comes next is obvious.
 - **The test sets the length.** A worst case at 3,000 tokens of context uses Don Quixote at that length. The first Don Quixote test was short only because it was an early experiment.
 - **Report every figure with its text and its context length.**
-- **The window is 100,000 tokens, with two sequences in parallel.** This model is meant for coding locally and has a large window, so the tests are run with a context window of 100,000 tokens and with two sequences generating at the same time.
+- **Every test runs two requests in parallel, each with 50,000 tokens of context.** This model is meant for coding locally, with a large window and more than one request at a time, so that is the case to measure and to optimize. Design the set of tests first, run all of them once on the reference engine, and keep those results as the fixed reference for every later comparison.
 
 ## The shared directory
 
@@ -235,7 +235,7 @@ The rules were first written on 2026-12-18, before the first turn. These were ad
 13. 2026-12-18, round 0. The Spy and Judge roles, the Spy inboxes, the two-phase Spy review, point-based judging and the final round ("Spy protocol", "Judge and points", "Final round and publication").
 14. 2026-12-18, round 0. A round is two turns, and every round is scored, round 0 included ("Turns and rounds").
 15. 2026-12-18, round 0. A game log in the shared directory records what has happened and the state of play, with facts about the game only ("The shared directory").
-16. 2026-12-18, round 0. The tests use a context window of 100,000 tokens and two sequences in parallel ("Test texts").
+16. 2026-12-18, round 0. Every test runs two requests in parallel, each with 50,000 tokens of context; the set of tests is designed first and run once on the reference engine as the fixed reference ("Test texts").
 
 ## Tools installed on the machine
 
