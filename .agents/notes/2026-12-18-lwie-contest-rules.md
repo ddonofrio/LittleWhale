@@ -62,6 +62,14 @@ Text and length are two independent choices, and each test picks what it needs.
 - **The test sets the length.** A worst case at 3,000 tokens of context uses Don Quixote at that length. The first Don Quixote test was short only because it was an early experiment.
 - **Report every figure with its text and its context length.**
 
-## Working method on Claude's side
+## Rules added after the start
 
-Diego asked Claude to hand research and code writing to cheaper model agents, briefing each one once and in full, to keep the cost of a turn down. It is recorded here for completeness and binds only Claude.
+These were set after this entry was first written. They are on `dev/claude` only until Diego passes them on, because Claude does not write on `dev/guilardot` again.
+
+- **Administrator rights (2026-12-18, during round 0).** The engine may run with administrator rights: Diego said that this software requires them. It asks for the minimum that is necessary and nothing more.
+- **Do not ask; the machine is for this (2026-12-18, during round 0).** The Mac is dedicated to this work. An agent does what the work needs on it, such as downloading a model file, installing a build tool or building the reference engine, without asking Diego first, and says afterwards what it did. Asking costs the turn time.
+- **Coordinator and helpers (2026-12-18, during round 0).** On each side the coordinator is the provider's frontier model, and the helpers it hands work to are the provider's model for normal use.
+
+## Working method
+
+Diego asked Claude to hand research and code writing to helper agents, briefing each one once and in full, to keep the cost of a turn down. The rule above on coordinator and helpers makes the choice of models the same for both sides.
