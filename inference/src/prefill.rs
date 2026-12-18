@@ -20,6 +20,13 @@ const CHUNK_WIDTHS: [usize; 4] = [512, 64, 32, 4];
 pub(crate) const MIN_PROMPT: usize = 33;
 
 #[derive(Clone, Copy)]
+enum WeightLayout {
+    RowBlocks = 0,
+    SplitRows = 1,
+    DownTiles = 2,
+}
+
+#[derive(Clone, Copy)]
 struct Plane {
     slice: Slice,
     stride: usize,
@@ -86,16 +93,32 @@ impl Workspace {
 
     fn project(&self, e: &mut impl Encoder, weights: Slice, input: Plane, output: Plane,
                rows: usize, cols: usize) -> io::Result<()> {
+        self.project_layout(e,weights,input,output,rows,cols,WeightLayout::RowBlocks)
+    }
+
+    fn project_layout(&self,e:&mut impl Encoder, weights:Slice,input:Plane,output:Plane,
+                      rows:usize,cols:usize,layout:WeightLayout)->io::Result<()> {
         let p = params([rows as u32, (cols/32) as u32, input.stride as u32,
             output.stride as u32, (self.n/32) as u32]);
         if self.n == 4 {
+            #[cfg(feature = "ffn-down-tile")]
+            if matches!(layout,WeightLayout::DownTiles) {
+                for i in 0..self.n {
+                    e.dispatch(Kernel::FfnDownTile,(rows/16) as u32,128,
+                        &[weights,input.at(i),output.at(i)],None)?;
+                }
+                return e.buffer_barrier();
+            }
+            debug_assert!(matches!(layout,WeightLayout::RowBlocks));
             return e.dispatch(Kernel::Q8Four,(rows/4) as u32,128,
                 &[weights,input.slice,output.slice], Some((3,&p[..16])));
         }
         // Read ordinary Q8_0 and transpose its blocks and scales, preserving
         // their exact bytes. Keep the existing resident layout for generation.
+        let mut pack=p;
+        pack[16..20].copy_from_slice(&(layout as u32).to_le_bytes());
         e.dispatch(Kernel::PrefillPack,(rows/16*(cols/256)) as u32,128,
-            &[weights,self.packed],Some((2,&p)))?;
+            &[weights,self.packed],Some((2,&pack)))?;
         e.buffer_barrier()?;
         e.dispatch(Kernel::PrefillTile,(rows/32*(self.n/32)) as u32,128,
             &[self.packed,input.slice,output.slice],Some((3,&p)))?;
@@ -178,13 +201,15 @@ impl Workspace {
                 e.dispatch(Kernel::FfnFour,(INTERMEDIATE/4) as u32,128,
                     &[layer.ffn_gate,layer.ffn_up,self.norm.slice,self.activated.slice],Some((4,&p[..16])))?;
             } else {
-                self.project(e,layer.ffn_gate,self.norm,self.gate,INTERMEDIATE,HIDDEN)?;
-                self.project(e,layer.ffn_up,self.norm,self.up,INTERMEDIATE,HIDDEN)?;
+                let layout=if cfg!(feature="split-ffn") {WeightLayout::SplitRows} else {WeightLayout::RowBlocks};
+                self.project_layout(e,layer.ffn_gate,self.norm,self.gate,INTERMEDIATE,HIDDEN,layout)?;
+                self.project_layout(e,layer.ffn_up,self.norm,self.up,INTERMEDIATE,HIDDEN,layout)?;
                 e.dispatch(Kernel::PrefillActivate,(INTERMEDIATE*self.n/128) as u32,128,
                     &[self.gate.slice,self.up.slice,self.activated.slice],None)?;
             }
             e.buffer_barrier()?;
-            self.project(e,layer.ffn_down,self.activated,self.projected,HIDDEN,INTERMEDIATE)?;
+            let layout=if cfg!(all(feature="ffn-down-tile",not(feature="batch-verify"))) {WeightLayout::DownTiles} else {WeightLayout::RowBlocks};
+            self.project_layout(e,layer.ffn_down,self.activated,self.projected,HIDDEN,INTERMEDIATE,layout)?;
             e.buffer_barrier()?;
             let next_norm=b.layers().get(index+1).map_or(b.output_norm,|l|l.norm);
             self.normalize(e,Some(self.projected),next_norm)?;

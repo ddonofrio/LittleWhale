@@ -85,8 +85,8 @@ The feature reuses one scratch buffer for the positions in a block and one
 packed projection matrix at a time. Q8_0 weight bytes are unchanged; batched
 projections sum in a different FP32 order, so results are not promised to be
 bit-for-bit identical to the serial path. Prompts below 33 tokens use the
-serial path. Blocked prefill currently requires ordinary Q8_0 FFN layout:
-do not combine it with `split-ffn` or `ffn-down-tile`.
+serial path. Blocked prefill also reads FFN weights stored by `split-ffn` and
+`ffn-down-tile` without changing the resident layouts used by generation.
 
 The [prefill experiment log](../.agents/notes/2026-12-18-batch-lwie-prefill.md)
 describes the benchmarks and numerical checks. Compare `first_token_ms`

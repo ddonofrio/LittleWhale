@@ -142,11 +142,6 @@ impl NativeModel {
         }
         #[cfg(feature = "prefill-blocked")]
         {
-            if enabled && (cfg!(feature = "split-ffn") ||
-                cfg!(all(feature = "ffn-down-tile", not(feature = "batch-verify")))) {
-                return Err(io::Error::new(io::ErrorKind::Unsupported,
-                    "Blocked prefill currently requires ordinary Q8_0 FFN weights"));
-            }
             self.prefill_enabled=enabled;
             if !enabled && self.blocked_prefill.take().is_some() {self.handles.pop();}
         }
@@ -671,8 +666,7 @@ mod decode_noise {
 }
 
 
-#[cfg(all(test, feature = "prefill-blocked", not(feature = "split-ffn"),
-          not(all(feature = "ffn-down-tile", not(feature = "batch-verify")))))]
+#[cfg(all(test, feature = "prefill-blocked", any(not(feature = "vocab-prune"), feature = "batch-verify")))]
 mod blocked_prefill_checks {
     use super::*;
     use std::{env,fs::File,io::BufReader};

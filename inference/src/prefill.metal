@@ -310,9 +310,19 @@ kernel void lwie_prefill_pack(device const uchar *src [[buffer(0)]],device uchar
  threadgroup ushort scales[R*B];
  const uint bx=group%(p.blocks/B)*B, ry=group/(p.blocks/B)*R;
  const uint r0=ti/B,b0=ti%B;
- device const uchar *in=src+((ry+r0)*p.blocks+bx+b0)*34;
- scales[ti]=ushort(ushort(in[0])|(ushort(in[1])<<8));
- device const packed_uchar4 *block=(device const packed_uchar4 *)(in+2);
+ // The final pack parameter describes the *source* layout.
+ const uint row=ry+r0, col=bx+b0, layout=p.positionTiles;
+ const uint index=layout==2 ? (row/4*p.blocks+col)*4+row%4 : row*p.blocks+col;
+ device const packed_uchar4 *block;
+ if(layout==0){
+   device const uchar *in=src+index*34;
+   scales[ti]=ushort(ushort(in[0])|(ushort(in[1])<<8));
+   block=(device const packed_uchar4 *)(in+2);
+ } else {
+   const device ushort *source_scales=(device const ushort *)(src+p.rows*p.blocks*32);
+   scales[ti]=source_scales[index];
+   block=(device const packed_uchar4 *)(src+index*32);
+ }
  for(uint i=0;i<8;i++) chunks[ti*8+i]=block[i];
  threadgroup_barrier(mem_flags::mem_threadgroup);
  const uint r=ti%R, b=ti/R;
