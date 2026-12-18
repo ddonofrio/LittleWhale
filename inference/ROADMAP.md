@@ -1,0 +1,132 @@
+# LWIE roadmap, Claude's side
+
+Updated 2026-12-19 at 00:10 Europe/Madrid. Branch `dev/claude`.
+
+This file holds the whole plan of Claude's side of the contest: the target, where the engine stands, what is being built, what comes next and what was ruled out. It exists so that the work can be resumed from the repository alone after an interruption. The rules of the contest are in the [game manual](share/game-manual.md), the events in the [game log](share/game-log.md), and the verified results of the turn in the [index for the Judge](../.agents/notes/2026-12-18-lwie-claude-first-turn-index.md).
+
+Every figure below says what it is: **measured**, **predicted** (from measured coefficients, not run) or **estimated** (from a study, not measured here).
+
+## Resuming after an interruption
+
+- **The clock.** Claude's turn of round 0 ends at 08:30 on 2026-12-19. Codex then plays two turns in a row, and Claude plays its turn of round 1.
+- **What is safe.** Everything committed on `dev/claude` is pushed to `origin`. Reports, dumps, models and builds are under `.build/lwie/` in this worktree: on disk only, not in the repository.
+- **What is not committed.** Each coder works in its own worktree under `.claude/worktrees/agent-<id>/` of the main checkout, on the branch `worktree-agent-<id>`; the table under "In progress" names them. Uncommitted work survives there. A coder's session does not survive: brief a new one with its worktree, its report so far and this file.
+- **Briefing a coder.** `.build/lwie/CONTEXT.md` is the shared context every coder reads first. All research and code is done by helper agents on the provider's everyday model, each briefed once and in full; the coordinator plans, reviews, merges and measures.
+- **The machine.** One heavy job at a time: every compile, test and measurement runs as `lockf -k .build/lwie/machine.lock <command>`.
+- **Merging a coder's work.** Cherry-pick its commits onto `dev/claude`, run the unit suites and `node --test engine/scripts/links.test.mjs engine/scripts/readme-tree.test.mjs`, check that the engine still returns the reference engine's tokens, then push.
+- **The other side.** Never read `dev/codex` outside `inference/share/`. A change under `inference/share/` is mirrored to `dev/codex` with the commands in the game manual.
+
+## Target and test conditions
+
+- **Target.** The same tokens as stock llama.cpp b13368 with the original Q8_0 file, faster: 60 tokens per second of generation was the figure Diego named, and prompt processing in the reference engine's time or less.
+- **Conditions, set on 2026-12-18.** Every test runs two requests in parallel, each with 50,000 tokens of context, with the sampling parameters and the chat format the model's authors recommend, the same on both engines. Requests that write a file come with a `write_file` tool.
+- **The three tests.** New code (a complete game as one HTML file), a text the model knows by heart (the GPL license into `LICENSE.md`), and prose that is hard to predict (Don Quixote as context, with a request for a summary).
+- **Recommended setting used.** Temperature 0.6, top-p 0.95, top-k 20, min-p 0, no presence or repetition penalty, thinking on (the chat template's default), no system prompt.
+- **Directions for the search.** Think outside the usual: state each stage as a problem and look for its best solution in any field. Apply each gain only where it helps. Add up the small gains. Try an idea's smaller version before discarding it. Hand-written assembly for critical CPU code.
+
+## Where the engine stands
+
+### Measured under the earlier conditions (one request, at most 3,000 tokens of context)
+
+| Piece | Result |
+| --- | --- |
+| Plain generation | 30.2 ms per token at short context; bound by the memory bus (8.43 GB of weights read per token at 286 to 297 GB/s of about 300) |
+| Chunked attention reader | 5.6 ms less per token at 3,000 tokens of context; LWIE 2.7% to 3.8% ahead of llama.cpp in plain generation |
+| Exact passes over several positions | One pass over 2, 4 and 8 positions costs 1.06, about 1.1 and about 1.6 single steps, each column bit-identical |
+| Speculation with the model's own prediction head and suffix lookup | 43 to 138 tokens per second depending on the text; ahead of llama.cpp with the same head in all 19 measured cells, by 3% to 68%; output equal to plain greedy in all 57 runs |
+| Lazy catch-up of the head | 2.09% on code edits |
+| Time to the first token at 3,000 tokens | 2% to 3% behind llama.cpp |
+
+Caveats on these figures are in the index for the Judge: the two engines' clocks differ, margins of 3% to 4% are ties, and llama.cpp's own lookup speculation was not measured.
+
+### Measured, with a negative result
+
+| Route | Result |
+| --- | --- |
+| CPU cores reading weights beside the GPU | No spare bus: each GB/s read by a CPU core costs the GPU 0.94 to 0.98 GB/s. A working set that stays in a core cluster's cache (6 MiB) is read at 518 GB/s at no cost to the GPU, and a spinning helper thread answers in under 0.1 microseconds |
+| A smaller lossless weight format | The 8-bit weights carry 7.671 bits of entropy: at most 4.1% to save |
+| Drafting at the tail of a pass | The second submission costs about 0.2 ms; left out |
+
+### The reference engine under the new conditions (measured so far)
+
+| What | llama.cpp b13368 |
+| --- | --- |
+| Processing two prompts of 50,000 IDs together | **125.8 s** to both first tokens, 795 tokens per second; a batch of 2,048 IDs grows from 1.79 s to 2.92 s as the context grows |
+| Memory at that size | weights 9,076 MiB, keys and values 3,200 MiB, recurrent state 100 MiB, compute 649 MiB |
+| Generation, rehearsal with prompts of 2,000 IDs | 28.2 tokens per second per request with two requests, 31.7 alone |
+| Its speculation with two requests (server, prediction head, drafts of 4), prompts of 2,000 IDs | **52.2 and 52.8 tokens per second per request**, acceptance 79% and 81%, same greedy tokens |
+
+The reference engine does speculate for two parallel requests. The bar for generation is therefore its speculative figure, to be measured at 50,000 tokens.
+
+### LWIE under the new conditions (predicted, nothing run yet)
+
+- **Prompt processing:** about 3.5 minutes per prompt of 50,000 tokens, about 80% of it in the prefill's attention. Against 125.8 s for both prompts on the reference engine, this is the largest gap in the contest, by a factor of about three.
+- **Generation:** one pass that advances both sequences in 44 to 55 ms, so 36 to 45 tokens per second in all, with a floor of 41 ms (11.7 GB read per pass: 8.43 GB of weights shared, 1.64 GB of keys and values per sequence).
+- **Memory:** about 13.9 GB for the engine, under the machine's wired limit of 19.48 GB.
+
+## In progress
+
+Launched on the night of 2026-12-18. "Worktree" is the directory under `.claude/worktrees/` of the main checkout; "own" is this worktree.
+
+| # | Piece | What done looks like | Worktree | Report in `.build/lwie/reports/` | State at 00:10 |
+| --- | --- | --- | --- | --- | --- |
+| T8 | The suite of two requests of 50,000 tokens, and its reference | `inference/tests/suite50k/` with the prompts, the runner and the reference engine's figures for every test and setting, kept as the fixed reference in `.build/lwie/suite50k/reference.json` | own (uncommitted) | `T8-suite-and-reference.md` | Suite built, 23 tests pass, first full processing time measured, generation runs under way |
+| T9 | Sampling and the chat format in LWIE | Feature `sampling`: temperature, top-k, top-p, min-p, penalties and seed with llama.cpp's definitions and order; sampling under speculation that returns the tokens of plain sampled generation; the model's chat format with tool declarations | `agent-af9e54243f90dc53c` | `T9-sampling-and-chat-format.md` | Writing code |
+| T7 | A capacity of 51,200 positions, and where the time goes at long context | The capacity as a run-time setting; prompt processing attributed by stage at 8,000, 16,000, 32,000 and 50,000 IDs; one generated token attributed at 50,000 | `agent-ad36265657a147421` | `T7-prefill-gap.md` | Capacity committed there as `3e25246682`, to be merged; attribution under way |
+| T10 | Two sequences in one pass | Feature `sequences`: per-sequence workspace and state, a pass that reads the weights once for both, a console mode with two prompts; each sequence returns its own greedy tokens | `agent-a79505c2181e0c71c` | `T10-two-sequences.md` | Writing code |
+| T11 | The prefill's attention as block products | Each chunk of cached keys and values read once per block of queries, on the GPU's matrix hardware, with a run-time switch for the old kernel; time to the first token before and after | `agent-a1ac8581b92612fe8` | `T11-prefill-block-attention.md` | Writing code |
+| T12 | Compression of the cached keys and values | Diego's route: lossless first. How compressible this model's cache is, the best exact scheme with a decoder at the reader's speed, and memory, latency and parity against the baseline; the lossy references (KIVI, KVQuant, AsymKV) as a marked aside | `agent-ade18c8abd64ab501` | `T12-kv-cache-compression.md` | Reading the references |
+| T3 | The blocked prefill feeds the prediction head | The prompt's last hidden states handed to the head from the three blocked paths, so that the head needs no catch-up after a prompt | `agent-a9ed5cd86e7b8cd24` | `T3-prefill-feeds-the-head.md` | Committed there as `9fc790eb33`, measuring |
+| T6 | Probe of the GPU's integer matrix hardware | Operand types and rates of the Metal tensor operations at the engine's shapes, and whether exact wide passes can use them | own (uncommitted, `inference/tests/microbench/imm*`) | `T6-gpu-integer-matrix.md` | Types measured: integer products are 8-bit only into 32-bit sums; rates under way |
+
+Finished and read: `R5-cross-field-ideas.md` (ideas from other fields, ranked) and `R6-four-sequences-design.md` (the design T10 builds).
+
+## Next, in order
+
+1. **Merge the capacity** (`3e25246682`) and pass it to the coders who need 50,000 positions (T10, T11, T12).
+2. **Commit the suite and the reference** when T8 finishes, with its log entry.
+3. **Merge sampling and chat format, two sequences, and the prefill feeding the head.** All three touch the console and the model's host code: merge one at a time, with the unit suites and the token checks after each.
+4. **Run LWIE on the suite** as the second engine: first as it is (the two requests one after the other), then with two sequences in one pass. Record both next to the reference.
+5. **Bring prompt processing to the reference engine's time or less.** From T7's attribution and T11's kernel: the attention first, then the projections (estimated at 42 s per prompt at the measured prefill rate), then whatever the attribution shows next. Diego named this as the place with the most to gain.
+6. **Generation at 50,000 tokens.** A reader of the cache at the bus rate (it reads at 144 GB/s, half the bus); the compressed cache if T12 finds a scheme that pays; speculation for two sequences with the head, with the cost table of a pass as a function of the context length and the columns of a pass given to the sequence that gains most.
+7. **The small gains** below, each measured where it applies and switched on only there.
+8. **Close the turn** from 07:45: everything verified committed and pushed, the index for the Judge and this file brought up to date, the twins checked, a summary for Diego with the tools proposed for sharing, and no agent or process left running at 08:30.
+
+## Small gains queued
+
+Each waits for the coders who are changing the same files. Gains are estimates until measured.
+
+| Gain | Estimate | Exact | Where it applies |
+| --- | --- | --- | --- |
+| Per-request table of the first layer's projections: computed the first time a token appears, reused after (Diego's question: a tenth of the 12.3 GB table instead of all of it) | 0.6% per token, about 0.2 ms; about 250 MB for a prompt of 50,000 tokens | Bit-identical | Plain generation and speculation; 82% to 100% of generated tokens are already in the context |
+| Draft vocabulary of the 8,192 most frequent IDs plus the tokens of the context, with a fall back to the full step when misses climb | 1.2 ms per drafted token, 6% to 9% per cycle | Yes (it only changes the draft) | Where the head drafts |
+| Draft length and width from the head's own confidence | 3% to 8% on prose | Yes | Where the head drafts |
+| Two state buffers with deferred replay in place of the snapshot copy | 0.95 ms per pass, 2.5% to 3% | Bit-identical | Every speculative pass |
+| Measure, then remove, the gaps between dispatches and the host's round trips | Up to 1 to 1.4 ms per step | Yes | Every step |
+| Wide and shallow trees: the head's second choice as a sibling | 5% to 8% on hard prose, nothing on easy text | Yes | Hard text only |
+| The draft subset held in a CPU cluster's cache and scored with SME | Up to 0.1 ms per draft | Yes | After the draft vocabulary |
+
+## To measure before building
+
+- **The tail of the attention at 50,000 tokens.** Dump the scores and count, per key/value head, the positions that fall below the maximum minus 27.4 nats, where skipping changes nothing beyond rounding. It decides three ideas: reading values only where the weight matters, keys stored as a high and a low byte plane with a bound from the high plane, and skipping whole pages with per-page bounds. The study expects little on this model (normalized queries and keys bound the scores, and the output gate flattens the softmax): a measurement of two to three hours.
+- **Whether the two requests of a test share a prefix.** If they do, one prefill and one shared read of the common part serve both.
+- **Exact wide passes on the integer matrix hardware.** The weights are already 8-bit integers, so only the activations need to be split into 8-bit limbs; T6 measures the rates. Estimated: a pass of 8 positions for 1.05 to 1.15 steps instead of 1.6, exact but not bit-identical to today's chain.
+- **The exponents of the cached keys.** Part of T12.
+
+## Not pursued
+
+- **The whole table of the first layer's projections:** 12.3 GB. Its per-request form is queued above.
+- **Lossless coding of the weights:** at most 4.1%, measured.
+- **CPU cores sharing the weight read with the GPU:** measured, no spare bus. The cores remain free for work that fits their caches: the draft subset, the proposers, tree siblings.
+- **Lossy compression of the cache** (2-bit values, quantized keys): outside the quality rule; measured only for information, in T12.
+
+## Open points for Diego
+
+1. **The memory margin at 50,000 tokens.** The rule of 10% more memory cannot hold when the cache alone is 1.6 GB per request. Working default: compare with llama.cpp on the same test and keep LWIE's extra within 1 GiB.
+2. **The price of a foul.** "A whole round": recorded as one turn (8 points); it could mean two turns.
+3. **The lazy catch-up commit** made during the exceptional allowance of the first stretch: whether it counts.
+4. **Four requests at once** was mentioned as a later topic; the tests use two.
+
+## Proposed for sharing at the closing talk
+
+The suite of two requests with its fixed reference, the microbenchmark probes of the bus and the caches, the weight entropy script, and the probe of the integer matrix hardware.

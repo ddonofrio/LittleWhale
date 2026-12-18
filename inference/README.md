@@ -389,3 +389,5 @@ checks that the lazy catch-up, with the ring's bound forced, leaves the head's
 cache and drafts as the eager one does. See the [lazy catch-up log
 entry](../.agents/notes/2026-12-18-lwie-lazy-catch-up-and-tail-draft.md), which
 also says why drafting at the tail of the pass was left out.
+
+The [roadmap](ROADMAP.md) holds the plan of the contest side that works on this branch: the target, what is being built, what comes next and what was ruled out. Read it to resume the work after an interruption.
