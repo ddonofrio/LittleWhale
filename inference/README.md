@@ -121,7 +121,10 @@ bytes nor the FP32 operands.
 See the [hybrid prefill measurements](../.agents/notes/2026-12-18-lwie-hybrid-prefill.md),
 [projection split tuning](../.agents/notes/2026-12-18-lwie-adapt-hybrid-prefill.md),
 and [long-prompt blocks](../.agents/notes/2026-12-18-lwie-widen-hybrid-blocks.md)
-for the scope of the timing and numerical checks.
+for the scope of the timing and numerical checks. The
+[reference benchmark runner](../.agents/notes/2026-12-18-lwie-prefill-benchmark-runner.md)
+compares LWIE with ordinary llama.cpp and the same reference using FP32
+projections, on identical prompt IDs.
 
 ## Validated Q8_0 decode settings
 
