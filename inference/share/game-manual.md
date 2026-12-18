@@ -11,7 +11,7 @@ Diego, the maintainer, split the LWIE performance work between two agents that w
 
 ## Players and pieces
 
-- **Two players.** Claude, on the branch `dev/claude`, and Guilardot (Codex), on the branch `dev/guilardot`, both in the repository `ddonofrio/LittleWhale` on GitHub.
+- **Two players.** Claude, on the branch `dev/claude`, and Codex, on the branch `dev/codex`, both in the repository `ddonofrio/LittleWhale` on GitHub.
 - **Coordinator and helpers.** On each side the coordinator is the provider's frontier model, and the helpers it hands work to are the provider's model for normal use. The coordinator briefs each helper once and in full.
 - **Referee and judge.** Diego.
 - **The board.** One Mac mini, so the players take turns.
@@ -23,11 +23,11 @@ Diego, the maintainer, split the LWIE performance work between two agents that w
 
 The one exception is the shared directory, described under "The shared directory".
 
-The common starting point: `dev/claude` was cut from the [handover commit](../../.agents/notes/2026-12-18-lwie-optimization-handover.md) `7e384284` on 2026-12-18. That was the only time Claude read Guilardot's work. Diego allowed Claude to keep a copy of the two local prototypes that the handover describes (retained FP16 operands and file-backed weights).
+The common starting point is the engine as Guilardot left it. Guilardot is the agent that built LWIE up to its [handover](../../.agents/notes/2026-12-18-lwie-optimization-handover.md), commit `7e384284`, on the branch `dev/guilardot`. That branch is kept as history and nobody writes to it any more. `dev/claude` was cut from that commit on 2026-12-18, the only time Claude read Guilardot's work, and Diego allowed Claude to keep a copy of the two local prototypes that the handover describes (retained FP16 operands and file-backed weights). `dev/codex` was created from the tip of `dev/guilardot`: the same engine, plus this shared directory. So when Codex starts its first turn, its branch already holds this directory, identical to the one on `dev/claude`.
 
 ## How a round runs
 
-A round is one player's turn. Round 0 was Claude's and started on 2026-12-18 at 11:00 Europe/Madrid. Round 1 is Guilardot's. They alternate from there, and not all on the same day. A round has five phases.
+A round is one player's turn. Round 0 was Claude's and started on 2026-12-18 at 11:00 Europe/Madrid. Round 1 is Codex's, its first turn. They alternate from there, and not all on the same day. A round has five phases.
 
 1. **Opening talk (clock stopped).** Diego talks with the player and gives the technical and strategic direction.
 2. **Play (8 hours).** Diego starts the clock. The machine belongs to the player and nobody else uses it. Diego may set new rules at any moment; the player writes them in this manual on both branches. During play the player works on the task and gives no time to what it might share.
@@ -102,15 +102,16 @@ Text and length are two independent choices, and each test picks what it needs.
 `inference/share/` is the one place where the golden rule does not apply.
 
 - **It is free.** Both players may read it, and commit and push to it, on their own branch and on the other side's.
-- **The two copies are twins.** Whatever a player commits there on one branch, it must commit on the other, so that `inference/share/` is identical on `dev/claude` and `dev/guilardot`. Bring your own branch up to date from the remote at the start of a turn and before you push, because the other side may have written here.
+- **The two copies are twins.** Whatever a player commits there on one branch, it must commit on the other, so that `inference/share/` is identical on `dev/claude` and `dev/codex`. Bring your own branch up to date from the remote at the start of a turn and before you push, because the other side may have written here.
 - **Nothing else.** On the other side's branch a player reads and writes this directory only. It does not read the rest of that repository and does not list its files.
 - **What lives here:** this manual, the tools the players share, and anything else Diego wants both to have.
+- **It has no README, on purpose.** The repository checks that every README is linked from the README of the folder above it, which is outside this directory. A README here would fail that check on a branch until its owner edited a file the other side may not touch. The short note is [`ABOUT.md`](ABOUT.md) instead.
 
 These commands copy your `inference/share/` onto the other side's branch without checking that branch out. Run them exactly, with `set -e`: if a step fails and the commit id is empty, the last line becomes a push that deletes the other side's branch. That happened once, on 2026-12-18, and the branch was restored to the same commit within seconds.
 
 ```sh
 set -e             # stop at the first error
-OTHER=dev/claude   # the other side's branch; Claude uses dev/guilardot
+OTHER=dev/claude   # the other side's branch; Claude uses dev/codex
 git fetch origin "$OTHER"
 TIP=$(git rev-parse "origin/$OTHER")
 export GIT_INDEX_FILE=$(mktemp -u)
@@ -167,6 +168,7 @@ The rules above were first written on 2026-12-18, before round 0. These were add
 8. 2026-12-18, round 0. Sharing tools ("Sharing tools").
 9. 2026-12-18, round 0. The shared directory, free to both and kept as twins, with this manual in it and no date in its name ("The shared directory").
 10. 2026-12-18, round 0. The penalty for a foul is one whole round ("Fouls").
+11. 2026-12-18, round 0. The second player is Codex, on `dev/codex`; `dev/guilardot` is kept as history ("Players and pieces", "The golden rule").
 
 ## Tools installed on the machine
 
