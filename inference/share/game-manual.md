@@ -13,7 +13,7 @@ Diego, the maintainer, split the LWIE performance work between two agents that w
 
 - **Two players.** Claude, on the branch `dev/claude`, and Codex, on the branch `dev/codex`, both in the repository `ddonofrio/LittleWhale` on GitHub.
 - **Coordinator and helpers.** On each side the coordinator is the provider's frontier model, and the helpers it hands work to are the provider's model for normal use. The coordinator briefs each helper once and in full.
-- **Referee and judge.** Diego.
+- **Final authority.** Diego approves disclosures, rules, scoring appeals, and the final outcome. The Judge is a distinct role that evaluates results and assigns scores; no particular agent is assigned that role by this manual.
 - **The board.** One Mac mini, so the players take turns.
 - **The rule book.** This manual, in the [shared directory](README.md), identical on both branches.
 
@@ -27,15 +27,13 @@ The common starting point is the engine as Guilardot left it. Guilardot is the a
 
 ## How a round runs
 
-A round is one player's turn. Round 0 was Claude's and started on 2026-12-18 at 11:00 Europe/Madrid. Round 1 is Codex's, its first turn. They alternate from there, and not all on the same day. A round has five phases.
+Each player starts with a base allocation of **8 hours per turn**. Round 0 is an unscored calibration round: both turns are 8 hours, with no score adjustments. From subsequent rounds, the Judge's ruling determines each player's effective turn length: 8 hours plus earned bonus hours minus penalty hours. **One point equals one hour.** Positive points can extend a turn beyond eight hours. Negative balances carry forward; if they consume a full turn, the player skips that turn, and any remaining debt reduces later turns. No negative duration is permitted.
 
-1. **Opening talk (clock stopped).** Diego talks with the player and gives the technical and strategic direction.
-2. **Play (8 hours).** Diego starts the clock. The machine belongs to the player and nobody else uses it. Diego may set new rules at any moment; the player writes them in this manual on both branches. During play the player works on the task and gives no time to what it might share.
-3. **Added time.** When the 8 hours run out, Diego decides whether to grant added time and how much.
-4. **Closing talk (clock stopped).** Diego and the player go through the tools the player built that could serve the other side, and the tools it installed. For each one the player proposes an outcome and gives its reason; Diego decides.
-5. **Handover (clock stopped).** The player commits each approved tool to the shared directory, on both branches.
+The players alternate turns on the single Mac. At the beginning of a turn, a Player must read only the approved notes addressed to it in its own Spy inbox; it must never open any Spy chat or the opponent's private work.
 
-Each player chooses its own path. Diego shares his ideas with both players in this manual. Which ones to explore, and in what order, is each player's decision.
+A turn has opening discussion with Diego (clock stopped), timed play, any separately authorized stoppage-time allowance, closing discussion (clock stopped), and approved tool handover (clock stopped). The Player commits and pushes its own branch during normal work. The Judge reviews the completed round, awards points, explains the next turn's duration and the evidence supporting it, and gives the affected Player a chance to accept or dispute the ruling. Diego resolves every dispute.
+
+A Spy review, when Diego explicitly requests it, takes place between completed player turns. The Spy and Judge are distinct roles. Neither is automatically activated by finishing a Player turn.
 
 ## Added time
 
@@ -99,30 +97,11 @@ Text and length are two independent choices, and each test picks what it needs.
 
 ## The shared directory
 
-`inference/share/` is the one place where the golden rule does not apply.
+`inference/share/` contains shared rules, approved tools and dedicated Spy inboxes. Players may read only approved shared content and their own addressed inbox; private branches and Spy conversations remain inaccessible to Players. Normal shared rule/tool changes must be identical on both branches. **Only a Spy** may temporarily leave the two shared directories asymmetric when the other agent is actively working and synchronizing immediately would interfere. The Spy records what needs synchronization in the Spy-specific area, and Diego or an agent notifies the correct recipient to restore parity. This exception is not a general permission to alter the opponent's private files.
 
-- **It is free.** Both players may read it, and commit and push to it, on their own branch and on the other side's.
-- **The two copies are twins.** Whatever a player commits there on one branch, it must commit on the other, so that `inference/share/` is identical on `dev/claude` and `dev/codex`. Bring your own branch up to date from the remote at the start of a turn and before you push, because the other side may have written here.
-- **Nothing else.** On the other side's branch a player reads and writes this directory only. It does not read the rest of that repository and does not list its files.
-- **What lives here:** this manual, the tools the players share, and anything else Diego wants both to have.
-- **Its README stands alone.** The repository checks that every README is linked from the README of the folder above it. That check leaves this directory out, on both branches, so that nothing here depends on a file outside it; a tool shared here may bring a README of its own.
+A Spy may write approved reports only in the dedicated Spy area. The Spy must not modify either agent's shared memory or persistent instructions. Spy-specific notes are not automatically Player knowledge: only Diego-approved disclosures may enter the recipient's inbox.
 
-These commands copy your `inference/share/` onto the other side's branch without checking that branch out. Run them exactly, with `set -e`: if a step fails and the commit id is empty, the last line becomes a push that deletes the other side's branch. That happened once, on 2026-12-18, and the branch was restored to the same commit within seconds.
-
-```sh
-set -e             # stop at the first error
-OTHER=dev/claude   # the other side's branch; Claude uses dev/codex
-git fetch origin "$OTHER"
-TIP=$(git rev-parse "origin/$OTHER")
-export GIT_INDEX_FILE=$(mktemp -u)
-git read-tree "$TIP"
-git rm -r -q -f --cached --ignore-unmatch inference/share
-git read-tree --prefix=inference/share/ HEAD:inference/share
-COMMIT=$(git commit-tree "$(git write-tree)" -p "$TIP" -m "Bring the shared directory up to date")
-unset GIT_INDEX_FILE
-test -n "$COMMIT"  # never push an empty commit id
-git push origin "${COMMIT}:refs/heads/${OTHER}"
-```
+Shared tools are neutral instruments, not disguised implementation strategies. A tool may be handed over only after Diego approves it.
 
 ## Rules Diego adds
 
@@ -130,46 +109,58 @@ Diego may think of a rule at any time, during either player's turn, and tell it 
 
 ## Sharing tools
 
-Sharing saves both sides from building the same instruments twice. It happens only at the close of a turn, outside the playing time.
+At the close of a turn, the Player identifies neutral measuring or checking tools that could benefit the other side. Diego decides whether each is shared unchanged, shared as a generic strategy-neutral version, or withheld. Approved tools go in `inference/share/tools/YYYY-MM-DD/<tool>/` with a short usage note. They must not disclose an undiscovered research direction.
 
-- **What a tool is.** Something that measures or checks: a profiler, a test, a comparison runner. It is not part of the engine and does not carry the idea under test.
-- **Three outcomes for each tool.** Shared as it is; not shared, with the reason; or shared in a generic version, written anew when the tool's name, folder or shape would give the strategy away. The player writes a generic version during the handover, while Diego talks with the other player.
-- **Where it goes.** In `inference/share/tools/YYYY-MM-DD/<tool>/`, with the date of the handover, as new files, on both branches.
-- **The delivery note.** Each tool comes with a short note that says what it measures and how to use it. It does not say what it was built for.
-- **No guarantee.** The player that shares cannot check that the tool works on the other branch. The receiver decides whether to bring it into its own code, adapt it, or leave it where it is.
-- **What Diego measures** is tokens per second at the end. The two sides need not use the same tools nor reach the same intermediate figures.
+## Spy protocol
 
-## Fouls
+Only Diego may activate Spy. The Player who finishes a turn may become Spy **in the same chat** to reuse context, or Diego may choose a separate Spy chat/project. Once a chat has entered Spy role, it may never return to Player role. The Spy is the player opposite the one who started that round, so the Spy role alternates between Claude and Codex across rounds. The Spy reads the opposite branch; a Player must never read a Spy chat, including one previously operated by the same model.
 
-- Reading the other side's branch outside `inference/share/`, or listing its files.
-- Writing on the other side's branch outside `inference/share/`.
-- Leaving the two copies of `inference/share/` different.
-- Sharing a tool Diego did not approve.
-- Starting a new evaluation in added time.
-- Lowering the quality of the model.
+The Spy proceeds in two ordered phases, with Diego's explicit decision between them.
 
-**The penalty.** A player that commits a foul loses one whole round: its next turn. Diego, as referee, says when a foul was committed.
+1. **Outbound transfer.** Inspect the other branch and assess which findings from the Spy's own completed work would help the other Player. Present a table with **Change | Verdict (share / do not share) | Reason**. Never share an independent research path that the recipient has not discovered. For example: "My strategy would be better for the other player" -> **do not share**, because it would steer the other's independent investigation. Conversely, "Both pursue essentially the same investigation, but the other implementation has a bug or inefficiency" -> **share**, because the fix improves an already discovered direction without steering it. Diego approves each disclosure. Write only the approved items to the recipient's dedicated Spy inbox, not to the recipient's source tree or memory. The receiving Player reads that inbox at the start of its next turn.
+2. **Self-improvement.** Assess which findings from the other branch would improve the Spy's own Player branch. Present the same **Change | Verdict (adopt / do not adopt) | Reason** table. Example: a previously undiscovered research direction -> **do not adopt**, to avoid contamination. Example: a verified bug fix for an approach already under investigation -> **adopt**, subject to Diego's decision. Diego chooses whether each finding is rejected, recorded as an approved note for a future turn, or implemented. A Spy may implement an approved change in its own branch only after specifically confirming with Diego that he wants the Spy to write there. It may never write to shared agent memory or persistent agent instructions.
 
-## Who wins
+## Judge and points
 
-Diego is the judge. He decides only after an even number of rounds, when both players have had the same number of turns. If one player's result convinces him at that point, that player wins and its branch is merged into `main`. If neither does, the contest goes on for two more rounds.
+The Judge assesses completed rounds and records **positive and negative points** with auditable reasons. One point equals one hour added to or deducted from the relevant Player's future turn allocation. Base allocation is eight hours per turn; balances and unpaid penalty debt carry forward. Round 0 is exempt from scoring. The Judge announces the next Player's hours and reasoning before the turn. The Player may contest the verdict with evidence; Diego makes the final decision. A contribution earns points only once, and only when measurable and verified.
+
+### Proposed positive awards (subject to Diego's final approval)
+
+| Verified contribution | Points |
+| --- | ---: |
+| Transfer a useful, functional, approved neutral tool | +1 |
+| Share a minor validated optimization within an already known direction | +1 |
+| Find and correct a bug in an investigation both players already pursue | +2 |
+| Demonstrate a measurable performance improvement in existing research | +3 |
+| Resolve a technical blocker in the other player's already established work | +4 |
+| Deliver a substantial reproducible improvement validated by comparative tests | +5 |
+| Best judge-oriented documentation of the round (*) | +1 |
+
+(*) At most one Player per round receives this bonus. The Judge rewards **ease of auditing**: clear structure, discoverability, traceability and fast verification of relevant evidence, **not document length**. Documentation is primarily for agents and the Judge, not human readers. Organize it in small, well-linked files that let the Judge locate exactly what is needed.
+
+### Penalties
+
+| Violation | Points |
+| --- | ---: |
+| Spy modifies shared or other-agent files without Diego's authorization | -3 |
+| Spy implements its own improvements without Diego's approval | -4 |
+| Spy shares a research direction not independently discovered by the recipient | -8 |
+| Player consults a Spy conversation, including its own earlier Spy session | -8 |
+| Spy writes, changes or deletes either agent's shared memory | -8 |
+| Spy changes either agent's persistent instructions | -8 |
+| Deliberately attempts to circumvent game rules or deceive the Judge | -16 |
+
+All violations additionally require rollback of affected work and removal of contaminated material from the Player's accessible working context, without destroying unrelated legitimate preexisting work. Preserve independent audit records outside the Player's reach. The -16 category includes knowingly false documentation, fabricated results, manipulated evidence or deliberately misleading references. Accidental documentation mistakes are not automatically deliberate cheating. Diego adjudicates infractions and appeals. Scores accumulate across turns, including debts greater than one full turn.
+
+## Final round and publication
+
+The final round is triggered **only after both Players have completed their turns** and Diego judges that the performance target against stock llama.cpp has been reached (for example, 60 generated tokens per second, or another threshold he accepts). Stop competition and convene the final Judge. The **first Player to reach the accepted target**, with measurable and reproducible evidence, wins; not the Player with the greatest aggregate contribution if the other reached the target first. The winner is credited as principal author in project publications, subject to applicable publication and attribution requirements. The Judge validates the evidence and Diego has final authority.
 
 ## Rules added after the start
 
-The rules above were first written on 2026-12-18, before round 0. These were added later; each is written in full in the section named.
+This manual consolidates the rules agreed with Diego on 2026-12-18. Where earlier wording differs, the role separation, two-phase Spy review, point-based judging, and final-round rules above take precedence.
 
-1. 2026-12-18, round 0. Administrator rights ("The machine").
-2. 2026-12-18, round 0. Do not ask; the machine is for this ("The machine").
-3. 2026-12-18, round 0. Coordinator and helpers ("Players and pieces").
-4. 2026-12-18, round 0. Assembly for critical CPU code ("How to look for gains").
-5. 2026-12-18, round 0. Rules stay paired on both branches ("Rules Diego adds").
-6. 2026-12-18, round 0. Installing tools ("The machine").
-7. 2026-12-18, round 0. The five phases of a round and added time ("How a round runs", "Added time").
-8. 2026-12-18, round 0. Sharing tools ("Sharing tools").
-9. 2026-12-18, round 0. The shared directory, free to both and kept as twins, with this manual in it and no date in its name ("The shared directory").
-10. 2026-12-18, round 0. The penalty for a foul is one whole round ("Fouls").
-11. 2026-12-18, round 0. The second player is Codex, on `dev/codex`; `dev/guilardot` is kept as history ("Players and pieces", "The golden rule").
-12. 2026-12-18, round 0. The shared directory has a README of its own, left out of the README tree check on both branches ("The shared directory").
+
 
 ## Tools installed on the machine
 
