@@ -37,6 +37,19 @@ struct BlockedPrefill {
     plan: crate::prefill::Plan,
 }
 
+/// The attention reader of every step once speculation is enabled: the one
+/// whose arithmetic the pass's n-row attention has.
+#[cfg(feature = "speculative")]
+const SPECULATIVE_PATH: AttentionPath =
+    if cfg!(feature = "attention-chunked") { AttentionPath::Chunked } else { AttentionPath::Legacy };
+
+#[cfg(feature = "speculative")]
+struct Speculation {
+    _buffer: OwnedMetal,
+    slot: usize,
+    scratch: crate::speculate::Scratch,
+}
+
 pub struct NativeModel {
     #[cfg(feature="prefill-fp16")]
     half_prefill:bool,
@@ -46,6 +59,8 @@ pub struct NativeModel {
     hybrid_dense: Vec<f32>,
     #[cfg(feature = "prefill-blocked")]
     blocked_prefill: Option<BlockedPrefill>,
+    #[cfg(feature = "speculative")]
+    speculation: Option<Speculation>,
     #[cfg(feature = "prefill-blocked")]
     prefill_enabled: bool,
     #[cfg(feature = "prefill-blocked")]
@@ -134,6 +149,8 @@ impl NativeModel {
             hybrid_dense: Vec::new(),
             #[cfg(feature = "prefill-blocked")]
             blocked_prefill: None,
+            #[cfg(feature = "speculative")]
+            speculation: None,
             #[cfg(feature = "prefill-blocked")]
             prefill_enabled: false,
             #[cfg(feature = "prefill-blocked")]
@@ -145,6 +162,12 @@ impl NativeModel {
         Ok(model)
     }
 
+    /// Positions the session holds, prompt and generation together.
+    pub fn capacity(&self) -> usize { self.bindings.workspace.capacity() }
+
+    /// Positions consumed so far.
+    pub fn position(&self) -> usize { self.position }
+
     /// Change the attention cache reader for subsequent tokens without resetting state.
     pub fn set_kv_sharing(&mut self, policy: KvSharing) -> io::Result<()> {
         self.dispatch.set_kv_sharing(policy)
@@ -153,7 +176,117 @@ impl NativeModel {
     /// Choose the chunked or legacy attention reader for subsequent tokens
     /// without resetting state. Chunked needs the attention-chunked feature.
     pub fn set_attention_path(&mut self, path: AttentionPath) -> io::Result<()> {
+        #[cfg(feature = "speculative")]
+        if self.speculation.is_some() && path != SPECULATIVE_PATH {
+            return Err(io::Error::new(io::ErrorKind::Unsupported,
+                "Every step of a speculative session reads attention with the pass's arithmetic"));
+        }
         self.dispatch.set_attention_path(path)
+    }
+
+    /// Allocate the speculative pass's scratch (about 70 MiB) once. From
+    /// here on every step, plain ones included, reads attention with the
+    /// pass's arithmetic: the chunked reader in a build with
+    /// `attention-chunked`, the legacy one otherwise. A plain step with other
+    /// arithmetic would leave a state the pass does not reproduce.
+    /// Call before blocked prefill allocates its scratch.
+    #[cfg(feature = "speculative")]
+    pub fn enable_speculation(&mut self) -> io::Result<()> {
+        if self.speculation.is_some() { return Ok(()); }
+        if self.blocked_prefill.is_some() {
+            return Err(io::Error::other("Enable speculation before blocked prefill allocates its scratch"));
+        }
+        let slot = self.handles.len();
+        let scratch = crate::speculate::Scratch::new(slot);
+        let limit = unsafe { lwie_metal_max_buffer(self.device.0) };
+        let recommended = unsafe { lwie_metal_working_set(self.device.0) };
+        if scratch.len > limit || (recommended != 0
+            && self.resident_bytes.checked_add(scratch.len as u64).is_none_or(|n| n > recommended)) {
+            return Err(io::Error::other("Speculative scratch exceeds the Metal working set"));
+        }
+        let buffer = object(unsafe { lwie_metal_shared_buffer(self.device.0, scratch.len) },
+            "Couldn't allocate speculative scratch")?;
+        self.dispatch.set_attention_path(SPECULATIVE_PATH)?;
+        self.handles.push(buffer.0);
+        self.resident_bytes += scratch.len as u64;
+        self.speculation = Some(Speculation { _buffer: buffer, slot, scratch });
+        Ok(())
+    }
+
+    /// Consume `pass` (the anchor, then the proposals) in one pass, keep the
+    /// longest prefix the model agrees with and roll the rest back. The
+    /// position advances by `keep`; `next` is the model's token after the
+    /// kept IDs, to be the anchor of the next pass. A single ID is a plain
+    /// step. The state left is the one plain steps over the kept IDs leave.
+    #[cfg(feature = "speculative")]
+    pub fn speculate(&mut self, pass: &[u32]) -> io::Result<crate::agreement::Accepted> {
+        if pass.len() == 1 {
+            let next = self.greedy(pass)?;
+            return Ok(crate::agreement::Accepted { keep: 1, next });
+        }
+        let output = self.run_pass(pass)?;
+        let verdict = crate::agreement::agreement(pass, &output)?;
+        if verdict.keep < pass.len() { self.replay(verdict.keep)?; }
+        self.position += verdict.keep;
+        Ok(verdict)
+    }
+
+    /// Encode a snapshot and the pass at the current position without moving
+    /// it; return the model's token at each position.
+    #[cfg(feature = "speculative")]
+    fn run_pass(&mut self, ids: &[u32]) -> io::Result<Vec<u32>> {
+        if self.poisoned {
+            return Err(io::Error::other("Reset the session after a failed Metal submission"));
+        }
+        if ids.iter().any(|&id| u64::from(id) >= VOCABULARY) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Token outside the supported vocabulary"));
+        }
+        let spec = self.speculation.as_ref().ok_or_else(|| io::Error::other("Speculation is not enabled"))?;
+        let width = crate::speculate::width_for(ids.len())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Pass wider than the widest instance"))?;
+        if self.position + ids.len() > self.bindings.workspace.capacity() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Decode context capacity exceeded"));
+        }
+        let command = Pending::begin(&self.queue)?;
+        {
+            let mut encoder = unsafe { MetalEncoder::new(command.encoder.0, &self.pipelines, &self.handles)? };
+            spec.scratch.encode_snapshot(&mut encoder, &self.bindings)?;
+            spec.scratch.encode_pass(&mut encoder, &self.bindings, self.dispatch.attention(), self.position, ids, width)?;
+        }
+        self.poisoned = true;
+        command.finish()?;
+        let tokens = (0..ids.len()).map(|i| {
+            let bytes = self.speculation_bytes(self.speculation.as_ref().unwrap().scratch.token(i), 4)?;
+            let id = u32::from_le_bytes(bytes.try_into().unwrap());
+            if u64::from(id) >= VOCABULARY { return Err(io::Error::other("Metal pass had no valid greedy token")); }
+            Ok(id)
+        }).collect::<io::Result<Vec<_>>>()?;
+        self.poisoned = false;
+        Ok(tokens)
+    }
+
+    /// Restore the snapshot of the last pass and replay its first `keep` positions.
+    #[cfg(feature = "speculative")]
+    fn replay(&mut self, keep: usize) -> io::Result<()> {
+        let spec = self.speculation.as_ref().ok_or_else(|| io::Error::other("Speculation is not enabled"))?;
+        let command = Pending::begin(&self.queue)?;
+        {
+            let mut encoder = unsafe { MetalEncoder::new(command.encoder.0, &self.pipelines, &self.handles)? };
+            spec.scratch.encode_replay(&mut encoder, &self.bindings, self.position, keep)?;
+        }
+        self.poisoned = true;
+        command.finish()?;
+        self.poisoned = false;
+        Ok(())
+    }
+
+    /// Bytes of the speculative scratch, after the command that wrote them completed.
+    #[cfg(feature = "speculative")]
+    fn speculation_bytes(&self, range: Slice, len: usize) -> io::Result<&[u8]> {
+        let handle = self.handles[self.speculation.as_ref().map_or(usize::MAX, |s| s.slot)];
+        let raw = unsafe { lwie_metal_buffer_range(handle, range.byte_offset, len) };
+        if raw.is_null() { return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid scratch range")); }
+        Ok(unsafe { slice::from_raw_parts(raw, len) })
     }
 
     /// Enable the experimental layer-major prompt path. The default and
@@ -414,6 +547,10 @@ impl Drop for Pending {
 #[cfg(all(test, feature = "speculative"))]
 #[path = "spec_q8_check.rs"]
 mod spec_q8_check;
+
+#[cfg(all(test, feature = "speculative"))]
+#[path = "speculate_check.rs"]
+mod speculate_check;
 
 #[cfg(all(test, feature = "batch-verify"))]
 mod batch_verification {

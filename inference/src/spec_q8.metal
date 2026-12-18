@@ -232,3 +232,10 @@ template<uint N, uint R, uint H, uint G> kernel void lwie_spec_gate_up(LWIE_SPEC
         }
     }
 }
+
+// Copy `count` 16-byte words: the speculative step's state snapshot, its
+// archive of raw recurrent inputs, and their restore before a replay.
+kernel void lwie_spec_copy(device const uint4 *src [[buffer(0)]], device uint4 *dst [[buffer(1)]],
+    constant uint &count [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    if (i < count) dst[i] = src[i];
+}

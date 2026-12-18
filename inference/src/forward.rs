@@ -40,6 +40,10 @@ impl DecodeDispatch {
         self.attention.set_attention_path(path)
     }
 
+    /// The attention plan, for a pass that reads n rows with its arithmetic.
+    #[cfg(feature = "speculative")]
+    pub(crate) fn attention(&self) -> &AttentionDispatch { &self.attention }
+
     /// Enqueue one token and select the next ID without a logits readback.
     pub fn encode_greedy(
         &self, encoder: &mut impl Encoder, bindings: &Bindings, position: usize, token: u32,

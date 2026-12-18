@@ -1,6 +1,6 @@
 use std::{io, process::ExitCode};
 
-const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial";
+const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,...) [--max-tokens N]\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with speculative): LWIE_SPECULATE=lookup|off";
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use apple::run;
@@ -67,6 +67,47 @@ mod apple {
         Ok(())
     }
 
+    /// Greedy generation through speculative passes: the proposer guesses
+    /// what follows, a pass checks the anchor and the guesses at once, and
+    /// the kept prefix is the plain greedy output. Prints what `generate`
+    /// prints, then the passes by width and the acceptance.
+    #[cfg(feature = "speculative")]
+    fn generate_speculative(model: &mut NativeModel, tokenizer: &ByteBpe, ids: &[u32], max: usize)
+        -> io::Result<()>
+    {
+        use lwie::propose::{Proposer, SuffixConfig, SuffixLookup};
+        let mut proposer = SuffixLookup::new(SuffixConfig::default());
+        proposer.reserve(model.capacity());
+        let started = Instant::now();
+        let id = model.greedy(ids)?;
+        let first = started.elapsed();
+        let decode_started = Instant::now();
+        proposer.observe(ids);
+        proposer.observe(&[id]);
+        let (generated, stats) = lwie::speculate::generate(model, &mut proposer, id, max, tokenizer.eos())?;
+        let decode = decode_started.elapsed();
+        let mut bytes = Vec::new();
+        for &token in &generated {
+            match tokenizer.decode_bytes(token) {
+                Ok(part) => bytes.extend(part),
+                Err(error) => eprintln!("output_bytes_unavailable_for_id_{token}={error}"),
+            }
+        }
+        println!("output_ids={generated:?}");
+        let hex: Vec<_> = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        println!("output_hex={}", hex.join(""));
+        println!("output_text={:?}", String::from_utf8_lossy(&bytes));
+        eprintln!("first_token_ms={:.1} decode_ms={:.1} decode_tokens={}",
+            first.as_secs_f64()*1000.0, decode.as_secs_f64()*1000.0, generated.len().saturating_sub(1));
+        eprintln!("generation_ms={:.1} tokens={}", started.elapsed().as_secs_f64()*1000.0, generated.len());
+        let total = stats.total();
+        let by_width: Vec<_> = [1, 2, 4, 8].iter().map(|&w| format!("{w}:{}", stats.passes[w])).collect();
+        eprintln!("speculative_passes={total} by_width={} proposed={} accepted={} tokens_per_pass={:.3}",
+            by_width.join(","), stats.proposed, stats.accepted,
+            generated.len().saturating_sub(1) as f64 / total.max(1) as f64);
+        Ok(())
+    }
+
     fn interactive(mut model: NativeModel, tokenizer: &ByteBpe) -> io::Result<()> {
         loop {
             eprint!("louie> ");
@@ -120,6 +161,18 @@ mod apple {
             Err(env::VarError::NotPresent)=>(false,false,false),
             _=>return Err(io::Error::new(io::ErrorKind::InvalidInput,"LWIE_PREFILL must be blocked, hybrid, fp16, or serial")),
         };
+        // Plain generation stays the default, also in a speculative build.
+        let speculate = match env::var("LWIE_SPECULATE") {
+            Ok(raw) if raw == "lookup" && cfg!(feature = "speculative") => true,
+            Ok(raw) if raw == "lookup" => return Err(io::Error::new(io::ErrorKind::Unsupported,
+                "LWIE_SPECULATE=lookup requires the speculative Cargo feature")),
+            Ok(raw) if raw == "off" => false,
+            Err(env::VarError::NotPresent) => false,
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "LWIE_SPECULATE must be lookup or off")),
+        };
+        if speculate && command.is_none() {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "LWIE_SPECULATE applies to one-shot generation"));
+        }
         let file = File::open(path)?;
         let len = file.metadata()?.len();
         let mut reader = BufReader::new(file);
@@ -130,14 +183,31 @@ mod apple {
             println!("backend=LWIE/Metal gguf_bytes={len}");
             println!("input_ids={ids:?}");
             if mode != "--ids" { println!("input_text={value:?}"); }
-            let capacity = ids.len().checked_add(max - 1).ok_or_else(invalid)?;
+            // A pass writes K/V for every position it checks, kept or not.
+            #[cfg(feature = "speculative")]
+            let slack = if speculate { lwie::speculate::MAX_WIDTH } else { 0 };
+            #[cfg(not(feature = "speculative"))]
+            let slack = 0;
+            let capacity = ids.len().checked_add(max - 1 + slack).ok_or_else(invalid)?;
             let mut model = NativeModel::load(reader, len, capacity)?;
             if let Some(policy) = kv_sharing { model.set_kv_sharing(policy)?; }
-            if let Some(path) = attention_path { model.set_attention_path(path)?; }
+            #[cfg(feature = "speculative")]
+            if speculate {
+                model.enable_speculation()?;
+                let reader = if cfg!(feature = "attention-chunked") { "chunked" } else { "legacy" };
+                eprintln!("speculative: every step uses the {reader} attention reader, whose arithmetic the pass has");
+            }
+            match attention_path {
+                Some(_) if speculate => eprintln!("speculative: LWIE_ATTENTION ignored"),
+                Some(path) => model.set_attention_path(path)?,
+                None => {}
+            }
             model.set_blocked_prefill(blocked_prefill)?;
             model.set_hybrid_prefill(hybrid_prefill)?;
             model.set_fp16_prefill(fp16_prefill)?;
             eprintln!("load_ms={:.1}", loaded.elapsed().as_secs_f64()*1000.0);
+            #[cfg(feature = "speculative")]
+            if speculate { return generate_speculative(&mut model, &tokenizer, &ids, max); }
             generate(&mut model, &tokenizer, &ids, max, true)
         } else {
             let mut model = NativeModel::load(reader, len, 2048)?;

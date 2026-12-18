@@ -155,11 +155,13 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_spec_vocab_8", "", crate::spec_q8::SHAPES[3][2].threads()),
     #[cfg(feature = "speculative")]
     ("lwie_spec_vocab_16", "", crate::spec_q8::SHAPES[3][3].threads()),
+    #[cfg(feature = "speculative")]
+    ("lwie_spec_copy", "", 256),
 ];
 
 /// Pipelines of the appended groups, in table order.
 const CHUNKED_PIPELINES: usize = if cfg!(feature = "attention-chunked") { 3 } else { 0 };
-const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 16 } else { 0 };
+const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 17 } else { 0 };
 /// The table up to the appended groups, which the older offsets count from.
 const BASE_LEN: usize = PIPELINE_SPECS.len() - CHUNKED_PIPELINES - SPEC_PIPELINES;
 
@@ -270,6 +272,8 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::AttentionMerge => CHUNKED_PIPELINE_BASE + 2,
         #[cfg(feature = "speculative")]
         Kernel::Spec(layout, width) => SPEC_PIPELINE_BASE + layout.index() * 4 + width.index(),
+        #[cfg(feature = "speculative")]
+        Kernel::SpecCopy => SPEC_PIPELINE_BASE + 16,
     }
 }
 
@@ -381,6 +385,8 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         Kernel::AttentionMerge => "lwie_attention_merge",
         #[cfg(feature = "speculative")]
         Kernel::Spec(layout, width) => metal::SPEC_ENTRIES[layout.index()][width.index()],
+        #[cfg(feature = "speculative")]
+        Kernel::SpecCopy => "lwie_spec_copy",
     }
 }
 
@@ -662,6 +668,8 @@ mod pipeline_table {
         all.extend([Kernel::PackKvF16, Kernel::AttentionF16, Kernel::AttentionSharedF16]);
         #[cfg(feature = "attention-chunked")]
         all.extend([Kernel::AttentionChunks, Kernel::AttentionChunksF16, Kernel::AttentionMerge]);
+        #[cfg(feature = "speculative")]
+        all.push(Kernel::SpecCopy);
         #[cfg(feature = "speculative")]
         for layout in crate::metal::SpecLayout::ALL {
             for width in crate::metal::SpecWidth::ALL {

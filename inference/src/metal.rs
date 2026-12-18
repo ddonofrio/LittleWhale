@@ -174,6 +174,8 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     AttentionMerge,
     #[cfg(feature = "speculative")]
     Spec(SpecLayout, SpecWidth),
+    #[cfg(feature = "speculative")]
+    SpecCopy,
 }
 
 /// Resident weight layout read by an exact multi-position projection.

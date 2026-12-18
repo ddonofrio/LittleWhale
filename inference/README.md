@@ -207,8 +207,8 @@ acceptance simulator](src/simulate.rs). A pass consumes the anchor (the last
 emitted token) and the proposed tokens; it keeps the longest prefix of
 proposals that equal the model's own greedy tokens, plus the model's token
 after it, so the output stays that of plain greedy generation. An empty
-proposal is a plain single step. The engine does not run a speculative pass
-yet; the feature changes nothing in the default build or the console.
+proposal is a plain single step. The console runs it with
+`LWIE_SPECULATE=lookup`; see [Speculative generation](#speculative-generation).
 
 Because the pass accepts only greedy tokens, the acceptance of a proposer
 that uses no model follows from a dump of the greedy IDs alone. The
@@ -239,7 +239,7 @@ GPU base of the step: [Q8_0 projections](src/spec_q8.metal) that read
 each weight once for 2, 4, 8 or 16 positions. Every output column equals, bit
 for bit, the single-position kernel's output for that column: the kernels keep
 its lane mapping and FMA order. [`spec_q8.rs`](src/spec_q8.rs) holds the shape
-of each instance and the host dispatch. Nothing in generation uses them yet.
+of each instance and the host dispatch. The speculative pass uses them.
 
 The [real-model checks](src/spec_q8_check.rs) compare every column of every
 projection tensor with the single-position kernels and time all 32 layers'
@@ -247,3 +247,39 @@ tensors in place; the command is at the top of that file. On the M5 Pro the
 projections of one token (full vocabulary included) took 29.96 ms for one
 position and 1.03, 1.50 and 2.96 times that for 4, 8 and 16 positions; see the
 [measurement](../.agents/notes/2026-12-18-lwie-multi-position-projections.md).
+
+## Speculative generation
+
+In a `speculative` build, `LWIE_SPECULATE=lookup` makes one-shot generation
+speculative; plain generation stays the default. Each round, the
+suffix-lookup proposer guesses what follows, and [one pass](src/speculate.rs)
+checks the last token and up to seven guesses in one read of the weights
+(widths 2, 4 and 8; unused columns are padding). The engine keeps the guesses
+the model agrees with plus the model's own next token, and rolls the
+recurrent state back past the first rejected guess: it restores a snapshot
+taken before the pass and replays the kept positions. The output is the same
+token IDs as plain greedy generation.
+
+```sh
+LWIE_SPECULATE=lookup cargo run --release --manifest-path inference/Cargo.toml \
+  --features vocab-prune,ffn-down-tile,split-ffn,kv-fp16,kv-shared,recurrent-gates-fused,attention-chunked,speculative \
+  --bin lwie -- /path/to/omnicoder-9b-q8_0.gguf --text "..." --max-tokens 512
+```
+
+Besides what plain generation prints, stderr gets the passes by width
+(`1` counts plain steps), the proposals carried and accepted, and the mean
+tokens per pass. A pass costs 1.06 to 1.13 plain steps at widths 2 and 4 and
+1.55 to 1.76 at width 8, plus about 0.95 ms when it rolls back. The policy
+(`carry` and `PASS_COST` in `speculate.rs`) carries guesses only into the
+pass with the most tokens expected per unit of cost under a running estimate
+of how often guesses are accepted, and takes a plain step when no pass beats
+one.
+
+Every step of a speculative session uses the attention arithmetic of the
+pass: the chunked reader in a build with `attention-chunked`, the legacy one
+otherwise; `LWIE_ATTENTION` is ignored. The pass needs about 70 MiB of
+scratch and the session `MAX_WIDTH` extra context slots. [The real-model
+checks](src/speculate_check.rs) compare a pass and every rollback with plain
+steps (tokens, logits, recurrent state, history and K/V, bit for bit) and
+measure speculative against plain generation on greedy dumps. Results are in
+the [log entry](../.agents/notes/2026-12-18-lwie-speculative-step.md).
