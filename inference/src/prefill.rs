@@ -16,7 +16,7 @@ const INTERMEDIATE: usize = FFN as usize;
 const KEY_VALUE: usize = KV_WIDTH as usize;
 const QKV: usize = RECURRENT_QKV as usize;
 const RANK: usize = RECURRENT_RANK as usize;
-const CHUNK_WIDTHS: [usize; 4] = [512, 64, 32, 4];
+const CHUNK_WIDTHS: [usize; 2] = [512, 4];
 pub(crate) const MIN_PROMPT: usize = 33;
 
 #[derive(Clone, Copy)]
@@ -238,12 +238,25 @@ impl Plan {
     /// Encode full blocks, retaining at least the last ID for greedy decode.
     pub(crate) fn encode(&self,e:&mut impl Encoder,b:&Bindings,start:usize,
                          tokens:&[u32])->io::Result<usize> {
+        if tokens.is_empty() { return Ok(0); }
         let mut consumed=0;
-        for work in &self.widths {
-            while consumed+work.n<tokens.len() {
-                work.encode(e,b,start+consumed,&tokens[consumed..consumed+work.n])?;
-                consumed+=work.n;
-            }
+        let full = &self.widths[0];
+        while consumed + full.n < tokens.len() {
+            full.encode(e, b, start + consumed, &tokens[consumed..consumed + full.n])?;
+            consumed += full.n;
+        }
+        // Keep the remaining complete 32-position tiles in a single block
+        // so each projection packs its weights only once for this tail.
+        let tail = (tokens.len() - 1 - consumed) / 32 * 32;
+        if tail != 0 {
+            let work = Workspace::new(full.hidden.slice.buffer, tail, full.wide_rows);
+            work.encode(e, b, start + consumed, &tokens[consumed..consumed + tail])?;
+            consumed += tail;
+        }
+        let small = &self.widths[1];
+        while consumed + small.n < tokens.len() {
+            small.encode(e, b, start + consumed, &tokens[consumed..consumed + small.n])?;
+            consumed += small.n;
         }
         Ok(consumed)
     }
@@ -267,7 +280,7 @@ mod tests {
     #[test]
     fn smaller_blocks_fit_the_reused_workspace_with_aligned_slices() {
         let p=Plan::new(9,false);
-        for w in p.widths {
+        for w in p.widths.into_iter().chain((32..512).step_by(32).map(|n| Workspace::new(9,n,false))) {
             assert_eq!(w.packed.buffer,9);
             assert_eq!(w.packed.byte_offset%256,0);
             assert_eq!(w.len,w.packed.byte_offset+HIDDEN*INTERMEDIATE/32*34);
