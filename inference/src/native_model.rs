@@ -167,7 +167,7 @@ impl NativeModel {
         Ok(())
     }
 
-    /// Enable concurrent CPU/GPU FP32 FFN projections for blocked prefill.
+    /// Enable concurrent CPU/GPU FP32 projections for blocked prefill.
     /// The M5 Pro path is experimental and must be requested explicitly.
     pub fn set_hybrid_prefill(&mut self, enabled:bool) -> io::Result<()> {
         #[cfg(not(feature="prefill-hybrid"))]
@@ -745,7 +745,7 @@ mod blocked_prefill_checks {
             blobs.push(buffer_bytes(&mut m.buffers,m.bindings.workspace.output().logits,VOCABULARY as usize*4).unwrap().to_vec());
             blobs
         };
-        for n in [257,509,513,3000] {
+        for n in [257,385,509,513,3000] {
             model.set_hybrid_prefill(false).unwrap();
             model.reset().unwrap();
             let expected=model.greedy(&python[..n]).unwrap();

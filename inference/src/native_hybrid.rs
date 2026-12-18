@@ -28,6 +28,41 @@ struct HybridEncoder<'a> {
     dense: &'a mut [f32],
 }
 
+fn percent(m: u32, k: u32, n: u32) -> u32 {
+    if n < MIN_POSITIONS {
+        return 0;
+    }
+    let is_ffn = matches!((m, k), (12288, 4096) | (4096, 12288));
+    if n < 384 {
+        // At this width CPU expansion and extra joins amortize only for FFN.
+        return if is_ffn { 10 } else { 0 };
+    }
+    let is_large_projection = k == 4096 && matches!(m, 4096 | 8192);
+    if is_ffn || is_large_projection { CPU_PERCENT } else { 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cpu_split_amortizes_weight_expansion_and_preserves_workspace_limit() {
+        for (m, k) in [(12288, 4096), (4096, 12288), (8192, 4096), (4096, 4096)] {
+            let ffn = m == 12288 || k == 12288;
+            assert_eq!(percent(m, k, 224), 0);
+            assert_eq!(percent(m, k, 256), if ffn { 10 } else { 0 });
+            assert_eq!(percent(m, k, 352), if ffn { 10 } else { 0 });
+            assert_eq!(percent(m, k, 384), 20);
+            for n in [256, 384, 512] {
+                for tile in [32, 64] {
+                    let rows = m * percent(m, k, n) / 100 / tile * tile;
+                    assert!(rows as usize * k as usize <= WORKSPACE_WORDS);
+                }
+            }
+        }
+        assert_eq!(percent(1024, 4096, 512), 0);
+    }
+}
+
 fn word(bytes: &[u8], i: usize) -> u32 {
     u32::from_le_bytes(bytes[i*4..(i+1)*4].try_into().unwrap())
 }
@@ -47,7 +82,7 @@ impl HybridEncoder<'_> {
     fn project(&mut self, kernel:Kernel, threads:u32,b:&[Slice],p:(usize,&[u8])) -> io::Result<()> {
         let [m,k,xs,ys,n]=[word(p.1,0),word(p.1,1)*32,word(p.1,2),word(p.1,3),word(p.1,4)*32];
         let tile_rows=if kernel==Kernel::PrefillTileWide {64}else{32};
-        let cpu_rows=m*CPU_PERCENT/100/tile_rows*tile_rows;
+        let cpu_rows=m*percent(m,k,n)/100/tile_rows*tile_rows;
         let gpu_rows=m-cpu_rows;
         if cpu_rows as usize*k as usize > self.dense.len() {
             return Err(io::Error::other("Hybrid FP32 scratch too small"));
@@ -88,7 +123,7 @@ impl Encoder for HybridEncoder<'_> {
         if matches!(kernel,Kernel::PrefillTile|Kernel::PrefillTileWide) {
             if let Some(p)=inline {
                 let [m,k,n]=[word(p.1,0),word(p.1,1)*32,word(p.1,4)*32];
-                if n>=MIN_POSITIONS && matches!((m,k),(12288,4096)|(4096,12288)) {
+                if percent(m,k,n)!=0 {
                     return self.project(kernel,threads,bindings,p);
                 }
             }
