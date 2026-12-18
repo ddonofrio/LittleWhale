@@ -441,12 +441,19 @@ impl NativeModel {
     /// Process all provided IDs in order, projecting logits only for the last.
     /// This keeps prompt processing and state updates on-device and returns only
     /// the first greedy continuation ID. Pass that ID in a subsequent step.
-    pub fn greedy(&mut self, tokens: &[u32]) -> io::Result<u32> {
+    pub fn greedy(&mut self, tokens: &[u32]) -> io::Result<u32> { self.consume(tokens, None) }
+
+    /// [`Self::greedy`], handing every position to `head` as well when one
+    /// is given: each block of a blocked prefill catches the head's cache up
+    /// on its positions, each serial step catches it up on its own, in
+    /// order, and the head's pending row ends holding the last position's
+    /// final normalized hidden state. The trunk's work is the same.
+    fn consume(&mut self, tokens: &[u32], head: Option<&FedHead>) -> io::Result<u32> {
         let end = self.position.checked_add(tokens.len());
         let Some(end) = end.filter(|&end| end <= self.bindings.workspace.capacity()) else {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "Decode context capacity exceeded"));
         };
-        let Some((&last, prefix)) = tokens.split_last() else {
+        let Some(&last) = tokens.last() else {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "Expected at least one token"));
         };
         if self.poisoned {
@@ -471,27 +478,37 @@ impl NativeModel {
             self.poisoned=true;
             let mut dense=std::mem::take(&mut self.hybrid_dense);
             dense.resize(hybrid::WORKSPACE_WORDS,0.);
-            let result=hybrid::execute(self,tokens,end,&mut dense);
+            let result=hybrid::execute(self,tokens,end,&mut dense,head);
             self.hybrid_dense=dense;
             result?;
             return self.read_selected_token(end);
         }
+        // The head's buffers follow the trunk's in the encoder's table.
+        let base = self.handles.len();
+        let handles = fed_handles(&self.handles, head);
         let command = Pending::begin(&self.queue)?;
         {
             // The buffers match the validated binding plan. All are retained
             // until the synchronous command completes; this is its sole encoder.
-            let mut encoder = unsafe { MetalEncoder::new(command.encoder.0, &self.pipelines, &self.handles)? };
+            let mut encoder = unsafe { MetalEncoder::new(command.encoder.0, &self.pipelines, &handles)? };
             #[cfg(feature = "prefill-blocked")]
             let consumed=if use_blocked {
+                let feed=block_feed(head,base);
                 self.blocked_prefill.as_ref().unwrap().plan.encode(
-                    &mut encoder,&self.bindings,self.position,tokens)?
+                    &mut encoder,&self.bindings,self.position,tokens,feed.as_ref())?
             } else {0};
             #[cfg(not(feature = "prefill-blocked"))]
             let consumed=0;
-            for (offset, &token) in prefix[consumed..].iter().enumerate() {
-                self.dispatch.encode_token(&mut encoder, &self.bindings, self.position + consumed + offset, token)?;
+            for (offset, &token) in tokens[consumed..].iter().enumerate() {
+                let position = self.position + consumed + offset;
+                feed_before(&mut encoder, &self.bindings, head, base, position, token)?;
+                if position + 1 == end {
+                    self.dispatch.encode_greedy(&mut encoder, &self.bindings, position, last)?;
+                } else {
+                    self.dispatch.encode_token(&mut encoder, &self.bindings, position, token)?;
+                }
+                feed_after(&mut encoder, &self.bindings, head, base)?;
             }
-            self.dispatch.encode_greedy(&mut encoder, &self.bindings, end - 1, last)?;
         }
         self.poisoned = true;
         command.finish()?;
@@ -508,6 +525,61 @@ impl NativeModel {
         self.poisoned = false;
         Ok(id)
     }
+}
+
+/// The MTP head a prompt's positions can also be handed to. Without `mtp`
+/// the type has no value, so every hook below folds away.
+#[cfg(feature = "mtp")]
+use mtp::MtpHead as FedHead;
+#[cfg(not(feature = "mtp"))]
+enum FedHead {}
+
+/// The encoder's buffer table: the trunk's, then the fed head's.
+/// Borrowed when no head is fed.
+fn fed_handles<'a>(trunk: &'a [*const c_void], head: Option<&FedHead>) -> std::borrow::Cow<'a, [*const c_void]> {
+    #[cfg(feature = "mtp")]
+    if let Some(head) = head {
+        return std::borrow::Cow::Owned(trunk.iter().copied().chain(head.buffer_handles()).collect());
+    }
+    #[cfg(not(feature = "mtp"))]
+    let _ = head;
+    std::borrow::Cow::Borrowed(trunk)
+}
+
+/// What a blocked prefill's blocks hand the head, its buffers at `base`.
+#[cfg(feature = "prefill-blocked")]
+fn block_feed(head: Option<&FedHead>, base: usize) -> Option<crate::prefill::HeadFeed> {
+    #[cfg(feature = "mtp")]
+    return head.map(|h| h.prefill_feed(base));
+    #[cfg(not(feature = "mtp"))]
+    { let _ = base; head.map(|never| match *never {}) }
+}
+
+/// Before a serial step consumes `id` at `position`: catch the head's cache
+/// up on it from the pending row, the hidden state of the position before.
+fn feed_before(e: &mut impl crate::metal::Encoder, b: &Bindings, head: Option<&FedHead>, base: usize,
+               position: usize, id: u32) -> io::Result<()> {
+    #[cfg(feature = "mtp")]
+    if let Some(head) = head {
+        #[cfg(test)]
+        crate::prefill::FED.with(|f| f.borrow_mut().push((position, 1)));
+        head.encode_catch_up(e, b, base, position, &[id], head.pending(base), 0)?;
+    }
+    #[cfg(not(feature = "mtp"))]
+    let _ = (e, b, head, base, position, id);
+    Ok(())
+}
+
+/// After a serial step: keep its final normalized hidden state in the pending row.
+fn feed_after(e: &mut impl crate::metal::Encoder, b: &Bindings, head: Option<&FedHead>, base: usize) -> io::Result<()> {
+    #[cfg(feature = "mtp")]
+    if let Some(head) = head {
+        e.buffer_barrier()?;
+        head.encode_keep(e, base, b.workspace.ffn().normalized)?;
+    }
+    #[cfg(not(feature = "mtp"))]
+    let _ = (e, b, head, base);
+    Ok(())
 }
 
 fn object(raw: *const c_void, message: &'static str) -> io::Result<OwnedMetal> {

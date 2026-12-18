@@ -34,6 +34,48 @@ const HYBRID_FULL_WIDTH: usize = 1024;
 #[cfg(feature="prefill-hybrid")]
 pub(crate) const MIN_WIDE_HYBRID_PROMPT: usize = HYBRID_FULL_WIDTH + 1;
 
+/// What a block hands the model's MTP head: its weights and cache, as
+/// slices of the encoder's buffer table. A block given one completes its
+/// last layer, so that every position's final normalized hidden state
+/// exists, then catches the head's cache up on the block's positions in one
+/// batch: the head's input stage, its K and V projections, and its key
+/// normalization and rotation, as the head's own catch-up does for one
+/// position (`native_model::mtp`).
+#[cfg(feature = "mtp")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HeadFeed {
+    pub enorm: Slice,
+    pub hnorm: Slice,
+    pub eh_proj: Slice,
+    pub attn_norm: Slice,
+    pub key: Slice,
+    pub value: Slice,
+    pub query_norm: Slice,
+    pub key_norm: Slice,
+    pub key_cache: Slice,
+    pub value_cache: Slice,
+    /// The trunk's final normalized hidden state of the position before the
+    /// block, which the block's first position reads; the block leaves its
+    /// own last one here.
+    pub pending: Slice,
+    /// The head's cache slot of absolute position p is `p - origin`.
+    pub origin: usize,
+    pub capacity: usize,
+}
+
+#[cfg(all(test, feature = "mtp"))]
+thread_local! {
+    /// The (first position, count) of every catch-up handed to a head, in
+    /// encoding order: blocks here, serial steps in `native_model`.
+    pub(crate) static FED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Without the `mtp` feature no block feeds a head: the type has no value,
+/// so every test of one folds away.
+#[cfg(not(feature = "mtp"))]
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum HeadFeed {}
+
 #[derive(Clone, Copy)]
 enum WeightLayout {
     RowBlocks = 0,
@@ -155,8 +197,12 @@ impl Workspace {
         e.buffer_barrier()
     }
 
-    fn encode(&self,e:&mut impl Encoder, b:&Bindings, start:usize, tokens:&[u32])->io::Result<()> {
+    fn encode(&self,e:&mut impl Encoder, b:&Bindings, start:usize, tokens:&[u32],
+              head:Option<&HeadFeed>)->io::Result<()> {
         debug_assert_eq!(tokens.len(),self.n);
+        // Without a head the last layer stops at its K/V, the only part of
+        // it later decode reads. With one it runs to the output norm.
+        let complete=head.is_some();
         for (i,&id) in tokens.iter().enumerate() {embedding::encode(e,b.embedding,self.hidden.at(i),id)?;}
         e.buffer_barrier()?;
         self.normalize(e,None,b.layers().first().ok_or_else(unsupported)?.norm)?;
@@ -186,7 +232,7 @@ impl Workspace {
                     self.project(e,w.output,self.mixed,self.projected,HIDDEN,HIDDEN)?;
                 }
                 BoundMixer::Attention {weights:w,work}=>{
-                    if !last { self.project(e,w.query_gate,self.norm,self.qkv,2*HIDDEN,HIDDEN)?; }
+                    if !last || complete { self.project(e,w.query_gate,self.norm,self.qkv,2*HIDDEN,HIDDEN)?; }
                     let slot=KvSlot::new(start,b.workspace.capacity()).ok_or_else(unsupported)?;
                     let key=offset(work.key_cache,slot.byte_offset);
                     let value=offset(work.value_cache,slot.byte_offset);
@@ -199,8 +245,10 @@ impl Workspace {
                     e.buffer_barrier()?;
                     let rope=offset(work.rotation_table,start*ROTARY_PAIRS*8);
                     let eps=1e-6f32.to_le_bytes();
-                    let prep=if last {Kernel::PrefillKeys} else {Kernel::PrefillPrepare};
-                    e.dispatch(prep,(self.n*if last{4}else{20}) as u32,32,
+                    // Both kernels normalize and rotate keys with the same arithmetic.
+                    let keys_only=last && !complete;
+                    let prep=if keys_only {Kernel::PrefillKeys} else {Kernel::PrefillPrepare};
+                    e.dispatch(prep,(self.n*if keys_only{4}else{20}) as u32,32,
                         &[self.qkv.slice,targets.0.slice,w.query_norm,w.key_norm,rope],Some((5,&eps)))?;
                     e.buffer_barrier()?;
                     #[cfg(feature="kv-fp16")]
@@ -215,7 +263,7 @@ impl Workspace {
                         e.buffer_barrier()?;
                     }
                     // Later decode only observes this last layer's cached K/V.
-                    if last { return Ok(()); }
+                    if last && !complete { return Ok(()); }
                     let paired=self.wide_rows && self.n>=32;
                     #[cfg(test)]
                     let paired=paired && std::env::var_os("LWIE_TEST_SINGLE_PREFILL_ATTENTION").is_none();
@@ -251,7 +299,59 @@ impl Workspace {
             let next_norm=b.layers().get(index+1).map_or(b.output_norm,|l|l.norm);
             self.normalize(e,Some(self.projected),next_norm)?;
         }
+        // A test can time the completed last layer without the catch-up.
+        #[cfg(all(test,feature="mtp"))]
+        let head=head.filter(|_| std::env::var_os("LWIE_TEST_FEED_LAYER_ONLY").is_none());
+        #[cfg(feature="mtp")]
+        if let Some(head)=head { self.encode_head(e,b,start,tokens,head)?; }
         Ok(())
+    }
+
+    /// Catch the head's cache up on this block's positions after the last
+    /// layer left their final normalized hidden states in `norm`: slot
+    /// `start + r` from the token at `start + r` and the hidden state of the
+    /// position before it. Leaves the block's last hidden state in the
+    /// head's pending row. Writes only the block's scratch planes (`hidden`
+    /// is dead after the output norm) and the head's cache and pending row;
+    /// never the trunk's state or caches.
+    #[cfg(feature="mtp")]
+    fn encode_head(&self,e:&mut impl Encoder,b:&Bindings,start:usize,tokens:&[u32],head:&HeadFeed)->io::Result<()> {
+        let local=start.checked_sub(head.origin).ok_or_else(unsupported)?;
+        if local+self.n>head.capacity { return Err(unsupported()); }
+        #[cfg(test)]
+        FED.with(|f| f.borrow_mut().push((start,self.n)));
+        for (i,&id) in tokens.iter().enumerate() {embedding::encode(e,b.embedding,self.hidden.at(i),id)?;}
+        e.buffer_barrier()?;
+        // `activated` is at least 8,192 wide: the concatenated input rows.
+        let concat=Plane {slice:self.activated.slice,stride:2*HIDDEN};
+        let mut input=[0u8;8];
+        input[..4].copy_from_slice(&1e-6f32.to_le_bytes());
+        input[4..].copy_from_slice(&(concat.stride as u32).to_le_bytes());
+        e.dispatch(Kernel::MtpPrefillInput,(self.n*2) as u32,256,
+            &[self.hidden.slice,self.norm.slice,head.pending,head.enorm,head.hnorm,concat.slice],Some((6,&input)))?;
+        e.buffer_barrier()?;
+        e.dispatch(Kernel::MtpCopy,32,128,&[self.norm.at(self.n-1),head.pending],None)?;
+        self.project(e,head.eh_proj,concat,self.projected,HIDDEN,2*HIDDEN)?;
+        let rms=params([1e-6f32.to_bits(),0]);
+        e.dispatch(Kernel::PrefillRms,self.n as u32,residual_rms::THREADS,
+            &[self.projected.slice,self.projected.slice,head.attn_norm,self.mixed.slice],Some((4,&rms[..8])))?;
+        e.buffer_barrier()?;
+        self.project(e,head.key,self.mixed,self.key,KEY_VALUE,HIDDEN)?;
+        self.project(e,head.value,self.mixed,self.value,KEY_VALUE,HIDDEN)?;
+        e.buffer_barrier()?;
+        let rope=offset(b.workspace.rotation().start,start*ROTARY_PAIRS*8);
+        e.dispatch(Kernel::PrefillKeys,(self.n*4) as u32,32,
+            &[self.qkv.slice,self.key.slice,head.query_norm,head.key_norm,rope],Some((5,&1e-6f32.to_le_bytes())))?;
+        e.buffer_barrier()?;
+        let slot=local*KV_SLOT_BYTES;
+        let caches=[offset(head.key_cache,slot),offset(head.value_cache,slot)];
+        #[cfg(feature="kv-fp16")]
+        if KV_FP16_ENABLED {
+            e.dispatch(Kernel::PackKvF16,(self.n*2) as u32,128,&[self.key.slice,self.value.slice,caches[0],caches[1]],None)?;
+            return e.buffer_barrier();
+        }
+        e.dispatch(Kernel::PrefillCacheLive,(self.n*2) as u32,128,&[self.key.slice,self.value.slice,caches[0],caches[1]],None)?;
+        e.buffer_barrier()
     }
 }
 
@@ -288,27 +388,29 @@ impl Plan {
 
     #[cfg(feature="prefill-hybrid")]
     pub(crate) fn encode_hybrid(&self,e:&mut impl Encoder,b:&Bindings,start:usize,
-                                tokens:&[u32])->io::Result<usize> {
+                                tokens:&[u32],head:Option<&HeadFeed>)->io::Result<usize> {
         let full=if tokens.len()>=MIN_WIDE_HYBRID_PROMPT {
             self.wide_hybrid.as_ref().unwrap_or(&self.widths[0])
         } else {
             &self.widths[0]
         };
-        self.encode_with_width(e,b,start,tokens,full)
+        self.encode_with_width(e,b,start,tokens,full,head)
     }
 
     /// Encode full blocks, retaining at least the last ID for greedy decode.
+    /// With `head`, every block also catches the MTP head's cache up on its
+    /// positions, in order; the caller feeds it the positions left.
     pub(crate) fn encode(&self,e:&mut impl Encoder,b:&Bindings,start:usize,
-                         tokens:&[u32])->io::Result<usize> {
-        self.encode_with_width(e,b,start,tokens,&self.widths[0])
+                         tokens:&[u32],head:Option<&HeadFeed>)->io::Result<usize> {
+        self.encode_with_width(e,b,start,tokens,&self.widths[0],head)
     }
 
     fn encode_with_width(&self,e:&mut impl Encoder,b:&Bindings,start:usize,
-                         tokens:&[u32],full:&Workspace)->io::Result<usize> {
+                         tokens:&[u32],full:&Workspace,head:Option<&HeadFeed>)->io::Result<usize> {
         if tokens.is_empty() { return Ok(0); }
         let mut consumed=0;
         while consumed + full.n < tokens.len() {
-            full.encode(e, b, start + consumed, &tokens[consumed..consumed + full.n])?;
+            full.encode(e, b, start + consumed, &tokens[consumed..consumed + full.n], head)?;
             consumed += full.n;
         }
         // Keep the remaining complete 32-position tiles in a single block
@@ -316,7 +418,7 @@ impl Plan {
         let tail = (tokens.len() - 1 - consumed) / TILE * TILE;
         if tail != 0 {
             let work = Workspace::new(full.hidden.slice.buffer, tail, full.wide_rows);
-            work.encode(e, b, start + consumed, &tokens[consumed..consumed + tail])?;
+            work.encode(e, b, start + consumed, &tokens[consumed..consumed + tail], head)?;
             consumed += tail;
         }
         // The last partial tile uses the existing workspace. Projection
@@ -327,12 +429,12 @@ impl Plan {
             debug_assert!(remaining < TILE);
             let mut work = Workspace::new(full.hidden.slice.buffer, TILE, full.wide_rows);
             work.n = remaining;
-            work.encode(e, b, start + consumed, &tokens[consumed..consumed+remaining])?;
+            work.encode(e, b, start + consumed, &tokens[consumed..consumed+remaining], head)?;
             return Ok(consumed + remaining);
         }
         let small = &self.widths[1];
         while consumed + small.n < tokens.len() {
-            small.encode(e, b, start + consumed, &tokens[consumed..consumed + small.n])?;
+            small.encode(e, b, start + consumed, &tokens[consumed..consumed + small.n], head)?;
             consumed += small.n;
         }
         Ok(consumed)

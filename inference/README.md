@@ -340,8 +340,9 @@ cache, which takes 4 KiB per position with `kv-fp16` and 8 KiB without it.
 the draft vocabulary variants and computes the acceptance statistic. [The GPU
 half](src/mtp_session.rs) encodes the head with the trunk's own kernels: RMS
 norm, the Q8_0 projections, the attention layer, the FFN and the vocabulary
-selection. It adds [two small kernels](src/mtp.metal): an embedding that reads
-its token ID from a GPU buffer, and a row copy. The head computes in the
+selection. It adds [three small kernels](src/mtp.metal): an embedding that
+reads its token ID from a GPU buffer, a row copy, and the head's input stage
+for a block of prompt positions. The head computes in the
 trunk's decode scratch between trunk steps. It never writes the trunk's
 state, cache or selected token, so plain generation is unchanged. A
 speculative loop calls `MtpHead::encode_draft`, `encode_catch_up` and
@@ -408,10 +409,23 @@ A drafted token costs about 0.08 plain steps with the default vocabulary step,
 least the head's net of that cost, and then the head does not draft.
 `LWIE_MTP_VOCAB` selects another vocabulary step.
 
-With a serial prompt the head catches up on every prompt position. With
-`LWIE_PREFILL=blocked`, `hybrid` or `fp16`, its cache starts empty at the
-first generated token: the blocked prefill does not compute the final hidden
-state of the positions it consumes.
+The head catches up on every prompt position, whatever `LWIE_PREFILL` says.
+With a serial prompt it does so one position at a time. Under
+`LWIE_PREFILL=blocked`, `hybrid` or `fp16`, each block of the prefill
+completes its last layer up to the output norm, which a prefill without a head
+skips. The block then catches the head's cache up on all its positions in one
+batch: the input stage, `eh_proj`, the head's K and V projections and the key
+normalization and rotation, with the prefill's own projection kernels. The
+serial steps at the end of the prompt catch it up one by one. The trunk's
+state, cache and first token are bit-identical to a prefill without the head.
+The head's cache equals the serial prompt's up to the prefill's own
+arithmetic. `LWIE_MTP_PREFILL=empty` restores the earlier behavior, in which
+the blocked prefill computes nothing for the head and its cache starts empty
+at the first generated token; `feed` is the default.
+`native_model::mtp::prefill_feed_check::blocked_prefill_feeds_the_head_without_changing_the_trunk`
+checks both, for every prefill mode and for prompt lengths that exercise
+every block shape. See the [prefill log
+entry](../.agents/notes/2026-12-18-lwie-prefill-feeds-the-head.md).
 
 The ignored test `native_model::mtp::loop_measurement::mtp_measure_against_plain_and_lookup`
 compares plain steps, the lookup loop and the two-proposer loop in one

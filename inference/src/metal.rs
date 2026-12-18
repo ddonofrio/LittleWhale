@@ -181,6 +181,9 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     MtpEmbed,
     #[cfg(feature = "mtp")]
     MtpCopy,
+    /// The head's input stage for a block of prompt positions.
+    #[cfg(feature = "mtp")]
+    MtpPrefillInput,
 }
 
 /// Resident weight layout read by an exact multi-position projection.

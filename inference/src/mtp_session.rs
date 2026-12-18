@@ -447,7 +447,25 @@ impl MtpHead {
     }
 
     fn handles(&self, model: &NativeModel) -> Vec<*const c_void> {
-        model.handles.iter().copied().chain(self.buffers.iter().map(|b| b.0)).collect()
+        model.handles.iter().copied().chain(self.buffer_handles()).collect()
+    }
+
+    /// The head's own buffers, in the order its slices number them.
+    pub(crate) fn buffer_handles(&self) -> impl Iterator<Item = *const c_void> + '_ {
+        self.buffers.iter().map(|b| b.0)
+    }
+
+    /// What a blocked prefill's blocks need to catch this head's cache up,
+    /// its buffers following the trunk's `base` buffers.
+    pub(crate) fn prefill_feed(&self, base: usize) -> crate::prefill::HeadFeed {
+        let (w, k) = (self.plan.weights(), self.plan.work());
+        let at = |s: Slice| self.slice(s, base);
+        crate::prefill::HeadFeed {
+            enorm: at(w.enorm), hnorm: at(w.hnorm), eh_proj: at(w.eh_proj), attn_norm: at(w.attn_norm),
+            key: at(w.k), value: at(w.v), query_norm: at(w.q_norm), key_norm: at(w.k_norm),
+            key_cache: at(k.key_cache), value_cache: at(k.value_cache), pending: at(k.pending),
+            origin: self.origin, capacity: self.capacity,
+        }
     }
 
     /// Plain greedy step with the head alongside, in one command buffer and
@@ -819,12 +837,44 @@ impl LoopStats {
     pub fn total(&self) -> usize { self.passes.iter().sum() }
 }
 
-/// Consume `prompt` and keep the head ready to draft after it: serially with
-/// the head's catch-up at every position (origin 0), or, when blocked prefill
-/// is on, through the model's own prefill with the head's cache starting
-/// empty at the first generated token. Returns the model's first token.
+/// What a blocked prefill does for the head.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PrefillHead {
+    /// Every block completes its last layer and catches the head's cache up
+    /// on its positions; serial steps catch it up one by one. The head sees
+    /// every prompt position, as after a serial prompt.
+    Feed,
+    /// The prefill computes nothing for the head, whose cache starts empty
+    /// at the first generated token.
+    Empty,
+}
+
+impl PrefillHead {
+    /// `LWIE_MTP_PREFILL=feed|empty`, `feed` by default.
+    pub fn from_env() -> io::Result<Self> {
+        match std::env::var("LWIE_MTP_PREFILL").as_deref() {
+            Ok("feed") | Err(_) => Ok(Self::Feed),
+            Ok("empty") => Ok(Self::Empty),
+            Ok(_) => Err(bad("LWIE_MTP_PREFILL must be feed or empty")),
+        }
+    }
+}
+
+/// [`prefill_with_head_as`] with the setting of `LWIE_MTP_PREFILL`.
 #[cfg(feature = "speculative")]
 pub fn prefill_with_head(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u32]) -> io::Result<u32> {
+    prefill_with_head_as(model, head, prompt, PrefillHead::from_env()?)
+}
+
+/// Consume `prompt` and keep the head ready to draft after it. A serial
+/// prompt catches the head up at every position (origin at the model's
+/// position). Under blocked prefill, `Feed` does the same through the
+/// model's blocks and serial steps; `Empty` starts the head's cache empty
+/// at the first generated token. Returns the model's first token.
+#[cfg(feature = "speculative")]
+pub fn prefill_with_head_as(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u32], mode: PrefillHead)
+    -> io::Result<u32>
+{
     #[cfg(feature = "prefill-blocked")]
     let blocked = model.prefill_enabled;
     #[cfg(not(feature = "prefill-blocked"))]
@@ -832,6 +882,12 @@ pub fn prefill_with_head(model: &mut NativeModel, head: &mut MtpHead, prompt: &[
     if !blocked {
         head.reset(model.position)?;
         return Ok(head.shadow_greedy(model, prompt, 0)?.next);
+    }
+    if mode == PrefillHead::Feed {
+        if prompt.is_empty() { return Err(bad("Expected at least one token")); }
+        if model.position + prompt.len() > head.capacity { return Err(bad("Decode context capacity exceeded")); }
+        head.reset(model.position)?;
+        return model.consume(prompt, Some(head));
     }
     head.reset(model.position + prompt.len())?;
     let first = model.greedy(prompt)?;
@@ -991,9 +1047,11 @@ pub fn speculative_console(model: &mut NativeModel, ids: &[u32], max: usize, eos
     let scratch = model.speculation.as_ref().map_or(0, |s| s.scratch.len);
     eprintln!("resident_bytes trunk={trunk} speculative_scratch={scratch} mtp_head={} total={}",
         head.resident_bytes(), trunk + scratch as u64 + head.resident_bytes());
+    let mode = PrefillHead::from_env()?;
     let started = std::time::Instant::now();
-    let first = prefill_with_head(model, &mut head, ids)?;
+    let first = prefill_with_head_as(model, &mut head, ids, mode)?;
     let first_ms = started.elapsed().as_secs_f64() * 1000.0;
+    eprintln!("mtp_prefill={mode:?}");
     let catch_up = CatchUp::from_env()?;
     let decode = std::time::Instant::now();
     let (generated, stats) = generate_mtp(model, &mut head, ids, first, max, eos, catch_up)?;
@@ -1406,6 +1464,334 @@ mod switch_measurement {
                         c.submissions, per(c.encode_ms), per(c.wait_ms), per(c.gpu_ms), s.flushes, s.full_then_draft,
                         s.rejected_then_draft, s.drafted_after_rejection);
                 }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+}
+
+/// A blocked prefill that feeds the head leaves the trunk exactly as one that
+/// does not, and the head's cache as a serial prompt leaves it, within the
+/// prefill's own arithmetic.
+#[cfg(all(test, feature = "prefill-fp16"))]
+mod prefill_feed_check {
+    use super::*;
+    use crate::attention_inputs::KV_SLOT_BYTES;
+    use std::{env, io::BufReader};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Mode { Serial, Blocked, Hybrid, Fp16 }
+
+    fn set(model: &mut NativeModel, mode: Mode) {
+        model.set_fp16_prefill(false).unwrap();
+        model.set_hybrid_prefill(false).unwrap();
+        model.set_blocked_prefill(mode != Mode::Serial).unwrap();
+        if mode == Mode::Hybrid { model.set_hybrid_prefill(true).unwrap(); }
+        if mode == Mode::Fp16 { model.set_fp16_prefill(true).unwrap(); }
+    }
+
+    /// The trunk's recurrent ranges and the K/V slots of every attention layer up to `len`.
+    fn trunk(model: &mut NativeModel, len: usize) -> Vec<Vec<u8>> {
+        let mut ranges: Vec<(Slice, usize)> = model.bindings.reset_ranges().map(|r| (r.start, r.byte_len)).collect();
+        for layer in 0..model.bindings.layers().len() {
+            if let Some(w) = model.bindings.workspace.attention(layer) {
+                ranges.push((w.key_cache, len * KV_SLOT_BYTES));
+                ranges.push((w.value_cache, len * KV_SLOT_BYTES));
+            }
+        }
+        ranges.iter().map(|&(s, n)| buffer_bytes(&mut model.buffers, s, n).unwrap().to_vec()).collect()
+    }
+
+    fn values(bytes: &[u8]) -> Vec<f32> {
+        if !KV_FP16_ENABLED {
+            return bytes.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+        }
+        bytes.chunks_exact(2).map(|c| {
+            let h = u16::from_le_bytes([c[0], c[1]]);
+            let (sign, exp, man) = ((h >> 15) as u32, ((h >> 10) & 31) as i32, (h & 1023) as f32);
+            let magnitude = match exp {
+                0 => man * 2f32.powi(-24),
+                31 => if man == 0.0 { f32::INFINITY } else { f32::NAN },
+                _ => (1.0 + man / 1024.0) * 2f32.powi(exp - 15),
+            };
+            if sign == 1 { -magnitude } else { magnitude }
+        }).collect()
+    }
+
+    /// The head's K and V slots `0..=len` (one past the prompt) and its pending row.
+    fn head_state(head: &mut MtpHead, len: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let work = *head.plan.work();
+        let mut read = |s: Slice, n: usize| buffer_bytes(&mut head.buffers, s, n).unwrap().to_vec();
+        (read(work.key_cache, (len + 1) * KV_SLOT_BYTES), read(work.value_cache, (len + 1) * KV_SLOT_BYTES),
+         read(work.pending, WIDTH_BYTES))
+    }
+
+    fn spoil(head: &mut MtpHead) {
+        let work = *head.plan.work();
+        for cache in [work.key_cache, work.value_cache] {
+            buffer_bytes(&mut head.buffers, cache, head.capacity * KV_SLOT_BYTES).unwrap().fill(0xff);
+        }
+    }
+
+    /// Largest absolute difference and largest magnitude of the reference.
+    fn compare(got: &[f32], want: &[f32]) -> (f64, f64) {
+        got.iter().zip(want).fold((0.0, 0.0), |(d, m), (&a, &b)| {
+            (f64::max(d, f64::from((a - b).abs())), f64::max(m, f64::from(b.abs())))
+        })
+    }
+
+    #[test]
+    #[ignore = "loads OmniCoder and the MTP head; requires exclusive machine access"]
+    fn blocked_prefill_feeds_the_head_without_changing_the_trunk() {
+        let gguf = env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0");
+        let file = File::open(&gguf).unwrap();
+        let size = file.metadata().unwrap().len();
+        let mut reader = BufReader::new(file);
+        let tokenizer = crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut reader, size).unwrap()).unwrap();
+        let python = crate::text::encode(&tokenizer, include_str!("../tests/fixtures/python_decode_3000.py")).unwrap();
+        // Serial only (13); one padded tile (20); a tile, a four-wide block
+        // and serial steps (40); a tile and a padded tile (50); a hybrid
+        // block, four-wide blocks and serial steps (300); a 512 block, a tile
+        // and a padded tile (600); a 1,024 hybrid block (1,100).
+        let lengths: Vec<usize> = env::var("LWIE_TEST_FEED_LENGTHS")
+            .map_or(vec![13, 20, 40, 50, 300, 600, 1100], |v| v.split(',').map(|s| s.parse().unwrap()).collect());
+        let generate = 100;
+        let longest = *lengths.iter().max().unwrap();
+        let mut model = NativeModel::load(reader, size, longest + generate + 2 * crate::speculate::MAX_WIDTH).unwrap();
+        model.enable_speculation().unwrap();
+        let mut head = MtpHead::load(&model, env::var_os("LWIE_MTP_GGUF").expect("point at the MTP GGUF")).unwrap();
+        head.set_variants(&["high:131072".parse().unwrap()]).unwrap();
+        let mut failures = Vec::new();
+        for &len in &lengths {
+            let prompt = &python[..len];
+            let run = |model: &mut NativeModel, head: &mut MtpHead, mode: Mode, feed: PrefillHead| {
+                set(model, mode);
+                model.reset().unwrap();
+                spoil(head);
+                crate::prefill::FED.with(|f| f.borrow_mut().clear());
+                let first = prefill_with_head_as(model, head, prompt, feed).unwrap();
+                let fed = crate::prefill::FED.with(|f| f.borrow_mut().split_off(0));
+                let trunk = trunk(model, len);
+                let cache = head_state(head, len);
+                let (ids, stats) = generate_mtp(model, head, prompt, first, generate, u32::MAX, CatchUp::Lazy).unwrap();
+                (first, fed, trunk, cache, ids, stats)
+            };
+            let serial = run(&mut model, &mut head, Mode::Serial, PrefillHead::Feed);
+            let (serial_k, serial_v) = (values(&serial.3.0), values(&serial.3.1));
+            let serial_pending: Vec<f32> = serial.3.2.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+            println!("FEED len={len} mode=Serial first={} head={:?} passes={}", serial.0, serial.5.head, serial.5.total());
+            for mode in [Mode::Blocked, Mode::Hybrid, Mode::Fp16] {
+                let empty = run(&mut model, &mut head, mode, PrefillHead::Empty);
+                let fed = run(&mut model, &mut head, mode, PrefillHead::Feed);
+                let tag = format!("len={len} mode={mode:?}");
+                if empty.0 != fed.0 { failures.push(format!("{tag}: first token {} fed against {}", fed.0, empty.0)); }
+                if empty.2 != fed.2 { failures.push(format!("{tag}: the trunk's state or K/V differs when feeding")); }
+                if empty.4 != fed.4 { failures.push(format!("{tag}: generated IDs differ when feeding")); }
+                // Every position exactly once, in order.
+                let mut next = 0;
+                for &(start, n) in &fed.1 {
+                    if start != next { failures.push(format!("{tag}: catch-up at {start}, expected {next}")); }
+                    next = start + n;
+                }
+                if next != len { failures.push(format!("{tag}: catch-ups end at {next}, expected {len}")); }
+                let (k, v) = (values(&fed.3.0), values(&fed.3.1));
+                let slot = KV_SLOT_BYTES / if KV_FP16_ENABLED { 2 } else { 4 };
+                let written = |x: &[f32]| x[..len * slot].iter().all(|f| f.is_finite());
+                if !written(&k) || !written(&v) { failures.push(format!("{tag}: a prompt slot was left unwritten")); }
+                if fed.3.0[len * KV_SLOT_BYTES..].iter().any(|&b| b != 0xff) {
+                    failures.push(format!("{tag}: the slot past the prompt was written"));
+                }
+                let pending: Vec<f32> = fed.3.2.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+                let (kd, km) = compare(&k[..len * slot], &serial_k[..len * slot]);
+                let (vd, vm) = compare(&v[..len * slot], &serial_v[..len * slot]);
+                let (pd, pm) = compare(&pending, &serial_pending);
+                // Per position: the largest key difference, to see whether a
+                // block boundary or a path stands out.
+                let worst = (0..len).map(|p| compare(&k[p * slot..(p + 1) * slot], &serial_k[p * slot..(p + 1) * slot]).0)
+                    .enumerate().fold((0, 0.0), |(i, m), (j, d)| if d > m { (j, d) } else { (i, m) });
+                println!("FEED {tag} catch_ups={:?} first={} key_max_diff={kd:.3e} (max {km:.3e}) value_max_diff={vd:.3e} (max {vm:.3e}) \
+                    pending_max_diff={pd:.3e} (max {pm:.3e}) worst_key_position={} | head fed={:?} empty={:?} serial={:?} passes fed={} empty={} serial={}",
+                    fed.1.len(), fed.0, worst.0, fed.5.head, empty.5.head, serial.5.head, fed.5.total(), empty.5.total(), serial.5.total());
+                // The head's state must be the serial one's up to the prefill's arithmetic.
+                if kd > 0.05 * km || vd > 0.05 * vm || pd > 0.05 * pm {
+                    failures.push(format!("{tag}: the head's cache is far from the serial one's"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+
+    fn stats3(v: &[f64]) -> (f64, f64, f64) {
+        let mut s = v.to_vec();
+        s.sort_by(f64::total_cmp);
+        (s[s.len() / 2], s[0], s[s.len() - 1])
+    }
+
+    /// The time to the first token of a blocked prefill with the head fed
+    /// and with it empty, in one warm session per prompt: rounds of feed,
+    /// empty and empty again in an order that rotates every round, so that
+    /// the second empty run against the first gives the instrument's noise.
+    /// `LWIE_PREFILL` picks the mode (default `fp16`); `LWIE_TEST_DUMPS`
+    /// adds the dumps' prompts to the deep prose fixture.
+    #[test]
+    #[ignore = "loads OmniCoder and the MTP head and times prefills; requires exclusive machine access"]
+    fn measure_prefill_feed_cost() {
+        let gguf = env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0");
+        let file = File::open(&gguf).unwrap();
+        let size = file.metadata().unwrap().len();
+        let tokenizer = crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut BufReader::new(file), size).unwrap()).unwrap();
+        let rounds: usize = env::var("LWIE_TEST_ROUNDS").map_or(7, |v| v.parse().unwrap());
+        let mode = match env::var("LWIE_PREFILL").as_deref() {
+            Ok("blocked") => Mode::Blocked, Ok("hybrid") => Mode::Hybrid, _ => Mode::Fp16,
+        };
+        let mut cases = vec![("quijote-deep".to_string(),
+            crate::text::encode(&tokenizer, include_str!("../tests/fixtures/quijote_deep_3000.txt")).unwrap())];
+        if let Some(dir) = env::var_os("LWIE_TEST_DUMPS") {
+            let mut paths: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+            paths.sort();
+            for path in paths {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let start = text.find("\"prompt_ids\"").unwrap();
+                let open = start + text[start..].find('[').unwrap();
+                let close = open + text[open..].find(']').unwrap();
+                cases.push((path.file_stem().unwrap().to_string_lossy().into(),
+                    text[open + 1..close].split(',').map(|s| s.trim().parse().unwrap()).collect()));
+            }
+        }
+        let only = env::var("LWIE_MTP_CASES").ok();
+        for (case, prompt) in cases {
+            if only.as_ref().is_some_and(|o| !o.split(',').any(|c| c == case)) { continue; }
+            let mut model = NativeModel::load(BufReader::new(File::open(&gguf).unwrap()), size, prompt.len() + 16).unwrap();
+            model.enable_speculation().unwrap();
+            let mut head = MtpHead::load(&model, env::var_os("LWIE_MTP_GGUF").expect("point at the MTP GGUF")).unwrap();
+            head.set_variants(&["high:131072".parse().unwrap()]).unwrap();
+            set(&mut model, mode);
+            let time = |model: &mut NativeModel, head: &mut MtpHead, feed: PrefillHead| {
+                model.reset().unwrap();
+                let started = std::time::Instant::now();
+                let first = prefill_with_head_as(model, head, &prompt, feed).unwrap();
+                (started.elapsed().as_secs_f64() * 1e3, first)
+            };
+            for feed in [PrefillHead::Feed, PrefillHead::Empty] { time(&mut model, &mut head, feed); }
+            let arms = [PrefillHead::Feed, PrefillHead::Empty, PrefillHead::Empty];
+            let mut ms = [Vec::new(), Vec::new(), Vec::new()];
+            let mut firsts = Vec::new();
+            for round in 0..rounds {
+                for slot in 0..3 {
+                    let arm = (round + slot) % 3;
+                    let (t, first) = time(&mut model, &mut head, arms[arm]);
+                    ms[arm].push(t);
+                    firsts.push(first);
+                }
+            }
+            assert!(firsts.windows(2).all(|w| w[0] == w[1]), "{case}: the first token changed");
+            let diff = |a: usize, b: usize| stats3(&ms[a].iter().zip(&ms[b]).map(|(x, y)| x - y).collect::<Vec<_>>());
+            let ((f, f0, f1), (e, e0, e1)) = (stats3(&ms[0]), stats3(&ms[1]));
+            let ((d, d0, d1), (aa, aa0, aa1)) = (diff(0, 1), diff(2, 1));
+            println!("FEED_COST {case} context={} mode={mode:?} rounds={rounds} feed_ms={f:.1} [{f0:.1},{f1:.1}] empty_ms={e:.1} [{e0:.1},{e1:.1}] \
+                feed_minus_empty_ms={d:+.1} [{d0:+.1},{d1:+.1}] aa_ms={aa:+.1} [{aa0:+.1},{aa1:+.1}]", prompt.len());
+        }
+    }
+
+    /// Generation after a fed and after an empty blocked prefill, in one
+    /// session per case: each prefill runs once and the state it leaves (the
+    /// trunk's recurrent ranges, which are the same for both, and the head's
+    /// whole cache, pending row and origin) is restored before every run.
+    /// Rounds of feed, empty and empty again rotate their order; the second
+    /// empty run against the first is the A/A noise. Every run's IDs are
+    /// checked against the dump, or for the deep prose case against the first run.
+    #[test]
+    #[ignore = "loads OmniCoder and the MTP head and generates thousands of tokens; requires exclusive machine access"]
+    fn measure_prefill_feed_rate() {
+        let gguf = env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0");
+        let file = File::open(&gguf).unwrap();
+        let size = file.metadata().unwrap().len();
+        let tokenizer = crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut BufReader::new(file), size).unwrap()).unwrap();
+        let rounds: usize = env::var("LWIE_TEST_ROUNDS").map_or(5, |v| v.parse().unwrap());
+        let lengths: Vec<usize> = env::var("LWIE_MTP_TOKENS").map_or(vec![100, 512], |v| v.split(',').map(|s| s.parse().unwrap()).collect());
+        let only = env::var("LWIE_MTP_CASES").ok();
+        let array = |text: &str, key: &str| -> Vec<u32> {
+            let start = text.find(&format!("\"{key}\"")).unwrap();
+            let open = start + text[start..].find('[').unwrap();
+            let close = open + text[open..].find(']').unwrap();
+            text[open + 1..close].split(',').map(|s| s.trim().parse().unwrap()).collect()
+        };
+        let mut cases: Vec<(String, Vec<u32>, Option<Vec<u32>>)> = Vec::new();
+        if let Some(dir) = env::var_os("LWIE_TEST_DUMPS") {
+            let mut paths: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+            paths.sort();
+            for path in paths {
+                let text = std::fs::read_to_string(&path).unwrap();
+                cases.push((path.file_stem().unwrap().to_string_lossy().into(), array(&text, "prompt_ids"), Some(array(&text, "output_ids"))));
+            }
+        }
+        cases.push(("quijote-deep".into(),
+            crate::text::encode(&tokenizer, include_str!("../tests/fixtures/quijote_deep_3000.txt")).unwrap(), None));
+        let mut failures = Vec::new();
+        for (case, prompt, expected) in cases {
+            if only.as_ref().is_some_and(|o| !o.split(',').any(|c| c == case)) { continue; }
+            let max = *lengths.iter().max().unwrap();
+            let mut model = NativeModel::load(BufReader::new(File::open(&gguf).unwrap()), size,
+                prompt.len() + max + 2 * crate::speculate::MAX_WIDTH).unwrap();
+            model.enable_speculation().unwrap();
+            let mut head = MtpHead::load(&model, env::var_os("LWIE_MTP_GGUF").expect("point at the MTP GGUF")).unwrap();
+            head.set_variants(&["high:131072".parse().unwrap()]).unwrap();
+            set(&mut model, Mode::Fp16);
+            let ranges: Vec<_> = model.bindings.reset_ranges().collect();
+            let work = *head.plan.work();
+            let cache_bytes = head.capacity * KV_SLOT_BYTES;
+            // (trunk ranges, head key cache, value cache, pending, origin, first token) per prefill setting.
+            let mut saved = Vec::new();
+            for feed in [PrefillHead::Feed, PrefillHead::Empty] {
+                model.reset().unwrap();
+                let first = prefill_with_head_as(&mut model, &mut head, &prompt, feed).unwrap();
+                let trunk: Vec<Vec<u8>> = ranges.iter().map(|r| buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().to_vec()).collect();
+                let mut read = |s: Slice, n: usize| buffer_bytes(&mut head.buffers, s, n).unwrap().to_vec();
+                saved.push((trunk, read(work.key_cache, cache_bytes), read(work.value_cache, cache_bytes), read(work.pending, WIDTH_BYTES),
+                    head.origin, first));
+            }
+            assert!(saved[0].0 == saved[1].0 && saved[0].5 == saved[1].5, "{case}: the trunk differs when feeding");
+            let first = saved[0].5;
+            let start = model.position;
+            let restore = |model: &mut NativeModel, head: &mut MtpHead, s: &(Vec<Vec<u8>>, Vec<u8>, Vec<u8>, Vec<u8>, usize, u32)| {
+                for (r, bytes) in ranges.iter().zip(&s.0) {
+                    buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().copy_from_slice(bytes);
+                }
+                for (slice, bytes) in [(work.key_cache, &s.1), (work.value_cache, &s.2), (work.pending, &s.3)] {
+                    buffer_bytes(&mut head.buffers, slice, bytes.len()).unwrap().copy_from_slice(bytes);
+                }
+                head.origin = s.4;
+                model.position = start;
+            };
+            let mut reference = expected;
+            for &tokens in &lengths {
+                // Runs per round: feed, empty, empty again.
+                let mut rates = [Vec::new(), Vec::new(), Vec::new()];
+                let mut last = [None, None];
+                for round in 0..rounds {
+                    for slot in 0..3 {
+                        let run = (round + slot) % 3;
+                        restore(&mut model, &mut head, &saved[usize::from(run != 0)]);
+                        let t = std::time::Instant::now();
+                        let (got, stats) = generate_mtp(&mut model, &mut head, &prompt, first, tokens, u32::MAX, CatchUp::Lazy).unwrap();
+                        let seconds = t.elapsed().as_secs_f64();
+                        let want = reference.get_or_insert_with(|| got.clone());
+                        let common = got.len().min(want.len());
+                        if got[..common] != want[..common] {
+                            failures.push(format!("{case} {tokens} run {run}: IDs differ from the reference"));
+                        }
+                        if got.len() > want.len() { *want = got.clone(); }
+                        rates[run].push((tokens - 1) as f64 / seconds);
+                        last[usize::from(run != 0)] = Some(stats);
+                    }
+                }
+                let diff = |a: &[f64], b: &[f64]| stats3(&b.iter().zip(a).map(|(y, x)| (y / x - 1.0) * 100.0).collect::<Vec<_>>());
+                let ((n, n0, n1), (o, o0, o1)) = (stats3(&rates[0]), stats3(&rates[1]));
+                let ((d, d0, d1), (aa, aa0, aa1)) = (diff(&rates[1], &rates[0]), diff(&rates[1], &rates[2]));
+                let (fs, es) = (last[0].as_ref().unwrap(), last[1].as_ref().unwrap());
+                println!("FEED_RATE {case} context={} tokens={tokens} feed={n:.2} [{n0:.2},{n1:.2}] empty={o:.2} [{o0:.2},{o1:.2}] \
+                    diff={d:+.2}% [{d0:+.2},{d1:+.2}] aa={aa:+.2}% [{aa0:+.2},{aa1:+.2}] | passes feed={} empty={} head feed={:?} empty={:?} \
+                    lookup feed={:?} empty={:?}", prompt.len(), fs.total(), es.total(), fs.head, es.head, fs.lookup, es.lookup);
             }
         }
         assert!(failures.is_empty(), "{failures:?}");

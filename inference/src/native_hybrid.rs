@@ -206,15 +206,17 @@ impl Encoder for HybridEncoder<'_> {
     }
 }
 
-pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]) -> io::Result<()> {
+pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32],head:Option<&FedHead>) -> io::Result<()> {
     #[cfg(feature="prefill-fp16")]
     const W:usize=4096*12288*2;
     #[cfg(feature="prefill-fp16")]
     const X:usize=1024*12288*2;
     #[cfg(feature="prefill-fp16")]
     let mut extras=Vec::new();
-    #[cfg(feature="prefill-fp16")]
-    let mut handles=model.handles.clone();
+    // The table: the trunk's buffers, the fed head's, then the FP16 staging.
+    let base=model.handles.len();
+    #[cfg_attr(not(feature="prefill-fp16"),allow(unused_mut))]
+    let mut handles=fed_handles(&model.handles,head).into_owned();
     #[cfg(feature="prefill-fp16")]
     let mut half_slots=None;
     #[cfg(feature="prefill-fp16")]
@@ -231,21 +233,25 @@ pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]
     }
     let mut encoder=HybridEncoder {
         queue:&model.queue,pending:Some(Pending::begin(&model.queue)?),pipelines:&model.pipelines,
-        #[cfg(feature="prefill-fp16")]
         handles:&handles,
-        #[cfg(not(feature="prefill-fp16"))]
-        handles:&model.handles,
         weight:None,dense,
         #[cfg(feature="prefill-fp16")]
         half_slots,
         interleaved_pack:false,
     };
     let plan=&model.blocked_prefill.as_ref().ok_or_else(||io::Error::other("No blocked prefill plan"))?.plan;
-    let consumed=plan.encode_hybrid(&mut encoder,&model.bindings,model.position,tokens)?;
-    let (&last,prefix)=tokens[consumed..].split_last().ok_or_else(||io::Error::other("Empty hybrid prompt"))?;
-    for (offset,&id) in prefix.iter().enumerate() {
-        model.dispatch.encode_token(&mut encoder,&model.bindings,model.position+consumed+offset,id)?;
+    let feed=block_feed(head,base);
+    let consumed=plan.encode_hybrid(&mut encoder,&model.bindings,model.position,tokens,feed.as_ref())?;
+    if consumed>=tokens.len() { return Err(io::Error::other("Empty hybrid prompt")); }
+    for (offset,&id) in tokens[consumed..].iter().enumerate() {
+        let position=model.position+consumed+offset;
+        feed_before(&mut encoder,&model.bindings,head,base,position,id)?;
+        if position+1==end {
+            model.dispatch.encode_greedy(&mut encoder,&model.bindings,position,id)?;
+        } else {
+            model.dispatch.encode_token(&mut encoder,&model.bindings,position,id)?;
+        }
+        feed_after(&mut encoder,&model.bindings,head,base)?;
     }
-    model.dispatch.encode_greedy(&mut encoder,&model.bindings,end-1,last)?;
     encoder.pending.take().ok_or_else(||io::Error::other("Missing hybrid command"))?.finish()
 }

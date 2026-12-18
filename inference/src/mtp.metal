@@ -36,3 +36,52 @@ kernel void lwie_mtp_copy(
 ) {
     destination[index] = source[index];
 }
+
+// The head's input stage for a block of prompt positions, before eh_proj:
+// row r of `concat` (stride `params.stride` floats) gets
+// [RMSNorm(embedded[r])·enorm, RMSNorm(h)·hnorm], h being the trunk's final
+// normalized hidden state of the position before: hidden[r - 1], or
+// `pending` for r = 0. One threadgroup of 256 threads per row and half, with
+// the arithmetic of lwie_prefill_rms.
+struct LwieMtpInputParams { float epsilon; uint stride; };
+
+kernel void lwie_mtp_prefill_input(
+    device const float *embedded [[buffer(0)]],
+    device const float *hidden [[buffer(1)]],
+    device const float *pending [[buffer(2)]],
+    device const float *enorm [[buffer(3)]],
+    device const float *hnorm [[buffer(4)]],
+    device float *concat [[buffer(5)]],
+    constant LwieMtpInputParams &params [[buffer(6)]],
+    uint group [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint simd_group [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    const uint row = group / 2;
+    const bool second = (group & 1u) != 0;
+    device const float *x = second ? (row == 0 ? pending : hidden + (row - 1) * 4096) : embedded + row * 4096;
+    device const float *weights = second ? hnorm : enorm;
+    device float *out = concat + ulong(row) * params.stride + (second ? 4096 : 0);
+    float local[16];
+    float sum = 0.0f;
+    for (uint part = 0; part < 16; ++part) {
+        const float v = x[tid + part * 256];
+        local[part] = v;
+        sum = fma(v, v, sum);
+    }
+    threadgroup float partial[8];
+    threadgroup float scale;
+    const float subtotal = simd_sum(sum);
+    if (lane == 0) partial[simd_group] = subtotal;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (simd_group == 0) {
+        const float total = simd_sum(lane < 8 ? partial[lane] : 0.0f);
+        if (lane == 0) scale = rsqrt(total * (1.0f / 4096.0f) + params.epsilon);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint part = 0; part < 16; ++part) {
+        const uint col = tid + part * 256;
+        out[col] = (local[part] * scale) * weights[col];
+    }
+}

@@ -163,12 +163,14 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_mtp_embed", include_str!("mtp.metal"), 128),
     #[cfg(feature = "mtp")]
     ("lwie_mtp_copy", "", 128),
+    #[cfg(feature = "mtp")]
+    ("lwie_mtp_prefill_input", "", 256),
 ];
 
 /// Pipelines of the appended groups, in table order.
 const CHUNKED_PIPELINES: usize = if cfg!(feature = "attention-chunked") { 3 } else { 0 };
 const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 17 } else { 0 };
-const MTP_PIPELINES: usize = if cfg!(feature = "mtp") { 2 } else { 0 };
+const MTP_PIPELINES: usize = if cfg!(feature = "mtp") { 3 } else { 0 };
 /// The table up to the appended groups, which the older offsets count from.
 const BASE_LEN: usize = PIPELINE_SPECS.len() - CHUNKED_PIPELINES - SPEC_PIPELINES - MTP_PIPELINES;
 
@@ -287,6 +289,8 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::MtpEmbed => MTP_PIPELINE_BASE,
         #[cfg(feature = "mtp")]
         Kernel::MtpCopy => MTP_PIPELINE_BASE + 1,
+        #[cfg(feature = "mtp")]
+        Kernel::MtpPrefillInput => MTP_PIPELINE_BASE + 2,
     }
 }
 
@@ -404,6 +408,8 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         Kernel::MtpEmbed => "lwie_mtp_embed",
         #[cfg(feature = "mtp")]
         Kernel::MtpCopy => "lwie_mtp_copy",
+        #[cfg(feature = "mtp")]
+        Kernel::MtpPrefillInput => "lwie_mtp_prefill_input",
     }
 }
 
@@ -694,7 +700,7 @@ mod pipeline_table {
             }
         }
         #[cfg(feature = "mtp")]
-        all.extend([Kernel::MtpEmbed, Kernel::MtpCopy]);
+        all.extend([Kernel::MtpEmbed, Kernel::MtpCopy, Kernel::MtpPrefillInput]);
         all
     }
 
