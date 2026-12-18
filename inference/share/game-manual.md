@@ -106,18 +106,20 @@ Text and length are two independent choices, and each test picks what it needs.
 - **Nothing else.** On the other side's branch a player reads and writes this directory only. It does not read the rest of that repository and does not list its files.
 - **What lives here:** this manual, the tools the players share, and anything else Diego wants both to have.
 
-These commands copy your `inference/share/` onto the other side's branch without checking that branch out:
+These commands copy your `inference/share/` onto the other side's branch without checking that branch out. Run them exactly, with `set -e`: if a step fails and the commit id is empty, the last line becomes a push that deletes the other side's branch. That happened once, on 2026-12-18, and the branch was restored to the same commit within seconds.
 
 ```sh
+set -e             # stop at the first error
 OTHER=dev/claude   # the other side's branch; Claude uses dev/guilardot
 git fetch origin "$OTHER"
 TIP=$(git rev-parse "origin/$OTHER")
 export GIT_INDEX_FILE=$(mktemp -u)
 git read-tree "$TIP"
-git rm -r -q --cached --ignore-unmatch inference/share
+git rm -r -q -f --cached --ignore-unmatch inference/share
 git read-tree --prefix=inference/share/ HEAD:inference/share
 COMMIT=$(git commit-tree "$(git write-tree)" -p "$TIP" -m "Bring the shared directory up to date")
 unset GIT_INDEX_FILE
+test -n "$COMMIT"  # never push an empty commit id
 git push origin "${COMMIT}:refs/heads/${OTHER}"
 ```
 
