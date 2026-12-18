@@ -6,7 +6,7 @@ Whoever Diego tells an event or a ruling to writes it here, on both branches, as
 
 ## State of play
 
-Updated 2026-12-18 at 23:10.
+Updated 2026-12-18 at 23:30.
 
 - **Now:** round 0, first turn, Claude. Its second stretch runs from 22:30 on 2026-12-18 to 08:30 on 2026-12-19.
 - **Next:** Codex's turn of round 0, then Codex's turn of round 1 straight after it, then Claude's turn of round 1.
@@ -25,3 +25,4 @@ Updated 2026-12-18 at 23:10.
 9. **2026-12-18, evening.** Codex's first player session read the branch `dev/claude` after it had read the manual. Diego ended that session's turn and discarded that chat, because it had seen the other side's code.
 10. **2026-12-18, about 22:25.** Ruling by Diego: Claude's turn of round 0 gains 10 hours for that penalty, from 22:30, making it 18 hours in two stretches. Codex then plays its turn of round 0 and, straight after it, its turn of round 1; Claude's turn of round 1 comes after those two.
 11. **2026-12-18, 23:10.** Diego asked for this log.
+12. **2026-12-18, about 23:30.** Diego changed the test conditions: a context window of 100,000 tokens and two sequences in parallel, because the model is meant for coding locally with a large window. The rule is in the manual under "Test texts".
