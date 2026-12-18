@@ -27,9 +27,10 @@ prefill-blocked = []
 prefill-hybrid = ["prefill-blocked"]
 prefill-fp16 = ["prefill-hybrid"]
 
-# Speculative step: the acceptance rule, the proposers and the offline
-# acceptance simulator `lwie-accept` (pure Rust, no GPU).
-speculative = []
+# Speculative step: the acceptance rule, the proposers, the offline acceptance
+# simulator `lwie-accept`, and the exact multi-position projections. These read
+# the validated resident layouts; batch-verify, which disables them, is refused.
+speculative = ["prefill-blocked", "split-ffn", "ffn-down-tile", "vocab-prune"]
 
 [[bin]]
 name = "lwie"

@@ -230,3 +230,20 @@ console's `input_ids` and `output_ids`, first output token included).
 proposer; `--time` times it instead. See the [proposer log
 entry](../.agents/notes/2026-12-18-lwie-proposers-and-acceptance.md) for the
 first acceptance table.
+
+## Exact multi-position projections
+
+The `speculative` feature also includes `prefill-blocked`, `split-ffn`,
+`ffn-down-tile` and `vocab-prune`, refuses `batch-verify`, and adds the
+GPU base of the step: [Q8_0 projections](src/spec_q8.metal) that read
+each weight once for 2, 4, 8 or 16 positions. Every output column equals, bit
+for bit, the single-position kernel's output for that column: the kernels keep
+its lane mapping and FMA order. [`spec_q8.rs`](src/spec_q8.rs) holds the shape
+of each instance and the host dispatch. Nothing in generation uses them yet.
+
+The [real-model checks](src/spec_q8_check.rs) compare every column of every
+projection tensor with the single-position kernels and time all 32 layers'
+tensors in place; the command is at the top of that file. On the M5 Pro the
+projections of one token (full vocabulary included) took 29.96 ms for one
+position and 1.03, 1.50 and 2.96 times that for 4, 8 and 16 positions; see the
+[measurement](../.agents/notes/2026-12-18-lwie-multi-position-projections.md).

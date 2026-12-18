@@ -387,6 +387,18 @@ impl Pending {
         Ok(())
     }
 
+    /// Submit, wait, and return the command's GPU time in seconds.
+    #[cfg(all(test, feature = "speculative"))]
+    fn finish_timed(mut self) -> io::Result<f64> {
+        extern "C" { fn lwie_metal_gpu_seconds(command: *const c_void) -> f64; }
+        self.end();
+        let mut error = [0; 1024];
+        if unsafe { lwie_metal_submit(self.buffer.0, error.as_mut_ptr(), error.len()) } != 0 {
+            return Err(setup_error("Metal command", &error));
+        }
+        Ok(unsafe { lwie_metal_gpu_seconds(self.buffer.0) })
+    }
+
     fn end(&mut self) {
         if !self.ended {
             unsafe { lwie_metal_end(self.encoder.0) };
@@ -398,6 +410,10 @@ impl Pending {
 impl Drop for Pending {
     fn drop(&mut self) { self.end(); }
 }
+
+#[cfg(all(test, feature = "speculative"))]
+#[path = "spec_q8_check.rs"]
+mod spec_q8_check;
 
 #[cfg(all(test, feature = "batch-verify"))]
 mod batch_verification {

@@ -172,7 +172,62 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     AttentionChunksF16,
     #[cfg(feature = "attention-chunked")]
     AttentionMerge,
+    #[cfg(feature = "speculative")]
+    Spec(SpecLayout, SpecWidth),
 }
+
+/// Resident weight layout read by an exact multi-position projection.
+#[cfg(feature = "speculative")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpecLayout {
+    /// Q8_0 row blocks, in `lwie_q8_matvec` order.
+    RowBlocks,
+    /// `split-ffn` gate and up planes with SiLU, in `lwie_ffn_gate_up` order.
+    GateUp,
+    /// `ffn-down-tile` tiles, in `lwie_down_reuse` order.
+    DownTile,
+    /// `vocab-prune` high and low planes for all rows, in `lwie_vocab_dot` order.
+    Vocab,
+}
+
+/// Positions computed by one pass over the weights.
+#[cfg(feature = "speculative")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpecWidth { Two, Four, Eight, Sixteen }
+
+#[cfg(feature = "speculative")]
+pub const SPEC_SOURCE: &str = include_str!("spec_q8.metal");
+
+#[cfg(feature = "speculative")]
+impl SpecLayout {
+    pub const ALL: [Self; 4] = [Self::RowBlocks, Self::GateUp, Self::DownTile, Self::Vocab];
+    pub(crate) const fn index(self) -> usize { self as usize }
+    pub(crate) const fn template(self) -> &'static str {
+        match self {
+            Self::RowBlocks => "lwie_spec_rows",
+            Self::GateUp => "lwie_spec_gate_up",
+            Self::DownTile => "lwie_spec_down",
+            Self::Vocab => "lwie_spec_vocab",
+        }
+    }
+}
+
+#[cfg(feature = "speculative")]
+impl SpecWidth {
+    pub const ALL: [Self; 4] = [Self::Two, Self::Four, Self::Eight, Self::Sixteen];
+    pub(crate) const fn index(self) -> usize { self as usize }
+    pub const fn positions(self) -> usize { 2 << self.index() }
+}
+
+/// Entry points of the multi-position projections, by layout then width.
+/// `spec_q8::instances` instantiates each with its shape from `spec_q8::SHAPES`.
+#[cfg(feature = "speculative")]
+pub(crate) const SPEC_ENTRIES: [[&str; 4]; 4] = [
+    ["lwie_spec_rows_2", "lwie_spec_rows_4", "lwie_spec_rows_8", "lwie_spec_rows_16"],
+    ["lwie_spec_gate_up_2", "lwie_spec_gate_up_4", "lwie_spec_gate_up_8", "lwie_spec_gate_up_16"],
+    ["lwie_spec_down_2", "lwie_spec_down_4", "lwie_spec_down_8", "lwie_spec_down_16"],
+    ["lwie_spec_vocab_2", "lwie_spec_vocab_4", "lwie_spec_vocab_8", "lwie_spec_vocab_16"],
+];
 
 /// Adapter contract for a serial Metal compute encoder. Set only the supplied
 /// bindings, dispatch the exact geometry and propagate any backend error.

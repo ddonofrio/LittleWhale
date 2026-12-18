@@ -50,3 +50,10 @@ pub mod propose;
 
 #[cfg(feature = "speculative")]
 pub mod simulate;
+
+#[cfg(all(feature = "speculative", feature = "batch-verify"))]
+compile_error!("speculative reads the vocab-prune and ffn-down-tile layouts, which batch-verify disables");
+
+#[cfg(feature = "speculative")]
+#[cfg_attr(not(test), allow(dead_code))]
+mod spec_q8;

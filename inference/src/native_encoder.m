@@ -163,6 +163,12 @@ int lwie_metal_submit(const void *raw_command, uint8_t *error, size_t capacity) 
     }
 }
 
+// Seconds between the command's GPU start and end, after a completed submit.
+double lwie_metal_gpu_seconds(const void *raw_command) {
+    id<MTLCommandBuffer> cb = (__bridge id<MTLCommandBuffer>)raw_command;
+    return cb.GPUEndTime - cb.GPUStartTime;
+}
+
 // Return contiguous ICU match ends in UTF-16 code units.
 size_t lwie_qwen_piece_ends(const uint8_t *bytes, size_t length, size_t *ends, size_t capacity) {
     @autoreleasepool {
