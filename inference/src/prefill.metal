@@ -415,9 +415,20 @@ kernel void lwie_prefill_rms(
 
 kernel void lwie_prefill_tile_wide(device const uchar *weights [[buffer(0)]],device const float *x [[buffer(1)]],
  device float *y [[buffer(2)]],constant LwiePrefillTileParams &p [[buffer(3)]],
- uint group [[threadgroup_position_in_grid]],uint t [[thread_index_in_threadgroup]],uint g [[simdgroup_index_in_threadgroup]]) {
+ uint group [[threadgroup_position_in_grid]],uint groupCount [[threadgroups_per_grid]],
+ uint t [[thread_index_in_threadgroup]],uint g [[simdgroup_index_in_threadgroup]]) {
  constexpr uint M=64,N=32,S=M+4,RW=M/16,CW=N/16;
- const uint2 tile=uint2(group/p.positionTiles,group%p.positionTiles);
+ const uint rowCount=groupCount/p.positionTiles;
+ uint2 tile=uint2(group/p.positionTiles,group%p.positionTiles);
+ if(rowCount<p.rows/M){
+    // Within a four-row stripe, neighboring groups reuse the same
+    // activation tile. The partial final stripe covers only GPU rows.
+    constexpr uint stripe=4;
+    const uint rowBase=group/(stripe*p.positionTiles)*stripe;
+    const uint rowsHere=min(stripe,rowCount-rowBase);
+    const uint sub=group-rowBase*p.positionTiles;
+    tile=uint2(rowBase+sub%rowsHere,sub/rowsHere);
+ }
  const device half *scales=(device const half *)(weights+32*p.rows*p.blocks);
  threadgroup float wTile[32*S],xTile[32*N];
  const uint row0=tile.x*M, pos0=tile.y*N, r=(g&1)*(M/2), n=(g>>1)*(N/2);
