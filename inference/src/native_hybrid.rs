@@ -438,8 +438,9 @@ pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]
     let started=host_seconds();
     #[cfg(feature="prefill-fp16")]
     const W:usize=4096*12288*2;
+    // The activations of the widest block, as FP16, for the widest input row.
     #[cfg(feature="prefill-fp16")]
-    const X:usize=1024*12288*2;
+    let x=model.blocked_prefill.as_ref().map_or(1024,|p|p.plan.widest().max(1024))*12288*2;
     #[cfg(feature="prefill-fp16")]
     let mut extras=Vec::new();
     // The table: the trunk's buffers, the fed head's, then the FP16 staging.
@@ -451,9 +452,9 @@ pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]
     #[cfg(feature="prefill-fp16")]
     if model.half_prefill {
         let rec=unsafe{lwie_metal_working_set(model.device.0)};
-        let bytes=model.resident_bytes+model.blocked_prefill.as_ref().map_or(0,|p|p.plan.bytes() as u64)+(W+X+dense.len()*4) as u64;
+        let bytes=model.resident_bytes+model.blocked_prefill.as_ref().map_or(0,|p|p.plan.bytes() as u64)+(W+x+dense.len()*4) as u64;
         if rec!=0 && bytes>rec {return Err(io::Error::other("FP16 staging exceeds the Metal working set"));}
-        for size in [W,X] {
+        for size in [W,x] {
             extras.push(object(unsafe{lwie_metal_shared_buffer(model.device.0,size)},"Cannot allocate FP16 staging buffer")?);
         }
         let base=handles.len();

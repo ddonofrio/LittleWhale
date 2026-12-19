@@ -125,6 +125,14 @@ exceed Metal's limits or fails. Eligible wide hybrid projections also
 for contiguous vector loads. This changes neither the resident model
 bytes nor the FP32 operands.
 
+The FP16 route stages an FP16 copy of each weight matrix once per block,
+so for prompts above 2,048 tokens it processes 2,048 positions per block:
+the staging is paid half as often, for about 300 MB more scratch.
+`LWIE_PREFILL_WIDTH=auto|1024|2048|4096` sets the wide block's width;
+`auto`, the default, is 2,048 for the FP16 route on such prompts and 1,024
+otherwise. A position's arithmetic does not depend on the width. See the
+[block width measurements](../.agents/notes/2026-12-19-lwie-prefill-block-width.md).
+
 See the [hybrid prefill measurements](../.agents/notes/2026-12-18-lwie-hybrid-prefill.md),
 [projection split tuning](../.agents/notes/2026-12-18-lwie-adapt-hybrid-prefill.md),
 and [long-prompt blocks](../.agents/notes/2026-12-18-lwie-widen-hybrid-blocks.md)

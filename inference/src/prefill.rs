@@ -33,6 +33,27 @@ pub(crate) fn min_prompt() -> usize {
 const HYBRID_FULL_WIDTH: usize = 1024;
 #[cfg(feature="prefill-hybrid")]
 pub(crate) const MIN_WIDE_HYBRID_PROMPT: usize = HYBRID_FULL_WIDTH + 1;
+/// Wide block of the FP16 route for prompts that fill at least one: the
+/// FP16 copy of the weights is staged once per block, so a block twice as
+/// wide pays it half as often per position. Its scratch is about 300 MB more.
+#[cfg(feature="prefill-hybrid")]
+const HALF_FULL_WIDTH: usize = 2048;
+
+/// Width of the wide hybrid block for a prompt. `LWIE_PREFILL_WIDTH` picks
+/// 1024, 2048 or 4096 for every route, or `auto` (the default): 2048 for the
+/// FP16 route once a prompt fills a block of that width, 1024 otherwise.
+#[cfg(feature="prefill-hybrid")]
+pub(crate) fn hybrid_width(prompt:usize,half:bool)->io::Result<usize> {
+    let raw=std::env::var("LWIE_PREFILL_WIDTH").unwrap_or_else(|_|"auto".into());
+    if raw=="auto" { return Ok(auto_width(prompt,half)); }
+    raw.parse().ok().filter(|w| [1024,2048,4096].contains(w)).ok_or_else(||
+        io::Error::new(io::ErrorKind::InvalidInput,"LWIE_PREFILL_WIDTH must be auto, 1024, 2048 or 4096"))
+}
+
+#[cfg(feature="prefill-hybrid")]
+fn auto_width(prompt:usize,half:bool)->usize {
+    if half && prompt>HALF_FULL_WIDTH {HALF_FULL_WIDTH} else {HYBRID_FULL_WIDTH}
+}
 
 /// What a block hands the model's MTP head: its weights and cache, as
 /// slices of the encoder's buffer table. A block given one completes its
@@ -377,14 +398,19 @@ impl Plan {
     }
 
     #[cfg(feature="prefill-hybrid")]
-    pub(crate) fn with_wide_hybrid(mut self) -> Self {
+    pub(crate) fn with_wide_hybrid(mut self,width:usize) -> Self {
         let w=&self.widths[0];
-        self.wide_hybrid=Some(Workspace::new(w.hidden.slice.buffer,HYBRID_FULL_WIDTH,w.wide_rows));
+        self.wide_hybrid=Some(Workspace::new(w.hidden.slice.buffer,width,w.wide_rows));
         self
     }
 
+    /// Whether the plan holds a wide hybrid block of exactly `width`.
     #[cfg(feature="prefill-hybrid")]
-    pub(crate) fn has_wide_hybrid(&self)->bool { self.wide_hybrid.is_some() }
+    pub(crate) fn has_wide_hybrid(&self,width:usize)->bool { self.wide_hybrid.as_ref().is_some_and(|w|w.n==width) }
+
+    /// Positions of the widest block the plan encodes.
+    #[cfg(feature="prefill-hybrid")]
+    pub(crate) fn widest(&self)->usize { self.wide_hybrid.as_ref().unwrap_or(&self.widths[0]).n }
 
     #[cfg(feature="prefill-hybrid")]
     pub(crate) fn encode_hybrid(&self,e:&mut impl Encoder,b:&Bindings,start:usize,
@@ -459,16 +485,28 @@ mod tests {
     #[cfg(feature="prefill-hybrid")]
     #[test]
     fn wide_hybrid_plan_fits_every_complete_tail_tile() {
-        let p=Plan::new(9,true);
-        let small=p.bytes();
-        let p=p.with_wide_hybrid();
-        assert_eq!(p.widths[0].n,512);
-        assert!(p.has_wide_hybrid());
-        assert_eq!(p.bytes(),Workspace::new(9,1024,true).len);
-        assert!(p.bytes()>small);
-        for n in (32..1024).step_by(32) {
-            assert!(Workspace::new(9,n,true).len<=p.bytes());
+        for width in [1024,2048,4096] {
+            let p=Plan::new(9,true);
+            let small=p.bytes();
+            let p=p.with_wide_hybrid(width);
+            assert_eq!(p.widths[0].n,512);
+            assert!(p.has_wide_hybrid(width) && !p.has_wide_hybrid(width/2));
+            assert_eq!(p.widest(),width);
+            assert_eq!(p.bytes(),Workspace::new(9,width,true).len);
+            assert!(p.bytes()>small);
+            for n in (32..width).step_by(32) {
+                assert!(Workspace::new(9,n,true).len<=p.bytes());
+            }
         }
+    }
+
+    #[cfg(feature="prefill-hybrid")]
+    #[test]
+    fn only_the_fp16_route_widens_and_only_for_a_prompt_that_fills_the_wide_block() {
+        assert_eq!(auto_width(50_000,false),1024);
+        assert_eq!(auto_width(2048,true),1024);
+        assert_eq!(auto_width(2049,true),2048);
+        assert_eq!(auto_width(50_000,true),2048);
     }
 
     #[test]

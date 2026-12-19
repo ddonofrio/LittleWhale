@@ -423,7 +423,7 @@ impl NativeModel {
     }
 
     #[cfg(feature = "prefill-blocked")]
-    fn allocate_blocked_prefill(&mut self,wide_hybrid:bool)->io::Result<()> {
+    fn allocate_blocked_prefill(&mut self,wide_hybrid:Option<usize>)->io::Result<()> {
         #[cfg(not(feature="prefill-hybrid"))]
         let _=wide_hybrid;
         let current=self.blocked_prefill.as_ref();
@@ -437,8 +437,8 @@ impl NativeModel {
                 .is_some_and(|n|n<=recommended))
         };
         #[cfg(feature="prefill-hybrid")]
-        if wide_hybrid && !current.is_some_and(|b|b.plan.has_wide_hybrid()) {
-            let plan=base().with_wide_hybrid();
+        if let Some(width)=wide_hybrid.filter(|&w|!current.is_some_and(|b|b.plan.has_wide_hybrid(w))) {
+            let plan=base().with_wide_hybrid(width);
             let old=current.map_or(0,|b|b.plan.bytes());
             if fits(plan.bytes(),old,hybrid::WORKSPACE_WORDS*size_of::<f32>()) {
                 let raw=unsafe {lwie_metal_shared_buffer(self.device.0,plan.bytes())};
@@ -507,9 +507,15 @@ impl NativeModel {
         #[cfg(feature = "prefill-blocked")]
         if use_blocked {
             #[cfg(feature="prefill-hybrid")]
-            let wide_hybrid=self.hybrid_enabled && tokens.len()>=crate::prefill::MIN_WIDE_HYBRID_PROMPT;
+            let wide_hybrid=if self.hybrid_enabled && tokens.len()>=crate::prefill::MIN_WIDE_HYBRID_PROMPT {
+                #[cfg(feature="prefill-fp16")]
+                let half=self.half_prefill;
+                #[cfg(not(feature="prefill-fp16"))]
+                let half=false;
+                Some(crate::prefill::hybrid_width(tokens.len(),half)?)
+            } else {None};
             #[cfg(not(feature="prefill-hybrid"))]
-            let wide_hybrid=false;
+            let wide_hybrid=None;
             #[cfg(feature="prefill-hybrid")]
             let started=hybrid::host_seconds();
             self.allocate_blocked_prefill(wide_hybrid)?;
@@ -1561,6 +1567,44 @@ mod fp16_prefill_checks {
         }
         let logits=floats(buffer_bytes(&mut m.buffers,m.bindings.workspace.output().logits,VOCABULARY as usize*4).unwrap(),false);
         [recurrent,cache,logits]
+    }
+
+    /// The FP16 route at blocks of 1,024 and of 2,048 positions: final state
+    /// and first logits compared bit for bit. LWIE_TEST_LONG_IDS may name a
+    /// file of comma-separated IDs to add a longer prompt.
+    #[test]
+    #[ignore="loads the 9B model and requires exclusive GPU access"]
+    fn wide_blocks_leave_the_fp16_route_bit_identical() {
+        let f=File::open(env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0")).unwrap();
+        let size=f.metadata().unwrap().len();
+        let mut reader=BufReader::new(f);
+        let tokenizer=crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut reader,size).unwrap()).unwrap();
+        let mut ids=crate::text::encode(&tokenizer,include_str!("../tests/fixtures/python_decode_3000.py")).unwrap().repeat(2);
+        let mut cases=vec![3000,6000];
+        if let Some(path)=env::var_os("LWIE_TEST_LONG_IDS") {
+            ids=std::fs::read_to_string(path).unwrap().trim().split(',').map(|v|v.parse().unwrap()).collect();
+            cases.push(ids.len());
+        }
+        let mut model=NativeModel::load(reader,size,cases.iter().max().unwrap()+4).unwrap();
+        model.set_fp16_prefill(true).unwrap();
+        for n in cases {
+            let mut arm=|width:&str|{
+                env::set_var("LWIE_PREFILL_WIDTH",width);
+                model.reset().unwrap();
+                let first=model.greedy(&ids[..n]).unwrap();
+                (first,final_state(&mut model,n))
+            };
+            let (narrow_id,narrow)=arm("1024");
+            let (wide_id,wide)=arm("2048");
+            env::remove_var("LWIE_PREFILL_WIDTH");
+            assert_eq!(narrow_id,wide_id,"first ID at {n}");
+            for (name,i) in [("recurrent",0),("cache",1),("logits",2)] {
+                let same=narrow[i].iter().zip(&wide[i]).all(|(a,b)|a.to_bits()==b.to_bits());
+                let (max,rms)=apart(&narrow[i],&wide[i]);
+                println!("BLOCK_WIDTH n={n} {name}: bit-identical={same} max={max:.6} rms={rms:.6}");
+            }
+            println!("BLOCK_WIDTH n={n} first={wide_id}");
+        }
     }
 
     /// The block products against today's per-query attention, both in the
