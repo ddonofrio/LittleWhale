@@ -30,6 +30,8 @@ The [two-token recurrent mixer fixture](tests/delta_chain_metal.swift) joins the
 
 [Attention input preparation](src/attention_inputs.metal) combines weighted RMSNorm and partial text RoPE. It leaves the query gate unchanged and updates the projected key directly in its cache slot; [the cache slot contract](src/attention_inputs.rs) defines the offset and causal prefix.
 
+The [two-request suite](tests/suite50k/README.md) runs the contest's tests: two requests at once, each with a 50,000-ID prompt in the chat format, on stock llama.cpp now and on LWIE once it runs two sequences. Go there to rebuild the prompts, rerun the reference, or measure an engine against it.
+
 The [two-token attention fixture](tests/attention_chain_metal.swift) checks distinct K/V slices, the causal prefix, the Q-to-KV head boundary, intact gates and a nonzero rotary position. Run `swift inference/tests/attention_chain_metal.swift inference/src` on a Mac with Metal available. It uses synthetic projected Q/K/V, not model weights or the Rust host.
 
 [The Rust attention dispatch sequence](src/attention_dispatch.rs) orders the projections, head preparation, attention and output projection for a serial Metal encoder. It binds projections directly to current K/V slots and inserts barriers between dependent stages. Native encoder implementation and execution remain separate.
