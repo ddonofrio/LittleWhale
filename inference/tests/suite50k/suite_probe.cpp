@@ -158,8 +158,12 @@ struct Engine {
         n_batch = (int) llama_n_batch(ctx);
         const llama_vocab * vocab = llama_model_get_vocab(model);
         std::vector<llama_token> warm;
-        if (llama_vocab_bos(vocab) != LLAMA_TOKEN_NULL) warm.push_back(llama_vocab_bos(vocab));
-        if (llama_vocab_eos(vocab) != LLAMA_TOKEN_NULL) warm.push_back(llama_vocab_eos(vocab));
+        if (cfg.contains("warm_ids")) {
+            warm = cfg.at("warm_ids").get<std::vector<llama_token>>();
+        } else {
+            if (llama_vocab_bos(vocab) != LLAMA_TOKEN_NULL) warm.push_back(llama_vocab_bos(vocab));
+            if (llama_vocab_eos(vocab) != LLAMA_TOKEN_NULL) warm.push_back(llama_vocab_eos(vocab));
+        }
         if (warm.empty()) warm.push_back(0);
         if (llama_decode(ctx, llama_batch_get_one(warm.data(), (int32_t) warm.size())) != 0)
             throw std::runtime_error("warm-up failed");
@@ -200,8 +204,14 @@ static llama_token argmax(const float * logits, int n) {
 // mode "interleaved": every batch carries an equal share of each unfinished prompt.
 // mode "sequential": every batch is filled from the first unfinished prompt, as llama-server fills it.
 // Returns timings; the last logits row of each sequence is stored into `last`.
+struct PairClocks {
+    Clock::time_point start;
+    std::vector<double> prefill_start_ms{0., 0.};
+    std::vector<double> logits_ready_ms{0., 0.};
+};
+
 static json process(Engine & e, const std::vector<std::vector<llama_token>> & prompts, const std::vector<int> & seqs,
-                    const std::string & mode, std::vector<std::vector<float>> & last) {
+                    const std::string & mode, std::vector<std::vector<float>> & last, PairClocks * clocks = nullptr) {
     e.clear();
     const size_t n = seqs.size();
     std::vector<size_t> done(n, 0);
@@ -211,6 +221,7 @@ static json process(Engine & e, const std::vector<std::vector<llama_token>> & pr
     llama_batch batch = llama_batch_init(e.n_batch, 0, 1);
     json batches = json::array();
     const auto start = Clock::now();
+    if (clocks) clocks->start = start;
     while (true) {
         std::vector<size_t> live;
         for (size_t i = 0; i < n; ++i) if (done[i] < prompts[i].size()) live.push_back(i);
@@ -218,6 +229,7 @@ static json process(Engine & e, const std::vector<std::vector<llama_token>> & pr
         batch.n_tokens = 0;
         std::vector<std::pair<size_t, int>> outputs;  // (sequence index, row in batch)
         auto add = [&](size_t i, size_t count) {
+            if (clocks && count && done[i] == 0) clocks->prefill_start_ms[i] = ms_between(start, Clock::now());
             for (size_t k = 0; k < count; ++k) {
                 const size_t pos = done[i] + k;
                 const int row = batch.n_tokens++;
@@ -253,12 +265,13 @@ static json process(Engine & e, const std::vector<std::vector<llama_token>> & pr
         if (llama_decode(e.ctx, batch) != 0) throw std::runtime_error("prompt decode failed");
         for (auto [i, row] : outputs) {
             const float * logits = llama_get_logits_ith(e.ctx, row);  // synchronizes
-            last[i].assign(logits, logits + e.n_vocab);
+            if (clocks) clocks->logits_ready_ms[i] = ms_between(start, Clock::now());
+            else last[i].assign(logits, logits + e.n_vocab);
             first[i] = argmax(logits, e.n_vocab);
             first_ms[i] = ms_between(start, Clock::now());
         }
         llama_synchronize(e.ctx);
-        batches.push_back({{"tokens", batch.n_tokens}, {"ms", ms_between(t0, Clock::now())}});
+        if (!clocks) batches.push_back({{"tokens", batch.n_tokens}, {"ms", ms_between(t0, Clock::now())}});
     }
     const double total_ms = ms_between(start, Clock::now());
     llama_batch_free(batch);
@@ -483,13 +496,70 @@ static int run_generate(const char * model_path, const char * config_path) {
     return 0;
 }
 
+static int run_matched(const char * model_path, const char * config_path) {
+    const json cfg = read_json(config_path);
+    if (cfg.at("setting").at("name") != "greedy")
+        throw std::runtime_error("matched probe currently supports greedy only");
+    const std::vector<std::vector<llama_token>> prompts = {
+        read_json(cfg.at("ids_a")).get<std::vector<llama_token>>(),
+        read_json(cfg.at("ids_b")).get<std::vector<llama_token>>(),
+    };
+    const size_t count = cfg.at("n_predict");
+    const size_t capacity = cfg.at("capacity");
+    if (count < 2 || count > capacity)
+        throw std::runtime_error("invalid output length");
+    for (const auto & prompt : prompts)
+        if (prompt.empty() || prompt.size() > capacity - count)
+            throw std::runtime_error("prompt and output do not fit context");
+    Engine e(model_path, cfg);
+    if (llama_n_ctx_seq(e.ctx) != capacity) throw std::runtime_error("stock context capacity mismatch");
+    llama_batch batch = llama_batch_init(2, 0, 1);
+    batch.n_tokens = 2;
+    std::vector<std::vector<llama_token>> ids(2);
+    for (int s = 0; s < 2; ++s) {
+        ids[s].reserve(count);
+        batch.n_seq_id[s] = 1;
+        batch.seq_id[s][0] = s;
+        batch.logits[s] = true;
+    }
+
+    PairClocks clocks;
+    std::vector<std::vector<float>> unused;
+    const auto prompt = process(e, prompts, {0, 1}, cfg.at("schedule"), unused, &clocks);
+    for (int s = 0; s < 2; ++s) ids[s].push_back(prompt.at("first_token").at(s));
+    std::vector<double> last_ms(2);
+    for (size_t step = 1; step < count; ++step) {
+        for (int s = 0; s < 2; ++s) {
+            batch.token[s] = ids[s].back();
+            batch.pos[s] = (llama_pos) (prompts[s].size() + step - 1);
+        }
+        if (llama_decode(e.ctx, batch) != 0) throw std::runtime_error("pair decode failed");
+        for (int s = 0; s < 2; ++s) {
+            ids[s].push_back(argmax(llama_get_logits_ith(e.ctx, s), e.n_vocab));
+            if (step + 1 == count) last_ms[s] = ms_between(clocks.start, Clock::now());
+        }
+    }
+    llama_batch_free(batch);
+    json requests = json::array();
+    for (int s = 0; s < 2; ++s) {
+        const auto first = prompt.at("first_token_ms").at(s);
+        requests.push_back({{"prefill_start_ms", clocks.prefill_start_ms[s]}, {"prefill_end_ms", first},
+                            {"logits_ready_ms", clocks.logits_ready_ms[s]}, {"first_ms", first},
+                            {"last_ms", last_ms[s]}});
+    }
+    write_json(cfg.at("out"), {{"requests", requests}, {"output_ids", ids}, {"context", e.context_info()},
+                               {"perf", e.perf()}});
+    return 0;
+}
+
 int main(int argc, char ** argv) {
     try {
         const std::string cmd = argc > 1 ? argv[1] : "";
         if (cmd == "chat" && argc == 3) return run_chat(argv[2]);
         if (cmd == "prefill" && argc == 4) return run_prefill(argv[2], argv[3]);
         if (cmd == "generate" && argc == 4) return run_generate(argv[2], argv[3]);
-        std::cerr << "usage: suite-probe chat MODEL | prefill MODEL CONFIG | generate MODEL CONFIG" << std::endl;
+        if (cmd == "matched" && argc == 4) return run_matched(argv[2], argv[3]);
+        std::cerr << "usage: suite-probe chat MODEL | (prefill|generate|matched) MODEL CONFIG" << std::endl;
         return 64;
     } catch (const std::exception & ex) {
         std::cerr << "ERROR " << ex.what() << std::endl;

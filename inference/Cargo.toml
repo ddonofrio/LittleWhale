@@ -58,3 +58,8 @@ path = "src/bin/lwie.rs"
 name = "lwie-accept"
 path = "src/bin/lwie-accept.rs"
 required-features = ["speculative"]
+
+[[bin]]
+name = "lwie-suite"
+path = "src/bin/lwie-suite.rs"
+required-features = ["sequences", "prefill-fp16"]

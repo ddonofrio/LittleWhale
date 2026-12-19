@@ -35,8 +35,8 @@ LOCK = ROOT / ".build/lwie/machine.lock"
 MODEL = Path("/Users/diego/.cache/huggingface/hub/models--Tesslate--OmniCoder-9B-GGUF/snapshots/"
              "c06117a99179f36962d782946970726b9fc9e533/omnicoder-9b-q8_0.gguf")
 PROBE = WORK / "bin/suite-probe"
-BUSY = re.compile(r"(^|/)(lwie(-[0-9a-f]+)?|llama-(cli|completion|server|speculative|speculative-simple|bench)"
-                  r"|suite-probe|llama-generation-probe|llama-prefill-probe)$")
+BUSY = re.compile(r"(^|/)(lwie(-suite|-[0-9a-f]+)?|llama-(cli|completion|server|speculative|speculative-simple|bench)"
+                  r"|suite-probe(-matched)?|llama-generation-probe|llama-prefill-probe)$")
 
 
 # ------------------------------------------------------------------------------------------ machine

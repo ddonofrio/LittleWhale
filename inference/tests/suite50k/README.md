@@ -30,14 +30,33 @@ The prompt is the template's rendering of one user message, tokenized the way ll
 
 [`reference/reference.json`](reference/reference.json) holds the reference engine's figures of 2026-12-19 for the three tests in both settings, as `runner.py summarize` wrote them, with this machine's paths reduced to file names. [`reference/greedy-ids.json`](reference/greedy-ids.json) holds its plain greedy token IDs, 1,024 per request, with the SHA-1 of each prompt's ID file: an engine is exact under the contest's rule when it returns those IDs for those prompts. Later comparisons use these files; rerun the reference only to add a case. One reference token is a tie: at index 570 of `prose` request B the reference engine's own logits for 39277 (its choice) and 2640 differ by 0.0007, against 0.13 or more at every neighbouring index, so an engine that returns 2640 there departs on a coin toss and not on an error. The reference engine's own speculative server returns 2640 at that index; `runner.py generate --watch` prints the top logits at chosen indices to check such a case.
 
-## Running LWIE as the second engine
+## Matched plain greedy comparisons
 
-LWIE joins behind the same cases, prompts and result files; nothing in `suite.py` changes. Give it a program with two commands that read the runner's config JSON and write the result JSON it names in `out`, and add a class to `ENGINES` in `runner.py` that calls them through `locked(...)`, as `LlamaProbe` does; then run the same steps with `--engine lwie`. Compare against `full/reference.json`, which stays as llama.cpp wrote it.
+[The matched runner](matched_run.py) measures the full request pair in one process per repetition. It alternates which engine runs first, acquires the machine lock for each job and records both ID streams, clock timestamps, memory diagnostics, build labels, variant settings and the exact invocations. It hashes the model, executable and token-file inputs and checks that they remain unchanged. It writes the report inputs after completing every requested case. The fixed reference stays as originally recorded.
 
-- `prefill CONFIG`. Config: `ids_a`, `ids_b` (files of the two prompts' IDs), `n_ctx` (2 × (50,000 + 1,024) for both sequences), `phases` (each `{kind: pair | alone-a | alone-b, mode}`), `state_dir` (empty, or where to keep the state of the first `pair` phase: what the engine needs to resume both sequences, plus each sequence's last logits row as float32 in `seq0.logits` and `seq1.logits`). Result: `{"phases": [{"kind", "mode", "total_ms", "first_token_ms": [one per sequence], "first_token": [...], "tokens"}]}`. The clock starts before the first prompt batch and stops when each sequence's last logits row is read.
-- `generate CONFIG`. Config: `state_dir`, `n_prompt_a`, `n_prompt_b`, `n_predict`, `setting` (`greedy`, or the sampling parameters and seed of `recommended`), `runs` (each `{kind, rep}`). For each run: restore the state of the sequences in `kind`, take the first token from the kept logits row, then generate one token per live sequence per step. Result: `{"runs": [{"kind", "rep", "step_ms": [cumulative ms after each step, from the moment the first tokens are known], "decode_ms": [...], "sample_ms": [...], "seqs": [{"seq", "ids"}]}]}`.
+Both engines use the same rendered prompt ID files, the original OmniCoder-9B Q8_0 and a 51,200-position capacity per request. Each emits exactly 1,024 IDs, including any EOS. The harness disables speculation and uses the existing paired decode path. Stock interleaves prompt batches while LWIE processes the prompts in sequence. Both advance the two requests together after prefill.
 
-In the greedy setting the IDs must equal the reference's, token for token; in the recommended setting the two engines' random streams differ, so only speed and the kind of output are compared.
+- The engine clock starts with both requests ready, after loading, a warm-up with the same two IDs and a reset. It ends on the last emitted token. Load, output serialization and disk state are outside that interval.
+- Per-request prompt time runs from the beginning of that request's prompt processing to the first ID. Stock also records when its final logits became available. LWIE returns the first ID directly from its fused prompt path. Pair prompt time is the shared start-to-ready span. Time to first token uses the pair's common start and includes waiting before prefill.
+- Each request's post-first-token wall time includes waiting for the other request's prompt if its first ID arrived earlier. An additional per-request rate uses the shared generation start. The aggregate divides the tokens after both first IDs by the time from the later first ID to the last output.
+- The raw evidence includes system memory pressure before and after each run, Darwin peak RSS and footprint across the process lifetime, and the engine-reported allocation where available. Mapped resources and shared GPU buffers can be accounted differently. Label figures with the counter and accounting scope.
+
+Build the stock C++ driver with the command under [Running it](#running-it), using a separate output executable for matched runs. Build the LWIE driver and run the first case from the repository root.
+
+```sh
+LOCK="$PWD/.build/lwie/machine.lock"
+lockf -k "$LOCK" cargo build --manifest-path inference/Cargo.toml --release \
+  --bin lwie-suite --target-dir .build/lwie/matched-target \
+  --features sequences,prefill-fp16,kv-shared,recurrent-gates-fused,attention-matrix
+python3 -B inference/tests/suite50k/matched_run.py --case coding-new \
+  --stock .build/lwie/suite50k/bin/suite-probe --stock-build 'llama.cpp b13368, Release Metal, probe -O2' \
+  --lwie .build/lwie/matched-target/release/lwie-suite --lwie-build '<revision and Cargo features>' \
+  --model /path/to/omnicoder-9b-q8_0.gguf --out .build/lwie/matched-coding
+```
+
+[The report generator](matched.py) reads a JSON manifest with a `snapshot` list of `{stock, lwie, plan}` and a `history` list of `{stock, starting, plan, variants}`. The file names refer to the runner's combined `llama.json` and `lwie.json` under the case directory. A variant is `{result, date, experiment, decision}`, with `result` pointing to its own `lwie.json`. List variants in nondecreasing ISO date order. Use `retained` for integrated variants, `measured` for verified comparisons that remain unretained, and `regression` to show only reliably worse metrics from the variant. Compute the plan before measuring. Set `repetitions` and `expected_effect`, a map from the report's metric keys to absolute effects in each metric's unit. Generate the tables and the separate exclusion audit with `python3 -B inference/tests/suite50k/matched.py manifest.json --audit excluded.json > report.md`.
+
+Both tables require complete matching conditions, including the full requested test set and stock batching, equal repetition counts of at least three, and exact token identity on both requests across every repetition. Even an adjudicated reference tie excludes the comparison if the observed IDs differ. An eligible metric must have maximum deviation from the median (within either engine and between paired differences) at most one fifth of the planned effect and of any nonzero observed effect. Missing or excluded comparisons leave no rows. Only an eligible improvement marked retained moves that metric's historical baseline. The history calculates cumulative change directly from starting LWIE and uses the stock capture named in the manifest for the fixed comparator.
 
 ## Running it
 
