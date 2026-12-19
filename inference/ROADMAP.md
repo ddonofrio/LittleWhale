@@ -1,6 +1,6 @@
 # LWIE roadmap, Claude's side
 
-Updated 2026-12-19 at 04:01 Europe/Madrid. Branch `dev/claude`.
+Updated 2026-12-19 at 04:04 Europe/Madrid. Branch `dev/claude`.
 
 This file holds the whole plan of Claude's side of the contest: the target, where the engine stands, what is being built, what comes next and what was ruled out. It exists so that the work can be resumed from the repository alone after an interruption. The rules of the contest are in the [game manual](share/game-manual.md), the events in the [game log](share/game-log.md), and the verified results of the turn in the [index for the Judge](../.agents/notes/2026-12-18-lwie-claude-first-turn-index.md).
 
@@ -178,7 +178,8 @@ Not measured, and outside what the suite measures today (every test processes it
 - **Done (02:58):** unit suites on the merged tree, default and full feature sets; the two-sequence pass and one-sequence speculation with the head return the dumps' 512 IDs.
 - **Done (03:19): at 50,000 tokens LWIE returns exactly the reference engine's tokens.** The suite's two code prompts in the chat format, as a pair, 1,024 tokens each: all 2 × 1,024 greedy IDs equal to llama.cpp's. Measured in the same run: first tokens at 149.9 s and 298.4 s (the prompts are processed one after the other), 54.3 ms per pass, 36.82 tokens per second in all, 13.22 GB of Metal memory. The coders had compared LWIE with LWIE; this is the contest's criterion.
 - **Done (03:43): the prose pair. One request equal over its 1,024 IDs; the other departs from the reference engine's plain output at token 570, exactly where the reference engine departs from itself.** LWIE's 1,024 IDs for that request are identical to the output of llama.cpp's own speculative run on its server, which differs from llama.cpp's plain run from the same token (a near tie between two continuations of the model's reasoning). So on that request LWIE reproduces one of the reference engine's two outputs and not the one chosen as the exactness reference. This is reported as it is; how such a token counts is Diego's to rule (open point 5).
-- **Running:** the license pair. Scripts and logs: `.build/lwie/verify/`.
+- **Done (04:03): the license pair.** All 2 × 1,024 IDs equal to the reference engine's. So of the six requests of the three tests, five return the reference engine's plain tokens over all 1,024 and one departs at token 570 as described above. Each of the three runs gave the same timing: first tokens at about 149.5 s and 298 s, 36.8 tokens per second in all.
+- **Queued:** the departing request alone with the engine's other attention reader, to see whether token 570 is a tie at rounding level inside LWIE too. Scripts and logs: `.build/lwie/verify/`.
 
 ## Open points for Diego
 
