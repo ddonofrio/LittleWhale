@@ -8,6 +8,7 @@
 //   imm sweep R K       tile shapes of the int8 blocked kernel on one matrix shape
 //   imm time R K        the timing table for one matrix shape (rows R, columns K)
 //   imm focus [R K]     the verdict's few variants on one shape (default 12288 x 4096)
+//   imm hand            the hand-loaded FP32 form against lwie_spec_down (gate shape)
 //   imm fp32            FP32 unit rate and the scale stage again (gate shape)
 //   imm time2           the timing table for 12288 x 4096 then 4096 x 12288
 //
@@ -32,7 +33,7 @@ static const char *SHORT[] = {"i8", "u8", "f16", "f32", "i32", "bf16", "i16"};
 typedef struct { uint32_t rows, k, cols, pad; } ImmParams;
 typedef struct { uint32_t rows, blocks, x_stride, y_stride; } SpecParams;
 
-enum { RAW, BLK, SPEC };
+enum { RAW, BLK, SPEC, HAND };
 typedef struct {
     int kind, tx, tw, ty, tm, tn, g, kb, colf, cols;
     int sn, sr, sh, sg, ss, reps;   // spec: template N, R, H, G, SIMD groups; dispatches per matrix
@@ -73,6 +74,8 @@ static void name_var(Var *v) {
         snprintf(v->name, sizeof v->name, "raw_%s_%s_%s_%d_%d_%d", SHORT[v->tx], SHORT[v->tw], SHORT[v->ty], v->tm, v->tn, v->g);
     else if (v->kind == BLK)
         snprintf(v->name, sizeof v->name, "blk_%s_%s_%s_%d_%d_%d_k%d_c%d", SHORT[v->tx], SHORT[v->tw], SHORT[v->ty], v->tm, v->tn, v->g, v->kb, v->colf);
+    else if (v->kind == HAND)
+        snprintf(v->name, sizeof v->name, "hand_r%d_n%d_g4_a%d", v->tm, v->tn, v->kb);
     else
         snprintf(v->name, sizeof v->name, "spec_n%d_r%d_h%d_g%d", v->sn, v->sr, v->sh, v->sg);
 }
@@ -95,6 +98,7 @@ static void build(Var *vs, int n) {
         name_var(&vs[i]);
         int seen = 0;   // one instantiation per template (cols is a run-time argument)
         for (int j = 0; j < i; j++) seen |= !strcmp(vs[j].name, vs[i].name);
+        if (vs[i].kind == HAND) { nimm++; continue; }   // imm_hand's instances are in imm.metal
         if (seen) continue;
         if (vs[i].kind == SPEC) {
             if (!spec) {
@@ -175,6 +179,15 @@ static void encode(id<MTLComputeCommandEncoder> enc, const Var *v, Set *s, int m
             [enc setBuffer:s->y offset:(size_t)r * per * s->rows * 4 atIndex:2];
             [enc dispatchThreadgroups:MTLSizeMake(s->rows / rows_per_group, 1, 1) threadsPerThreadgroup:MTLSizeMake(v->ss * 32, 1, 1)];
         }
+        return;
+    }
+    if (v->kind == HAND) {   // tm = row tiles of 8 per SIMD group, 4 SIMD groups
+        ImmParams p = {s->rows, s->k, (uint32_t)v->cols, 0};
+        [enc setBuffer:s->wq[m] offset:0 atIndex:0];
+        [enc setBuffer:s->xf32 offset:0 atIndex:1];
+        [enc setBuffer:s->y offset:0 atIndex:2];
+        [enc setBytes:&p length:sizeof p atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake(s->rows / (4 * 8 * v->tm), 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
         return;
     }
     ImmParams p = {s->rows, s->k, (uint32_t)v->cols, 0};
@@ -500,6 +513,55 @@ static void mode_fp32(void) {
     report(vs, n, &s);
 }
 
+// The hand-loaded FP32 form (imm_hand) at 8 and 16 columns on the FFN gate
+// shape, against lwie_spec_down; then each kernel's error on matrix 0 against
+// a Float64 reference (first 512 rows), as max |y - ref| / sum |terms|.
+static double hand_error(const Var *v, Set *s) {
+    @autoreleasepool {
+        id<MTLCommandBuffer> cb = [queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        encode(enc, v, s, 0);
+        [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+    }
+    const uint32_t rows = s->rows, k = s->k, blocks = k / 32;
+    const int8_t *q = s->wq[0].contents;
+    const __fp16 *sc = (const __fp16 *)((const uint8_t *)s->wq[0].contents + (size_t)rows * k);
+    const float *x = s->xf32.contents, *y = s->y.contents;
+    double worst = 0;
+    for (int c = 0; c < v->cols; c++)
+        for (uint32_t r = 0; r < 512; r++) {
+            double ref = 0, mag = 0;
+            for (uint32_t b = 0; b < blocks; b++) {
+                // imm_hand: row-major values, scales [b][row]; lwie_spec_down: tiled planes
+                const size_t idx = v->kind == SPEC ? ((size_t)(r / 4) * blocks + b) * 4 + r % 4 : (size_t)b * rows + r;
+                const int8_t *qb = v->kind == SPEC ? q + idx * 32 : q + (size_t)r * k + b * 32;
+                const double sb = (double)sc[idx];
+                for (int j = 0; j < 32; j++) {
+                    const double t = sb * qb[j] * x[(size_t)c * k + b * 32 + j];
+                    ref += t; mag += fabs(t);
+                }
+            }
+            const double e = fabs(y[(size_t)c * rows + r] - ref) / mag;
+            if (e > worst) worst = e;
+        }
+    return worst;
+}
+
+static void mode_hand(void) {
+    Set s; memset((void *)&s, 0, sizeof s);
+    fill_set(&s, 12288, 4096, 0);
+    Var vs[12]; int n = 0;
+    vs[n++] = spec(8); vs[n++] = spec(16);
+    // row tiles, column tiles, accumulator sets (the error needs 4 or a stride; 1 and 2 show what they cost)
+    const int cfg[][3] = {{2, 1, 4}, {2, 1, 1}, {4, 1, 1}, {4, 1, 2}, {2, 1, 2}, {2, 2, 1}, {2, 2, 2}, {4, 2, 1}};
+    for (int i = 0; i < 8; i++) vs[n++] = (Var){.kind = HAND, .tm = cfg[i][0], .tn = cfg[i][1], .kb = cfg[i][2], .cols = 8 * cfg[i][1]};
+    build(vs, n);
+    printf("rows 12288, k 4096, %d matrices of 53.5 MB\n", NMAT);
+    measure(vs, n, &s);
+    report(vs, n, &s);
+    for (int i = 0; i < n; i++) printf("%-34s max |y - ref| / sum|terms| over 512 rows: %.3g\n", vs[i].name, hand_error(&vs[i], &s));
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         dev = MTLCreateSystemDefaultDevice();
@@ -513,9 +575,10 @@ int main(int argc, char **argv) {
         else if (!strcmp(m, "sweep") && argc > 3) mode_sweep(atoi(argv[2]), atoi(argv[3]));
         else if (!strcmp(m, "time") && argc > 3) mode_time(atoi(argv[2]), atoi(argv[3]), argc > 4 ? atoi(argv[4]) : 64, argc > 5 ? atoi(argv[5]) : 4);
         else if (!strcmp(m, "fp32")) mode_fp32();
+        else if (!strcmp(m, "hand")) mode_hand();
         else if (!strcmp(m, "focus")) mode_focus(argc > 3 ? atoi(argv[2]) : 12288, argc > 3 ? atoi(argv[3]) : 4096);
         else if (!strcmp(m, "time2")) { mode_time(12288, 4096, 64, 4); mode_time(4096, 12288, 64, 4); }
-        else { fprintf(stderr, "usage: imm types | check | bits | sweep R K | time R K [tile_rows simd_groups] | time2 | focus [R K] | fp32\n"); return 2; }
+        else { fprintf(stderr, "usage: imm types | check | bits | sweep R K | time R K [tile_rows simd_groups] | time2 | focus [R K] | fp32 | hand\n"); return 2; }
     }
     return 0;
 }
