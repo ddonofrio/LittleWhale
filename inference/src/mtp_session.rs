@@ -451,12 +451,14 @@ impl MtpHead {
                 if let Some(arena) = b.vocab_prune {
                     let all = VOCABULARY as u32;
                     let (weights, rows) = if self.subset.full || self.subset.ids.is_empty() { (b.output, all) }
-                        else { (self.slice(k.vocab_rows, base), (self.subset.ids.len() as u32).div_ceil(4) * 4) };
+                        else { (self.slice(k.vocab_rows, base), self.subset.ids.len() as u32) };
                     let norm = Self::at(arena, prune::NORM);
                     let partial = Self::at(arena, prune::PARTIAL);
                     e.dispatch(Kernel::VocabNorm, 1, 128, &[work.normalized, norm], None)?;
                     e.buffer_barrier()?;
-                    e.dispatch(Kernel::VocabHigh, rows / 4, 128, &[weights, work.normalized, arena, partial,
+                    // Score complete SIMD groups, but only live rows can win.
+                    // A reused head may still hold another request's rows in the padding.
+                    e.dispatch(Kernel::VocabHigh, rows.div_ceil(4), 128, &[weights, work.normalized, arena, partial,
                         Self::at(arena, prune::BOUNDS), norm], None)?;
                     e.buffer_barrier()?;
                     encode_argmax(e, partial, work.tiles, work.token, rows)?;

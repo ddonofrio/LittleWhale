@@ -166,3 +166,44 @@ fn d02_seeded_joint_generation_retains_plain_id_sequences() {
     println!("D02_SEEDED lanes=2 counts={counts:?} drafted={:?} carried={:?}",
              got.drafted, got.head);
 }
+
+/// Grow a context vocabulary to eight rows, then start a shorter request
+/// in the same head. The last row still wins if stale rows participate.
+#[test]
+#[ignore = "loads OmniCoder and the Q8_0 head and requires exclusive GPU access"]
+fn context_drafts_exclude_padding_left_by_a_previous_request() {
+    let file = File::open(env::var_os("LWIE_TEST_GGUF").unwrap()).unwrap();
+    let len = file.metadata().unwrap().len();
+    let mut model = NativeModel::load_sequences(io::BufReader::new(file), len, 128, 2).unwrap();
+    let mut head = MtpHead::load(&model, env::var_os("LWIE_MTP_GGUF").unwrap()).unwrap();
+    head.set_variants(&[DraftVocab::Context(4)]).unwrap();
+    let extra = [417, 1026, 1167, 2222];
+    head.start_vocab(&mut model, &extra).unwrap();
+    let work = *head.plan.work();
+    let row = MtpHead::at(work.vocab_rows, 7 * head::HIGH_ROW_BYTES);
+    let high = buffer_bytes(&mut head.buffers, row, head::HIGH_ROW_BYTES).unwrap().to_vec();
+    let hidden = buffer_bytes(&mut head.buffers, work.hidden_out, WIDTH_BYTES).unwrap();
+    for (i, dst) in hidden.chunks_exact_mut(4).enumerate() {
+        let q = (high[i / 32 * 18 + 2 + i % 32 / 2] >> (4 * (i % 2))) & 15;
+        dst.copy_from_slice(&(f32::from(q) * 16.0 - 120.5).to_le_bytes());
+    }
+    for n in [4, 1, 2, 3, 4] {
+        head.start_vocab(&mut model, &extra[..n]).unwrap();
+        let base = model.handles.len();
+        let handles = head.table(&model);
+        let command = Pending::begin(&model.queue).unwrap();
+        {
+            let mut e = unsafe { MetalEncoder::new(command.encoder.0, &model.pipelines, &handles).unwrap() };
+            head.encode_vocab(&mut e, &model.bindings, base, 0, head.token_slot(base, 0, 0)).unwrap();
+        }
+        command.finish().unwrap();
+        let id = head.read_drafts(1).unwrap()[0][0];
+        if n == 4 { assert_eq!(id, extra[3], "fixture must make the last real row win"); }
+        assert!(head.subset.holds(id), "ID {id} outside the {} live rows", 4 + n);
+        let scores = MtpHead::at(model.bindings.vocab_prune.unwrap(), prune::PARTIAL);
+        let live = buffer_bytes(&mut model.buffers, scores, (4 + n) * 4).unwrap().chunks_exact(4)
+            .map(|x| f32::from_le_bytes(x.try_into().unwrap())).collect::<Vec<_>>();
+        let winner = crate::output::reference_greedy(&live).unwrap() as usize;
+        assert_eq!(id, head.subset.ids[winner]);
+    }
+}

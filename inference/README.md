@@ -421,7 +421,9 @@ the pass left it. The head catches each sequence up on its kept positions
 and drafts for it in one command buffer after the pass. With FP16 K/V,
 two active draft chains [share their matrix projections](../.agents/notes/2026-12-19-lwie-paired-head-projections.md)
 while both have tokens to propose. Each keeps its own attention, vocabulary
-and cache. A longer chain finishes its remaining drafts alone. Stderr also gets,
+and cache. A longer chain finishes its remaining drafts alone. With
+`context:N`, only the current request's [live vocabulary rows](../.agents/notes/2026-12-19-lwie-live-draft-vocabulary.md)
+can win, even when reusing the head after a larger vocabulary. Stderr also gets,
 per sequence, the passes, proposals and acceptances by source and the rows
 its lanes had. The [checks](src/sequences_speculate_check.rs) compare each
 sequence with its plain steps alone; the measurements are in the
