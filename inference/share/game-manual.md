@@ -75,6 +75,7 @@ Added time works as in a football match: it gives back time that went out of pla
 - **Quality is fixed.** No lossy compression, no lower quantization (Q4 is out), no pruning, and no approximation that costs quality.
 - **The weight file is only a format.** The GGUF may be reprocessed into a format of LWIE's own: reordered, with some parts expanded and others packed without loss, with values precomputed, and loaded and traversed in a different way.
 - **The check.** Whatever the format, the engine returns the same tokens as stock llama.cpp with the original Q8_0 on the test texts.
+- **A tie in the reference engine is a tie.** Where the reference engine's own runs choose different tokens at a position on the same prefix (for example its plain run and its own speculative run, on two tokens whose scores are almost equal), an engine that returns either of them is equal to the reference there, and from that position on it is compared with the reference run that chose the same token. It is not a departure.
 - **Memory.** The loaded engine may take up to 10% more memory than it did when the contest started. That margin is there to trade for speed, for example by expanding a small table that is read very often.
 
 ## How to look for gains
@@ -245,6 +246,7 @@ The rules were first written on 2026-12-18, before the first turn. These were ad
 17. 2026-12-18, round 0. The tests use the sampling parameters and the chat format the model's authors recommend, the same on both engines, and requests that write a file come with a tool to write it; what counts is that all the tokens are generated, not whether the tool call is well formed ("Test texts").
 18. 2026-12-18, round 0. Processing the prompt must take the reference engine's time or less ("Test texts").
 19. 2026-12-18, round 0. Gains are applied where they help, small ones are added up, and an idea is tried in its smaller version before it is discarded ("How to look for gains").
+20. 2026-12-19, closing talk of Claude's turn of round 0. A token on which the reference engine's own runs disagree is a tie, not a departure ("What may change and what may not").
 
 ## Tools installed on the machine
 
