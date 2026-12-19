@@ -163,7 +163,8 @@ def compare(control, candidate, plan):
                                    f"required at most {floor / 5:.4g} {unit}")
                     continue
             rows.append(dict(case=workload["case"], mode=f"{workload['mode']}/{workload['setting']['name']}",
-                             phase=phase, request=request, metric=metric, unit=unit, better=better,
+                             workload=workload, repetitions=plan["repetitions"], phase=phase, request=request,
+                             metric=metric, unit=unit, better=better,
                              baseline=old, variant=new, change_pct=signed, noise=noise,
                              parity="strict ID match", evidence=[control["evidence"], candidate["evidence"]]))
     if not any(row["better"] != "fixed" for row in rows):
@@ -240,32 +241,74 @@ def history(series, audit=None):
 
 
 def render(snapshot, evolution):
-    def table(labels, rows):
-        def line(cells):
-            return "| " + " | ".join(str(cell).replace("|", r"\|") for cell in cells) + " |"
-        return "\n".join([line(labels), line(["---"] * len(labels)), *(line(row) for row in rows)])
+    """Render eligible metrics once per workload, with links to the complete records."""
+    names = {
+        "prefill_ms": "Prompt", "prefill_tps": "Prompt", "ttft_ms": "First token",
+        "generation_ms": "Generation", "generation_ms_per_token": "Generation",
+        "generation_tps": "Generation", "active_generation_tps": "Shared generation",
+        "end_to_end_ms": "End-to-end", "peak_rss_bytes": "Peak RSS",
+    }
+    sources, sections = {}, []
 
-    def metric(row):
-        return f"{row['metric']} ({row['unit']})"
+    def line(cells):
+        return "| " + " | ".join(str(cell).replace("|", r"\|") for cell in cells) + " |"
 
-    def values(row):
-        return [f"{row['baseline']:.6g}", f"{row['variant']:.6g}", f"{row['change_pct']:+.3f}%"]
+    def link(record):
+        return sources.setdefault(record, f"E{len(sources) + 1}")
 
-    def evidence(row):
-        return ", ".join(dict.fromkeys(row["evidence"]))
+    def caption(row):
+        w = row["workload"]
+        a, b = w["inputs"]
+        n = w["output"]
+        sizes = f"{a:,} + {n:,} each" if a == b else f"A {a:,} + {n:,}, B {b:,} + {n:,}"
+        return (f"**{row['case']}** · {row['mode']} · {row['repetitions']} repetitions · {row['parity']}  \n"
+                f"Two concurrent requests · {sizes} · {a + b:,} + {2*n:,} total input + output tokens "
+                f"· capacity {w['capacity']:,} each")
 
-    overview = table(
-        ("Case", "Phase", "Request", "Mode", "Parity", "Metric", "Better", "llama.cpp", "LWIE",
-         "Delta", "Noise", "Evidence"),
-        ([r["case"], r["phase"], r["request"], r["mode"], r["parity"], metric(r), r["better"],
-          *values(r), f"{r['noise']:.4g}", evidence(r)] for r in snapshot))
-    progress = table(
-        ("Date", "Experiment", "Case", "Mode", "Phase", "Request", "Metric", "Better", "Baseline",
-         "Variant", "Change", "Cumulative", "Stock gap", "Decision", "Evidence"),
-        ([r["date"], r["experiment"], r["case"], r["mode"], r["phase"], r["request"], metric(r),
-          r["better"], *values(r), f"{r['cumulative_pct']:+.3f}%", f"{r['stock_gap_pct']:+.3f}%",
-          r["decision"], evidence(r)] for r in evolution))
-    return f"## LWIE against stock\n\n{overview}\n\n## Chronological progress\n\n{progress}\n"
+    def section(title, rows, history):
+        columns = (["Date", "ID", "Request", "Metric", "Previous", "Variant", "Change", "Cumulative",
+                    "Stock gap", "Decision", "Evidence"] if history else
+                   ["Request", "Metric", "llama.cpp", "LWIE", "Change", "Noise"])
+        groups = {}
+        for row in rows:
+            if row["better"] == "fixed":
+                continue
+            key = (json.dumps(row["workload"], sort_keys=True), row["repetitions"],
+                   () if history else tuple(row["evidence"]))
+            groups.setdefault(key, []).append(row)
+        if not groups:
+            return
+        sections.append(f"## {title}")
+        for group in groups.values():
+            first = group[0]
+            text = caption(first)
+            if not history:
+                stock, variant = [link(x) for x in first["evidence"]]
+                text += f" · [stock][{stock}] / [LWIE][{variant}]"
+            sections.append(text)
+            table = [line(columns), line(["---"] * len(columns))]
+            for r in group:
+                arrow = "↓" if r["better"] == "lower" else "↑"
+                label = f"{names[r['metric']]} ({r['unit']}) {arrow}"
+                fields = [r["request"], label, f"{r['baseline']:.6g}", f"{r['variant']:.6g}",
+                          f"{r['change_pct']:+.2f}%"]
+                if history:
+                    links = " ".join(f"[{link(x)}]" for x in dict.fromkeys(r["evidence"]))
+                    fields = [r["date"], r["experiment"], *fields, f"{r['cumulative_pct']:+.2f}%",
+                              f"{r['stock_gap_pct']:+.2f}%", r["decision"], links]
+                else:
+                    fields.append(f"{r['noise']:.4g}")
+                table.append(line(fields))
+            sections.append("\n".join(table))
+
+    section("LWIE against stock", snapshot, False)
+    section("Chronological progress", evolution, True)
+    if not sections:
+        return ""
+    sections.append("↓ Lower is better. ↑ Higher is better. Changes use the signed difference as a "
+                    "percentage of the comparator. Noise is in the metric's unit.")
+    sections.append("\n".join(f"[{label}]: <{path}>" for path, label in sources.items()))
+    return "\n\n".join(sections) + "\n"
 
 
 def report(manifest):
@@ -310,9 +353,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path, help="JSON with snapshot and history lists")
     parser.add_argument("--audit", type=Path, required=True, help="separate JSON for exclusions")
+    parser.add_argument("--data", type=Path, required=True, help="exact eligible rows and workload metadata")
     args = parser.parse_args()
     rows, evolution, rejected = report(json.loads(args.manifest.read_text()))
     args.audit.write_text(json.dumps(rejected, indent=2) + "\n")
+    args.data.write_text(json.dumps(dict(snapshot=rows, history=evolution), indent=2) + "\n")
     print(render(rows, evolution), end="")
 
 

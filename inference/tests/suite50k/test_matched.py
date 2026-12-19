@@ -136,10 +136,39 @@ class MatchedTest(unittest.TestCase):
                 self.assertEqual(matched.history(series), [])
         self.assertEqual(matched.history([dict(stock=starting, starting=stock, variants=[], plan=plan())]), [])
 
-    def test_empty_tables_have_headers_but_no_placeholder_rows(self):
-        result = matched.render([], [])
-        self.assertEqual(sum(line.startswith("|") for line in result.splitlines()), 4)
-        self.assertNotIn("unmeasured", result)
+    def test_empty_tables_are_absent(self):
+        self.assertEqual(matched.render([], []), "")
+
+    def test_report_groups_the_workload_and_keeps_raw_values_out_of_the_caption(self):
+        stock, first = measurement("llama"), measurement("lwie", 1.1)
+        rows = matched.compare(stock, first, plan())["rows"]
+        output = matched.render(rows, [])
+        self.assertIn("50,000 + 3", output)
+        self.assertIn("51,200", output)
+        self.assertIn("100,000 + 6", output)
+        self.assertIn("3 repetitions", output)
+        self.assertIn("strict ID match", output)
+        self.assertIn("plain/greedy", output)
+        self.assertIn("↓", output)
+        self.assertIn("↑", output)
+        self.assertNotIn("input_tokens", output)
+        self.assertNotIn("output_tokens", output)
+        self.assertNotIn("Chronological progress", output)
+        self.assertEqual(output.count("raw/llama"), 1)
+        self.assertEqual(output.count("raw/lwie"), 1)
+        self.assertIn("input_tokens", {r["metric"] for r in rows})
+        self.assertTrue(all(r["repetitions"] == 3 and r["workload"] == WORKLOAD for r in rows))
+
+    def test_history_shows_changes_on_one_line_and_keeps_the_experiment_id(self):
+        stock, first = measurement("llama"), measurement("lwie", 2)
+        exp = dict(experiment="V03", date="2026-12-19", result=measurement("lwie", 1.5), decision="retained")
+        evolution = matched.history([dict(stock=stock, starting=first, variants=[exp], plan=plan())])
+        text = matched.render([], evolution)
+        self.assertNotIn("LWIE against stock", text)
+        self.assertIn("Change | Cumulative | Stock gap", text)
+        row = next(line for line in text.splitlines() if "| V03 |" in line and "End-to-end" in line)
+        self.assertIn("-25.00% | -25.00% | +50.00%", row)
+        self.assertIn("retained", row)
 
     def test_missing_and_mislabeled_artifacts_do_not_hide_other_valid_comparisons(self):
         with tempfile.TemporaryDirectory() as temp:
