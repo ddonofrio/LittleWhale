@@ -233,6 +233,12 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     SpecDeltaVerify,
     #[cfg(feature = "sequences")]
     SpecDeltaCommit,
+    #[cfg(feature = "sequences")]
+    FourHigh,
+    #[cfg(feature = "sequences")]
+    FourSeed,
+    #[cfg(feature = "sequences")]
+    FourExact,
     #[cfg(feature = "speculative")]
     FirstProjectionLoad,
     #[cfg(feature = "speculative")]

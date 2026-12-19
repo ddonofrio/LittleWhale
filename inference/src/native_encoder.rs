@@ -188,6 +188,12 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_spec_delta_verify", "", 128),
     #[cfg(feature = "sequences")]
     ("lwie_spec_delta_commit", "", 128),
+    #[cfg(feature = "sequences")]
+    ("lwie_four_high", "", 128),
+    #[cfg(feature = "sequences")]
+    ("lwie_four_seed", "", 32),
+    #[cfg(feature = "sequences")]
+    ("lwie_four_exact", "", 128),
 
     // The MTP head: an embedding whose token ID is on the GPU, a row copy.
     #[cfg(feature = "mtp")]
@@ -215,7 +221,7 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
 /// Pipelines of the appended groups, in table order.
 const CHUNKED_PIPELINES: usize = if cfg!(feature = "attention-chunked") { 6 } else { 0 };
 const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 23 } else { 0 }
-    + if cfg!(feature = "sequences") { 4 } else { 0 };
+    + if cfg!(feature = "sequences") { 7 } else { 0 };
 const MTP_PIPELINES: usize = if cfg!(feature = "mtp") { 4 } else { 0 };
 const SAMPLE_PIPELINES: usize = if cfg!(feature = "sampling") { 5 } else { 0 };
 /// The table up to the appended groups, which the older offsets count from.
@@ -364,6 +370,12 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::SpecDeltaVerify => SPEC_PIPELINE_BASE + 25,
         #[cfg(feature = "sequences")]
         Kernel::SpecDeltaCommit => SPEC_PIPELINE_BASE + 26,
+        #[cfg(feature = "sequences")]
+        Kernel::FourHigh => SPEC_PIPELINE_BASE + 27,
+        #[cfg(feature = "sequences")]
+        Kernel::FourSeed => SPEC_PIPELINE_BASE + 28,
+        #[cfg(feature = "sequences")]
+        Kernel::FourExact => SPEC_PIPELINE_BASE + 29,
         #[cfg(feature = "speculative")]
         Kernel::FirstProjectionLoad => SPEC_PIPELINE_BASE + 17,
         #[cfg(feature = "speculative")]
@@ -539,6 +551,12 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         Kernel::SpecDeltaVerify => "lwie_spec_delta_verify",
         #[cfg(feature = "sequences")]
         Kernel::SpecDeltaCommit => "lwie_spec_delta_commit",
+        #[cfg(feature = "sequences")]
+        Kernel::FourHigh => "lwie_four_high",
+        #[cfg(feature = "sequences")]
+        Kernel::FourSeed => "lwie_four_seed",
+        #[cfg(feature = "sequences")]
+        Kernel::FourExact => "lwie_four_exact",
         #[cfg(feature = "speculative")]
         Kernel::FirstProjectionLoad => "lwie_first_load",
         #[cfg(feature = "speculative")]
@@ -915,7 +933,8 @@ mod pipeline_table {
         all.extend([Kernel::SpecCopy, Kernel::SpecRankPair, Kernel::FirstProjectionLoad, Kernel::FirstProjectionStore,
             Kernel::PairHigh, Kernel::PairSeed, Kernel::PairExact]);
         #[cfg(feature = "sequences")]
-        all.extend([Kernel::SpecConvVerify, Kernel::SpecRingCommit, Kernel::SpecDeltaVerify, Kernel::SpecDeltaCommit]);
+        all.extend([Kernel::SpecConvVerify, Kernel::SpecRingCommit, Kernel::SpecDeltaVerify, Kernel::SpecDeltaCommit,
+            Kernel::FourHigh, Kernel::FourSeed, Kernel::FourExact]);
         #[cfg(feature = "speculative")]
         for layout in crate::metal::SpecLayout::ALL {
             for width in crate::metal::SpecWidth::ALL {

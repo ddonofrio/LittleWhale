@@ -449,33 +449,49 @@ fn fused_plain_gate_projections_preserve_alpha_and_beta_bits() {
     }
 }
 
-/// Check every retained score against the dense width-two head. A zero
-/// vector exercises all-row ties, and one out-of-range lane must force
-/// exact evaluation for the entire pair.
 #[test]
 #[ignore = "requires OmniCoder on Metal and exclusive machine access"]
 fn greedy_pair_keeps_both_winners_and_exact_scores() {
+    check_greedy_group(SpecWidth::Two, 2);
+}
+
+#[cfg(feature = "sequences")]
+#[test]
+#[ignore = "requires OmniCoder on Metal and exclusive machine access"]
+fn greedy_verdicts_keep_three_or_four_winners_and_exact_scores() {
+    check_greedy_group(SpecWidth::Four, 3);
+    check_greedy_group(SpecWidth::Four, 4);
+}
+
+/// Check all retained scores against dense projection at the same width.
+/// Ties and a single unsafe live column force every row to be evaluated.
+fn check_greedy_group(width: SpecWidth, live: usize) {
     use crate::output::reference_greedy;
     let mut rig = Rig::load();
     let item = rig.items.pop().unwrap();
-    let shape = Projection { layout: SpecLayout::Vocab, width: SpecWidth::Two,
+    let shape = Projection { layout: SpecLayout::Vocab, width,
         rows: Y_STRIDE as u32, columns: 4096, x_stride: 4096, y_stride: Y_STRIDE as u32 };
     let bytes = 4 * Y_STRIDE;
     let floats = |data: &[u8]| data.chunks_exact(4).map(|p| f32::from_le_bytes(p.try_into().unwrap())).collect::<Vec<_>>();
     for case in 0..4 {
         rig.fill_inputs(0x9e37 + case, 1.0);
         match case {
-            0 => rig.bytes(0, 2 * 4096 * 4).fill(0),
-            1 => rig.bytes(4096 * 4, 4).copy_from_slice(&100_000.0f32.to_le_bytes()),
+            0 => rig.bytes(0, live * 4096 * 4).fill(0),
+            1 => rig.bytes((live - 1) * 4096 * 4, 4).copy_from_slice(&100_000.0f32.to_le_bytes()),
             _ => {}
         }
         rig.time(|e| {
             shape.encode(e, &item.weights, rig.at(0), rig.at(REF_AT))?;
             e.buffer_barrier()?;
+            #[cfg(feature = "sequences")]
+            if width == SpecWidth::Four {
+                return crate::speculate::greedy_four(e, item.weights[0], rig.model.bindings.vocab_prune.unwrap(),
+                    rig.at(0), rig.at(Y_AT), rig.at(Y_AT + 6 * bytes), rig.at(Y_AT + 7 * bytes), live);
+            }
             crate::speculate::greedy_pair(e, item.weights[0], rig.model.bindings.vocab_prune.unwrap(),
                 rig.at(0), rig.at(Y_AT), rig.at(Y_AT + 6 * bytes), rig.at(Y_AT + 7 * bytes))
         });
-        for i in 0..2 {
+        for i in 0..live {
             let dense = floats(rig.bytes(REF_AT + i * bytes, bytes));
             let kept = floats(rig.bytes(Y_AT + i * bytes, bytes));
             let winner = reference_greedy(&dense).unwrap();

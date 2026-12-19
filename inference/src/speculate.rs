@@ -323,6 +323,9 @@ pub(crate) enum Pass {
     Full,
     /// Preserve all logits and the recurrent inputs for rollback.
     Archive,
+    /// Only agreement and rollback consume the results of a grouped pass.
+    #[cfg(feature = "sequences")]
+    Verdict,
 }
 
 /// One sequence's share of a pass: `ids` at that sequence's positions
@@ -749,7 +752,7 @@ impl Scratch {
     pub(crate) fn encode_transaction_lanes(&self, e: &mut impl Encoder, b: &Bindings, plan: &AttentionDispatch,
         lanes: &[Lane<'_>], width: SpecWidth, bank: usize, previous: Option<&Journal>,
     ) -> io::Result<()> {
-        self.encode_lanes_mode(e, b, plan, lanes, width, Pass::Full, None, Some((bank, previous)))
+        self.encode_lanes_mode(e, b, plan, lanes, width, Pass::Verdict, None, Some((bank, previous)))
     }
 
     fn encode_lanes_mode(&self, e: &mut impl Encoder, b: &Bindings, plan: &AttentionDispatch,
@@ -757,6 +760,8 @@ impl Scratch {
         #[cfg(feature = "sequences")] transaction: Option<(usize, Option<&Journal>)>,
     ) -> io::Result<()> {
         let archive = purpose == Pass::Archive;
+        #[cfg(feature = "sequences")]
+        let archive = archive || (purpose == Pass::Verdict && transaction.is_none());
         let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "Invalid speculative pass");
         let n: usize = lanes.iter().map(|l| l.ids.len()).sum();
         if n == 0 || n > width.positions() { return Err(invalid()); }
@@ -872,6 +877,13 @@ impl Scratch {
         let greedy = self.top.is_none();
         #[cfg(not(feature = "sampling"))]
         let greedy = true;
+        #[cfg(feature = "sequences")]
+        if greedy && purpose == Pass::Verdict && width == SpecWidth::Four && (3..=4).contains(&n) {
+            if let Some(norms) = b.vocab_prune {
+                debug_assert_eq!((self.norm.stride, self.logits.stride), (HIDDEN, VOCAB));
+                return greedy_four(e, b.output, norms, self.norm.slice, self.logits.slice, self.tiles.slice, self.tokens, n);
+            }
+        }
         if greedy && purpose == Pass::Tokens && width == SpecWidth::Two && lanes.len() == 2 {
             if let Some(norms) = b.vocab_prune {
                 debug_assert_eq!((self.norm.stride, self.logits.stride), (HIDDEN, VOCAB));
@@ -895,6 +907,41 @@ impl Scratch {
         }
         e.buffer_barrier()
     }
+}
+
+/// A verdict needs greedy IDs, not complete logits. Use the first four
+/// logits planes twice, and eight words of the idle fifth for the four
+/// input norms followed by the four independently scored seeds.
+#[cfg(feature = "sequences")]
+pub(crate) fn greedy_four<E: Encoder>(e: &mut E, weights: Slice, norms: Slice, x: Slice,
+    logits: Slice, tiles: Slice, ids: Slice, live: usize) -> io::Result<()>
+{
+    const _: () = assert!(HIDDEN == 4096 && VOCAB == 248_320 && MAX_WIDTH >= 5);
+    debug_assert!((3..=4).contains(&live));
+    let low = at(weights, HIGH_BYTES);
+    let summary = at(logits, 4 * VOCAB * 4);
+    let select = |e: &mut E| -> io::Result<()> {
+        for i in 0..live {
+            output::OutputDispatch::select(e, &output::Workspace {
+                normalized: at(x, i * HIDDEN * 4), logits: at(logits, i * VOCAB * 4),
+                tiles: at(tiles, i * (2 * output::TILES).next_multiple_of(64) * 4), token: at(ids, i * 4),
+            })?;
+        }
+        e.buffer_barrier()
+    };
+    for i in 0..live {
+        e.dispatch(Kernel::VocabNorm, 1, 128, &[at(x, i * HIDDEN * 4), at(summary, i * 4)], None)?;
+    }
+    e.dispatch(Kernel::FourHigh, (VOCAB / 16) as u32, 128, &[weights, x, logits], None)?;
+    e.buffer_barrier()?;
+    select(e)?;
+    e.dispatch(Kernel::FourSeed, live as u32, 32, &[weights, low, x, ids, at(summary, 16)], None)?;
+    e.buffer_barrier()?;
+    let count = (live as u32).to_le_bytes();
+    e.dispatch(Kernel::FourExact, (VOCAB / 4) as u32, 128,
+        &[weights, low, x, norms, summary, logits], Some((6, &count)))?;
+    e.buffer_barrier()?;
+    select(e)
 }
 
 /// The high sweep uses eight SIMD groups per workgroup and two rows per SIMD group.

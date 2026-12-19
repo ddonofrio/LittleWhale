@@ -84,3 +84,69 @@ kernel void lwie_pair_exact(device const uchar *high [[buffer(0)]], device const
     const auto sums = lwie_spec_core<2, 1, 0>(weights, x, LWIE_PAIR_PARAMS, lane);
     lwie_spec_store<2, 1>(sums, y, LWIE_PAIR_PARAMS, row, lane);
 }
+
+// Verification uses three or four live columns. Four adjacent rows share
+// each activation fragment. The full projection and this proxy partition
+// blocks and reduce lanes in the same order.
+kernel void lwie_four_high(device const uchar *high [[buffer(0)]], device const float *x [[buffer(1)]],
+    device float *scores [[buffer(2)]], uint group [[threadgroup_position_in_grid]],
+    uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+    const uint first = 4 * (group * 4 + sg);
+    const uint offset = (lane & 3) * 8;
+    LwieSpecSums<4, 4> sums;
+    for (uint r = 0; r < 4; ++r) for (uint c = 0; c < 4; ++c) sums.v[r][c] = 0;
+    for (uint b = lane >> 2; b < LWIE_HEAD_BLOCKS; b += 8) {
+        float4 xa[4], xb[4];
+        #pragma unroll
+        for (uint c = 0; c < 4; ++c) lwie_spec_x(x, LWIE_PAIR_PARAMS, c, b, offset, xa[c], xb[c]);
+        #pragma unroll
+        for (uint r = 0; r < 4; ++r) {
+            const uint block = (first + r) * LWIE_HEAD_BLOCKS + b;
+            device const ushort *h = (device const ushort *)(high + block * 18);
+            const float scale = float(as_type<half>(h[0]));
+            const uint i = 1 + offset / 4;
+            const uint4 shift(0, 4, 8, 12);
+            const float4 qa = float4((uint4(h[i]) >> shift) & 15u) * 16.f - 120.5f;
+            const float4 qb = float4((uint4(h[i + 1]) >> shift) & 15u) * 16.f - 120.5f;
+            #pragma unroll
+            for (uint c = 0; c < 4; ++c) {
+                sums.v[r][c] = fma(lwie_spec_dot8(qa, qb, xa[c], xb[c]), scale, sums.v[r][c]);
+            }
+        }
+    }
+    lwie_spec_store<4, 4>(sums, scores, LWIE_PAIR_PARAMS, first, lane);
+}
+
+kernel void lwie_four_seed(device const uchar *high [[buffer(0)]], device const uchar *low [[buffer(1)]],
+    device const float *x [[buffer(2)]], device const uint *ids [[buffer(3)]],
+    device float *cutoff [[buffer(4)]], uint c [[threadgroup_position_in_grid]],
+    uint lane [[thread_index_in_simdgroup]]) {
+    const float score = ids[c] < LWIE_HEAD_ROWS
+        ? lwie_vocab_dot(high, low, x + c * LWIE_PAIR_WIDTH, ids[c], lane) : -INFINITY;
+    if (lane == 0) cutoff[c] = score;
+}
+
+// Derive each bound in place. A row is dispensable only when every live
+// column loses strictly. Any unsafe column forces dense evaluation.
+kernel void lwie_four_exact(device const uchar *high [[buffer(0)]], device const uchar *low [[buffer(1)]],
+    device const float *x [[buffer(2)]], device const float2 *norms [[buffer(3)]],
+    device const float *summary [[buffer(4)]], device float *scores [[buffer(5)]],
+    constant uint &active [[buffer(6)]], uint group [[threadgroup_position_in_grid]],
+    uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+    const uint row = group * 4 + sg;
+    bool keep = false;
+    if (lane < active) {
+        const float2 norm = norms[row];
+        const float xn = summary[lane], cutoff = summary[lane + 4];
+        const float proxy = scores[row + lane * LWIE_HEAD_ROWS];
+        const float bound = proxy + xn * (norm.x + 0.00005f * (norm.x + norm.y)) + 0.002f;
+        keep = xn < 0 || (as_type<uint>(cutoff) & 0x7fffffffu) >= 0x7f800000u || !(bound < cutoff);
+    }
+    if (!simd_any(keep)) {
+        if (lane < active) scores[row + lane * LWIE_HEAD_ROWS] = -INFINITY;
+        return;
+    }
+    const LwieSpecVocab weights { high, low, row, LWIE_HEAD_BLOCKS };
+    const auto full = lwie_spec_core<4, 1, 0>(weights, x, LWIE_PAIR_PARAMS, lane);
+    lwie_spec_store<4, 1>(full, scores, LWIE_PAIR_PARAMS, row, lane);
+}

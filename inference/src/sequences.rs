@@ -100,7 +100,7 @@ impl NativeModel {
     /// by its `keep`. The state left in each sequence is the one plain steps
     /// over its kept IDs leave.
     pub fn speculate_sequences(&mut self, lanes: &[(usize, &[u32])]) -> io::Result<Vec<crate::agreement::Accepted>> {
-        let (starts, tokens) = self.pass_lanes(lanes, Pass::Archive)?;
+        let (starts, tokens) = self.pass_lanes(lanes, Pass::Verdict)?;
         let mut verdicts = Vec::with_capacity(lanes.len());
         let mut replays = Vec::new();
         let mut column = 0;
@@ -135,7 +135,7 @@ impl NativeModel {
         -> io::Result<Vec<crate::agreement::Accepted>>
     {
         let bank = journal.as_ref().map_or(0, |previous| 1 - previous.bank);
-        let (starts, tokens) = self.pass_lanes_mode(lanes, Pass::Archive, Some((bank, journal.as_ref())))?;
+        let (starts, tokens) = self.pass_lanes_mode(lanes, Pass::Verdict, Some((bank, journal.as_ref())))?;
         let mut verdicts = Vec::with_capacity(lanes.len());
         let mut kept = Vec::new();
         let mut column = 0;
@@ -176,7 +176,7 @@ impl NativeModel {
     }
 
     /// Encode and run one pass over `lanes` at each sequence's position
-    /// without moving it; with `Pass::Archive`, first snapshot every sequence whose
+    /// without moving it; for an eager verdict or full archive, first snapshot every sequence whose
     /// lane carries proposals and archive the recurrent inputs for a
     /// rollback. Returns each lane's start and the token after each column.
     fn pass_lanes(&mut self, lanes: &[(usize, &[u32])], purpose: Pass) -> io::Result<(Vec<usize>, Vec<u32>)> {
@@ -204,7 +204,7 @@ impl NativeModel {
             }
             passes.push(Lane { sequence, start, ids });
         }
-        let verify = purpose == Pass::Archive;
+        let verify = matches!(purpose, Pass::Archive | Pass::Verdict);
         let cached = match lanes {
             [(_, [a]), (_, [b])] if !verify => self.blocked_prefill.as_ref().and_then(|p| {
                 let storage = Slice { buffer: p.slot, byte_offset: 0 };

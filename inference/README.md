@@ -372,8 +372,13 @@ It scores the best provisional ID
 exactly in each request and keeps a row if its upper bound can reach that
 request's score in either column. Both columns score every retained row
 with the original weights. This keeps ties and the smallest-ID tie break.
-Unsafe inputs force a full scan. Sampling, speculative verification and
-callers requesting complete logits keep the full projection.
+Unsafe inputs force a full scan.
+
+[Grouped greedy verification](../.agents/notes/2026-12-19-lwie-four-column-verdicts.md)
+also filters rows when it needs verdicts from three or four columns.
+It scores a separate exact seed for each live column. Padded columns
+cannot discard a candidate. Sampling and callers requesting complete
+logits keep the full projection.
 
 In a two-request plain step, [one grid](src/spec_q8.metal) projects the
 recurrent alpha and beta gates for both requests. Each output row keeps
