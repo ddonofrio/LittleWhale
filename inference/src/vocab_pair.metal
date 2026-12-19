@@ -85,20 +85,23 @@ kernel void lwie_pair_exact(device const uchar *high [[buffer(0)]], device const
     lwie_spec_store<2, 1>(sums, y, LWIE_PAIR_PARAMS, row, lane);
 }
 
-// Verification uses three or four live columns. Four adjacent rows share
-// each activation fragment. The full projection and this proxy partition
-// blocks and reduce lanes in the same order.
-kernel void lwie_four_high(device const uchar *high [[buffer(0)]], device const float *x [[buffer(1)]],
-    device float *scores [[buffer(2)]], uint group [[threadgroup_position_in_grid]],
-    uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
-    const uint first = 4 * (group * 4 + sg);
+// Each subgroup of four verification columns shares its read of four
+// rows. At width eight both subgroups visit the same weights together.
+#define LWIE_VERDICT_HIGH device const uchar *high [[buffer(0)]], device const float *x [[buffer(1)]], \
+    device float *scores [[buffer(2)]], uint group [[threadgroup_position_in_grid]], \
+    uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]
+
+template<uint G> kernel void lwie_verdict_high(LWIE_VERDICT_HIGH) {
+    constexpr uint slice = 4 / G;
+    const uint first = 4 * (group * slice + sg % slice);
+    const uint col = 4 * (sg / slice);
     const uint offset = (lane & 3) * 8;
     LwieSpecSums<4, 4> sums;
     for (uint r = 0; r < 4; ++r) for (uint c = 0; c < 4; ++c) sums.v[r][c] = 0;
     for (uint b = lane >> 2; b < LWIE_HEAD_BLOCKS; b += 8) {
         float4 xa[4], xb[4];
         #pragma unroll
-        for (uint c = 0; c < 4; ++c) lwie_spec_x(x, LWIE_PAIR_PARAMS, c, b, offset, xa[c], xb[c]);
+        for (uint c = 0; c < 4; ++c) lwie_spec_x(x, LWIE_PAIR_PARAMS, c + col, b, offset, xa[c], xb[c]);
         #pragma unroll
         for (uint r = 0; r < 4; ++r) {
             const uint block = (first + r) * LWIE_HEAD_BLOCKS + b;
@@ -114,10 +117,14 @@ kernel void lwie_four_high(device const uchar *high [[buffer(0)]], device const 
             }
         }
     }
-    lwie_spec_store<4, 4>(sums, scores, LWIE_PAIR_PARAMS, first, lane);
+    lwie_spec_store<4, 4>(sums, scores + col * LWIE_HEAD_ROWS, LWIE_PAIR_PARAMS, first, lane);
 }
 
-kernel void lwie_four_seed(device const uchar *high [[buffer(0)]], device const uchar *low [[buffer(1)]],
+template [[host_name("lwie_four_high")]] kernel void lwie_verdict_high<1>(LWIE_VERDICT_HIGH);
+template [[host_name("lwie_eight_high")]] kernel void lwie_verdict_high<2>(LWIE_VERDICT_HIGH);
+#undef LWIE_VERDICT_HIGH
+
+kernel void lwie_verdict_seed(device const uchar *high [[buffer(0)]], device const uchar *low [[buffer(1)]],
     device const float *x [[buffer(2)]], device const uint *ids [[buffer(3)]],
     device float *cutoff [[buffer(4)]], uint c [[threadgroup_position_in_grid]],
     uint lane [[thread_index_in_simdgroup]]) {
@@ -137,7 +144,7 @@ kernel void lwie_four_exact(device const uchar *high [[buffer(0)]], device const
     bool keep = false;
     if (lane < active) {
         const float2 norm = norms[row];
-        const float xn = summary[lane], cutoff = summary[lane + 4];
+        const float xn = summary[lane], cutoff = summary[lane + 8];
         const float proxy = scores[row + lane * LWIE_HEAD_ROWS];
         const float bound = proxy + xn * (norm.x + 0.00005f * (norm.x + norm.y)) + 0.002f;
         keep = xn < 0 || (as_type<uint>(cutoff) & 0x7fffffffu) >= 0x7f800000u || !(bound < cutoff);
@@ -149,4 +156,56 @@ kernel void lwie_four_exact(device const uchar *high [[buffer(0)]], device const
     const LwieSpecVocab weights { high, low, row, LWIE_HEAD_BLOCKS };
     const auto full = lwie_spec_core<4, 1, 0>(weights, x, LWIE_PAIR_PARAMS, lane);
     lwie_spec_store<4, 1>(full, scores, LWIE_PAIR_PARAMS, row, lane);
+}
+
+// Each SIMD lane owns a whole vocabulary row. Inspect 32 neighboring
+// bounds together. A group with no competitive columns finishes here.
+kernel void lwie_eight_exact(device const uchar *high [[buffer(0)]], device const uchar *low [[buffer(1)]],
+    device const float *x [[buffer(2)]], device const float2 *norms [[buffer(3)]],
+    device const float *summary [[buffer(4)]], device float *scores [[buffer(5)]],
+    constant uint &active [[buffer(6)]], uint group [[threadgroup_position_in_grid]],
+    uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+    constexpr uint W = 8;
+    const uint first = group * 128 + sg * 32;
+    const uint row = first + lane;
+    const float2 norm = norms[row];
+    uint cols = 0;
+    bool safe = true;
+    for (uint c = 0; c < active; ++c) {
+        const float xn = summary[c], cutoff = summary[c + 8];
+        safe = safe && xn >= 0 && (as_type<uint>(cutoff) & 0x7fffffffu) < 0x7f800000u;
+        const float proxy = scores[row + c * LWIE_HEAD_ROWS];
+        const float bound = proxy + xn * (norm.x + 0.00005f * (norm.x + norm.y)) + 0.002f;
+        if (!(bound < cutoff)) cols |= 1u << c;
+    }
+    // A suspect input requires every score. Otherwise keep exact ties.
+    if (!safe) cols = (1u << active) - 1u;
+    for (uint c = 0; c < active; ++c) {
+        if (!(cols & (1u << c))) scores[row + c * LWIE_HEAD_ROWS] = -INFINITY;
+    }
+    uint rows = simd_sum(cols ? (1u << lane) : 0u);
+    while (rows != 0) {
+        const uint owner = 31u - clz(rows);
+        const uint id = first + owner;
+        uint live = simd_broadcast(cols, owner);
+        const LwieSpecVocab weights { high, low, id, LWIE_HEAD_BLOCKS };
+        // Keep every store in the same lane that read this row's proxies.
+        if (live == (1u << W) - 1u) {
+            const auto full = lwie_spec_core<W, 1, 0>(weights, x, LWIE_PAIR_PARAMS, lane);
+            #pragma unroll
+            for (uint c = 0; c < W; ++c) {
+                const float exact = simd_sum(full.v[0][c]);
+                if (lane == owner) scores[id + c * LWIE_HEAD_ROWS] = exact;
+            }
+        } else {
+            while (live != 0) {
+                const uint c = 31u - clz(live);
+                const auto one = lwie_spec_core<1, 1, 0>(weights, x + c * LWIE_PAIR_WIDTH, LWIE_PAIR_PARAMS, lane);
+                const float exact = simd_sum(one.v[0][0]);
+                if (lane == owner) scores[id + c * LWIE_HEAD_ROWS] = exact;
+                live ^= 1u << c;
+            }
+        }
+        rows ^= 1u << owner;
+    }
 }

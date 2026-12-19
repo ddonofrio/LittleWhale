@@ -240,9 +240,13 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     #[cfg(feature = "sequences")]
     FourHigh,
     #[cfg(feature = "sequences")]
-    FourSeed,
+    VerdictSeed,
     #[cfg(feature = "sequences")]
     FourExact,
+    #[cfg(feature = "sequences")]
+    EightHigh,
+    #[cfg(feature = "sequences")]
+    EightExact,
     #[cfg(feature = "speculative")]
     FirstProjectionLoad,
     #[cfg(feature = "speculative")]

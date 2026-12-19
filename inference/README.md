@@ -400,10 +400,13 @@ with the original weights. This keeps ties and the smallest-ID tie break.
 Unsafe inputs force a full scan.
 
 [Grouped greedy verification](../.agents/notes/2026-12-19-lwie-four-column-verdicts.md)
-also filters rows when it needs verdicts from three or four columns.
-It scores a separate exact seed for each live column. Padded columns
-cannot discard a candidate. Sampling and callers requesting complete
-logits keep the full projection.
+also filters rows when it needs verdicts from three to eight columns.
+It scores a separate exact seed for each live column. At three or four
+columns the verifier evaluates all live columns of a retained row. At
+[five to eight columns](../.agents/notes/2026-12-19-lwie-sparse-verdicts.md)
+each group checks 32 rows together and computes only the competitive
+scores. Padded columns cannot discard a candidate. Sampling and
+callers requesting complete logits keep the full projection.
 
 In a two-request plain step, [one grid](src/spec_q8.metal) projects the
 recurrent alpha and beta gates for both requests. Each output row keeps

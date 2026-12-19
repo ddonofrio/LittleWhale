@@ -906,10 +906,11 @@ impl Scratch {
         #[cfg(not(feature = "sampling"))]
         let greedy = true;
         #[cfg(feature = "sequences")]
-        if greedy && purpose == Pass::Verdict && width == SpecWidth::Four && (3..=4).contains(&n) {
+        if greedy && purpose == Pass::Verdict && n >= 3 && width_for(n) == Some(width) {
             if let Some(norms) = b.vocab_prune {
                 debug_assert_eq!((self.norm.stride, self.logits.stride), (HIDDEN, VOCAB));
-                return greedy_four(e, b.output, norms, self.norm.slice, self.logits.slice, self.tiles.slice, self.tokens, n);
+                return greedy_verdict(e, b.output, norms, self.norm.slice, self.logits.slice, self.tiles.slice,
+                    self.tokens, self.activated.slice, n);
             }
         }
         if greedy && purpose == Pass::Tokens && width == SpecWidth::Two && lanes.len() == 2 {
@@ -937,17 +938,20 @@ impl Scratch {
     }
 }
 
-/// A verdict needs greedy IDs, not complete logits. Use the first four
-/// logits planes twice, and eight words of the idle fifth for the four
-/// input norms followed by the four independently scored seeds.
+/// Scores for agreement only. Norms and seeds use sixteen words of
+/// the last consumed activation plane. No extra logits plane is needed.
 #[cfg(feature = "sequences")]
-pub(crate) fn greedy_four<E: Encoder>(e: &mut E, weights: Slice, norms: Slice, x: Slice,
-    logits: Slice, tiles: Slice, ids: Slice, live: usize) -> io::Result<()>
+pub(crate) fn greedy_verdict<E: Encoder>(e: &mut E, weights: Slice, norms: Slice, x: Slice,
+    logits: Slice, tiles: Slice, ids: Slice, summary: Slice, live: usize) -> io::Result<()>
 {
-    const _: () = assert!(HIDDEN == 4096 && VOCAB == 248_320 && MAX_WIDTH >= 5);
-    debug_assert!((3..=4).contains(&live));
+    const _: () = assert!(HIDDEN == 4096 && VOCAB == 248_320 && MAX_WIDTH == 8);
+    debug_assert!((3..=8).contains(&live));
     let low = at(weights, HIGH_BYTES);
-    let summary = at(logits, 4 * VOCAB * 4);
+    let (high, exact, rows, exact_rows) = if live <= 4 {
+        (Kernel::FourHigh, Kernel::FourExact, 16, 4)
+    } else {
+        (Kernel::EightHigh, Kernel::EightExact, 8, 128)
+    };
     let select = |e: &mut E| -> io::Result<()> {
         for i in 0..live {
             output::OutputDispatch::select(e, &output::Workspace {
@@ -960,13 +964,13 @@ pub(crate) fn greedy_four<E: Encoder>(e: &mut E, weights: Slice, norms: Slice, x
     for i in 0..live {
         e.dispatch(Kernel::VocabNorm, 1, 128, &[at(x, i * HIDDEN * 4), at(summary, i * 4)], None)?;
     }
-    e.dispatch(Kernel::FourHigh, (VOCAB / 16) as u32, 128, &[weights, x, logits], None)?;
+    e.dispatch(high, (VOCAB / rows) as u32, 128, &[weights, x, logits], None)?;
     e.buffer_barrier()?;
     select(e)?;
-    e.dispatch(Kernel::FourSeed, live as u32, 32, &[weights, low, x, ids, at(summary, 16)], None)?;
+    e.dispatch(Kernel::VerdictSeed, live as u32, 32, &[weights, low, x, ids, at(summary, 32)], None)?;
     e.buffer_barrier()?;
     let count = (live as u32).to_le_bytes();
-    e.dispatch(Kernel::FourExact, (VOCAB / 4) as u32, 128,
+    e.dispatch(exact, (VOCAB / exact_rows) as u32, 128,
         &[weights, low, x, norms, summary, logits], Some((6, &count)))?;
     e.buffer_barrier()?;
     select(e)

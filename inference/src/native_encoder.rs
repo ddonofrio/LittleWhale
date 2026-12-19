@@ -195,9 +195,13 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     #[cfg(feature = "sequences")]
     ("lwie_four_high", "", 128),
     #[cfg(feature = "sequences")]
-    ("lwie_four_seed", "", 32),
+    ("lwie_verdict_seed", "", 32),
     #[cfg(feature = "sequences")]
     ("lwie_four_exact", "", 128),
+    #[cfg(feature = "sequences")]
+    ("lwie_eight_high", "", 128),
+    #[cfg(feature = "sequences")]
+    ("lwie_eight_exact", "", 128),
 
     // The MTP head: an embedding whose token ID is on the GPU, a row copy.
     #[cfg(feature = "mtp")]
@@ -226,7 +230,7 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
 const CHUNKED_PIPELINES: usize = if cfg!(feature = "attention-chunked") { 6 } else { 0 }
     + if cfg!(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16")) { 2 } else { 0 };
 const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 23 } else { 0 }
-    + if cfg!(feature = "sequences") { 7 } else { 0 };
+    + if cfg!(feature = "sequences") { 9 } else { 0 };
 const MTP_PIPELINES: usize = if cfg!(feature = "mtp") { 4 } else { 0 };
 const SAMPLE_PIPELINES: usize = if cfg!(feature = "sampling") { 5 } else { 0 };
 /// The table up to the appended groups, which the older offsets count from.
@@ -382,9 +386,13 @@ fn pipeline_index(kernel: Kernel) -> usize {
         #[cfg(feature = "sequences")]
         Kernel::FourHigh => SPEC_PIPELINE_BASE + 27,
         #[cfg(feature = "sequences")]
-        Kernel::FourSeed => SPEC_PIPELINE_BASE + 28,
+        Kernel::VerdictSeed => SPEC_PIPELINE_BASE + 28,
         #[cfg(feature = "sequences")]
         Kernel::FourExact => SPEC_PIPELINE_BASE + 29,
+        #[cfg(feature = "sequences")]
+        Kernel::EightHigh => SPEC_PIPELINE_BASE + 30,
+        #[cfg(feature = "sequences")]
+        Kernel::EightExact => SPEC_PIPELINE_BASE + 31,
         #[cfg(feature = "speculative")]
         Kernel::FirstProjectionLoad => SPEC_PIPELINE_BASE + 17,
         #[cfg(feature = "speculative")]
@@ -567,9 +575,13 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         #[cfg(feature = "sequences")]
         Kernel::FourHigh => "lwie_four_high",
         #[cfg(feature = "sequences")]
-        Kernel::FourSeed => "lwie_four_seed",
+        Kernel::VerdictSeed => "lwie_verdict_seed",
         #[cfg(feature = "sequences")]
         Kernel::FourExact => "lwie_four_exact",
+        #[cfg(feature = "sequences")]
+        Kernel::EightHigh => "lwie_eight_high",
+        #[cfg(feature = "sequences")]
+        Kernel::EightExact => "lwie_eight_exact",
         #[cfg(feature = "speculative")]
         Kernel::FirstProjectionLoad => "lwie_first_load",
         #[cfg(feature = "speculative")]
@@ -952,7 +964,7 @@ mod pipeline_table {
             Kernel::PairHigh, Kernel::PairSeed, Kernel::PairExact]);
         #[cfg(feature = "sequences")]
         all.extend([Kernel::SpecConvVerify, Kernel::SpecRingCommit, Kernel::SpecDeltaVerify, Kernel::SpecDeltaCommit,
-            Kernel::FourHigh, Kernel::FourSeed, Kernel::FourExact]);
+            Kernel::FourHigh, Kernel::VerdictSeed, Kernel::FourExact, Kernel::EightHigh, Kernel::EightExact]);
         #[cfg(feature = "speculative")]
         for layout in crate::metal::SpecLayout::ALL {
             for width in crate::metal::SpecWidth::ALL {
