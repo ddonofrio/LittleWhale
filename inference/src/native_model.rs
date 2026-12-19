@@ -1725,6 +1725,32 @@ mod fp16_prefill_checks {
     }
 }
 
+#[cfg(all(test, feature = "prefill-blocked"))]
+mod metal_buffer_lifetime {
+    use super::*;
+
+    #[test]
+    #[ignore = "allocates shared Metal buffers and checks the device allocation counter"]
+    fn dropped_shared_buffers_release_after_a_byte_range_borrow() {
+        let device = object(unsafe { lwie_metal_device() }, "No Metal device").unwrap();
+        let allocated = || unsafe { lwie_metal_allocated(device.0) };
+        let baseline = allocated();
+        let bytes = 16 * 1024 * 1024;
+        let mut after_drop = [0; 4];
+        for (i, observed) in after_drop.iter_mut().enumerate() {
+            let buffer = object(unsafe { lwie_metal_shared_buffer(device.0, bytes) }, "No shared Metal buffer").unwrap();
+            let at = Slice { buffer: 0, byte_offset: bytes - 2 };
+            let mut owners = [buffer];
+            buffer_bytes(&mut owners, at, 2).unwrap().copy_from_slice(&[42, i as u8]);
+            assert_eq!(buffer_bytes(&mut owners, at, 2).unwrap(), &[42, i as u8]);
+            assert!(buffer_bytes(&mut owners, at, 3).is_err());
+            drop(owners);
+            *observed = allocated();
+        }
+        assert_eq!(after_drop, [baseline; 4], "Metal retains dropped buffers after a byte range borrow");
+    }
+}
+
 #[cfg(all(test, feature = "attention-chunked"))]
 mod chunked_attention_measurement {
     use super::*;

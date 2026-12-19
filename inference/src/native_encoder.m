@@ -134,7 +134,9 @@ const void *lwie_metal_shared_buffer(const void *raw_device, size_t length) {
 }
 
 uint8_t *lwie_metal_buffer_range(const void *raw_buffer, size_t offset, size_t length) {
-    id<MTLBuffer> buffer = (__bridge id<MTLBuffer>)raw_buffer;
+    // Keep ARC's interior-pointer retain local to this call. The caller
+    // owns raw_buffer for the lifetime of the returned bytes.
+    id<MTLBuffer> __attribute__((objc_precise_lifetime)) buffer = (__bridge id<MTLBuffer>)raw_buffer;
     if (!buffer || offset > buffer.length || length > buffer.length - offset) return NULL;
     uint8_t *contents = buffer.contents;
     return contents ? contents + offset : NULL;
