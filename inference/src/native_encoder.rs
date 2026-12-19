@@ -130,6 +130,10 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_attention_chunks_split_f16", "", 128),
     #[cfg(feature = "attention-chunked")]
     ("lwie_attention_merge_split", "", 64),
+    #[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+    ("lwie_attention_chunks_split_f16_pair", "", 128),
+    #[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+    ("lwie_attention_merge_split_pair", "", 64),
 
     // Exact multi-position projections: one group, layout-major, then width.
     // Pipelines::compile appends their template instantiations to the source.
@@ -219,7 +223,8 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
 ];
 
 /// Pipelines of the appended groups, in table order.
-const CHUNKED_PIPELINES: usize = if cfg!(feature = "attention-chunked") { 6 } else { 0 };
+const CHUNKED_PIPELINES: usize = if cfg!(feature = "attention-chunked") { 6 } else { 0 }
+    + if cfg!(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16")) { 2 } else { 0 };
 const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 23 } else { 0 }
     + if cfg!(feature = "sequences") { 7 } else { 0 };
 const MTP_PIPELINES: usize = if cfg!(feature = "mtp") { 4 } else { 0 };
@@ -350,6 +355,10 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::AttentionChunksSplitF16 => CHUNKED_PIPELINE_BASE + 4,
         #[cfg(feature = "attention-chunked")]
         Kernel::AttentionMergeSplit => CHUNKED_PIPELINE_BASE + 5,
+        #[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+        Kernel::AttentionChunksSplitF16Pair => CHUNKED_PIPELINE_BASE + 6,
+        #[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+        Kernel::AttentionMergeSplitPair => CHUNKED_PIPELINE_BASE + 7,
         #[cfg(feature = "speculative")]
         Kernel::Spec(layout, width) => SPEC_PIPELINE_BASE + layout.index() * 4 + width.index(),
         #[cfg(feature = "speculative")]
@@ -523,6 +532,10 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         Kernel::AttentionChunksSplitF16 => "lwie_attention_chunks_split_f16",
         #[cfg(feature = "attention-chunked")]
         Kernel::AttentionMergeSplit => "lwie_attention_merge_split",
+        #[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+        Kernel::AttentionChunksSplitF16Pair => "lwie_attention_chunks_split_f16_pair",
+        #[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+        Kernel::AttentionMergeSplitPair => "lwie_attention_merge_split_pair",
         #[cfg(feature = "attention-matrix")]
         Kernel::AttentionMatrix8 => MATRIX_ENTRIES[0],
         #[cfg(feature = "attention-matrix")]
@@ -786,8 +799,11 @@ impl Encoder for MetalEncoder<'_> {
         &mut self, kernel: Kernel, threadgroups: u32, threads_per_group: u32,
         buffers: &[Slice], inline: Option<(usize, &[u8])>,
     ) -> io::Result<()> {
-        // Current kernels take at most six buffers; no allocation per dispatch.
-        let mut bindings = [Binding { buffer: ptr::null(), offset: 0 }; 6];
+        // The paired split attention reader binds two K/V sets.
+        // Keep the bindings on the stack for every dispatch.
+        const MAX_BINDINGS: usize =
+            6 + cfg!(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16")) as usize;
+        let mut bindings = [Binding { buffer: ptr::null(), offset: 0 }; MAX_BINDINGS];
         let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "Invalid Metal binding");
         if buffers.len() > bindings.len() {
             return Err(invalid());
@@ -929,6 +945,8 @@ mod pipeline_table {
         #[cfg(feature = "attention-chunked")]
         all.extend([Kernel::AttentionChunks, Kernel::AttentionChunksF16, Kernel::AttentionMerge,
             Kernel::AttentionChunksSplit, Kernel::AttentionChunksSplitF16, Kernel::AttentionMergeSplit]);
+        #[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+        all.extend([Kernel::AttentionChunksSplitF16Pair, Kernel::AttentionMergeSplitPair]);
         #[cfg(feature = "speculative")]
         all.extend([Kernel::SpecCopy, Kernel::SpecRankPair, Kernel::FirstProjectionLoad, Kernel::FirstProjectionStore,
             Kernel::PairHigh, Kernel::PairSeed, Kernel::PairExact]);

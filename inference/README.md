@@ -373,6 +373,12 @@ rotary preparation, K/V write and attention of each layer once per sequence
 on its own state. Each sequence's tokens, retained logits and state match
 a plain step of that sequence alone bit for bit.
 
+When both requests have 64–384 visible positions, the
+[FP16 split reader](../.agents/notes/2026-12-19-lwie-short-paired-attention.md)
+can process both single-token queries in one grid and merge their results
+in a second grid if needed. Each request uses a separate part of the
+existing scratch space. Longer contexts retain the regular reader schedule.
+
 For a greedy pair the [vocabulary kernel](src/vocab_pair.metal) reads the
 high nibbles once for both requests. Each SIMD group reuses the inputs
 for [two vocabulary rows](../.agents/notes/2026-12-19-lwie-vocabulary-grid.md).

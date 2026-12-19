@@ -377,20 +377,16 @@ kernel void lwie_attention_chunks_split_f16(
 }
 
 // Launch rows * 16 * MERGE_SPLIT groups of MERGE_THREADS threads.
-kernel void lwie_attention_merge_split(
-    device const float *query_gate [[buffer(0)]], device const float *partials [[buffer(1)]],
-    device float *output [[buffer(2)]], constant ChunkedParams &params [[buffer(3)]],
-    uint group [[threadgroup_position_in_grid]], uint tid [[thread_position_in_threadgroup]],
-    uint simd [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]
+inline void attention_merge_split(
+    device const float *query_gate, device const float *partials, device float *output,
+    constant ChunkedParams &params, uint group, uint tid, uint simd, uint lane,
+    threadgroup float *weights, threadgroup float *sums, threadgroup float *shared
 ) {
     const uint part = group % MERGE_SPLIT;
     const uint head = (group / MERGE_SPLIT) % 16;
     const uint row = group / (MERGE_SPLIT * 16);
     const uint chunks = chunk_count(params.tokens + row);
     if (chunks == 1) return;
-    threadgroup float weights[MERGE_MAX_CHUNKS];
-    threadgroup float sums[MERGE_MAX_CHUNKS];
-    threadgroup float shared[MERGE_THREADS / 32 + 1];
     const uint step = 16 * RECORD;
     device const float *first = partials + record_index(params, row, 0, head);
     float maximum = -FLT_MAX;
@@ -425,4 +421,58 @@ kernel void lwie_attention_merge_split(
     const float normalizer = shared[MERGE_THREADS / 32];
     const float gate = query_gate[row * 8192 + head * 512 + 256 + col];
     output[row * 4096 + head * 256 + col] = (weighted / normalizer) / (1.0f + exp(-gate));
+}
+
+
+kernel void lwie_attention_merge_split(
+    device const float *query_gate [[buffer(0)]], device const float *partials [[buffer(1)]],
+    device float *output [[buffer(2)]], constant ChunkedParams &params [[buffer(3)]],
+    uint group [[threadgroup_position_in_grid]], uint tid [[thread_position_in_threadgroup]],
+    uint simd [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]
+) {
+    threadgroup float weights[MERGE_MAX_CHUNKS];
+    threadgroup float sums[MERGE_MAX_CHUNKS];
+    threadgroup float shared[MERGE_THREADS / 32 + 1];
+    attention_merge_split(query_gate, partials, output, params, group, tid, simd, lane, weights, sums, shared);
+}
+
+struct PairedChunkedParams {
+    ChunkedParams first;
+    ChunkedParams second;
+};
+
+kernel void lwie_attention_chunks_split_f16_pair(
+    device const float *query [[buffer(0)]], device const half *keys0 [[buffer(1)]],
+    device const half *values0 [[buffer(2)]], device const half *keys1 [[buffer(3)]],
+    device const half *values1 [[buffer(4)]], device float *output [[buffer(5)]],
+    device float *partials [[buffer(6)]], constant PairedChunkedParams &pair [[buffer(7)]],
+    uint group [[threadgroup_position_in_grid]], uint slice [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    const uint chunks0 = chunk_count(pair.first.tokens);
+    const uint local = group / 4;
+    const uint seq = local >= chunks0;
+    const uint chunk = local - seq * chunks0;
+    constant ChunkedParams &params = seq == 0 ? pair.first : pair.second;
+    const uint kv = group % 4;
+    const uint row_offset = seq * chunks0 * 16 * RECORD;
+    threadgroup float scores[4 * CHUNK];
+    threadgroup float stats[4];
+    attention_chunk_split<half>(query + seq * 8192, seq == 0 ? keys0 : keys1, seq == 0 ? values0 : values1,
+        output + seq * 4096, partials + row_offset, params, scores, stats, chunk * 4 + kv, slice, lane);
+}
+
+kernel void lwie_attention_merge_split_pair(
+    device const float *query [[buffer(0)]], device const float *partials [[buffer(1)]],
+    device float *output [[buffer(2)]], constant PairedChunkedParams &pair [[buffer(3)]],
+    uint group [[threadgroup_position_in_grid]], uint tid [[thread_position_in_threadgroup]],
+    uint simd [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]
+) {
+    const uint seq = group / (16 * MERGE_SPLIT);
+    constant ChunkedParams &params = seq == 0 ? pair.first : pair.second;
+    threadgroup float weights[MERGE_MAX_CHUNKS];
+    threadgroup float sums[MERGE_MAX_CHUNKS];
+    threadgroup float shared[MERGE_THREADS / 32 + 1];
+    attention_merge_split(query + seq * 8192, partials + seq * chunk_count(pair.first.tokens) * 16 * RECORD,
+        output + seq * 4096, params, group % (16 * MERGE_SPLIT), tid, simd, lane, weights, sums, shared);
 }

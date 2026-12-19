@@ -203,6 +203,10 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     AttentionChunksSplitF16,
     #[cfg(feature = "attention-chunked")]
     AttentionMergeSplit,
+    #[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+    AttentionChunksSplitF16Pair,
+    #[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+    AttentionMergeSplitPair,
     /// The matrix reader's span kernel for 8, 16 or 32 query rows (up to 2,
     /// 4 or 8 positions), and its merge.
     #[cfg(feature = "attention-matrix")]

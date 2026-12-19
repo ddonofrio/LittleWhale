@@ -313,6 +313,18 @@ pub struct Workspace {
     pub partials: Slice,
 }
 
+/// Two one-token lanes can share the split reader's dispatch in this range.
+/// Longer contexts retain separate launches and the existing reader routing.
+#[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+const SHORT_PAIR_FIRST_TOKEN: usize = 64;
+#[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+const SHORT_PAIR_LAST_TOKEN: usize = 384;
+
+#[cfg(all(test, feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+thread_local! {
+    pub(crate) static SHORT_PAIR_TEST: std::cell::Cell<(bool, usize)> = const { std::cell::Cell::new((true, 0)) };
+}
+
 pub struct AttentionDispatch {
     query: Q8Dispatch,
     kv: Q8Dispatch,
@@ -514,6 +526,56 @@ impl AttentionDispatch {
                 Some((3, &params)))?;
         }
         encoder.buffer_barrier()
+    }
+
+    /// Identify the ordinary split-reader shapes whose short paired launch saves time.
+    #[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+    pub(crate) fn short_pair_lengths(&self, starts: [usize; 2]) -> Option<[u32; 2]> {
+        if !KV_FP16_ENABLED || self.path != AttentionPath::Chunked || self.reader == ChunkedReader::Serial {
+            return None;
+        }
+        let positions = SHORT_PAIR_FIRST_TOKEN - 1..SHORT_PAIR_LAST_TOKEN.min(self.capacity);
+        if !starts.into_iter().all(|start| positions.contains(&start) && self.matrix.chunked_rows(start, 1) == 1) {
+            return None;
+        }
+        #[cfg(test)]
+        if !SHORT_PAIR_TEST.get().0 { return None; }
+        Some(starts.map(|start| start as u32 + 1))
+    }
+
+    /// Encode two adjacent one-token columns in the existing partial region.
+    /// The caller obtained the lengths from short_pair_lengths and owns
+    /// adjacent query (8192-float) and result (4096-float) rows.
+    #[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+    pub(crate) fn encode_short_pair(
+        encoder: &mut impl Encoder, work: [&Workspace; 2], query: Slice, output: Slice, lengths: [u32; 2],
+    ) -> io::Result<()> {
+        debug_assert!(crate::decode_workspace::PARTIAL_ROWS >= 2);
+        debug_assert_eq!(work[0].partials, work[1].partials);
+        let chunks = lengths.map(attention_chunks);
+        let mut params = [0; 16];
+        for (row, len) in lengths.into_iter().enumerate() {
+            params[row * 8..row * 8 + 4].copy_from_slice(&len.to_le_bytes());
+            params[row * 8 + 4..row * 8 + 8].copy_from_slice(&1u32.to_le_bytes());
+        }
+        let partials = work[0].partials;
+        encoder.dispatch(
+            Kernel::AttentionChunksSplitF16Pair, (chunks[0] + chunks[1]) * 4, 128,
+            &[query, work[0].key_cache, work[0].value_cache, work[1].key_cache, work[1].value_cache, output, partials],
+            Some((7, &params)),
+        )?;
+        if chunks.iter().any(|&count| count > 1) {
+            encoder.buffer_barrier()?;
+            encoder.dispatch(Kernel::AttentionMergeSplitPair, 2 * 16 * SPLIT_MERGE_GROUPS, 64,
+                &[query, partials, output], Some((3, &params)))?;
+        }
+        encoder.buffer_barrier()?;
+        #[cfg(test)]
+        SHORT_PAIR_TEST.with(|value| {
+            let (enabled, count) = value.get();
+            value.set((enabled, count + 1));
+        });
+        Ok(())
     }
 
     /// The chunked reader for `rows` rows at `start..start + rows`.

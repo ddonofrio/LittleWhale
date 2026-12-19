@@ -457,3 +457,91 @@ fn sequences_greedy_pair_matches_full_pass_across_swaps() {
     }
     assert!(skipped, "expected the pair to prove at least one row cannot win");
 }
+
+#[cfg(all(feature = "attention-chunked", feature = "kv-fp16"))]
+#[test]
+#[ignore = "loads the 9B model and requires exclusive GPU access"]
+fn sequences_short_split_pair_matches_logits_and_each_persistent_range() {
+    if !crate::attention_inputs::KV_FP16_ENABLED { return; }
+    use crate::attention_dispatch::{MatrixReader, SHORT_PAIR_TEST};
+
+    let mut model = load(520);
+    let initial = check_prompts();
+    // Exercise the product's step_sequences path while retaining every
+    // vocabulary score for direct bit comparisons.
+    let prune = model.bindings.vocab_prune.take();
+    for (lengths, plan, counts) in [
+        ([62, 63], MatrixReader::Off, [0, 8, 8]),
+        ([382, 383], MatrixReader::Off, [8, 0, 0]),
+        ([62, 64], MatrixReader::From(1_u32.try_into().unwrap()), [0, 0, 0]),
+    ] {
+        if cfg!(not(feature = "attention-matrix")) && !matches!(plan, MatrixReader::Off) {
+            continue;
+        }
+        model.set_matrix_reader(plan).unwrap();
+        let prompts = [0, 1].map(|s| initial[s].iter().copied().cycle().take(lengths[s]).collect::<Vec<_>>());
+        let mut results = Vec::new();
+        for enabled in [false, true] {
+            SHORT_PAIR_TEST.set((enabled, 0));
+            let mut first = [0; 2];
+            for s in 0..2 {
+                model.select(s).unwrap();
+                model.reset().unwrap();
+                for (offset, len) in ranges(&model, s, 0, model.capacity()) {
+                    if len == model.capacity() * KV_SLOT_BYTES {
+                        buffer_bytes(&mut model.buffers, offset, len).unwrap().fill(0xaa);
+                    }
+                }
+                first[s] = model.greedy(&prompts[s]).unwrap();
+            }
+            let mut next = first;
+            let mut previous_count = 0;
+            let mut steps = Vec::new();
+            for (step, count) in counts.into_iter().enumerate() {
+                let order = if step % 2 == 0 { [0, 1] } else { [1, 0] };
+                let pair = order.map(|s| (s, next[s]));
+                let tokens = model.step_sequences(&pair).unwrap();
+                for (&sequence, &token) in order.iter().zip(&tokens) { next[sequence] = token; }
+                let actual = SHORT_PAIR_TEST.get().1;
+                assert_eq!(actual - previous_count, if enabled { count } else { 0 });
+                previous_count = actual;
+                steps.push((tokens, [pass_logits(&model, 0), pass_logits(&model, 1)]));
+            }
+
+            // A mixed-width eager pass and a journal staging pass must stay
+            // separate even when both sequences are within the short range.
+            let mixed = model.run_lanes(&[(0, &[next[0]][..]), (1, &[next[1], 123][..])], Pass::Tokens).unwrap();
+            assert_eq!(SHORT_PAIR_TEST.get().1, previous_count);
+            let one = [mixed[0]];
+            let other = [mixed[2], 456];
+            let mut journal = None;
+            let verdict = model.speculate_with_journal(&[(0, &one), (1, &other)], &mut journal).unwrap();
+            model.drain_journal(&mut journal).unwrap();
+            assert_eq!(SHORT_PAIR_TEST.get().1, previous_count);
+
+            let positions = [0, 1].map(|s| model.position_of(s).unwrap());
+            let mut state = Vec::new();
+            for s in 0..2 {
+                for (offset, len) in ranges(&model, s, 0, model.capacity()) {
+                    state.push(buffer_bytes(&mut model.buffers, offset, len).unwrap().to_vec());
+                }
+            }
+            results.push((first, steps, mixed, verdict, positions, state));
+        }
+        let a = &results[0];
+        let b = &results[1];
+        assert_eq!(a.0, b.0);
+        for (i, ((a_token, a_logits), (b_token, b_logits))) in a.1.iter().zip(&b.1).enumerate() {
+            assert_eq!(a_token, b_token);
+            assert!(a_logits == b_logits, "full logits differ at pass {i}");
+        }
+        assert_eq!((&a.2, &a.3, a.4), (&b.2, &b.3, b.4));
+        for (i, (a, b)) in a.5.iter().zip(&b.5).enumerate() {
+            assert!(a == b, "persistent range {i} differs");
+        }
+        eprintln!("short paired lengths={lengths:?} route={plan:?} paired_layers={counts:?} exact_logits={} persistent_bytes={}",
+                  6 * VOCAB_BYTES, a.5.iter().map(Vec::len).sum::<usize>());
+    }
+    model.bindings.vocab_prune = prune;
+    SHORT_PAIR_TEST.set((true, 0));
+}

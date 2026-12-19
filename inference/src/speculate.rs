@@ -772,6 +772,14 @@ impl Scratch {
                 return Err(invalid());
             }
         }
+        #[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+        let short_pair = match lanes {
+            [first, second] if purpose == Pass::Tokens && transaction.is_none()
+                && first.ids.len() == 1 && second.ids.len() == 1 => plan.short_pair_lengths([first.start, second.start]),
+            _ => None,
+        };
+        #[cfg(not(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16")))]
+        let short_pair: Option<[u32; 2]> = None;
         // Each lane's first column.
         let columns: Vec<usize> = lanes.iter().scan(0, |next, l| { let c = *next; *next += l.ids.len(); Some(c) }).collect();
         for (i, &id) in lanes.iter().flat_map(|l| l.ids).enumerate() {
@@ -855,9 +863,17 @@ impl Scratch {
                             &[self.key.at(column), self.value.at(column), key, value], None)?;
                     }
                     e.buffer_barrier()?;
-                    // Each call ends with a barrier: the lanes share the partials.
-                    for ((lane, &column), cache) in lanes.iter().zip(&columns).zip(&own) {
-                        self.attention(e, plan, cache, column, lane.start, lane.ids.len())?;
+                    if let Some(_lengths) = short_pair {
+                        #[cfg(all(feature = "sequences", feature = "attention-chunked", feature = "kv-fp16"))]
+                        {
+                            debug_assert_eq!((self.qkv.stride, self.mixed.stride), (8192, 4096));
+                            AttentionDispatch::encode_short_pair(e, [&own[0], &own[1]], self.qkv.slice, self.mixed.slice, _lengths)?;
+                        }
+                    } else {
+                        // Each call ends with a barrier: the lanes share the partials.
+                        for ((lane, &column), cache) in lanes.iter().zip(&columns).zip(&own) {
+                            self.attention(e, plan, cache, column, lane.start, lane.ids.len())?;
+                        }
                     }
                     self.project(e, width, SpecLayout::RowBlocks, &[w.output], self.mixed, self.projected, HIDDEN, HIDDEN)?;
                 }
