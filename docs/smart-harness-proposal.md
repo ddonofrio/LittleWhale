@@ -70,7 +70,7 @@ LittleWhale takes the best of each place. What each tool or paper contributes to
 
 ### Events a module may use
 
-The events the engine already raises for hooks, plus two it needs:
+The events the engine already raises for hooks, plus three it needs:
 
 | Event | Exists | Used by |
 |---|---|---|
@@ -80,6 +80,7 @@ The events the engine already raises for hooks, plus two it needs:
 | A turn about to end (`Stop`) | yes | Plan Keeper's and Finish Line's gate |
 | Before compaction | **no** | Plan Keeper: checkpoint the ledger |
 | After compaction, before the next request | **no** (continue-after-compaction acts there) | Plan Keeper: re-append rules and plan |
+| Effective rules change (`RulesChanged`) | **no** | Guard: notify affected agents of additions, changes, and withdrawals |
 
 ### What the engine must gain
 
@@ -88,6 +89,7 @@ The events the engine already raises for hooks, plus two it needs:
 3. **A pinned block** that every compaction strategy (summary, rolling drop, checkpoint reset) keeps verbatim and charges against the budget, with a ceiling: the active rules and the plan's current state. This is the published "constraint pinning" [[2]](#r2), generalised from instruction-pins.
 4. **Sentinel calls**: a structured-output call on a chosen model, with the module's prompt and schema, outside the agent's conversation, counted by cost accounting. The [auxiliary model](../engine/features/auxiliary-model/README.md) feature is the natural home.
 5. **An authorization interaction**: an approval whose question names the rule, the user's words it came from, and the call, with answers that differ from a plain approval (see [Guard](#authorization)).
+6. **Rule-change notifications.** The engine emits `RulesChanged` only after a change to the effective rule table or a call-scoped authorization has been committed. It queues a structured event for affected agents, identifying the rule, previous and new effective restriction, scope, and duration. A one-time authorization is identified as call-scoped, including whether it has already been consumed; it does not imply withdrawal of the standing rule. The event is engine-owned and cannot itself grant authorization.
 
 ## Module 1: Guard
 
@@ -162,6 +164,8 @@ Only the user's answer authorizes. A model's text, a tool result, or another age
 ### What the model sees
 
 A short block, **Standing rules**, in the pinned block: one line per active rule, the paraphrase, with the user's words in quotes. It is re-appended after every compaction. It is a courtesy: the rules are enforced whether or not the model reads it.
+
+When `RulesChanged` is emitted, the engine refreshes the standing rules and appends a short notification to the affected agent's next model request, including which action or resource has become restricted or unrestricted, the effective decision, scope, and duration. Both restrictions and relaxations are reported, even if the agent has not attempted the affected call. Pending notifications survive compaction and are delivered once; the current standing rules always reflect the effective state. The tool list stays unchanged, avoiding tool-list-driven invalidation of the prompt cache. Notifications are informational; enforcement still consults the live rule table.
 
 ## Module 2: Plan Keeper
 
@@ -290,6 +294,7 @@ By the engine's rules ([engine/DEVELOPMENT.md](../engine/DEVELOPMENT.md)): unit 
 
 - **Guard, unit:** each rule kind against its examples; shell splitting with compound and wrapped commands; `git -C`, aliases, `sh -c`; unparsable commands; most-restrictive fold with the mode and the harness's rules; an untrusted source trying to add, loosen, or withdraw a rule; the git hooks with a script that pushes.
 - **Guard, end to end:** a user says "never push" in a message; the agent, scripted to push three ways (directly, through a script, through an alias), is refused each time; the user authorizes once; the next push is refused again; the user withdraws the rule; the push runs.
+- **Guard, rule-change notifications:** add, modify, and withdraw a rule without attempting the affected tool; verify that each affected agent sees the new effective decision, scope, and duration on its next model request, that a one-time authorization is not reported as permanent, that pending notifications survive compaction without duplication, and that the tool list remains unchanged.
 - **Plan Keeper:** a task of ten steps with a compaction forced after step five under each strategy (summary, rolling drop, checkpoint reset); the next request holds the rules and the current step verbatim; the turn-end gate continues a turn that stops with steps open and stops at its cap; a silent rewrite of the plan is refused.
 - **Finish Line:** a step marked done with a failing check stays open; a passing one closes.
 - **Measured, live:** on a local small model first, then paid models, as the [maxims](maxims.md#agent-training) and the training rules say: violations of user prohibitions after compaction with and without the Guard and the pinned block; steps completed in order after compaction with and without the Plan Keeper; false refusals per hundred calls; the sentinels' added latency and tokens. The published baselines to compare against are 30% violations after compaction [[1]](#r1) [[2]](#r2).
