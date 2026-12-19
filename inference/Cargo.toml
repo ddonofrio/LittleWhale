@@ -41,6 +41,12 @@ sequences = ["speculative"]
 # by LWIE_MTP_GGUF, with shadow drafting in the console. Implies speculative.
 mtp = ["speculative"]
 
+# Sampling with the model authors' recommended parameters from the exact top
+# candidates the pruned selection returns, speculation that returns what
+# plain sampled steps return, and the model's chat format in the console.
+# Greedy stays the default.
+sampling = ["vocab-prune"]
+
 [[bin]]
 name = "lwie"
 path = "src/bin/lwie.rs"

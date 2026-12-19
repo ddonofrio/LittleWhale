@@ -1,0 +1,34 @@
+{
+ "messages": [
+  {
+   "role": "user",
+   "content": "Write a complete arcade platform game as a single HTML file, `game.html`, with all CSS and JavaScript inline: a player who runs and jumps, platforms, enemies, coins, a score, lives and a game-over screen. Save it with the write_file tool."
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "write_file",
+    "description": "Write a file to disk, replacing it if it exists.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "Path of the file to write, relative to the project root."
+      },
+      "content": {
+       "type": "string",
+       "description": "The complete content of the file."
+      }
+     },
+     "required": [
+      "path",
+      "content"
+     ]
+    }
+   }
+  }
+ ]
+}

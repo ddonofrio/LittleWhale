@@ -200,6 +200,17 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     /// The head's input stage for a block of prompt positions.
     #[cfg(feature = "mtp")]
     MtpPrefillInput,
+    // The exact top candidates for the sampler (`select_top.metal`).
+    #[cfg(feature = "sampling")]
+    TopRank,
+    #[cfg(feature = "sampling")]
+    TopExactSeed,
+    #[cfg(feature = "sampling")]
+    TopCutoff,
+    #[cfg(feature = "sampling")]
+    TopExactKept,
+    #[cfg(feature = "sampling")]
+    TopCompact,
 }
 
 /// Resident weight layout read by an exact multi-position projection.

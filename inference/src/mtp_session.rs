@@ -517,6 +517,12 @@ impl MtpHead {
         if tokens.is_empty() { return Err(bad("Expected at least one token")); }
         if model.poisoned { return Err(io::Error::other("Reset the session after a failed Metal submission")); }
         if tokens.iter().any(|&id| u64::from(id) >= VOCABULARY) { return Err(bad("Token outside the supported vocabulary")); }
+        #[cfg(feature = "sampling")]
+        if k > 0 && model.sampling().is_some() {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "Shadow drafting reads a greedy anchor on the GPU"));
+        }
+        #[cfg(feature = "sampling")]
+        model.stage(tokens);
         let handles = self.handles(model);
         let base = model.handles.len();
         let command = Pending::begin(&model.queue)?;
@@ -786,6 +792,8 @@ impl MtpHead {
         let (start, n) = (model.position, ids.len());
         if start + n > model.bindings.workspace.capacity() { return Err(bad("Decode context capacity exceeded")); }
         let flush = start + n + 1 - self.caught > self.ring;
+        #[cfg(feature = "sampling")]
+        model.stage(ids);
         let handles = self.handles(model);
         let base = model.handles.len();
         let command = Pending::begin(&model.queue)?;
@@ -817,12 +825,7 @@ impl MtpHead {
             self.clock_flushes += 1;
         }
         if n == 1 { return Ok(vec![model.read_selected_token(start + 1)?]); }
-        let tokens = (0..n).map(|i| {
-            let bytes = model.speculation_bytes(model.speculation.as_ref().unwrap().scratch.token(i), 4)?;
-            let id = u32::from_le_bytes(bytes.try_into().unwrap());
-            if u64::from(id) >= VOCABULARY { return Err(io::Error::other("Metal pass had no valid greedy token")); }
-            Ok(id)
-        }).collect::<io::Result<Vec<_>>>()?;
+        let tokens = model.pass_tokens(n)?;
         model.poisoned = false;
         Ok(tokens)
     }
@@ -1239,6 +1242,10 @@ pub fn shadow_console(model: &mut NativeModel, ids: &[u32], max: usize, k: usize
     }
     Ok(())
 }
+
+#[cfg(all(test, feature = "sampling"))]
+#[path = "sampling_check.rs"]
+mod sampling_check;
 
 #[cfg(all(test, feature = "speculative"))]
 mod loop_measurement {

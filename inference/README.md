@@ -4,7 +4,7 @@ LWIE is LittleWhale's embedded inference engine. The current Rust crate inspects
 
 Run the synthetic reader fixtures with `cargo test --manifest-path inference/Cargo.toml`. [The reader](src/gguf.rs) validates the Qwen3.5 architecture, Q8_0 and F32 tensor spans, and the data alignment. The format and block layout follow the [GGUF specification](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) and [pinned GGML type definitions](https://github.com/ggml-org/llama.cpp/blob/15f00d21603db490f0a563b12e85080ae44a91d6/ggml/src/ggml.c). The reader is an independent implementation and has no runtime dependencies.
 
-The byte-BPE core encodes pre-tokenized pieces and decodes ordinary tokens to bytes. The Apple Silicon console adds Qwen text segmentation and runs the model on Metal. It does not apply a chat template.
+The byte-BPE core encodes pre-tokenized pieces and decodes ordinary tokens to bytes. The Apple Silicon console adds Qwen text segmentation and runs the model on Metal. It applies the model's chat format only to a `--chat` request in a `sampling` build (see [Sampling and the chat format](#sampling-and-the-chat-format)).
 
 The [model binder](src/qwen35.rs) verifies the target embedding, output head and 32 layer layouts without opening tensor data.
 
@@ -496,3 +496,64 @@ entry](../.agents/notes/2026-12-18-lwie-lazy-catch-up-and-tail-draft.md), which
 also says why drafting at the tail of the pass was left out.
 
 The [roadmap](ROADMAP.md) holds the plan of the contest side that works on this branch: the target, what is being built, what comes next and what was ruled out. Read it to resume the work after an interruption.
+
+## Sampling and the chat format
+
+The `sampling` feature (it implies `vocab-prune`) lets the engine sample with
+the parameters the model's authors recommend and put a request to the model
+in its chat format. Greedy selection stays the default.
+
+[The sampler](src/sample.rs) is llama.cpp's chain (b13368, default order):
+penalties, top-k, top-p, min-p, temperature, then the draw. Temperature comes
+last, so top-p and min-p judge the untempered scores. `Params::recommended`
+holds OmniCoder-9B's model-card values: temperature 0.6, top-p 0.95, top-k 20,
+min-p 0, presence penalty 0. Top-k must be at least 1. The penalties may only
+lower a score, and their window holds at most 64 IDs, prompt included.
+
+The GPU never hands back all 248,320 scores. [The selection](src/select_top.metal)
+returns exact top scores and the host runs the chain on them, which takes
+microseconds. The decode step's pruned vocabulary projection first seeds itself
+with four candidates, as greedy selection does, and lists every exact score at
+or above the smallest seed. When that settles the top-p cut whatever the
+unlisted scores are (`sample::partial_survivors`), the token is drawn from the
+list. Otherwise a second command buffer selects again from the same high-plane
+scores with every candidate the chain needs: `top_k`, plus one for each ID in
+the penalty window when a penalty is on, at most 128. That second selection
+costs about 1.3 ms at top-k 20. A speculative pass selects from each position's
+full scores, about 33 us more per position than the arg-max. A list holds up to
+1,024 entries; on overflow the host reads the full scores.
+
+The draw at absolute position `p` uses a uniform number derived from the seed
+and `p` alone, so the token sampled at a position depends only on its scores,
+the IDs before it and the seed. A speculative pass accepts a proposal that
+equals the token sampled at its position. For a given seed, `lookup` and `mtp`
+speculation therefore return the same IDs as plain sampled steps.
+
+[The chat format](src/chat.rs) writes out the chat template stored in the GGUF
+for one optional system message, one user message, tool declarations and the
+thinking setting (on by default: the prompt ends `<think>\n`). It tokenizes
+the result as llama.cpp's server does: each part of the prompt alone, the
+template's own text with special tokens parsed and the request's text without,
+so a message that spells `<|im_end|>` keeps it as text. User-defined tokens
+such as `<think>` are split out in both, as in the reference engine. [The
+fixtures](tests/fixtures/chat) hold the reference engine's rendered text and
+token IDs for each case.
+
+```sh
+LWIE_SAMPLING=recommended,seed=42 LWIE_SPECULATE=mtp LWIE_MTP_GGUF=/path/to/Qwen3.5-9B-Q8_0.gguf \
+cargo run --release --manifest-path inference/Cargo.toml \
+  --features vocab-prune,ffn-down-tile,split-ffn,kv-fp16,kv-shared,recurrent-gates-fused,attention-chunked,speculative,mtp,sampling \
+  --bin lwie -- /path/to/omnicoder-9b-q8_0.gguf --chat inference/tests/fixtures/chat/game.json --max-tokens 512
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `--chat REQUEST.json` | An OpenAI-style request: `messages` (an optional system message, then one user message), optional `tools`, and `chat_template_kwargs.enable_thinking` (default true). Raw prompts and `--ids` work as before. |
+| `LWIE_SAMPLING` | Unset: greedy. `recommended`, `greedy`, or `key=value` pairs over the recommended values: `temp`, `top_k`, `top_p`, `min_p`, `presence`, `frequency`, `repeat`, `last_n`, `seed` (for example `recommended,seed=7`). |
+
+Shadow drafting (`LWIE_MTP_DRAFT`) is refused while sampling, because it
+reads a greedy anchor on the GPU. The ignored tests in
+[`sampling_check.rs`](src/sampling_check.rs) check the GPU's candidates against
+full scores and the greedy settings against the dumps. They also compare the
+chat format with the reference engine, time the selection by candidate count,
+and measure sampled speculative generation against plain sampled steps.

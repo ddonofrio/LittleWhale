@@ -1,0 +1,34 @@
+{
+ "messages": [
+  {
+   "role": "user",
+   "content": "Write the complete text of the GNU General Public License version 3, formatted in Markdown, to `LICENSE.md`. Save it with the write_file tool."
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "write_file",
+    "description": "Write a file to disk, replacing it if it exists.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "Path of the file to write, relative to the project root."
+      },
+      "content": {
+       "type": "string",
+       "description": "The complete content of the file."
+      }
+     },
+     "required": [
+      "path",
+      "content"
+     ]
+    }
+   }
+  }
+ ]
+}

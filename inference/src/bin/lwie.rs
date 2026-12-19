@@ -1,6 +1,6 @@
 use std::{io, process::ExitCode};
 
-const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,... | --ids-file PATH) [--max-tokens N]\n       lwie MODEL.gguf --tokenize-file PATH (prints the IDs of a text file)\n       lwie MODEL.gguf PROMPT PROMPT [--max-tokens N]   (with sequences: two prompts, each a --text/--word/--ids/--ids-file pair, generated together)\nEnvironment: LWIE_CAPACITY=N context positions to allocate (default: the prompt and the continuation; 2048 interactive)\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy LWIE_CHUNKED_READER=auto|serial|split\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with prefill-fp16): LWIE_PREFILL_ATTENTION=auto|auto:N|block|query\nEnvironment (with speculative): LWIE_SPECULATE=lookup|mtp|off\nEnvironment (with mtp): LWIE_MTP_GGUF=HEAD.gguf LWIE_MTP_DRAFT=1..8 LWIE_MTP_VOCAB=exact|rows:N|high|high:N[,...] LWIE_MTP_START=prompt|generated LWIE_MTP_CATCH_UP=lazy|eager LWIE_MTP_PREFILL=feed|empty";
+const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,... | --ids-file PATH) [--max-tokens N]\n       lwie MODEL.gguf --tokenize-file PATH (prints the IDs of a text file)\n       lwie MODEL.gguf PROMPT PROMPT [--max-tokens N]   (with sequences: two prompts, each a --text/--word/--ids/--ids-file pair, generated together)\nEnvironment: LWIE_CAPACITY=N context positions to allocate (default: the prompt and the continuation; 2048 interactive)\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy LWIE_CHUNKED_READER=auto|serial|split\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with prefill-fp16): LWIE_PREFILL_ATTENTION=auto|auto:N|block|query\nEnvironment (with speculative): LWIE_SPECULATE=lookup|mtp|off\nEnvironment (with mtp): LWIE_MTP_GGUF=HEAD.gguf LWIE_MTP_DRAFT=1..8 LWIE_MTP_VOCAB=exact|rows:N|high|high:N[,...] LWIE_MTP_START=prompt|generated LWIE_MTP_CATCH_UP=lazy|eager LWIE_MTP_PREFILL=feed|empty\nWith sampling: --chat REQUEST.json (an OpenAI-style request: system and user messages, tools, enable_thinking); LWIE_SAMPLING=recommended[,seed=N]|greedy|temp=T,top_k=K,top_p=P,min_p=M,presence=X,frequency=X,repeat=X,last_n=N,seed=N";
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use apple::run;
@@ -313,7 +313,17 @@ mod apple {
         let file = File::open(path)?;
         let len = file.metadata()?.len();
         let mut reader = BufReader::new(file);
-        let tokenizer = ByteBpe::from_gguf(lwie::gguf::read_tokenizer(&mut reader, len)?)?;
+        let data = lwie::gguf::read_tokenizer(&mut reader, len)?;
+        #[cfg(feature = "sampling")]
+        let specials = lwie::chat::Specials::from_gguf(&data);
+        let tokenizer = ByteBpe::from_gguf(data)?;
+        // Greedy unless LWIE_SAMPLING names parameters.
+        #[cfg(feature = "sampling")]
+        let sampling = match env::var("LWIE_SAMPLING") {
+            Ok(raw) => Some(lwie::sample::Params::parse(&raw)?),
+            Err(env::VarError::NotPresent) => None,
+            Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
+        };
         let loaded = Instant::now();
         // Tokenize a file and stop, without loading the weights.
         if let Some(("--tokenize-file", value, _)) = command {
@@ -322,6 +332,13 @@ mod apple {
             return Ok(());
         }
         if let Some((mode, value, max)) = command {
+            // `--chat REQUEST.json`: the request in the model's chat format.
+            #[cfg(feature = "sampling")]
+            let ids = if mode == "--chat" {
+                let request = lwie::chat::Request::from_json(&std::fs::read_to_string(value)?)?;
+                lwie::chat::prompt(&request, &specials, &tokenizer)?
+            } else { encode(mode, value, &tokenizer)? };
+            #[cfg(not(feature = "sampling"))]
             let ids = encode(mode, value, &tokenizer)?;
             println!("backend=LWIE/Metal gguf_bytes={len}");
             println!("input_ids={ids:?}");
@@ -357,6 +374,11 @@ mod apple {
             model.set_fp16_prefill(fp16_prefill)?;
             #[cfg(feature = "prefill-fp16")]
             if let Some(choice) = prefill_attention { model.set_prefill_attention(choice); }
+            #[cfg(feature = "sampling")]
+            if let Some(params) = sampling {
+                model.set_sampling(Some(params))?;
+                eprintln!("sampling: {params:?}");
+            }
             eprintln!("load_ms={:.1}", loaded.elapsed().as_secs_f64()*1000.0);
             #[cfg(feature = "prefill-blocked")]
             eprintln!("metal_allocated_bytes={}", model.metal_allocated_bytes());

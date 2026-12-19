@@ -18,6 +18,9 @@ pub struct DecodeDispatch {
     output: OutputDispatch,
     capacity: usize,
     epsilon: f32,
+    /// With `sampling`: select this many exact top candidates instead of one ID.
+    #[cfg(feature = "sampling")]
+    top: Option<usize>,
 }
 
 impl DecodeDispatch {
@@ -29,6 +32,8 @@ impl DecodeDispatch {
             ffn: FfnDispatch::new()?,
             output: OutputDispatch::new()?,
             capacity, epsilon,
+            #[cfg(feature = "sampling")]
+            top: None,
         })
     }
 
@@ -40,6 +45,12 @@ impl DecodeDispatch {
         self.attention.set_attention_path(path)
     }
 
+    /// Have `encode_greedy` leave the `k` exact top candidates in the
+    /// `vocab-prune` arena's top area (see `vocab_prune::encode_top`) rather
+    /// than one ID, or go back to the ID with `None`.
+    #[cfg(feature = "sampling")]
+    pub(crate) fn set_top(&mut self, k: Option<usize>) { self.top = k; }
+
     /// The attention plan, for a pass that reads n rows with its arithmetic.
     #[cfg(feature = "speculative")]
     pub(crate) fn attention(&self) -> &AttentionDispatch { &self.attention }
@@ -50,6 +61,10 @@ impl DecodeDispatch {
     ) -> io::Result<()> {
         self.encode_token(encoder, bindings, position, token)?;
         let work = bindings.workspace.output();
+        #[cfg(feature = "sampling")]
+        if let (Some(k), Some(arena)) = (self.top, bindings.vocab_prune) {
+            return crate::vocab_prune::encode_top(encoder, bindings.output, &work, arena, k);
+        }
         #[cfg(feature = "vocab-prune")]
         if let Some(arena) = bindings.vocab_prune {
             crate::vocab_prune::encode(encoder, bindings.output, &work, arena)?;

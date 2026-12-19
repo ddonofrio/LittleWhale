@@ -29,6 +29,11 @@ pub mod mtp;
 #[path = "sequences.rs"]
 pub mod sequences;
 
+// Sampling: the session's half of `crate::sample`.
+#[cfg(feature = "sampling")]
+#[path = "native_sampling.rs"]
+mod sampling;
+
 extern "C" {
     fn lwie_metal_device() -> *const c_void;
     fn lwie_metal_max_buffer(device: *const c_void) -> usize;
@@ -77,6 +82,8 @@ pub struct NativeModel {
     blocked_prefill: Option<BlockedPrefill>,
     #[cfg(feature = "speculative")]
     speculation: Option<Speculation>,
+    #[cfg(feature = "sampling")]
+    sampling: sampling::State,
     #[cfg(feature = "prefill-blocked")]
     prefill_enabled: bool,
     #[cfg(feature = "prefill-blocked")]
@@ -178,6 +185,8 @@ impl NativeModel {
             blocked_prefill: None,
             #[cfg(feature = "speculative")]
             speculation: None,
+            #[cfg(feature = "sampling")]
+            sampling: Default::default(),
             #[cfg(feature = "prefill-blocked")]
             prefill_enabled: false,
             #[cfg(feature = "prefill-blocked")]
@@ -230,7 +239,10 @@ impl NativeModel {
             return Err(io::Error::other("Enable speculation before blocked prefill allocates its scratch"));
         }
         let slot = self.handles.len();
-        let scratch = crate::speculate::Scratch::new(slot, self.bindings.workspace.sequences());
+        #[allow(unused_mut)]
+        let mut scratch = crate::speculate::Scratch::new(slot, self.bindings.workspace.sequences());
+        #[cfg(feature = "sampling")]
+        { scratch.top = self.sampling_top(); }
         let limit = unsafe { lwie_metal_max_buffer(self.device.0) };
         let recommended = unsafe { lwie_metal_working_set(self.device.0) };
         if scratch.len > limit || (recommended != 0
@@ -286,16 +298,28 @@ impl NativeModel {
             spec.scratch.encode_snapshot(&mut encoder, &self.bindings)?;
             spec.scratch.encode_pass(&mut encoder, &self.bindings, self.dispatch.attention(), self.position, ids, width)?;
         }
+        #[cfg(feature = "sampling")]
+        self.stage(ids);
         self.poisoned = true;
         command.finish()?;
-        let tokens = (0..ids.len()).map(|i| {
+        let tokens = self.pass_tokens(ids.len())?;
+        self.poisoned = false;
+        Ok(tokens)
+    }
+
+    /// The model's token at each of the `n` positions of the completed pass
+    /// that started at the current position: the selected IDs, or with
+    /// sampling the tokens drawn from each position's top candidates.
+    #[cfg(feature = "speculative")]
+    fn pass_tokens(&mut self, n: usize) -> io::Result<Vec<u32>> {
+        #[cfg(feature = "sampling")]
+        if self.sampling().is_some() { return self.sampled_pass_tokens(n); }
+        (0..n).map(|i| {
             let bytes = self.speculation_bytes(self.speculation.as_ref().unwrap().scratch.token(i), 4)?;
             let id = u32::from_le_bytes(bytes.try_into().unwrap());
             if u64::from(id) >= VOCABULARY { return Err(io::Error::other("Metal pass had no valid greedy token")); }
             Ok(id)
-        }).collect::<io::Result<Vec<_>>>()?;
-        self.poisoned = false;
-        Ok(tokens)
+        }).collect()
     }
 
     /// Restore the snapshot of the last pass and replay its first `keep` positions.
@@ -445,6 +469,8 @@ impl NativeModel {
             buffer_bytes(&mut self.buffers, range.start, range.byte_len)?.fill(0);
         }
         self.position = 0;
+        #[cfg(feature = "sampling")]
+        self.stage(&[]);
         self.poisoned = false;
         Ok(())
     }
@@ -473,6 +499,8 @@ impl NativeModel {
         if tokens.iter().any(|&id| u64::from(id) >= VOCABULARY) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "Token outside the supported vocabulary"));
         }
+        #[cfg(feature = "sampling")]
+        self.stage(tokens);
 
         #[cfg(feature = "prefill-blocked")]
         let use_blocked=self.prefill_enabled && tokens.len()>=crate::prefill::min_prompt();
@@ -546,6 +574,8 @@ impl NativeModel {
     }
 
     fn read_selected_token(&mut self,end:usize)->io::Result<u32> {
+        #[cfg(feature = "sampling")]
+        if self.sampling().is_some() { return self.read_sampled_token(end); }
         let token = buffer_bytes(&mut self.buffers, self.bindings.workspace.output().token, 4)?;
         let id = u32::from_le_bytes([token[0], token[1], token[2], token[3]]);
         if u64::from(id) >= VOCABULARY {

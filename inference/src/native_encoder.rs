@@ -171,14 +171,27 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_mtp_copy", "", 128),
     #[cfg(feature = "mtp")]
     ("lwie_mtp_prefill_input", "", 256),
+
+    // The sampler's exact top candidates; the source follows vocab_prune.metal.
+    #[cfg(feature = "sampling")]
+    ("lwie_top_rank", include_str!("select_top.metal"), 1024),
+    #[cfg(feature = "sampling")]
+    ("lwie_top_exact_seed", "", 128),
+    #[cfg(feature = "sampling")]
+    ("lwie_top_cutoff", "", 128),
+    #[cfg(feature = "sampling")]
+    ("lwie_top_exact_kept", "", 128),
+    #[cfg(feature = "sampling")]
+    ("lwie_top_compact", "", 256),
 ];
 
 /// Pipelines of the appended groups, in table order.
 const CHUNKED_PIPELINES: usize = if cfg!(feature = "attention-chunked") { 6 } else { 0 };
 const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 17 } else { 0 };
 const MTP_PIPELINES: usize = if cfg!(feature = "mtp") { 3 } else { 0 };
+const SAMPLE_PIPELINES: usize = if cfg!(feature = "sampling") { 5 } else { 0 };
 /// The table up to the appended groups, which the older offsets count from.
-const BASE_LEN: usize = PIPELINE_SPECS.len() - CHUNKED_PIPELINES - SPEC_PIPELINES - MTP_PIPELINES;
+const BASE_LEN: usize = PIPELINE_SPECS.len() - CHUNKED_PIPELINES - SPEC_PIPELINES - MTP_PIPELINES - SAMPLE_PIPELINES;
 
 #[cfg(feature = "attention-chunked")]
 const CHUNKED_PIPELINE_BASE: usize = BASE_LEN;
@@ -186,6 +199,8 @@ const CHUNKED_PIPELINE_BASE: usize = BASE_LEN;
 const SPEC_PIPELINE_BASE: usize = BASE_LEN + CHUNKED_PIPELINES;
 #[cfg(feature = "mtp")]
 const MTP_PIPELINE_BASE: usize = BASE_LEN + CHUNKED_PIPELINES + SPEC_PIPELINES;
+#[cfg(feature = "sampling")]
+const SAMPLE_PIPELINE_BASE: usize = BASE_LEN + CHUNKED_PIPELINES + SPEC_PIPELINES + MTP_PIPELINES;
 
 #[cfg(feature = "vocab-prune")]
 const VOCAB_PIPELINE_BASE: usize = if cfg!(any(feature = "batch-verify", feature = "prefill-blocked")) { 19 } else { 12 };
@@ -304,6 +319,16 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::MtpCopy => MTP_PIPELINE_BASE + 1,
         #[cfg(feature = "mtp")]
         Kernel::MtpPrefillInput => MTP_PIPELINE_BASE + 2,
+        #[cfg(feature = "sampling")]
+        Kernel::TopRank => SAMPLE_PIPELINE_BASE,
+        #[cfg(feature = "sampling")]
+        Kernel::TopExactSeed => SAMPLE_PIPELINE_BASE + 1,
+        #[cfg(feature = "sampling")]
+        Kernel::TopCutoff => SAMPLE_PIPELINE_BASE + 2,
+        #[cfg(feature = "sampling")]
+        Kernel::TopExactKept => SAMPLE_PIPELINE_BASE + 3,
+        #[cfg(feature = "sampling")]
+        Kernel::TopCompact => SAMPLE_PIPELINE_BASE + 4,
     }
 }
 
@@ -433,6 +458,16 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         Kernel::MtpCopy => "lwie_mtp_copy",
         #[cfg(feature = "mtp")]
         Kernel::MtpPrefillInput => "lwie_mtp_prefill_input",
+        #[cfg(feature = "sampling")]
+        Kernel::TopRank => "lwie_top_rank",
+        #[cfg(feature = "sampling")]
+        Kernel::TopExactSeed => "lwie_top_exact_seed",
+        #[cfg(feature = "sampling")]
+        Kernel::TopCutoff => "lwie_top_cutoff",
+        #[cfg(feature = "sampling")]
+        Kernel::TopExactKept => "lwie_top_exact_kept",
+        #[cfg(feature = "sampling")]
+        Kernel::TopCompact => "lwie_top_compact",
     }
 }
 
@@ -730,6 +765,8 @@ mod pipeline_table {
         }
         #[cfg(feature = "mtp")]
         all.extend([Kernel::MtpEmbed, Kernel::MtpCopy, Kernel::MtpPrefillInput]);
+        #[cfg(feature = "sampling")]
+        all.extend([Kernel::TopRank, Kernel::TopExactSeed, Kernel::TopCutoff, Kernel::TopExactKept, Kernel::TopCompact]);
         all
     }
 

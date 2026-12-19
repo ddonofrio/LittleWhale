@@ -308,6 +308,13 @@ pub(crate) struct Scratch {
     value: Plane,
     logits: Plane,
     tiles: Plane,
+    /// With `sampling`: each position's tile candidates and top area.
+    #[cfg(feature = "sampling")]
+    top_plane: Plane,
+    /// With `sampling`: the number of exact top candidates each position
+    /// selects instead of one ID.
+    #[cfg(feature = "sampling")]
+    pub(crate) top: Option<usize>,
     tokens: Slice,
     archive: Slice,
     archive_bytes: usize,
@@ -344,11 +351,17 @@ impl Scratch {
         let value = plane(KEY_VALUE);
         let logits = plane(VOCAB);
         let tiles = plane(output::TILES * 2);
+        #[cfg(feature = "sampling")]
+        let top_plane = plane((crate::vocab_prune::TILE_CANDIDATE_BYTES + crate::vocab_prune::TOP_BYTES) / 4);
         let tokens = place(MAX_WIDTH * 4);
         let archive_bytes = hidden.slice.byte_offset - qkv.slice.byte_offset;
         let archive = place(archive_bytes * RECURRENT_LAYERS);
         let snapshot = place((STATE_BYTES + HISTORY_BYTES) * RECURRENT_LAYERS * sequences.max(1));
         Self { hidden, norm, qkv, alpha, beta, z, gates, mixed, projected, activated, key, value, logits, tiles,
+            #[cfg(feature = "sampling")]
+            top_plane,
+            #[cfg(feature = "sampling")]
+            top: None,
             tokens, archive, archive_bytes, snapshot, len }
     }
 
@@ -367,6 +380,12 @@ impl Scratch {
 
     /// Byte range of position `i`'s selected token.
     pub(crate) fn token(&self, i: usize) -> Slice { at(self.tokens, i * 4) }
+    /// Position `i`'s top area, valid after a pass that selected top candidates.
+    #[cfg(feature = "sampling")]
+    pub(crate) fn top_area(&self, i: usize) -> Slice {
+        at(self.top_plane.at(i), crate::vocab_prune::TILE_CANDIDATE_BYTES)
+    }
+
     /// Byte range of position `i`'s full logits.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn logits(&self, i: usize) -> Slice { self.logits.at(i) }
@@ -610,6 +629,13 @@ impl Scratch {
         let low = at(b.output, HIGH_BYTES);
         self.project(e, width, SpecLayout::Vocab, &[b.output, low], self.norm, self.logits, VOCAB, HIDDEN)?;
         e.buffer_barrier()?;
+        #[cfg(feature = "sampling")]
+        if let Some(k) = self.top {
+            for i in 0..n {
+                crate::vocab_prune::encode_top_full(e, self.logits.at(i), self.top_plane.at(i), self.top_area(i), k)?;
+            }
+            return Ok(());
+        }
         for i in 0..n {
             output::OutputDispatch::select(e, &output::Workspace {
                 normalized: self.norm.at(i), logits: self.logits.at(i), tiles: self.tiles.at(i), token: self.token(i),

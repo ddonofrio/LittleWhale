@@ -65,3 +65,11 @@ pub mod speculate;
 // GPU half is `native_model::mtp`.
 #[cfg(feature = "mtp")]
 pub mod mtp;
+
+// The sampler and the chat format (pure Rust); the GPU half of the exact
+// top candidates is in `vocab_prune` and `select_top.metal`.
+#[cfg(feature = "sampling")]
+pub mod sample;
+
+#[cfg(feature = "sampling")]
+pub mod chat;
