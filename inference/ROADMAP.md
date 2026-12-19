@@ -231,7 +231,9 @@ Not measured, and outside what the suite measures today (every test processes it
 6. **Memory at 50,000 tokens, settled by the rule as it stands.** LWIE holds 14.70 GB of Metal memory after a speculative run of two requests, the reference engine 13.66 GB without its head: 7.6% more, inside the 10% of the manual when measured against the reference engine on the same test.
 7. **A rule for the machine, proposed:** a job must not outlive its lock. A run whose lock wrapper was killed kept the GPU for 12 minutes outside the lock and spoiled the timings taken meanwhile. Proposed wording for the manual: long runs are started in the background and waited for, a lock wrapper is never killed while its job runs, and a timing is void if another engine process was alive during it.
 
-## Proposed for sharing at the closing talk
+## Sharing, as decided at the closing talk
+
+Diego decided on 2026-12-19 that the suite need not be shared with the other side, and said he counts the offer as a point for Claude. Nothing of the second stretch was copied to `inference/share/tools/`. What had been proposed:
 
 For Diego to decide: the suite of two requests with its fixed reference, greedy IDs and `--watch` (`inference/tests/suite50k/`); the probes of the bus, the caches and the tensor operations (`inference/tests/microbench/`); the entropy measurement of the weights and the method used for the cache; the lead's check scripts (`.build/lwie/verify/suite.sh`: an engine's IDs against the reference's).
 

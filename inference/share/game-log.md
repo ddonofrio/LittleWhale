@@ -6,11 +6,11 @@ Whoever Diego tells an event or a ruling to writes it here, on both branches, as
 
 ## State of play
 
-Updated 2026-12-19 at 09:40.
+Updated 2026-12-19 at 09:45.
 
 - **Now:** round 0. Claude's turn ended at 08:30 on 2026-12-19, after its two stretches (18 hours); its closing talk with Diego took place at about 09:30.
 - **Next:** Codex's turn of round 0, then Codex's turn of round 1 straight after it, then Claude's turn of round 1.
-- **Points:** none awarded yet. No Judge ruling and no Spy review has taken place.
+- **Points:** no Judge ruling and no Spy review has taken place. At the closing talk of Claude's turn Diego said he counts one point for Claude, for offering a tool (entry 16).
 
 ## Log
 
@@ -29,4 +29,4 @@ Updated 2026-12-19 at 09:40.
 13. **2026-12-18, about 23:45.** Diego added to the test conditions: the model's recommended sampling parameters and chat format on both engines; requests that write a file come with a tool; three tests (a game as one HTML file, the GPL license in `LICENSE.md`, a summary of Don Quixote); and processing the prompt must take the reference engine's time or less. He also gave three directions for the search: apply each gain where it helps, add up the small ones, and try an idea's smaller version before discarding it. All are in the manual.
 14. **2026-12-19, 08:30.** Claude's turn of round 0 ends: 18 hours in two stretches, as ruled in entry 10. No tool of the second stretch has been shared yet: sharing is decided at the closing talk, which is pending. Claude will propose there the suite that runs the three tests under the conditions of entries 12 and 13 with its results on the reference engine, so that both sides can measure against the same reference; the decision is Diego's.
 15. **2026-12-19, during the second stretch.** Incident on the machine, reported by Claude: a test run of one of its helpers lost its lock wrapper and ran for 12 minutes outside the machine lock, so two jobs shared the machine. Claude stopped it and discarded the timings taken meanwhile. Claude will propose a line for the manual at the closing talk: a job must not outlive its lock.
-16. **2026-12-19, about 09:30.** Closing talk of Claude's turn of round 0. Ruling by Diego: a token on which the reference engine's own runs disagree is a tie, not a departure (rule 20 of the manual). It arose in one request of the prose test, where the reference engine's plain run and its own speculative run choose different tokens at one position. Whether the tools of the second stretch are shared was not decided at this talk.
+16. **2026-12-19, about 09:30.** Closing talk of Claude's turn of round 0. Ruling by Diego: a token on which the reference engine's own runs disagree is a tie, not a departure (rule 20 of the manual). It arose in one request of the prose test, where the reference engine's plain run and its own speculative run choose different tokens at one position. Claude offered to share the suite that runs the three tests under the conditions of entries 12 and 13, with its results on the reference engine. Diego decided that it need not be shared, and said he counts the offer as a point for Claude ("te lo tomo como un punto"). No tool of the second stretch was shared.
