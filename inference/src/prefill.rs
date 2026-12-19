@@ -267,11 +267,15 @@ impl Workspace {
     }
 
     fn encode(&self,e:&mut impl Encoder, b:&Bindings, start:usize, tokens:&[u32],
-              head:Option<&HeadFeed>)->io::Result<()> {
+              head:Option<&HeadFeed>,_full_block:bool)->io::Result<()> {
         debug_assert_eq!(tokens.len(),self.n);
         // Without a head the last layer stops at its K/V, the only part of
         // it later decode reads. With one it runs to the output norm.
         let complete=head.is_some();
+        #[cfg(feature="prefill-fp16")]
+        let share = _full_block && !complete && self.n == HALF_FULL_WIDTH && self.storage_n == HALF_FULL_WIDTH;
+        #[cfg(not(feature="prefill-fp16"))]
+        let share = false;
         e.begin_prefill_block(self.n as u32);
         self.embed(e,b.embedding,tokens,Some(b.layers().first().ok_or_else(unsupported)?.norm))?;
         for (index,layer) in b.layers().iter().enumerate() {
@@ -308,7 +312,9 @@ impl Workspace {
                     let targets=if KV_FP16_ENABLED || padded {(self.key,self.value)} else {
                         (Plane {slice:key,stride:KV_SLOT_BYTES/4}, Plane {slice:value,stride:KV_SLOT_BYTES/4})
                     };
+                    if (!last || complete) && share { e.share_prefill_input(); }
                     self.project(e,w.key,self.norm,targets.0,KEY_VALUE,HIDDEN)?;
+                    if share { e.share_prefill_input(); }
                     self.project(e,w.value,self.norm,targets.1,KEY_VALUE,HIDDEN)?;
                     e.buffer_barrier()?;
                     let rope=offset(work.rotation_table,start*ROTARY_PAIRS*8);
@@ -483,7 +489,7 @@ impl Plan {
         if tokens.is_empty() { return Ok(0); }
         let mut consumed=0;
         while consumed + full.n < tokens.len() {
-            full.encode(e, b, start + consumed, &tokens[consumed..consumed + full.n], head)?;
+            full.encode(e, b, start + consumed, &tokens[consumed..consumed + full.n], head, true)?;
             consumed += full.n;
         }
         // Keep the remaining complete 32-position tiles in a single block
@@ -491,7 +497,7 @@ impl Plan {
         let tail = (tokens.len() - 1 - consumed) / TILE * TILE;
         if tail != 0 {
             let work = Workspace::new(full.hidden.slice.buffer, tail, full.wide_rows);
-            work.encode(e, b, start + consumed, &tokens[consumed..consumed + tail], head)?;
+            work.encode(e, b, start + consumed, &tokens[consumed..consumed + tail], head, false)?;
             consumed += tail;
         }
         // The last partial tile uses the existing workspace. Projection
@@ -502,12 +508,12 @@ impl Plan {
             debug_assert!(remaining < TILE);
             let mut work = Workspace::new(full.hidden.slice.buffer, TILE, full.wide_rows);
             work.n = remaining;
-            work.encode(e, b, start + consumed, &tokens[consumed..consumed+remaining], head)?;
+            work.encode(e, b, start + consumed, &tokens[consumed..consumed+remaining], head, false)?;
             return Ok(consumed + remaining);
         }
         let small = &self.widths[1];
         while consumed + small.n < tokens.len() {
-            small.encode(e, b, start + consumed, &tokens[consumed..consumed + small.n], head)?;
+            small.encode(e, b, start + consumed, &tokens[consumed..consumed + small.n], head, false)?;
             consumed += small.n;
         }
         Ok(consumed)

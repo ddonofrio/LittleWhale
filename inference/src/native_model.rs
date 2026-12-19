@@ -1877,7 +1877,11 @@ mod compact_prefill_checks {
         }).collect();
         for &s in &beyond { buffer_bytes(&mut model.buffers, s, KV_SLOT_BYTES).unwrap().fill(0xa7); }
         hybrid::FUSED_ACTIVATIONS.with(|count| count.set(0));
+        hybrid::ATTENTION_STAGING.set((layout, 0));
         let first = model.greedy(ids).unwrap();
+        let (_, reused) = hybrid::ATTENTION_STAGING.replace((true, 0));
+        let staged = layout && matches!(mode, Mode::Half) && width == 2048;
+        assert_eq!(reused, if staged { 7 * 2 + 1 } else { 0 });
         let fused = hybrid::FUSED_ACTIVATIONS.with(|count| count.get());
         assert_eq!(fused, if matches!(mode, Mode::Half) && width == 2048 { 31 } else { 0 });
         for &s in &beyond {

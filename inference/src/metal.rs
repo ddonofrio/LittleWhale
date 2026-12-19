@@ -329,6 +329,12 @@ pub(crate) const SPEC_ENTRIES: [[&str; 4]; 4] = [
 pub trait Encoder {
     #[cfg(feature = "prefill-blocked")]
     fn begin_prefill_block(&mut self, _positions: u32) {}
+
+    /// The next prefill projection consumes the same immutable FP16 source
+    /// as the preceding projection, if this encoder has it staged.
+    #[cfg(feature = "prefill-blocked")]
+    fn share_prefill_input(&mut self) {}
+
     fn dispatch(
         &mut self, kernel: Kernel, threadgroups: u32, threads_per_group: u32,
         buffers: &[Slice], inline: Option<(usize, &[u8])>,

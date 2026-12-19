@@ -91,6 +91,12 @@ computes its first RMS normalization as it reads those embeddings. A head
 feed loads raw embeddings for its own input preparation. In a stage profile,
 the first normalization is part of the block's embedding time.
 
+For complete FP16 blocks of 2,048 positions without a head feed, the
+[attention projections](../.agents/notes/2026-12-19-lwie-attention-input-staging.md)
+convert the normalized rows to half once. K and V use the same staged input
+as Q. The last layer needs just K and V. Other widths and tails keep
+separate conversions.
+
 The feature reuses one scratch buffer for the positions in a block and one
 packed projection matrix at a time. The mixer uses the
 [gate and up storage](../.agents/notes/2026-12-19-lwie-prefill-mixer-storage.md)

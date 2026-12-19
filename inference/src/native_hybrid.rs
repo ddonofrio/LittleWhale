@@ -139,6 +139,15 @@ struct Profile {
     committed: Vec<(((u32, u32), Stage), Pending, f64)>,
 }
 
+#[cfg(feature="prefill-fp16")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct HalfInput {
+    source: Slice,
+    positions: u32,
+    columns: u32,
+    stride: u32,
+}
+
 struct HybridEncoder<'a> {
     profile: Option<Profile>,
     queue: &'a OwnedMetal,
@@ -154,6 +163,10 @@ struct HybridEncoder<'a> {
     direct_half_activation: bool,
     #[cfg(feature="prefill-fp16")]
     half_activation_source: Option<Slice>,
+    #[cfg(feature="prefill-fp16")]
+    staged_half_input: Option<HalfInput>,
+    #[cfg(feature="prefill-fp16")]
+    share_half_input: bool,
     #[cfg(feature="prefill-fp16")]
     attention: crate::attention_dispatch::PrefillAttention,
 }
@@ -355,6 +368,7 @@ const DIRECT_HALF_POSITIONS: u32 = 2048;
 
 #[cfg(all(test, feature="prefill-fp16"))]
 thread_local! {
+    pub(super) static ATTENTION_STAGING: std::cell::Cell<(bool, usize)> = const { std::cell::Cell::new((true, 0)) };
     pub(super) static FUSED_ACTIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -365,9 +379,21 @@ impl Encoder for HybridEncoder<'_> {
         }
     }
 
+    #[cfg(feature="prefill-fp16")]
+    fn share_prefill_input(&mut self) {
+        #[cfg(test)]
+        if !ATTENTION_STAGING.get().0 { return; }
+        self.share_half_input = self.half_slots.is_some();
+    }
+
     fn dispatch(&mut self,kernel:Kernel,groups:u32,threads:u32,bindings:&[Slice],
                 inline:Option<(usize,&[u8])>) -> io::Result<()> {
         self.observe(kernel, groups, inline)?;
+        #[cfg(feature="prefill-fp16")]
+        if !matches!(kernel, Kernel::PrefillPack | Kernel::PrefillTile | Kernel::PrefillTileWide) {
+            self.staged_half_input = None;
+            self.share_half_input = false;
+        }
         #[cfg(feature="prefill-fp16")]
         if let Some((_, x)) = self.half_slots {
             if self.half_activation_source.is_some()
@@ -433,6 +459,10 @@ impl Encoder for HybridEncoder<'_> {
             if let Some(p)=inline {
                 let [m,k,n]=[word(p.1,0),word(p.1,1)*32,word(p.1,4)*32];
                 #[cfg(feature="prefill-fp16")]
+                let share_half_input = std::mem::take(&mut self.share_half_input);
+                #[cfg(feature="prefill-fp16")]
+                let staged_half_input = self.staged_half_input.take();
+                #[cfg(feature="prefill-fp16")]
                 let direct_half_input = if let Some(source) = self.half_activation_source.take() {
                     if source != bindings[1] || k != crate::qwen35::FFN as u32 || m != crate::qwen35::WIDTH as u32
                         || n != DIRECT_HALF_POSITIONS || word(p.1, 2) != k
@@ -449,8 +479,22 @@ impl Encoder for HybridEncoder<'_> {
                     self.observe_as(Kernel::PrefillHalfWeight,0,None,Some(Stage::StageWeights(m,k)))?;
                     self.encoder()?.dispatch(Kernel::PrefillHalfWeight,m*k/512,128,&[source,w],Some((2,&param([m,k/32,layout,0]))))?;
                     if !direct_half_input {
-                        self.observe_as(Kernel::PrefillHalfInput,0,None,Some(Stage::StageInputs(m,k)))?;
-                        self.encoder()?.dispatch(Kernel::PrefillHalfInput,n*k/512,128,&[bindings[1],x],Some((2,&param([k,xs,0,0]))))?;
+                        let input = HalfInput { source: bindings[1], positions: n, columns: k, stride: xs };
+                        let reuse = share_half_input && staged_half_input == Some(input);
+                        #[cfg(test)]
+                        if reuse {
+                            let (enabled, count) = ATTENTION_STAGING.get();
+                            ATTENTION_STAGING.set((enabled, count + 1));
+                        }
+                        if !reuse {
+                            self.observe_as(Kernel::PrefillHalfInput,0,None,Some(Stage::StageInputs(m,k)))?;
+                            self.encoder()?.dispatch(Kernel::PrefillHalfInput,n*k/512,128,&[bindings[1],x],Some((2,&param([k,xs,0,0]))))?;
+                        }
+                        // Group outputs are disjoint from the normalized
+                        // source. Other compute invalidates this staging.
+                        if n == DIRECT_HALF_POSITIONS && k == crate::qwen35::WIDTH as u32 {
+                            self.staged_half_input = Some(input);
+                        }
                     }
                     self.encoder()?.buffer_barrier()?;
                     let mut args=[0u8;20];
@@ -522,6 +566,10 @@ pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]
         #[cfg(feature="prefill-fp16")]
         half_activation_source: None,
         #[cfg(feature="prefill-fp16")]
+        staged_half_input: None,
+        #[cfg(feature="prefill-fp16")]
+        share_half_input: false,
+        #[cfg(feature="prefill-fp16")]
         attention:model.prefill_attention,
         interleaved_pack:false,
     };
@@ -558,6 +606,10 @@ pub(super) fn profile_step(model:&NativeModel,position:usize,token:u32,mode:Prof
         direct_half_activation: false,
         #[cfg(feature="prefill-fp16")]
         half_activation_source: None,
+        #[cfg(feature="prefill-fp16")]
+        staged_half_input: None,
+        #[cfg(feature="prefill-fp16")]
+        share_half_input: false,
         #[cfg(feature="prefill-fp16")]
         attention:model.prefill_attention,
         interleaved_pack:false,
