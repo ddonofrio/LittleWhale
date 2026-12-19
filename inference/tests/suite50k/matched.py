@@ -133,6 +133,15 @@ def validated_pair(control, candidate, plan):
         return "missing or invalid comparison data"
 
 
+def prompt_schedule(run):
+    a, b = run["requests"]
+    if a["prefill_end_ms"] <= b["prefill_start_ms"]:
+        return "A then B"
+    if b["prefill_end_ms"] <= a["prefill_start_ms"]:
+        return "B then A"
+    return "overlap"
+
+
 def compare(control, candidate, plan):
     checked = validated_pair(control, candidate, plan)
     if isinstance(checked, str):
@@ -144,9 +153,18 @@ def compare(control, candidate, plan):
         return dict(rows=[], reasons=["missing or invalid comparison clocks or memory"])
 
     rows, reasons = [], []
+    # Local service intervals charge overlapping work to both requests
+    # but exclude time queued behind a serial sibling. Only TTFT and
+    # pair makespan put those schedules on a common prefill clock.
+    schedules = {prompt_schedule(run) for side in checked for run in side}
+    if len(schedules) != 1:
+        reasons.append("local prompt durations and rates excluded for differing service schedules "
+                       + ", ".join(sorted(schedules)))
     for request in SCOPES:
         for metric, (phase, unit, better) in METRICS.items():
             if metric not in a[0][request]:
+                continue
+            if request != "pair" and metric in ("prefill_ms", "prefill_tps") and len(schedules) != 1:
                 continue
             x, y = [[rep[request][metric] for rep in runs] for runs in (a, b)]
             old, new = map(statistics.median, (x, y))

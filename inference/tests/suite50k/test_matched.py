@@ -48,6 +48,35 @@ class MatchedTest(unittest.TestCase):
         self.assertAlmostEqual(values["pair"]["generation_tps"], 4 * 1000 / 69)
         self.assertAlmostEqual(values["pair"]["end_to_end_ms"], 150)
 
+    def test_local_prompt_rates_require_the_same_service_schedule(self):
+        stock, first, variant = measurement("llama"), measurement("lwie"), measurement("lwie")
+        # A and B arrive together. One engine overlaps their prompts. The
+        # other finishes A before it begins processing B.
+        for rep in variant["runs"]:
+            rep["requests"][1]["prefill_start_ms"] = 61
+        result = matched.compare(stock, variant, plan())
+        keys = {(r["request"], r["metric"]) for r in result["rows"]}
+        for request in ("A", "B"):
+            self.assertNotIn((request, "prefill_ms"), keys)
+            self.assertNotIn((request, "prefill_tps"), keys)
+            self.assertIn((request, "ttft_ms"), keys)
+        self.assertIn(("pair", "prefill_ms"), keys)
+        self.assertIn(("pair", "prefill_tps"), keys)
+        self.assertTrue(any("service schedules" in reason for reason in result["reasons"]))
+        self.assertEqual(matched.metrics(WORKLOAD, variant["runs"][0])["B"]["prefill_ms"], 19)
+        exp = dict(experiment="S01", date="2026-12-19", result=variant, decision="measured")
+        rows = matched.history([dict(stock=stock, starting=first, variants=[exp], plan=plan())])
+        self.assertFalse(any(r["request"] != "pair" and r["metric"].startswith("prefill") for r in rows))
+
+    def test_prompt_schedule_changes_inside_repetitions_exclude_local_rates(self):
+        stock, lwie = measurement("llama"), measurement("lwie")
+        for record in (stock, lwie):
+            record["runs"][1]["requests"][1]["prefill_start_ms"] = 61
+        result = matched.compare(stock, lwie, plan())
+        self.assertTrue(any("service schedules" in reason for reason in result["reasons"]))
+        self.assertFalse(any(r["request"] != "pair" and r["metric"].startswith("prefill")
+                             for r in result["rows"]))
+
     def test_one_token_difference_in_one_lane_of_one_rep_excludes_all_rows(self):
         stock, lwie = measurement("llama"), measurement("lwie")
         lwie["runs"][1]["output_ids"][1][-1] += 1
