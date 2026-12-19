@@ -21,7 +21,125 @@ extern "C" {
     );
 }
 
+extern "C" {
+    fn lwie_metal_gpu_interval(command: *const c_void, start: *mut f64, end: *mut f64);
+    fn lwie_metal_host_seconds() -> f64;
+}
+
+/// Host seconds on the clock Metal stamps command buffers with.
+pub(super) fn host_seconds() -> f64 { unsafe { lwie_metal_host_seconds() } }
+
+/// What `LWIE_PREFILL_PROFILE` asks for: `coarse` keeps the one command
+/// buffer and times encoding, the wait for the GPU to start, the GPU and the
+/// return; `stages` also cuts a command buffer wherever the block or the kind
+/// of work changes, committed without waiting, so each one's GPU time is that
+/// stage's. The GPU work and its order are unchanged in both.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ProfileMode { Coarse, Stages }
+
+pub(super) fn profile_mode() -> Option<ProfileMode> {
+    match std::env::var("LWIE_PREFILL_PROFILE").as_deref() {
+        Ok("coarse") => Some(ProfileMode::Coarse),
+        Ok("stages") => Some(ProfileMode::Stages),
+        _ => None,
+    }
+}
+
+/// A kind of work. Projections and their FP16 operand staging carry the
+/// matrix shape (rows, columns), which names the projection family.
+/// What `LWIE_STEP_PROFILE` asks for single-position steps: `coarse`,
+/// `stages`, or `alternate` (coarse and stages by turns, so that the same
+/// run gives both the unsplit step time and its split).
+pub(super) fn step_profile_mode() -> Option<ProfileMode> {
+    static STEPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    match std::env::var("LWIE_STEP_PROFILE").as_deref() {
+        Ok("coarse") => Some(ProfileMode::Coarse),
+        Ok("stages") => Some(ProfileMode::Stages),
+        Ok("alternate") => Some(if STEPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 2 == 0 {
+            ProfileMode::Coarse } else { ProfileMode::Stages }),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Stage {
+    StageWeights(u32, u32), StageInputs(u32, u32), Multiply(u32, u32), Attention, Convolution,
+    DeltaInputs, DeltaStep, DeltaOutput, Norm, Activate, AttentionPrepare, KvPack, Embed, Vocab, Other,
+}
+
+impl std::fmt::Display for Stage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::StageWeights(m, k) => write!(f, "stage_weights_{m}x{k}"),
+            Self::StageInputs(m, k) => write!(f, "stage_inputs_{m}x{k}"),
+            Self::Multiply(m, k) => write!(f, "multiply_{m}x{k}"),
+            other => write!(f, "{}", format!("{other:?}").to_lowercase()),
+        }
+    }
+}
+
+/// The shape a projection dispatch's inline words give: rows, then 32-wide blocks.
+fn shape(inline: Option<(usize, &[u8])>) -> (u32, u32) {
+    inline.filter(|(_, p)| p.len() >= 8).map_or((0, 0), |(_, p)| (word(p, 0), word(p, 1) * 32))
+}
+
+fn stage(kernel: Kernel, inline: Option<(usize, &[u8])>) -> Stage {
+    #[cfg(feature = "vocab-prune")]
+    if matches!(kernel, Kernel::VocabNorm | Kernel::VocabHigh | Kernel::VocabSeedTile | Kernel::VocabSeedAll
+        | Kernel::VocabExactSeed | Kernel::VocabExactKept) { return Stage::Vocab; }
+    #[cfg(feature = "ffn-down-tile")]
+    if kernel == Kernel::FfnDownTile { return Stage::Multiply(4096, 12288); }
+    #[cfg(feature = "recurrent-gates-fused")]
+    if kernel == Kernel::RecurrentGatePair { return Stage::Multiply(64, 4096); }
+    #[cfg(feature = "kv-shared")]
+    if kernel == Kernel::AttentionShared { return Stage::Attention; }
+    #[cfg(feature = "kv-fp16")]
+    if matches!(kernel, Kernel::AttentionF16 | Kernel::AttentionSharedF16) { return Stage::Attention; }
+    #[cfg(feature = "kv-fp16")]
+    if kernel == Kernel::PackKvF16 { return Stage::KvPack; }
+    #[cfg(feature = "attention-chunked")]
+    if matches!(kernel, Kernel::AttentionChunks | Kernel::AttentionChunksF16 | Kernel::AttentionMerge) {
+        return Stage::Attention;
+    }
+    #[cfg(feature = "prefill-fp16")]
+    if kernel == Kernel::PrefillHalfDeltaTwo { return Stage::DeltaStep; }
+    #[cfg(feature = "speculative")]
+    if matches!(kernel, Kernel::Spec(..)) { let (m, k) = shape(inline); return Stage::Multiply(m, k); }
+    match kernel {
+        Kernel::ArgmaxTiles | Kernel::ArgmaxFinal => Stage::Vocab,
+        Kernel::PrefillPack => { let (m, k) = shape(inline); Stage::StageWeights(m, k) }
+        Kernel::Q8MatVec | Kernel::PrefillTile | Kernel::PrefillTileWide | Kernel::PrefillTileInterleaved
+            | Kernel::Q8Four => { let (m, k) = shape(inline); Stage::Multiply(m, k) }
+        Kernel::FfnGateUp | Kernel::FfnFour => Stage::Multiply(24576, 4096),
+        Kernel::Attention | Kernel::PrefillAttention | Kernel::PrefillAttentionHalf | Kernel::PrefillAttentionPair
+            | Kernel::PrefillAttentionPairHalf => Stage::Attention,
+        Kernel::Convolution | Kernel::PrefillConv => Stage::Convolution,
+        Kernel::DeltaInputs | Kernel::PrefillDeltaInputs => Stage::DeltaInputs,
+        Kernel::DeltaStep | Kernel::PrefillDeltaStep => Stage::DeltaStep,
+        Kernel::DeltaOutput | Kernel::PrefillDeltaOutput => Stage::DeltaOutput,
+        Kernel::ResidualRms | Kernel::PrefillRms => Stage::Norm,
+        Kernel::PrefillActivate => Stage::Activate,
+        Kernel::PrepareHeads | Kernel::PrefillPrepare | Kernel::PrefillKeys => Stage::AttentionPrepare,
+        Kernel::PrefillCacheLive => Stage::KvPack,
+        Kernel::Embedding => Stage::Embed,
+        _ => Stage::Other,
+    }
+}
+
+struct Profile {
+    mode: ProfileMode,
+    /// Index and live positions of the current block; width 0 for
+    /// single-position steps.
+    block: (u32, u32),
+    /// Block and stage of the work in the current command buffer.
+    label: ((u32, u32), Stage),
+    used: bool,
+    started: f64,
+    committed: Vec<(((u32, u32), Stage), Pending, f64)>,
+}
+
 struct HybridEncoder<'a> {
+    profile: Option<Profile>,
     queue: &'a OwnedMetal,
     pending: Option<Pending>,
     pipelines: &'a Pipelines,
@@ -156,9 +274,84 @@ fn use_fp16(m:u32,k:u32,n:u32)->bool {
     m%64==0 && k%64==0 && n>=32 && n%32==0 && m*k<=4096*12288
 }
 
+impl HybridEncoder<'_> {
+    /// Follow the block and the stage; in `stages` mode, commit the current
+    /// command buffer without waiting when either changes.
+    fn observe(&mut self, kernel: Kernel, groups: u32, inline: Option<(usize, &[u8])>) -> io::Result<()> {
+        self.observe_as(kernel, groups, inline, None)
+    }
+
+    fn observe_as(&mut self, kernel: Kernel, groups: u32, inline: Option<(usize, &[u8])>, forced: Option<Stage>)
+        -> io::Result<()>
+    {
+        let Some(profile) = self.profile.as_mut() else { return Ok(()) };
+        if kernel == Kernel::PrefillRms && inline.is_some_and(|(_, p)| word(p, 1) == 0) {
+            profile.block = (profile.block.0 + 1, groups);
+        }
+        if kernel == Kernel::ResidualRms && profile.block.1 != 0 { profile.block = (profile.block.0 + 1, 0); }
+        let next = (profile.block, forced.unwrap_or_else(|| stage(kernel, inline)));
+        let split = profile.mode == ProfileMode::Stages && profile.used && next != profile.label;
+        let label = profile.label;
+        profile.label = next;
+        profile.used = true;
+        if split {
+            let mut done = self.pending.take().ok_or_else(|| io::Error::other("Missing hybrid command"))?;
+            done.end();
+            unsafe { lwie_hybrid_commit(done.buffer.0) };
+            self.profile.as_mut().unwrap().committed.push((label, done, host_seconds()));
+            self.pending = Some(Pending::begin(self.queue)?);
+        }
+        Ok(())
+    }
+
+    /// Commit the last command buffer, wait for it and print where the time
+    /// went: one `prefill_stage` line per block and stage, then the totals.
+    fn finish_profiled(&mut self, mut profile: Profile) -> io::Result<()> {
+        let mut last = self.pending.take().ok_or_else(|| io::Error::other("Missing hybrid command"))?;
+        last.end();
+        unsafe { lwie_hybrid_commit(last.buffer.0) };
+        let committed = host_seconds();
+        profile.committed.push((profile.label, last, committed));
+        let failed = unsafe { lwie_hybrid_wait(profile.committed.last().unwrap().1.buffer.0) };
+        let done = host_seconds();
+        if failed != 0 { return Err(io::Error::other("Metal command did not complete")); }
+        let mut stages: Vec<(((u32, u32), Stage), f64, usize)> = Vec::new();
+        let (mut busy, mut first_start, mut last_end) = (0.0, f64::INFINITY, 0.0_f64);
+        for (label, pending, _) in &profile.committed {
+            if unsafe { lwie_hybrid_wait(pending.buffer.0) } != 0 {
+                return Err(io::Error::other("Metal command did not complete"));
+            }
+            let (mut start, mut end) = (0.0, 0.0);
+            unsafe { lwie_metal_gpu_interval(pending.buffer.0, &mut start, &mut end) };
+            if end <= start { continue; }
+            busy += end - start;
+            first_start = first_start.min(start);
+            last_end = last_end.max(end);
+            match stages.iter_mut().find(|s| s.0 == *label) {
+                Some(s) => { s.1 += end - start; s.2 += 1; }
+                None => stages.push((*label, end - start, 1)),
+            }
+        }
+        let first_commit = profile.committed[0].2;
+        let ms = |s: f64| s * 1e3;
+        if profile.mode == ProfileMode::Stages {
+            for (((index, width), stage), seconds, count) in &stages {
+                eprintln!("prefill_stage block={index} width={width} stage={stage} gpu_ms={:.3} buffers={count}",
+                    ms(*seconds));
+            }
+        }
+        eprintln!("prefill_profile buffers={} encode_ms={:.3} start_delay_ms={:.3} gpu_busy_ms={:.3} gpu_span_ms={:.3} \
+            gaps_ms={:.3} return_ms={:.3} wall_ms={:.3}",
+            profile.committed.len(), ms(first_commit - profile.started), ms(first_start - first_commit), ms(busy),
+            ms(last_end - first_start), ms(last_end - first_start - busy), ms(done - last_end), ms(done - profile.started));
+        Ok(())
+    }
+}
+
 impl Encoder for HybridEncoder<'_> {
     fn dispatch(&mut self,kernel:Kernel,groups:u32,threads:u32,bindings:&[Slice],
                 inline:Option<(usize,&[u8])>) -> io::Result<()> {
+        self.observe(kernel, groups, inline)?;
         if kernel==Kernel::PrefillPack {
             if let Some((_,params))=inline {
                 self.weight=Some((bindings[0],word(params,4)));
@@ -208,10 +401,11 @@ impl Encoder for HybridEncoder<'_> {
                     let (source,layout)=self.weight.take().ok_or_else(||io::Error::other("Missing FP16 prefill weights"))?;
                     let param=|v:[u32;4]|v.map(u32::to_le_bytes).concat();
                     let xs=word(p.1,2);
-                    let enc=&mut self.encoder()?;
-                    enc.dispatch(Kernel::PrefillHalfWeight,m*k/512,128,&[source,w],Some((2,&param([m,k/32,layout,0]))))?;
-                    enc.dispatch(Kernel::PrefillHalfInput,n*k/512,128,&[bindings[1],x],Some((2,&param([k,xs,0,0]))))?;
-                    enc.buffer_barrier()?;
+                    self.observe_as(Kernel::PrefillHalfWeight,0,None,Some(Stage::StageWeights(m,k)))?;
+                    self.encoder()?.dispatch(Kernel::PrefillHalfWeight,m*k/512,128,&[source,w],Some((2,&param([m,k/32,layout,0]))))?;
+                    self.observe_as(Kernel::PrefillHalfInput,0,None,Some(Stage::StageInputs(m,k)))?;
+                    self.encoder()?.dispatch(Kernel::PrefillHalfInput,n*k/512,128,&[bindings[1],x],Some((2,&param([k,xs,0,0]))))?;
+                    self.encoder()?.buffer_barrier()?;
                     let mut args=[0u8;20];
                     args.copy_from_slice(p.1);
                     args[8..12].copy_from_slice(&k.to_le_bytes());
@@ -222,7 +416,8 @@ impl Encoder for HybridEncoder<'_> {
                     } else {
                         (Kernel::PrefillHalfProjection,64,32,128)
                     };
-                    return enc.dispatch(tile,m/rows*(n/positions),workers,&[w,x,bindings[2]],Some((3,&args)));
+                    self.observe_as(tile,0,None,Some(Stage::Multiply(m,k)))?;
+                    return self.encoder()?.dispatch(tile,m/rows*(n/positions),workers,&[w,x,bindings[2]],Some((3,&args)));
                 }
                 if percent(m,k,n)!=0 {
                     return self.project(kernel,threads,bindings,p);
@@ -238,6 +433,8 @@ impl Encoder for HybridEncoder<'_> {
 }
 
 pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32],head:Option<&FedHead>) -> io::Result<()> {
+    let mode=profile_mode();
+    let started=host_seconds();
     #[cfg(feature="prefill-fp16")]
     const W:usize=4096*12288*2;
     #[cfg(feature="prefill-fp16")]
@@ -262,7 +459,10 @@ pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]
         handles.extend(extras.iter().map(|b|b.0));
         half_slots=Some((Slice{buffer:base,byte_offset:0},Slice{buffer:base+1,byte_offset:0}));
     }
+    if mode.is_some() { eprintln!("prefill_host staging_alloc_ms={:.3}",(host_seconds()-started)*1e3); }
     let mut encoder=HybridEncoder {
+        profile:mode.map(|mode| Profile {mode,block:(0,0),label:((0,0),Stage::Other),used:false,started:host_seconds(),
+            committed:Vec::new()}),
         queue:&model.queue,pending:Some(Pending::begin(&model.queue)?),pipelines:&model.pipelines,
         handles:&handles,
         weight:None,dense,
@@ -286,7 +486,28 @@ pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]
         }
         feed_after(&mut encoder,&model.bindings,head,base)?;
     }
+    if let Some(profile)=encoder.profile.take() { return encoder.finish_profiled(profile); }
     encoder.pending.take().ok_or_else(||io::Error::other("Missing hybrid command"))?.finish()
+}
+
+/// One plain greedy step at `position`, profiled as `execute` profiles a
+/// prompt (`LWIE_PREFILL_PROFILE`); the arithmetic is the plain step's.
+pub(super) fn profile_step(model:&NativeModel,position:usize,token:u32,mode:ProfileMode) -> io::Result<()> {
+    let mut dense=[0f32;0];
+    let mut encoder=HybridEncoder {
+        profile:Some(Profile {mode,block:(0,0),label:((0,0),Stage::Other),used:false,started:host_seconds(),
+            committed:Vec::new()}),
+        queue:&model.queue,pending:Some(Pending::begin(&model.queue)?),pipelines:&model.pipelines,
+        handles:&model.handles,weight:None,dense:&mut dense,
+        #[cfg(feature="prefill-fp16")]
+        half_slots:None,
+        #[cfg(feature="prefill-fp16")]
+        attention:model.prefill_attention,
+        interleaved_pack:false,
+    };
+    model.dispatch.encode_greedy(&mut encoder,&model.bindings,position,token)?;
+    let profile=encoder.profile.take().unwrap();
+    encoder.finish_profiled(profile)
 }
 
 #[cfg(all(test,feature="prefill-fp16"))]

@@ -75,7 +75,12 @@ inline void attention_chunk(
     for (uint i = 0; i < PER_SIMD; ++i) {
         const uint local = slice * PER_SIMD + i;
         float s[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+#ifdef LWIE_ATTENTION_PROBE_NO_SCORES
+        // Diagnostic only (timing fixture): no K read, no score arithmetic.
+        if (false) {
+#else
         if (local < count) {
+#endif
             const ulong base = ulong(first + local) * 1024 + kv * 256 + lane;
             float k[8];
             for (uint part = 0; part < 8; ++part) k[part] = float(keys[base + part * 32]);
@@ -117,7 +122,12 @@ inline void attention_chunk(
     simdgroup_barrier(mem_flags::mem_threadgroup);
 
     float weighted[8] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+#ifdef LWIE_ATTENTION_PROBE_NO_VALUES
+    // Diagnostic only (timing fixture): no V read, no value accumulation.
+    for (uint local = 0; local < 0; ++local) {
+#else
     for (uint local = 0; local < count; ++local) {
+#endif
         const float p = own[local];
         const ulong base = ulong(first + local) * 1024 + kv * 256 + lane;
         for (uint part = 0; part < 8; ++part) {

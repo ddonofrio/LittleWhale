@@ -13,6 +13,13 @@ import Metal
 // buffer's GPU start and end; the figure is that time divided by eight.
 // Eight caches of 3,000 positions exceed the system-level cache, so K/V
 // comes from DRAM as it does between layers.
+// Long contexts: LWIE_FIXTURE_CAPACITY=N sizes the caches (default 6,000),
+// LWIE_FIXTURE_LENGTHS=a,b,... replaces the context lengths, and
+// LWIE_FIXTURE_HALF=1 fills and times only the FP16 caches. In chunked mode
+// it then also times kernel A and kernel B alone, and a plain read of the
+// same K/V bytes (`stream`) as the rate the bus gives this access.
+// LWIE_FIXTURE_PROBES=NO_SCORES and/or NO_VALUES remove the score or the
+// value half of kernel A, to see which one bounds it.
 // Optimized builds drop precondition messages; report and exit instead.
 func check(_ condition: Bool, _ message: @autoclosure () -> String = "check failed") {
     if !condition { print(message()); fflush(stdout); exit(1) }
@@ -27,13 +34,16 @@ func source(_ name: String) -> String {
 }
 
 let layers = 8
-let capacity = 6000
+let environment = ProcessInfo.processInfo.environment
+let capacity = Int(environment["LWIE_FIXTURE_CAPACITY"] ?? "6000")!
+let halfOnly = environment["LWIE_FIXTURE_HALF"] == "1"
+let lengthOverride = environment["LWIE_FIXTURE_LENGTHS"].map { $0.split(separator: ",").map { Int($0)! } }
 let samples = 25
 func buffer(_ bytes: Int) -> MTLBuffer { device.makeBuffer(length: bytes, options: .storageModeShared)! }
 let query = buffer(8 * 8192 * 4)
 let output = buffer(4096 * 4 * 16)
 let partials = buffer(8 * 16 * ((capacity + 31) / 32) * 260 * 4)
-let floatCaches = (0..<(2 * layers)).map { _ in buffer(capacity * 1024 * 4) }
+let floatCaches = halfOnly ? [] : (0..<(2 * layers)).map { _ in buffer(capacity * 1024 * 4) }
 let halfCaches = (0..<(2 * layers)).map { _ in buffer(capacity * 1024 * 2) }
 var rng: UInt32 = 12345
 func next() -> Float {
@@ -42,12 +52,12 @@ func next() -> Float {
 }
 let q = query.contents().assumingMemoryBound(to: Float.self)
 for i in 0..<(8 * 8192) { q[i] = next() * 2 }
-for (f, h) in zip(floatCaches, halfCaches) {
-    let fp = f.contents().assumingMemoryBound(to: Float.self)
+for (index, h) in halfCaches.enumerated() {
+    let fp = halfOnly ? nil : floatCaches[index].contents().assumingMemoryBound(to: Float.self)
     let hp = h.contents().assumingMemoryBound(to: Float16.self)
     for i in 0..<(capacity * 1024) {
         let v = next()
-        fp[i] = v
+        fp?[i] = v
         hp[i] = Float16(v)
     }
 }
@@ -147,12 +157,30 @@ if mode == "legacy" {
     let rowCounts = CommandLine.arguments.count > 4
         ? CommandLine.arguments[4].split(separator: ",").map { Int($0)! } : [1]
     let multi = CommandLine.arguments.count > 4
-    let lengths = multi ? [13, 3000] : [13, 64, 65, 1000, 3000, 6000]
+    let lengths = lengthOverride ?? (multi ? [13, 3000] : [13, 64, 65, 1000, 3000, 6000])
     for chunk in chunks {
-        let text = "#define LWIE_ATTENTION_CHUNK \(chunk)\n" + source("attention_chunked.metal")
+        // LWIE_FIXTURE_PROBES=NO_SCORES,NO_VALUES defines the reader's diagnostic macros.
+        let probes = (environment["LWIE_FIXTURE_PROBES"] ?? "").split(separator: ",")
+            .map { "#define LWIE_ATTENTION_PROBE_\($0)\n" }.joined()
+        let text = probes + "#define LWIE_ATTENTION_CHUNK \(chunk)\n" + source("attention_chunked.metal")
         let library = try! device.makeLibrary(source: text, options: nil)
         let merge = try! device.makeComputePipelineState(function: library.makeFunction(name: "lwie_attention_merge")!)
-        for (name, half) in [("lwie_attention_chunks", false), ("lwie_attention_chunks_f16", true)] {
+        let streamSource = """
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void stream_kv(device const half4 *k [[buffer(0)]], device const half4 *v [[buffer(1)]],
+                              device float *out [[buffer(2)]], constant uint &tokens [[buffer(3)]],
+                              uint i [[thread_position_in_grid]]) {
+            const uint n = tokens * 1024 / 8;
+            if (i >= n) return;
+            const half4 a = k[2 * i] + k[2 * i + 1], b = v[2 * i] + v[2 * i + 1];
+            const float s = float(a.x + a.y + a.z + a.w + b.x + b.y + b.z + b.w);
+            if (s == float(tokens) + 0.25f) out[i % 4096] = s;  // never true; keeps the loads
+        }
+        """
+        let stream = try! device.makeComputePipelineState(function:
+            device.makeLibrary(source: streamSource, options: nil).makeFunction(name: "stream_kv")!)
+        for (name, half) in [("lwie_attention_chunks", false), ("lwie_attention_chunks_f16", true)] where half || !halfOnly {
             let p = try! device.makeComputePipelineState(function: library.makeFunction(name: name)!)
             for length in lengths { for rows in rowCounts {
                 // Multi-row: `length` cached positions before the block.
@@ -179,6 +207,39 @@ if mode == "legacy" {
                 }
                 let shape = multi ? "cached=\(length) n=\(rows)" : "L=\(tokens)"
                 print("C=\(chunk) \(shape) \(name.padding(toLength: 26, withPad: " ", startingAt: 0)) \(fmt(s))")
+                if halfOnly && groups > rows {
+                    let onlyA = time { e, layer in
+                        let (k, v) = caches(half, layer)
+                        e.setComputePipelineState(p)
+                        e.setBuffer(query, offset: 0, index: 0); e.setBuffer(k, offset: 0, index: 1)
+                        e.setBuffer(v, offset: 0, index: 2); e.setBuffer(output, offset: 0, index: 3)
+                        e.setBuffer(partials, offset: 0, index: 4)
+                        e.setBytes(&params, length: 8, index: 5)
+                        e.dispatchThreadgroups(MTLSize(width: groups * 4, height: 1, depth: 1),
+                                               threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
+                    }
+                    let onlyB = time { e, layer in
+                        e.setComputePipelineState(merge)
+                        e.setBuffer(query, offset: 0, index: 0); e.setBuffer(partials, offset: 0, index: 1)
+                        e.setBuffer(output, offset: 0, index: 2)
+                        e.setBytes(&params, length: 8, index: 3)
+                        e.dispatchThreadgroups(MTLSize(width: rows * 16, height: 1, depth: 1),
+                                               threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+                    }
+                    var count = UInt32(tokens + rows - 1)
+                    let read = time { e, layer in
+                        let (k, v) = caches(half, layer)
+                        e.setComputePipelineState(stream)
+                        e.setBuffer(k, offset: 0, index: 0); e.setBuffer(v, offset: 0, index: 1)
+                        e.setBuffer(output, offset: 0, index: 2); e.setBytes(&count, length: 4, index: 3)
+                        e.dispatchThreadgroups(MTLSize(width: (Int(count) * 1024 / 8 + 255) / 256, height: 1, depth: 1),
+                                               threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
+                    }
+                    let bytes = Double((tokens + rows - 1) * 1024 * 2 * 2)
+                    print("C=\(chunk) \(shape) kernel A alone \(fmt(onlyA))  (\(String(format: "%.1f", bytes / onlyA.median / 1e3)) GB/s of K+V)")
+                    print("C=\(chunk) \(shape) kernel B alone \(fmt(onlyB))")
+                    print("C=\(chunk) \(shape) stream K+V     \(fmt(read))  (\(String(format: "%.1f", bytes / read.median / 1e3)) GB/s)")
+                }
             } }
         }
     }

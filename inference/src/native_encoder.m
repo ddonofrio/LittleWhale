@@ -173,6 +173,21 @@ double lwie_metal_gpu_seconds(const void *raw_command) {
     return cb.GPUEndTime - cb.GPUStartTime;
 }
 
+// The command's GPU start and end on the host clock of lwie_metal_host_seconds.
+void lwie_metal_gpu_interval(const void *raw_command, double *start, double *end) {
+    id<MTLCommandBuffer> cb = (__bridge id<MTLCommandBuffer>)raw_command;
+    *start = cb.GPUStartTime;
+    *end = cb.GPUEndTime;
+}
+
+// Seconds on the host clock Metal stamps GPUStartTime and GPUEndTime with.
+#include <mach/mach_time.h>
+double lwie_metal_host_seconds(void) {
+    static mach_timebase_info_data_t base;
+    if (base.denom == 0) mach_timebase_info(&base);
+    return (double)mach_absolute_time() * base.numer / base.denom / 1e9;
+}
+
 // Return contiguous ICU match ends in UTF-16 code units.
 size_t lwie_qwen_piece_ends(const uint8_t *bytes, size_t length, size_t *ends, size_t capacity) {
     @autoreleasepool {

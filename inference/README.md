@@ -221,6 +221,10 @@ checks it against Float64 and against later slots, and
 times one launch against today's kernel. See the
 [block attention measurements](../.agents/notes/2026-12-19-lwie-prefill-block-attention.md).
 
+### Profiling a prompt and a step
+
+In a `prefill-hybrid` build, `LWIE_PREFILL_PROFILE` reports where the time of a prompt of 257 IDs or more goes, on standard error. `coarse` keeps the prompt's one command buffer and prints the host encoding time, the wait between the commit and the GPU's start, the GPU time and the return (`prefill_profile`), plus the host allocations (`prefill_host`). `stages` also commits a new command buffer, without waiting, wherever the block or the kind of work changes (each projection family by its shape, its FP16 weight and activation staging, the attention, each recurrent kernel, the norms), and prints each one's GPU time by block (`prefill_stage`). The GPU work and its order are unchanged, but each command buffer costs the host about 0.35 ms to start, so a split into more than a few thousand buffers lets the GPU run dry and inflates short stages; compare its sum with a `coarse` run. `LWIE_STEP_PROFILE=coarse|stages|alternate` does the same for each single-position step (`alternate` takes turns). The [attention timing fixture](tests/attention_chunked_timing_metal.swift) also runs at long contexts (`LWIE_FIXTURE_CAPACITY`, `LWIE_FIXTURE_LENGTHS`, `LWIE_FIXTURE_HALF`), where it times the reader's two kernels apart, a plain read of the same K/V bytes, and the reader without its score or value half (`LWIE_FIXTURE_PROBES`). See the [50,000-token attribution](../.agents/notes/2026-12-19-lwie-long-context-attribution.md).
+
 ## Speculative step: proposers and the acceptance simulator
 
 The `speculative` feature holds the pure-Rust half of an exact speculative

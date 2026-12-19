@@ -482,17 +482,36 @@ impl NativeModel {
             let wide_hybrid=self.hybrid_enabled && tokens.len()>=crate::prefill::MIN_WIDE_HYBRID_PROMPT;
             #[cfg(not(feature="prefill-hybrid"))]
             let wide_hybrid=false;
+            #[cfg(feature="prefill-hybrid")]
+            let started=hybrid::host_seconds();
             self.allocate_blocked_prefill(wide_hybrid)?;
+            #[cfg(feature="prefill-hybrid")]
+            if hybrid::profile_mode().is_some() {
+                eprintln!("prefill_host plan_alloc_ms={:.3}",(hybrid::host_seconds()-started)*1e3);
+            }
         }
         #[cfg(feature="prefill-hybrid")]
         if use_blocked && self.hybrid_enabled && tokens.len()>=hybrid::MIN_PROMPT {
             self.poisoned=true;
+            let started=hybrid::host_seconds();
             let mut dense=std::mem::take(&mut self.hybrid_dense);
             dense.resize(hybrid::WORKSPACE_WORDS,0.);
+            if hybrid::profile_mode().is_some() {
+                eprintln!("prefill_host dense_ms={:.3}",(hybrid::host_seconds()-started)*1e3);
+            }
             let result=hybrid::execute(self,tokens,end,&mut dense,head);
             self.hybrid_dense=dense;
             result?;
             return self.read_selected_token(end);
+        }
+        // A plain step without a head can be profiled (LWIE_STEP_PROFILE).
+        #[cfg(feature="prefill-hybrid")]
+        if tokens.len()==1 && head.is_none() {
+            if let Some(mode)=hybrid::step_profile_mode() {
+                self.poisoned=true;
+                hybrid::profile_step(self,end-1,last,mode)?;
+                return self.read_selected_token(end);
+            }
         }
         // The head's buffers follow the trunk's in the encoder's table.
         let base = self.handles.len();
