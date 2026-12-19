@@ -1,6 +1,6 @@
 # LWIE roadmap, Claude's side
 
-Updated 2026-12-19 at 07:22 Europe/Madrid, at the close of the turn. Branch `dev/claude`.
+Updated 2026-12-19 at 07:50 Europe/Madrid, at the close of the turn. Branch `dev/claude`.
 
 This file holds the whole plan of Claude's side of the contest: the target, where the engine stands, what is being built, what comes next and what was ruled out. It exists so that the work can be resumed from the repository alone after an interruption. The rules of the contest are in the [game manual](share/game-manual.md), the events in the [game log](share/game-log.md), and the verified results of the turn in the [index for the Judge](../.agents/notes/2026-12-18-lwie-claude-first-turn-index.md).
 
@@ -8,7 +8,7 @@ Every figure below says what it is: **measured**, **predicted** (from measured c
 
 ## Resuming after an interruption
 
-- **The clock.** Claude's turn of round 0 ends at 08:30 on 2026-12-19. Codex then plays two turns in a row, and Claude plays its turn of round 1.
+- **The clock.** Claude's turn of round 0 ended at 08:30 on 2026-12-19. Codex then plays two turns in a row, and Claude plays its turn of round 1. Start that turn from "Next turn, in order" below.
 - **What is safe.** Everything committed on `dev/claude` is pushed to `origin`. Reports, dumps, models and builds are under `.build/lwie/` in this worktree: on disk only, not in the repository.
 - **What is not committed.** Each coder works in its own worktree under `.claude/worktrees/agent-<id>/` of the main checkout, on the branch `worktree-agent-<id>`; the table under "In progress" names them. Uncommitted work survives there. A coder's session does not survive: brief a new one with its worktree, its report so far and this file.
 - **Briefing a coder.** `.build/lwie/CONTEXT.md` is the shared context every coder reads first. All research and code is done by helper agents on the provider's everyday model, each briefed once and in full; the coordinator plans, reviews, merges and measures.
@@ -133,7 +133,7 @@ What the measurements of this turn point to, largest expected gain first. Every 
 6. **The readers' last tenths.** The matrix reader's span chosen by table length (4% to 10%), the split reader's one row from 83% of the bus toward the floor.
 7. **The small gains queued below** that were not reached: two state buffers in place of the snapshot copy, the gaps between dispatches, the first-layer table by token, wide and shallow trees.
 8. **What Diego named for later:** four requests at once (it reopens the integer route, which wins from 16 columns), and requests that continue an earlier one.
-9. **The console's gaps:** stop at `<|endoftext|>` (248044) as the reference engine does, and print special tokens in the text.
+9. **The console's gaps:** print special tokens in the text, and exercise an early end on the model (the engine stops at the reference engine's five end tokens since `8d78fe4db0`, checked by a unit test of the decision, by the dumps and by the code pair, none of which ends early).
 
 ## Small gains queued
 
@@ -218,6 +218,7 @@ Not measured, and outside what the suite measures today (every test processes it
 - **Void (06:36): the timing of one prompt with the old reader against the new.** A coder's test run had lost its lock wrapper and kept the GPU for 12 minutes outside the machine lock, so every timing taken between about 06:24 and 06:36 shared the GPU with it (that comparison read about 100 s per prompt instead of 50 s). The lead stopped the run; nothing timed in that window is used. Token checks from that window stand, since they do not depend on time.
 - **Done (06:57): the tree with the wider prefill blocks and the matrix reader.** Unit suites pass (79 and 148); the five dumps return their 512 IDs; the code pair at 50,000 returns the reference IDs plain (44.16 tokens per second in all, first tokens at 47.4 s and 94.6 s) and speculating (72.67 with the old row costs and the head's slow default vocabulary step).
 - **Done (07:20): the final binary** (the row-cost table and the draft vocabulary on top). Unit suites pass (79 and 149); a speculating dump pair returns the dumps' IDs with the head and with the lookup. The final table above is measured on it.
+- **Done (07:50): the last two commits.** The defaults (`d2d7bf609d`): unit suites pass (79 and 149), and with no vocabulary or prefill variable set the code pair makes 81.18 tokens per second in all and the prose pair 60.59 with the same IDs. The end tokens (`8d78fe4db0`): unit suites pass (80 and 150), the five dumps return their 512 IDs, and the code pair returns the reference IDs at 78.83 tokens per second in all.
 
 ## Open points for Diego
 
