@@ -1637,6 +1637,46 @@ mod fp16_prefill_checks {
         }
     }
 
+    #[test]
+    #[ignore = "loads OmniCoder and requires exclusive GPU access"]
+    fn direct_half_activation_preserves_prefill_state_and_first_logits() {
+        let f = File::open(env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0")).unwrap();
+        let size = f.metadata().unwrap().len();
+        let mut reader = BufReader::new(f);
+        let tokenizer = crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut reader, size).unwrap()).unwrap();
+        let ids = crate::text::encode(&tokenizer, include_str!("../tests/fixtures/python_decode_3000.py")).unwrap().repeat(2);
+        let cases = [(2048, 0), (2081, 31), (4151, 62)];
+        let mut model = NativeModel::load(reader, size, cases.last().unwrap().0 + 4).unwrap();
+        model.set_fp16_prefill(true).unwrap();
+        env::set_var("LWIE_PREFILL_WIDTH", "2048");
+        for (n, expected) in cases {
+            let mut arm = |fused: bool| {
+                if fused { env::remove_var("LWIE_TEST_UNFUSED_HALF_ACTIVATE"); }
+                else { env::set_var("LWIE_TEST_UNFUSED_HALF_ACTIVATE", "1"); }
+                hybrid::FUSED_ACTIVATIONS.with(|count| count.set(0));
+                model.reset().unwrap();
+                let begin = std::time::Instant::now();
+                let first = model.greedy(&ids[..n]).unwrap();
+                let wall_ms = begin.elapsed().as_secs_f64() * 1e3;
+                let count = hybrid::FUSED_ACTIVATIONS.with(|count| count.get());
+                assert_eq!(count, if fused { expected } else { 0 }, "fused calls at {n}");
+                println!("P09_STATE n={n} fused={fused} calls={count} first={first} wall_ms={wall_ms:.3} allocated={}",
+                    model.metal_allocated_bytes());
+                (first, final_state(&mut model, n))
+            };
+            let (baseline_id, baseline) = arm(false);
+            let (fused_id, fused) = arm(true);
+            assert_eq!(baseline_id, fused_id);
+            for (control, candidate) in baseline.into_iter().zip(fused) {
+                assert_eq!(control.len(), candidate.len());
+                assert!(control.into_iter().zip(candidate).all(|(a, b)| a.to_bits() == b.to_bits()),
+                    "direct-half prefill state or logits changed at {n}");
+            }
+        }
+        env::remove_var("LWIE_TEST_UNFUSED_HALF_ACTIVATE");
+        env::remove_var("LWIE_PREFILL_WIDTH");
+    }
+
     /// The block products against today's per-query attention, both in the
     /// FP16 route, next to the difference the FP16 route already has against
     /// the strict hybrid route. LWIE_TEST_LONG_IDS may name a file of

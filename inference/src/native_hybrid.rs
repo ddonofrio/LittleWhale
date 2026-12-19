@@ -151,6 +151,10 @@ struct HybridEncoder<'a> {
     #[cfg(feature="prefill-fp16")]
     half_slots: Option<(Slice,Slice)>,
     #[cfg(feature="prefill-fp16")]
+    direct_half_activation: bool,
+    #[cfg(feature="prefill-fp16")]
+    half_activation_source: Option<Slice>,
+    #[cfg(feature="prefill-fp16")]
     attention: crate::attention_dispatch::PrefillAttention,
 }
 
@@ -349,10 +353,38 @@ impl HybridEncoder<'_> {
     }
 }
 
+#[cfg(feature="prefill-fp16")]
+const DIRECT_HALF_POSITIONS: u32 = 2048;
+
+#[cfg(all(test, feature="prefill-fp16"))]
+thread_local! {
+    pub(super) static FUSED_ACTIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Encoder for HybridEncoder<'_> {
     fn dispatch(&mut self,kernel:Kernel,groups:u32,threads:u32,bindings:&[Slice],
                 inline:Option<(usize,&[u8])>) -> io::Result<()> {
         self.observe(kernel, groups, inline)?;
+        #[cfg(feature="prefill-fp16")]
+        if let Some((_, x)) = self.half_slots {
+            if self.half_activation_source.is_some()
+                && !matches!(kernel, Kernel::PrefillPack | Kernel::PrefillTile | Kernel::PrefillTileWide)
+            {
+                return Err(io::Error::other("Expected down projection after direct half activation"));
+            }
+            // PrefillActivate's grid describes its live positions. A padded
+            // block has fewer than 32 live positions, so it cannot use this path.
+            if self.direct_half_activation && kernel == Kernel::PrefillActivate && threads == 128
+                && groups == DIRECT_HALF_POSITIONS * crate::qwen35::FFN as u32 / threads
+                && inline.is_none() && bindings.len() == 3
+            {
+                self.encoder()?.dispatch(Kernel::PrefillHalfActivate, groups, threads, &[bindings[0], bindings[1], x], None)?;
+                self.half_activation_source = Some(bindings[2]);
+                #[cfg(test)]
+                FUSED_ACTIVATIONS.with(|count| count.set(count.get() + 1));
+                return Ok(());
+            }
+        }
         if kernel==Kernel::PrefillPack {
             if let Some((_,params))=inline {
                 self.weight=Some((bindings[0],word(params,4)));
@@ -398,14 +430,25 @@ impl Encoder for HybridEncoder<'_> {
             if let Some(p)=inline {
                 let [m,k,n]=[word(p.1,0),word(p.1,1)*32,word(p.1,4)*32];
                 #[cfg(feature="prefill-fp16")]
+                let direct_half_input = if let Some(source) = self.half_activation_source.take() {
+                    if source != bindings[1] || k != crate::qwen35::FFN as u32 || m != crate::qwen35::WIDTH as u32
+                        || n != DIRECT_HALF_POSITIONS || word(p.1, 2) != k
+                    {
+                        return Err(io::Error::other("Invalid down projection for direct half activation"));
+                    }
+                    true
+                } else { false };
+                #[cfg(feature="prefill-fp16")]
                 if let Some((w,x))=self.half_slots.filter(|_|use_fp16(m,k,n)) {
                     let (source,layout)=self.weight.take().ok_or_else(||io::Error::other("Missing FP16 prefill weights"))?;
                     let param=|v:[u32;4]|v.map(u32::to_le_bytes).concat();
                     let xs=word(p.1,2);
                     self.observe_as(Kernel::PrefillHalfWeight,0,None,Some(Stage::StageWeights(m,k)))?;
                     self.encoder()?.dispatch(Kernel::PrefillHalfWeight,m*k/512,128,&[source,w],Some((2,&param([m,k/32,layout,0]))))?;
-                    self.observe_as(Kernel::PrefillHalfInput,0,None,Some(Stage::StageInputs(m,k)))?;
-                    self.encoder()?.dispatch(Kernel::PrefillHalfInput,n*k/512,128,&[bindings[1],x],Some((2,&param([k,xs,0,0]))))?;
+                    if !direct_half_input {
+                        self.observe_as(Kernel::PrefillHalfInput,0,None,Some(Stage::StageInputs(m,k)))?;
+                        self.encoder()?.dispatch(Kernel::PrefillHalfInput,n*k/512,128,&[bindings[1],x],Some((2,&param([k,xs,0,0]))))?;
+                    }
                     self.encoder()?.buffer_barrier()?;
                     let mut args=[0u8;20];
                     args.copy_from_slice(p.1);
@@ -471,6 +514,11 @@ pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]
         #[cfg(feature="prefill-fp16")]
         half_slots,
         #[cfg(feature="prefill-fp16")]
+        direct_half_activation: head.is_none()
+            && (!cfg!(test) || std::env::var_os("LWIE_TEST_UNFUSED_HALF_ACTIVATE").is_none()),
+        #[cfg(feature="prefill-fp16")]
+        half_activation_source: None,
+        #[cfg(feature="prefill-fp16")]
         attention:model.prefill_attention,
         interleaved_pack:false,
     };
@@ -503,6 +551,10 @@ pub(super) fn profile_step(model:&NativeModel,position:usize,token:u32,mode:Prof
         handles:&model.handles,weight:None,dense:&mut dense,
         #[cfg(feature="prefill-fp16")]
         half_slots:None,
+        #[cfg(feature="prefill-fp16")]
+        direct_half_activation: false,
+        #[cfg(feature="prefill-fp16")]
+        half_activation_source: None,
         #[cfg(feature="prefill-fp16")]
         attention:model.prefill_attention,
         interleaved_pack:false,

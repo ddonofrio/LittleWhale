@@ -56,6 +56,15 @@ kernel void lwie_prefill_half_input(device const float4 *x [[buffer(0)]],device 
     out[i]=half4(x[(i/k)*xs+i%k]);
 }
 
+// Same FP32 expression as lwie_prefill_activate, rounded once at the
+// store into the down projection's contiguous half input buffer.
+kernel void lwie_prefill_half_activate(device const float *gate [[buffer(0)]], device const float *up [[buffer(1)]],
+    device half *out [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    const float g = gate[i], t = exp(-abs(g));
+    const float activated = ((g >= 0 ? g : g * t) / (1 + t)) * up[i];
+    out[i] = half(activated);
+}
+
 // Each SIMD group owns two adjacent rows of one recurrent head. The
 // rows reuse query, key and gate loads but keep separate FP32 state.
 kernel void lwie_prefill_half_delta_two(device const float *qkv [[buffer(0)]],device const float2 *gates [[buffer(1)]],

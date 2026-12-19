@@ -228,6 +228,11 @@ This explicit option requires Metal TensorOps and up to 120 MiB of
 temporary projection buffers in addition to the hybrid workspace. See the
 [measured comparison](../.agents/notes/2026-12-18-lwie-prefill-fp16.md).
 
+On complete 2,048-position blocks without an attached prediction head,
+the feed-forward activation writes the FP16 input of the down projection
+directly. The arithmetic stays FP32 until that store. See the
+[activation checks](../.agents/notes/2026-12-19-lwie-direct-half-activation.md).
+
 The FP16 route also computes the prompt's attention as block products
 ([kernel](src/prefill_attention_block.metal)). A threadgroup takes eight
 positions of a block and the four query heads of one K/V head, reads each
