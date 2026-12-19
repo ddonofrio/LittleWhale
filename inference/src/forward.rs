@@ -3,7 +3,7 @@
 use std::io;
 
 use crate::{
-    attention_dispatch::{AttentionDispatch, AttentionPath, KvSharing},
+    attention_dispatch::{AttentionDispatch, AttentionPath, KvSharing, MatrixReader},
     ffn::{FfnDispatch, Weights as FfnWeights},
     metal::Encoder,
     model_bindings::{Bindings, BoundMixer},
@@ -50,6 +50,10 @@ impl DecodeDispatch {
     /// than one ID, or go back to the ID with `None`.
     #[cfg(feature = "sampling")]
     pub(crate) fn set_top(&mut self, k: Option<usize>) { self.top = k; }
+
+    pub(crate) fn set_matrix_reader(&mut self, policy: MatrixReader) -> io::Result<()> {
+        self.attention.set_matrix_reader(policy)
+    }
 
     /// The attention plan, for a pass that reads n rows with its arithmetic.
     #[cfg(feature = "speculative")]

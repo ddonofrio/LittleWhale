@@ -1,5 +1,5 @@
 use std::io;
-use lwie::attention_dispatch::{AttentionDispatch, AttentionPath, Encoder, Kernel, Slice, Weights, Workspace};
+use lwie::attention_dispatch::{AttentionDispatch, AttentionPath, Encoder, Kernel, MatrixReader, Slice, Weights, Workspace};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Call {
@@ -108,7 +108,8 @@ fn chunked_reader_launches_one_group_per_chunk_and_head_and_merges_past_one_chun
     use lwie::{attention_inputs::KV_FP16_ENABLED, metal::ATTENTION_CHUNK};
     let (weights, work) = fixture();
     let c = ATTENTION_CHUNK as usize;
-    let plan = AttentionDispatch::new(3 * c + 1, 1e-6).unwrap();
+    let mut plan = AttentionDispatch::new(3 * c + 1, 1e-6).unwrap();
+    plan.set_matrix_reader(MatrixReader::Off).unwrap();
     // The default reader runs the split kernels (bit-identical to the serial ones).
     let reader = if KV_FP16_ENABLED { Kernel::AttentionChunksSplitF16 } else { Kernel::AttentionChunksSplit };
     let partials = at(14, 1024);
@@ -144,7 +145,8 @@ fn chunked_rows_launch_every_row_chunk_and_head_of_the_block() {
     let (_, work) = fixture();
     let c = ATTENTION_CHUNK as usize;
     let capacity = 3000;
-    let plan = AttentionDispatch::new(capacity, 1e-6).unwrap();
+    let mut plan = AttentionDispatch::new(capacity, 1e-6).unwrap();
+    plan.set_matrix_reader(MatrixReader::Off).unwrap();
     // The default reader runs the split kernels (bit-identical to the serial ones).
     let reader = if KV_FP16_ENABLED { Kernel::AttentionChunksSplitF16 } else { Kernel::AttentionChunksSplit };
     let (queries, outputs, partials) = (buf(20), buf(21), at(14, 1024));
@@ -170,6 +172,100 @@ fn chunked_rows_launch_every_row_chunk_and_head_of_the_block() {
         assert!(plan.encode_chunked_rows(&mut log, &work, queries, outputs, start, rows).is_err(), "{start} {rows}");
     }
     assert!(log.0.is_empty());
+}
+
+#[test]
+fn matrix_reader_parses_and_requires_its_feature_and_the_fp16_cache() {
+    use lwie::attention_inputs::KV_FP16_ENABLED;
+    let supported = cfg!(feature = "attention-matrix") && KV_FP16_ENABLED;
+    assert_eq!("off".parse::<MatrixReader>().unwrap(), MatrixReader::Off);
+    assert_eq!("auto".parse::<MatrixReader>().unwrap(), MatrixReader::auto());
+    assert_eq!("always".parse::<MatrixReader>().unwrap().chunked_rows(0, 8), 0);
+    assert_eq!("from:100".parse::<MatrixReader>().unwrap().chunked_rows(96, 8), 3);
+    assert_eq!("from:100".parse::<MatrixReader>().unwrap().chunked_rows(99, 1), 0);
+    // auto and lanes: leave one-row launches to the chunked reader.
+    assert_eq!("lanes:100".parse::<MatrixReader>().unwrap().chunked_rows(96, 8), 3);
+    assert_eq!("lanes:100".parse::<MatrixReader>().unwrap().chunked_rows(99, 1), 1);
+    assert_eq!("lanes:100".parse::<MatrixReader>().unwrap().chunked_rows(99, 2), 0);
+    assert_eq!(MatrixReader::auto().chunked_rows(1 << 20, 1), 1);
+    assert_eq!(MatrixReader::auto().chunked_rows(1 << 20, 2), 0);
+    for bad in ["from:0", "from:", "lanes:0", "lanes:", "on", "chunked"] {
+        assert!(bad.parse::<MatrixReader>().is_err(), "{bad}");
+    }
+    assert_eq!(MatrixReader::default(), if supported { MatrixReader::auto() } else { MatrixReader::Off });
+    let mut plan = AttentionDispatch::new(8, 1e-6).unwrap();
+    assert_eq!(plan.set_matrix_reader(MatrixReader::auto()).is_ok(), supported);
+    assert!(plan.set_matrix_reader(MatrixReader::Off).is_ok());
+}
+
+/// Each row takes the reader its own visible length selects: a lane that
+/// crosses the threshold launches its first rows on the chunked reader and
+/// the rest, with their queries and outputs offset by row, on the matrix
+/// reader, one group per span and K/V head, merged once a row spans more
+/// than one span.
+#[cfg(feature = "attention-matrix")]
+#[test]
+fn matrix_rows_take_the_reader_of_their_own_length() {
+    use lwie::{attention_dispatch::{attention_spans, matrix_kernel}, metal::ATTENTION_SPAN};
+    let (_, work) = fixture();
+    let s = ATTENTION_SPAN as usize;
+    let capacity = 3 * s + 64;
+    let mut plan = AttentionDispatch::new(capacity, 1e-6).unwrap();
+    let from = s + 3;
+    plan.set_matrix_reader(format!("from:{from}").parse().unwrap()).unwrap();
+    let mut chunked_only = AttentionDispatch::new(capacity, 1e-6).unwrap();
+    chunked_only.set_matrix_reader(MatrixReader::Off).unwrap();
+    let (queries, outputs, partials) = (buf(20), buf(21), at(14, 1024));
+    assert_eq!(matrix_kernel(1), Kernel::AttentionMatrix8);
+    assert_eq!(matrix_kernel(2), Kernel::AttentionMatrix8);
+    assert_eq!(matrix_kernel(3), Kernel::AttentionMatrix16);
+    assert_eq!(matrix_kernel(4), Kernel::AttentionMatrix16);
+    assert_eq!(matrix_kernel(8), Kernel::AttentionMatrix32);
+    assert_eq!((attention_spans(1), attention_spans(s as u32), attention_spans(s as u32 + 1)), (1, 1, 2));
+    // (start, rows): all chunked, crossing (rows 0..3 chunked), all matrix, deep.
+    for (start, rows) in [(10, 4), (s - 2, 8), (s + 2, 1), (s + 2, 4), (3 * s - 8, 8), (from - 1, 2)] {
+        let mut log = Log::default();
+        plan.encode_chunked_rows(&mut log, &work, queries, outputs, start, rows).unwrap();
+        let chunked = (from).saturating_sub(start + 1).min(rows);
+        // The chunked rows launch exactly as a plan without the matrix reader launches them.
+        let mut expected = Log::default();
+        if chunked > 0 {
+            chunked_only.encode_chunked_rows(&mut expected, &work, queries, outputs, start, chunked).unwrap();
+        }
+        let mut expected = expected.0;
+        if chunked < rows {
+            let (first, n) = (start + chunked, rows - chunked);
+            let spans = attention_spans((first + n) as u32);
+            let (q, o) = (at(20, chunked * 32768), at(21, chunked * 16384));
+            let params = [((first + 1) as u32).to_le_bytes(), (n as u32).to_le_bytes()].concat();
+            expected.push(Call::Dispatch(matrix_kernel(n), spans * 4, 128,
+                vec![q, at(9, 256), at(10, 512), o, partials], Some((5, params.clone()))));
+            if spans > 1 {
+                expected.push(Call::Barrier);
+                expected.push(Call::Dispatch(Kernel::AttentionMatrixMerge, n as u32 * 16, 64,
+                    vec![q, partials, o], Some((3, params))));
+            }
+            expected.push(Call::Barrier);
+        }
+        assert_eq!(log.0, expected, "start {start}, rows {rows}");
+    }
+    // auto (lanes:2048): a one-row launch stays on the chunked reader, a lane of two goes to the matrix reader.
+    let deep = AttentionDispatch::new(4096, 1e-6).unwrap();
+    let (mut one, mut reference) = (Log::default(), Log::default());
+    deep.encode_chunked_rows(&mut one, &work, queries, outputs, 3000, 1).unwrap();
+    let mut off = AttentionDispatch::new(4096, 1e-6).unwrap();
+    off.set_matrix_reader(MatrixReader::Off).unwrap();
+    off.encode_chunked_rows(&mut reference, &work, queries, outputs, 3000, 1).unwrap();
+    assert_eq!(one.0, reference.0);
+    let mut two = Log::default();
+    deep.encode_chunked_rows(&mut two, &work, queries, outputs, 3000, 2).unwrap();
+    assert!(matches!(two.0[0], Call::Dispatch(Kernel::AttentionMatrix8, ..)));
+    // Every row on the matrix reader from position 0.
+    plan.set_matrix_reader(MatrixReader::From(std::num::NonZeroU32::MIN)).unwrap();
+    let mut log = Log::default();
+    plan.encode_chunked_rows(&mut log, &work, queries, outputs, 0, 2).unwrap();
+    assert!(matches!(log.0[0], Call::Dispatch(Kernel::AttentionMatrix8, 4, 128, ..)));
+    assert_eq!(log.0.len(), 2);
 }
 
 #[test]

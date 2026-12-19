@@ -91,6 +91,81 @@ impl std::str::FromStr for AttentionPath {
     }
 }
 
+/// Where the matrix reader (`attention-matrix`) takes over from the chunked
+/// reader. The choice is made per query row from the positions that row sees.
+/// A launch of one row (a plain step) keeps the chunked reader under `Lanes`,
+/// which is as fast there and keeps plain generation bit for bit as it was;
+/// a lane of two rows or more is where the matrix reader gains.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MatrixReader {
+    Off,
+    /// Rows of launches of two rows or more that see at least this many positions.
+    Lanes(std::num::NonZeroU32),
+    /// Rows that see at least this many positions, in launches of any width.
+    From(std::num::NonZeroU32),
+}
+
+impl MatrixReader {
+    /// Measured crossing: from this table length on the matrix reader is
+    /// faster than the chunked one for every lane width from 1 to 8.
+    pub const DEFAULT_FROM: u32 = 2048;
+
+    pub fn auto() -> Self {
+        Self::Lanes(std::num::NonZeroU32::new(Self::DEFAULT_FROM).unwrap())
+    }
+
+    /// Rows of a lane at `start..start + rows` that the chunked reader takes;
+    /// the rest go to the matrix reader.
+    pub fn chunked_rows(self, start: usize, rows: usize) -> usize {
+        match self {
+            Self::Off => rows,
+            Self::Lanes(_) if rows < 2 => rows,
+            Self::Lanes(from) | Self::From(from) => (from.get() as usize).saturating_sub(start + 1).min(rows),
+        }
+    }
+}
+
+impl Default for MatrixReader {
+    fn default() -> Self {
+        if cfg!(feature = "attention-matrix") && KV_FP16_ENABLED { Self::auto() } else { Self::Off }
+    }
+}
+
+impl std::str::FromStr for MatrixReader {
+    type Err = io::Error;
+
+    fn from_str(value: &str) -> io::Result<Self> {
+        match value {
+            "off" => Ok(Self::Off),
+            "always" => Ok(Self::From(std::num::NonZeroU32::MIN)),
+            "auto" => Ok(Self::auto()),
+            _ if value.starts_with("lanes:") => value["lanes:".len()..].parse().ok().map(Self::Lanes)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,
+                    "LWIE_ATTENTION_MATRIX must be off, always, auto, lanes:<positive table length>, or from:<positive table length>")),
+            _ => value.strip_prefix("from:").and_then(|n| n.parse().ok()).map(Self::From)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,
+                    "LWIE_ATTENTION_MATRIX must be off, always, auto, lanes:<positive table length>, or from:<positive table length>")),
+        }
+    }
+}
+
+/// Spans of the matrix reader covering `tokens` visible positions; span s
+/// starts at ATTENTION_SPAN * s.
+pub const fn attention_spans(tokens: u32) -> u32 {
+    tokens.div_ceil(crate::metal::ATTENTION_SPAN)
+}
+
+/// The matrix reader's kernel for a lane of `rows` positions: 4 query rows
+/// per position, padded to 8, 16 or 32.
+#[cfg(feature = "attention-matrix")]
+pub fn matrix_kernel(rows: usize) -> Kernel {
+    match rows {
+        0..=2 => Kernel::AttentionMatrix8,
+        3..=4 => Kernel::AttentionMatrix16,
+        _ => Kernel::AttentionMatrix32,
+    }
+}
+
 /// Select the FP16 prefill's attention, by the number of keys the block's
 /// last position sees. `Query` runs today's kernels, where each query walks
 /// its whole prefix; `Block` computes a block of positions as two matrix
@@ -248,6 +323,7 @@ pub struct AttentionDispatch {
     path: AttentionPath,
     #[cfg_attr(not(feature = "attention-chunked"), allow(dead_code))]
     reader: ChunkedReader,
+    matrix: MatrixReader,
 }
 
 impl AttentionDispatch {
@@ -265,6 +341,7 @@ impl AttentionDispatch {
             kv_sharing: KvSharing::default(),
             path: AttentionPath::default(),
             reader: ChunkedReader::from_env()?,
+            matrix: MatrixReader::default(),
         })
     }
 
@@ -281,6 +358,18 @@ impl AttentionDispatch {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "Chunked attention requires the attention-chunked Cargo feature"));
         }
         self.path = path;
+        Ok(())
+    }
+
+    /// Choose where the matrix reader replaces the chunked one, for
+    /// subsequent launches. Anything but `Off` needs the attention-matrix
+    /// feature and the FP16 cache.
+    pub fn set_matrix_reader(&mut self, policy: MatrixReader) -> io::Result<()> {
+        if policy != MatrixReader::Off && !(cfg!(feature = "attention-matrix") && KV_FP16_ENABLED) {
+            return Err(io::Error::new(io::ErrorKind::Unsupported,
+                "The matrix attention reader requires the attention-matrix Cargo feature and the FP16 cache"));
+        }
+        self.matrix = policy;
         Ok(())
     }
 
@@ -373,6 +462,10 @@ impl AttentionDispatch {
     /// prefill's `mixed` plane. Each row is bit-identical to a one-row call at
     /// its position over the same cache. A trailing buffer barrier is encoded.
     /// Queries and outputs must not overlap the partials or each other.
+    ///
+    /// With `attention-matrix`, the rows that `MatrixReader` assigns to the
+    /// matrix reader (those that see at least its threshold of positions) are
+    /// launched there, the others on the chunked reader, one launch each.
     #[cfg(feature = "attention-chunked")]
     pub fn encode_chunked_rows(
         &self, encoder: &mut impl Encoder, work: &Workspace, queries: Slice, outputs: Slice,
@@ -381,7 +474,55 @@ impl AttentionDispatch {
         if rows == 0 || rows > ATTENTION_MAX_ROWS {
             return Err(invalid_range());
         }
-        let last = start.checked_add(rows).filter(|&end| end <= self.capacity).ok_or_else(invalid_range)?;
+        start.checked_add(rows).filter(|&end| end <= self.capacity).ok_or_else(invalid_range)?;
+        let chunked = self.matrix.chunked_rows(start, rows);
+        if chunked > 0 {
+            self.encode_chunks(encoder, work, queries, outputs, start, chunked)?;
+        }
+        if chunked < rows {
+            #[cfg(feature = "attention-matrix")]
+            return self.encode_matrix(encoder, work, queries.at(chunked * 8192 * 4)?, outputs.at(chunked * 4096 * 4)?,
+                start + chunked, rows - chunked);
+            #[cfg(not(feature = "attention-matrix"))]
+            unreachable!("MatrixReader is Off without attention-matrix");
+        }
+        Ok(())
+    }
+
+    /// The matrix reader for `rows` rows at `start..start + rows`, with the
+    /// buffers and preconditions of `encode_chunked_rows` (FP16 cache): kernel
+    /// A over every span of the last row's table and K/V head, then, when a
+    /// row spans more than one span, the merge.
+    #[cfg(feature = "attention-matrix")]
+    fn encode_matrix(
+        &self, encoder: &mut impl Encoder, work: &Workspace, queries: Slice, outputs: Slice,
+        start: usize, rows: usize,
+    ) -> io::Result<()> {
+        let tokens = u32::try_from(start + 1).map_err(|_| invalid_range())?;
+        let end = u32::try_from(start + rows).map_err(|_| invalid_range())?;
+        let mut params = [0_u8; 8];
+        params[..4].copy_from_slice(&tokens.to_le_bytes());
+        params[4..].copy_from_slice(&(rows as u32).to_le_bytes());
+        encoder.dispatch(
+            matrix_kernel(rows), attention_spans(end) * 4, 128,
+            &[queries, work.key_cache, work.value_cache, outputs, work.partials],
+            Some((5, &params)),
+        )?;
+        if attention_spans(end) > 1 {
+            encoder.buffer_barrier()?;
+            encoder.dispatch(Kernel::AttentionMatrixMerge, rows as u32 * 16, 64, &[queries, work.partials, outputs],
+                Some((3, &params)))?;
+        }
+        encoder.buffer_barrier()
+    }
+
+    /// The chunked reader for `rows` rows at `start..start + rows`.
+    #[cfg(feature = "attention-chunked")]
+    fn encode_chunks(
+        &self, encoder: &mut impl Encoder, work: &Workspace, queries: Slice, outputs: Slice,
+        start: usize, rows: usize,
+    ) -> io::Result<()> {
+        let last = start + rows;
         let tokens = u32::try_from(start + 1).map_err(|_| invalid_range())?;
         let end = u32::try_from(last).map_err(|_| invalid_range())?;
         let mut params = [0_u8; 8];

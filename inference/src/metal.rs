@@ -78,6 +78,15 @@ pub const DELTA_OUTPUT_THREADS_PER_GROUP: u32 = 32;
 pub const ATTENTION_CHUNK: u32 = 64;
 /// Floats per chunk partial: 256 unnormalized outputs, maximum, sum, padding.
 pub const ATTENTION_RECORD_FLOATS: usize = 260;
+/// Positions per span of the matrix attention reader (`attention-matrix`):
+/// one threadgroup per span and K/V head, spans at the absolute positions
+/// ATTENTION_SPAN * s. A multiple of 64; the Metal source receives it as
+/// `LWIE_ATTENTION_SPAN`.
+pub const ATTENTION_SPAN: u32 = 512;
+/// Whether the matrix reader carries each softmax weight as two FP16 numbers
+/// (hi + lo) instead of one; the Metal source receives it as
+/// `LWIE_ATTENTION_MATRIX_SPLIT`.
+pub const ATTENTION_MATRIX_SPLIT: bool = false;
 
 /// The FP16 prefill's block attention: positions per threadgroup (each with
 /// the four query heads of one K/V head) and keys per chunk. The Metal source
@@ -188,6 +197,16 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     AttentionChunksSplitF16,
     #[cfg(feature = "attention-chunked")]
     AttentionMergeSplit,
+    /// The matrix reader's span kernel for 8, 16 or 32 query rows (up to 2,
+    /// 4 or 8 positions), and its merge.
+    #[cfg(feature = "attention-matrix")]
+    AttentionMatrix8,
+    #[cfg(feature = "attention-matrix")]
+    AttentionMatrix16,
+    #[cfg(feature = "attention-matrix")]
+    AttentionMatrix32,
+    #[cfg(feature = "attention-matrix")]
+    AttentionMatrixMerge,
     #[cfg(feature = "speculative")]
     Spec(SpecLayout, SpecWidth),
     #[cfg(feature = "speculative")]

@@ -1,6 +1,6 @@
 use std::{io, process::ExitCode};
 
-const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,... | --ids-file PATH) [--max-tokens N]\n       lwie MODEL.gguf --tokenize-file PATH (prints the IDs of a text file)\n       lwie MODEL.gguf PROMPT PROMPT [--max-tokens N]   (with sequences: two prompts, each a --text/--word/--ids/--ids-file pair, generated together)\nEnvironment: LWIE_CAPACITY=N context positions to allocate (default: the prompt and the continuation; 2048 interactive)\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy LWIE_CHUNKED_READER=auto|serial|split\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with prefill-fp16): LWIE_PREFILL_ATTENTION=auto|auto:N|block|query\nEnvironment (with speculative): LWIE_SPECULATE=lookup|mtp|off\nEnvironment (with mtp): LWIE_MTP_GGUF=HEAD.gguf LWIE_MTP_DRAFT=1..8 LWIE_MTP_VOCAB=exact|rows:N|high|high:N[,...] LWIE_MTP_START=prompt|generated LWIE_MTP_CATCH_UP=lazy|eager LWIE_MTP_PREFILL=feed|empty\nWith sampling: --chat REQUEST.json (an OpenAI-style request: system and user messages, tools, enable_thinking); LWIE_SAMPLING=recommended[,seed=N]|greedy|temp=T,top_k=K,top_p=P,min_p=M,presence=X,frequency=X,repeat=X,last_n=N,seed=N";
+const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,... | --ids-file PATH) [--max-tokens N]\n       lwie MODEL.gguf --tokenize-file PATH (prints the IDs of a text file)\n       lwie MODEL.gguf PROMPT PROMPT [--max-tokens N]   (with sequences: two prompts, each a --text/--word/--ids/--ids-file pair, generated together)\nEnvironment: LWIE_CAPACITY=N context positions to allocate (default: the prompt and the continuation; 2048 interactive)\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy LWIE_CHUNKED_READER=auto|serial|split\nEnvironment (with attention-matrix): LWIE_ATTENTION_MATRIX=auto|always|off|lanes:N|from:N\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with prefill-fp16): LWIE_PREFILL_ATTENTION=auto|auto:N|block|query\nEnvironment (with speculative): LWIE_SPECULATE=lookup|mtp|off\nEnvironment (with mtp): LWIE_MTP_GGUF=HEAD.gguf LWIE_MTP_DRAFT=1..8 LWIE_MTP_VOCAB=exact|rows:N|high|high:N[,...] LWIE_MTP_START=prompt|generated LWIE_MTP_CATCH_UP=lazy|eager LWIE_MTP_PREFILL=feed|empty\nWith sampling: --chat REQUEST.json (an OpenAI-style request: system and user messages, tools, enable_thinking); LWIE_SAMPLING=recommended[,seed=N]|greedy|temp=T,top_k=K,top_p=P,min_p=M,presence=X,frequency=X,repeat=X,last_n=N,seed=N";
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use apple::run;
@@ -9,7 +9,7 @@ use apple::run;
 mod apple {
     use super::*;
     use std::{env, fs::File, io::{BufReader, Write}, time::Instant};
-    use lwie::{attention_dispatch::{AttentionPath, KvSharing, PrefillAttention}, bpe::ByteBpe, native_model::NativeModel, text};
+    use lwie::{attention_dispatch::{AttentionPath, KvSharing, MatrixReader, PrefillAttention}, bpe::ByteBpe, native_model::NativeModel, text};
 
     fn invalid() -> io::Error { io::Error::new(io::ErrorKind::InvalidInput, USAGE) }
 
@@ -167,6 +167,7 @@ mod apple {
         let capacity = super::capacity(needed, requested)?;
         let mut model = NativeModel::load_sequences(reader, len, capacity, 2)?;
         if let Ok(raw) = env::var("LWIE_KV_SHARING") { model.set_kv_sharing(raw.parse::<KvSharing>()?)?; }
+        if let Ok(raw) = env::var("LWIE_ATTENTION_MATRIX") { model.set_matrix_reader(raw.parse::<MatrixReader>()?)?; }
         // Every step then reads attention with the pass's arithmetic.
         model.enable_speculation()?;
         model.set_blocked_prefill(blocked)?;
@@ -271,6 +272,11 @@ mod apple {
             Err(env::VarError::NotPresent) => None,
             Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
         };
+        let matrix_reader = match env::var("LWIE_ATTENTION_MATRIX") {
+            Ok(raw) => Some(raw.parse::<MatrixReader>()?),
+            Err(env::VarError::NotPresent) => None,
+            Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
+        };
         let requested_capacity = match env::var("LWIE_CAPACITY") {
             Ok(raw) => Some(raw.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(|| io::Error::new(
                 io::ErrorKind::InvalidInput, "LWIE_CAPACITY must be a positive number of positions"))?),
@@ -361,6 +367,7 @@ mod apple {
             let mut model = NativeModel::load(reader, len, capacity)?;
             println!("context_capacity={capacity}");
             if let Some(policy) = kv_sharing { model.set_kv_sharing(policy)?; }
+            if let Some(policy) = matrix_reader { model.set_matrix_reader(policy)?; }
             #[cfg(feature = "speculative")]
             if speculate {
                 model.enable_speculation()?;
@@ -400,6 +407,7 @@ mod apple {
         } else {
             let mut model = NativeModel::load(reader, len, requested_capacity.unwrap_or(2048))?;
             if let Some(policy) = kv_sharing { model.set_kv_sharing(policy)?; }
+            if let Some(policy) = matrix_reader { model.set_matrix_reader(policy)?; }
             if let Some(path) = attention_path { model.set_attention_path(path)?; }
             model.set_blocked_prefill(blocked_prefill)?;
             model.set_hybrid_prefill(hybrid_prefill)?;

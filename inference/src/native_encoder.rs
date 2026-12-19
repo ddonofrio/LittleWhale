@@ -273,6 +273,9 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::PrefillHalfWeight | Kernel::PrefillHalfProjection | Kernel::PrefillHalfInput | Kernel::PrefillHalfTile64 | Kernel::PrefillHalfTile128x32 | Kernel::PrefillHalfDeltaTwo
             | Kernel::PrefillAttentionBlock | Kernel::PrefillAttentionBlockHalf =>
             unreachable!("FP16 prefill uses a separate Metal library"),
+        #[cfg(feature = "attention-matrix")]
+        Kernel::AttentionMatrix8 | Kernel::AttentionMatrix16 | Kernel::AttentionMatrix32 | Kernel::AttentionMatrixMerge =>
+            unreachable!("The matrix attention reader uses a separate Metal library"),
         #[cfg(feature = "vocab-prune")]
         Kernel::VocabNorm => VOCAB_PIPELINE_BASE,
         #[cfg(feature = "vocab-prune")]
@@ -448,6 +451,14 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         Kernel::AttentionChunksSplitF16 => "lwie_attention_chunks_split_f16",
         #[cfg(feature = "attention-chunked")]
         Kernel::AttentionMergeSplit => "lwie_attention_merge_split",
+        #[cfg(feature = "attention-matrix")]
+        Kernel::AttentionMatrix8 => MATRIX_ENTRIES[0],
+        #[cfg(feature = "attention-matrix")]
+        Kernel::AttentionMatrix16 => MATRIX_ENTRIES[1],
+        #[cfg(feature = "attention-matrix")]
+        Kernel::AttentionMatrix32 => MATRIX_ENTRIES[2],
+        #[cfg(feature = "attention-matrix")]
+        Kernel::AttentionMatrixMerge => MATRIX_ENTRIES[3],
         #[cfg(feature = "speculative")]
         Kernel::Spec(layout, width) => metal::SPEC_ENTRIES[layout.index()][width.index()],
         #[cfg(feature = "speculative")]
@@ -481,6 +492,23 @@ impl Drop for OwnedMetal {
     }
 }
 
+/// Entry points of the matrix attention reader's library, in `Pipelines::matrix` order.
+#[cfg(feature = "attention-matrix")]
+const MATRIX_ENTRIES: [&str; 4] = [
+    "lwie_attention_matrix_8", "lwie_attention_matrix_16", "lwie_attention_matrix_32", "lwie_attention_matrix_merge",
+];
+
+#[cfg(feature = "attention-matrix")]
+fn matrix_index(kernel: Kernel) -> Option<usize> {
+    match kernel {
+        Kernel::AttentionMatrix8 => Some(0),
+        Kernel::AttentionMatrix16 => Some(1),
+        Kernel::AttentionMatrix32 => Some(2),
+        Kernel::AttentionMatrixMerge => Some(3),
+        _ => None,
+    }
+}
+
 /// The kernels of the FP16 prefill's TensorOps library, with their threadgroup widths.
 #[cfg(feature="prefill-fp16")]
 const HALF_ENTRIES: [(Kernel,u32);8] = [
@@ -491,6 +519,10 @@ const HALF_ENTRIES: [(Kernel,u32);8] = [
 
 pub(crate) struct Pipelines {
     states: [OwnedMetal; PIPELINE_SPECS.len()],
+    /// The matrix attention reader: Metal tensor operations, compiled in a
+    /// library of its own so that the baseline library does not depend on them.
+    #[cfg(feature = "attention-matrix")]
+    matrix: [OwnedMetal; 4],
     #[cfg(feature="prefill-fp16")]
     half: Option<[OwnedMetal;HALF_ENTRIES.len()]>,
     #[cfg(feature="prefill-fp16")]
@@ -543,11 +575,36 @@ impl Pipelines {
         }
         Ok(Self {
             states,
+            #[cfg(feature = "attention-matrix")]
+            matrix: unsafe { Self::compile_matrix(device)? },
             #[cfg(feature="prefill-fp16")]
             half: None,
             #[cfg(feature="prefill-fp16")]
             half_checked:false,
         })
+    }
+
+    /// # Safety
+    /// The caller must pass a live MTLDevice for the duration of this call.
+    #[cfg(feature = "attention-matrix")]
+    unsafe fn compile_matrix(device: *const c_void) -> io::Result<[OwnedMetal; 4]> {
+        let source = format!("#define LWIE_ATTENTION_SPAN {}\n#define LWIE_ATTENTION_MATRIX_SPLIT {}\n{}",
+            metal::ATTENTION_SPAN, u32::from(metal::ATTENTION_MATRIX_SPLIT), include_str!("attention_matrix.metal"));
+        let mut error = [0_u8; 1024];
+        let library = OwnedMetal(unsafe {
+            lwie_metal_library(device, source.as_ptr(), source.len(), error.as_mut_ptr(), error.len())
+        });
+        if library.0.is_null() { return Err(setup_error("Matrix attention library", &error)); }
+        let mut result = std::array::from_fn(|_| OwnedMetal(ptr::null()));
+        for (i, name) in MATRIX_ENTRIES.iter().enumerate() {
+            let threads = if i == 3 { 64 } else { 128 };
+            let handle = unsafe {
+                lwie_metal_pipeline(device, library.0, name.as_ptr(), name.len(), threads, error.as_mut_ptr(), error.len())
+            };
+            if handle.is_null() { return Err(setup_error(name, &error)); }
+            result[i] = OwnedMetal(handle);
+        }
+        Ok(result)
     }
 
     #[cfg(feature="prefill-fp16")]
@@ -584,6 +641,8 @@ impl Pipelines {
     pub(crate) fn supports_half_prefill(&self)->bool { self.half.is_some() }
 
     fn get(&self, kernel: Kernel) -> *const c_void {
+        #[cfg(feature = "attention-matrix")]
+        if let Some(i) = matrix_index(kernel) { return self.matrix[i].0; }
         #[cfg(feature="prefill-fp16")]
         if let Some(i)=HALF_ENTRIES.iter().position(|&(k,_)|k==kernel) {
             return self.half.as_ref().map_or(ptr::null(),|p|p[i].0);
@@ -777,6 +836,23 @@ mod pipeline_table {
             assert!(index < PIPELINE_SPECS.len(), "{kernel:?} resolves past the table");
             assert_eq!(PIPELINE_SPECS[index].0, entry(kernel), "{kernel:?}");
         }
+    }
+
+    #[cfg(feature = "attention-matrix")]
+    #[test]
+    fn matrix_kernels_resolve_to_their_own_library_entries() {
+        let kernels = [Kernel::AttentionMatrix8, Kernel::AttentionMatrix16, Kernel::AttentionMatrix32,
+            Kernel::AttentionMatrixMerge];
+        let source = include_str!("attention_matrix.metal");
+        for (i, kernel) in kernels.into_iter().enumerate() {
+            assert_eq!(matrix_index(kernel), Some(i));
+            assert_eq!(entry(kernel), MATRIX_ENTRIES[i]);
+        }
+        for rows in [8, 16, 32] {
+            assert!(source.contains(&format!("LWIE_ATTENTION_MATRIX({rows})")), "{rows}");
+        }
+        assert!(source.contains("kernel void lwie_attention_matrix_merge("));
+        assert_eq!(matrix_index(Kernel::AttentionMerge), None);
     }
 
     #[test]

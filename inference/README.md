@@ -201,6 +201,22 @@ The reader runs as split kernels by default: the same floating-point operations 
 
 The same kernels also take up to eight query rows at consecutive positions in one launch, for a speculative pass. `AttentionDispatch::encode_chunked_rows` reads them from the blocked prefill's `qkv` plane and writes its `mixed` plane. Each row sees the cache up to its own position, and its output is bit-identical to a one-row launch at that position. Generation still launches one row. A build with `speculative` sizes the chunk partials for eight rows, about 6.2 MiB at 3,100 positions. See the [multi-row measurements](../.agents/notes/2026-12-18-lwie-chunked-attention-rows.md).
 
+### Optional matrix attention reader
+
+Add `attention-matrix` (it implies `attention-chunked` and `kv-fp16`) to read long FP16 caches during generation with the [matrix kernels](src/attention_matrix.metal), on the GPU's matrix hardware (Metal tensor operations, compiled into a library of their own when the model loads). The table is split into spans of 512 positions at fixed absolute positions; one threadgroup reads one span of one K/V head once for every query row of the launch (four per position, padded to 8, 16 or 32 rows), computes the scores of each 64 keys as one matrix product, updates each row's softmax, and adds the weighted values as a second product. A second dispatch merges the spans in order and applies the output gate. The queries and the softmax weights are rounded to FP16 for the products, which accumulate in FP32: against a Float64 reference the error is up to 1.5e-3 of the head's largest output (the chunked reader's is 2e-6), and the engine still returns the dumps' tokens and the reference engine's at 50,000 tokens. At 50,000 positions one layer takes 0.81 to 1.05 ms for 1 to 8 rows against 1.37 to 5.40 ms with the serial chunked kernels.
+
+By default a launch of two rows or more (a speculative pass) sends each row that sees at least 2,048 positions to the matrix reader, where it is faster at every row count, and the other rows to the chunked reader; a lane that crosses the threshold launches its first rows on one reader and the rest on the other. A launch of one row (a plain step) stays on the chunked reader, whose split kernels are as fast for one row (0.82 against 0.81 ms per layer at 50,000 positions) and keep plain generation bit for bit as it was; for 2, 4 and 8 rows they take 1.07, 1.82 and 3.11 ms against 0.82, 0.86 and 1.05. Set `LWIE_ATTENTION_MATRIX` when launching the console:
+
+| Value | Selection |
+| --- | --- |
+| `auto` | Default in an `attention-matrix` build: `lanes:2048`. |
+| `lanes:N` | Rows that see N positions or more, in launches of two rows or more. |
+| `from:N` | Rows that see N positions or more, one-row launches included. |
+| `always` | Every row. |
+| `off` | No row: the chunked reader everywhere. |
+
+A row's result does not depend on the other rows of its launch, but the kernel for 8, 16 and 32 rows can differ in the last bits, so a speculative pass is no longer bit-identical to plain steps where the matrix reader runs. The fixture [attention_matrix_metal.swift](tests/attention_matrix_metal.swift) checks the kernels against Float64 and the chunked reader, and [attention_matrix_timing_metal.swift](tests/attention_matrix_timing_metal.swift) times both readers per layer; build each with `swiftc -O` and run it with `inference/src`. The ignored test `attention_matrix_dumps_and_step_times` checks the dumps with the reader forced on and times steps and passes. See the [matrix reader measurements](../.agents/notes/2026-12-19-lwie-matrix-attention-reader.md).
+
 ### Optional FP16 prefill on M5 Pro
 
 Build with `prefill-fp16` (includes `prefill-hybrid`) and select
@@ -314,7 +330,9 @@ one.
 
 Every step of a speculative session uses the attention arithmetic of the
 pass: the chunked reader in a build with `attention-chunked`, the legacy one
-otherwise; `LWIE_ATTENTION` is ignored. The pass needs about 70 MiB of
+otherwise; `LWIE_ATTENTION` is ignored. With `attention-matrix`, rows of a pass
+past its threshold take the matrix reader while plain steps keep the chunked
+one; there a pass matches plain steps to rounding, not bit for bit. The pass needs about 70 MiB of
 scratch and the session `MAX_WIDTH` extra context slots. [The real-model
 checks](src/speculate_check.rs) compare a pass and every rollback with plain
 steps (tokens, logits, recurrent state, history and K/V, bit for bit) and

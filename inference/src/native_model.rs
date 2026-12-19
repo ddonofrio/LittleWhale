@@ -3,7 +3,7 @@
 
 use std::{ffi::c_void, mem::size_of, io::{self, Read, Seek, SeekFrom}, ptr, slice};
 use crate::{
-    attention_dispatch::{AttentionPath, KvSharing},
+    attention_dispatch::{AttentionPath, KvSharing, MatrixReader},
     attention_inputs::text_rotation,
     forward::DecodeDispatch,
     gguf,
@@ -213,6 +213,13 @@ impl NativeModel {
     /// Change the attention cache reader for subsequent tokens without resetting state.
     pub fn set_kv_sharing(&mut self, policy: KvSharing) -> io::Result<()> {
         self.dispatch.set_kv_sharing(policy)
+    }
+
+    /// Choose from which table length the matrix attention reader replaces
+    /// the chunked one, per query row, for subsequent tokens and passes.
+    /// Anything but `Off` needs the attention-matrix feature.
+    pub fn set_matrix_reader(&mut self, policy: MatrixReader) -> io::Result<()> {
+        self.dispatch.set_matrix_reader(policy)
     }
 
     /// Choose the chunked or legacy attention reader for subsequent tokens
@@ -718,6 +725,10 @@ mod spec_q8_check;
 #[cfg(all(test, feature = "speculative"))]
 #[path = "speculate_check.rs"]
 mod speculate_check;
+
+#[cfg(all(test, feature = "attention-matrix", feature = "speculative"))]
+#[path = "attention_matrix_check.rs"]
+mod attention_matrix_check;
 
 #[cfg(all(test, feature = "batch-verify"))]
 mod batch_verification {

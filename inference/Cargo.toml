@@ -19,6 +19,9 @@ recurrent-gates-fused = []
 kv-fp16 = []
 # Decode attention split into fixed context chunks and merged; LWIE_ATTENTION selects it.
 attention-chunked = []
+# Decode attention over long FP16 caches on the GPU's matrix hardware, keys in
+# parallel; chosen per row by table length, LWIE_ATTENTION_MATRIX overrides.
+attention-matrix = ["attention-chunked", "kv-fp16"]
 
 # Experimental layer-major prompt processing. Disabled at runtime by default.
 prefill-blocked = []
