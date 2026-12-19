@@ -400,3 +400,38 @@ fn sequences_speculation_measure() {
     println!("SEQ_MEASURE failures={}", failures.len());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Only proposals that will reach the verifier need to be drafted. Exercise
+/// a short shared pass, both orders of early completion and a stop inside
+/// the generated suffix. Exact output must be independent of speculation.
+#[cfg(all(feature = "mtp", feature = "prefill-fp16"))]
+#[test]
+#[ignore = "loads OmniCoder and its prediction head, requires exclusive GPU access"]
+fn speculative_head_only_drafts_the_prefix_carried_by_each_lane() {
+    let bpe = tokenizer();
+    let code = crate::text::encode(&bpe, PYTHON).unwrap();
+    let prose = crate::text::encode(&bpe, QUIJOTE_TEXT).unwrap();
+    let prompts = [&code[..321], &prose[..477]];
+    let mut model = load(501);
+    let mut head = load_head(&model).expect("set LWIE_MTP_GGUF to the Q8_0 head");
+    let plain = generate(&mut model, &prompts, &[32, 24], u32::MAX).unwrap();
+    let stop = plain.sequences[0].output[8];
+    let mut carried = 0;
+    for (limits, eos) in [([32, 24], u32::MAX), ([1, 13], u32::MAX), ([19, 1], u32::MAX),
+                          ([32, 24], stop), ([1, 1], u32::MAX)] {
+        let run = generate_speculative(&mut model, &prompts, &limits, eos, Some(&mut head)).unwrap();
+        for s in 0..2 {
+            let ids = &plain.sequences[s].output[..limits[s]];
+            let n = ids.iter().position(|&id| crate::qwen35::ends_generation(id, eos)).map_or(ids.len(), |i| i + 1);
+            assert_eq!(run.joint.sequences[s].output, &ids[..n], "lane {s}, limits {limits:?}");
+            assert_eq!(run.drafted[s], run.head[s].1, "unoffered drafts in lane {s}, limits {limits:?}");
+            carried += run.head[s].1;
+        }
+    }
+    assert!(carried > 0);
+    let lookup = generate_speculative(&mut model, &prompts, &[15, 11], u32::MAX, None).unwrap();
+    assert_eq!(lookup.drafted, [0, 0]);
+    for (s, n) in [15, 11].into_iter().enumerate() {
+        assert_eq!(lookup.joint.sequences[s].output, &plain.sequences[s].output[..n]);
+    }
+}

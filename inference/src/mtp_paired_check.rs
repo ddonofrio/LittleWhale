@@ -160,6 +160,7 @@ fn d02_seeded_joint_generation_retains_plain_id_sequences() {
                                                            Some(&mut head)).unwrap();
     assert!(got.head.iter().all(|lane| lane.1 > 0));
     for lane in 0..2 {
+        assert_eq!(got.drafted[lane], got.head[lane].1);
         assert_eq!(plain.sequences[lane].output.len(), counts[lane]);
         assert_eq!(plain.sequences[lane].output, got.joint.sequences[lane].output, "seeded lane {lane}");
     }

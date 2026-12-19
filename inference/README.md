@@ -411,7 +411,9 @@ sequence's head cache and ring add 216 MiB at a capacity of 51,200 with FP16
 K/V). Each sequence chooses between its lookup and its head as the
 one-prompt loop does. Each pass carries one lane per live sequence: its last
 token, then as many of its proposals as `speculate::plan_lanes` gives it.
-That rule maximizes the expected tokens per unit of predicted cost, where a
+The planner uses the available lengths before drafting, so the head computes
+[only the prefix offered to the verifier](../.agents/notes/2026-12-19-lwie-plan-before-drafting.md).
+The planning rule maximizes the expected tokens per unit of predicted cost, where a
 pass costs `PASS_COST` of its total columns plus, per lane, attention that
 grows with that sequence's context and with its rows. For one sequence at
 short context it is the one-prompt rule. Acceptance and rollback are per

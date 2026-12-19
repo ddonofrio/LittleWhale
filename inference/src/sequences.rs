@@ -301,7 +301,7 @@ pub struct SpeculativeJoint {
     pub head: Vec<(usize, usize, usize)>,
     /// Per sequence, its passes by the rows its lane had (index 1: the anchor alone).
     pub rows: Vec<[usize; MAX_WIDTH + 1]>,
-    /// Tokens the head drafted per sequence, used or not.
+    /// Tokens the head computed for each sequence. Each was offered to the verifier.
     pub drafted: Vec<usize>,
     /// Per sequence at the end, its draft vocabulary's rows and the windows
     /// that drafted over the full vocabulary (`DraftVocab::Context`).
@@ -317,7 +317,8 @@ pub struct SpeculativeJoint {
 /// proposals, from its own suffix lookup or, with `head`, its own drafts,
 /// chosen as the one-sequence loop chooses them. How many proposals each
 /// lane carries is `plan_lanes`, from each sequence's context and
-/// acceptance estimate. Acceptance and rollback are per sequence. A single
+/// acceptance estimate. The planner uses logical availability before the
+/// head drafts the selected prefix. Acceptance and rollback are per sequence. A single
 /// live sequence with nothing to carry takes a plain step. Each sequence's
 /// output equals its own plain greedy generation alone.
 pub fn generate_speculative(model: &mut NativeModel, prompts: &[&[u32]], max: &[usize], eos: u32,
@@ -401,39 +402,64 @@ pub fn speculate_from(model: &mut NativeModel, prompts: &[&[u32]], firsts: &[u32
     let done = |s: usize, outputs: &[Vec<u32>]| outputs[s].len() >= max[s] || outputs[s].last().is_some_and(|&t| crate::qwen35::ends_generation(t, eos));
     let mut last = vec![None; count];
     for s in 0..count { if done(s, &outputs) { last[s] = Some(Instant::now()); } }
-    // The head's first drafts, from each prompt's last hidden state.
-    let mut ks = vec![0; count];
-    for s in 0..count {
-        if last[s].is_some() { continue; }
-        lookups[s].propose(MAX_WIDTH - 1, &mut guesses[s]);
-        let room = model.capacity().saturating_sub(model.position_of(s).unwrap() + 1).min(max[s] - outputs[s].len());
-        (use_lookup[s], ks[s]) = choose(&guesses[s], from_lookup[s].0, from_head[s].0, room, model.position_of(s).unwrap());
-    }
-    if let Some(h) = head.as_deref_mut() {
-        let tails: Vec<(usize, usize, usize, &[u32], u32, usize)> = (0..count).filter(|&s| last[s].is_none() && ks[s] > 0)
-            .map(|s| (s, model.position_of(s).unwrap(), 0, &[][..], *outputs[s].last().unwrap(), ks[s])).collect();
-        for (s, d) in head_tails(model, h, &tails)? { result.drafted[s] += d.len(); drafts[s] = d; }
-    }
     let mut passes: Vec<Vec<u32>> = vec![Vec::with_capacity(MAX_WIDTH); count];
+    // For a live lane the preceding pass still owns its final rows. Keep
+    // their column and count until the head catches up, before reusing them.
+    let mut previous = [(0, 0); MAX_WIDTH];
+    let mut was_plain = false;
     loop {
         let live: Vec<usize> = (0..count).filter(|&s| last[s].is_none()).collect();
         if live.is_empty() { break; }
+        // The joint policy only reads lengths and acceptance estimates.
+        // Plan the full offers before generating the chosen prefix.
+        let mut intended = [0; MAX_WIDTH];
         let lanes: Vec<LaneDraft> = live.iter().map(|&s| {
             let position = model.position_of(s).unwrap();
-            let proposals = if use_lookup[s] { &guesses[s] } else { &drafts[s] };
-            let estimate = if use_lookup[s] { from_lookup[s].0 } else { from_head[s].0 };
-            LaneDraft { context: position, available: proposals.len().min(model.capacity().saturating_sub(position + 1)),
-                p: estimate, per_proposal: 0.0 }
+            let space = model.capacity().saturating_sub(position + 1);
+            let room = space.min(max[s] - outputs[s].len());
+            guesses[s].clear();
+            lookups[s].propose(MAX_WIDTH - 1, &mut guesses[s]);
+            (use_lookup[s], intended[s]) = choose(&guesses[s], from_lookup[s].0, from_head[s].0, room, position);
+            let (available, p) = if use_lookup[s] { (guesses[s].len(), from_lookup[s].0) }
+                else { (intended[s], from_head[s].0) };
+            LaneDraft { context: position, available: available.min(space), p, per_proposal: 0.0 }
         }).collect();
         let plan = plan_lanes(&lanes);
-        let mut starts = Vec::with_capacity(live.len());
+        if let Some(h) = head.as_deref_mut() {
+            let mut tails = Vec::with_capacity(live.len());
+            for ((&s, &carried), lane) in live.iter().zip(&plan).zip(&lanes) {
+                drafts[s].clear();
+                let (column, keep) = previous[s];
+                let k = if use_lookup[s] { 0 } else { carried };
+                if keep > 0 || k > 0 {
+                    tails.push((s, lane.context - keep, column, &passes[s][..keep], *outputs[s].last().unwrap(), k));
+                }
+            }
+            if was_plain {
+                // A plain step has exactly one live lane and one kept row.
+                // Its hidden row is in decode scratch, outside the pass planes.
+                debug_assert_eq!(tails.len(), 1);
+                let (s, start, _, kept, next, k) = tails[0];
+                #[cfg(feature = "mtp")]
+                {
+                    h.select(s)?;
+                    drafts[s] = h.plain_tail(model, start, kept[0], next, k)?;
+                    result.drafted[s] += drafts[s].len();
+                }
+                #[cfg(not(feature = "mtp"))]
+                { let _ = (s, start, kept, next, k); match *h {} }
+            } else {
+                for (s, d) in head_tails(model, h, &tails)? { result.drafted[s] += d.len(); drafts[s] = d; }
+            }
+        }
         for (&s, &carried) in live.iter().zip(&plan) {
             let (proposals, estimate) = if use_lookup[s] { (&guesses[s], &mut from_lookup[s]) } else { (&drafts[s], &mut from_head[s]) };
-            if carried == 0 && !proposals.is_empty() { estimate.idle(); }
+            // The feedback uses logical availability, even if a zero-width
+            // offer let the head skip its whole chain.
+            if carried == 0 && (!proposals.is_empty() || intended[s] > 0) { estimate.idle(); }
             passes[s].clear();
             passes[s].push(*outputs[s].last().unwrap());
             passes[s].extend_from_slice(&proposals[..carried]);
-            starts.push(model.position_of(s).unwrap());
         }
         let plain = live.len() == 1 && plan[0] == 0;
         let verdicts = if plain {
@@ -476,39 +502,11 @@ pub fn speculate_from(model: &mut NativeModel, prompts: &[&[u32]], firsts: &[u32
             if done(s, &outputs) { last[s] = Some(now); }
         }
         result.joint.steps_by_live[live.len()] += 1;
-        // Next proposals, and the head's catch-up and drafts.
-        let mut tails = Vec::new();
-        for ((&s, verdict), &start) in live.iter().zip(&verdicts).zip(&starts) {
-            guesses[s].clear();
-            let k = if last[s].is_some() { 0 } else {
-                lookups[s].propose(MAX_WIDTH - 1, &mut guesses[s]);
-                let room = model.capacity().saturating_sub(model.position_of(s).unwrap() + 1).min(max[s] - outputs[s].len());
-                let (lookup_next, k) = choose(&guesses[s], from_lookup[s].0, from_head[s].0, room, model.position_of(s).unwrap());
-                use_lookup[s] = lookup_next;
-                k
-            };
-            // A finished sequence needs no catch-up; old drafts are spent.
-            drafts[s].clear();
-            if last[s].is_none() { tails.push((s, start, verdict.keep, verdict.next, k)); }
-        }
-        if let (Some(h), false) = (head.as_deref_mut(), tails.is_empty()) {
-            if plain {
-                let (s, start, _, next, k) = tails[0];
-                #[cfg(feature = "mtp")]
-                {
-                    h.select(s)?;
-                    drafts[s] = h.plain_tail(model, start, passes[s][0], next, k)?;
-                    result.drafted[s] += drafts[s].len();
-                }
-                #[cfg(not(feature = "mtp"))]
-                { let _ = (s, start, next, k); match *h {} }
-            } else {
-                // Each lane's first column in the pass, in the order of `live`.
-                let column = |s: usize| live.iter().take_while(|&&t| t != s).map(|&t| passes[t].len()).sum::<usize>();
-                let lanes: Vec<_> = tails.iter().map(|&(s, start, keep, next, k)|
-                    (s, start, column(s), &passes[s][..keep], next, k)).collect();
-                for (s, d) in head_tails(model, h, &lanes)? { result.drafted[s] += d.len(); drafts[s] = d; }
-            }
+        was_plain = plain;
+        let mut column = 0;
+        for (&s, verdict) in live.iter().zip(&verdicts) {
+            previous[s] = (column, verdict.keep);
+            column += passes[s].len();
         }
     }
     let end = last.iter().flatten().max().copied().unwrap_or(joint_started);
