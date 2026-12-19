@@ -84,7 +84,7 @@ The lead's runs between 06:38 and 07:20 on 2026-12-19 on the final tree, one run
 - **Tokens.** Every greedy run of LWIE, plain or speculating, returns the same IDs; they equal the reference engine's plain IDs on five of the six requests, and on the sixth (prose, second request) they depart at token 570, where the reference engine's own speculative run departs too and its two candidate tokens are 0.0007 of a logit apart.
 - **First tokens** spread between 47.2 s and 54.7 s for the first request across runs of the same code, for a reason not found; the reference engine's spread from 62.8 s to 67.0 s for one prompt.
 - **Memory:** 14.70 GB of Metal memory after a speculative run, against the reference engine's 13.66 GB without its head.
-- **Repeatability:** second runs of four speculative cells moved by at most 1.2% (new code 81.01 and 75.02, prose 60.58 and 59.86).
+- **Repeatability:** every speculative cell with the draft vocabulary was run twice and moved by at most 1.2% (second runs: new code 81.01 greedy and 80.65 recommended, prose 60.58 and 56.60, the license 71.05; without the vocabulary, new code 75.02 and prose 59.86).
 - **Defaults:** since `d2d7bf609d` the draft vocabulary is the default (`LWIE_MTP_VOCAB=context:16384`) and the head is fed during the prompt only when the prompt has at most 8,192 IDs (`LWIE_MTP_PREFILL=auto`). With neither variable set the lead measured 81.18 tokens per second in all on new code and 60.59 on prose, same IDs: the table's best column is what the engine does unasked.
 - **Where the turn started under these conditions** (measured at 03:19): first tokens at 149.9 s and 298.4 s, 36.8 tokens per second in all plain, no speculation for two sequences, no sampling, no chat format.
 

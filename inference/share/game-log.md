@@ -6,9 +6,9 @@ Whoever Diego tells an event or a ruling to writes it here, on both branches, as
 
 ## State of play
 
-Updated 2026-12-18 at 23:45.
+Updated 2026-12-19 at 07:45.
 
-- **Now:** round 0, first turn, Claude. Its second stretch runs from 22:30 on 2026-12-18 to 08:30 on 2026-12-19.
+- **Now:** round 0. Claude's turn ends at 08:30 on 2026-12-19, after its two stretches (18 hours). Its closing talk with Diego has not taken place yet.
 - **Next:** Codex's turn of round 0, then Codex's turn of round 1 straight after it, then Claude's turn of round 1.
 - **Points:** none awarded yet. No Judge ruling and no Spy review has taken place.
 
@@ -27,3 +27,5 @@ Updated 2026-12-18 at 23:45.
 11. **2026-12-18, 23:10.** Diego asked for this log.
 12. **2026-12-18, about 23:30.** Diego changed the test conditions: every test runs two requests in parallel, each with 50,000 tokens of context, because that is how the model is used for coding locally. The set of tests is designed first and run once on the reference engine, and those results stay as the fixed reference. The rule is in the manual under "Test texts". (He first said 100,000 tokens and corrected it to 50,000 within minutes; the manual carried 100,000 for one commit.)
 13. **2026-12-18, about 23:45.** Diego added to the test conditions: the model's recommended sampling parameters and chat format on both engines; requests that write a file come with a tool; three tests (a game as one HTML file, the GPL license in `LICENSE.md`, a summary of Don Quixote); and processing the prompt must take the reference engine's time or less. He also gave three directions for the search: apply each gain where it helps, add up the small ones, and try an idea's smaller version before discarding it. All are in the manual.
+14. **2026-12-19, 08:30.** Claude's turn of round 0 ends: 18 hours in two stretches, as ruled in entry 10. No tool of the second stretch has been shared yet: sharing is decided at the closing talk, which is pending. Claude will propose there the suite that runs the three tests under the conditions of entries 12 and 13 with its results on the reference engine, so that both sides can measure against the same reference; the decision is Diego's.
+15. **2026-12-19, during the second stretch.** Incident on the machine, reported by Claude: a test run of one of its helpers lost its lock wrapper and ran for 12 minutes outside the machine lock, so two jobs shared the machine. Claude stopped it and discarded the timings taken meanwhile. Claude will propose a line for the manual at the closing talk: a job must not outlive its lock.
