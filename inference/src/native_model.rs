@@ -1817,3 +1817,96 @@ mod chunked_attention_measurement {
         assert!(mismatches.is_empty(), "end-to-end IDs differ on {mismatches:?}");
     }
 }
+
+#[cfg(all(test, feature = "prefill-fp16"))]
+mod compact_prefill_checks {
+    use super::*;
+    use crate::{attention_inputs::KV_SLOT_BYTES, decode_workspace::Persistent};
+    use std::{env, fs::File, io::BufReader};
+
+    #[derive(Clone, Copy, Debug)]
+    enum Mode { Blocked, StrictHybrid, Half }
+
+    fn set(model: &mut NativeModel, mode: Mode) {
+        model.set_fp16_prefill(false).unwrap();
+        model.set_hybrid_prefill(false).unwrap();
+        model.set_blocked_prefill(false).unwrap();
+        match mode {
+            Mode::Blocked => model.set_blocked_prefill(true).unwrap(),
+            Mode::StrictHybrid => model.set_hybrid_prefill(true).unwrap(),
+            Mode::Half => model.set_fp16_prefill(true).unwrap(),
+        }
+    }
+
+    fn live(model: &mut NativeModel, n: usize) -> Vec<Vec<u8>> {
+        let spans: Vec<_> = model.bindings.workspace.persistent().iter().flat_map(|p| match *p {
+            Persistent::Recurrent { history, state } =>
+                [(history.start, history.byte_len), (state.start, state.byte_len)],
+            Persistent::Attention { key, value } =>
+                [(key.start, n * KV_SLOT_BYTES), (value.start, n * KV_SLOT_BYTES)],
+        }).chain(std::iter::once((model.bindings.workspace.output().logits, VOCABULARY as usize * 4)))
+          .collect();
+        spans.into_iter().map(|(start, n)| buffer_bytes(&mut model.buffers, start, n).unwrap().to_vec()).collect()
+    }
+
+    fn case(model: &mut NativeModel, ids: &[u32], mode: Mode, width: usize, layout: bool)
+        -> (u32, Vec<Vec<u8>>, usize)
+    {
+        set(model, mode);
+        model.reset().unwrap();
+        if matches!(mode, Mode::Blocked) { env::set_var("LWIE_TEST_LEGACY_PREFILL_TAIL", "1"); }
+        else { env::remove_var("LWIE_TEST_LEGACY_PREFILL_TAIL"); }
+        if layout { env::remove_var("LWIE_TEST_DISJOINT_PREFILL"); }
+        else { env::set_var("LWIE_TEST_DISJOINT_PREFILL", "1"); }
+        env::set_var("LWIE_PREFILL_WIDTH", width.to_string());
+        let wanted = (!matches!(mode, Mode::Blocked)).then_some(width);
+        model.allocate_blocked_prefill(wanted).unwrap();
+        let plan = model.blocked_prefill.as_ref().unwrap();
+        if let Some(width) = wanted { assert!(plan.plan.has_wide_hybrid(width)); }
+        let bytes = plan.plan.bytes();
+        let ptr = unsafe { lwie_metal_buffer_range(plan._buffer.0, 0, bytes) };
+        assert!(!ptr.is_null());
+        // Poison outside the graph. Every live read must come from a write
+        // in this invocation, even when padded rows share the arena.
+        unsafe { slice::from_raw_parts_mut(ptr, bytes).fill(0xff); }
+        let beyond: Vec<_> = model.bindings.workspace.persistent().iter().filter_map(|p| match *p {
+            Persistent::Attention { key, value } => Some([key, value]),
+            _ => None,
+        }).flatten().map(|r| Slice {
+            byte_offset: r.start.byte_offset + ids.len() * KV_SLOT_BYTES, ..r.start
+        }).collect();
+        for &s in &beyond { buffer_bytes(&mut model.buffers, s, KV_SLOT_BYTES).unwrap().fill(0xa7); }
+        hybrid::FUSED_ACTIVATIONS.with(|count| count.set(0));
+        let first = model.greedy(ids).unwrap();
+        let fused = hybrid::FUSED_ACTIVATIONS.with(|count| count.get());
+        assert_eq!(fused, if matches!(mode, Mode::Half) && width == 2048 { 31 } else { 0 });
+        for &s in &beyond {
+            assert!(buffer_bytes(&mut model.buffers, s, KV_SLOT_BYTES).unwrap().iter().all(|&b| b == 0xa7),
+                "wrote into the non-live K/V slot");
+        }
+        (first, live(model, ids.len()), bytes)
+    }
+
+    #[test]
+    #[ignore = "loads OmniCoder and requires exclusive access to the GPU"]
+    fn compact_prefill_reuses_workspace_without_changing_live_state() {
+        let file = File::open(env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0")).unwrap();
+        let size = file.metadata().unwrap().len();
+        let mut reader = BufReader::new(file);
+        let tokenizer = crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut reader, size).unwrap()).unwrap();
+        let ids = crate::text::encode(&tokenizer, include_str!("../tests/fixtures/python_decode_3000.py")).unwrap().repeat(2);
+        let mut model = NativeModel::load(reader, size, 4122).unwrap();
+        for (mode, width, n) in [(Mode::Blocked, 512, 565), (Mode::StrictHybrid, 1024, 1052),
+                                 (Mode::Half, 2048, 2070), (Mode::Half, 4096, 4118)] {
+            let (expected, base, old_bytes) = case(&mut model, &ids[..n], mode, width, false);
+            let (actual, candidate, new_bytes) = case(&mut model, &ids[..n], mode, width, true);
+            assert_eq!(old_bytes - new_bytes, 74_496 * width);
+            assert_eq!(actual, expected);
+            assert!(candidate == base, "aliased prefill changed live state at {mode:?}, {width}, {n}");
+        }
+
+        for var in ["LWIE_TEST_DISJOINT_PREFILL", "LWIE_TEST_LEGACY_PREFILL_TAIL", "LWIE_PREFILL_WIDTH"] {
+            env::remove_var(var);
+        }
+    }
+}

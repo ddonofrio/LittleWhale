@@ -1,0 +1,3 @@
+# Reuse FFN scratch for block prefill mixers
+
+The [prefill workspace](../../inference/src/prefill.rs) reused the FFN gate and up allocations for the preceding mixer. The recurrent and attention planes stayed disjoint while either mixer was live. Residual, activation, packed weight and MTP concatenation handling kept their existing lifetimes. On a 2,048-position block the reuse saved 145.5 MiB of Metal allocation. The block-width selection and P09's eligibility stayed the same. Static alias checks, poisoned native arenas and the MTP feed comparison checked the live cache, recurrent state and first logits.

@@ -35,7 +35,7 @@ const HYBRID_FULL_WIDTH: usize = 1024;
 pub(crate) const MIN_WIDE_HYBRID_PROMPT: usize = HYBRID_FULL_WIDTH + 1;
 /// Wide block of the FP16 route for prompts that fill at least one: the
 /// FP16 copy of the weights is staged once per block, so a block twice as
-/// wide pays it half as often per position. Its scratch is about 300 MB more.
+/// wide pays it half as often per position. It adds 192 MiB of block workspace.
 #[cfg(feature="prefill-hybrid")]
 const HALF_FULL_WIDTH: usize = 2048;
 
@@ -143,6 +143,47 @@ struct Workspace {
 
 impl Workspace {
     fn new(buffer: usize, n: usize, wide_rows: bool) -> Self {
+        #[cfg(test)]
+        if std::env::var_os("LWIE_TEST_DISJOINT_PREFILL").is_some() {
+            return Self::new_disjoint(buffer, n, wide_rows);
+        }
+        let mut len = 0;
+        let mut plane = |width: usize| {
+            let stride = width.div_ceil(64) * 64;
+            let slice = Slice { buffer, byte_offset: len };
+            len += stride * 4 * n;
+            Plane { slice, stride }
+        };
+        let hidden = plane(HIDDEN);
+        let norm = plane(HIDDEN);
+        let projected = plane(HIDDEN);
+        let gate = plane(INTERMEDIATE);
+        let up = plane(INTERMEDIATE);
+        let activated = plane(INTERMEDIATE);
+        let packed = Slice { buffer, byte_offset: len };
+        len += HIDDEN * INTERMEDIATE / 32 * 34;
+
+        // A mixer no longer needs these planes when the FFN projections
+        // start. Head concatenation uses activated instead, after the FFN.
+        const RANK_STRIDE: usize = RANK.div_ceil(64) * 64;
+        const GATE_STRIDE: usize = (2 * RANK).div_ceil(64) * 64;
+        const _: () = assert!(QKV % 64 == 0 && HIDDEN % 64 == 0 && KEY_VALUE % 64 == 0);
+        const _: () = assert!(QKV + HIDDEN <= INTERMEDIATE);
+        const _: () = assert!(HIDDEN + 2 * KEY_VALUE + 2 * RANK_STRIDE + GATE_STRIDE <= INTERMEDIATE);
+        let qkv = Plane { slice: gate.slice, stride: QKV };
+        let z = Plane { slice: qkv.at(n), stride: HIDDEN };
+        let mixed = Plane { slice: up.slice, stride: HIDDEN };
+        let key = Plane { slice: mixed.at(n), stride: KEY_VALUE };
+        let value = Plane { slice: key.at(n), stride: KEY_VALUE };
+        let alpha = Plane { slice: value.at(n), stride: RANK_STRIDE };
+        let beta = Plane { slice: alpha.at(n), stride: RANK_STRIDE };
+        let gates = Plane { slice: beta.at(n), stride: GATE_STRIDE };
+        Self { wide_rows, n, storage_n:n, len, hidden, norm, qkv, z, alpha, beta, gates, mixed, projected,
+            activated, gate, up, key, value, packed }
+    }
+
+    #[cfg(test)]
+    fn new_disjoint(buffer: usize, n: usize, wide_rows: bool) -> Self {
         let mut len = 0;
         let mut plane = |width: usize| {
             let stride = width.div_ceil(64) * 64;
@@ -589,5 +630,75 @@ mod tests {
             assert_eq!(w.len,w.packed.byte_offset+HIDDEN*INTERMEDIATE/32*34);
             assert!(w.len<=Workspace::new(9,512,false).len);
         }
+    }
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use super::*;
+    use std::ops::Range;
+
+    fn extent(plane: Plane, n: usize) -> Range<usize> {
+        plane.slice.byte_offset..plane.slice.byte_offset + plane.stride * 4 * n
+    }
+
+    fn disjoint(w: &Workspace, planes: &[Plane]) -> bool {
+        let mut ranges: Vec<_> = planes.iter().map(|&p| extent(p, w.storage_n)).collect();
+        ranges.push(w.packed.byte_offset..w.packed.byte_offset + HIDDEN * INTERMEDIATE / 32 * 34);
+        ranges.sort_unstable_by_key(|r| r.start);
+        ranges.iter().all(|r| r.start % 256 == 0 && r.end <= w.len)
+            && ranges.windows(2).all(|p| p[0].end <= p[1].start)
+    }
+
+    fn mixers(w: &Workspace) -> bool {
+        disjoint(w, &[w.hidden, w.norm, w.projected, w.qkv, w.z, w.alpha, w.beta, w.gates, w.mixed])
+            && disjoint(w, &[w.hidden, w.norm, w.projected, w.qkv, w.key, w.value, w.mixed])
+    }
+
+    fn feed(w: &Workspace) -> bool {
+        let concat = Plane { stride: 2 * HIDDEN, ..w.activated };
+        disjoint(w, &[w.hidden, w.norm, w.projected, concat, w.mixed, w.key, w.value, w.qkv])
+    }
+
+    fn ffn(w: &Workspace) -> bool {
+        disjoint(w, &[w.hidden, w.norm, w.projected, w.gate, w.up, w.activated])
+    }
+
+    #[test]
+    fn mixer_planes_share_only_dead_ffn_storage_at_every_physical_width() {
+        for wide in [false, true] {
+            for n in std::iter::once(4).chain((32..=4096).step_by(32)) {
+                let w = Workspace::new(9, n, wide);
+                assert_eq!(w.qkv.slice, w.gate.slice);
+                assert_eq!(w.mixed.slice, w.up.slice);
+                assert!(mixers(&w) && ffn(&w) && feed(&w), "overlap at {n}, wide={wide}");
+                assert!(extent(w.z, n).end <= extent(w.gate, n).end);
+                assert!(extent(w.gates, n).end <= extent(w.up, n).end);
+                let packed = HIDDEN * INTERMEDIATE / 32 * 34;
+                assert_eq!(w.len, (3 * HIDDEN + 3 * INTERMEDIATE) * 4 * n + packed);
+                #[cfg(feature = "sequences")]
+                assert!(w.len >= crate::first_projection::CACHE_BYTES);
+
+            }
+        }
+        let mut tail = Workspace::new(9, 32, true);
+        let full = tail.len;
+        for live in 16..32 {
+            tail.n = live;
+            assert_eq!(tail.len, full);
+            assert!(mixers(&tail) && ffn(&tail) && feed(&tail));
+        }
+    }
+
+    #[test]
+    fn overlap_checker_rejects_mixer_and_ffn_planes_poisoned_with_live_aliases() {
+        let mut w = Workspace::new(9, 2048, true);
+        assert!(mixers(&w) && ffn(&w) && feed(&w));
+        w.z.slice = w.qkv.slice;
+        assert!(!mixers(&w));
+        w.up.slice = w.gate.slice;
+        assert!(!ffn(&w));
+        w.key.slice = w.mixed.slice;
+        assert!(!feed(&w));
     }
 }

@@ -1797,6 +1797,50 @@ mod prefill_feed_check {
 
     #[test]
     #[ignore = "loads OmniCoder and the MTP head; requires exclusive machine access"]
+    fn compact_prefill_matches_disjoint_prefill_when_feeding_the_head() {
+        let file = File::open(env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0")).unwrap();
+        let size = file.metadata().unwrap().len();
+        let mut reader = BufReader::new(file);
+        let tokenizer = crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut reader, size).unwrap()).unwrap();
+        let ids = crate::text::encode(&tokenizer, include_str!("../tests/fixtures/python_decode_3000.py")).unwrap().repeat(2);
+        let mut model = NativeModel::load(reader, size, 4123).unwrap();
+        model.enable_speculation().unwrap();
+        let mut head = MtpHead::load(&model, env::var_os("LWIE_MTP_GGUF").expect("point at the MTP GGUF")).unwrap();
+        for width in [2048, 4096] {
+            let n = width + 22;
+            let mut arm = |compact: bool| {
+                model.set_blocked_prefill(false).unwrap();
+                set(&mut model, Mode::Fp16);
+                model.reset().unwrap();
+                spoil(&mut head);
+                if compact { env::remove_var("LWIE_TEST_DISJOINT_PREFILL"); }
+                else { env::set_var("LWIE_TEST_DISJOINT_PREFILL", "1"); }
+                env::set_var("LWIE_PREFILL_WIDTH", width.to_string());
+                model.allocate_blocked_prefill(Some(width)).unwrap();
+                let scratch = model.blocked_prefill.as_ref().unwrap();
+                assert!(scratch.plan.has_wide_hybrid(width));
+                let bytes = scratch.plan.bytes();
+                let ptr = unsafe { super::super::lwie_metal_buffer_range(scratch._buffer.0, 0, bytes) };
+                assert!(!ptr.is_null());
+                unsafe { std::slice::from_raw_parts_mut(ptr, bytes).fill(0xff); }
+                crate::prefill::FED.with(|f| f.borrow_mut().clear());
+                let first = prefill_with_head_as(&mut model, &mut head, &ids[..n], PrefillHead::Feed).unwrap();
+                let fed = crate::prefill::FED.with(|f| f.borrow_mut().split_off(0));
+                let trunk = trunk(&mut model, n);
+                let logits = model.bindings.workspace.output().logits;
+                let logits = buffer_bytes(&mut model.buffers, logits, crate::qwen35::VOCABULARY as usize * 4)
+                    .unwrap().to_vec();
+                println!("P12_MTP width={width} positions={n} compact={compact} plan_bytes={bytes} first={first}");
+                (first, fed, trunk, head_state(&mut head, n), logits)
+            };
+            assert!(arm(false) == arm(true), "MTP or trunk state changed at width {width}");
+        }
+        env::remove_var("LWIE_TEST_DISJOINT_PREFILL");
+        env::remove_var("LWIE_PREFILL_WIDTH");
+    }
+
+    #[test]
+    #[ignore = "loads OmniCoder and the MTP head; requires exclusive machine access"]
     fn blocked_prefill_feeds_the_head_without_changing_the_trunk() {
         let gguf = env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0");
         let file = File::open(&gguf).unwrap();
