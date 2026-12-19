@@ -352,6 +352,30 @@ pub(crate) struct MtpDraftWork {
     pub activated: Plane,
 }
 
+/// A kept speculative prefix whose state is represented by recorded factors.
+#[cfg(feature = "sequences")]
+pub(crate) struct JournalLane {
+    pub(crate) sequence: usize,
+    pub(crate) column: usize,
+    pub(crate) start: usize,
+    pub(crate) keep: usize,
+}
+
+#[cfg(feature = "sequences")]
+pub(crate) struct Journal {
+    pub(crate) bank: usize,
+    pub(crate) lanes: Vec<JournalLane>,
+}
+
+#[cfg(feature = "sequences")]
+const FACTOR_BYTES: usize = (4_096 + 2_048 + 32) * 4;
+#[cfg(feature = "sequences")]
+const JOURNAL_LAYER_BYTES: usize = MAX_WIDTH * (FACTOR_BYTES + QKV * 4);
+#[cfg(feature = "sequences")]
+const JOURNAL_BANK_BYTES: usize = RECURRENT_LAYERS * JOURNAL_LAYER_BYTES;
+#[cfg(feature = "sequences")]
+const _: () = assert!(2 * JOURNAL_BANK_BYTES <= RECURRENT_LAYERS * (STATE_BYTES + HISTORY_BYTES));
+
 /// Scratch of the pass in one buffer: per-position planes, logits, the
 /// snapshot and the archive.
 pub(crate) struct Scratch {
@@ -552,6 +576,114 @@ impl Scratch {
         e.buffer_barrier()
     }
 
+    /// The two factor banks reuse the snapshot allocation. The eager route
+    /// and the transaction route never have live data here at the same time.
+    #[cfg(feature = "sequences")]
+    fn journal_factors(&self, bank: usize, layer: usize, column: usize) -> Slice {
+        at(self.snapshot, bank * JOURNAL_BANK_BYTES + layer * JOURNAL_LAYER_BYTES + column * FACTOR_BYTES)
+    }
+
+    #[cfg(feature = "sequences")]
+    fn journal_raw(&self, bank: usize, layer: usize, column: usize) -> Slice {
+        at(self.snapshot, bank * JOURNAL_BANK_BYTES + layer * JOURNAL_LAYER_BYTES
+            + MAX_WIDTH * FACTOR_BYTES + column * QKV * 4)
+    }
+
+    #[cfg(feature = "sequences")]
+    fn commit_ring(&self, e: &mut impl Encoder, bank: usize, r: usize, lane: &JournalLane, history: Slice)
+        -> io::Result<()>
+    {
+        let p = params([lane.keep as u32, (lane.start % 3) as u32]);
+        e.dispatch(Kernel::SpecRingCommit, 64, 128, &[self.journal_raw(bank, r, lane.column), history],
+            Some((2, &p[..8])))
+    }
+
+    #[cfg(feature = "sequences")]
+    fn commit_state(&self, e: &mut impl Encoder, bank: usize, r: usize, lane: &JournalLane, state: Slice)
+        -> io::Result<()>
+    {
+        let p = (lane.keep as u32).to_le_bytes();
+        e.dispatch(Kernel::SpecDeltaCommit, 1024, 128, &[self.journal_factors(bank, r, lane.column), state],
+            Some((2, &p)))
+    }
+
+    #[cfg(feature = "sequences")]
+    pub(crate) fn encode_journal_commit(&self, e: &mut impl Encoder, b: &Bindings, journal: &Journal)
+        -> io::Result<()>
+    {
+        let mut r = 0;
+        for (index, layer) in b.layers().iter().enumerate() {
+            if !matches!(layer.mixer, BoundMixer::Recurrent { .. }) { continue; }
+            for lane in &journal.lanes {
+                let Persistent::Recurrent { history, state } = sequence_layer(b, lane.sequence, index)?
+                    else { return Err(io::Error::other("Layer kinds differ")) };
+                self.commit_ring(e, journal.bank, r, lane, history.start)?;
+                self.commit_state(e, journal.bank, r, lane, state.start)?;
+            }
+            r += 1;
+        }
+        e.buffer_barrier()
+    }
+
+    /// The ring publishes its kept slots before the next convolution.
+    /// If this lane proposes again, its next verify kernel commits the previous
+    /// dense state during its initial load. An ordinary or absent lane drains
+    /// both parts with dedicated kernels.
+    #[cfg(feature = "sequences")]
+    fn transactional_chain(&self, e: &mut impl Encoder, b: &Bindings, w: &crate::recurrent_dispatch::Weights,
+        layer: (usize, usize), current: &[Lane<'_>], own: &[RecurrentLane], n: usize,
+        bank: usize, previous: Option<&Journal>,
+    ) -> io::Result<()> {
+        let (index, r) = layer;
+        if let Some(previous) = previous {
+            for lane in &previous.lanes {
+                let Persistent::Recurrent { history, state } = sequence_layer(b, lane.sequence, index)?
+                    else { return Err(io::Error::other("Layer kinds differ")) };
+                self.commit_ring(e, previous.bank, r, lane, history.start)?;
+                if !current.iter().any(|next| next.sequence == lane.sequence && next.ids.len() > 1) {
+                    self.commit_state(e, previous.bank, r, lane, state.start)?;
+                }
+            }
+            e.buffer_barrier()?;
+        }
+        for lane in own {
+            let p = params([lane.n as u32, (lane.start % 3) as u32]);
+            let buffers = [self.qkv.at(lane.column), lane.history, w.convolution];
+            if lane.n > 1 {
+                let raw = self.journal_raw(bank, r, lane.column);
+                e.dispatch(Kernel::SpecConvVerify, 64, 128,
+                    &[buffers[0], buffers[1], buffers[2], raw], Some((4, &p[..8])))?;
+            } else {
+                e.dispatch(Kernel::PrefillConv, 64, 128, &buffers, Some((3, &p[..8])))?;
+            }
+        }
+        e.buffer_barrier()?;
+        let eps = EPSILON.to_le_bytes();
+        e.dispatch(Kernel::PrefillDeltaInputs, (n * 32) as u32, 32,
+            &[self.qkv.slice, self.alpha.slice, self.beta.slice, w.dt_bias, w.a, self.gates.slice],
+            Some((6, &eps)))?;
+        e.buffer_barrier()?;
+        for (lane, binding) in own.iter().zip(current) {
+            let buffers = [self.qkv.at(lane.column), self.gates.at(lane.column), lane.state, self.mixed.at(lane.column)];
+            if lane.n == 1 {
+                let p = 1u32.to_le_bytes();
+                e.dispatch(Kernel::PrefillDeltaStep, 1024, 128, &buffers, Some((4, &p)))?;
+                continue;
+            }
+            let next = self.journal_factors(bank, r, lane.column);
+            let prior = previous.and_then(|j| j.lanes.iter().find(|l| l.sequence == binding.sequence)
+                .map(|l| (j.bank, l)));
+            let (old_factors, keep) = prior.map_or_else(
+                || (self.journal_factors(1 - bank, r, lane.column), 0),
+                |(old_bank, old)| (self.journal_factors(old_bank, r, old.column), old.keep),
+            );
+            let p = params([lane.n as u32, keep as u32]);
+            e.dispatch(Kernel::SpecDeltaVerify, 1024, 128,
+                &[buffers[0], buffers[1], buffers[2], buffers[3], next, old_factors], Some((6, &p[..8])))?;
+        }
+        e.buffer_barrier()
+    }
+
     fn project(&self, e: &mut impl Encoder, width: SpecWidth, layout: SpecLayout, weights: &[Slice],
         input: Plane, output: Plane, rows: usize, columns: usize) -> io::Result<()>
     {
@@ -607,6 +739,23 @@ impl Scratch {
     pub(crate) fn encode_lanes(&self, e: &mut impl Encoder, b: &Bindings, plan: &AttentionDispatch, lanes: &[Lane],
         width: SpecWidth, purpose: Pass, cached_first: Option<first_projection::Pair>) -> io::Result<()>
     {
+        #[cfg(feature = "sequences")]
+        { self.encode_lanes_mode(e, b, plan, lanes, width, purpose, cached_first, None) }
+        #[cfg(not(feature = "sequences"))]
+        { self.encode_lanes_mode(e, b, plan, lanes, width, purpose, cached_first) }
+    }
+
+    #[cfg(feature = "sequences")]
+    pub(crate) fn encode_transaction_lanes(&self, e: &mut impl Encoder, b: &Bindings, plan: &AttentionDispatch,
+        lanes: &[Lane<'_>], width: SpecWidth, bank: usize, previous: Option<&Journal>,
+    ) -> io::Result<()> {
+        self.encode_lanes_mode(e, b, plan, lanes, width, Pass::Full, None, Some((bank, previous)))
+    }
+
+    fn encode_lanes_mode(&self, e: &mut impl Encoder, b: &Bindings, plan: &AttentionDispatch,
+        lanes: &[Lane<'_>], width: SpecWidth, purpose: Pass, cached_first: Option<first_projection::Pair>,
+        #[cfg(feature = "sequences")] transaction: Option<(usize, Option<&Journal>)>,
+    ) -> io::Result<()> {
         let archive = purpose == Pass::Archive;
         let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "Invalid speculative pass");
         let n: usize = lanes.iter().map(|l| l.ids.len()).sum();
@@ -662,6 +811,13 @@ impl Scratch {
                         own.push(RecurrentLane { column, start: lane.start, n: lane.ids.len(),
                             history: history.start, state: state.start });
                     }
+                    #[cfg(feature = "sequences")]
+                    if let Some((bank, previous)) = transaction {
+                        self.transactional_chain(e, b, w, (index, r), lanes, &own, n, bank, previous)?;
+                    } else {
+                        self.recurrent_chain(e, w, &own, (0, n))?;
+                    }
+                    #[cfg(not(feature = "sequences"))]
                     self.recurrent_chain(e, w, &own, (0, n))?;
                     let eps = EPSILON.to_le_bytes();
                     e.dispatch(Kernel::PrefillDeltaOutput, (n * 32) as u32, 32,

@@ -647,3 +647,95 @@ kernel void lwie_prefill_cache_live(
     key_cache[i]=keys[i];
     value_cache[i]=values[i];
 }
+
+// Speculative recurrence keeps the dense base read-only until agreement.
+// Each factor row is 4,096 deltas, 2,048 normalized keys and 32 decay gates.
+// The convolution ring uses archived raw projection rows independently.
+
+kernel void lwie_spec_conv_verify(device float *qkv [[buffer(0)]],device const float *history [[buffer(1)]],
+ device const float4 *weights [[buffer(2)]],device float *archive [[buffer(3)]],constant uint2 &p [[buffer(4)]],
+ uint channel [[thread_position_in_grid]]) {
+ constexpr uint channels=8192;
+ const uint s0=p.y, s1=(s0+1)%3, s2=(s0+2)%3;
+ float a=history[s0*channels+channel], b=history[s1*channels+channel], c=history[s2*channels+channel];
+ const float4 filter=weights[channel];
+ for (uint i=0;i<p.x;++i) {
+    const uint index=i*channels+channel;
+    const float raw=qkv[index], sum=dot(float4(a,b,c,raw),filter);
+    qkv[index]=sum/(1.f+exp(-sum));
+    archive[index] = raw;
+    a=b;b=c;c=raw;
+ }
+}
+
+kernel void lwie_spec_ring_commit(device const float *archive [[buffer(0)]],device float *history [[buffer(1)]],
+ constant uint2 &p [[buffer(2)]],uint channel [[thread_position_in_grid]]) {
+ constexpr uint channels=8192;
+ for (uint i=p.x-min(p.x,3u);i<p.x;++i) {
+   history[((p.y+i)%3)*channels+channel]=archive[i*channels+channel];
+ }
+}
+
+kernel void lwie_spec_delta_commit(device const float *log [[buffer(0)]],device float *state [[buffer(1)]],
+ constant uint &keep [[buffer(2)]],uint group [[threadgroup_position_in_grid]],
+ uint slice [[simdgroup_index_in_threadgroup]],uint lane [[thread_index_in_simdgroup]]) {
+ if(keep==0) return;
+ const uint row=group*4+slice, head=row/128, k_base=4096+(head%16)*128, s_base=row*128;
+ float s[4];
+ for(uint part=0;part<4;++part) s[part]=state[s_base+lane+part*32];
+ for(uint i=0;i<keep;++i) {
+   device const float *entry=log+i*6176;
+   const float delta=entry[row], gate=entry[6144+head];
+   for(uint part=0;part<4;++part) {
+     s[part]*=gate;
+     s[part]=fma(entry[k_base+lane+part*32],delta,s[part]);
+   }
+ }
+ for(uint part=0;part<4;++part) state[s_base+lane+part*32]=s[part];
+}
+
+kernel void lwie_spec_delta_verify(device const float *qkv [[buffer(0)]],device const float2 *gates [[buffer(1)]],
+ device float *state [[buffer(2)]],device float *out [[buffer(3)]],device float *log [[buffer(4)]],device const float *prior [[buffer(5)]],constant uint2 &width_keep [[buffer(6)]],
+ uint group [[threadgroup_position_in_grid]],uint slice [[simdgroup_index_in_threadgroup]],uint lane [[thread_index_in_simdgroup]]) {
+ const uint row=group*4+slice, head=row/128, q_base=(head%16)*128, k_base=q_base+2048, s_base=row*128;
+ float s[4];
+ for(uint part=0;part<4;++part) s[part]=state[s_base+lane+part*32];
+
+ for(uint i=0;i<width_keep.y;++i) {
+   device const float *entry=prior+i*6176;
+   const float delta=entry[row], gate=entry[6144+head];
+   for(uint part=0;part<4;++part) {
+     s[part]*=gate;
+     s[part]=fma(entry[4096+q_base+lane+part*32],delta,s[part]);
+   }
+ }
+ if(width_keep.y>0) {
+   for(uint part=0;part<4;++part) state[s_base+lane+part*32]=s[part];
+ }
+ for(uint i=0;i<width_keep.x;++i) {
+   device const float *qkv_i=qkv+i*8192;
+   const float2 gate=gates[i*32+head];
+   float k[4], prediction=0.f;
+   for(uint part=0;part<4;++part) {
+     const uint col=lane+part*32;
+     s[part]*=gate.x; k[part]=qkv_i[k_base+col];
+     prediction=fma(s[part],k[part],prediction);
+   }
+   const float delta=(qkv_i[4096+row]-simd_sum(prediction))*gate.y;
+   device float *entry=log+i*6176;
+   if(lane==0) {
+     entry[row]=delta;
+     if(row%128==0) entry[6144+head]=gate.x;
+   }
+   if(head<16&&row%128==0) {
+     for(uint part=0;part<4;++part) entry[4096+q_base+lane+part*32]=k[part];
+   }
+   float projected=0.f;
+   for(uint part=0;part<4;++part) {
+     s[part]=fma(k[part],delta,s[part]);
+     projected=fma(s[part],qkv_i[q_base+lane+part*32],projected);
+   }
+   const float result=simd_sum(projected)*rsqrt(128.f);
+   if(lane==0) out[i*4096+row]=result;
+ }
+}

@@ -176,6 +176,15 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     #[cfg(feature = "speculative")]
     ("lwie_pair_exact", "", 128),
 
+    #[cfg(feature = "sequences")]
+    ("lwie_spec_conv_verify", "", 128),
+    #[cfg(feature = "sequences")]
+    ("lwie_spec_ring_commit", "", 128),
+    #[cfg(feature = "sequences")]
+    ("lwie_spec_delta_verify", "", 128),
+    #[cfg(feature = "sequences")]
+    ("lwie_spec_delta_commit", "", 128),
+
     // The MTP head: an embedding whose token ID is on the GPU, a row copy.
     #[cfg(feature = "mtp")]
     ("lwie_mtp_embed", include_str!("mtp.metal"), 128),
@@ -201,7 +210,8 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
 
 /// Pipelines of the appended groups, in table order.
 const CHUNKED_PIPELINES: usize = if cfg!(feature = "attention-chunked") { 6 } else { 0 };
-const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 23 } else { 0 };
+const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 23 } else { 0 }
+    + if cfg!(feature = "sequences") { 4 } else { 0 };
 const MTP_PIPELINES: usize = if cfg!(feature = "mtp") { 4 } else { 0 };
 const SAMPLE_PIPELINES: usize = if cfg!(feature = "sampling") { 5 } else { 0 };
 /// The table up to the appended groups, which the older offsets count from.
@@ -338,6 +348,14 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::PairSeed => SPEC_PIPELINE_BASE + 21,
         #[cfg(feature = "speculative")]
         Kernel::PairExact => SPEC_PIPELINE_BASE + 22,
+        #[cfg(feature = "sequences")]
+        Kernel::SpecConvVerify => SPEC_PIPELINE_BASE + 23,
+        #[cfg(feature = "sequences")]
+        Kernel::SpecRingCommit => SPEC_PIPELINE_BASE + 24,
+        #[cfg(feature = "sequences")]
+        Kernel::SpecDeltaVerify => SPEC_PIPELINE_BASE + 25,
+        #[cfg(feature = "sequences")]
+        Kernel::SpecDeltaCommit => SPEC_PIPELINE_BASE + 26,
         #[cfg(feature = "speculative")]
         Kernel::FirstProjectionLoad => SPEC_PIPELINE_BASE + 17,
         #[cfg(feature = "speculative")]
@@ -501,6 +519,14 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         Kernel::PairSeed => "lwie_pair_seed",
         #[cfg(feature = "speculative")]
         Kernel::PairExact => "lwie_pair_exact",
+        #[cfg(feature = "sequences")]
+        Kernel::SpecConvVerify => "lwie_spec_conv_verify",
+        #[cfg(feature = "sequences")]
+        Kernel::SpecRingCommit => "lwie_spec_ring_commit",
+        #[cfg(feature = "sequences")]
+        Kernel::SpecDeltaVerify => "lwie_spec_delta_verify",
+        #[cfg(feature = "sequences")]
+        Kernel::SpecDeltaCommit => "lwie_spec_delta_commit",
         #[cfg(feature = "speculative")]
         Kernel::FirstProjectionLoad => "lwie_first_load",
         #[cfg(feature = "speculative")]
@@ -862,6 +888,8 @@ mod pipeline_table {
         #[cfg(feature = "speculative")]
         all.extend([Kernel::SpecCopy, Kernel::SpecRankPair, Kernel::FirstProjectionLoad, Kernel::FirstProjectionStore,
             Kernel::PairHigh, Kernel::PairSeed, Kernel::PairExact]);
+        #[cfg(feature = "sequences")]
+        all.extend([Kernel::SpecConvVerify, Kernel::SpecRingCommit, Kernel::SpecDeltaVerify, Kernel::SpecDeltaCommit]);
         #[cfg(feature = "speculative")]
         for layout in crate::metal::SpecLayout::ALL {
             for width in crate::metal::SpecWidth::ALL {

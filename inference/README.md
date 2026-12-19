@@ -419,9 +419,20 @@ The planning rule maximizes the expected tokens per unit of predicted cost, wher
 pass costs `PASS_COST` of its total columns plus, per lane, attention that
 grows with that sequence's context and with its rows. For one sequence at
 short context it is the one-prompt rule. Acceptance and rollback are per
-sequence: a lane rejected in part restores its own snapshot and replays its
-kept positions from the archive, and the other sequence is left exactly as
-the pass left it. The head catches each sequence up on its kept positions
+sequence. By default, a lane rejected in part restores its own snapshot and
+replays its kept positions from the archive. The other sequence keeps the
+state the pass left it in.
+
+Set `LWIE_SPEC_RECURRENCE=deferred` to try
+[deferred recurrent updates](../.agents/notes/2026-12-19-lwie-deferred-recurrence.md)
+in the grouped speculative loop. This records the update factors in snapshot
+space. Each lane applies only its accepted updates in order when the next
+pass loads its state. Leaving the loop or switching to plain generation
+flushes pending updates. This can save work on partially accepted passes.
+Count the final flush in the cost of returning the model for reuse, even
+when measuring token emission separately.
+
+The head catches each sequence up on its kept positions
 and drafts for it in one command buffer after the pass. With FP16 K/V,
 two active draft chains [share their matrix projections](../.agents/notes/2026-12-19-lwie-paired-head-projections.md)
 while both have tokens to propose. Each keeps its own attention, vocabulary

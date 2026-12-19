@@ -20,7 +20,7 @@ use crate::{
     metal::Slice,
     native_encoder::MetalEncoder,
     qwen35::VOCABULARY,
-    speculate::{width_for, Lane, Pass, MAX_WIDTH},
+    speculate::{width_for, Journal, JournalLane, Lane, Pass, MAX_WIDTH},
 };
 
 impl NativeModel {
@@ -129,11 +129,63 @@ impl NativeModel {
         Ok(verdicts)
     }
 
+    /// A verify transaction inside the grouped generation loop. The
+    /// accepted recurrent factors stay pending until the next pass or a drain.
+    fn speculate_with_journal(&mut self, lanes: &[(usize, &[u32])], journal: &mut Option<Journal>)
+        -> io::Result<Vec<crate::agreement::Accepted>>
+    {
+        let bank = journal.as_ref().map_or(0, |previous| 1 - previous.bank);
+        let (starts, tokens) = self.pass_lanes_mode(lanes, Pass::Archive, Some((bank, journal.as_ref())))?;
+        let mut verdicts = Vec::with_capacity(lanes.len());
+        let mut kept = Vec::new();
+        let mut column = 0;
+        for (&(sequence, ids), &start) in lanes.iter().zip(&starts) {
+            let verdict = crate::agreement::agreement(ids, &tokens[column..column + ids.len()]);
+            let verdict = match verdict {
+                Ok(verdict) => verdict,
+                Err(error) => { self.poisoned = true; return Err(error); }
+            };
+            if ids.len() > 1 {
+                kept.push(JournalLane { sequence, column, start, keep: verdict.keep });
+            }
+            verdicts.push(verdict);
+            column += ids.len();
+        }
+        for ((&(sequence, _), start), verdict) in lanes.iter().zip(starts).zip(&verdicts) {
+            self.set_position_of(sequence, start + verdict.keep);
+        }
+        *journal = (!kept.is_empty()).then_some(Journal { bank, lanes: kept });
+        Ok(verdicts)
+    }
+
+    fn drain_journal(&mut self, journal: &mut Option<Journal>) -> io::Result<()> {
+        let Some(pending) = journal.as_ref() else { return Ok(()) };
+        // If a drain fails before submission, returning would still abandon
+        // live factors. Require reset on any failure until the drain succeeds.
+        self.poisoned = true;
+        let spec = self.speculation.as_ref().ok_or_else(|| io::Error::other("Speculation is not enabled"))?;
+        let command = Pending::begin(&self.queue)?;
+        {
+            let mut encoder = unsafe { MetalEncoder::new(command.encoder.0, &self.pipelines, &self.handles)? };
+            spec.scratch.encode_journal_commit(&mut encoder, &self.bindings, pending)?;
+        }
+        command.finish()?;
+        self.poisoned = false;
+        *journal = None;
+        Ok(())
+    }
+
     /// Encode and run one pass over `lanes` at each sequence's position
     /// without moving it; with `Pass::Archive`, first snapshot every sequence whose
     /// lane carries proposals and archive the recurrent inputs for a
     /// rollback. Returns each lane's start and the token after each column.
     fn pass_lanes(&mut self, lanes: &[(usize, &[u32])], purpose: Pass) -> io::Result<(Vec<usize>, Vec<u32>)> {
+        self.pass_lanes_mode(lanes, purpose, None)
+    }
+
+    fn pass_lanes_mode(&mut self, lanes: &[(usize, &[u32])], purpose: Pass,
+        journal: Option<(usize, Option<&Journal>)>,
+    ) -> io::Result<(Vec<usize>, Vec<u32>)> {
         if self.poisoned {
             return Err(io::Error::other("Reset the session after a failed Metal submission"));
         }
@@ -165,12 +217,17 @@ impl NativeModel {
         let command = Pending::begin(&self.queue)?;
         {
             let mut encoder = unsafe { MetalEncoder::new(command.encoder.0, &self.pipelines, &self.handles)? };
-            let proposals = verify && passes.iter().any(|l| l.ids.len() > 1);
-            for lane in passes.iter().filter(|l| proposals && l.ids.len() > 1) {
-                spec.scratch.encode_snapshot_of(&mut encoder, &self.bindings, lane.sequence)?;
+            if let Some((bank, previous)) = journal {
+                spec.scratch.encode_transaction_lanes(&mut encoder, &self.bindings, self.dispatch.attention(),
+                    &passes, width, bank, previous)?;
+            } else {
+                let proposals = verify && passes.iter().any(|l| l.ids.len() > 1);
+                for lane in passes.iter().filter(|l| proposals && l.ids.len() > 1) {
+                    spec.scratch.encode_snapshot_of(&mut encoder, &self.bindings, lane.sequence)?;
+                }
+                let output = if verify && !proposals { Pass::Full } else { purpose };
+                spec.scratch.encode_lanes(&mut encoder, &self.bindings, self.dispatch.attention(), &passes, width, output, cached)?;
             }
-            let output = if verify && !proposals { Pass::Full } else { purpose };
-            spec.scratch.encode_lanes(&mut encoder, &self.bindings, self.dispatch.attention(), &passes, width, output, cached)?;
         }
         self.poisoned = true;
         let completed = command.finish();
@@ -352,8 +409,18 @@ pub fn generate_speculative(model: &mut NativeModel, prompts: &[&[u32]], max: &[
 /// it), its first token is `firsts[s]`, which was known at `at[s]` (the time
 /// from the start of the run, and the instant).
 pub fn speculate_from(model: &mut NativeModel, prompts: &[&[u32]], firsts: &[u32], at: &[(Duration, Instant)],
-    max: &[usize], eos: u32, mut head: Option<&mut Head>) -> io::Result<SpeculativeJoint>
+    max: &[usize], eos: u32, head: Option<&mut Head>) -> io::Result<SpeculativeJoint>
 {
+    let defer = std::env::var("LWIE_SPEC_RECURRENCE").as_deref() == Ok("deferred");
+    let mut journal = None;
+    let result = speculate_from_inner(model, prompts, firsts, at, max, eos, head, defer, &mut journal);
+    if !model.poisoned { model.drain_journal(&mut journal)?; }
+    result
+}
+
+fn speculate_from_inner(model: &mut NativeModel, prompts: &[&[u32]], firsts: &[u32], at: &[(Duration, Instant)],
+    max: &[usize], eos: u32, mut head: Option<&mut Head>, defer: bool, journal: &mut Option<Journal>,
+) -> io::Result<SpeculativeJoint> {
     use crate::{
         propose::{Proposer, SuffixConfig, SuffixLookup},
         speculate::{carry, draft_length, pass_rate, plan_lanes, Acceptance, LaneDraft},
@@ -463,12 +530,17 @@ pub fn speculate_from(model: &mut NativeModel, prompts: &[&[u32]], firsts: &[u32
         }
         let plain = live.len() == 1 && plan[0] == 0;
         let verdicts = if plain {
+            model.drain_journal(journal)?;
             model.select(live[0])?;
             let next = model.greedy(&passes[live[0]])?;
             vec![crate::agreement::Accepted { keep: 1, next }]
         } else {
             let lanes: Vec<(usize, &[u32])> = live.iter().map(|&s| (s, &passes[s][..])).collect();
-            model.speculate_sequences(&lanes)?
+            if defer {
+                model.speculate_with_journal(&lanes, journal)?
+            } else {
+                model.speculate_sequences(&lanes)?
+            }
         };
         let now = Instant::now();
         for ((&s, &carried), verdict) in live.iter().zip(&plan).zip(&verdicts) {
@@ -600,3 +672,101 @@ mod sequences_check;
 #[cfg(test)]
 #[path = "sequences_speculate_check.rs"]
 mod sequences_speculate_check;
+
+#[cfg(test)]
+mod journal_checks {
+    use super::*;
+    use crate::decode_workspace::Persistent;
+    use std::{fs::File, io::BufReader};
+
+    fn prompt(model: &mut NativeModel, ids: &[Vec<u32>; 2]) -> Vec<u32> {
+        (0..ids.len()).map(|s| {
+            model.select(s).unwrap();
+            model.reset().unwrap();
+            model.greedy(&ids[s]).unwrap()
+        }).collect()
+    }
+
+    fn recurrent(model: &mut NativeModel) -> Vec<Vec<u8>> {
+        let ranges: Vec<_> = (0..2).flat_map(|s| model.bindings.workspace.persistent_of(s).unwrap().to_vec())
+            .filter_map(|p| match p {
+                Persistent::Recurrent { history, state } => Some([state, history]),
+                Persistent::Attention { .. } => None,
+            })
+            .flatten()
+            .collect();
+        ranges.into_iter()
+            .map(|r| super::super::buffer_bytes(&mut model.buffers, r.start, r.byte_len).unwrap().to_vec())
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "loads the 9B model and requires exclusive GPU access"]
+    fn deferred_grouped_recurrence_matches_forced_keeps_and_a_plain_drain() {
+        let path = std::env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0");
+        let file = File::open(path).unwrap();
+        let size = file.metadata().unwrap().len();
+        let mut reader = BufReader::new(file);
+        let tokenizer = crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut reader, size).unwrap()).unwrap();
+        let ids = [
+            crate::text::encode(&tokenizer, "def lower(text):\n    return text.").unwrap(),
+            crate::text::encode(&tokenizer, "The original source reports the following results:").unwrap(),
+        ];
+        let mut model = NativeModel::load_sequences(reader, size, 256, 2).unwrap();
+        model.enable_speculation().unwrap();
+        let first = prompt(&mut model, &ids);
+        let mut gold = [Vec::new(), Vec::new()];
+        for (s, tokens) in gold.iter_mut().enumerate() {
+            model.select(s).unwrap();
+            tokens.push(first[s]);
+            for _ in 0..20 { tokens.push(model.greedy(&[*tokens.last().unwrap()]).unwrap()); }
+        }
+
+        let mut cursor = [0; 2];
+        assert_eq!(prompt(&mut model, &ids), first);
+        let mut journal = None;
+        for schedule in [
+            &[(0, 4, 2), (1, 4, 4)][..],
+            &[(1, 3, 1), (0, 5, 5)],
+            &[(0, 1, 1), (1, 2, 1)],
+            &[(1, 5, 3)],
+        ] {
+            let proposals: Vec<Vec<u32>> = schedule.iter().map(|&(s, width, keep)| {
+                let mut lane = gold[s][cursor[s]..cursor[s] + width].to_vec();
+                if keep < width { lane[keep] = (lane[keep] + 1) % VOCABULARY as u32; }
+                lane
+            }).collect();
+            let lanes: Vec<_> = schedule.iter().zip(&proposals).map(|(&(s, _, _), ids)| (s, &ids[..])).collect();
+            let verdicts = model.speculate_with_journal(&lanes, &mut journal).unwrap();
+            for (&(s, _, keep), v) in schedule.iter().zip(verdicts) {
+                cursor[s] += keep;
+                assert_eq!((v.keep, v.next), (keep, gold[s][cursor[s]]));
+                assert_eq!(model.position_of(s), Some(ids[s].len() + cursor[s]));
+            }
+        }
+        let invalid = [VOCABULARY as u32];
+        assert_eq!(
+            model.speculate_with_journal(&[(1, &invalid)], &mut journal).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput,
+        );
+        assert!(journal.is_some());
+        assert!(!model.poisoned);
+        assert_eq!(model.position_of(1), Some(ids[1].len() + cursor[1]));
+        model.drain_journal(&mut journal).unwrap();
+        assert!(journal.is_none());
+        model.select(1).unwrap();
+        assert_eq!(model.greedy(&[gold[1][cursor[1]]]).unwrap(), gold[1][cursor[1] + 1]);
+        cursor[1] += 1;
+        let actual = recurrent(&mut model);
+
+        assert_eq!(prompt(&mut model, &ids), first);
+        for (s, count) in cursor.into_iter().enumerate() {
+            model.select(s).unwrap();
+            for i in 0..count {
+                assert_eq!(model.greedy(&[gold[s][i]]).unwrap(), gold[s][i + 1]);
+            }
+        }
+        let expected = recurrent(&mut model);
+        assert!(actual.iter().zip(&expected).all(|(a, b)| a == b));
+    }
+}
