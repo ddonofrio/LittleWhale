@@ -360,7 +360,9 @@ on its own state. Each sequence's tokens, retained logits and state match
 a plain step of that sequence alone bit for bit.
 
 For a greedy pair the [vocabulary kernel](src/vocab_pair.metal) reads the
-high nibbles once for both requests. It scores the best provisional ID
+high nibbles once for both requests. Each SIMD group reuses the inputs
+for [two vocabulary rows](../.agents/notes/2026-12-19-lwie-vocabulary-grid.md).
+It scores the best provisional ID
 exactly in each request and keeps a row if its upper bound can reach that
 request's score in either column. Both columns score every retained row
 with the original weights. This keeps ties and the smallest-ID tie break.

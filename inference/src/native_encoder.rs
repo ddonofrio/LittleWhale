@@ -170,7 +170,7 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     #[cfg(feature = "speculative")]
     ("lwie_spec_rank_pair", "", 32),
     #[cfg(feature = "speculative")]
-    ("lwie_pair_high", include_str!("vocab_pair.metal"), 128),
+    ("lwie_pair_high", include_str!("vocab_pair.metal"), crate::speculate::PAIR_HIGH_THREADS),
     #[cfg(feature = "speculative")]
     ("lwie_pair_seed", "", 64),
     #[cfg(feature = "speculative")]

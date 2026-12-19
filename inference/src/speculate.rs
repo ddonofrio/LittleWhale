@@ -741,6 +741,10 @@ impl Scratch {
     }
 }
 
+/// The high sweep uses eight SIMD groups per workgroup and two rows per SIMD group.
+pub(crate) const PAIR_HIGH_THREADS: u32 = 256;
+const PAIR_HIGH_ROWS_PER_GROUP: usize = PAIR_HIGH_THREADS as usize / 32 * 2;
+
 /// Only two logits planes are live for a greedy pair. Reuse two more
 /// for upper bounds and a fifth for the input norms and exact cutoffs.
 /// The proxy scores and IDs are overwritten by the exact selection.
@@ -768,7 +772,9 @@ pub(crate) fn greedy_pair<E: Encoder>(e: &mut E, weights: Slice, norms: Slice, x
         e.dispatch(Kernel::VocabNorm, 1, 128, &[at(x, i * HIDDEN * 4), at(lengths, i * 4)], None)?;
     }
     e.buffer_barrier()?;
-    e.dispatch(Kernel::PairHigh, groups, 128, &[weights, x, norms, logits, bounds, lengths], None)?;
+    const _: () = assert!(VOCAB.is_multiple_of(PAIR_HIGH_ROWS_PER_GROUP));
+    let high_groups = (VOCAB / PAIR_HIGH_ROWS_PER_GROUP) as u32;
+    e.dispatch(Kernel::PairHigh, high_groups, PAIR_HIGH_THREADS, &[weights, x, norms, logits, bounds, lengths], None)?;
     e.buffer_barrier()?;
     select(e)?;
     e.dispatch(Kernel::PairSeed, 1, 64, &[weights, low, x, ids, cutoffs], None)?;
