@@ -169,6 +169,33 @@ fn the_plan_places_every_head_tensor_once_with_the_trunk_layouts() {
 }
 
 #[test]
+fn each_sequence_has_its_own_head_cache_and_work_ranges_and_shares_the_weights() {
+    let directory = grafted();
+    let head = bind_head(&directory).unwrap();
+    let capacity = 3100;
+    let one = HeadPlan::new(&head, capacity, 1 << 30).unwrap();
+    let mut two = HeadPlan::with_sequences(&head, capacity, 1 << 30, 2).unwrap();
+    assert!(HeadPlan::with_sequences(&head, capacity, 1 << 30, 0).is_err());
+    assert_eq!(two.sequences(), 2);
+    // Sequence 0 is the single-sequence plan's work; the weights are shared.
+    let ranges = |w: &mtp::HeadWork| [w.key_cache, w.value_cache, w.embedding, w.concat, w.residual,
+        w.hidden_out, w.pending, w.tokens, w.no_cutoff, w.backlog];
+    assert_eq!(ranges(two.work_of(0).unwrap()), ranges(one.work()));
+    assert_eq!(two.uploads().len(), one.uploads().len());
+    for (a, b) in two.uploads().iter().zip(one.uploads()) { assert_eq!(a.destination, b.destination); }
+    // Sequence 1's ranges come after every range of sequence 0, in buffer 0.
+    let last = ranges(two.work_of(0).unwrap()).iter().map(|s| s.byte_offset).max().unwrap();
+    for r in ranges(two.work_of(1).unwrap()) { assert!(r.buffer == 0 && r.byte_offset > last); }
+    let extra = two.resident_bytes() - one.resident_bytes();
+    let backlog = (mtp::BACKLOG_ROWS * 4096 * 4) as u64;
+    let slot = lwie::attention_inputs::KV_SLOT_BYTES as u64;
+    assert!(extra >= 2 * capacity as u64 * slot + backlog && extra < 2 * capacity as u64 * slot + backlog + (1 << 20));
+    two.select(1).unwrap();
+    assert_eq!(ranges(two.work()), ranges(two.work_of(1).unwrap()));
+    assert!(two.select(2).is_err());
+}
+
+#[test]
 fn a_capacity_the_device_cannot_hold_is_refused() {
     let directory = grafted();
     let head = bind_head(&directory).unwrap();

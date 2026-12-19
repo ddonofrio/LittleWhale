@@ -177,7 +177,10 @@ pub struct HeadWork {
 
 pub struct HeadPlan {
     weights: HeadWeights,
-    work: HeadWork,
+    /// One set of work ranges per sequence, one after the other in buffer 0.
+    works: Vec<HeadWork>,
+    /// The sequence `work` answers for.
+    selected: usize,
     uploads: Vec<Upload>,
     lengths: Vec<usize>,
 }
@@ -189,8 +192,17 @@ impl HeadPlan {
     /// Place the work ranges in buffer 0 and the weights after it, packed by
     /// the trunk's placement rule. `capacity` is the trunk's context capacity.
     pub fn new(head: &HeadLayout<'_>, capacity: usize, device_limit: usize) -> io::Result<Self> {
+        Self::with_sequences(head, capacity, device_limit, 1)
+    }
+
+    /// The same plan with one set of work ranges (K/V cache, residual,
+    /// pending row, drafted IDs, backlog ring) per sequence, sequence 0
+    /// selected; the weights are shared. One sequence gives `new`'s plan.
+    pub fn with_sequences(head: &HeadLayout<'_>, capacity: usize, device_limit: usize, sequences: usize)
+        -> io::Result<Self>
+    {
         let bad = || io::Error::new(io::ErrorKind::InvalidInput, "MTP head plan exceeds device limits");
-        if capacity == 0 { return Err(bad()); }
+        if capacity == 0 || sequences == 0 { return Err(bad()); }
         let cache = capacity.checked_mul(KV_SLOT_BYTES).ok_or_else(bad)?;
         let mut used = 0_usize;
         let mut place = |len: usize| -> io::Result<Slice> {
@@ -198,18 +210,21 @@ impl HeadPlan {
             used = start.checked_add(len).ok_or_else(bad)?;
             Ok(Slice { buffer: 0, byte_offset: start })
         };
-        let work = HeadWork {
-            key_cache: place(cache)?,
-            value_cache: place(cache)?,
-            embedding: place(WIDTH_BYTES)?,
-            concat: place(2 * WIDTH_BYTES)?,
-            residual: place(WIDTH_BYTES)?,
-            hidden_out: place(WIDTH_BYTES)?,
-            pending: place(WIDTH_BYTES)?,
-            tokens: place(MAX_VARIANTS * MAX_DRAFT * size_of::<u32>())?,
-            no_cutoff: place(4 * size_of::<f32>())?,
-            backlog: place(BACKLOG_ROWS * WIDTH_BYTES)?,
-        };
+        let mut works = Vec::with_capacity(sequences);
+        for _ in 0..sequences {
+            works.push(HeadWork {
+                key_cache: place(cache)?,
+                value_cache: place(cache)?,
+                embedding: place(WIDTH_BYTES)?,
+                concat: place(2 * WIDTH_BYTES)?,
+                residual: place(WIDTH_BYTES)?,
+                hidden_out: place(WIDTH_BYTES)?,
+                pending: place(WIDTH_BYTES)?,
+                tokens: place(MAX_VARIANTS * MAX_DRAFT * size_of::<u32>())?,
+                no_cutoff: place(4 * size_of::<f32>())?,
+                backlog: place(BACKLOG_ROWS * WIDTH_BYTES)?,
+            });
+        }
         if used > device_limit { return Err(bad()); }
         let mut lengths = vec![used];
 
@@ -236,11 +251,23 @@ impl HeadPlan {
             output: at(head.output)?, post_attention_norm: at(head.post_attention_norm)?,
             ffn_gate: at(head.ffn_gate)?, ffn_up: at(head.ffn_up)?, ffn_down: at(head.ffn_down)?,
         };
-        Ok(Self { weights, work, uploads, lengths })
+        Ok(Self { weights, works, selected: 0, uploads, lengths })
     }
 
     pub fn weights(&self) -> &HeadWeights { &self.weights }
-    pub fn work(&self) -> &HeadWork { &self.work }
+    /// The selected sequence's work ranges.
+    pub fn work(&self) -> &HeadWork { &self.works[self.selected] }
+    /// Sequence `s`'s work ranges.
+    pub fn work_of(&self, s: usize) -> Option<&HeadWork> { self.works.get(s) }
+    pub fn sequences(&self) -> usize { self.works.len() }
+    /// The sequence `work` answers for.
+    pub fn selected(&self) -> usize { self.selected }
+    /// Make `s` the sequence `work` answers for.
+    pub fn select(&mut self, s: usize) -> io::Result<()> {
+        if s >= self.works.len() { return Err(io::Error::new(io::ErrorKind::InvalidInput, "No such sequence")); }
+        self.selected = s;
+        Ok(())
+    }
     pub fn uploads(&self) -> &[Upload] { &self.uploads }
     pub fn buffer_lengths(&self) -> &[usize] { &self.lengths }
     /// Extra resident bytes the head adds to the loaded engine.

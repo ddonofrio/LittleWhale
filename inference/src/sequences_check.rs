@@ -18,11 +18,11 @@ use std::{collections::hash_map::DefaultHasher, env, fs::{self, File}, hash::{Ha
 
 const VOCAB_BYTES: usize = VOCABULARY as usize * 4;
 const QUIJOTE: [u32; 13] = [1642, 632, 32779, 401, 1147, 855, 6245, 11, 401, 185523, 12371, 874, 220];
-const PYTHON: &str = include_str!("../tests/fixtures/python_decode_3000.py");
-const QUIJOTE_TEXT: &str = include_str!("../tests/fixtures/quijote_3000.txt");
+pub(super) const PYTHON: &str = include_str!("../tests/fixtures/python_decode_3000.py");
+pub(super) const QUIJOTE_TEXT: &str = include_str!("../tests/fixtures/quijote_3000.txt");
 
 /// The integers of the JSON array under `key`.
-fn int_array(text: &str, key: &str) -> Vec<u32> {
+pub(super) fn int_array(text: &str, key: &str) -> Vec<u32> {
     let start = text.find(&format!("\"{key}\"")).expect("key in dump");
     let open = start + text[start..].find('[').unwrap();
     let close = open + text[open..].find(']').unwrap();
@@ -31,7 +31,7 @@ fn int_array(text: &str, key: &str) -> Vec<u32> {
 
 fn model_path() -> std::ffi::OsString { env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0") }
 
-fn tokenizer() -> crate::bpe::ByteBpe {
+pub(super) fn tokenizer() -> crate::bpe::ByteBpe {
     let file = File::open(model_path()).unwrap();
     let size = file.metadata().unwrap().len();
     crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut BufReader::new(file), size).unwrap()).unwrap()
@@ -40,7 +40,7 @@ fn tokenizer() -> crate::bpe::ByteBpe {
 /// Two sequences, speculation enabled (every plain step then reads
 /// attention with the pass's arithmetic), and the prefill `LWIE_PREFILL`
 /// names (fp16 by default, as the validated console runs).
-fn load(capacity: usize) -> NativeModel {
+pub(super) fn load(capacity: usize) -> NativeModel {
     let file = File::open(model_path()).unwrap();
     let len = file.metadata().unwrap().len();
     let mut model = NativeModel::load_sequences(BufReader::new(file), len, capacity, 2).unwrap();
@@ -68,7 +68,7 @@ fn ranges(model: &NativeModel, s: usize, from: usize, to: usize) -> Vec<(Slice, 
 }
 
 /// One hash per range: 48 recurrent ranges then 16 K/V ranges.
-fn digest(model: &mut NativeModel, s: usize, from: usize, to: usize) -> Vec<u64> {
+pub(super) fn digest(model: &mut NativeModel, s: usize, from: usize, to: usize) -> Vec<u64> {
     ranges(model, s, from, to).into_iter().map(|(at, len)| {
         let mut h = DefaultHasher::new();
         buffer_bytes(&mut model.buffers, at, len).unwrap().hash(&mut h);
@@ -76,21 +76,21 @@ fn digest(model: &mut NativeModel, s: usize, from: usize, to: usize) -> Vec<u64>
     }).collect()
 }
 
-fn differences(what: &str, a: &[u64], b: &[u64]) -> Vec<String> {
+pub(super) fn differences(what: &str, a: &[u64], b: &[u64]) -> Vec<String> {
     let bad: Vec<usize> = a.iter().zip(b).enumerate().filter(|(_, (x, y))| x != y).map(|(i, _)| i).collect();
     if bad.is_empty() { vec![] } else { vec![format!("{what}: ranges {bad:?} differ (0..48 recurrent, 48.. K/V)")] }
 }
 
-type Saved = Vec<Vec<u8>>;
+pub(super) type Saved = Vec<Vec<u8>>;
 
 /// Sequence `s`'s recurrent state in full; K/V slots of the prefix are
 /// never rewritten by later steps, and later slots are written before read.
-fn save(model: &mut NativeModel, s: usize) -> Saved {
+pub(super) fn save(model: &mut NativeModel, s: usize) -> Saved {
     ranges(model, s, 0, 0).into_iter().filter(|r| r.1 > 0)
         .map(|(at, len)| buffer_bytes(&mut model.buffers, at, len).unwrap().to_vec()).collect()
 }
 
-fn restore(model: &mut NativeModel, s: usize, saved: &Saved, position: usize) {
+pub(super) fn restore(model: &mut NativeModel, s: usize, saved: &Saved, position: usize) {
     for ((at, len), bytes) in ranges(model, s, 0, 0).into_iter().filter(|r| r.1 > 0).zip(saved) {
         buffer_bytes(&mut model.buffers, at, len).unwrap().copy_from_slice(bytes);
     }
@@ -123,7 +123,7 @@ fn logit_differences(what: &str, plain: &[u8], pass: &[u8]) -> Vec<String> {
 /// 62 IDs of the Python fixture (the two start at different residues of the
 /// convolution ring and the second crosses a 64-position chunk), or the
 /// long dump's prompt in place of the second when `LWIE_TEST_LONG_DUMP` is set.
-fn check_prompts() -> [Vec<u32>; 2] {
+pub(super) fn check_prompts() -> [Vec<u32>; 2] {
     let second = match env::var_os("LWIE_TEST_LONG_DUMP").filter(|p| !p.is_empty()) {
         Some(path) => int_array(&fs::read_to_string(path).unwrap(), "prompt_ids"),
         None => crate::text::encode(&tokenizer(), PYTHON).unwrap()[..62].to_vec(),
@@ -133,9 +133,9 @@ fn check_prompts() -> [Vec<u32>; 2] {
 
 /// A sequence alone after its prompt: per step, the token, the logits and
 /// the digest of the state; the first token is the prompt's.
-struct Alone { tokens: Vec<u32>, logits: Vec<Vec<u8>>, states: Vec<Vec<u64>> }
+pub(super) struct Alone { pub(super) tokens: Vec<u32>, pub(super) logits: Vec<Vec<u8>>, pub(super) states: Vec<Vec<u64>> }
 
-fn alone(model: &mut NativeModel, s: usize, prompt: &[u32], steps: usize) -> Alone {
+pub(super) fn alone(model: &mut NativeModel, s: usize, prompt: &[u32], steps: usize) -> Alone {
     model.select(s).unwrap();
     model.reset().unwrap();
     let mut tokens = vec![model.greedy(prompt).unwrap()];
@@ -252,7 +252,7 @@ fn sequences_lane_pass_leaves_each_sequence_as_its_plain_steps_alone() {
 }
 
 /// Plain greedy generation of sequence `s` alone from `prompt`.
-fn plain_alone(model: &mut NativeModel, s: usize, prompt: &[u32], max: usize) -> Vec<u32> {
+pub(super) fn plain_alone(model: &mut NativeModel, s: usize, prompt: &[u32], max: usize) -> Vec<u32> {
     model.select(s).unwrap();
     model.reset().unwrap();
     let mut out = vec![model.greedy(prompt).unwrap()];
@@ -309,7 +309,7 @@ fn sequences_joint_generation_returns_each_sequence_alone_ids_on_the_dumps() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-fn median(v: &[f64]) -> (f64, f64, f64) {
+pub(super) fn median(v: &[f64]) -> (f64, f64, f64) {
     let mut v = v.to_vec();
     v.sort_by(f64::total_cmp);
     (v[v.len() / 2], v[0], v[v.len() - 1])

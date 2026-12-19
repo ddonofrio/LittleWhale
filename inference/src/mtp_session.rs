@@ -100,6 +100,19 @@ pub struct MtpHead {
     clock: TailClock,
     /// Catch-ups the backlog ring's bound forced into a pass's buffer.
     clock_flushes: usize,
+    /// What each sequence that is not selected keeps of the fields above
+    /// (its origin and its lazy catch-up); its cache, pending row, drafted
+    /// IDs and backlog ring are its own work ranges in the plan.
+    parked: Vec<HeadSequence>,
+}
+
+/// One sequence's host-side head state while another is selected.
+#[derive(Clone, Debug, Default)]
+struct HeadSequence {
+    origin: usize,
+    caught: usize,
+    backlog: Vec<u32>,
+    seed: bool,
 }
 
 /// Time spent on the speculative loop's second command buffers: how many
@@ -148,7 +161,8 @@ impl MtpHead {
         let device = object(unsafe { lwie_metal_device() }, "No Apple Silicon Metal device")?;
         let limit = unsafe { lwie_metal_max_buffer(device.0) }.min(isize::MAX as usize);
         let capacity = model.bindings.workspace.capacity();
-        let plan = HeadPlan::new(&layout, capacity, limit)?;
+        let sequences = model.bindings.workspace.sequences();
+        let plan = HeadPlan::with_sequences(&layout, capacity, limit, sequences)?;
         let trunk = model.bindings.buffer_lengths().iter().map(|&n| n as u64).sum::<u64>();
         let recommended = unsafe { lwie_metal_working_set(device.0) };
         if recommended != 0 && trunk + plan.resident_bytes() > recommended {
@@ -187,10 +201,32 @@ impl MtpHead {
             capacity, origin: 0,
             variants: Vec::new(), rows: Vec::new(),
             caught: 0, backlog: Vec::new(), ring: BACKLOG_ROWS, seed: false, clock: TailClock::default(), clock_flushes: 0,
+            parked: vec![HeadSequence::default(); sequences],
         };
         result.set_variants(&[DraftVocab::Exact])?;
-        result.reset(0)?;
+        for s in (0..sequences).rev() {
+            result.select(s)?;
+            result.reset(0)?;
+        }
         Ok(result)
+    }
+
+    /// The sequence the head acts on: its cache, pending row, drafted IDs,
+    /// backlog and origin. Select it with the model's own sequence.
+    pub fn selected(&self) -> usize { self.plan.selected() }
+
+    /// Make `s` the sequence every method of the head acts on.
+    pub fn select(&mut self, s: usize) -> io::Result<()> {
+        let old = self.plan.selected();
+        if s == old { return Ok(()); }
+        self.plan.select(s)?;
+        let backlog = std::mem::take(&mut self.parked[s].backlog);
+        self.parked[old] = HeadSequence {
+            origin: self.origin, caught: self.caught, backlog: std::mem::replace(&mut self.backlog, backlog), seed: self.seed,
+        };
+        let next = &self.parked[s];
+        (self.origin, self.caught, self.seed) = (next.origin, next.caught, next.seed);
+        Ok(())
     }
 
     /// Extra resident bytes: weights, K/V cache and work ranges.
@@ -611,6 +647,57 @@ impl MtpHead {
         self.submit_tail(model, command, began)?;
         Ok(self.read_drafts(k)?.swap_remove(0))
     }
+
+    /// After a plain step of the selected sequence that consumed `kept` at
+    /// `start`: catch the head up from the decode scratch and draft `k`
+    /// tokens after `anchor`, as the one-sequence loop's eager tail does.
+    #[cfg(feature = "sequences")]
+    pub(crate) fn plain_tail(&mut self, model: &mut NativeModel, start: usize, kept: u32, anchor: u32, k: usize)
+        -> io::Result<Vec<u32>>
+    {
+        self.cycle_tail(model, None, start, &[kept], Hidden::Decode, anchor, k)
+    }
+
+    /// The selected sequence's share of a joint pass's tail, encoded into a
+    /// buffer the caller submits: the head's catch-up of `kept`, the IDs the
+    /// sequence consumed at `start, ...` in the pass's columns `column, ...`
+    /// (their final rows), the pending row moved to the last of them, and a
+    /// draft of `k` tokens after `anchor`, the sequence's next token. With
+    /// nothing kept the pending row already holds the hidden state of the
+    /// position before `start` (after its prompt). Read the drafts with
+    /// [`Self::read_drafts`] once the buffer completed, this sequence selected.
+    #[cfg(feature = "sequences")]
+    pub(crate) fn encode_lane_tail(&self, e: &mut impl Encoder, b: &Bindings, base: usize,
+        spec: &crate::speculate::Scratch, start: usize, column: usize, kept: &[u32], anchor: u32, k: usize)
+        -> io::Result<()>
+    {
+        let pending = self.pending(base);
+        if !kept.is_empty() {
+            self.encode_catch_up(e, b, base, start, &kept[..1], pending, 0)?;
+            self.encode_catch_up(e, b, base, start + 1, &kept[1..], spec.final_row(column), spec.final_stride())?;
+            self.encode_keep(e, base, spec.final_row(column + kept.len() - 1))?;
+        }
+        if k > 0 { self.encode_draft(e, b, base, Token::Host(anchor), pending, start + kept.len(), k, 0)?; }
+        Ok(())
+    }
+
+    /// The selected sequence's pending row, to return to a state exactly.
+    #[cfg(all(test, feature = "sequences"))]
+    pub(crate) fn pending_row(&mut self) -> io::Result<Vec<u8>> {
+        let at = self.plan.work().pending;
+        Ok(buffer_bytes(&mut self.buffers, at, WIDTH_BYTES)?.to_vec())
+    }
+
+    #[cfg(all(test, feature = "sequences"))]
+    pub(crate) fn set_pending_row(&mut self, row: &[u8]) -> io::Result<()> {
+        let at = self.plan.work().pending;
+        buffer_bytes(&mut self.buffers, at, WIDTH_BYTES)?.copy_from_slice(row);
+        Ok(())
+    }
+
+    /// The trunk's buffer table followed by the head's.
+    #[cfg(feature = "sequences")]
+    pub(crate) fn table(&self, model: &NativeModel) -> Vec<*const c_void> { self.handles(model) }
 
     /// Submit a second command buffer of the speculative loop, wait for it,
     /// and add its encoding, waiting and GPU times to the clock.

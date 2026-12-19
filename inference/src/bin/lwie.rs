@@ -132,9 +132,13 @@ mod apple {
     /// alone.
     #[cfg(feature = "sequences")]
     fn run_pair(path: &std::ffi::OsStr, prompts: [(&str, &str); 2], max: usize) -> io::Result<()> {
-        if env::var_os("LWIE_SPECULATE").is_some_and(|v| v != "off") {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "LWIE_SPECULATE applies to one prompt"));
-        }
+        let speculate = match env::var("LWIE_SPECULATE").as_deref() {
+            Ok("off") | Err(env::VarError::NotPresent) => None,
+            Ok("lookup") => Some(false),
+            Ok("mtp") if cfg!(feature = "mtp") => Some(true),
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput,
+                "LWIE_SPECULATE must be lookup, mtp (with the mtp feature) or off")),
+        };
         let (blocked, hybrid, fp16) = match env::var("LWIE_PREFILL").as_deref() {
             Ok("blocked") => (true, false, false),
             Ok("hybrid") => (true, true, false),
@@ -174,7 +178,31 @@ mod apple {
         eprintln!("load_ms={:.1}", loaded.elapsed().as_secs_f64() * 1000.0);
         eprintln!("metal_allocated_bytes={}", model.metal_allocated_bytes());
         let prompts: Vec<&[u32]> = ids.iter().map(Vec::as_slice).collect();
-        let joint = lwie::native_model::sequences::generate(&mut model, &prompts, &[max, max], tokenizer.eos())?;
+        let joint = match speculate {
+            None => lwie::native_model::sequences::generate(&mut model, &prompts, &[max, max], tokenizer.eos())?,
+            Some(with_head) => {
+                #[cfg(feature = "mtp")]
+                let mut head = if with_head {
+                    let path = env::var_os("LWIE_MTP_GGUF").ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,
+                        "LWIE_SPECULATE=mtp needs LWIE_MTP_GGUF"))?;
+                    let mut head = lwie::native_model::mtp::MtpHead::load(&model, path)?;
+                    let default = if cfg!(feature = "vocab-prune") { "high:131072" } else { "exact" };
+                    head.set_variants(&[env::var("LWIE_MTP_VOCAB").unwrap_or_else(|_| default.into()).parse()?])?;
+                    eprintln!("mtp_resident_bytes={}", head.resident_bytes());
+                    Some(head)
+                } else { None };
+                #[cfg(not(feature = "mtp"))]
+                let mut head: Option<lwie::native_model::sequences::Head> = { let _ = with_head; None };
+                let run = lwie::native_model::sequences::generate_speculative(&mut model, &prompts, &[max, max],
+                    tokenizer.eos(), head.as_mut())?;
+                for s in 0..2 {
+                    let rows: Vec<String> = (1..=8).map(|r| format!("{r}:{}", run.rows[s][r])).collect();
+                    eprintln!("sequence={s} lookup={:?} head={:?} drafted={} lane_rows={}", run.lookup[s], run.head[s],
+                        run.drafted[s], rows.join(","));
+                }
+                run.joint
+            }
+        };
         eprintln!("metal_allocated_after_run_bytes={}", model.metal_allocated_bytes());
         for (s, run) in joint.sequences.iter().enumerate() {
             let mut bytes = Vec::new();

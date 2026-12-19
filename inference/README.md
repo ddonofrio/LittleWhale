@@ -348,6 +348,31 @@ K/V the two sequences hold 3,200 MiB of K/V.
 The [real-model checks](src/sequences_check.rs) and their measurement are in
 the [log entry](../.agents/notes/2026-12-19-lwie-two-sequences.md).
 
+### Speculation for two sequences
+
+With `LWIE_SPECULATE=lookup`, or `mtp` in a build with `mtp` (and
+`LWIE_MTP_GGUF`, `LWIE_MTP_VOCAB` and `LWIE_MTP_PREFILL` as for one prompt),
+the two-prompt mode speculates for both sequences
+(`sequences::generate_speculative`). Each sequence has its own suffix lookup,
+its own acceptance estimates and, with `mtp`, its own head cache, pending
+row, drafted IDs and backlog ring (the head's weights are shared; each
+sequence's head cache and ring add 216 MiB at a capacity of 51,200 with FP16
+K/V). Each sequence chooses between its lookup and its head as the
+one-prompt loop does. Each pass carries one lane per live sequence: its last
+token, then as many of its proposals as `speculate::plan_lanes` gives it.
+That rule maximizes the expected tokens per unit of predicted cost, where a
+pass costs `PASS_COST` of its total columns plus, per lane, attention that
+grows with that sequence's context and with its rows. For one sequence at
+short context it is the one-prompt rule. Acceptance and rollback are per
+sequence: a lane rejected in part restores its own snapshot and replays its
+kept positions from the archive, and the other sequence is left exactly as
+the pass left it. The head catches each sequence up on its kept positions
+and drafts for it in one command buffer after the pass. Stderr also gets,
+per sequence, the passes, proposals and acceptances by source and the rows
+its lanes had. The [checks](src/sequences_speculate_check.rs) compare each
+sequence with its plain steps alone; the measurements are in the
+[log entry](../.agents/notes/2026-12-19-lwie-speculation-two-sequences.md).
+
 ## MTP head: the model's own draft proposer
 
 Qwen3.5-9B ships one extra decoder layer, the multi-token-prediction (MTP)

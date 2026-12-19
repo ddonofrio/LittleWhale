@@ -76,6 +76,74 @@ pub fn carry(available: usize, p: f64) -> usize {
     best.0
 }
 
+/// Attention of one lane over its own context, in plain steps per position
+/// of context: the first row (its K/V read), and each further row of the
+/// same lane. A plain step's own attention is inside `PASS_COST`'s 1.0, so
+/// these count only what context adds: zero at short context, where
+/// `PASS_COST` was measured. Measured on the M5 Pro with the chunked reader
+/// (see the log entry 2026-12-19-lwie-speculation-two-sequences.md).
+pub const ATTENTION_FIRST_ROW: f64 = ATTENTION_FIRST_ROW_MS / PLAIN_MS;
+pub const ATTENTION_EXTRA_ROW: f64 = ATTENTION_EXTRA_ROW_MS / PLAIN_MS;
+/// Milliseconds per position of context for a lane's first row and for
+/// each further row, over the eight attention layers.
+const ATTENTION_FIRST_ROW_MS: f64 = 2.19e-4;
+const ATTENTION_EXTRA_ROW_MS: f64 = 0.9e-4;
+/// A short-context plain step, the unit of `PASS_COST`.
+const PLAIN_MS: f64 = 31.0;
+
+/// One sequence's share of a pass the policy plans: the positions it has
+/// consumed, the proposals it has, the estimate that each is accepted once
+/// those before it were, and what each proposal costs to make (plain steps).
+#[derive(Clone, Copy, Debug)]
+pub struct LaneDraft {
+    pub context: usize,
+    pub available: usize,
+    pub p: f64,
+    pub per_proposal: f64,
+}
+
+/// Predicted cost of a pass in plain steps: `PASS_COST` of its width (a
+/// lone row is a plain step), plus each lane's attention beyond a short
+/// context: `ATTENTION_FIRST_ROW` per position for its first row and
+/// `ATTENTION_EXTRA_ROW` per position for each further row. `lanes` holds
+/// (context, rows) per lane.
+pub fn pass_cost(lanes: &[(usize, usize)]) -> f64 {
+    let rows: usize = lanes.iter().map(|l| l.1).sum();
+    let width = if rows <= 1 { 1.0 } else {
+        PASS_COST.iter().find(|&&(w, _)| w >= rows).map_or(f64::INFINITY, |&(_, c)| c)
+    };
+    width + lanes.iter().map(|&(context, rows)| {
+        context as f64 * (ATTENTION_FIRST_ROW + ATTENTION_EXTRA_ROW * rows.saturating_sub(1) as f64)
+    }).sum::<f64>()
+}
+
+/// How many proposals each lane carries in the next pass: the counts with
+/// the most expected tokens per unit of predicted cost (`pass_cost`, plus
+/// what the carried proposals cost to make), every lane keeping its anchor
+/// and the pass at most `MAX_WIDTH` columns. With one lane at short context
+/// and free proposals this is `carry`.
+pub fn plan_lanes(lanes: &[LaneDraft]) -> Vec<usize> {
+    fn search(lanes: &[LaneDraft], at: usize, room: usize, carried: &mut Vec<usize>, best: &mut (Vec<usize>, f64)) {
+        if at == lanes.len() {
+            let shape: Vec<(usize, usize)> = lanes.iter().zip(carried.iter()).map(|(l, &c)| (l.context, c + 1)).collect();
+            let made: f64 = lanes.iter().zip(carried.iter()).map(|(l, &c)| c as f64 * l.per_proposal).sum();
+            let tokens: f64 = lanes.iter().zip(carried.iter()).map(|(l, &c)| expected_tokens(c, l.p)).sum();
+            let rate = tokens / (pass_cost(&shape) + made);
+            if rate > best.1 { *best = (carried.clone(), rate); }
+            return;
+        }
+        for c in 0..=lanes[at].available.min(room) {
+            carried.push(c);
+            search(lanes, at + 1, room - c, carried, best);
+            carried.pop();
+        }
+    }
+    if lanes.is_empty() || lanes.len() > MAX_WIDTH { return vec![0; lanes.len()]; }
+    let mut best = (vec![0; lanes.len()], f64::NEG_INFINITY);
+    search(lanes, 0, MAX_WIDTH - lanes.len(), &mut Vec::with_capacity(lanes.len()), &mut best);
+    best.0
+}
+
 /// How many tokens the MTP head should draft, and the loop carry, when each
 /// drafted token costs `per_draft` plain steps to make: the count with the
 /// most expected tokens per unit of cost (the pass and its drafts) under
@@ -288,6 +356,12 @@ impl Scratch {
     /// the row the vocabulary read; valid until the next pass.
     pub(crate) fn final_row(&self, i: usize) -> Slice { self.norm.at(i) }
 
+    /// The query plane and the attention output plane, column 0.
+    #[cfg(test)]
+    pub(crate) fn queries(&self) -> Slice { self.qkv.slice }
+    #[cfg(test)]
+    pub(crate) fn outputs(&self) -> Slice { self.mixed.slice }
+
     /// Bytes from one position's final row to the next.
     pub(crate) fn final_stride(&self) -> usize { self.norm.stride * 4 }
 
@@ -308,8 +382,20 @@ impl Scratch {
     /// Copy every recurrent layer's state and history of the selected
     /// sequence to that sequence's snapshot.
     pub(crate) fn encode_snapshot(&self, e: &mut impl Encoder, b: &Bindings) -> io::Result<()> {
-        for (r, (state, history)) in recurrent(b).enumerate() {
-            let (s, h) = self.snapshot_of(b.workspace.selected(), r);
+        self.encode_snapshot_of(e, b, b.workspace.selected())
+    }
+
+    /// Copy every recurrent layer's state and history of `sequence` to that
+    /// sequence's snapshot.
+    pub(crate) fn encode_snapshot_of(&self, e: &mut impl Encoder, b: &Bindings, sequence: usize) -> io::Result<()> {
+        let layers = b.workspace.persistent_of(sequence)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "No such sequence"))?;
+        let recurrent = layers.iter().filter_map(|p| match *p {
+            Persistent::Recurrent { history, state } => Some((state.start, history.start)),
+            Persistent::Attention { .. } => None,
+        });
+        for (r, (state, history)) in recurrent.enumerate() {
+            let (s, h) = self.snapshot_of(sequence, r);
             copy(e, state, s, STATE_BYTES)?;
             copy(e, history, h, HISTORY_BYTES)?;
         }
@@ -321,26 +407,41 @@ impl Scratch {
     pub(crate) fn encode_replay(&self, e: &mut impl Encoder, b: &Bindings, start: usize, keep: usize)
         -> io::Result<()>
     {
+        self.encode_replay_lane(e, b, b.workspace.selected(), 0, start, keep)
+    }
+
+    /// Restore `sequence`'s snapshot and replay the first `keep` positions of
+    /// its lane in the last pass (first column `column`, positions from
+    /// `start`) through each recurrent layer's chain, from the archive. No
+    /// other sequence's state is touched.
+    pub(crate) fn encode_replay_lane(&self, e: &mut impl Encoder, b: &Bindings, sequence: usize, column: usize,
+        start: usize, keep: usize) -> io::Result<()>
+    {
+        if keep == 0 || column + keep > MAX_WIDTH {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid replay"));
+        }
         let mut r = 0;
-        for layer in b.layers() {
-            let BoundMixer::Recurrent { weights: w, work } = &layer.mixer else { continue };
-            let (s, h) = self.snapshot_of(b.workspace.selected(), r);
-            copy(e, s, work.state, STATE_BYTES)?;
-            copy(e, h, work.history, HISTORY_BYTES)?;
+        for (index, layer) in b.layers().iter().enumerate() {
+            let BoundMixer::Recurrent { weights: w, .. } = &layer.mixer else { continue };
+            let Persistent::Recurrent { history, state } = sequence_layer(b, sequence, index)?
+                else { return Err(io::Error::other("Layer kinds differ")) };
+            let (s, h) = self.snapshot_of(sequence, r);
+            copy(e, s, state.start, STATE_BYTES)?;
+            copy(e, h, history.start, HISTORY_BYTES)?;
             copy(e, self.archive_of(r), self.qkv.slice, self.archive_bytes)?;
             e.buffer_barrier()?;
-            let lane = RecurrentLane { column: 0, start, n: keep, history: work.history, state: work.state };
-            self.recurrent_chain(e, w, &[lane], keep)?;
+            let lane = RecurrentLane { column, start, n: keep, history: history.start, state: state.start };
+            self.recurrent_chain(e, w, &[lane], (column, keep))?;
             r += 1;
         }
         Ok(())
     }
 
-    /// The recurrent chain of one layer over the first `n` columns: the
-    /// convolution of each lane on its ring, the delta inputs of every
-    /// column at once, the delta step of each lane on its state.
+    /// The recurrent chain of one layer: the convolution of each lane on its
+    /// ring, the delta inputs of the columns `inputs` (first, count) at
+    /// once, the delta step of each lane on its state.
     fn recurrent_chain(&self, e: &mut impl Encoder, w: &crate::recurrent_dispatch::Weights,
-        lanes: &[RecurrentLane], n: usize) -> io::Result<()>
+        lanes: &[RecurrentLane], inputs: (usize, usize)) -> io::Result<()>
     {
         for lane in lanes {
             let p = params([lane.n as u32, (lane.start % 3) as u32]);
@@ -349,8 +450,10 @@ impl Scratch {
         }
         e.buffer_barrier()?;
         let eps = EPSILON.to_le_bytes();
+        let (first, n) = inputs;
         e.dispatch(Kernel::PrefillDeltaInputs, (n * 32) as u32, 32,
-            &[self.qkv.slice, self.alpha.slice, self.beta.slice, w.dt_bias, w.a, self.gates.slice], Some((6, &eps)))?;
+            &[self.qkv.at(first), self.alpha.at(first), self.beta.at(first), w.dt_bias, w.a, self.gates.at(first)],
+            Some((6, &eps)))?;
         e.buffer_barrier()?;
         for lane in lanes {
             let p = params([lane.n as u32]);
@@ -454,7 +557,7 @@ impl Scratch {
                         own.push(RecurrentLane { column, start: lane.start, n: lane.ids.len(),
                             history: history.start, state: state.start });
                     }
-                    self.recurrent_chain(e, w, &own, n)?;
+                    self.recurrent_chain(e, w, &own, (0, n))?;
                     let eps = EPSILON.to_le_bytes();
                     e.dispatch(Kernel::PrefillDeltaOutput, (n * 32) as u32, 32,
                         &[self.mixed.slice, self.z.slice, w.norm], Some((3, &eps)))?;
@@ -525,14 +628,6 @@ fn pack_f16() -> Kernel { unreachable!("FP16 K/V needs the kv-fp16 feature") }
 fn sequence_layer(b: &Bindings, s: usize, layer: usize) -> io::Result<Persistent> {
     b.workspace.persistent_of(s).and_then(|p| p.get(layer)).copied()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "No such sequence"))
-}
-
-/// Each recurrent layer's state and history of the selected sequence, in layer order.
-fn recurrent(b: &Bindings) -> impl Iterator<Item = (Slice, Slice)> + '_ {
-    b.workspace.persistent().iter().filter_map(|p| match *p {
-        Persistent::Recurrent { history, state } => Some((state.start, history.start)),
-        Persistent::Attention { .. } => None,
-    })
 }
 
 fn copy(e: &mut impl Encoder, src: Slice, dst: Slice, bytes: usize) -> io::Result<()> {
@@ -616,6 +711,39 @@ mod tests {
         let low = a.0;
         for _ in 0..20 { a.idle(); }
         assert!(a.0 > low && a.0 < Acceptance::PRIOR);
+    }
+
+    #[test]
+    fn the_lane_plan_of_one_short_sequence_is_carry() {
+        for p in [0.0, 0.05, 0.1, 0.3, 0.35, 0.5, 0.7, 0.9, 0.99, 1.0] {
+            for k in 0..12 {
+                let lane = LaneDraft { context: 0, available: k, p, per_proposal: 0.0 };
+                assert_eq!(plan_lanes(&[lane]), vec![carry(k, p)], "p {p} k {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_lane_plan_shares_the_pass_and_pays_for_long_contexts() {
+        let lane = |context, available, p| LaneDraft { context, available, p, per_proposal: 0.0 };
+        // Two short lanes always fit in eight columns together.
+        let plan = plan_lanes(&[lane(13, 7, 0.99), lane(13, 7, 0.99)]);
+        assert_eq!(plan.iter().map(|c| c + 1).sum::<usize>(), 8);
+        // A lane whose proposals are never right carries none; the other may.
+        let plan = plan_lanes(&[lane(3000, 7, 0.0), lane(3000, 7, 0.9)]);
+        assert_eq!(plan[0], 0);
+        assert!(plan[1] > 0);
+        // Extra rows over a long context cost more, so a long lane carries
+        // no more than the same lane at short context.
+        for p in [0.3, 0.5, 0.7, 0.9] {
+            let short = plan_lanes(&[lane(13, 7, p), lane(13, 0, 0.0)])[0];
+            let long = plan_lanes(&[lane(50_000, 7, p), lane(50_000, 0, 0.0)])[0];
+            assert!(long <= short, "p {p}: {long} > {short}");
+        }
+        // The cost of a lone row is a plain step plus its context's attention.
+        assert_eq!(pass_cost(&[(0, 1)]), 1.0);
+        assert!(pass_cost(&[(50_000, 1), (50_000, 1)]) > pass_cost(&[(3000, 1), (3000, 1)]));
+        assert!(plan_lanes(&[lane(10, 7, 0.9); 9]).iter().all(|&c| c == 0));
     }
 
     #[test]
