@@ -206,6 +206,22 @@ impl Plane {
 
 fn at(slice: Slice, bytes: usize) -> Slice { Slice { byte_offset: slice.byte_offset + bytes, ..slice } }
 
+/// One sequence's share of a pass: `ids` at that sequence's positions
+/// `start..start + ids.len()`, in consecutive columns. Every stateless
+/// operation runs once over all lanes' columns; the convolution, the delta
+/// step, the rotary preparation, the K/V write and attention run once per
+/// lane on that sequence's own state and cache.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lane<'a> {
+    pub sequence: usize,
+    pub start: usize,
+    pub ids: &'a [u32],
+}
+
+/// One lane's recurrent layer: its first column, its ring and state.
+#[derive(Clone, Copy)]
+struct RecurrentLane { column: usize, start: usize, n: usize, history: Slice, state: Slice }
+
 /// Scratch of the pass in one buffer: per-position planes, logits, the
 /// snapshot and the archive.
 pub(crate) struct Scratch {
@@ -227,12 +243,15 @@ pub(crate) struct Scratch {
     tokens: Slice,
     archive: Slice,
     archive_bytes: usize,
+    /// One snapshot of every recurrent state and ring per sequence.
     snapshot: Slice,
     pub(crate) len: usize,
 }
 
 impl Scratch {
-    pub(crate) fn new(buffer: usize) -> Self {
+    /// Scratch for a workspace of `sequences` sequences: the planes are
+    /// shared, the snapshot is kept once per sequence.
+    pub(crate) fn new(buffer: usize, sequences: usize) -> Self {
         let mut len = 0;
         let mut place = |bytes: usize| {
             let slice = Slice { buffer, byte_offset: len };
@@ -260,7 +279,7 @@ impl Scratch {
         let tokens = place(MAX_WIDTH * 4);
         let archive_bytes = hidden.slice.byte_offset - qkv.slice.byte_offset;
         let archive = place(archive_bytes * RECURRENT_LAYERS);
-        let snapshot = place((STATE_BYTES + HISTORY_BYTES) * RECURRENT_LAYERS);
+        let snapshot = place((STATE_BYTES + HISTORY_BYTES) * RECURRENT_LAYERS * sequences.max(1));
         Self { hidden, norm, qkv, alpha, beta, z, gates, mixed, projected, activated, key, value, logits, tiles,
             tokens, archive, archive_bytes, snapshot, len }
     }
@@ -278,17 +297,19 @@ impl Scratch {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn logits(&self, i: usize) -> Slice { self.logits.at(i) }
 
-    fn snapshot_of(&self, r: usize) -> (Slice, Slice) {
-        let base = at(self.snapshot, r * (STATE_BYTES + HISTORY_BYTES));
+    /// Sequence `sequence`'s snapshot of recurrent layer `r`.
+    fn snapshot_of(&self, sequence: usize, r: usize) -> (Slice, Slice) {
+        let base = at(self.snapshot, (sequence * RECURRENT_LAYERS + r) * (STATE_BYTES + HISTORY_BYTES));
         (base, at(base, STATE_BYTES))
     }
 
     fn archive_of(&self, r: usize) -> Slice { at(self.archive, r * self.archive_bytes) }
 
-    /// Copy every recurrent layer's state and history to the snapshot.
+    /// Copy every recurrent layer's state and history of the selected
+    /// sequence to that sequence's snapshot.
     pub(crate) fn encode_snapshot(&self, e: &mut impl Encoder, b: &Bindings) -> io::Result<()> {
         for (r, (state, history)) in recurrent(b).enumerate() {
-            let (s, h) = self.snapshot_of(r);
+            let (s, h) = self.snapshot_of(b.workspace.selected(), r);
             copy(e, state, s, STATE_BYTES)?;
             copy(e, history, h, HISTORY_BYTES)?;
         }
@@ -303,29 +324,40 @@ impl Scratch {
         let mut r = 0;
         for layer in b.layers() {
             let BoundMixer::Recurrent { weights: w, work } = &layer.mixer else { continue };
-            let (s, h) = self.snapshot_of(r);
+            let (s, h) = self.snapshot_of(b.workspace.selected(), r);
             copy(e, s, work.state, STATE_BYTES)?;
             copy(e, h, work.history, HISTORY_BYTES)?;
             copy(e, self.archive_of(r), self.qkv.slice, self.archive_bytes)?;
             e.buffer_barrier()?;
-            self.recurrent_chain(e, w, work.history, work.state, start, keep)?;
+            let lane = RecurrentLane { column: 0, start, n: keep, history: work.history, state: work.state };
+            self.recurrent_chain(e, w, &[lane], keep)?;
             r += 1;
         }
         Ok(())
     }
 
-    fn recurrent_chain(&self, e: &mut impl Encoder, w: &crate::recurrent_dispatch::Weights, history: Slice,
-        state: Slice, start: usize, n: usize) -> io::Result<()>
+    /// The recurrent chain of one layer over the first `n` columns: the
+    /// convolution of each lane on its ring, the delta inputs of every
+    /// column at once, the delta step of each lane on its state.
+    fn recurrent_chain(&self, e: &mut impl Encoder, w: &crate::recurrent_dispatch::Weights,
+        lanes: &[RecurrentLane], n: usize) -> io::Result<()>
     {
-        let p = params([n as u32, (start % 3) as u32]);
-        e.dispatch(Kernel::PrefillConv, 64, 128, &[self.qkv.slice, history, w.convolution], Some((3, &p[..8])))?;
+        for lane in lanes {
+            let p = params([lane.n as u32, (lane.start % 3) as u32]);
+            e.dispatch(Kernel::PrefillConv, 64, 128, &[self.qkv.at(lane.column), lane.history, w.convolution],
+                Some((3, &p[..8])))?;
+        }
         e.buffer_barrier()?;
         let eps = EPSILON.to_le_bytes();
         e.dispatch(Kernel::PrefillDeltaInputs, (n * 32) as u32, 32,
             &[self.qkv.slice, self.alpha.slice, self.beta.slice, w.dt_bias, w.a, self.gates.slice], Some((6, &eps)))?;
         e.buffer_barrier()?;
-        e.dispatch(Kernel::PrefillDeltaStep, 1024, 128,
-            &[self.qkv.slice, self.gates.slice, state, self.mixed.slice], Some((4, &p[..4])))?;
+        for lane in lanes {
+            let p = params([lane.n as u32]);
+            e.dispatch(Kernel::PrefillDeltaStep, 1024, 128,
+                &[self.qkv.at(lane.column), self.gates.at(lane.column), lane.state, self.mixed.at(lane.column)],
+                Some((4, &p[..4])))?;
+        }
         e.buffer_barrier()
     }
 
@@ -349,16 +381,18 @@ impl Scratch {
     /// of the reader every plain step of the run uses (see
     /// `NativeModel::enable_speculation`): the chunked reader's n-row launch
     /// in a build with `attention-chunked`, the legacy reader's otherwise.
+    /// The rows are columns `column..column + n`; each lane calls it once.
     fn attention(&self, e: &mut impl Encoder, plan: &AttentionDispatch, work: &attention_dispatch::Workspace,
-        start: usize, n: usize) -> io::Result<()>
+        column: usize, start: usize, n: usize) -> io::Result<()>
     {
         #[cfg(feature = "attention-chunked")]
-        { let _ = KV_FP16_ENABLED; plan.encode_chunked_rows(e, work, self.qkv.slice, self.mixed.slice, start, n) }
+        { let _ = KV_FP16_ENABLED; plan.encode_chunked_rows(e, work, self.qkv.at(column), self.mixed.at(column), start, n) }
         #[cfg(not(feature = "attention-chunked"))]
         {
             let _ = plan;
             let kernel = if KV_FP16_ENABLED { Kernel::PrefillAttentionHalf } else { Kernel::PrefillAttention };
-            e.dispatch(kernel, (n * 4) as u32, 128, &[self.qkv.slice, work.key_cache, work.value_cache, self.mixed.slice],
+            e.dispatch(kernel, (n * 4) as u32, 128,
+                &[self.qkv.at(column), work.key_cache, work.value_cache, self.mixed.at(column)],
                 Some((4, &(start as u32).to_le_bytes())))?;
             e.buffer_barrier()
         }
@@ -371,26 +405,56 @@ impl Scratch {
     pub(crate) fn encode_pass(&self, e: &mut impl Encoder, b: &Bindings, plan: &AttentionDispatch, start: usize,
         ids: &[u32], width: SpecWidth) -> io::Result<()>
     {
-        let n = ids.len();
-        if n == 0 || n > width.positions() || start + n > b.workspace.capacity() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid speculative pass"));
+        self.encode_lanes(e, b, plan, &[Lane { sequence: b.workspace.selected(), start, ids }], width, true)
+    }
+
+    /// Encode one pass over several sequences' lanes, the lanes' IDs in
+    /// consecutive columns, with projections `width` columns wide. Leaves
+    /// each column's logits and token in the scratch and the state of every
+    /// lane's positions in its own sequence. With `archive`, each recurrent
+    /// layer's QKV, alpha and beta are archived for a rollback.
+    pub(crate) fn encode_lanes(&self, e: &mut impl Encoder, b: &Bindings, plan: &AttentionDispatch, lanes: &[Lane],
+        width: SpecWidth, archive: bool) -> io::Result<()>
+    {
+        let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "Invalid speculative pass");
+        let n: usize = lanes.iter().map(|l| l.ids.len()).sum();
+        if n == 0 || n > width.positions() { return Err(invalid()); }
+        for (i, lane) in lanes.iter().enumerate() {
+            if lane.ids.is_empty() || lane.start + lane.ids.len() > b.workspace.capacity()
+                || b.workspace.persistent_of(lane.sequence).is_none()
+                || lanes[..i].iter().any(|other| other.sequence == lane.sequence) {
+                return Err(invalid());
+            }
         }
-        for (i, &id) in ids.iter().enumerate() { embedding::encode(e, b.embedding, self.hidden.at(i), id)?; }
+        // Each lane's first column.
+        let columns: Vec<usize> = lanes.iter().scan(0, |next, l| { let c = *next; *next += l.ids.len(); Some(c) }).collect();
+        for (i, &id) in lanes.iter().flat_map(|l| l.ids).enumerate() {
+            embedding::encode(e, b.embedding, self.hidden.at(i), id)?;
+        }
         e.buffer_barrier()?;
         let first = b.layers().first().ok_or_else(|| io::Error::other("Empty model"))?;
         self.normalize(e, n, None, first.norm)?;
         let mut r = 0;
         for (index, layer) in b.layers().iter().enumerate() {
             match &layer.mixer {
-                BoundMixer::Recurrent { weights: w, work } => {
+                BoundMixer::Recurrent { weights: w, .. } => {
                     for (tensor, plane, rows) in [(w.qkv, self.qkv, QKV), (w.z, self.z, HIDDEN),
                         (w.alpha, self.alpha, RANK), (w.beta, self.beta, RANK)] {
                         self.project(e, width, SpecLayout::RowBlocks, &[tensor], self.norm, plane, rows, HIDDEN)?;
                     }
                     e.buffer_barrier()?;
-                    copy(e, self.qkv.slice, self.archive_of(r), self.archive_bytes)?;
-                    e.buffer_barrier()?;
-                    self.recurrent_chain(e, w, work.history, work.state, start, n)?;
+                    if archive {
+                        copy(e, self.qkv.slice, self.archive_of(r), self.archive_bytes)?;
+                        e.buffer_barrier()?;
+                    }
+                    let mut own = Vec::with_capacity(lanes.len());
+                    for (lane, &column) in lanes.iter().zip(&columns) {
+                        let Persistent::Recurrent { history, state } = sequence_layer(b, lane.sequence, index)?
+                            else { return Err(invalid()) };
+                        own.push(RecurrentLane { column, start: lane.start, n: lane.ids.len(),
+                            history: history.start, state: state.start });
+                    }
+                    self.recurrent_chain(e, w, &own, n)?;
                     let eps = EPSILON.to_le_bytes();
                     e.dispatch(Kernel::PrefillDeltaOutput, (n * 32) as u32, 32,
                         &[self.mixed.slice, self.z.slice, w.norm], Some((3, &eps)))?;
@@ -403,17 +467,29 @@ impl Scratch {
                     self.project(e, width, SpecLayout::RowBlocks, &[w.key], self.norm, self.key, KEY_VALUE, HIDDEN)?;
                     self.project(e, width, SpecLayout::RowBlocks, &[w.value], self.norm, self.value, KEY_VALUE, HIDDEN)?;
                     e.buffer_barrier()?;
-                    let rope = at(work.rotation_table, start * ROTARY_PAIRS * 8);
                     let eps = EPSILON.to_le_bytes();
-                    e.dispatch(Kernel::PrefillPrepare, (n * 20) as u32, 32,
-                        &[self.qkv.slice, self.key.slice, w.query_norm, w.key_norm, rope], Some((5, &eps)))?;
+                    let mut own = Vec::with_capacity(lanes.len());
+                    for (lane, &column) in lanes.iter().zip(&columns) {
+                        let Persistent::Attention { key, value } = sequence_layer(b, lane.sequence, index)?
+                            else { return Err(invalid()) };
+                        own.push(attention_dispatch::Workspace { key_cache: key.start, value_cache: value.start, ..*work });
+                        let rope = at(work.rotation_table, lane.start * ROTARY_PAIRS * 8);
+                        e.dispatch(Kernel::PrefillPrepare, (lane.ids.len() * 20) as u32, 32,
+                            &[self.qkv.at(column), self.key.at(column), w.query_norm, w.key_norm, rope], Some((5, &eps)))?;
+                    }
                     e.buffer_barrier()?;
-                    let slot = start * crate::attention_inputs::KV_SLOT_BYTES;
-                    let (key, value) = (at(work.key_cache, slot), at(work.value_cache, slot));
                     let pack = if KV_FP16_ENABLED { pack_f16() } else { Kernel::PrefillCacheLive };
-                    e.dispatch(pack, (n * 2) as u32, 128, &[self.key.slice, self.value.slice, key, value], None)?;
+                    for ((lane, &column), cache) in lanes.iter().zip(&columns).zip(&own) {
+                        let slot = lane.start * crate::attention_inputs::KV_SLOT_BYTES;
+                        let (key, value) = (at(cache.key_cache, slot), at(cache.value_cache, slot));
+                        e.dispatch(pack, (lane.ids.len() * 2) as u32, 128,
+                            &[self.key.at(column), self.value.at(column), key, value], None)?;
+                    }
                     e.buffer_barrier()?;
-                    self.attention(e, plan, work, start, n)?;
+                    // Each call ends with a barrier: the lanes share the partials.
+                    for ((lane, &column), cache) in lanes.iter().zip(&columns).zip(&own) {
+                        self.attention(e, plan, cache, column, lane.start, lane.ids.len())?;
+                    }
                     self.project(e, width, SpecLayout::RowBlocks, &[w.output], self.mixed, self.projected, HIDDEN, HIDDEN)?;
                 }
             }
@@ -445,7 +521,13 @@ fn pack_f16() -> Kernel { Kernel::PackKvF16 }
 #[cfg(not(feature = "kv-fp16"))]
 fn pack_f16() -> Kernel { unreachable!("FP16 K/V needs the kv-fp16 feature") }
 
-/// Each recurrent layer's state and history, in layer order.
+/// Sequence `s`'s persistent ranges of layer `layer`.
+fn sequence_layer(b: &Bindings, s: usize, layer: usize) -> io::Result<Persistent> {
+    b.workspace.persistent_of(s).and_then(|p| p.get(layer)).copied()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "No such sequence"))
+}
+
+/// Each recurrent layer's state and history of the selected sequence, in layer order.
 fn recurrent(b: &Bindings) -> impl Iterator<Item = (Slice, Slice)> + '_ {
     b.workspace.persistent().iter().filter_map(|p| match *p {
         Persistent::Recurrent { history, state } => Some((state.start, history.start)),
@@ -544,11 +626,16 @@ mod tests {
 
     #[test]
     fn the_archive_covers_qkv_alpha_and_beta_and_nothing_else() {
-        let s = Scratch::new(3);
+        let s = Scratch::new(3, 1);
         assert_eq!(s.alpha.slice.byte_offset, s.qkv.slice.byte_offset + QKV * 4 * MAX_WIDTH);
         assert_eq!(s.archive_bytes, (QKV + 64 + 64) * 4 * MAX_WIDTH);
         assert_eq!(s.hidden.slice.byte_offset, s.qkv.slice.byte_offset + s.archive_bytes);
         assert!(s.snapshot.byte_offset + (STATE_BYTES + HISTORY_BYTES) * RECURRENT_LAYERS <= s.len);
+        // Each sequence has its own snapshot, after the one before it.
+        let two = Scratch::new(3, 2);
+        assert_eq!(two.len - s.len, (STATE_BYTES + HISTORY_BYTES) * RECURRENT_LAYERS);
+        assert_eq!(two.snapshot_of(1, 0).0.byte_offset,
+            two.snapshot_of(0, RECURRENT_LAYERS - 1).1.byte_offset + HISTORY_BYTES);
         // Strides the prefill kernels assume for each position.
         assert_eq!([s.qkv.stride, s.alpha.stride, s.gates.stride, s.mixed.stride, s.key.stride], [8192, 64, 64, 4096, 1024]);
         for slice in [s.qkv.slice, s.hidden.slice, s.logits.slice, s.archive, s.snapshot] {

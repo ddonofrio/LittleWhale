@@ -49,9 +49,18 @@ impl Bindings {
     /// Build one table: workspace buffers first, resident weights after them.
     /// No allocations of GPU resources or reads of tensor payload occur here.
     pub fn new(directory: &Directory, capacity: usize, device_limit: usize) -> io::Result<Self> {
+        Self::with_sequences(directory, capacity, device_limit, 1)
+    }
+
+    /// The same table over a workspace of `sequences` sequences
+    /// (`DecodeWorkspace::with_sequences`); the layers start bound to
+    /// sequence 0. One sequence gives `new`'s table.
+    pub fn with_sequences(directory: &Directory, capacity: usize, device_limit: usize, sequences: usize)
+        -> io::Result<Self>
+    {
         let layout = qwen35::bind(directory)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        let workspace = DecodeWorkspace::new(capacity, device_limit)?;
+        let workspace = DecodeWorkspace::with_sequences(capacity, device_limit, sequences)?;
         // Order recurrent and attention weights by their first use. Buffer
         // placement never inserts padding inside a tensor.
         let mut ordered = Vec::with_capacity(directory.tensors.len());
@@ -135,6 +144,22 @@ impl Bindings {
     }
 
     pub fn layers(&self) -> &[BoundLayer] { &self.layers }
+
+    /// Bind every layer to sequence `s`'s recurrent states, rings and K/V
+    /// caches. Every path that reads the persistent state through the layers
+    /// or through the workspace's single-sequence accessors then acts on `s`.
+    pub fn select(&mut self, s: usize) -> io::Result<()> {
+        self.workspace.select(s)?;
+        for (index, layer) in self.layers.iter_mut().enumerate() {
+            match &mut layer.mixer {
+                BoundMixer::Recurrent { work, .. } =>
+                    *work = self.workspace.recurrent(index).ok_or_else(invalid_binding)?,
+                BoundMixer::Attention { work, .. } =>
+                    *work = self.workspace.attention(index).ok_or_else(invalid_binding)?,
+            }
+        }
+        Ok(())
+    }
     pub fn buffer_lengths(&self) -> &[usize] { &self.lengths }
     pub fn uploads(&self) -> &[Upload] { &self.uploads }
     pub fn reset_ranges(&self) -> impl Iterator<Item = Range> + '_ {

@@ -32,6 +32,11 @@ prefill-fp16 = ["prefill-hybrid"]
 # the validated resident layouts; batch-verify, which disables them, is refused.
 speculative = ["prefill-blocked", "split-ffn", "ffn-down-tile", "vocab-prune"]
 
+# Several sequences in one session, advanced together by one pass that
+# shares the weight read (one column per sequence), and the console's
+# two-prompt mode. Implies speculative, whose pass and scratch it reuses.
+sequences = ["speculative"]
+
 # The model's own MTP head as a draft proposer, read from a second GGUF named
 # by LWIE_MTP_GGUF, with shadow drafting in the console. Implies speculative.
 mtp = ["speculative"]

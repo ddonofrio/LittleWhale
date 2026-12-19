@@ -23,6 +23,12 @@ mod hybrid;
 #[path = "mtp_session.rs"]
 pub mod mtp;
 
+// Several sequences in one session and the lane pass that advances them
+// together: a child module, like the head's, over this session's fields.
+#[cfg(feature = "sequences")]
+#[path = "sequences.rs"]
+pub mod sequences;
+
 extern "C" {
     fn lwie_metal_device() -> *const c_void;
     fn lwie_metal_max_buffer(device: *const c_void) -> usize;
@@ -82,18 +88,27 @@ pub struct NativeModel {
     buffers: Vec<OwnedMetal>,
     handles: Vec<*const c_void>,
     position: usize,
+    /// Positions of the sequences that are not selected (`sequences`).
+    #[cfg(feature = "sequences")]
+    parked: Vec<usize>,
     poisoned: bool,
 }
 
 impl NativeModel {
     /// Load the supported GGUF into shared GPU-visible memory. Read directly
     /// into resident buffers, without a second copy of the complete model.
-    pub fn load<R: Read + Seek>(mut reader: R, file_len: u64, capacity: usize) -> io::Result<Self> {
+    pub fn load<R: Read + Seek>(reader: R, file_len: u64, capacity: usize) -> io::Result<Self> {
+        Self::open(reader, file_len, capacity, 1)
+    }
+
+    /// `load` with `sequences` sequences of `capacity` positions each,
+    /// sequence 0 selected and reset; the others are reset by the caller.
+    fn open<R: Read + Seek>(mut reader: R, file_len: u64, capacity: usize, sequences: usize) -> io::Result<Self> {
         reader.seek(SeekFrom::Start(0))?;
         let directory = gguf::inspect(&mut reader, file_len)?;
         let device = object(unsafe { lwie_metal_device() }, "No Apple Silicon Metal device")?;
         let limit = unsafe { lwie_metal_max_buffer(device.0) };
-        let bindings = Bindings::new(&directory, capacity, limit.min(isize::MAX as usize))?;
+        let bindings = Bindings::with_sequences(&directory, capacity, limit.min(isize::MAX as usize), sequences)?;
         let bytes = bindings.buffer_lengths().iter().try_fold(0_u64, |sum, &len| {
             sum.checked_add(len as u64).ok_or_else(|| io::Error::other("Metal memory total overflow"))
         })?;
@@ -165,6 +180,8 @@ impl NativeModel {
             resident_bytes: bytes,
             #[cfg(any(all(test, feature = "batch-verify"), feature = "prefill-blocked"))]
             device,
+            #[cfg(feature = "sequences")]
+            parked: vec![0; sequences],
             bindings, dispatch, queue, pipelines, buffers, handles, position: 0, poisoned: false };
         model.reset()?;
         Ok(model)
@@ -209,7 +226,7 @@ impl NativeModel {
             return Err(io::Error::other("Enable speculation before blocked prefill allocates its scratch"));
         }
         let slot = self.handles.len();
-        let scratch = crate::speculate::Scratch::new(slot);
+        let scratch = crate::speculate::Scratch::new(slot, self.bindings.workspace.sequences());
         let limit = unsafe { lwie_metal_max_buffer(self.device.0) };
         let recommended = unsafe { lwie_metal_working_set(self.device.0) };
         if scratch.len > limit || (recommended != 0

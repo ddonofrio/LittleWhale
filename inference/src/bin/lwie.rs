@@ -1,6 +1,6 @@
 use std::{io, process::ExitCode};
 
-const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,... | --ids-file PATH) [--max-tokens N]\n       lwie MODEL.gguf --tokenize-file PATH (prints the IDs of a text file)\nEnvironment: LWIE_CAPACITY=N context positions to allocate (default: the prompt and the continuation; 2048 interactive)\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with speculative): LWIE_SPECULATE=lookup|mtp|off\nEnvironment (with mtp): LWIE_MTP_GGUF=HEAD.gguf LWIE_MTP_DRAFT=1..8 LWIE_MTP_VOCAB=exact|rows:N|high|high:N[,...] LWIE_MTP_START=prompt|generated LWIE_MTP_CATCH_UP=lazy|eager";
+const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,... | --ids-file PATH) [--max-tokens N]\n       lwie MODEL.gguf --tokenize-file PATH (prints the IDs of a text file)\n       lwie MODEL.gguf PROMPT PROMPT [--max-tokens N]   (with sequences: two prompts, each a --text/--word/--ids/--ids-file pair, generated together)\nEnvironment: LWIE_CAPACITY=N context positions to allocate (default: the prompt and the continuation; 2048 interactive)\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with speculative): LWIE_SPECULATE=lookup|mtp|off\nEnvironment (with mtp): LWIE_MTP_GGUF=HEAD.gguf LWIE_MTP_DRAFT=1..8 LWIE_MTP_VOCAB=exact|rows:N|high|high:N[,...] LWIE_MTP_START=prompt|generated LWIE_MTP_CATCH_UP=lazy|eager";
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use apple::run;
@@ -111,6 +111,91 @@ mod apple {
         Ok(())
     }
 
+    /// Two prompts given as `MODE VALUE MODE VALUE [--max-tokens N]`, each
+    /// mode `--ids`, `--ids-file`, `--text` or `--word`.
+    #[cfg(feature = "sequences")]
+    fn pair_command(args: &[String]) -> io::Result<Option<([(&str, &str); 2], usize)>> {
+        let prompt = |m: &String| matches!(m.as_str(), "--ids" | "--ids-file" | "--text" | "--word");
+        Ok(match args {
+            [m1, v1, m2, v2] if prompt(m1) && prompt(m2) => Some(([(m1.as_str(), v1.as_str()), (m2.as_str(), v2.as_str())], 1)),
+            [m1, v1, m2, v2, flag, n] if prompt(m1) && prompt(m2) && flag == "--max-tokens" =>
+                Some(([(m1.as_str(), v1.as_str()), (m2.as_str(), v2.as_str())], count(n)?)),
+            _ => None,
+        })
+    }
+
+    /// Two requests at once: each prompt through the same prefill call it
+    /// would get alone, one after the other, then both generated together,
+    /// one pass advancing both, until each has `max` tokens or the end of
+    /// sequence (a sequence that finishes first leaves the other to plain
+    /// steps). Each sequence's IDs are those of its plain greedy generation
+    /// alone.
+    #[cfg(feature = "sequences")]
+    fn run_pair(path: &std::ffi::OsStr, prompts: [(&str, &str); 2], max: usize) -> io::Result<()> {
+        if env::var_os("LWIE_SPECULATE").is_some_and(|v| v != "off") {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "LWIE_SPECULATE applies to one prompt"));
+        }
+        let (blocked, hybrid, fp16) = match env::var("LWIE_PREFILL").as_deref() {
+            Ok("blocked") => (true, false, false),
+            Ok("hybrid") => (true, true, false),
+            Ok("fp16") => (true, true, true),
+            Ok("serial") | Err(env::VarError::NotPresent) => (false, false, false),
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "LWIE_PREFILL must be blocked, hybrid, fp16, or serial")),
+        };
+        let file = File::open(path)?;
+        let len = file.metadata()?.len();
+        let mut reader = BufReader::new(file);
+        let tokenizer = ByteBpe::from_gguf(lwie::gguf::read_tokenizer(&mut reader, len)?)?;
+        let loaded = Instant::now();
+        let ids = prompts.iter().map(|&(mode, value)| encode(mode, value, &tokenizer)).collect::<io::Result<Vec<_>>>()?;
+        println!("backend=LWIE/Metal gguf_bytes={len} sequences=2");
+        for (s, (ids, &(mode, value))) in ids.iter().zip(&prompts).enumerate() {
+            println!("sequence={s} input_ids={ids:?}");
+            if mode != "--ids" { println!("sequence={s} input_text={value:?}"); }
+        }
+        let needed = ids.iter().map(Vec::len).max().unwrap_or(0).checked_add(max - 1).ok_or_else(invalid)?;
+        let requested = match env::var("LWIE_CAPACITY") {
+            Ok(raw) => Some(raw.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(|| io::Error::new(
+                io::ErrorKind::InvalidInput, "LWIE_CAPACITY must be a positive number of positions"))?),
+            Err(_) => None,
+        };
+        // Each sequence gets this many positions.
+        let capacity = super::capacity(needed, requested)?;
+        let mut model = NativeModel::load_sequences(reader, len, capacity, 2)?;
+        if let Ok(raw) = env::var("LWIE_KV_SHARING") { model.set_kv_sharing(raw.parse::<KvSharing>()?)?; }
+        // Every step then reads attention with the pass's arithmetic.
+        model.enable_speculation()?;
+        model.set_blocked_prefill(blocked)?;
+        model.set_hybrid_prefill(hybrid)?;
+        model.set_fp16_prefill(fp16)?;
+        println!("context_capacity={capacity}");
+        eprintln!("load_ms={:.1}", loaded.elapsed().as_secs_f64() * 1000.0);
+        eprintln!("metal_allocated_bytes={}", model.metal_allocated_bytes());
+        let prompts: Vec<&[u32]> = ids.iter().map(Vec::as_slice).collect();
+        let joint = lwie::native_model::sequences::generate(&mut model, &prompts, &[max, max], tokenizer.eos())?;
+        eprintln!("metal_allocated_after_run_bytes={}", model.metal_allocated_bytes());
+        for (s, run) in joint.sequences.iter().enumerate() {
+            let mut bytes = Vec::new();
+            for &token in &run.output {
+                match tokenizer.decode_bytes(token) {
+                    Ok(part) => bytes.extend(part),
+                    Err(error) => eprintln!("output_bytes_unavailable_for_id_{token}={error}"),
+                }
+            }
+            println!("sequence={s} output_ids={:?}", run.output);
+            println!("sequence={s} output_text={:?}", String::from_utf8_lossy(&bytes));
+            let after_first = run.output.len().saturating_sub(1);
+            eprintln!("sequence={s} first_token_ms={:.1} decode_ms={:.1} decode_tokens={after_first} decode_tps={:.2}",
+                run.first_token.as_secs_f64() * 1000.0, run.decode.as_secs_f64() * 1000.0,
+                after_first as f64 / run.decode.as_secs_f64().max(f64::MIN_POSITIVE));
+        }
+        let generated: usize = joint.sequences.iter().map(|run| run.output.len().saturating_sub(1)).sum();
+        eprintln!("aggregate_tokens={generated} aggregate_ms={:.1} aggregate_tps={:.2} steps_by_live=1:{},2:{}",
+            joint.joint.as_secs_f64() * 1000.0, generated as f64 / joint.joint.as_secs_f64().max(f64::MIN_POSITIVE),
+            joint.steps_by_live[1], joint.steps_by_live[2]);
+        Ok(())
+    }
+
     fn interactive(mut model: NativeModel, tokenizer: &ByteBpe) -> io::Result<()> {
         loop {
             eprint!("louie> ");
@@ -139,6 +224,8 @@ mod apple {
         let path = args.next().ok_or_else(invalid)?;
         if path == "--help" || path == "-h" { println!("{USAGE}"); return Ok(()); }
         let args = args.map(|v| v.into_string().map_err(|_| invalid())).collect::<io::Result<Vec<_>>>()?;
+        #[cfg(feature = "sequences")]
+        if let Some((prompts, max)) = pair_command(&args)? { return run_pair(&path, prompts, max); }
         let command = match args.as_slice() {
             [flag] if flag == "--interactive" => None,
             [mode, value] if mode.starts_with("--") => Some((mode.as_str(), value.as_str(), 1)),

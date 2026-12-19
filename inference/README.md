@@ -286,6 +286,43 @@ steps (tokens, logits, recurrent state, history and K/V, bit for bit) and
 measure speculative against plain generation on greedy dumps. Results are in
 the [log entry](../.agents/notes/2026-12-18-lwie-speculative-step.md).
 
+## Two sequences in one pass
+
+The `sequences` feature (it implies `speculative`) serves two requests at
+once. The [decode workspace](src/decode_workspace.rs) gives each sequence
+its own recurrent states, convolution rings and K/V caches of the session's
+capacity; the weights, the scratch, the rotary table and the attention
+partials are shared. `NativeModel::select` binds every layer to one
+sequence, so the plain step, the blocked prefill and the speculative pass
+act on it unchanged, and [`step_sequences`](src/sequences.rs) advances both
+sequences by one token in one pass: one column per sequence through every
+projection, so the weights are read once, and the convolution, delta step,
+rotary preparation, K/V write and attention of each layer once per sequence
+on its own state. Each sequence's tokens, logits and state are those of a
+plain step of that sequence alone, bit for bit.
+
+```sh
+LWIE_PREFILL=fp16 cargo run --release --manifest-path inference/Cargo.toml \
+  --features prefill-fp16,kv-fp16,kv-shared,split-ffn,ffn-down-tile,recurrent-gates-fused,vocab-prune,attention-chunked,speculative,sequences \
+  --bin lwie -- /path/to/omnicoder-9b-q8_0.gguf --ids-file a.ids.json --text "..." --max-tokens 512
+```
+
+Two prompts, each `--ids`, `--ids-file`, `--text` or `--word`, are processed one after
+the other through the same prefill call each would get alone; then both
+generate together until each has `N` tokens or the end-of-sequence token,
+and a sequence that finishes first leaves the other to plain steps. Output
+is greedy and each sequence returns its own plain greedy IDs. Stdout gets
+each sequence's input and output IDs and text; stderr gets each sequence's
+time to its first token (from the start of the run, so the second waits for
+the first prompt), its decode time and rate after the first token, and the
+aggregate tokens, time and rate from the first joint step. Every step of the
+session reads attention with the pass's arithmetic, as in speculative
+generation, and the pass's scratch keeps one rollback snapshot per sequence.
+`LWIE_CAPACITY` sets the positions of each sequence; at 51,200 with FP16
+K/V the two sequences hold 3,200 MiB of K/V.
+The [real-model checks](src/sequences_check.rs) and their measurement are in
+the [log entry](../.agents/notes/2026-12-19-lwie-two-sequences.md).
+
 ## MTP head: the model's own draft proposer
 
 Qwen3.5-9B ships one extra decoder layer, the multi-token-prediction (MTP)
