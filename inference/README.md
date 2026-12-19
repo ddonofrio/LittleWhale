@@ -102,9 +102,10 @@ separate conversions.
 The feature reuses one scratch buffer for the positions in a block and one
 packed projection matrix at a time. The mixer uses the
 [gate and up storage](../.agents/notes/2026-12-19-lwie-prefill-mixer-storage.md)
-before the FFN projections start. The activation then
-[overwrites its gate](../.agents/notes/2026-12-19-lwie-in-place-prefill-activation.md)
-and the head can reuse that space for concatenated inputs after the FFN.
+before the FFN projections start. The standalone FP32 activation
+[overwrites its gate](../.agents/notes/2026-12-19-lwie-in-place-prefill-activation.md).
+The fused FP16 route writes the rounded activation in the up plane.
+The head can reuse the gate plane for concatenated inputs after the FFN.
 The two changes save 241.5 MiB of workspace at 2,048 positions per block,
 bringing it to 339 MiB.
 Q8_0 weight bytes are unchanged. Batched
@@ -250,10 +251,10 @@ This explicit option requires Metal TensorOps and up to 120 MiB of
 temporary projection buffers in addition to the hybrid workspace. See the
 [measured comparison](../.agents/notes/2026-12-18-lwie-prefill-fp16.md).
 
-On complete 2,048-position blocks without an attached prediction head,
-the feed-forward activation writes the FP16 input of the down projection
-directly. The arithmetic stays FP32 until that store. See the
-[activation checks](../.agents/notes/2026-12-19-lwie-direct-half-activation.md).
+With 2,048 live positions and no prediction head feed, the FP16
+up projection applies the feed-forward activation to its FP32 accumulators.
+It rounds once into the up plane, where the down projection reads the
+FP16 inputs. See the [fused up projection checks](../.agents/notes/2026-12-19-lwie-prefill-up-activation.md).
 
 The FP16 route also computes the prompt's attention as block products
 ([kernel](src/prefill_attention_block.metal)). A threadgroup takes eight
@@ -276,7 +277,7 @@ times one launch against today's kernel. See the
 
 ### Profiling a prompt and a step
 
-In a `prefill-hybrid` build, `LWIE_PREFILL_PROFILE` reports where the time of a prompt of 257 IDs or more goes, on standard error. `coarse` keeps the prompt's one command buffer and prints the host encoding time, the wait between the commit and the GPU's start, the GPU time and the return (`prefill_profile`), plus the host allocations (`prefill_host`). `stages` also commits a new command buffer, without waiting, wherever the block or the kind of work changes (each projection family by its shape, its FP16 weight and activation staging, the attention, each recurrent kernel, the norms), and prints each one's GPU time by block (`prefill_stage`). The GPU work and its order are unchanged, but each command buffer costs the host about 0.35 ms to start, so a split into more than a few thousand buffers lets the GPU run dry and inflates short stages; compare its sum with a `coarse` run. `LWIE_STEP_PROFILE=coarse|stages|alternate` does the same for each single-position step (`alternate` takes turns). The [attention timing fixture](tests/attention_chunked_timing_metal.swift) also runs at long contexts (`LWIE_FIXTURE_CAPACITY`, `LWIE_FIXTURE_LENGTHS`, `LWIE_FIXTURE_HALF`), where it times the reader's two kernels apart, a plain read of the same K/V bytes, and the reader without its score or value half (`LWIE_FIXTURE_PROBES`). See the [50,000-token attribution](../.agents/notes/2026-12-19-lwie-long-context-attribution.md).
+In a `prefill-hybrid` build, `LWIE_PREFILL_PROFILE` reports where the time of a prompt of 257 IDs or more goes, on standard error. `coarse` keeps the prompt's one command buffer and prints the host encoding time, the wait between the commit and the GPU's start, the GPU time and the return (`prefill_profile`), plus the host allocations (`prefill_host`). `stages` also commits a new command buffer, without waiting, wherever the block or the kind of work changes (each projection family by its shape, its FP16 weight and activation staging, the attention, each recurrent kernel, the norms), and prints each one's GPU time by block (`prefill_stage`). The fused FP16 up projection and activation share the `up_activate_12288x4096` stage. The GPU work and its order are unchanged, but each command buffer costs the host about 0.35 ms to start, so a split into more than a few thousand buffers lets the GPU run dry and inflates short stages; compare its sum with a `coarse` run. `LWIE_STEP_PROFILE=coarse|stages|alternate` does the same for each single-position step (`alternate` takes turns). The [attention timing fixture](tests/attention_chunked_timing_metal.swift) also runs at long contexts (`LWIE_FIXTURE_CAPACITY`, `LWIE_FIXTURE_LENGTHS`, `LWIE_FIXTURE_HALF`), where it times the reader's two kernels apart, a plain read of the same K/V bytes, and the reader without its score or value half (`LWIE_FIXTURE_PROBES`). See the [50,000-token attribution](../.agents/notes/2026-12-19-lwie-long-context-attribution.md).
 
 ## Speculative step: proposers and the acceptance simulator
 

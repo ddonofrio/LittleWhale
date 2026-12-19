@@ -56,13 +56,35 @@ kernel void lwie_prefill_half_input(device const float4 *x [[buffer(0)]],device 
     out[i]=half4(x[(i/k)*xs+i%k]);
 }
 
-// Same FP32 expression as lwie_prefill_activate, rounded once at the
-// store into the down projection's contiguous half input buffer.
-kernel void lwie_prefill_half_activate(device const float *gate [[buffer(0)]], device const float *up [[buffer(1)]],
-    device half *out [[buffer(2)]], uint i [[thread_position_in_grid]]) {
-    const float g = gate[i], t = exp(-abs(g));
-    const float activated = ((g >= 0 ? g : g * t) / (1 + t)) * up[i];
-    out[i] = half(activated);
+// Full M5 Pro up tile. Preserve the FP32 gate expression until the
+// single conversion at the down input. All groups still need x.
+kernel void lwie_prefill_half_up(device half *w [[buffer(0)]],device half *x [[buffer(1)]],
+    device const float *gate [[buffer(2)]],device half *y [[buffer(3)]],
+    constant LwieDenseParameters &p [[buffer(4)]],uint group [[threadgroup_position_in_grid]]) {
+    const int k=p.blocks*32,m=p.m,n=p.nt*32,xs=p.xs,ys=p.ys;
+    const uint row=group/(n/64)*64,pos=group%(n/64)*64;
+    auto X=tensor(x,dextents<int,2>(k,n),array<int,2>{1,xs});
+    auto W=tensor(w,dextents<int,2>(k,m),array<int,2>{1,k});
+    auto A=X.slice(0,pos);
+    auto B=W.slice(0,row);
+    matmul2d<matmul2d_descriptor(64,64,static_cast<int>(dynamic_extent),false,true,false),
+             execution_simdgroups<2>> op;
+    auto accum=op.template get_destination_cooperative_tensor<decltype(A),decltype(B),float>();
+    op.run(A,B,accum);
+    auto half_result=op.template get_destination_cooperative_tensor<decltype(A),decltype(B),half>();
+    #pragma unroll
+    for(uint16_t i=0;i<accum.get_capacity();++i) {
+        if(!accum.is_valid_element(i))continue;
+        const auto xy=accum.get_multidimensional_index(i);
+        const uint idx=(pos+xy[1])*ys+row+xy[0];
+        float g=gate[idx];
+        const float t=exp(-abs(g));
+        const float result=((g>=0?g:g*t)/(1+t))*accum[i];
+        half_result[i]=half(result);
+    }
+    auto Y=tensor(y,dextents<int,2>(m,n),array<int,2>{1,ys});
+    auto C=Y.slice(row,pos);
+    half_result.store(C);
 }
 
 // Each SIMD group owns two adjacent rows of one recurrent head. The

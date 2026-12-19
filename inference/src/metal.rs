@@ -156,7 +156,7 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     #[cfg(feature="prefill-fp16")]
     PrefillHalfInput,
     #[cfg(feature="prefill-fp16")]
-    PrefillHalfActivate,
+    PrefillHalfUp,
     #[cfg(feature="prefill-fp16")]
     PrefillHalfDeltaTwo,
     #[cfg(feature="prefill-fp16")]
@@ -333,6 +333,11 @@ pub(crate) const SPEC_ENTRIES: [[&str; 4]; 4] = [
 pub trait Encoder {
     #[cfg(feature = "prefill-blocked")]
     fn begin_prefill_block(&mut self, _positions: u32) {}
+
+    /// Return true when the next full up projection will also produce
+    /// the activation, in the up plane ready for the down projection.
+    #[cfg(feature = "prefill-blocked")]
+    fn fuse_prefill_up(&mut self, _gate: Slice) -> bool { false }
 
     /// The next prefill projection consumes the same immutable FP16 source
     /// as the preceding projection, if this encoder has it staged.

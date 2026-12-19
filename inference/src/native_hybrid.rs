@@ -63,6 +63,8 @@ pub(super) fn step_profile_mode() -> Option<ProfileMode> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Stage {
+    #[cfg(feature = "prefill-fp16")]
+    UpActivate(u32, u32),
     StageWeights(u32, u32), StageInputs(u32, u32), Multiply(u32, u32), Attention, Convolution,
     DeltaInputs, DeltaStep, DeltaOutput, Norm, Activate, AttentionPrepare, KvPack, Embed, Vocab, Other,
 }
@@ -73,6 +75,8 @@ impl std::fmt::Display for Stage {
             Self::StageWeights(m, k) => write!(f, "stage_weights_{m}x{k}"),
             Self::StageInputs(m, k) => write!(f, "stage_inputs_{m}x{k}"),
             Self::Multiply(m, k) => write!(f, "multiply_{m}x{k}"),
+            #[cfg(feature = "prefill-fp16")]
+            Self::UpActivate(m, k) => write!(f, "up_activate_{m}x{k}"),
             other => write!(f, "{}", format!("{other:?}").to_lowercase()),
         }
     }
@@ -104,6 +108,8 @@ fn stage(kernel: Kernel, inline: Option<(usize, &[u8])>) -> Stage {
     }
     #[cfg(feature = "prefill-fp16")]
     if kernel == Kernel::PrefillHalfDeltaTwo { return Stage::DeltaStep; }
+    #[cfg(feature = "prefill-fp16")]
+    if kernel == Kernel::PrefillHalfUp { let (m, k) = shape(inline); return Stage::UpActivate(m, k); }
     #[cfg(feature = "speculative")]
     if matches!(kernel, Kernel::Spec(..)) { let (m, k) = shape(inline); return Stage::Multiply(m, k); }
     match kernel {
@@ -161,6 +167,8 @@ struct HybridEncoder<'a> {
     half_slots: Option<(Slice,Slice)>,
     #[cfg(feature="prefill-fp16")]
     direct_half_activation: bool,
+    #[cfg(feature="prefill-fp16")]
+    up_gate: Option<Slice>,
     #[cfg(feature="prefill-fp16")]
     half_activation_source: Option<Slice>,
     #[cfg(feature="prefill-fp16")]
@@ -369,10 +377,18 @@ const DIRECT_HALF_POSITIONS: u32 = 2048;
 #[cfg(all(test, feature="prefill-fp16"))]
 thread_local! {
     pub(super) static ATTENTION_STAGING: std::cell::Cell<(bool, usize)> = const { std::cell::Cell::new((true, 0)) };
+    pub(super) static UP_EPILOGUES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static FUSED_ACTIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Encoder for HybridEncoder<'_> {
+    #[cfg(feature="prefill-fp16")]
+    fn fuse_prefill_up(&mut self, gate: Slice) -> bool {
+        if self.half_slots.is_none() || !self.direct_half_activation { return false; }
+        self.up_gate = Some(gate);
+        true
+    }
+
     fn begin_prefill_block(&mut self, positions: u32) {
         if let Some(profile) = self.profile.as_mut() {
             profile.block = (profile.block.0 + 1, positions);
@@ -395,24 +411,10 @@ impl Encoder for HybridEncoder<'_> {
             self.share_half_input = false;
         }
         #[cfg(feature="prefill-fp16")]
-        if let Some((_, x)) = self.half_slots {
-            if self.half_activation_source.is_some()
-                && !matches!(kernel, Kernel::PrefillPack | Kernel::PrefillTile | Kernel::PrefillTileWide)
-            {
-                return Err(io::Error::other("Expected down projection after direct half activation"));
-            }
-            // PrefillActivate's grid describes its live positions. A padded
-            // block has fewer than 32 live positions, so it cannot use this path.
-            if self.direct_half_activation && kernel == Kernel::PrefillActivate && threads == 128
-                && groups == DIRECT_HALF_POSITIONS * crate::qwen35::FFN as u32 / threads
-                && inline.is_none() && bindings.len() == 2
-            {
-                self.encoder()?.dispatch(Kernel::PrefillHalfActivate, groups, threads, &[bindings[0], bindings[1], x], None)?;
-                self.half_activation_source = Some(bindings[0]);
-                #[cfg(test)]
-                FUSED_ACTIVATIONS.with(|count| count.set(count.get() + 1));
-                return Ok(());
-            }
+        if (self.half_activation_source.is_some() || self.up_gate.is_some())
+            && !matches!(kernel, Kernel::PrefillPack | Kernel::PrefillTile | Kernel::PrefillTileWide)
+        {
+            return Err(io::Error::other("Incomplete FP16 feed-forward projection"));
         }
         if kernel==Kernel::PrefillPack {
             if let Some((_,params))=inline {
@@ -500,6 +502,26 @@ impl Encoder for HybridEncoder<'_> {
                     let mut args=[0u8;20];
                     args.copy_from_slice(p.1);
                     args[8..12].copy_from_slice(&k.to_le_bytes());
+                    if let Some(gate) = self.up_gate.take() {
+                        if direct_half_input || n != DIRECT_HALF_POSITIONS || m != crate::qwen35::FFN as u32
+                            || k != crate::qwen35::WIDTH as u32 || word(p.1, 3) != m || gate == bindings[2]
+                        {
+                            return Err(io::Error::other("Invalid fused up projection"));
+                        }
+                        self.observe(Kernel::PrefillHalfUp, 0, Some((4, &args)))?;
+                        self.encoder()?.dispatch(Kernel::PrefillHalfUp, m/64*(n/64), 64,
+                            &[w,x,gate,bindings[2]], Some((4,&args)))?;
+                        self.half_activation_source = Some(bindings[2]);
+                        #[cfg(test)]
+                        {
+                            FUSED_ACTIVATIONS.set(FUSED_ACTIVATIONS.get() + 1);
+                            UP_EPILOGUES.set(UP_EPILOGUES.get() + 1);
+                        }
+                        return Ok(());
+                    }
+                    // The preceding up tile wrote the half input to its own
+                    // output plane. The usual x plane was live throughout it.
+                    let x = if direct_half_input { bindings[1] } else { x };
                     let (tile,rows,positions,workers)=if n%64==0 {
                         (Kernel::PrefillHalfTile64,64,64,64)
                     } else if m%128==0 {
@@ -564,6 +586,8 @@ pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]
         direct_half_activation: head.is_none()
             && (!cfg!(test) || std::env::var_os("LWIE_TEST_UNFUSED_HALF_ACTIVATE").is_none()),
         #[cfg(feature="prefill-fp16")]
+        up_gate: None,
+        #[cfg(feature="prefill-fp16")]
         half_activation_source: None,
         #[cfg(feature="prefill-fp16")]
         staged_half_input: None,
@@ -605,6 +629,8 @@ pub(super) fn profile_step(model:&NativeModel,position:usize,token:u32,mode:Prof
         #[cfg(feature="prefill-fp16")]
         direct_half_activation: false,
         #[cfg(feature="prefill-fp16")]
+        up_gate: None,
+        #[cfg(feature="prefill-fp16")]
         half_activation_source: None,
         #[cfg(feature="prefill-fp16")]
         staged_half_input: None,
@@ -623,6 +649,16 @@ pub(super) fn profile_step(model:&NativeModel,position:usize,token:u32,mode:Prof
 mod block_attention_tests {
     use super::*;
     use crate::attention_dispatch::PrefillAttention;
+
+    #[test]
+    fn fused_up_has_its_own_profile_stage() {
+        let mut words = [0; 20];
+        words[..4].copy_from_slice(&12_288_u32.to_le_bytes());
+        words[4..8].copy_from_slice(&128_u32.to_le_bytes());
+        let mark = stage(Kernel::PrefillHalfUp, Some((4, &words)));
+        assert_eq!(mark, Stage::UpActivate(12_288, 4_096));
+        assert_eq!(mark.to_string(), "up_activate_12288x4096");
+    }
 
     fn first(position:u32)->[u8;4] { position.to_le_bytes() }
 

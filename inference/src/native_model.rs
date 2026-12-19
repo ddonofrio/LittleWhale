@@ -1654,13 +1654,16 @@ mod fp16_prefill_checks {
                 if fused { env::remove_var("LWIE_TEST_UNFUSED_HALF_ACTIVATE"); }
                 else { env::set_var("LWIE_TEST_UNFUSED_HALF_ACTIVATE", "1"); }
                 hybrid::FUSED_ACTIVATIONS.with(|count| count.set(0));
+                hybrid::UP_EPILOGUES.set(0);
                 model.reset().unwrap();
                 let begin = std::time::Instant::now();
                 let first = model.greedy(&ids[..n]).unwrap();
                 let wall_ms = begin.elapsed().as_secs_f64() * 1e3;
                 let count = hybrid::FUSED_ACTIVATIONS.with(|count| count.get());
                 assert_eq!(count, if fused { expected } else { 0 }, "fused calls at {n}");
-                println!("P09_STATE n={n} fused={fused} calls={count} first={first} wall_ms={wall_ms:.3} allocated={}",
+                let up = hybrid::UP_EPILOGUES.get();
+                assert_eq!(up, if fused { expected } else { 0 }, "up epilogues at {n}");
+                println!("P09_STATE n={n} fused={fused} calls={count} up_epilogues={up} first={first} wall_ms={wall_ms:.3} allocated={}",
                     model.metal_allocated_bytes());
                 (first, final_state(&mut model, n))
             };

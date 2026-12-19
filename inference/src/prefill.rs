@@ -355,6 +355,7 @@ impl Workspace {
             }
             e.buffer_barrier()?;
             self.normalize(e,self.projected,layer.post_attention_norm)?;
+            let mut activation = self.gate;
             if self.storage_n==4 {
                 let p=params([INTERMEDIATE as u32,(HIDDEN/32) as u32,HIDDEN as u32,INTERMEDIATE as u32]);
                 e.dispatch(Kernel::FfnFour,(INTERMEDIATE/4) as u32,128,
@@ -362,13 +363,18 @@ impl Workspace {
             } else {
                 let layout=if cfg!(feature="split-ffn") {WeightLayout::SplitRows} else {WeightLayout::RowBlocks};
                 self.project_layout(e,layer.ffn_gate,self.norm,self.gate,INTERMEDIATE,HIDDEN,layout)?;
+                let fused = self.n == 2048 && self.storage_n == self.n && e.fuse_prefill_up(self.gate.slice);
                 self.project_layout(e,layer.ffn_up,self.norm,self.up,INTERMEDIATE,HIDDEN,layout)?;
-                e.dispatch(Kernel::PrefillActivate,(INTERMEDIATE*self.n/128) as u32,128,
-                    &[self.gate.slice,self.up.slice],None)?;
+                if fused {
+                    activation = self.up;
+                } else {
+                    e.dispatch(Kernel::PrefillActivate,(INTERMEDIATE*self.n/128) as u32,128,
+                        &[self.gate.slice,self.up.slice],None)?;
+                }
             }
             e.buffer_barrier()?;
             let layout=if cfg!(all(feature="ffn-down-tile",not(feature="batch-verify"))) {WeightLayout::DownTiles} else {WeightLayout::RowBlocks};
-            self.project_layout(e,layer.ffn_down,self.gate,self.projected,HIDDEN,INTERMEDIATE,layout)?;
+            self.project_layout(e,layer.ffn_down,activation,self.projected,HIDDEN,INTERMEDIATE,layout)?;
             e.buffer_barrier()?;
             let next_norm=b.layers().get(index+1).map_or(b.output_norm,|l|l.norm);
             self.normalize(e,self.projected,next_norm)?;
