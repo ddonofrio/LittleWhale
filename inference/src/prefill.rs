@@ -35,7 +35,7 @@ const HYBRID_FULL_WIDTH: usize = 1024;
 pub(crate) const MIN_WIDE_HYBRID_PROMPT: usize = HYBRID_FULL_WIDTH + 1;
 /// Wide block of the FP16 route for prompts that fill at least one: the
 /// FP16 copy of the weights is staged once per block, so a block twice as
-/// wide pays it half as often per position. It adds 192 MiB of block workspace.
+/// wide pays it half as often per position. It adds 144 MiB of block workspace.
 #[cfg(feature="prefill-hybrid")]
 const HALF_FULL_WIDTH: usize = 2048;
 
@@ -133,7 +133,6 @@ struct Workspace {
     gates: Plane,
     mixed: Plane,
     projected: Plane,
-    activated: Plane,
     gate: Plane,
     up: Plane,
     key: Plane,
@@ -159,12 +158,11 @@ impl Workspace {
         let projected = plane(HIDDEN);
         let gate = plane(INTERMEDIATE);
         let up = plane(INTERMEDIATE);
-        let activated = plane(INTERMEDIATE);
         let packed = Slice { buffer, byte_offset: len };
         len += HIDDEN * INTERMEDIATE / 32 * 34;
 
         // A mixer no longer needs these planes when the FFN projections
-        // start. Head concatenation uses activated instead, after the FFN.
+        // start. The gate becomes the activation, then the head input.
         const RANK_STRIDE: usize = RANK.div_ceil(64) * 64;
         const GATE_STRIDE: usize = (2 * RANK).div_ceil(64) * 64;
         const _: () = assert!(QKV % 64 == 0 && HIDDEN % 64 == 0 && KEY_VALUE % 64 == 0);
@@ -179,7 +177,7 @@ impl Workspace {
         let beta = Plane { slice: alpha.at(n), stride: RANK_STRIDE };
         let gates = Plane { slice: beta.at(n), stride: GATE_STRIDE };
         Self { wide_rows, n, storage_n:n, len, hidden, norm, qkv, z, alpha, beta, gates, mixed, projected,
-            activated, gate, up, key, value, packed }
+            gate, up, key, value, packed }
     }
 
     #[cfg(test)]
@@ -200,7 +198,8 @@ impl Workspace {
         let gates = plane(2 * RANK);
         let mixed = plane(HIDDEN);
         let projected = plane(HIDDEN);
-        let activated = plane(INTERMEDIATE);
+        // Preserve the original separate activation allocation in this layout control.
+        let _activation = plane(INTERMEDIATE);
         let gate = plane(INTERMEDIATE);
         let up = plane(INTERMEDIATE);
         let key = plane(KEY_VALUE);
@@ -209,7 +208,7 @@ impl Workspace {
         // One reusable matrix; no extra copy of the complete model.
         len += HIDDEN * INTERMEDIATE / 32 * 34;
         Self { wide_rows, n, storage_n:n, len, hidden, norm, qkv, z, alpha, beta, gates, mixed, projected,
-            activated, gate, up, key, value, packed }
+            gate, up, key, value, packed }
     }
 
     fn project(&self, e: &mut impl Encoder, weights: Slice, input: Plane, output: Plane,
@@ -368,17 +367,17 @@ impl Workspace {
             if self.storage_n==4 {
                 let p=params([INTERMEDIATE as u32,(HIDDEN/32) as u32,HIDDEN as u32,INTERMEDIATE as u32]);
                 e.dispatch(Kernel::FfnFour,(INTERMEDIATE/4) as u32,128,
-                    &[layer.ffn_gate,layer.ffn_up,self.norm.slice,self.activated.slice],Some((4,&p[..16])))?;
+                    &[layer.ffn_gate,layer.ffn_up,self.norm.slice,self.gate.slice],Some((4,&p[..16])))?;
             } else {
                 let layout=if cfg!(feature="split-ffn") {WeightLayout::SplitRows} else {WeightLayout::RowBlocks};
                 self.project_layout(e,layer.ffn_gate,self.norm,self.gate,INTERMEDIATE,HIDDEN,layout)?;
                 self.project_layout(e,layer.ffn_up,self.norm,self.up,INTERMEDIATE,HIDDEN,layout)?;
                 e.dispatch(Kernel::PrefillActivate,(INTERMEDIATE*self.n/128) as u32,128,
-                    &[self.gate.slice,self.up.slice,self.activated.slice],None)?;
+                    &[self.gate.slice,self.up.slice],None)?;
             }
             e.buffer_barrier()?;
             let layout=if cfg!(all(feature="ffn-down-tile",not(feature="batch-verify"))) {WeightLayout::DownTiles} else {WeightLayout::RowBlocks};
-            self.project_layout(e,layer.ffn_down,self.activated,self.projected,HIDDEN,INTERMEDIATE,layout)?;
+            self.project_layout(e,layer.ffn_down,self.gate,self.projected,HIDDEN,INTERMEDIATE,layout)?;
             e.buffer_barrier()?;
             let next_norm=b.layers().get(index+1).map_or(b.output_norm,|l|l.norm);
             self.normalize(e,self.projected,next_norm)?;
@@ -405,8 +404,9 @@ impl Workspace {
         #[cfg(test)]
         FED.with(|f| f.borrow_mut().push((start,self.n)));
         self.embed(e,b.embedding,tokens,None)?;
-        // `activated` is at least 8,192 wide: the concatenated input rows.
-        let concat=Plane {slice:self.activated.slice,stride:2*HIDDEN};
+        // The FFN is done. Its gate holds the concatenation until eh_proj
+        // consumes it, before the head can reuse the mixer planes.
+        let concat=Plane {slice:self.gate.slice,stride:2*HIDDEN};
         let mut input=[0u8;8];
         input[..4].copy_from_slice(&1e-6f32.to_le_bytes());
         input[4..].copy_from_slice(&(concat.stride as u32).to_le_bytes());
@@ -656,12 +656,13 @@ mod alias_tests {
     }
 
     fn feed(w: &Workspace) -> bool {
-        let concat = Plane { stride: 2 * HIDDEN, ..w.activated };
-        disjoint(w, &[w.hidden, w.norm, w.projected, concat, w.mixed, w.key, w.value, w.qkv])
+        let concat = Plane { stride: 2 * HIDDEN, ..w.gate };
+        disjoint(w, &[w.hidden, w.norm, concat, w.projected])
+            && disjoint(w, &[w.projected, w.mixed, w.key, w.value, w.qkv])
     }
 
     fn ffn(w: &Workspace) -> bool {
-        disjoint(w, &[w.hidden, w.norm, w.projected, w.gate, w.up, w.activated])
+        disjoint(w, &[w.hidden, w.norm, w.projected, w.gate, w.up])
     }
 
     #[test]
@@ -675,7 +676,7 @@ mod alias_tests {
                 assert!(extent(w.z, n).end <= extent(w.gate, n).end);
                 assert!(extent(w.gates, n).end <= extent(w.up, n).end);
                 let packed = HIDDEN * INTERMEDIATE / 32 * 34;
-                assert_eq!(w.len, (3 * HIDDEN + 3 * INTERMEDIATE) * 4 * n + packed);
+                assert_eq!(w.len, (3 * HIDDEN + 2 * INTERMEDIATE) * 4 * n + packed);
                 #[cfg(feature = "sequences")]
                 assert!(w.len >= crate::first_projection::CACHE_BYTES);
 

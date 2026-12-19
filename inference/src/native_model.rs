@@ -1900,7 +1900,7 @@ mod compact_prefill_checks {
                                  (Mode::Half, 2048, 2070), (Mode::Half, 4096, 4118)] {
             let (expected, base, old_bytes) = case(&mut model, &ids[..n], mode, width, false);
             let (actual, candidate, new_bytes) = case(&mut model, &ids[..n], mode, width, true);
-            assert_eq!(old_bytes - new_bytes, 74_496 * width);
+            assert_eq!(old_bytes - new_bytes, 123_648 * width);
             assert_eq!(actual, expected);
             assert!(candidate == base, "aliased prefill changed live state at {mode:?}, {width}, {n}");
         }

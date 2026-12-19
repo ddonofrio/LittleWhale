@@ -94,9 +94,11 @@ the first normalization is part of the block's embedding time.
 The feature reuses one scratch buffer for the positions in a block and one
 packed projection matrix at a time. The mixer uses the
 [gate and up storage](../.agents/notes/2026-12-19-lwie-prefill-mixer-storage.md)
-before the FFN projections start. The head reuses the activation plane for
-its concatenated input after the FFN finishes. This saves 145.5 MiB of
-workspace at 2,048 positions per block.
+before the FFN projections start. The activation then
+[overwrites its gate](../.agents/notes/2026-12-19-lwie-in-place-prefill-activation.md)
+and the head can reuse that space for concatenated inputs after the FFN.
+The two changes save 241.5 MiB of workspace at 2,048 positions per block,
+bringing it to 339 MiB.
 Q8_0 weight bytes are unchanged. Batched
 projections sum in a different FP32 order, so results are not promised to be
 bit-for-bit identical to the serial path. Prompts below 17 tokens use the
@@ -130,7 +132,7 @@ Token selection and generation are unchanged, and `serial` remains the default.
 
 For prompts above 1,024 tokens, hybrid prefill can process up to 1,024
 positions per block instead of 512. The larger scratch buffer adds
-96 MiB. The engine keeps the smaller blocks if the new allocation would
+72 MiB. The engine keeps the smaller blocks if the new allocation would
 exceed Metal's limits or fails. Eligible wide hybrid projections also
 [interleave their Q8 scratch by eight rows](../.agents/notes/2026-12-18-lwie-interleave-q8-prefill.md)
 for contiguous vector loads. This changes neither the resident model
@@ -138,7 +140,7 @@ bytes nor the FP32 operands.
 
 The FP16 route stages an FP16 copy of each weight matrix once per block,
 so for prompts above 2,048 tokens it processes 2,048 positions per block:
-the staging is paid half as often, for 192 MiB more block workspace and
+the staging is paid half as often, for 144 MiB more block workspace and
 24 MiB more FP16 input staging.
 `LWIE_PREFILL_WIDTH=auto|1024|2048|4096` sets the wide block's width;
 `auto`, the default, is 2,048 for the FP16 route on such prompts and 1,024

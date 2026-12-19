@@ -3,10 +3,11 @@
 using namespace metal;
 
 struct LwiePrefillTileParams { uint rows, blocks, inputStride, outputStride, positionTiles; };
-kernel void lwie_prefill_activate(device const float *gate [[buffer(0)]],device const float *up [[buffer(1)]],
- device float *out [[buffer(2)]],uint i [[thread_position_in_grid]]) {
+// One owner per element. No later operation consumes the raw gate.
+kernel void lwie_prefill_activate(device float *gate [[buffer(0)]],device const float *up [[buffer(1)]],
+ uint i [[thread_position_in_grid]]) {
  float g=gate[i], t=exp(-abs(g));
- out[i]=((g>=0?g:g*t)/(1+t))*up[i];
+ gate[i]=((g>=0?g:g*t)/(1+t))*up[i];
 }
 
 

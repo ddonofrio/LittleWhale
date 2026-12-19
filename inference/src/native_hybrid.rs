@@ -379,10 +379,10 @@ impl Encoder for HybridEncoder<'_> {
             // block has fewer than 32 live positions, so it cannot use this path.
             if self.direct_half_activation && kernel == Kernel::PrefillActivate && threads == 128
                 && groups == DIRECT_HALF_POSITIONS * crate::qwen35::FFN as u32 / threads
-                && inline.is_none() && bindings.len() == 3
+                && inline.is_none() && bindings.len() == 2
             {
                 self.encoder()?.dispatch(Kernel::PrefillHalfActivate, groups, threads, &[bindings[0], bindings[1], x], None)?;
-                self.half_activation_source = Some(bindings[2]);
+                self.half_activation_source = Some(bindings[0]);
                 #[cfg(test)]
                 FUSED_ACTIVATIONS.with(|count| count.set(count.get() + 1));
                 return Ok(());
