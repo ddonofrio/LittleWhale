@@ -174,6 +174,9 @@ mod apple {
         model.set_fp16_prefill(fp16)?;
         #[cfg(feature = "prefill-fp16")]
         if let Ok(raw) = env::var("LWIE_PREFILL_ATTENTION") { model.set_prefill_attention(raw.parse::<PrefillAttention>()?); }
+        // LWIE_SAMPLING=...,seed=S: sequence s draws with seed S + s.
+        #[cfg(feature = "sampling")]
+        if let Ok(raw) = env::var("LWIE_SAMPLING") { model.set_sampling(Some(lwie::sample::Params::parse(&raw)?))?; }
         println!("context_capacity={capacity}");
         eprintln!("load_ms={:.1}", loaded.elapsed().as_secs_f64() * 1000.0);
         eprintln!("metal_allocated_bytes={}", model.metal_allocated_bytes());

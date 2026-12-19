@@ -162,6 +162,14 @@ impl NativeModel {
         }
         self.poisoned = true;
         command.finish()?;
+        // With sampling, each column's token is drawn with its sequence's
+        // seed and position from the column's exact top candidates.
+        #[cfg(feature = "sampling")]
+        if self.sampling().is_some() {
+            let tokens = self.sampled_lane_tokens(&passes)?;
+            self.poisoned = false;
+            return Ok((passes.iter().map(|l| l.start).collect(), tokens));
+        }
         let tokens = (0..n).map(|i| {
             let bytes = self.speculation_bytes(self.speculation.as_ref().unwrap().scratch.token(i), 4)?;
             let id = u32::from_le_bytes(bytes.try_into().unwrap());

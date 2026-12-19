@@ -1,0 +1,7 @@
+# LWIE samples each of two parallel requests as it would alone
+
+The contest runs two requests in parallel with the recommended setting, seed 20261219 for the first and 20261220 for the second. With `sequences` and `sampling`, the console's pair form now reads `LWIE_SAMPLING`, and sequence `s` draws with seed `S + s`. Each sequence keeps its own history of IDs in [`native_sampling.rs`](../../inference/src/native_sampling.rs). Every lane pass (`pass_lanes` in [`sequences.rs`](../../inference/src/sequences.rs)), plain and speculative, draws each column's token from that column's exact top candidates, which the lane pass selects when sampling is set. The draw uses its sequence's seed and the column's position, so a proposal is accepted when it equals the token that sequence samples at that position. The choice of the token is one call, `sampled_lane_tokens`.
+
+The ignored test `sampling_pair_returns_each_sequence_alone` in [`sampling_check.rs`](../../inference/src/sampling_check.rs) generates two prompts as a pair (`LWIE_PAIR_MODE=plain|lookup|mtp`) and each alone, plain, with its seed, then compares the IDs.
+
+The console still stops only at `<|im_end|>`. llama.cpp b13368 also treats `<|endoftext|>` as end of generation (its vocabulary lists it among the end-of-generation tokens, and the server stops on any of them). Matching that would change every generation loop's single end ID, which this change left alone.

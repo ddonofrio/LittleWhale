@@ -551,6 +551,13 @@ cargo run --release --manifest-path inference/Cargo.toml \
 | `--chat REQUEST.json` | An OpenAI-style request: `messages` (an optional system message, then one user message), optional `tools`, and `chat_template_kwargs.enable_thinking` (default true). Raw prompts and `--ids` work as before. |
 | `LWIE_SAMPLING` | Unset: greedy. `recommended`, `greedy`, or `key=value` pairs over the recommended values: `temp`, `top_k`, `top_p`, `min_p`, `presence`, `frequency`, `repeat`, `last_n`, `seed` (for example `recommended,seed=7`). |
 
+With `sequences`, the pair form of the console takes `LWIE_SAMPLING` too:
+sequence `s` draws with seed `S + s` and keeps its own history, so each returns
+the IDs it returns alone with that seed (`LWIE_SAMPLING=recommended,seed=20261219`
+gives the first request 20261219 and the second 20261220). The joint step draws
+each column's token from that column's exact top candidates, in the plain joint
+loop and with `LWIE_SPECULATE=lookup|mtp`.
+
 Shadow drafting (`LWIE_MTP_DRAFT`) is refused while sampling, because it
 reads a greedy anchor on the GPU. The ignored tests in
 [`sampling_check.rs`](src/sampling_check.rs) check the GPU's candidates against

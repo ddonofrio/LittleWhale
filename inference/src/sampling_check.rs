@@ -406,3 +406,83 @@ fn sampling_chat_format_matches_the_reference_engine() {
     }
     assert!(failures.is_empty(), "{failures:?}");
 }
+
+/// Two requests in one session with sampling: sequence s, drawing with
+/// seed S + s, returns the IDs it returns alone with that seed. The two
+/// chat requests (or `LWIE_PAIR_IDS=A.json,B.json`), `LWIE_SAMPLING_TOKENS`
+/// tokens (default 512), the pair's prompts consumed as the console does.
+#[cfg(feature = "sequences")]
+#[test]
+#[ignore = "loads OmniCoder three times and generates thousands of tokens; requires exclusive machine access"]
+fn sampling_pair_returns_each_sequence_alone() {
+    let tokens: usize = env::var("LWIE_SAMPLING_TOKENS").map_or(512, |v| v.parse().unwrap());
+    let seed: u64 = env::var("LWIE_SAMPLING_SEED").map_or(20261219, |v| v.parse().unwrap());
+    let blocked = env::var("LWIE_PREFILL").is_ok_and(|v| v == "fp16");
+    let mode = env::var("LWIE_PAIR_MODE").unwrap_or_else(|_| "plain".into());
+    let prompts: Vec<Vec<u32>> = match env::var("LWIE_PAIR_IDS") {
+        Ok(paths) => paths.split(',').map(|p| {
+            let text = fs::read_to_string(p).unwrap();
+            let open = text.find('[').unwrap();
+            let close = text.rfind(']').unwrap();
+            text[open + 1..close].split(',').map(|s| s.trim().parse().unwrap()).collect()
+        }).collect(),
+        Err(_) => {
+            let (bpe, specials) = tokenizer();
+            chat_cases().iter().map(|(_, r)| chat::prompt(r, &specials, &bpe).unwrap()).collect()
+        }
+    };
+    let capacity = prompts.iter().map(Vec::len).max().unwrap() + tokens + 2 * crate::speculate::MAX_WIDTH;
+    let path = gguf();
+    let len = fs::metadata(&path).unwrap().len();
+    let prefill = |model: &mut NativeModel| {
+        model.enable_speculation().unwrap();
+        model.set_blocked_prefill(blocked).unwrap();
+        model.set_hybrid_prefill(blocked).unwrap();
+        model.set_fp16_prefill(blocked).unwrap();
+    };
+    let pair = {
+        let mut model = NativeModel::load_sequences(BufReader::new(File::open(&path).unwrap()), len, capacity, 2).unwrap();
+        prefill(&mut model);
+        model.set_sampling(Some(Params::recommended(seed))).unwrap();
+        let refs: Vec<&[u32]> = prompts.iter().map(Vec::as_slice).collect();
+        // `LWIE_PAIR_MODE=plain|lookup|mtp`: the plain joint loop or the speculative one.
+        let started = Instant::now();
+        let outputs: Vec<Vec<u32>> = match mode.as_str() {
+            "plain" => {
+                let joint = crate::native_model::sequences::generate(&mut model, &refs, &[tokens, tokens], u32::MAX).unwrap();
+                println!("SAMPLING_PAIR mode=plain steps_by_live={:?}", joint.steps_by_live);
+                joint.sequences.into_iter().map(|g| g.output).collect()
+            }
+            _ => {
+                let mut head = (mode == "mtp").then(|| {
+                    let mut h = MtpHead::load(&model, env::var_os("LWIE_MTP_GGUF").unwrap()).unwrap();
+                    h.set_variants(&[DraftVocab::High(131072)]).unwrap();
+                    h
+                });
+                let joint = crate::native_model::sequences::generate_speculative(&mut model, &refs, &[tokens, tokens],
+                    u32::MAX, head.as_mut()).unwrap();
+                println!("SAMPLING_PAIR mode={mode} lookup={:?} head={:?}", joint.lookup, joint.head);
+                joint.joint.sequences.into_iter().map(|g| g.output).collect()
+            }
+        };
+        let generated: usize = outputs.iter().map(|o| o.len() - 1).sum();
+        println!("SAMPLING_PAIR mode={mode} seconds={:.1} tokens={generated} counts={:?}",
+            started.elapsed().as_secs_f64(), model.sampling_counts());
+        outputs
+    };
+    let mut failures = Vec::new();
+    for (s, prompt) in prompts.iter().enumerate() {
+        let mut model = load(capacity);
+        prefill(&mut model);
+        model.set_sampling(Some(Params::recommended(seed + s as u64))).unwrap();
+        let mut got = vec![model.greedy(prompt).unwrap()];
+        while got.len() < tokens { let next = model.greedy(&[*got.last().unwrap()]).unwrap(); got.push(next); }
+        let same = got == pair[s];
+        println!("SAMPLING_PAIR sequence={s} seed={} prompt={} tokens={} equal_alone={same}", seed + s as u64, prompt.len(), got.len());
+        if !same {
+            let at = got.iter().zip(&pair[s]).position(|(a, b)| a != b).unwrap_or(got.len().min(pair[s].len()));
+            failures.push(format!("sequence {s}: first differing ID at {at}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}

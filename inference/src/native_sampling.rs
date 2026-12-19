@@ -5,6 +5,10 @@
 //! draws the token at absolute position `p` from them with the IDs before
 //! `p` and the uniform number of `p` (see [`crate::sample`]).
 //!
+//! With several sequences, each keeps its own history and sequence `s`
+//! draws with seed `seed + s`, so it returns the IDs it returns alone
+//! with that seed.
+//!
 //! The decode step first selects with `Params::first_seeds` seeds (four,
 //! the cost of greedy selection). When the chain is settled by what that
 //! selection knows ([`sample::partial_survivors`]), the token is drawn from
@@ -23,9 +27,9 @@ use crate::{
 #[derive(Default)]
 pub(super) struct State {
     params: Option<Params>,
-    /// Every ID consumed or being consumed, prompt included: the penalties'
-    /// window. Kept whether sampling is set or not.
-    history: Vec<u32>,
+    /// By sequence, every ID consumed or being consumed, prompt included:
+    /// the penalties' window. Kept whether sampling is set or not.
+    histories: Vec<Vec<u32>>,
     pub(super) counts: Counts,
 }
 
@@ -73,16 +77,31 @@ impl NativeModel {
     /// history past the position (rejected proposals of an earlier pass) is
     /// dropped first, so it always equals the IDs the session holds.
     pub(super) fn stage(&mut self, ids: &[u32]) {
-        let position = self.position;
-        let history = &mut self.sampling.history;
-        history.truncate(position);
-        history.extend_from_slice(ids);
+        let (s, position) = (self.bindings.workspace.selected(), self.position);
+        self.stage_sequence(s, position, ids);
     }
 
-    fn params(&self) -> io::Result<Params> { self.sampling.params.ok_or_else(|| io::Error::other("Sampling is not set")) }
+    fn stage_sequence(&mut self, s: usize, position: usize, ids: &[u32]) {
+        let histories = &mut self.sampling.histories;
+        if histories.len() <= s { histories.resize(s + 1, Vec::new()); }
+        histories[s].truncate(position);
+        histories[s].extend_from_slice(ids);
+    }
 
-    fn history(&self, position: usize) -> io::Result<&[u32]> {
-        self.sampling.history.get(..position).ok_or_else(|| io::Error::other("Sampling history out of step"))
+    /// The parameters of the selected sequence: its seed is the set seed
+    /// plus its index.
+    fn params(&self) -> io::Result<Params> { self.params_of(self.bindings.workspace.selected()) }
+
+    fn params_of(&self, s: usize) -> io::Result<Params> {
+        let p = self.sampling.params.ok_or_else(|| io::Error::other("Sampling is not set"))?;
+        Ok(Params { seed: p.seed.wrapping_add(s as u64), ..p })
+    }
+
+    fn history(&self, position: usize) -> io::Result<&[u32]> { self.history_of(self.bindings.workspace.selected(), position) }
+
+    fn history_of(&self, s: usize, position: usize) -> io::Result<&[u32]> {
+        self.sampling.histories.get(s).and_then(|h| h.get(..position))
+            .ok_or_else(|| io::Error::other("Sampling history out of step"))
     }
 
     fn valid(id: Option<u32>) -> io::Result<u32> {
@@ -172,6 +191,28 @@ impl NativeModel {
     pub(super) fn first_selection(&mut self) -> io::Result<(Vec<Candidate>, f32)> {
         let (area, scores) = self.decode_area()?;
         self.candidates(area, scores, false, usize::MAX)
+    }
+
+    /// With sampling, the token after each column of the completed lane pass
+    /// over `lanes` (each sequence's IDs from its start position), lanes in
+    /// order: the plain two-sequence step's choice of the token.
+    #[cfg(feature = "sequences")]
+    pub(super) fn sampled_lane_tokens(&mut self, lanes: &[crate::speculate::Lane]) -> io::Result<Vec<u32>> {
+        let mut tokens = Vec::new();
+        for lane in lanes {
+            self.stage_sequence(lane.sequence, lane.start, lane.ids);
+            let params = self.params_of(lane.sequence)?;
+            for j in 0..lane.ids.len() {
+                let column = tokens.len();
+                let spec = &self.speculation.as_ref().ok_or_else(|| io::Error::other("Speculation is not enabled"))?.scratch;
+                let (area, scores) = (spec.top_area(column), spec.logits(column));
+                let (candidates, _) = self.candidates(area, scores, true, params.candidates())?;
+                let at = lane.start + j + 1;
+                let id = sample::choose(&params, &candidates, self.history_of(lane.sequence, at)?, at as u64);
+                tokens.push(Self::valid(id)?);
+            }
+        }
+        Ok(tokens)
     }
 
     /// The exact top `k` candidates of the decode step just completed
