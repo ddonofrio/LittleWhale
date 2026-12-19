@@ -124,3 +124,30 @@ pub fn bind(directory: &Directory) -> Result<ModelLayout<'_>, LayoutError> {
     }
     Ok(ModelLayout { embedding, output_norm, output, layers })
 }
+
+/// The tokens llama.cpp b13368 ends generation on for this vocabulary: the
+/// GGUF's EOS `<|im_end|>`, `<|endoftext|>` (by name), and the FIM pad,
+/// repository and file-separator tokens it also adds (`<|fim_pad|>`,
+/// `<|repo_name|>`, `<|file_sep|>`). Its loader reports every other control
+/// token of this GGUF as "not marked as EOG".
+pub const END_OF_GENERATION: [u32; 5] = [248044, 248046, 248063, 248064, 248065];
+
+/// Whether `id` ends generation in a loop given `eos`, the session's end
+/// token: `eos` itself or any token of `END_OF_GENERATION`. `u32::MAX`
+/// disables every end, for runs that must reach their length.
+pub fn ends_generation(id: u32, eos: u32) -> bool {
+    eos != u32::MAX && (id == eos || END_OF_GENERATION.contains(&id))
+}
+
+#[cfg(test)]
+mod end_tests {
+    use super::*;
+
+    #[test]
+    fn every_end_token_of_the_reference_ends_generation_unless_ends_are_disabled() {
+        for id in END_OF_GENERATION { assert!(ends_generation(id, 248046)); assert!(!ends_generation(id, u32::MAX)); }
+        assert!(ends_generation(7, 7));
+        // <|im_start|>, <think>, <tool_call> and ordinary text do not end it.
+        for id in [248045, 248068, 248058, 13] { assert!(!ends_generation(id, 248046)); }
+    }
+}

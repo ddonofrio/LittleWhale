@@ -1180,7 +1180,7 @@ pub fn generate_mtp(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u32],
     };
     stats.drafted += drafts.len();
     let mut pass = Vec::with_capacity(MAX_WIDTH);
-    while generated.len() < max && id != eos {
+    while generated.len() < max && !crate::qwen35::ends_generation(id, eos) {
         let room = model.capacity().saturating_sub(model.position + 1);
         let (proposals, estimate) = if use_lookup { (&guesses, &mut from_lookup) } else { (&drafts, &mut from_head) };
         let carried = carry(proposals.len(), estimate.0).min(room);
@@ -1227,11 +1227,11 @@ pub fn generate_mtp(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u32],
         }
         lookup.observe(&emitted);
         for token in emitted {
-            if generated.len() == max || id == eos { break; }
+            if generated.len() == max || crate::qwen35::ends_generation(id, eos) { break; }
             generated.push(token);
             id = token;
         }
-        let done = generated.len() >= max || id == eos;
+        let done = generated.len() >= max || crate::qwen35::ends_generation(id, eos);
         guesses.clear();
         if !done { lookup.propose(MAX_WIDTH - 1, &mut guesses); }
         let k = if done { 0 } else {
@@ -1327,7 +1327,7 @@ pub fn shadow_generate(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u3
     loop {
         output.push(step.next);
         for (v, d) in step.drafts.into_iter().enumerate() { drafts[v].push(d); }
-        if output.len() == max || Some(step.next) == eos { break; }
+        if output.len() == max || eos.is_some_and(|e| crate::qwen35::ends_generation(step.next, e)) { break; }
         step = head.shadow_greedy(model, &[step.next], k)?;
     }
     Ok(ShadowRun { output, drafts, seconds: started.elapsed().as_secs_f64() })

@@ -228,7 +228,7 @@ pub fn generate(model: &mut NativeModel, prompts: &[&[u32]], max: &[usize], eos:
         firsts.push((started.elapsed(), Instant::now()));
     }
     let joint_started = Instant::now();
-    let done = |s: usize, outputs: &[Vec<u32>]| outputs[s].len() >= max[s] || outputs[s].last() == Some(&eos);
+    let done = |s: usize, outputs: &[Vec<u32>]| outputs[s].len() >= max[s] || outputs[s].last().is_some_and(|&t| crate::qwen35::ends_generation(t, eos));
     let mut last = vec![None; count];
     let mut steps_by_live = [0; MAX_WIDTH + 1];
     for s in 0..count { if done(s, &outputs) { last[s] = Some(Instant::now()); } }
@@ -380,7 +380,7 @@ pub fn speculate_from(model: &mut NativeModel, prompts: &[&[u32]], firsts: &[u32
         let carried = carry(guesses.len(), lookup_p);
         if carried > 0 && pass_rate(carried, lookup_p, 0.0) >= pass_rate(k, head_p, per_draft) { (true, 0) } else { (false, k) }
     };
-    let done = |s: usize, outputs: &[Vec<u32>]| outputs[s].len() >= max[s] || outputs[s].last() == Some(&eos);
+    let done = |s: usize, outputs: &[Vec<u32>]| outputs[s].len() >= max[s] || outputs[s].last().is_some_and(|&t| crate::qwen35::ends_generation(t, eos));
     let mut last = vec![None; count];
     for s in 0..count { if done(s, &outputs) { last[s] = Some(Instant::now()); } }
     // The head's first drafts, from each prompt's last hidden state.

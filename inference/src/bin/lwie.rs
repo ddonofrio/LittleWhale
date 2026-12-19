@@ -46,7 +46,7 @@ mod apple {
         let decode_started = Instant::now();
         for step in 0..max {
             generated.push(id);
-            if id == tokenizer.eos() { break; }
+            if lwie::qwen35::ends_generation(id, tokenizer.eos()) { break; }
             match tokenizer.decode_bytes(id) {
                 Ok(part) => bytes.extend(part),
                 Err(error) => eprintln!("output_bytes_unavailable_for_id_{id}={error}"),

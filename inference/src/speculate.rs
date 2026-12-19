@@ -266,7 +266,7 @@ pub fn generate(model: &mut crate::native_model::NativeModel, proposer: &mut dyn
     let (mut guesses, mut pass) = (Vec::with_capacity(64), Vec::with_capacity(MAX_WIDTH));
     let mut id = first;
     generated.push(id);
-    while generated.len() < max && id != eos {
+    while generated.len() < max && !crate::qwen35::ends_generation(id, eos) {
         proposer.propose(MAX_WIDTH - 1, &mut guesses);
         // Never carry proposals past the context the session holds.
         let room = model.capacity().saturating_sub(model.position() + 1);
@@ -285,7 +285,7 @@ pub fn generate(model: &mut crate::native_model::NativeModel, proposer: &mut dyn
         emitted.push(verdict.next);
         proposer.observe(&emitted);
         for token in emitted {
-            if generated.len() == max || id == eos { break; }
+            if generated.len() == max || crate::qwen35::ends_generation(id, eos) { break; }
             generated.push(token);
             id = token;
         }
