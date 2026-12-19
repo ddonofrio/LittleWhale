@@ -332,7 +332,7 @@ pub fn speculate_from(model: &mut NativeModel, prompts: &[&[u32]], firsts: &[u32
 {
     use crate::{
         propose::{Proposer, SuffixConfig, SuffixLookup},
-        speculate::{carry, carry_drafted, pass_rate, plan_lanes, Acceptance, LaneDraft},
+        speculate::{carry, draft_length, pass_rate, plan_lanes, Acceptance, LaneDraft},
     };
     let count = prompts.len();
     if count == 0 || count > model.sequences() || max.len() != count || firsts.len() != count || at.len() != count
@@ -364,9 +364,9 @@ pub fn speculate_from(model: &mut NativeModel, prompts: &[&[u32]], firsts: &[u32
     let mut use_lookup = vec![true; count];
     // Which proposer sequence `s`'s next lane uses and how many tokens the
     // head drafts for it, as the one-sequence loop decides.
-    let choose = |guesses: &[u32], lookup_p: f64, head_p: f64, room: usize| -> (bool, usize) {
+    let choose = |guesses: &[u32], lookup_p: f64, head_p: f64, room: usize, context: usize| -> (bool, usize) {
         if !has_head { return (true, 0); }
-        let k = carry_drafted(DRAFT_MAX.min(MAX_WIDTH - 1), head_p, per_draft).min(room);
+        let k = draft_length(DRAFT_MAX.min(MAX_WIDTH - 1), head_p, per_draft, context).min(room);
         let carried = carry(guesses.len(), lookup_p);
         if carried > 0 && pass_rate(carried, lookup_p, 0.0) >= pass_rate(k, head_p, per_draft) { (true, 0) } else { (false, k) }
     };
@@ -379,7 +379,7 @@ pub fn speculate_from(model: &mut NativeModel, prompts: &[&[u32]], firsts: &[u32
         if last[s].is_some() { continue; }
         lookups[s].propose(MAX_WIDTH - 1, &mut guesses[s]);
         let room = model.capacity().saturating_sub(model.position_of(s).unwrap() + 1).min(max[s] - outputs[s].len());
-        (use_lookup[s], ks[s]) = choose(&guesses[s], from_lookup[s].0, from_head[s].0, room);
+        (use_lookup[s], ks[s]) = choose(&guesses[s], from_lookup[s].0, from_head[s].0, room, model.position_of(s).unwrap());
     }
     if let Some(h) = head.as_deref_mut() {
         let tails: Vec<(usize, usize, usize, &[u32], u32, usize)> = (0..count).filter(|&s| last[s].is_none() && ks[s] > 0)
@@ -451,7 +451,7 @@ pub fn speculate_from(model: &mut NativeModel, prompts: &[&[u32]], firsts: &[u32
             let k = if last[s].is_some() { 0 } else {
                 lookups[s].propose(MAX_WIDTH - 1, &mut guesses[s]);
                 let room = model.capacity().saturating_sub(model.position_of(s).unwrap() + 1).min(max[s] - outputs[s].len());
-                let (lookup_next, k) = choose(&guesses[s], from_lookup[s].0, from_head[s].0, room);
+                let (lookup_next, k) = choose(&guesses[s], from_lookup[s].0, from_head[s].0, room, model.position_of(s).unwrap());
                 use_lookup[s] = lookup_next;
                 k
             };

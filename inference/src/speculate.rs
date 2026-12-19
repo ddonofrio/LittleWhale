@@ -76,20 +76,50 @@ pub fn carry(available: usize, p: f64) -> usize {
     best.0
 }
 
-/// Attention of one lane over its own context, in plain steps per position
-/// of context: the first row (its K/V read), and each further row of the
-/// same lane. A plain step's own attention is inside `PASS_COST`'s 1.0, so
-/// these count only what context adds: zero at short context, where
-/// `PASS_COST` was measured. Measured on the M5 Pro with the chunked reader
-/// (see the log entry 2026-12-19-lwie-speculation-two-sequences.md).
-pub const ATTENTION_FIRST_ROW: f64 = ATTENTION_FIRST_ROW_MS / PLAIN_MS;
-pub const ATTENTION_EXTRA_ROW: f64 = ATTENTION_EXTRA_ROW_MS / PLAIN_MS;
-/// Milliseconds per position of context for a lane's first row and for
-/// each further row, over the eight attention layers.
-const ATTENTION_FIRST_ROW_MS: f64 = 2.19e-4;
-const ATTENTION_EXTRA_ROW_MS: f64 = 0.9e-4;
+/// Milliseconds a lane of `rows` rows adds to a pass per position of its
+/// context, over the eight attention layers, beyond a short context, for
+/// the reader that serves the lane: `[rows - 1]`. A plain step's own
+/// attention is inside `PASS_COST`'s 1.0, measured at short context. These
+/// tables are the data to change when a reader changes; `lane_cost` picks one.
+///
+/// The chunked reader's split kernels (the default, `LWIE_CHUNKED_READER`),
+/// measured per layer at 50,000 positions: 0.819, 1.07, 1.82 and 3.11 ms for
+/// 1, 2, 4 and 8 rows (rows 3, 5, 6 and 7 interpolated).
+pub const SPLIT_LANE_MS: [f64; MAX_WIDTH] = [1.310e-4, 1.712e-4, 2.312e-4, 2.912e-4, 3.428e-4, 3.944e-4, 4.460e-4, 4.976e-4];
+/// Its serial kernels (`LWIE_CHUNKED_READER=serial`), which read the whole
+/// cache once per row: 2.02e-4 ms per position for the first row and 0.9e-4
+/// for each further one (see 2026-12-19-lwie-speculation-two-sequences.md).
+pub const SERIAL_LANE_MS: [f64; MAX_WIDTH] = [2.02e-4, 2.92e-4, 3.82e-4, 4.72e-4, 5.62e-4, 6.52e-4, 7.42e-4, 8.32e-4];
+/// The tensor-operation reader (`attention-matrix`) reads the cache once
+/// for all rows of a lane: 1.30e-4 for the first row and 0.05e-4 for each
+/// further one (its coder's fit at 50,000 tokens; 1.72e-4 for the first row
+/// at 3,000, where fixed costs show). Under its default rule it serves lanes
+/// of two rows or more from 2,048 positions.
+pub const MATRIX_LANE_MS: [f64; MAX_WIDTH] = [1.30e-4, 1.35e-4, 1.40e-4, 1.45e-4, 1.50e-4, 1.55e-4, 1.60e-4, 1.65e-4];
 /// A short-context plain step, the unit of `PASS_COST`.
 const PLAIN_MS: f64 = 31.0;
+
+/// The table of the reader that serves a lane of `rows` rows over `context`
+/// positions: the matrix reader where its rule (`LWIE_ATTENTION_MATRIX`,
+/// `MatrixReader::default()` when unset) sends the lane's rows, otherwise
+/// the chunked reader's split or serial kernels (`LWIE_CHUNKED_READER`).
+pub fn lane_table(context: usize, rows: usize) -> &'static [f64; MAX_WIDTH] {
+    use std::sync::OnceLock;
+    static MATRIX: OnceLock<attention_dispatch::MatrixReader> = OnceLock::new();
+    static SERIAL: OnceLock<bool> = OnceLock::new();
+    let matrix = *MATRIX.get_or_init(|| std::env::var("LWIE_ATTENTION_MATRIX").ok().and_then(|v| v.parse().ok())
+        .unwrap_or_default());
+    if matrix.chunked_rows(context, rows.max(1)) < rows.max(1) { return &MATRIX_LANE_MS; }
+    if *SERIAL.get_or_init(|| std::env::var("LWIE_CHUNKED_READER").as_deref() == Ok("serial")) { &SERIAL_LANE_MS }
+    else { &SPLIT_LANE_MS }
+}
+
+/// What a lane of `rows` rows over `context` positions adds to a pass, in
+/// plain steps: its reader's table scaled by the context.
+pub fn lane_cost(context: usize, rows: usize) -> f64 {
+    let per_position = lane_table(context, rows).get(rows.max(1) - 1).copied().unwrap_or(f64::INFINITY);
+    context as f64 * per_position / PLAIN_MS
+}
 
 /// One sequence's share of a pass the policy plans: the positions it has
 /// consumed, the proposals it has, the estimate that each is accepted once
@@ -103,18 +133,27 @@ pub struct LaneDraft {
 }
 
 /// Predicted cost of a pass in plain steps: `PASS_COST` of its width (a
-/// lone row is a plain step), plus each lane's attention beyond a short
-/// context: `ATTENTION_FIRST_ROW` per position for its first row and
-/// `ATTENTION_EXTRA_ROW` per position for each further row. `lanes` holds
+/// lone row is a plain step), plus each lane's `lane_cost`. `lanes` holds
 /// (context, rows) per lane.
 pub fn pass_cost(lanes: &[(usize, usize)]) -> f64 {
     let rows: usize = lanes.iter().map(|l| l.1).sum();
     let width = if rows <= 1 { 1.0 } else {
         PASS_COST.iter().find(|&&(w, _)| w >= rows).map_or(f64::INFINITY, |&(_, c)| c)
     };
-    width + lanes.iter().map(|&(context, rows)| {
-        context as f64 * (ATTENTION_FIRST_ROW + ATTENTION_EXTRA_ROW * rows.saturating_sub(1) as f64)
-    }).sum::<f64>()
+    width + lanes.iter().map(|&(context, rows)| lane_cost(context, rows)).sum::<f64>()
+}
+
+/// How many tokens the head should draft for a sequence at `context`
+/// positions: `carry_drafted` with the pass priced by `pass_cost` of that
+/// sequence's lane, so that the extra rows' attention over a long context
+/// counts. At short context it is `carry_drafted`.
+pub fn draft_length(available: usize, p: f64, per_draft: f64, context: usize) -> usize {
+    let mut best = (0, 1.0 / pass_cost(&[(context, 1)]));
+    for carried in 1..=available.min(MAX_WIDTH - 1) {
+        let rate = expected_tokens(carried, p) / (pass_cost(&[(context, carried + 1)]) + carried as f64 * per_draft);
+        if rate > best.1 { best = (carried, rate); }
+    }
+    best.0
 }
 
 /// How many proposals each lane carries in the next pass: the counts with
@@ -737,6 +776,19 @@ mod tests {
         let low = a.0;
         for _ in 0..20 { a.idle(); }
         assert!(a.0 > low && a.0 < Acceptance::PRIOR);
+    }
+
+    #[test]
+    fn the_draft_length_at_short_context_is_carry_drafted() {
+        for p in [0.0, 0.3, 0.5, 0.67, 0.8, 0.95, 1.0] {
+            for d in [0.0, 0.04, 0.077, 0.135, 0.3] {
+                assert_eq!(draft_length(7, p, d, 0), carry_drafted(7, p, d), "p {p} d {d}");
+                // Proposals that are never right are never drafted, at any context.
+                if p == 0.0 { assert_eq!(draft_length(7, p, d, 50_000), 0); }
+            }
+        }
+        assert_eq!(lane_cost(0, 8), 0.0);
+        assert!(lane_cost(50_000, 2) > lane_cost(50_000, 1));
     }
 
     #[test]
