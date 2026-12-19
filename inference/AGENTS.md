@@ -10,9 +10,9 @@ Diego's opening talk with Astra, 2026-12-19. These are private research notes fo
 
 ## Current state and next decision
 
-- **Active.** Diego started Codex round 0 on 2026-12-19. Continue until he explicitly stops play. This checkout began at `fedc1f32`. The [starting results](HYPOTHESES.md#inherited-baseline) are inherited. No Codex performance claim yet.
-- **In flight.** Astra coordinates resources, references, research and integration. Sol measurement owns M01–M03 and the suite, Sol projection owns F01–F04, and Sol attention owns K09–K11 and the K02–K06 opportunity check. Separate artifacts live under `.build/lwie/{measurement,projection,attention}/`. All work shares `/Users/diego/.codex/worktrees/9136/LittleWhale/.build/lwie/machine.lock`.
-- **Next decision.** Check the plain pair's measured costs and each isolated result. Rank the largest credible opportunities for plain generation and speculation separately. Weak relative leads can suggest where to look. No blanket instrumentation is required.
+- **Active.** Diego started Codex round 0 on 2026-12-19. Continue until he explicitly stops play. Starting checkout `fedc1f32` includes [Claude's results](HYPOTHESES.md#inherited-baseline). M01 compared that engine with stock. Only the paired generation interval per token qualified. Use the single local report at `.build/lwie/measurement/M01-report/compact.md`. Campaign M05 compares the retained build to both controls.
+- **In flight.** F02 (opt-in), W09, V03 and the common-clock report gate are published. Astra owns P09, D02 and D13 integration, research and decisions. Sol measurement runs M05, Sol projection tests V17/V15, Sol attention checks D11 in the model. See [round 0 evidence](HYPOTHESES.md#round-0-evidence) and `.build/lwie/{measurement,projection,attention,v03,paired,d13,coordinator}/`. All heavy work uses `/Users/diego/.codex/worktrees/9136/LittleWhale/.build/lwie/machine.lock` through the suite or `.build/lwie/coordinator/run`, never both.
+- **Next decision.** Check P09 model gates and M05 matched outputs. Verify unoffered drafts disappear under D13 with D02 active, then contrast the two changes separately and together. Revisit P11 staging and P12 working storage. Evaluate D14–D16 only after confirming the unchanged plan. Keep speculation and plain generation distinct.
 
 ## What counts
 
@@ -25,7 +25,7 @@ Use the [suite](tests/suite50k/README.md) for new code, Don Quixote prose and th
 
 ## Reporting progress and closing results
 
-Design two tables early in play. Use them on each progress request and at close. Apply **the same eligibility check before either table**.
+Use the [two matched tables](tests/suite50k/README.md) on each progress request and at close. Apply **the same eligibility check before either table**. Hide tables without qualifying rows.
 
 1. Check output identity first. Require identical complete token ID sequences for **both requests in every paired repetition**. A mismatch on either excludes the entire comparison, even a documented reference tie. Sampled runs must pass the same check and stay separate from greedy runs.
 2. Require the same model, tokenized inputs, settings, workload, test set, generation lengths, concurrency, clock boundaries and repetition counts for every comparison, including historical baselines. Never select only the matching repetitions.
@@ -40,7 +40,7 @@ Use the history to guide research. A reliable decline, weak gain or unexpected c
 Record exact capacity and actual input and output counts per request. Keep the standard 50,000 + 1,024 at capacity 51,200 per sequence when it fits. Diego's example of roughly 48,000 input tokens illustrates leaving output room in a 50,000-token window. Input and output share that window. Label any changed case separately.
 
 - For each request show input and output tokens, prompt processing time and input tokens/s, first-token latency, generation time after the first token, ms per subsequent token, subsequent tokens/s and end-to-end wall time.
-- For the pair show token totals, actual shared prompt and generation intervals, aggregate rates and elapsed time from start to last finish. Divide combined tokens after each first token by the shared generation interval. Never add overlapping times or individual rates.
+- For the pair show token totals, actual shared prompt and generation intervals, aggregate rates and elapsed time from start to last finish. Divide combined tokens after each first token by the shared generation interval. Never add overlapping times or individual rates. When the prefill service schedules differ, omit local per-request prompt spans and rates. Keep those clocks in diagnostics and compare time to first token and pair makespan from common arrival.
 - Use `100 × (value / comparator − 1)%` with the named comparator. Identify model, builds, active settings, concurrency, clock boundaries, repetitions, noise and raw evidence for both engines.
 
 ## How to work during play
