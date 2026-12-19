@@ -739,3 +739,48 @@ kernel void lwie_spec_delta_verify(device const float *qkv [[buffer(0)]],device 
    if(lane==0) out[i*4096+row]=result;
  }
 }
+
+// One 34-byte Q8_0 block per SIMD group. The first lane supplies the
+// block scale. The table index and row offset were checked on the host.
+inline float lwie_prefill_embedding_at(device const uchar *table, uint id, uint block, uint lane){
+    const uint offset=(id*128+block)*34;
+    float scale=0.0f;
+    if(lane==0) scale=float(as_type<half>(*(device const ushort *)(table+offset)));
+    scale=simd_broadcast(scale,0);
+    return float(as_type<char>(table[offset+2+lane]))*scale;
+}
+
+kernel void lwie_prefill_embed(device const uchar *table [[buffer(0)]],device float *hidden [[buffer(1)]],
+    constant uint *ids [[buffer(2)]],uint group [[threadgroup_position_in_grid]],
+    uint slice [[simdgroup_index_in_threadgroup]],uint lane [[thread_index_in_simdgroup]]){
+    const uint block=group*4+slice;
+    hidden[block*32+lane]=lwie_prefill_embedding_at(table,ids[group/32],block%128,lane);
+}
+// Keep the first residual and use the exact lwie_prefill_rms reduction
+// order for the normalized input of the first layer.
+kernel void lwie_prefill_embed_norm(device const uchar *table [[buffer(0)]],device float *hidden [[buffer(1)]],
+    device const float *weights [[buffer(2)]],device float *norm [[buffer(3)]],constant uint *ids [[buffer(4)]],
+    uint row [[threadgroup_position_in_grid]],uint tid [[thread_index_in_threadgroup]],
+    uint slice [[simdgroup_index_in_threadgroup]],uint lane [[thread_index_in_simdgroup]]){
+    const uint id=ids[row];
+    float sum=0.0f, values[16];
+    for(uint i=0;i<16;++i){
+        const float v=lwie_prefill_embedding_at(table,id,i*8+slice,lane);
+        hidden[row*4096+tid+i*256]=v;
+        values[i]=v;
+        sum=fma(v,v,sum);
+    }
+    threadgroup float partial[8],scale;
+    const float subtotal=simd_sum(sum);
+    if(lane==0)partial[slice]=subtotal;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if(slice==0){
+        const float total=simd_sum(lane<8?partial[lane]:0.0f);
+        if(lane==0)scale=rsqrt(total*(1.0f/4096.0f)+1e-6f);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint i=0;i<16;++i){
+        const uint col=tid+i*256;
+        norm[row*4096+col]=(values[i]*scale)*weights[col];
+    }
+}

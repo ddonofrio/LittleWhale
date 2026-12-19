@@ -141,6 +141,10 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     PrefillTileWide,
     #[cfg(feature="prefill-blocked")]
     PrefillCacheLive,
+    #[cfg(feature="prefill-blocked")]
+    PrefillEmbed,
+    #[cfg(feature="prefill-blocked")]
+    PrefillEmbedNorm,
     #[cfg(feature="prefill-hybrid")]
     PrefillTileInterleaved,
     #[cfg(feature="prefill-fp16")]
@@ -313,6 +317,8 @@ pub(crate) const SPEC_ENTRIES: [[&str; 4]; 4] = [
 /// Adapter contract for a serial Metal compute encoder. Set only the supplied
 /// bindings, dispatch the exact geometry and propagate any backend error.
 pub trait Encoder {
+    #[cfg(feature = "prefill-blocked")]
+    fn begin_prefill_block(&mut self, _positions: u32) {}
     fn dispatch(
         &mut self, kernel: Kernel, threadgroups: u32, threads_per_group: u32,
         buffers: &[Slice], inline: Option<(usize, &[u8])>,
@@ -328,6 +334,10 @@ pub(crate) fn project_q8(encoder: &mut impl Encoder, shape: &Q8Dispatch, weights
         &[weights, input, result], Some((3, &shape.params_bytes())),
     )
 }
+
+/// A prefill embedding launch carries at most 1 KiB of inline token IDs.
+#[cfg(feature = "prefill-blocked")]
+pub(crate) const EMBED_ROWS: usize = 256;
 
 pub const RESIDUAL_RMS_ENTRY: &str = "lwie_residual_rms";
 pub const RESIDUAL_RMS_SOURCE: &str = include_str!("residual_rms.metal");

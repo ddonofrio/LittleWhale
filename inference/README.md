@@ -85,6 +85,12 @@ LWIE_PREFILL=blocked cargo run --release --manifest-path inference/Cargo.toml \
   /path/to/omnicoder-9b-q8_0.gguf 21 "$prompt"
 ```
 
+The [embedding grid](../.agents/notes/2026-12-19-lwie-prefill-embedding-grid.md)
+reads up to 256 token IDs per launch. The trunk keeps the residual and
+computes its first RMS normalization as it reads those embeddings. A head
+feed loads raw embeddings for its own input preparation. In a stage profile,
+the first normalization is part of the block's embedding time.
+
 The feature reuses one scratch buffer for the positions in a block and one
 packed projection matrix at a time. Q8_0 weight bytes are unchanged; batched
 projections sum in a different FP32 order, so results are not promised to be

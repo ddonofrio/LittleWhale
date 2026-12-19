@@ -122,7 +122,7 @@ fn stage(kernel: Kernel, inline: Option<(usize, &[u8])>) -> Stage {
         Kernel::PrefillActivate => Stage::Activate,
         Kernel::PrepareHeads | Kernel::PrefillPrepare | Kernel::PrefillKeys => Stage::AttentionPrepare,
         Kernel::PrefillCacheLive => Stage::KvPack,
-        Kernel::Embedding => Stage::Embed,
+        Kernel::Embedding | Kernel::PrefillEmbed | Kernel::PrefillEmbedNorm => Stage::Embed,
         _ => Stage::Other,
     }
 }
@@ -286,13 +286,10 @@ impl HybridEncoder<'_> {
         self.observe_as(kernel, groups, inline, None)
     }
 
-    fn observe_as(&mut self, kernel: Kernel, groups: u32, inline: Option<(usize, &[u8])>, forced: Option<Stage>)
+    fn observe_as(&mut self, kernel: Kernel, _groups: u32, inline: Option<(usize, &[u8])>, forced: Option<Stage>)
         -> io::Result<()>
     {
         let Some(profile) = self.profile.as_mut() else { return Ok(()) };
-        if kernel == Kernel::PrefillRms && inline.is_some_and(|(_, p)| word(p, 1) == 0) {
-            profile.block = (profile.block.0 + 1, groups);
-        }
         if kernel == Kernel::ResidualRms && profile.block.1 != 0 { profile.block = (profile.block.0 + 1, 0); }
         let next = (profile.block, forced.unwrap_or_else(|| stage(kernel, inline)));
         let split = profile.mode == ProfileMode::Stages && profile.used && next != profile.label;
@@ -362,6 +359,12 @@ thread_local! {
 }
 
 impl Encoder for HybridEncoder<'_> {
+    fn begin_prefill_block(&mut self, positions: u32) {
+        if let Some(profile) = self.profile.as_mut() {
+            profile.block = (profile.block.0 + 1, positions);
+        }
+    }
+
     fn dispatch(&mut self,kernel:Kernel,groups:u32,threads:u32,bindings:&[Slice],
                 inline:Option<(usize,&[u8])>) -> io::Result<()> {
         self.observe(kernel, groups, inline)?;

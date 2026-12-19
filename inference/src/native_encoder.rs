@@ -112,6 +112,10 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_prefill_tile_interleaved", "", 128),
     #[cfg(feature="prefill-blocked")]
     ("lwie_prefill_cache_live", "", 128),
+    #[cfg(feature="prefill-blocked")]
+    ("lwie_prefill_embed", "", 128),
+    #[cfg(feature="prefill-blocked")]
+    ("lwie_prefill_embed_norm", "", 256),
     // Appended groups, each with its own base after BASE_LEN: first the
     // chunked attention readers.
     #[cfg(feature = "attention-chunked")]
@@ -230,7 +234,7 @@ const SAMPLE_PIPELINE_BASE: usize = BASE_LEN + CHUNKED_PIPELINES + SPEC_PIPELINE
 const VOCAB_PIPELINE_BASE: usize = if cfg!(any(feature = "batch-verify", feature = "prefill-blocked")) { 19 } else { 12 };
 
 fn pipeline_index(kernel: Kernel) -> usize {
-    let _standard_len = BASE_LEN - 16 * usize::from(cfg!(feature = "prefill-blocked")) - usize::from(cfg!(feature="prefill-hybrid"));
+    let _standard_len = BASE_LEN - 18 * usize::from(cfg!(feature = "prefill-blocked")) - usize::from(cfg!(feature="prefill-hybrid"));
     let _optional_cache_pipelines = 3 * usize::from(cfg!(feature = "kv-fp16"));
     match kernel {
         Kernel::Q8MatVec => 0,
@@ -292,7 +296,11 @@ fn pipeline_index(kernel: Kernel) -> usize {
         #[cfg(feature="prefill-hybrid")]
         Kernel::PrefillTileInterleaved => _standard_len + 15,
         #[cfg(feature="prefill-blocked")]
-        Kernel::PrefillCacheLive => BASE_LEN-1,
+        Kernel::PrefillCacheLive => BASE_LEN-3,
+        #[cfg(feature="prefill-blocked")]
+        Kernel::PrefillEmbed => BASE_LEN-2,
+        #[cfg(feature="prefill-blocked")]
+        Kernel::PrefillEmbedNorm => BASE_LEN-1,
         #[cfg(feature="prefill-fp16")]
         Kernel::PrefillHalfWeight | Kernel::PrefillHalfProjection | Kernel::PrefillHalfInput | Kernel::PrefillHalfActivate | Kernel::PrefillHalfTile64 | Kernel::PrefillHalfTile128x32 | Kernel::PrefillHalfDeltaTwo
             | Kernel::PrefillAttentionBlock | Kernel::PrefillAttentionBlockHalf =>
@@ -445,6 +453,10 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         Kernel::PrefillTileInterleaved => "lwie_prefill_tile_interleaved",
         #[cfg(feature = "prefill-blocked")]
         Kernel::PrefillCacheLive => "lwie_prefill_cache_live",
+        #[cfg(feature="prefill-blocked")]
+        Kernel::PrefillEmbed => "lwie_prefill_embed",
+        #[cfg(feature="prefill-blocked")]
+        Kernel::PrefillEmbedNorm => "lwie_prefill_embed_norm",
         #[cfg(feature = "prefill-fp16")]
         Kernel::PrefillHalfWeight => "lwie_prefill_half_weight",
         #[cfg(feature = "prefill-fp16")]
@@ -768,7 +780,20 @@ impl Encoder for MetalEncoder<'_> {
                 offset: slice.byte_offset,
             };
         }
+        #[cfg(feature = "prefill-blocked")]
+        if matches!(kernel, Kernel::PrefillEmbed | Kernel::PrefillEmbedNorm) {
+            let Some((index, data)) = inline else { return Err(invalid()) };
+            let rows = data.len() / 4;
+            let (slots, groups, threads) = if kernel == Kernel::PrefillEmbed { (2, 32, 128) } else { (4, 1, 256) };
+            if index != slots || buffers.len() != slots || rows == 0 || rows > metal::EMBED_ROWS
+                || data.len() != rows * 4 || threadgroups != groups * rows as u32 || threads_per_group != threads {
+                return Err(invalid());
+            }
+        }
         let (bytes, length) = match inline {
+            #[cfg(feature = "prefill-blocked")]
+            Some((_, data)) if matches!(kernel, Kernel::PrefillEmbed | Kernel::PrefillEmbedNorm) =>
+                (data.as_ptr(), data.len()),
             None => (ptr::null(), 0),
             Some((index, data)) if index == buffers.len() && matches!(data.len(), 4 | 8 | 16 | 20) =>
                 (data.as_ptr(), data.len()),
@@ -866,6 +891,7 @@ mod pipeline_table {
             Kernel::PrefillPrepare, Kernel::PrefillKeys, Kernel::PrefillAttention,
             Kernel::PrefillAttentionHalf, Kernel::PrefillRms, Kernel::PrefillTileWide,
             Kernel::PrefillAttentionPair, Kernel::PrefillAttentionPairHalf, Kernel::PrefillCacheLive,
+            Kernel::PrefillEmbed, Kernel::PrefillEmbedNorm,
         ]);
         #[cfg(feature = "prefill-hybrid")]
         all.push(Kernel::PrefillTileInterleaved);

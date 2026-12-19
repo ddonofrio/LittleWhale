@@ -211,10 +211,33 @@ impl Workspace {
         e.buffer_barrier()
     }
 
-    fn normalize(&self,e:&mut impl Encoder, residual:Option<Plane>, weights:Slice) -> io::Result<()> {
-        let p=params([1e-6f32.to_bits(),u32::from(residual.is_some())]);
+    /// Bind one transient list of table indices per grid. Only the trunk
+    /// starts with an RMS norm. The head needs raw rows for concatenation.
+    fn embed(&self, e:&mut impl Encoder, table:Slice, tokens:&[u32], norm:Option<Slice>) -> io::Result<()> {
+        for &id in tokens { embedding::embedding_row(table,id)?; }
+        let mut bytes=[0u8;4*crate::metal::EMBED_ROWS];
+        for (batch,ids) in tokens.chunks(crate::metal::EMBED_ROWS).enumerate() {
+            for (dst,id) in bytes.chunks_exact_mut(4).zip(ids) {
+                dst.copy_from_slice(&id.to_le_bytes());
+            }
+            let start=batch*crate::metal::EMBED_ROWS;
+            let n=ids.len() as u32;
+            let indices=&bytes[..4*ids.len()];
+            let hidden=self.hidden.at(start);
+            if let Some(weights)=norm {
+                e.dispatch(Kernel::PrefillEmbedNorm,n,256,
+                    &[table,hidden,weights,self.norm.at(start)],Some((4,indices)))?;
+            } else {
+                e.dispatch(Kernel::PrefillEmbed,n*32,128,&[table,hidden],Some((2,indices)))?;
+            }
+        }
+        e.buffer_barrier()
+    }
+
+    fn normalize(&self,e:&mut impl Encoder, residual:Plane, weights:Slice) -> io::Result<()> {
+        let p=params([1e-6f32.to_bits(),1]);
         e.dispatch(Kernel::PrefillRms,self.n as u32,residual_rms::THREADS,
-            &[self.hidden.slice,residual.unwrap_or(self.hidden).slice,weights,self.norm.slice],Some((4,&p[..8])))?;
+            &[self.hidden.slice,residual.slice,weights,self.norm.slice],Some((4,&p[..8])))?;
         e.buffer_barrier()
     }
 
@@ -224,9 +247,8 @@ impl Workspace {
         // Without a head the last layer stops at its K/V, the only part of
         // it later decode reads. With one it runs to the output norm.
         let complete=head.is_some();
-        for (i,&id) in tokens.iter().enumerate() {embedding::encode(e,b.embedding,self.hidden.at(i),id)?;}
-        e.buffer_barrier()?;
-        self.normalize(e,None,b.layers().first().ok_or_else(unsupported)?.norm)?;
+        e.begin_prefill_block(self.n as u32);
+        self.embed(e,b.embedding,tokens,Some(b.layers().first().ok_or_else(unsupported)?.norm))?;
         for (index,layer) in b.layers().iter().enumerate() {
             let last=index+1==b.layers().len();
             match &layer.mixer {
@@ -301,7 +323,7 @@ impl Workspace {
                 }
             }
             e.buffer_barrier()?;
-            self.normalize(e,Some(self.projected),layer.post_attention_norm)?;
+            self.normalize(e,self.projected,layer.post_attention_norm)?;
             if self.storage_n==4 {
                 let p=params([INTERMEDIATE as u32,(HIDDEN/32) as u32,HIDDEN as u32,INTERMEDIATE as u32]);
                 e.dispatch(Kernel::FfnFour,(INTERMEDIATE/4) as u32,128,
@@ -318,7 +340,7 @@ impl Workspace {
             self.project_layout(e,layer.ffn_down,self.activated,self.projected,HIDDEN,INTERMEDIATE,layout)?;
             e.buffer_barrier()?;
             let next_norm=b.layers().get(index+1).map_or(b.output_norm,|l|l.norm);
-            self.normalize(e,Some(self.projected),next_norm)?;
+            self.normalize(e,self.projected,next_norm)?;
         }
         // A test can time the completed last layer without the catch-up.
         #[cfg(all(test,feature="mtp"))]
@@ -341,8 +363,7 @@ impl Workspace {
         if local+self.n>head.capacity { return Err(unsupported()); }
         #[cfg(test)]
         FED.with(|f| f.borrow_mut().push((start,self.n)));
-        for (i,&id) in tokens.iter().enumerate() {embedding::encode(e,b.embedding,self.hidden.at(i),id)?;}
-        e.buffer_barrier()?;
+        self.embed(e,b.embedding,tokens,None)?;
         // `activated` is at least 8,192 wide: the concatenated input rows.
         let concat=Plane {slice:self.activated.slice,stride:2*HIDDEN};
         let mut input=[0u8;8];
@@ -481,6 +502,56 @@ fn unsupported()->io::Error {io::Error::other("Invalid blocked prefill layout")}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefill_embeddings_keep_live_rows_and_validate_the_table() {
+        #[derive(Default)]
+        struct Record(Vec<(Kernel,u32,u32,Vec<Slice>,Vec<u32>)>,usize);
+        impl Encoder for Record {
+            fn dispatch(&mut self, k:Kernel, groups:u32, threads:u32, bindings:&[Slice],
+                inline:Option<(usize,&[u8])>) -> io::Result<()>
+            {
+                let (index,bytes)=inline.unwrap();
+                assert_eq!(index,bindings.len());
+                let ids=bytes.chunks_exact(4).map(|id|u32::from_le_bytes(id.try_into().unwrap())).collect();
+                self.0.push((k,groups,threads,bindings.to_vec(),ids));
+                Ok(())
+            }
+            fn buffer_barrier(&mut self)->io::Result<()> { self.1+=1; Ok(()) }
+        }
+        let table=Slice{buffer:1,byte_offset:128};
+        let weights=Slice{buffer:2,byte_offset:64};
+        let max=crate::qwen35::VOCABULARY as u32-1;
+        let mut ids=vec![0;515];
+        ids[255]=max;
+        ids[256]=11;
+        ids[514]=max;
+        let w=Workspace::new(9,ids.len(),true);
+        for norm in [Some(weights),None] {
+            let mut r=Record::default();
+            w.embed(&mut r,table,&ids,norm).unwrap();
+            assert_eq!((r.0.len(),r.1),(3,1));
+            for (i,(k,g,t,b,data)) in r.0.into_iter().enumerate() {
+                let start=i*256;
+                let tokens=&ids[start..ids.len().min(start+256)];
+                assert_eq!(data,tokens);
+                if norm.is_some() {
+                    assert_eq!((k,g,t),(Kernel::PrefillEmbedNorm,tokens.len() as u32,256));
+                    assert_eq!(b,[table,w.hidden.at(start),weights,w.norm.at(start)]);
+                } else {
+                    assert_eq!((k,g,t),(Kernel::PrefillEmbed,tokens.len() as u32*32,128));
+                    assert_eq!(b,[table,w.hidden.at(start)]);
+                }
+            }
+        }
+        let mut r=Record::default();
+        ids[514]=max+1;
+        assert_eq!(w.embed(&mut r,table,&ids,None).unwrap_err().kind(),io::ErrorKind::InvalidInput);
+        ids[514]=0;
+        let overflow=Slice{byte_offset:usize::MAX,..table};
+        assert_eq!(w.embed(&mut r,overflow,&ids,None).unwrap_err().kind(),io::ErrorKind::InvalidInput);
+        assert!(r.0.is_empty());
+    }
 
     #[cfg(feature="prefill-hybrid")]
     #[test]
