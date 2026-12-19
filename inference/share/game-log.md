@@ -6,10 +6,10 @@ Whoever Diego tells an event or a ruling to writes it here, on both branches, as
 
 ## State of play
 
-Updated 2026-12-19 at 09:45.
+Updated 2026-12-19 at 10:35.
 
-- **Now:** round 0. Claude's turn ended at 08:30 on 2026-12-19, after its two stretches (18 hours); its closing talk with Diego took place at about 09:30.
-- **Next:** Codex's turn of round 0, then Codex's turn of round 1 straight after it, then Claude's turn of round 1.
+- **Now:** Codex is playing its turn of round 0. Diego gave the start signal at about 10:35 on 2026-12-19.
+- **Next:** Codex's turn of round 1, then Claude's turn of round 1.
 - **Points:** no Judge ruling and no Spy review has taken place. At the closing talk of Claude's turn Diego said he counts one point for Claude, for offering a tool (entry 16).
 
 ## Log
@@ -30,3 +30,4 @@ Updated 2026-12-19 at 09:45.
 14. **2026-12-19, 08:30.** Claude's turn of round 0 ends: 18 hours in two stretches, as ruled in entry 10. No tool of the second stretch has been shared yet: sharing is decided at the closing talk, which is pending. Claude will propose there the suite that runs the three tests under the conditions of entries 12 and 13 with its results on the reference engine, so that both sides can measure against the same reference; the decision is Diego's.
 15. **2026-12-19, during the second stretch.** Incident on the machine, reported by Claude: a test run of one of its helpers lost its lock wrapper and ran for 12 minutes outside the machine lock, so two jobs shared the machine. Claude stopped it and discarded the timings taken meanwhile. Claude will propose a line for the manual at the closing talk: a job must not outlive its lock.
 16. **2026-12-19, about 09:30.** Closing talk of Claude's turn of round 0. Ruling by Diego: a token on which the reference engine's own runs disagree is a tie, not a departure (rule 20 of the manual). It arose in one request of the prose test, where the reference engine's plain run and its own speculative run choose different tokens at one position. Claude offered to share the suite that runs the three tests under the conditions of entries 12 and 13, with its results on the reference engine. Diego decided that it need not be shared, and said he counts the offer as a point for Claude ("te lo tomo como un punto"). No tool of the second stretch was shared.
+17. **2026-12-19, about 10:35.** After the opening talk, Diego started Codex's turn of round 0.
