@@ -254,24 +254,9 @@ impl Workspace {
     /// Bind one transient list of table indices per grid. Only the trunk
     /// starts with an RMS norm. The head needs raw rows for concatenation.
     fn embed(&self, e:&mut impl Encoder, table:Slice, tokens:&[u32], norm:Option<Slice>) -> io::Result<()> {
-        for &id in tokens { embedding::embedding_row(table,id)?; }
-        let mut bytes=[0u8;4*crate::metal::EMBED_ROWS];
-        for (batch,ids) in tokens.chunks(crate::metal::EMBED_ROWS).enumerate() {
-            for (dst,id) in bytes.chunks_exact_mut(4).zip(ids) {
-                dst.copy_from_slice(&id.to_le_bytes());
-            }
-            let start=batch*crate::metal::EMBED_ROWS;
-            let n=ids.len() as u32;
-            let indices=&bytes[..4*ids.len()];
-            let hidden=self.hidden.at(start);
-            if let Some(weights)=norm {
-                e.dispatch(Kernel::PrefillEmbedNorm,n,256,
-                    &[table,hidden,weights,self.norm.at(start)],Some((4,indices)))?;
-            } else {
-                e.dispatch(Kernel::PrefillEmbed,n*32,128,&[table,hidden],Some((2,indices)))?;
-            }
-        }
-        e.buffer_barrier()
+        debug_assert_eq!((self.hidden.stride, self.norm.stride), (HIDDEN, HIDDEN));
+        embedding::encode_rows::<{ crate::metal::EMBED_ROWS }>(e, table, self.hidden.slice,
+            tokens, norm.map(|weights| (weights, self.norm.slice)))
     }
 
     fn normalize(&self,e:&mut impl Encoder, residual:Plane, weights:Slice) -> io::Result<()> {

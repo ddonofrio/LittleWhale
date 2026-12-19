@@ -379,6 +379,11 @@ can process both single-token queries in one grid and merge their results
 in a second grid if needed. Each request uses a separate part of the
 existing scratch space. Longer contexts retain the regular reader schedule.
 
+[Grouped embeddings](../.agents/notes/2026-12-19-lwie-grouped-embeddings.md)
+gather two to eight IDs in lane order and compute the first normalization
+in the same grid. A full hit in the first-projection cache needs only the
+raw embeddings. Single-column passes still bind just the selected row.
+
 For a greedy pair the [vocabulary kernel](src/vocab_pair.metal) reads the
 high nibbles once for both requests. Each SIMD group reuses the inputs
 for [two vocabulary rows](../.agents/notes/2026-12-19-lwie-vocabulary-grid.md).

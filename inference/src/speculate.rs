@@ -755,6 +755,23 @@ impl Scratch {
         self.encode_lanes_mode(e, b, plan, lanes, width, Pass::Verdict, None, Some((bank, previous)))
     }
 
+    fn embed_lanes(&self, e: &mut impl Encoder, table: Slice, lanes: &[Lane<'_>], n: usize,
+        norm: Option<Slice>) -> io::Result<()> {
+        if n == 1 {
+            embedding::encode(e, table, self.hidden.slice, lanes[0].ids[0])?;
+            e.buffer_barrier()?;
+            if let Some(weights) = norm { self.normalize(e, n, None, weights)?; }
+            return Ok(());
+        }
+        let mut ids = [0; MAX_WIDTH];
+        for (dst, id) in ids[..n].iter_mut().zip(lanes.iter().flat_map(|lane| lane.ids)) {
+            *dst = *id;
+        }
+        debug_assert_eq!((self.hidden.stride, self.norm.stride), (HIDDEN, HIDDEN));
+        embedding::encode_rows::<MAX_WIDTH>(e, table, self.hidden.slice, &ids[..n],
+            norm.map(|weights| (weights, self.norm.slice)))
+    }
+
     fn encode_lanes_mode(&self, e: &mut impl Encoder, b: &Bindings, plan: &AttentionDispatch,
         lanes: &[Lane<'_>], width: SpecWidth, purpose: Pass, cached_first: Option<first_projection::Pair>,
         #[cfg(feature = "sequences")] transaction: Option<(usize, Option<&Journal>)>,
@@ -782,14 +799,9 @@ impl Scratch {
         let short_pair: Option<[u32; 2]> = None;
         // Each lane's first column.
         let columns: Vec<usize> = lanes.iter().scan(0, |next, l| { let c = *next; *next += l.ids.len(); Some(c) }).collect();
-        for (i, &id) in lanes.iter().flat_map(|l| l.ids).enumerate() {
-            embedding::encode(e, b.embedding, self.hidden.at(i), id)?;
-        }
-        e.buffer_barrier()?;
         let first = b.layers().first().ok_or_else(|| io::Error::other("Empty model"))?;
-        if !cached_first.is_some_and(first_projection::Pair::restores) {
-            self.normalize(e, n, None, first.norm)?;
-        }
+        let restores = cached_first.is_some_and(first_projection::Pair::restores);
+        self.embed_lanes(e, b.embedding, lanes, n, (!restores).then_some(first.norm))?;
         let mut r = 0;
         for (index, layer) in b.layers().iter().enumerate() {
             match &layer.mixer {
@@ -1166,5 +1178,52 @@ mod tests {
         for slice in [s.qkv.slice, s.hidden.slice, s.logits.slice, s.archive, s.snapshot] {
             assert_eq!(slice.byte_offset % 256, 0);
         }
+    }
+    #[test]
+    fn one_embedding_grid_keeps_lane_order_and_norm_ownership() {
+        #[derive(Default)]
+        struct Spy(Vec<(Kernel,u32,u32,Vec<Slice>,Vec<u32>)>,usize);
+        impl Encoder for Spy {
+            fn dispatch(&mut self, k: Kernel, groups: u32, threads: u32, bindings: &[Slice],
+                inline: Option<(usize,&[u8])>) -> io::Result<()>
+            {
+                let (index,bytes) = inline.unwrap_or((bindings.len(), &[]));
+                assert_eq!(index, bindings.len());
+                let ids = bytes.chunks_exact(4).map(|id| u32::from_le_bytes(id.try_into().unwrap())).collect();
+                self.0.push((k,groups,threads,bindings.to_vec(),ids));
+                Ok(())
+            }
+            fn buffer_barrier(&mut self) -> io::Result<()> { self.1 += 1; Ok(()) }
+        }
+        let table = Slice { buffer: 1, byte_offset: 128 };
+        let norm = Slice { buffer: 2, byte_offset: 64 };
+        let s = Scratch::new(3, 2);
+        let last = VOCAB as u32 - 1;
+        let ids = [last, 0, last, 6, 2, 1, 0, 5];
+        for n in 2..=MAX_WIDTH {
+            let lanes = [Lane { sequence: 1, start: 17, ids: &ids[..1] },
+                         Lane { sequence: 0, start: 39, ids: &ids[1..n] }];
+            for weights in [Some(norm), None] {
+                let mut spy = Spy::default();
+                s.embed_lanes(&mut spy, table, &lanes, n, weights).unwrap();
+                assert_eq!((spy.0.len(), spy.1), (1,1));
+                let (k,g,t,b,data) = spy.0.pop().unwrap();
+                assert_eq!(data, &ids[..n]);
+                if weights.is_some() {
+                    assert_eq!((k,g,t), (Kernel::PrefillEmbedNorm, n as u32, 256));
+                    assert_eq!(b, [table, s.hidden.slice, norm, s.norm.slice]);
+                } else {
+                    assert_eq!((k,g,t), (Kernel::PrefillEmbed, n as u32 * 32, 128));
+                    assert_eq!(b, [table, s.hidden.slice]);
+                }
+            }
+        }
+        let invalid = [last + 1];
+        let lanes = [Lane { sequence: 0, start: 0, ids: &ids[..1] },
+                     Lane { sequence: 1, start: 0, ids: &invalid }];
+        let mut spy = Spy::default();
+        assert_eq!(s.embed_lanes(&mut spy, table, &lanes, 2, Some(norm)).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput);
+        assert!(spy.0.is_empty());
     }
 }
