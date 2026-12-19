@@ -313,10 +313,10 @@ impl MtpHead {
         KvSlot::new(local, self.capacity).ok_or_else(|| bad("Position outside the MTP head's cache"))
     }
 
-    /// Input stage: embed `token`, `[RMSNorm(e)·enorm, RMSNorm(hidden)·hnorm]`,
-    /// `eh_proj` into the residual, `RMSNorm(residual)·attn_norm` into the
-    /// trunk's normalized scratch. Ends behind a barrier.
-    fn encode_input(&self, e: &mut impl Encoder, b: &Bindings, base: usize, token: Token, hidden: Slice) -> io::Result<()> {
+    /// Embed the token and normalize both inputs to the head projection.
+    fn encode_concat(&self, e: &mut impl Encoder, b: &Bindings, base: usize, token: Token,
+        hidden: Slice, concat: Slice) -> io::Result<()>
+    {
         let (w, k) = (self.plan.weights(), self.plan.work());
         let embedded = self.slice(k.embedding, base);
         match token {
@@ -324,10 +324,17 @@ impl MtpHead {
             Token::Device(id) => e.dispatch(Kernel::MtpEmbed, 32, 128, &[b.embedding, id, embedded], None)?,
         }
         e.buffer_barrier()?;
-        let concat = self.slice(k.concat, base);
         residual_rms::encode(e, embedded, None, self.slice(w.enorm, base), concat, EPSILON)?;
         residual_rms::encode(e, hidden, None, self.slice(w.hnorm, base), Self::at(concat, WIDTH_BYTES), EPSILON)?;
-        e.buffer_barrier()?;
+        e.buffer_barrier()
+    }
+
+    /// Input stage: project the normalized embedding/hidden concatenation
+    /// into the residual and normalize the residual in the trunk scratch.
+    fn encode_input(&self, e: &mut impl Encoder, b: &Bindings, base: usize, token: Token, hidden: Slice) -> io::Result<()> {
+        let (w, k) = (self.plan.weights(), self.plan.work());
+        let concat = self.slice(k.concat, base);
+        self.encode_concat(e, b, base, token, hidden, concat)?;
         let residual = self.slice(k.residual, base);
         project_q8(e, &self.eh_proj, self.slice(w.eh_proj, base), concat, residual)?;
         e.buffer_barrier()?;
@@ -546,12 +553,20 @@ impl MtpHead {
     /// The trunk's hidden vector, state, caches and selected token are untouched.
     pub fn encode_draft(&self, e: &mut impl Encoder, b: &Bindings, base: usize, anchor: Token, hidden: Slice,
                         position: usize, k: usize, variant: usize) -> io::Result<()> {
-        if k == 0 || k > MAX_DRAFT || variant >= self.variants.len() { return Err(bad("Invalid MTP draft length or variant")); }
+        self.encode_draft_from(e, b, base, anchor, hidden, position, 0, k, variant)
+    }
+
+    fn encode_draft_from(&self, e: &mut impl Encoder, b: &Bindings, base: usize, anchor: Token,
+        hidden: Slice, position: usize, first: usize, k: usize, variant: usize) -> io::Result<()>
+    {
+        if first >= k || k > MAX_DRAFT || variant >= self.variants.len() {
+            return Err(bad("Invalid MTP draft length or variant"));
+        }
         self.slot(position + k - 1)?;
         let hidden_out = self.slice(self.plan.work().hidden_out, base);
-        for i in 0..k {
-            let token = if i == 0 { anchor } else { Token::Device(self.token_slot(base, variant, i - 1)) };
-            self.encode_input(e, b, base, token, if i == 0 { hidden } else { hidden_out })?;
+        for i in first..k {
+            let token = if i == first { anchor } else { Token::Device(self.token_slot(base, variant, i - 1)) };
+            self.encode_input(e, b, base, token, if i == first { hidden } else { hidden_out })?;
             self.encode_layer(e, b, base, position + i)?;
             self.encode_vocab(e, b, base, variant, self.token_slot(base, variant, i))?;
         }
@@ -2173,3 +2188,130 @@ mod measurement {
         }
     }
 }
+
+#[cfg(feature = "sequences")]
+#[derive(Clone, Copy)]
+pub(crate) struct DraftLane {
+    pub sequence: usize,
+    pub position: usize,
+    pub anchor: u32,
+    pub length: usize,
+}
+
+#[cfg(feature = "sequences")]
+impl MtpHead {
+    /// The two draft columns share projections. Attention and vocabulary
+    /// retain their own sequence's cache, origin, policy and token slots.
+    /// Both catch-ups must have consumed the trunk's final rows first.
+    pub(crate) fn encode_paired_drafts(&mut self, e: &mut impl Encoder, b: &Bindings, base: usize,
+        spec: &crate::speculate::Scratch, lanes: [DraftLane; 2]) -> io::Result<()>
+    {
+        if !KV_FP16_ENABLED || lanes[0].sequence == lanes[1].sequence ||
+            lanes.iter().any(|lane| !(1..=MAX_DRAFT).contains(&lane.length))
+        {
+            return Err(bad("Invalid paired MTP draft"));
+        }
+        for lane in lanes {
+            self.select(lane.sequence)?;
+            self.slot(lane.position.checked_add(lane.length - 1).ok_or_else(|| bad("Draft position overflow"))?)?;
+        }
+        let shared = lanes[0].length.min(lanes[1].length);
+        let work = spec.mtp_draft_work();
+        let weights = *self.plan.weights();
+        for index in 0..shared {
+            for (column, lane) in lanes.iter().enumerate() {
+                self.select(lane.sequence)?;
+                let (token, hidden) = if index == 0 {
+                    (Token::Host(lane.anchor), self.pending(base))
+                } else {
+                    (Token::Device(self.token_slot(base, 0, index - 1)),
+                     self.slice(self.plan.work().hidden_out, base))
+                };
+                self.encode_concat(e, b, base, token, hidden, work.query.at(column))?;
+            }
+            self.encode_paired_layer(e, b, base, &weights, work, lanes, index)?;
+            for (column, lane) in lanes.iter().enumerate() {
+                self.select(lane.sequence)?;
+                let hidden = self.slice(self.plan.work().hidden_out, base);
+                residual_rms::encode(e, work.residual.at(column), Some(work.projected.at(column)),
+                    self.slice(weights.shared_head_norm, base), hidden, EPSILON)?;
+                e.buffer_barrier()?;
+                self.encode_vocab(e, b, base, 0, self.token_slot(base, 0, index))?;
+            }
+        }
+        for lane in lanes {
+            if lane.length == shared { continue; }
+            self.select(lane.sequence)?;
+            let previous = Token::Device(self.token_slot(base, 0, shared - 1));
+            let hidden = self.slice(self.plan.work().hidden_out, base);
+            self.encode_draft_from(e, b, base, previous, hidden, lane.position, shared, lane.length, 0)?;
+        }
+        Ok(())
+    }
+
+    fn encode_paired_layer(&mut self, e: &mut impl Encoder, b: &Bindings, base: usize,
+        w: &head::HeadWeights, work: crate::speculate::MtpDraftWork, lanes: [DraftLane; 2], index: usize)
+        -> io::Result<()>
+    {
+        use crate::{metal::SpecLayout::{DownTile, GateUp, RowBlocks}, qwen35::{FFN, KV_WIDTH}};
+        let width = WIDTH as u32;
+        let ffn = FFN as u32;
+        let kv = KV_WIDTH as u32;
+        let at = |s| rebase(s, base);
+        project_draft_pair(e, RowBlocks, [width, 2 * width], &[at(w.eh_proj)], work.query, work.residual)?;
+        e.buffer_barrier()?;
+        for column in 0..2 {
+            residual_rms::encode(e, work.residual.at(column), None,
+                at(w.attn_norm), work.normalized.at(column), EPSILON)?;
+        }
+        e.buffer_barrier()?;
+        project_draft_pair(e, RowBlocks, [2 * width, width], &[at(w.q)], work.normalized, work.query)?;
+        project_draft_pair(e, RowBlocks, [kv, width], &[at(w.k)], work.normalized, work.projected)?;
+        project_draft_pair(e, RowBlocks, [kv, width], &[at(w.v)], work.normalized, work.mixed)?;
+        e.buffer_barrier()?;
+
+        let attention_weights = attention::Weights {
+            query_gate: at(w.q), key: at(w.k), value: at(w.v),
+            query_norm: at(w.q_norm), key_norm: at(w.k_norm), output: at(w.output),
+        };
+        for (column, lane) in lanes.iter().enumerate() {
+            self.select(lane.sequence)?;
+            let cache = self.plan.work();
+            let shared = b.workspace.attention(3).ok_or_else(|| bad("Layer 3 is not an attention layer"))?;
+            let lane_work = attention::Workspace {
+                input: work.normalized.at(column), query_gate: work.query.at(column),
+                key_cache: at(cache.key_cache), value_cache: at(cache.value_cache),
+                rotation_table: Self::at(shared.rotation_table, self.origin * ROTATION_ROW_BYTES),
+                mixed: work.mixed.at(column), output: work.projected.at(column),
+                ..shared
+            };
+            self.attention.mix_projected(e, &attention_weights, &lane_work, lane.position + index - self.origin)?;
+        }
+        project_draft_pair(e, RowBlocks, [width, width], &[at(w.output)], work.mixed, work.projected)?;
+        e.buffer_barrier()?;
+        for column in 0..2 {
+            residual_rms::encode(e, work.residual.at(column), Some(work.projected.at(column)),
+                at(w.post_attention_norm), work.normalized.at(column), EPSILON)?;
+        }
+        e.buffer_barrier()?;
+        project_draft_pair(e, GateUp, [ffn, width], &[at(w.ffn_gate), at(w.ffn_up)],
+            work.normalized, work.activated)?;
+        e.buffer_barrier()?;
+        project_draft_pair(e, DownTile, [width, ffn], &[at(w.ffn_down)], work.activated, work.projected)?;
+        e.buffer_barrier()
+    }
+}
+
+#[cfg(feature = "sequences")]
+fn project_draft_pair(e: &mut impl Encoder, layout: crate::metal::SpecLayout, [rows, columns]: [u32; 2],
+    weights: &[Slice], input: crate::speculate::Plane, output: crate::speculate::Plane) -> io::Result<()>
+{
+    crate::spec_q8::Projection {
+        layout, width: crate::metal::SpecWidth::Two, rows, columns,
+        x_stride: input.stride as u32, y_stride: output.stride as u32,
+    }.encode(e, weights, input.at(0), output.at(0))
+}
+
+#[cfg(all(test, feature = "sequences", feature = "kv-fp16"))]
+#[path = "mtp_paired_check.rs"]
+mod mtp_paired_check;

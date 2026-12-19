@@ -559,9 +559,21 @@ fn head_tails(model: &mut NativeModel, head: &mut Head, tails: &[(usize, usize, 
     {
         let mut e = unsafe { MetalEncoder::new(command.encoder.0, &model.pipelines, &handles)? };
         let spec = &model.speculation.as_ref().ok_or_else(|| io::Error::other("Speculation is not enabled"))?.scratch;
+        let shared = match tails {
+            [a, b] if crate::attention_inputs::KV_FP16_ENABLED && a.5 > 0 && b.5 > 0 => {
+                Some([*a, *b].map(|(sequence, start, _, kept, anchor, length)| super::mtp::DraftLane {
+                    sequence, position: start + kept.len(), anchor, length,
+                }))
+            }
+            _ => None,
+        };
         for &(s, start, column, kept, anchor, k) in tails {
             head.select(s)?;
-            head.encode_lane_tail(&mut e, &model.bindings, base, spec, start, column, kept, anchor, k)?;
+            let draft = if shared.is_some() { 0 } else { k };
+            head.encode_lane_tail(&mut e, &model.bindings, base, spec, start, column, kept, anchor, draft)?;
+        }
+        if let Some(lanes) = shared {
+            head.encode_paired_drafts(&mut e, &model.bindings, base, spec, lanes)?;
         }
     }
     model.poisoned = true;

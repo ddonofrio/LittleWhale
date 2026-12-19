@@ -300,14 +300,14 @@ pub fn width_for(n: usize) -> Option<SpecWidth> {
 }
 
 #[derive(Clone, Copy)]
-struct Plane {
+pub(crate) struct Plane {
     slice: Slice,
     /// Floats from one position's column to the next.
-    stride: usize,
+    pub(crate) stride: usize,
 }
 
 impl Plane {
-    fn at(self, position: usize) -> Slice {
+    pub(crate) fn at(self, position: usize) -> Slice {
         Slice { byte_offset: self.slice.byte_offset + position * self.stride * 4, ..self.slice }
     }
 }
@@ -340,6 +340,17 @@ pub(crate) struct Lane<'a> {
 /// One lane's recurrent layer: its first column, its ring and state.
 #[derive(Clone, Copy)]
 struct RecurrentLane { column: usize, start: usize, n: usize, history: Slice, state: Slice }
+
+#[cfg(all(feature = "mtp", feature = "sequences"))]
+#[derive(Clone, Copy)]
+pub(crate) struct MtpDraftWork {
+    pub residual: Plane,
+    pub normalized: Plane,
+    pub query: Plane,
+    pub mixed: Plane,
+    pub projected: Plane,
+    pub activated: Plane,
+}
 
 /// Scratch of the pass in one buffer: per-position planes, logits, the
 /// snapshot and the archive.
@@ -414,6 +425,13 @@ impl Scratch {
             #[cfg(feature = "sampling")]
             top: None,
             tokens, archive, archive_bytes, snapshot, len }
+    }
+
+    /// Reuse these lanes only after both MTP catch-ups have consumed the trunk's final rows.
+    #[cfg(all(feature = "mtp", feature = "sequences"))]
+    pub(crate) fn mtp_draft_work(&self) -> MtpDraftWork {
+        MtpDraftWork { residual: self.hidden, normalized: self.norm, query: self.qkv,
+            mixed: self.mixed, projected: self.projected, activated: self.activated }
     }
 
     /// Position `i`'s final normalized hidden state (after `output_norm`),

@@ -418,7 +418,10 @@ short context it is the one-prompt rule. Acceptance and rollback are per
 sequence: a lane rejected in part restores its own snapshot and replays its
 kept positions from the archive, and the other sequence is left exactly as
 the pass left it. The head catches each sequence up on its kept positions
-and drafts for it in one command buffer after the pass. Stderr also gets,
+and drafts for it in one command buffer after the pass. With FP16 K/V,
+two active draft chains [share their matrix projections](../.agents/notes/2026-12-19-lwie-paired-head-projections.md)
+while both have tokens to propose. Each keeps its own attention, vocabulary
+and cache. A longer chain finishes its remaining drafts alone. Stderr also gets,
 per sequence, the passes, proposals and acceptances by source and the rows
 its lanes had. The [checks](src/sequences_speculate_check.rs) compare each
 sequence with its plain steps alone; the measurements are in the
