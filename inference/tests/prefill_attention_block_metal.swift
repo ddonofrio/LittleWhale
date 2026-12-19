@@ -37,6 +37,71 @@ func pipeline(_ library: MTLLibrary, _ name: String) -> MTLComputePipelineState 
     try! device.makeComputePipelineState(function: library.makeFunction(name: name)!)
 }
 
+// Verify the late entry against the original entry from this same library and
+// with the same argument bindings. One allocation set serves all test shapes.
+func checkHeadMajorABI() {
+    let boundaries = stride(from: 22528, through: 47104, by: 2048).map { ($0, 2048) }
+    let edges = [(0, 1), (22527, 7), (22528, 8), (22529, 9), (22529, 2048), (47105, 9)]
+    let cases = boundaries + edges
+    let capacity = cases.map { $0 + $1 }.max()!
+    let maxRows = 2048
+    let guardBytes = 256
+    func plane(_ bytes: Int) -> MTLBuffer { device.makeBuffer(length: bytes, options: .storageModeShared)! }
+    let query = plane(maxRows * 8192 * 4)
+    let keys = plane(capacity * 1024 * 2), values = plane(capacity * 1024 * 2)
+    let baselineOut = plane(maxRows * 4096 * 4 + guardBytes)
+    let candidateOut = plane(maxRows * 4096 * 4 + guardBytes)
+    var seed: UInt32 = 1254632
+    func next() -> Float {
+        seed = 1664525 &* seed &+ 1013904223
+        return Float(seed >> 8) * (1.0 / 16777216.0) - 0.5
+    }
+    let q = query.contents().assumingMemoryBound(to: Float.self)
+    for i in 0..<(maxRows * 8192) { q[i] = next() * 8 }
+    for (index, cache) in [keys, values].enumerated() {
+        let v = cache.contents().assumingMemoryBound(to: Float16.self)
+        let scale: Float = index == 0 ? 2 : 8
+        for i in 0..<(capacity * 1024) { v[i] = Float16(next() * scale) }
+    }
+    let baseline = pipeline(blockLibrary, "lwie_prefill_attention_block_half")
+    let candidate = pipeline(blockLibrary, "lwie_prefill_attention_block_half_head_major")
+    print("HEAD_MAJOR_TG baseline=\(baseline.staticThreadgroupMemoryLength) candidate=\(candidate.staticThreadgroupMemoryLength)")
+    func capture(_ state: MTLComputePipelineState, _ output: MTLBuffer, _ first: Int, _ rows: Int) {
+        memset(output.contents(), 0xaa, output.length)
+        let cb = queue.makeCommandBuffer()!
+        let encoder = cb.makeComputeCommandEncoder()!
+        encoder.setComputePipelineState(state)
+        for (i, data) in [query, keys, values, output].enumerated() {
+            encoder.setBuffer(data, offset: 0, index: i)
+        }
+        var params = (UInt32(first), UInt32(rows))
+        encoder.setBytes(&params, length: 8, index: 4)
+        encoder.dispatchThreadgroups(MTLSize(width: 4 * ((rows + tileRows - 1) / tileRows), height: 1, depth: 1),
+                                     threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
+        encoder.endEncoding()
+        cb.commit()
+        cb.waitUntilCompleted()
+        check(cb.status == .completed, String(describing: cb.error))
+        let count = rows * 4096
+        let bits = output.contents().assumingMemoryBound(to: Float.self)
+        check((0..<count).allSatisfy { bits[$0].isFinite }, "non-finite output at \(first)+\(rows)")
+        let guardArea = output.contents().advanced(by: count * 4).assumingMemoryBound(to: UInt8.self)
+        check((0..<guardBytes).allSatisfy { guardArea[$0] == 0xaa }, "output past extent at \(first)+\(rows)")
+    }
+    for (first, rows) in cases {
+        capture(baseline, baselineOut, first, rows)
+        capture(candidate, candidateOut, first, rows)
+        check(memcmp(baselineOut.contents(), candidateOut.contents(), rows * 4096 * 4) == 0,
+              "head-major result differs at \(first)+\(rows)")
+        print("HEAD_MAJOR_EXACT first=\(first) rows=\(rows) floats=\(rows * 4096)")
+    }
+}
+
+if CommandLine.arguments.dropFirst(2).first == "--head-major" {
+    checkHeadMajorABI()
+    exit(0)
+}
+
 let capacity = 3200
 let maxBlock = 520
 func buffer(_ bytes: Int) -> MTLBuffer { device.makeBuffer(length: bytes, options: .storageModeShared)! }

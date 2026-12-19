@@ -1754,6 +1754,85 @@ mod metal_buffer_lifetime {
     }
 }
 
+#[cfg(all(test, feature = "prefill-fp16", feature = "kv-fp16", not(feature = "batch-verify")))]
+mod head_major_prefill_checks {
+    use super::*;
+    use crate::{attention_dispatch::PrefillAttention, attention_inputs::KV_SLOT_BYTES, decode_workspace::Persistent};
+    use std::{env, fs::File, io::BufReader};
+
+    #[test]
+    #[ignore = "loads OmniCoder and requires exclusive GPU access"]
+    fn head_major_prefill_matches_the_original_late_block_bits() {
+        const FIRST: usize = 22528;
+        const WIDTH: usize = 2048;
+        // The last ID stays in the ordinary decoder so this prompt really
+        // launches one full 2,048-position prefill block.
+        const TOKENS: usize = WIDTH + 1;
+        const CAPACITY: usize = FIRST + TOKENS + 4;
+        let file = File::open(env::var_os("LWIE_TEST_GGUF").unwrap()).unwrap();
+        let size = file.metadata().unwrap().len();
+        let mut reader = BufReader::new(file);
+        let tokenizer = crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut reader, size).unwrap()).unwrap();
+        let ids = crate::text::encode(&tokenizer, include_str!("../tests/fixtures/python_decode_3000.py")).unwrap();
+        let mut model = NativeModel::load(reader, size, CAPACITY).unwrap();
+        model.set_fp16_prefill(true).unwrap();
+        model.set_prefill_attention(PrefillAttention::Block);
+        #[cfg(feature = "vocab-prune")]
+        { model.bindings.vocab_prune = None; }
+        let layers = model.bindings.workspace.persistent().to_vec();
+        let mut cache_guards = Vec::new();
+        let mut live = Vec::new();
+        for (i, layer) in layers.into_iter().enumerate() {
+            match layer {
+                Persistent::Recurrent { history, state } => {
+                    live.extend([(history.start, history.byte_len), (state.start, state.byte_len)]);
+                }
+                Persistent::Attention { key, value } => for (plane, seed) in [(key, 0x2d + (i / 4) as u8), (value, 0x34 + (i / 4) as u8)] {
+                    let at = plane.start;
+                    buffer_bytes(&mut model.buffers, at, FIRST * KV_SLOT_BYTES).unwrap().fill(seed);
+                    let block = Slice { byte_offset: at.byte_offset + FIRST * KV_SLOT_BYTES, ..at };
+                    let end = Slice { byte_offset: at.byte_offset + (FIRST + TOKENS) * KV_SLOT_BYTES, ..at };
+                    let guard_bytes = (CAPACITY - FIRST - TOKENS) * KV_SLOT_BYTES;
+                    buffer_bytes(&mut model.buffers, end, guard_bytes).unwrap().fill(0xaa);
+                    live.push((block, TOKENS * KV_SLOT_BYTES));
+                    cache_guards.push((at, seed, end, guard_bytes));
+                },
+            }
+        }
+        live.push((model.bindings.workspace.output().logits, VOCABULARY as usize * 4));
+
+        let mut arm = |enabled| {
+            model.reset().unwrap();
+            model.position = FIRST;
+            hybrid::HEAD_MAJOR_ATTENTION_TEST.set((enabled, 0));
+            let token = model.greedy(&ids[..TOKENS]).unwrap();
+            let count = hybrid::HEAD_MAJOR_ATTENTION_TEST.get().1;
+            // Plain prefill writes the last layer's K/V and leaves that
+            // layer's attention to the ordinary decoder.
+            assert_eq!(count, if enabled { crate::qwen35::LAYERS / 4 - 1 } else { 0 });
+            assert_eq!(model.position(), FIRST + TOKENS);
+            for &(at, seed, end, guard_bytes) in &cache_guards {
+                let prefix = buffer_bytes(&mut model.buffers, at, FIRST * KV_SLOT_BYTES).unwrap();
+                assert!(prefix.iter().all(|&b| b == seed), "cached prefix was changed");
+                let tail = buffer_bytes(&mut model.buffers, end, guard_bytes).unwrap();
+                assert!(tail.iter().all(|&b| b == 0xaa), "inactive cache tail was changed");
+            }
+            let bytes = live.iter().map(|&(at, len)| buffer_bytes(&mut model.buffers, at, len).unwrap().to_vec())
+                .collect::<Vec<_>>();
+            (token, bytes)
+        };
+        let (original_id, original) = arm(false);
+        let (candidate_id, candidate) = arm(true);
+        assert_eq!(original_id, candidate_id);
+        for (i, (a, b)) in original.iter().zip(&candidate).enumerate() {
+            assert!(a == b, "live recurrent, cache or logits range {i} differs");
+        }
+        eprintln!("head-major first={FIRST} width={WIDTH} exact_ranges={} exact_bytes={} token={candidate_id}",
+                  candidate.len(), candidate.iter().map(Vec::len).sum::<usize>());
+        hybrid::HEAD_MAJOR_ATTENTION_TEST.set((true, 0));
+    }
+}
+
 #[cfg(all(test, feature = "attention-chunked"))]
 mod chunked_attention_measurement {
     use super::*;

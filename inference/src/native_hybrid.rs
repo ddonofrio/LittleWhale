@@ -179,6 +179,12 @@ struct HybridEncoder<'a> {
     attention: crate::attention_dispatch::PrefillAttention,
 }
 
+#[cfg(all(test, feature="prefill-fp16"))]
+thread_local! {
+    pub(super) static HEAD_MAJOR_ATTENTION_TEST: std::cell::Cell<(bool, usize)> =
+        const { std::cell::Cell::new((true, 0)) };
+}
+
 /// The block-product launch that replaces a per-query prefill attention
 /// launch of the FP16 prefill, or `None` to keep it. The per-query kernels
 /// take one position (four threadgroups) or, paired, two positions (two
@@ -196,6 +202,13 @@ fn block_attention(choice:crate::attention_dispatch::PrefillAttention,kernel:Ker
     let Some((4,p))=inline else {return None};
     let (first,n)=(word(p,0),groups/per_position);
     if n==0 || !choice.block(first+n) {return None;}
+    // Benchmark coverage was thirteen full 2,048-query blocks whose last
+    // positions had 24,576 through 49,152 keys.
+    let head_major = block == Kernel::PrefillAttentionBlockHalf && n == 2048
+        && (22528..=47104).contains(&first);
+    #[cfg(test)]
+    let head_major = head_major && HEAD_MAJOR_ATTENTION_TEST.get().0;
+    let block = if head_major { Kernel::PrefillAttentionBlockHalfHeadMajor } else { block };
     let mut params=[0u8;8];
     params[..4].copy_from_slice(&first.to_le_bytes());
     params[4..].copy_from_slice(&n.to_le_bytes());
@@ -438,8 +451,16 @@ impl Encoder for HybridEncoder<'_> {
         }
         #[cfg(feature="prefill-fp16")]
         if self.half_slots.is_some() {
-            if let Some((block,groups,params))=block_attention(self.attention,kernel,groups,inline) {
-                return self.encoder()?.dispatch(block,groups,threads,bindings,Some((4,&params)));
+            if let Some((block, groups, params)) = block_attention(self.attention, kernel, groups, inline) {
+                self.encoder()?.dispatch(block, groups, threads, bindings, Some((4, &params)))?;
+                #[cfg(test)]
+                if block == Kernel::PrefillAttentionBlockHalfHeadMajor {
+                    HEAD_MAJOR_ATTENTION_TEST.with(|value| {
+                        let (enabled, count) = value.get();
+                        value.set((enabled, count + 1));
+                    });
+                }
+                return Ok(());
             }
         }
         #[cfg(feature="prefill-fp16")]
@@ -678,6 +699,30 @@ mod block_attention_tests {
             assert_eq!(params[..4],p);
             assert_eq!(u32::from_le_bytes(params[4..].try_into().unwrap()),n);
         }
+    }
+
+    #[test]
+    fn late_full_fp16_attention_uses_only_the_measured_head_major_route() {
+        let route = |position: u32, n: u32, kernel: Kernel, groups_per_position: u32| {
+            let at = first(position);
+            block_attention(PrefillAttention::Block, kernel, n * groups_per_position, Some((4, &at))).unwrap()
+        };
+        for position in (22528..=47104).step_by(2048) {
+            for (kernel, groups) in [(Kernel::PrefillAttentionHalf, 4), (Kernel::PrefillAttentionPairHalf, 2)] {
+                let (block, launch, params) = route(position, 2048, kernel, groups);
+                assert_eq!(crate::native_encoder::entry(block), "lwie_prefill_attention_block_half_head_major",
+                    "unexpected full-block route at {position}");
+                assert_eq!(launch, 4 * 2048 / crate::metal::PREFILL_ATTENTION_BLOCK_ROWS);
+                assert_eq!(params[..4], position.to_le_bytes());
+                assert_eq!(params[4..], 2048_u32.to_le_bytes());
+            }
+        }
+        for (start, width) in [(22527, 2048), (47105, 2048), (22528, 2047), (22528, 2049)] {
+            assert_eq!(route(start, width, Kernel::PrefillAttentionHalf, 4).0, Kernel::PrefillAttentionBlockHalf);
+        }
+        assert_eq!(route(22528, 2048, Kernel::PrefillAttention, 4).0, Kernel::PrefillAttentionBlock);
+        let at = first(22528);
+        assert!(block_attention(PrefillAttention::Query, Kernel::PrefillAttentionHalf, 4 * 2048, Some((4, &at))).is_none());
     }
 
     #[test]

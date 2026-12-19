@@ -20,13 +20,14 @@ using namespace mpp::tensor_ops;
 // queries at h * 512, its 256 gates after them), 1 and 2 the K and V
 // cache ([position][4 heads][256] in T), 3 the mixed plane (position
 // stride 4,096 floats, head h at h * 256), 4 {first, n}.
-// Grid: 4 * ceil(n / R) threadgroups of 128 threads; the K/V head is the
-// fastest index, so the four heads of the same positions run together.
+// Grid: 4 * ceil(n / R) threadgroups of 128 threads. The default groups
+// four heads at the same positions. The late full FP16 launch groups
+// neighboring query tiles of the same K/V head.
 
 constant constexpr uint BLOCK_HEAD = 256;
 constant constexpr uint BLOCK_THREADS = 128;
 
-template<typename T, uint R, uint C>
+template<typename T, uint R, uint C, bool HeadMajor>
 static inline void prefill_attention_block(
     device const float *query_gate, device const T *keys, device const T *values,
     device float *output, constant uint2 &p, uint group, uint t,
@@ -39,7 +40,10 @@ static inline void prefill_attention_block(
     static_assert(BLOCK_THREADS % ROWS == 0 && C % SPLIT == 0, "softmax split");
     static_assert(SPLIT <= 32 && (SPLIT & (SPLIT - 1)) == 0, "a row's threads share one SIMD group");
     const uint first = p.x, n = p.y;
-    const uint kv = group % 4, p0 = group / 4 * R;
+    const uint tiles = (n + R - 1) / R;
+    const uint kv = HeadMajor ? group / tiles : group % 4;
+    const uint tile = HeadMajor ? group % tiles : group / 4;
+    const uint p0 = tile * R;
     const uint live = min(R, n - p0);
     // Keys visible to the threadgroup's last live position.
     const uint visible = first + p0 + live;
@@ -80,7 +84,7 @@ static inline void prefill_attention_block(
     const uint own = first + p0 + min(row / 4, live - 1);  // last key this row sees
     // Scores in base 2: exp(x / 16) = exp2(x * log2(e) / 16).
     const float to_base2 = 0.0625f * M_LOG2E_F;
-    if (t == 0) rescaled[0] = 0;
+    if (!HeadMajor && t == 0) rescaled[0] = 0;
     for (uint key0 = 0, chunk = 0; key0 < visible; key0 += C, ++chunk) {
         auto Kc = K.slice(0, key0);
         qk.run(Q, Kc, S);
@@ -93,12 +97,22 @@ static inline void prefill_attention_block(
         constexpr float LAZY = 8.0f;
         float s[SPAN];
         float m = -INFINITY;
-        #pragma unroll
-        for (uint j = 0; j < SPAN; ++j) {
-            const uint col = part * SPAN + j;
-            const float x = key0 + col <= own ? scores[row * C + col] * to_base2 : -INFINITY;
-            s[j] = x;
-            m = max(m, x);
+        // A whole key segment before the first query's diagonal has no mask.
+        if (HeadMajor && key0 + C <= first + p0 + 1) {
+            #pragma unroll
+            for (uint j = 0; j < SPAN; ++j) {
+                const float x = scores[row * C + part * SPAN + j] * to_base2;
+                s[j] = x;
+                m = max(m, x);
+            }
+        } else {
+            #pragma unroll
+            for (uint j = 0; j < SPAN; ++j) {
+                const uint col = part * SPAN + j;
+                const float x = key0 + col <= own ? scores[row * C + col] * to_base2 : -INFINITY;
+                s[j] = x;
+                m = max(m, x);
+            }
         }
         #pragma unroll
         for (uint k = 1; k < SPLIT; k <<= 1) m = max(m, simd_shuffle_xor(m, k));
@@ -113,17 +127,24 @@ static inline void prefill_attention_block(
         }
         #pragma unroll
         for (uint k = 1; k < SPLIT; k <<= 1) l += simd_shuffle_xor(l, k);
-        if (t == 0) rescaled[(chunk + 1) & 1] = 0;
+        if (HeadMajor) {
+            const bool changed = simd_any(next != old);
+            // One writer per SIMD group. The QK barrier above separates
+            // these stores from the preceding segment's flag reads.
+            if ((t & 31) == 0) rescaled[t >> 5] = changed;
+        } else if (t == 0) {
+            rescaled[(chunk + 1) & 1] = 0;
+        }
         if (part == 0) {
             const float keep = exp2(old - next);
             maximum[row] = next;
             sum[row] = fma(sum[row], keep, l);
             scale[row] = keep;
-            if (next != old) rescaled[chunk & 1] = 1;
+            if (!HeadMajor && next != old) rescaled[chunk & 1] = 1;
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
-        if (rescaled[chunk & 1]) {
+        if (HeadMajor ? (rescaled[0] | rescaled[1] | rescaled[2] | rescaled[3]) : rescaled[chunk & 1]) {
             #pragma unroll
             for (uint16_t i = 0; i < O.get_capacity(); ++i) {
                 if (O.is_valid_element(i)) O[i] *= scale[O.get_multidimensional_index(i)[1]];
@@ -144,7 +165,7 @@ static inline void prefill_attention_block(
     }
 }
 
-#define LWIE_PREFILL_ATTENTION_BLOCK(NAME, T, R, C) \
+#define LWIE_PREFILL_ATTENTION_BLOCK(NAME, T, R, C, HEAD_MAJOR) \
 kernel void NAME( \
     device const float *query_gate [[buffer(0)]], device const T *keys [[buffer(1)]], \
     device const T *values [[buffer(2)]], device float *output [[buffer(3)]], \
@@ -154,8 +175,8 @@ kernel void NAME( \
     threadgroup float scores[4 * R * C]; \
     threadgroup half weights[4 * R * C]; \
     threadgroup float stats[3 * 4 * R]; \
-    threadgroup uint rescaled[2]; \
-    prefill_attention_block<T, R, C>(query_gate, keys, values, output, p, group, t, qs, scores, weights, stats, rescaled); \
+    threadgroup uint rescaled[HEAD_MAJOR ? BLOCK_THREADS / 32 : 2]; \
+    prefill_attention_block<T, R, C, HEAD_MAJOR>(query_gate, keys, values, output, p, group, t, qs, scores, weights, stats, rescaled); \
 }
 
 #ifndef LWIE_PREFILL_ATTENTION_BLOCK_ROWS
@@ -165,6 +186,8 @@ kernel void NAME( \
 #define LWIE_PREFILL_ATTENTION_BLOCK_KEYS 64
 #endif
 LWIE_PREFILL_ATTENTION_BLOCK(lwie_prefill_attention_block, float,
-    LWIE_PREFILL_ATTENTION_BLOCK_ROWS, LWIE_PREFILL_ATTENTION_BLOCK_KEYS)
+    LWIE_PREFILL_ATTENTION_BLOCK_ROWS, LWIE_PREFILL_ATTENTION_BLOCK_KEYS, false)
 LWIE_PREFILL_ATTENTION_BLOCK(lwie_prefill_attention_block_half, half,
-    LWIE_PREFILL_ATTENTION_BLOCK_ROWS, LWIE_PREFILL_ATTENTION_BLOCK_KEYS)
+    LWIE_PREFILL_ATTENTION_BLOCK_ROWS, LWIE_PREFILL_ATTENTION_BLOCK_KEYS, false)
+LWIE_PREFILL_ATTENTION_BLOCK(lwie_prefill_attention_block_half_head_major, half,
+    LWIE_PREFILL_ATTENTION_BLOCK_ROWS, LWIE_PREFILL_ATTENTION_BLOCK_KEYS, true)

@@ -163,6 +163,8 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     PrefillAttentionBlock,
     #[cfg(feature="prefill-fp16")]
     PrefillAttentionBlockHalf,
+    #[cfg(feature="prefill-fp16")]
+    PrefillAttentionBlockHalfHeadMajor,
     #[cfg(feature="prefill-blocked")]
     PrefillAttentionPair,
     #[cfg(feature="prefill-blocked")]

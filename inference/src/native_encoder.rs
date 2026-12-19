@@ -318,7 +318,8 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::PrefillEmbedNorm => BASE_LEN-1,
         #[cfg(feature="prefill-fp16")]
         Kernel::PrefillHalfWeight | Kernel::PrefillHalfProjection | Kernel::PrefillHalfInput | Kernel::PrefillHalfUp | Kernel::PrefillHalfTile64 | Kernel::PrefillHalfTile128x32 | Kernel::PrefillHalfDeltaTwo
-            | Kernel::PrefillAttentionBlock | Kernel::PrefillAttentionBlockHalf =>
+            | Kernel::PrefillAttentionBlock | Kernel::PrefillAttentionBlockHalf
+            | Kernel::PrefillAttentionBlockHalfHeadMajor =>
             unreachable!("FP16 prefill uses a separate Metal library"),
         #[cfg(feature = "attention-matrix")]
         Kernel::AttentionMatrix8 | Kernel::AttentionMatrix16 | Kernel::AttentionMatrix32 | Kernel::AttentionMatrixMerge =>
@@ -504,6 +505,8 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         Kernel::PrefillAttentionBlock => "lwie_prefill_attention_block",
         #[cfg(feature = "prefill-fp16")]
         Kernel::PrefillAttentionBlockHalf => "lwie_prefill_attention_block_half",
+        #[cfg(feature="prefill-fp16")]
+        Kernel::PrefillAttentionBlockHalfHeadMajor => "lwie_prefill_attention_block_half_head_major",
         #[cfg(feature = "vocab-prune")]
         Kernel::VocabNorm => "lwie_vocab_norm",
         #[cfg(feature = "vocab-prune")]
@@ -636,11 +639,12 @@ fn matrix_index(kernel: Kernel) -> Option<usize> {
 
 /// The kernels of the FP16 prefill's TensorOps library, with their threadgroup widths.
 #[cfg(feature="prefill-fp16")]
-const HALF_ENTRIES: [(Kernel,u32);9] = [
+const HALF_ENTRIES: &[(Kernel,u32)] = &[
     (Kernel::PrefillHalfWeight,128), (Kernel::PrefillHalfProjection,128), (Kernel::PrefillHalfInput,128),
     (Kernel::PrefillHalfUp,64),
     (Kernel::PrefillHalfTile64,64), (Kernel::PrefillHalfTile128x32,128), (Kernel::PrefillHalfDeltaTwo,128),
     (Kernel::PrefillAttentionBlock,128), (Kernel::PrefillAttentionBlockHalf,128),
+    (Kernel::PrefillAttentionBlockHalfHeadMajor,128),
 ];
 
 pub(crate) struct Pipelines {
