@@ -446,7 +446,7 @@ cargo run --release --manifest-path inference/Cargo.toml \
 | --- | --- |
 | `LWIE_MTP_GGUF` | The GGUF that holds the head. Setting it turns shadow drafting on. |
 | `LWIE_MTP_DRAFT` | Tokens drafted per step, 1 to 8. The default is 4. |
-| `LWIE_MTP_VOCAB` | Up to four comma-separated ways to choose a drafted token. `exact` searches the whole vocabulary, as the trunk does. `rows:N` takes the exact arg-max of the first N rows; byte-BPE IDs follow merge order, so low IDs are the frequent pieces. `high` and `high:N` use the high-nibble scores of the `vocab-prune` layout, over all rows or the first N. `context:N` (N at most 16,384) scores a vocabulary per request: the first N rows plus every distinct token of the sequence's prompt and output, at most 32,768 rows whose high planes are gathered into the sequence's own range of the head (76 MiB per sequence), extended as tokens are generated; after each window of 64 judged drafts, a sequence drafts the next window over the full high planes if more than 10% of this window's drafts were rejected at a token outside its vocabulary. The default is `exact`. |
+| `LWIE_MTP_VOCAB` | Up to four comma-separated ways to choose a drafted token. `exact` searches the whole vocabulary, as the trunk does. `rows:N` takes the exact arg-max of the first N rows; byte-BPE IDs follow merge order, so low IDs are the frequent pieces. `high` and `high:N` use the high-nibble scores of the `vocab-prune` layout, over all rows or the first N. `context:N` (N at most 16,384) scores a vocabulary per request: the first N rows plus every distinct token of the sequence's prompt and output, at most 32,768 rows whose high planes are gathered into the sequence's own range of the head (76 MiB per sequence), extended as tokens are generated; after each window of 64 judged drafts, a sequence drafts the next window over the full high planes if more than 10% of this window's drafts were rejected at a token outside its vocabulary. Speculation (`LWIE_SPECULATE=mtp`, one prompt or two) defaults to `context:16384`; shadow drafting defaults to `exact`. |
 | `LWIE_MTP_START` | With `prompt`, the default, the head's cache covers every position. With `generated`, it starts empty at the first generated token. |
 
 The ignored test `native_model::mtp::measurement::measure_draft_cost` times
@@ -482,8 +482,8 @@ the catch-up in every cycle's second buffer; `lazy` is the default.
 
 The policy that weighs a pass's cost against its expected tokens chooses the
 proposer and the draft length. It keeps one acceptance estimate per proposer.
-A drafted token costs about 0.08 plain steps with the default vocabulary step,
-`high:131072`. The lookup's proposal is used when its expected rate is at
+A drafted token costs about 0.04 plain steps with the default vocabulary step,
+`context:16384` (0.08 with `high:131072`). The lookup's proposal is used when its expected rate is at
 least the head's net of that cost, and then the head does not draft.
 `LWIE_MTP_VOCAB` selects another vocabulary step.
 
@@ -499,7 +499,11 @@ state, cache and first token are bit-identical to a prefill without the head.
 The head's cache equals the serial prompt's up to the prefill's own
 arithmetic. `LWIE_MTP_PREFILL=empty` restores the earlier behavior, in which
 the blocked prefill computes nothing for the head and its cache starts empty
-at the first generated token; `feed` is the default.
+at the first generated token, and `feed` keeps feeding at any length. The
+default, `auto`, feeds a prompt of at most 8,192 IDs and starts the head
+empty above (for a pair, per prompt): feeding cost 125 ms at 3,000 IDs and
+returned 2.4% to 3.5% at 512 tokens, but at 50,000 IDs it cost 3.3 s per
+prompt for 2 to 6 points of acceptance, which 1,024 tokens did not repay.
 `native_model::mtp::prefill_feed_check::blocked_prefill_feeds_the_head_without_changing_the_trunk`
 checks both, for every prefill mode and for prompt lengths that exercise
 every block shape. See the [prefill log

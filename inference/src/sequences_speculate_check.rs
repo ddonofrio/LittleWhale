@@ -79,7 +79,7 @@ fn sequences_speculative_lanes_roll_back_each_sequence_to_its_plain_steps() {
 fn load_head(model: &NativeModel) -> Option<Head> {
     let path = env::var_os("LWIE_MTP_GGUF")?;
     let mut head = Head::load(model, path).unwrap();
-    let variant: crate::mtp::DraftVocab = env::var("LWIE_MTP_VOCAB").unwrap_or_else(|_| "high:131072".into()).parse().unwrap();
+    let variant: crate::mtp::DraftVocab = env::var("LWIE_MTP_VOCAB").unwrap_or_else(|_| super::super::mtp::DEFAULT_VOCAB.into()).parse().unwrap();
     head.set_variants(&[variant]).unwrap();
     Some(head)
 }
@@ -116,6 +116,9 @@ fn sequences_speculative_joint_returns_each_sequence_alone_ids_on_the_dumps() {
         let own: Vec<Vec<u32>> = (0..2).map(|s| plain_alone(&mut model, 0, prompts[s], max[s])).collect();
         #[cfg(feature = "mtp")]
         let mut head = load_head(&model);
+        #[cfg(feature = "mtp")]
+        println!("SEQ_SPEC_DEFAULTS vocab={:?} prefill={:?}", head.as_ref().map(|h| h.variants().to_vec()),
+            prompts.iter().map(|p| super::super::mtp::PrefillHead::from_env().unwrap().for_prompt(p.len())).collect::<Vec<_>>());
         for mode in modes() {
             #[cfg(feature = "mtp")]
             let h = if mode == "mtp" { head.as_mut() } else { None };

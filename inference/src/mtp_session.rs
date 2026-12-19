@@ -1055,18 +1055,41 @@ pub enum PrefillHead {
     /// The prefill computes nothing for the head, whose cache starts empty
     /// at the first generated token.
     Empty,
+    /// `Feed` for a prompt of at most `AUTO_FEED_MAX` IDs, `Empty` above.
+    Auto,
 }
 
+/// The longest prompt `PrefillHead::Auto` feeds to the head. Feeding cost
+/// 125 ms at 3,000 IDs and returned 2.4% to 3.5% at 512 tokens; at 50,000
+/// IDs it cost 3.3 s per prompt for 2 to 6 points of acceptance, which
+/// 1,024 tokens did not repay.
+pub const AUTO_FEED_MAX: usize = 8192;
+
 impl PrefillHead {
-    /// `LWIE_MTP_PREFILL=feed|empty`, `feed` by default.
+    /// `LWIE_MTP_PREFILL=auto|feed|empty`, `auto` by default.
     pub fn from_env() -> io::Result<Self> {
         match std::env::var("LWIE_MTP_PREFILL").as_deref() {
-            Ok("feed") | Err(_) => Ok(Self::Feed),
+            Ok("auto") | Err(_) => Ok(Self::Auto),
+            Ok("feed") => Ok(Self::Feed),
             Ok("empty") => Ok(Self::Empty),
-            Ok(_) => Err(bad("LWIE_MTP_PREFILL must be feed or empty")),
+            Ok(_) => Err(bad("LWIE_MTP_PREFILL must be auto, feed or empty")),
+        }
+    }
+
+    /// What this setting does for a prompt of `ids` IDs: `Feed` or `Empty`.
+    pub fn for_prompt(self, ids: usize) -> Self {
+        match self {
+            Self::Auto if ids <= AUTO_FEED_MAX => Self::Feed,
+            Self::Auto => Self::Empty,
+            other => other,
         }
     }
 }
+
+/// The draft vocabulary of the speculative loops when `LWIE_MTP_VOCAB` is
+/// unset: the per-request vocabulary of 16,384 first rows plus the context
+/// where the `vocab-prune` layout exists, the exact step otherwise.
+pub const DEFAULT_VOCAB: &str = if cfg!(feature = "vocab-prune") { "context:16384" } else { "exact" };
 
 /// [`prefill_with_head_as`] with the setting of `LWIE_MTP_PREFILL`.
 #[cfg(feature = "speculative")]
@@ -1091,7 +1114,7 @@ pub fn prefill_with_head_as(model: &mut NativeModel, head: &mut MtpHead, prompt:
         head.reset(model.position)?;
         return Ok(head.shadow_greedy(model, prompt, 0)?.next);
     }
-    if mode == PrefillHead::Feed {
+    if mode.for_prompt(prompt.len()) == PrefillHead::Feed {
         if prompt.is_empty() { return Err(bad("Expected at least one token")); }
         if model.position + prompt.len() > head.capacity { return Err(bad("Decode context capacity exceeded")); }
         head.reset(model.position)?;
@@ -1242,14 +1265,13 @@ pub fn generate_mtp(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u32],
 }
 
 /// The console's `LWIE_SPECULATE=mtp`: load the head named by `LWIE_MTP_GGUF`
-/// with the vocabulary step of `LWIE_MTP_VOCAB` (default `high:131072` with
+/// with the vocabulary step of `LWIE_MTP_VOCAB` (default `context:16384` with
 /// `vocab-prune`, `exact` otherwise), consume the prompt with it, generate
 /// with lookup and head, and print what the plain console prints.
 #[cfg(feature = "speculative")]
 pub fn speculative_console(model: &mut NativeModel, ids: &[u32], max: usize, eos: u32) -> io::Result<()> {
     let path = std::env::var_os("LWIE_MTP_GGUF").ok_or_else(|| bad("LWIE_SPECULATE=mtp needs LWIE_MTP_GGUF"))?;
-    let default = if cfg!(feature = "vocab-prune") { "high:131072" } else { "exact" };
-    let variant: DraftVocab = std::env::var("LWIE_MTP_VOCAB").unwrap_or_else(|_| default.into()).parse()?;
+    let variant: DraftVocab = std::env::var("LWIE_MTP_VOCAB").unwrap_or_else(|_| DEFAULT_VOCAB.into()).parse()?;
     let loaded = std::time::Instant::now();
     let mut head = MtpHead::load(model, path)?;
     head.set_variants(&[variant])?;
@@ -1263,7 +1285,7 @@ pub fn speculative_console(model: &mut NativeModel, ids: &[u32], max: usize, eos
     let started = std::time::Instant::now();
     let first = prefill_with_head_as(model, &mut head, ids, mode)?;
     let first_ms = started.elapsed().as_secs_f64() * 1000.0;
-    eprintln!("mtp_prefill={mode:?}");
+    eprintln!("mtp_prefill={mode:?} used={:?}", mode.for_prompt(ids.len()));
     let catch_up = CatchUp::from_env()?;
     let decode = std::time::Instant::now();
     let (generated, stats) = generate_mtp(model, &mut head, ids, first, max, eos, catch_up)?;
