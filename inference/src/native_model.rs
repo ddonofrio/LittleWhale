@@ -54,6 +54,10 @@ extern "C" {
 struct BlockedPrefill {
     _buffer: OwnedMetal,
     plan: crate::prefill::Plan,
+    #[cfg(feature = "sequences")]
+    slot: usize,
+    #[cfg(feature = "sequences")]
+    first_projection: Option<Box<crate::first_projection::Cache>>,
 }
 
 /// The attention reader of every step once speculation is enabled: the one
@@ -100,6 +104,8 @@ pub struct NativeModel {
     /// Positions of the sequences that are not selected (`sequences`).
     #[cfg(feature = "sequences")]
     parked: Vec<usize>,
+    #[cfg(feature = "sequences")]
+    cache_first_projection: bool,
     poisoned: bool,
 }
 
@@ -195,6 +201,8 @@ impl NativeModel {
             device,
             #[cfg(feature = "sequences")]
             parked: vec![0; sequences],
+            #[cfg(feature = "sequences")]
+            cache_first_projection: std::env::var("LWIE_FIRST_PROJECTION_CACHE").as_deref() == Ok("1"),
             bindings, dispatch, queue, pipelines, buffers, handles, position: 0, poisoned: false };
         model.reset()?;
         Ok(model)
@@ -443,6 +451,13 @@ impl NativeModel {
             next<=limit && (recommended==0 || self.resident_bytes.checked_add((next+old+extra) as u64)
                 .is_some_and(|n|n<=recommended))
         };
+        let blocked = |buffer, plan| BlockedPrefill {
+            _buffer: buffer, plan,
+            #[cfg(feature = "sequences")]
+            slot,
+            #[cfg(feature = "sequences")]
+            first_projection: self.cache_first_projection.then(Default::default),
+        };
         #[cfg(feature="prefill-hybrid")]
         if let Some(width)=wide_hybrid.filter(|&w|!current.is_some_and(|b|b.plan.has_wide_hybrid(w))) {
             let plan=base().with_wide_hybrid(width);
@@ -452,7 +467,7 @@ impl NativeModel {
                 if let Ok(buffer)=object(raw,"Could not allocate wide prefill scratch") {
                     if current.is_some() {self.handles[slot]=buffer.0;}
                     else {self.handles.push(buffer.0);}
-                    self.blocked_prefill=Some(BlockedPrefill {_buffer:buffer,plan});
+                    self.blocked_prefill=Some(blocked(buffer, plan));
                     return Ok(());
                 }
             }
@@ -464,7 +479,7 @@ impl NativeModel {
         }
         let buffer=object(unsafe{lwie_metal_shared_buffer(self.device.0,plan.bytes())},"Couldn't allocate blocked prefill scratch")?;
         self.handles.push(buffer.0);
-        self.blocked_prefill=Some(BlockedPrefill {_buffer:buffer,plan});
+        self.blocked_prefill=Some(blocked(buffer, plan));
         Ok(())
     }
 
@@ -526,6 +541,10 @@ impl NativeModel {
             #[cfg(feature="prefill-hybrid")]
             let started=hybrid::host_seconds();
             self.allocate_blocked_prefill(wide_hybrid)?;
+            #[cfg(feature = "sequences")]
+            if let Some(cache) = self.blocked_prefill.as_mut().and_then(|b| b.first_projection.as_deref_mut()) {
+                *cache = Default::default();
+            }
             #[cfg(feature="prefill-hybrid")]
             if hybrid::profile_mode().is_some() {
                 eprintln!("prefill_host plan_alloc_ms={:.3}",(hybrid::host_seconds()-started)*1e3);

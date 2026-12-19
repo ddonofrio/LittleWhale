@@ -18,7 +18,7 @@ RSS = re.compile(r"^\s*(\d+)\s+maximum resident set size\s*$", re.MULTILINE)
 FOOTPRINT = re.compile(r"^\s*(\d+)\s+peak memory footprint\s*$", re.MULTILINE)
 LWIE_SETTINGS = {
     "LWIE_PREFILL", "LWIE_PREFILL_WIDTH", "LWIE_PREFILL_ATTENTION",
-    "LWIE_KV_SHARING", "LWIE_ATTENTION_MATRIX", "LWIE_CHUNKED_READER",
+    "LWIE_KV_SHARING", "LWIE_ATTENTION_MATRIX", "LWIE_CHUNKED_READER", "LWIE_FIRST_PROJECTION_CACHE",
 }
 OBSERVE_MEMORY = """before=$1
 after=$2

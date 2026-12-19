@@ -211,6 +211,10 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     Spec(SpecLayout, SpecWidth),
     #[cfg(feature = "speculative")]
     SpecCopy,
+    #[cfg(feature = "speculative")]
+    FirstProjectionLoad,
+    #[cfg(feature = "speculative")]
+    FirstProjectionStore,
     // MTP head: embed a token held on the GPU, copy one hidden row.
     #[cfg(feature = "mtp")]
     MtpEmbed,

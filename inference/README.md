@@ -354,6 +354,12 @@ rotary preparation, K/V write and attention of each layer once per sequence
 on its own state. Each sequence's tokens, logits and state are those of a
 plain step of that sequence alone, bit for bit.
 
+Set `LWIE_FIRST_PROJECTION_CACHE=1` to try reusing the recurrent layer's
+first projections during plain paired generation after blocked prefill.
+The cache holds up to 256 tokens in the existing prefill scratch and stops
+using its entries as soon as another blocked prefill reuses the buffer.
+Both columns use the original projections on a miss.
+
 ```sh
 LWIE_PREFILL=fp16 cargo run --release --manifest-path inference/Cargo.toml \
   --features prefill-fp16,kv-fp16,kv-shared,split-ffn,ffn-down-tile,recurrent-gates-fused,vocab-prune,attention-chunked,speculative,sequences \

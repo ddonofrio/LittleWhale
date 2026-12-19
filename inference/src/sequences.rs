@@ -16,6 +16,8 @@ use std::{io, time::{Duration, Instant}};
 
 use super::{buffer_bytes, NativeModel, Pending};
 use crate::{
+    first_projection::CACHE_BYTES,
+    metal::Slice,
     native_encoder::MetalEncoder,
     qwen35::VOCABULARY,
     speculate::{width_for, Lane, MAX_WIDTH},
@@ -150,6 +152,14 @@ impl NativeModel {
             }
             passes.push(Lane { sequence, start, ids });
         }
+        let cached = match lanes {
+            [(_, [a]), (_, [b])] if !verify => self.blocked_prefill.as_ref().and_then(|p| {
+                let storage = Slice { buffer: p.slot, byte_offset: 0 };
+                p.first_projection.as_ref().filter(|_| p.plan.bytes() >= CACHE_BYTES)
+                    .map(|cache| cache.plan(storage, [*a, *b]))
+            }),
+            _ => None,
+        };
         let spec = self.speculation.as_ref().ok_or_else(|| io::Error::other("Speculation is not enabled"))?;
         let command = Pending::begin(&self.queue)?;
         {
@@ -158,10 +168,16 @@ impl NativeModel {
             for lane in passes.iter().filter(|l| proposals && l.ids.len() > 1) {
                 spec.scratch.encode_snapshot_of(&mut encoder, &self.bindings, lane.sequence)?;
             }
-            spec.scratch.encode_lanes(&mut encoder, &self.bindings, self.dispatch.attention(), &passes, width, proposals)?;
+            spec.scratch.encode_lanes(&mut encoder, &self.bindings, self.dispatch.attention(), &passes, width, proposals, cached)?;
         }
         self.poisoned = true;
-        command.finish()?;
+        let completed = command.finish();
+        if let Some(pass) = cached {
+            let cache = self.blocked_prefill.as_mut().and_then(|p| p.first_projection.as_deref_mut()).unwrap();
+            if completed.is_ok() { cache.complete(pass); }
+            else { *cache = Default::default(); }
+        }
+        completed?;
         // With sampling, each column's token is drawn with its sequence's
         // seed and position from the column's exact top candidates.
         #[cfg(feature = "sampling")]

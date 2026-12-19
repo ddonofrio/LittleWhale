@@ -381,3 +381,41 @@ fn measure_multi_position_projections_in_place() {
         }
     }
 }
+
+#[cfg(feature = "sequences")]
+#[test]
+#[ignore = "requires OmniCoder on Metal and exclusive machine access"]
+fn plain_pairs_reuse_layer_zero_outputs_and_survive_prefill_reuse() {
+    let file = File::open(env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0")).unwrap();
+    let len = file.metadata().unwrap().len();
+    let block = crate::prefill::min_prompt().max(64);
+    let mut model = NativeModel::load_sequences(BufReader::new(file), len, block + 32, 2).unwrap();
+    model.enable_speculation().unwrap();
+    model.allocate_blocked_prefill(None).unwrap();
+    let pairs = [[42, 99], [99, 42], [42, 311], [311, 311], [99, 42], [42, 99]];
+    let drive = |model: &mut NativeModel| {
+        let mut results = Vec::new();
+        for (i, [a, b]) in pairs.into_iter().enumerate() {
+            if i == 4 {
+                model.set_blocked_prefill(true).unwrap();
+                model.select(0).unwrap();
+                model.greedy(&vec![42; block]).unwrap();
+            }
+            results.push(model.step_sequences(&[(0, a), (1, b)]).unwrap());
+            if let Some(cache) = model.blocked_prefill.as_ref().and_then(|b| b.first_projection.as_ref()) {
+                if i == 1 { assert!(cache.contains(42) && cache.contains(99), "both cold rows must be reusable"); }
+                if i == 4 { assert!(!cache.contains(311), "prefill must invalidate every previous slot"); }
+            }
+        }
+        results
+    };
+    model.blocked_prefill.as_mut().unwrap().first_projection = None;
+    let baseline = drive(&mut model);
+    model.reset_sequence(0).unwrap();
+    model.reset_sequence(1).unwrap();
+    model.blocked_prefill.as_mut().unwrap().first_projection = Some(Box::default());
+    let allocated = model.metal_allocated_bytes();
+    assert_eq!(drive(&mut model), baseline);
+    assert_eq!(model.metal_allocated_bytes(), allocated);
+    println!("FIRST_CACHE_METAL_BYTES baseline={allocated} candidate={}", model.metal_allocated_bytes());
+}

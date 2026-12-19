@@ -1,0 +1,5 @@
+# Reuse first-layer projections across plain requests
+
+The [plain paired pass](../../inference/src/sequences.rs) gained an opt-in [token cache](../../inference/src/first_projection.rs). A token determined the first recurrent layer's normalized input and four projections before any context entered the calculation. When both tokens were present, the pass restored their exact FP32 projection bits. Any miss ran the original projections for both requests and saved only missing rows. The cache reused 12,648,448 bytes of idle blocked-prefill storage. A new blocked prefill invalidated the entries before using that storage. The host allocated its index only when enabled.
+
+The [tests](../../inference/src/spec_q8_check.rs) exercised swaps, repeated IDs, cold entries, prefill reuse and the Metal allocation count. The isolated 41-pair test with 48 repeats per sample saved a median 206.8 µs on a two-token hit with 2.5 µs paired median absolute deviation. The miss path remained unresolved at the available sensitivity. The [setting](../../inference/README.md) stayed off by default pending full-run evidence.

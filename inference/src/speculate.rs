@@ -23,6 +23,7 @@ use crate::{
     attention_inputs::{KV_FP16_ENABLED, ROTARY_PAIRS},
     decode_workspace::Persistent,
     embedding,
+    first_projection,
     metal::{Encoder, Kernel, Slice, SpecLayout, SpecWidth},
     model_bindings::{Bindings, BoundMixer},
     output,
@@ -566,7 +567,7 @@ impl Scratch {
     pub(crate) fn encode_pass(&self, e: &mut impl Encoder, b: &Bindings, plan: &AttentionDispatch, start: usize,
         ids: &[u32], width: SpecWidth) -> io::Result<()>
     {
-        self.encode_lanes(e, b, plan, &[Lane { sequence: b.workspace.selected(), start, ids }], width, true)
+        self.encode_lanes(e, b, plan, &[Lane { sequence: b.workspace.selected(), start, ids }], width, true, None)
     }
 
     /// Encode one pass over several sequences' lanes, the lanes' IDs in
@@ -575,7 +576,7 @@ impl Scratch {
     /// lane's positions in its own sequence. With `archive`, each recurrent
     /// layer's QKV, alpha and beta are archived for a rollback.
     pub(crate) fn encode_lanes(&self, e: &mut impl Encoder, b: &Bindings, plan: &AttentionDispatch, lanes: &[Lane],
-        width: SpecWidth, archive: bool) -> io::Result<()>
+        width: SpecWidth, archive: bool, cached_first: Option<first_projection::Pair>) -> io::Result<()>
     {
         let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "Invalid speculative pass");
         let n: usize = lanes.iter().map(|l| l.ids.len()).sum();
@@ -594,16 +595,24 @@ impl Scratch {
         }
         e.buffer_barrier()?;
         let first = b.layers().first().ok_or_else(|| io::Error::other("Empty model"))?;
-        self.normalize(e, n, None, first.norm)?;
+        if !cached_first.is_some_and(first_projection::Pair::restores) {
+            self.normalize(e, n, None, first.norm)?;
+        }
         let mut r = 0;
         for (index, layer) in b.layers().iter().enumerate() {
             match &layer.mixer {
                 BoundMixer::Recurrent { weights: w, .. } => {
-                    for (tensor, plane, rows) in [(w.qkv, self.qkv, QKV), (w.z, self.z, HIDDEN),
-                        (w.alpha, self.alpha, RANK), (w.beta, self.beta, RANK)] {
-                        self.project(e, width, SpecLayout::RowBlocks, &[tensor], self.norm, plane, rows, HIDDEN)?;
+                    let cached = cached_first.filter(|_| index == 0);
+                    if !cached.is_some_and(first_projection::Pair::restores) {
+                        for (tensor, plane, rows) in [(w.qkv, self.qkv, QKV), (w.z, self.z, HIDDEN),
+                            (w.alpha, self.alpha, RANK), (w.beta, self.beta, RANK)] {
+                            self.project(e, width, SpecLayout::RowBlocks, &[tensor], self.norm, plane, rows, HIDDEN)?;
+                        }
+                        e.buffer_barrier()?;
                     }
-                    e.buffer_barrier()?;
+                    if let Some(pass) = cached {
+                        pass.encode(e, [self.qkv.slice, self.z.slice, self.alpha.slice, self.beta.slice])?;
+                    }
                     if archive {
                         copy(e, self.qkv.slice, self.archive_of(r), self.archive_bytes)?;
                         e.buffer_barrier()?;

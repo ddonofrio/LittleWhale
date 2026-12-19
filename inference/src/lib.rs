@@ -61,6 +61,9 @@ mod spec_q8;
 #[cfg(all(feature = "speculative", target_os = "macos", target_arch = "aarch64"))]
 pub mod speculate;
 
+#[cfg(all(feature = "speculative", target_os = "macos", target_arch = "aarch64"))]
+mod first_projection;
+
 // The MTP head: tensor reader, resident plan and acceptance statistic. Its
 // GPU half is `native_model::mtp`.
 #[cfg(feature = "mtp")]
