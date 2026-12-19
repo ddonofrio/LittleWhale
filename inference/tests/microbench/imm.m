@@ -8,6 +8,7 @@
 //   imm sweep R K       tile shapes of the int8 blocked kernel on one matrix shape
 //   imm time R K        the timing table for one matrix shape (rows R, columns K)
 //   imm focus [R K]     the verdict's few variants on one shape (default 12288 x 4096)
+//   imm fp32            FP32 unit rate and the scale stage again (gate shape)
 //   imm time2           the timing table for 12288 x 4096 then 4096 x 12288
 //
 // Timing: NMAT distinct synthetic matrices of R x K 8-bit values plus one half
@@ -119,7 +120,7 @@ static void build(Var *vs, int n) {
 
 typedef struct {
     uint32_t rows, k;
-    id<MTLBuffer> wq[8], wh[8];   // values (rows x k int8) then scales ([k/32][rows] half); FP16 copies
+    id<MTLBuffer> wq[8], wh[8], wf[8];   // values (rows x k int8) then scales ([k/32][rows] half); FP16 and FP32 copies
     id<MTLBuffer> x8, xh, xf32, xfac, y;
 } Set;
 
@@ -138,6 +139,12 @@ static void fill_set(Set *s, uint32_t rows, uint32_t k, int want_half) {
             const int8_t *q = s->wq[m].contents;
             for (size_t i = 0; i < values; i++) h[i] = (__fp16)(q[i] * 0.001f);
         }
+        if (want_half == 2) {   // FP32 weights too (four bytes per weight), for the FP32 unit's rate
+            s->wf[m] = [dev newBufferWithLength:values * 4 options:MTLResourceStorageModeShared];
+            float *f = s->wf[m].contents;
+            const int8_t *q = s->wq[m].contents;
+            for (size_t i = 0; i < values; i++) f[i] = q[i] * 0.001f;
+        }
     }
     s->x8 = [dev newBufferWithLength:(size_t)MAXCOLS * k options:MTLResourceStorageModeShared];
     s->xh = [dev newBufferWithLength:(size_t)MAXCOLS * k * 2 options:MTLResourceStorageModeShared];
@@ -151,6 +158,7 @@ static void fill_set(Set *s, uint32_t rows, uint32_t k, int want_half) {
 
 static double bytes_per_weight(const Var *v) {
     if (v->kind == RAW && v->tw == F16) return 2.0;
+    if (v->kind == RAW && v->tw == F32) return 4.0;
     return 34.0 / 32.0;   // values and Q8_0 scales, as the engine reads them
 }
 
@@ -170,7 +178,7 @@ static void encode(id<MTLComputeCommandEncoder> enc, const Var *v, Set *s, int m
         return;
     }
     ImmParams p = {s->rows, s->k, (uint32_t)v->cols, 0};
-    [enc setBuffer:(v->tw == F16 ? s->wh[m] : s->wq[m]) offset:0 atIndex:0];
+    [enc setBuffer:(v->tw == F16 ? s->wh[m] : v->tw == F32 ? s->wf[m] : s->wq[m]) offset:0 atIndex:0];
     [enc setBuffer:(v->tx == F16 ? s->xh : v->tx == F32 ? s->xf32 : s->x8) offset:0 atIndex:1];
     [enc setBuffer:s->y offset:0 atIndex:2];
     [enc setBytes:&p length:sizeof p atIndex:3];
@@ -467,6 +475,31 @@ static void mode_focus(uint32_t rows, uint32_t k) {
     report(vs, n, &s);
 }
 
+// The FP32 unit's rate and the scale stage again, on the FFN gate shape:
+// raw float x float (FP32 weights, four bytes each), raw and blocked
+// float x int8, blocked half x int8 and int8 x int8, at 8, 16 and 32 columns,
+// next to the float kernel and raw int8 as anchors between runs.
+static void mode_fp32(void) {
+    Set s; memset((void *)&s, 0, sizeof s);
+    fill_set(&s, 12288, 4096, 2);
+    Var vs[64]; int n = 0;
+    const int widths[] = {8, 16, 32};
+    for (int i = 0; i < 3; i++) vs[n++] = spec(widths[i]);
+    for (int i = 0; i < 3; i++) {
+        const int c = widths[i], tm = c == 8 ? 64 : 32;
+        vs[n++] = raw(I8, I8, I32, 64, tile_n(c), 4, c);
+        vs[n++] = raw(F32, F32, F32, 64, tile_n(c), 4, c);
+        vs[n++] = raw(F32, I8, F32, 64, tile_n(c), 4, c);
+        vs[n++] = blk(F32, I8, F32, tm, tile_n(c), 4, 32, 1, c);
+        vs[n++] = blk(F16, I8, F32, tm, tile_n(c), 4, 32, 1, c);
+        vs[n++] = blk(I8, I8, I32, tm, tile_n(c), 4, 32, 1, c);
+    }
+    build(vs, n);
+    printf("rows 12288, k 4096, %d matrices of 53.5 MB (8-bit values and scales; FP32 copies 201 MB)\n", NMAT);
+    measure(vs, n, &s);
+    report(vs, n, &s);
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         dev = MTLCreateSystemDefaultDevice();
@@ -479,9 +512,10 @@ int main(int argc, char **argv) {
         else if (!strcmp(m, "bits")) mode_bits();
         else if (!strcmp(m, "sweep") && argc > 3) mode_sweep(atoi(argv[2]), atoi(argv[3]));
         else if (!strcmp(m, "time") && argc > 3) mode_time(atoi(argv[2]), atoi(argv[3]), argc > 4 ? atoi(argv[4]) : 64, argc > 5 ? atoi(argv[5]) : 4);
+        else if (!strcmp(m, "fp32")) mode_fp32();
         else if (!strcmp(m, "focus")) mode_focus(argc > 3 ? atoi(argv[2]) : 12288, argc > 3 ? atoi(argv[3]) : 4096);
         else if (!strcmp(m, "time2")) { mode_time(12288, 4096, 64, 4); mode_time(4096, 12288, 64, 4); }
-        else { fprintf(stderr, "usage: imm types | check | bits | sweep R K | time R K [tile_rows simd_groups] | time2 | focus [R K]\n"); return 2; }
+        else { fprintf(stderr, "usage: imm types | check | bits | sweep R K | time R K [tile_rows simd_groups] | time2 | focus [R K] | fp32\n"); return 2; }
     }
     return 0;
 }

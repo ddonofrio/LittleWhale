@@ -65,6 +65,7 @@ kernel void imm_blocked(IMM_BLK_ARGS(TX, TW)) {
         op.run(A, B, P);
         device const half *wsb = ws + b * rows + row0;
         device const float *xfb = xf + b * cols + col0;
+        #pragma unroll
         for (int i = 0; i < cap; ++i) {
             if (!P.is_valid_element(i)) continue;
             const auto id = P.get_multidimensional_index(i);

@@ -4,7 +4,7 @@
 # lock, after checking that the machine is quiet. Output goes to stdout and to
 # .build/lwie/microbench/imm-<args>.log under the worktree root.
 #
-#   inference/tests/microbench/imm_run.sh types | check | bits | sweep R K | time R K [tile_rows simd_groups] | time2 | focus [R K]
+#   inference/tests/microbench/imm_run.sh types | check | bits | sweep R K | time R K [tile_rows simd_groups] | time2 | focus [R K] | fp32
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
