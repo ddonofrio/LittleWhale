@@ -419,3 +419,32 @@ fn plain_pairs_reuse_layer_zero_outputs_and_survive_prefill_reuse() {
     assert_eq!(model.metal_allocated_bytes(), allocated);
     println!("FIRST_CACHE_METAL_BYTES baseline={allocated} candidate={}", model.metal_allocated_bytes());
 }
+
+#[test]
+#[ignore = "requires OmniCoder on Metal and exclusive machine access"]
+fn fused_plain_gate_projections_preserve_alpha_and_beta_bits() {
+    let mut rig = Rig::load();
+    let gates: Vec<_> = rig.model.bindings.layers().iter().filter_map(|layer| match &layer.mixer {
+        BoundMixer::Recurrent { weights, .. } => Some((weights.alpha, weights.beta)),
+        _ => None,
+    }).collect();
+    let shape = Projection { layout: SpecLayout::RowBlocks, width: SpecWidth::Two, rows: 32,
+        columns: 4096, x_stride: 4096, y_stride: 64 };
+    for (seed, amplitude) in [(0x1245, 0.05), (0x4213, 2.0), (0x6528, 30.0)] {
+        rig.fill_inputs(seed, amplitude);
+        for (i, &(alpha, beta)) in gates.iter().enumerate() {
+            rig.time(|e| {
+                shape.encode(e, &[alpha], rig.at(X_AT), rig.at(REF_AT))?;
+                shape.encode(e, &[beta], rig.at(X_AT), rig.at(REF_AT + 4096))?;
+                Ok(())
+            });
+            rig.bytes(Y_AT, 8192).fill(0x7f);
+            rig.time(|e| e.dispatch(Kernel::SpecRankPair, 64, 32,
+                &[alpha, beta, rig.at(X_AT), rig.at(Y_AT), rig.at(Y_AT + 4096)], Some((5, &shape.params_bytes()))));
+            for offset in [0, 256, 4096, 4352] {
+                let expected = rig.bytes(REF_AT + offset, 128).to_vec();
+                assert_eq!(rig.bytes(Y_AT + offset, 128), expected, "Recurrent layer {i}, offset {offset}");
+            }
+        }
+    }
+}

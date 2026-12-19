@@ -354,6 +354,10 @@ rotary preparation, K/V write and attention of each layer once per sequence
 on its own state. Each sequence's tokens, logits and state are those of a
 plain step of that sequence alone, bit for bit.
 
+In a two-request plain step, [one grid](src/spec_q8.metal) projects the
+recurrent alpha and beta gates for both requests. Each output row keeps
+the same FP32 operations in the same order.
+
 Set `LWIE_FIRST_PROJECTION_CACHE=1` to try reusing the recurrent layer's
 first projections during plain paired generation after blocked prefill.
 The cache holds up to 256 tokens in the existing prefill scratch and stops

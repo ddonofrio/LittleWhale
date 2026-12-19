@@ -604,9 +604,17 @@ impl Scratch {
                 BoundMixer::Recurrent { weights: w, .. } => {
                     let cached = cached_first.filter(|_| index == 0);
                     if !cached.is_some_and(first_projection::Pair::restores) {
-                        for (tensor, plane, rows) in [(w.qkv, self.qkv, QKV), (w.z, self.z, HIDDEN),
-                            (w.alpha, self.alpha, RANK), (w.beta, self.beta, RANK)] {
+                        for (tensor, plane, rows) in [(w.qkv, self.qkv, QKV), (w.z, self.z, HIDDEN)] {
                             self.project(e, width, SpecLayout::RowBlocks, &[tensor], self.norm, plane, rows, HIDDEN)?;
+                        }
+                        if width == SpecWidth::Two && lanes.len() == 2 && !archive {
+                            let p = params([RANK as u32, HIDDEN as u32 / 32, self.norm.stride as u32, self.alpha.stride as u32]);
+                            e.dispatch(Kernel::SpecRankPair, (2 * RANK) as u32, 32,
+                                &[w.alpha, w.beta, self.norm.slice, self.alpha.slice, self.beta.slice], Some((5, &p[..16])))?;
+                        } else {
+                            for (tensor, plane) in [(w.alpha, self.alpha), (w.beta, self.beta)] {
+                                self.project(e, width, SpecLayout::RowBlocks, &[tensor], self.norm, plane, RANK, HIDDEN)?;
+                            }
                         }
                         e.buffer_barrier()?;
                     }

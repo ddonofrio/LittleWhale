@@ -167,6 +167,8 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_first_load", include_str!("first_projection.metal"), 128),
     #[cfg(feature = "speculative")]
     ("lwie_first_store", "", 128),
+    #[cfg(feature = "speculative")]
+    ("lwie_spec_rank_pair", "", 32),
 
     // The MTP head: an embedding whose token ID is on the GPU, a row copy.
     #[cfg(feature = "mtp")]
@@ -193,7 +195,7 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
 
 /// Pipelines of the appended groups, in table order.
 const CHUNKED_PIPELINES: usize = if cfg!(feature = "attention-chunked") { 6 } else { 0 };
-const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 19 } else { 0 };
+const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 20 } else { 0 };
 const MTP_PIPELINES: usize = if cfg!(feature = "mtp") { 4 } else { 0 };
 const SAMPLE_PIPELINES: usize = if cfg!(feature = "sampling") { 5 } else { 0 };
 /// The table up to the appended groups, which the older offsets count from.
@@ -322,6 +324,8 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::Spec(layout, width) => SPEC_PIPELINE_BASE + layout.index() * 4 + width.index(),
         #[cfg(feature = "speculative")]
         Kernel::SpecCopy => SPEC_PIPELINE_BASE + 16,
+        #[cfg(feature = "speculative")]
+        Kernel::SpecRankPair => SPEC_PIPELINE_BASE + 19,
         #[cfg(feature = "speculative")]
         Kernel::FirstProjectionLoad => SPEC_PIPELINE_BASE + 17,
         #[cfg(feature = "speculative")]
@@ -475,6 +479,8 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         Kernel::Spec(layout, width) => metal::SPEC_ENTRIES[layout.index()][width.index()],
         #[cfg(feature = "speculative")]
         Kernel::SpecCopy => "lwie_spec_copy",
+        #[cfg(feature = "speculative")]
+        Kernel::SpecRankPair => "lwie_spec_rank_pair",
         #[cfg(feature = "speculative")]
         Kernel::FirstProjectionLoad => "lwie_first_load",
         #[cfg(feature = "speculative")]
@@ -833,7 +839,7 @@ mod pipeline_table {
         all.extend([Kernel::AttentionChunks, Kernel::AttentionChunksF16, Kernel::AttentionMerge,
             Kernel::AttentionChunksSplit, Kernel::AttentionChunksSplitF16, Kernel::AttentionMergeSplit]);
         #[cfg(feature = "speculative")]
-        all.extend([Kernel::SpecCopy, Kernel::FirstProjectionLoad, Kernel::FirstProjectionStore]);
+        all.extend([Kernel::SpecCopy, Kernel::SpecRankPair, Kernel::FirstProjectionLoad, Kernel::FirstProjectionStore]);
         #[cfg(feature = "speculative")]
         for layout in crate::metal::SpecLayout::ALL {
             for width in crate::metal::SpecWidth::ALL {

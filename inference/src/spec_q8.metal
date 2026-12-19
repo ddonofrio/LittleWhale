@@ -239,3 +239,16 @@ kernel void lwie_spec_copy(device const uint4 *src [[buffer(0)]], device uint4 *
     constant uint &count [[buffer(2)]], uint i [[thread_position_in_grid]]) {
     if (i < count) dst[i] = src[i];
 }
+
+// One SIMD32 owns one row of either rank-32 recurrent gate projection.
+// A single grid gives both width-two projections 64 groups to schedule.
+kernel void lwie_spec_rank_pair(device const uchar *alpha [[buffer(0)]], device const uchar *beta [[buffer(1)]],
+    device const float *x [[buffer(2)]], device float *alpha_out [[buffer(3)]], device float *beta_out [[buffer(4)]],
+    constant LwieSpecParams &p [[buffer(5)]], uint group [[threadgroup_position_in_grid]],
+    uint lane [[thread_index_in_simdgroup]]) {
+    const uint row = group >> 1;
+    const bool is_beta = (group & 1) != 0;
+    const LwieSpecRowBlocks weights { is_beta ? beta : alpha, row, p.blocks };
+    const auto sums = lwie_spec_core<2, 1, 0>(weights, x, p, lane);
+    lwie_spec_store<2, 1>(sums, is_beta ? beta_out : alpha_out, p, row, lane);
+}
