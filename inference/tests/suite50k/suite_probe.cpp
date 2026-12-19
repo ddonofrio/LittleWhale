@@ -353,7 +353,21 @@ static llama_token sample_row(Sampler & smp, const std::vector<float> & row) {
     return id;
 }
 
-static json generate(Engine & e, std::vector<Seq *> seqs, const json & setting, int n_predict) {
+// The k highest logits of a row, highest first, as [id, logit] pairs.
+static json top_logits(const float * row, int n_vocab, int k) {
+    std::vector<llama_token> ids(n_vocab);
+    for (int t = 0; t < n_vocab; ++t) ids[t] = t;
+    std::partial_sort(ids.begin(), ids.begin() + k, ids.end(),
+                      [&](llama_token a, llama_token b) { return row[a] > row[b] || (row[a] == row[b] && a < b); });
+    json out = json::array();
+    for (int j = 0; j < k; ++j) out.push_back({ids[j], row[ids[j]]});
+    return out;
+}
+
+// watch (optional): {"seq": S, "first": I, "last": J, "k": K} records the K highest logits of the row from
+// which sequence S's generated token of index I..J is chosen (index 0 is the token from the kept row).
+static json generate(Engine & e, std::vector<Seq *> seqs, const json & setting, int n_predict,
+                     const json & watch = json()) {
     e.clear();
     for (Seq * s : seqs) {
         if (llama_state_seq_set_data(e.ctx, s->state.data(), s->state.size(), s->id) == 0)
@@ -372,7 +386,17 @@ static json generate(Engine & e, std::vector<Seq *> seqs, const json & setting, 
         }
     }
     std::vector<std::vector<llama_token>> out(n);
-    for (size_t i = 0; i < n; ++i) out[i].push_back(sample_row(smp[i], seqs[i]->logits));
+    json watched = json::array();
+    auto watching = [&](size_t i) {
+        const int index = (int) out[i].size();
+        return !watch.is_null() && seqs[i]->id == watch.at("seq").get<int>() && index >= watch.at("first").get<int>()
+               && index <= watch.at("last").get<int>();
+    };
+    for (size_t i = 0; i < n; ++i) {
+        if (watching(i)) watched.push_back({{"index", 0}, {"top", top_logits(seqs[i]->logits.data(), e.n_vocab,
+                                                                             watch.at("k"))}});
+        out[i].push_back(sample_row(smp[i], seqs[i]->logits));
+    }
     if (!greedy) for (auto & s : smp) llama_perf_sampler_reset(common_sampler_get(s.smpl));
     llama_batch batch = llama_batch_init((int) n, 0, 1);
     std::vector<double> step_ms;  // cumulative wall time after each step, from the first token
@@ -401,6 +425,10 @@ static json generate(Engine & e, std::vector<Seq *> seqs, const json & setting, 
                 common_sampler_accept(smp[i].smpl, id, true);
             }
             smp[i].ms += ms_between(s0, Clock::now());
+            if (watching(i)) {  // outside the sampler timer, inside sample_ms: a run that watches is not a speed run
+                watched.push_back({{"index", out[i].size()}, {"chosen", id},
+                                   {"top", top_logits(llama_get_logits_ith(e.ctx, (int) i), e.n_vocab, watch.at("k"))}});
+            }
             out[i].push_back(id);
         }
         const auto t2 = Clock::now();
@@ -411,6 +439,7 @@ static json generate(Engine & e, std::vector<Seq *> seqs, const json & setting, 
     llama_batch_free(batch);
     json r = {{"seqs", json::array()}, {"step_ms", step_ms}, {"decode_ms", decode_ms}, {"sample_ms", sample_ms},
               {"perf", e.perf()}};
+    if (!watch.is_null()) r["watched"] = watched;
     for (size_t i = 0; i < n; ++i) {
         json s = {{"seq", seqs[i]->id}, {"ids", out[i]}, {"sampler_wall_ms", smp[i].ms}};
         if (smp[i].smpl) {
@@ -444,7 +473,7 @@ static int run_generate(const char * model_path, const char * config_path) {
         else if (kind == "alone-a") seqs = {&a};
         else if (kind == "alone-b") seqs = {&b};
         else throw std::runtime_error("unknown run " + kind);
-        json r = generate(e, seqs, cfg.at("setting"), n_predict);
+        json r = generate(e, seqs, cfg.at("setting"), n_predict, cfg.value("watch", json()));
         r["kind"] = kind;
         r["rep"] = run.at("rep");
         std::cerr << "RUN " << kind << " rep=" << run.at("rep") << " ms=" << r["step_ms"].back() << std::endl;

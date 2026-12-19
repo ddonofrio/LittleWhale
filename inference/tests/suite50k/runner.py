@@ -258,6 +258,8 @@ def cmd_generate(args):
                   n_prompt_b=b["n_ids"], n_predict=args.n_predict, setting=setting,
                   runs=rotated(args.runs.split(","), args.reps),
                   out=str(case_dir / f"generate-{args.setting}{args.suffix}.json"))
+    if args.watch:
+        config["watch"] = json.loads(args.watch)
     path = case_dir / f"generate-{args.setting}{args.suffix}.config.json"
     path.write_text(json.dumps(config, indent=1) + "\n")
     log = case_dir / f"generate-{args.setting}{args.suffix}.log"
@@ -469,6 +471,7 @@ def main():
     p.add_argument("--reps", type=int, default=3)
     p.add_argument("--n-predict", type=int, default=suite.N_PREDICT)
     p.add_argument("--suffix", default="")
+    p.add_argument("--watch", help='JSON {"seq", "first", "last", "k"}: record the top k logits at those indices')
     p.add_argument("--engine", choices=ENGINES, default="llama")
     p = sub.add_parser("server")
     p.add_argument("--scale", choices=suite.SCALES, default="full")

@@ -28,7 +28,7 @@ The prompt is the template's rendering of one user message, tokenized the way ll
 
 ## The fixed reference
 
-[`reference/reference.json`](reference/reference.json) holds the reference engine's figures of 2026-12-19 for the three tests in both settings, as `runner.py summarize` wrote them, with this machine's paths reduced to file names. [`reference/greedy-ids.json`](reference/greedy-ids.json) holds its plain greedy token IDs, 1,024 per request, with the SHA-1 of each prompt's ID file: an engine is exact under the contest's rule when it returns those IDs for those prompts. Later comparisons use these files; rerun the reference only to add a case.
+[`reference/reference.json`](reference/reference.json) holds the reference engine's figures of 2026-12-19 for the three tests in both settings, as `runner.py summarize` wrote them, with this machine's paths reduced to file names. [`reference/greedy-ids.json`](reference/greedy-ids.json) holds its plain greedy token IDs, 1,024 per request, with the SHA-1 of each prompt's ID file: an engine is exact under the contest's rule when it returns those IDs for those prompts. Later comparisons use these files; rerun the reference only to add a case. One reference token is a tie: at index 570 of `prose` request B the reference engine's own logits for 39277 (its choice) and 2640 differ by 0.0007, against 0.13 or more at every neighbouring index, so an engine that returns 2640 there departs on a coin toss and not on an error. The reference engine's own speculative server returns 2640 at that index; `runner.py generate --watch` prints the top logits at chosen indices to check such a case.
 
 ## Running LWIE as the second engine
 
