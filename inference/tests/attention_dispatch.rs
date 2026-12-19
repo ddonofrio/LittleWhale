@@ -169,3 +169,20 @@ fn chunked_rows_launch_every_row_chunk_and_head_of_the_block() {
     }
     assert!(log.0.is_empty());
 }
+
+#[test]
+fn prefill_attention_choice_parses_and_starts_the_block_products_at_its_threshold() {
+    use lwie::attention_dispatch::PrefillAttention;
+    use std::num::NonZeroU32;
+    assert_eq!("query".parse::<PrefillAttention>().unwrap(), PrefillAttention::Query);
+    assert_eq!("block".parse::<PrefillAttention>().unwrap(), PrefillAttention::Block);
+    assert_eq!("auto".parse::<PrefillAttention>().unwrap(), PrefillAttention::default());
+    assert_eq!("auto:500".parse::<PrefillAttention>().unwrap(), PrefillAttention::Auto(NonZeroU32::new(500).unwrap()));
+    for bad in ["", "auto:0", "auto:", "Block", "on"] {
+        assert!(bad.parse::<PrefillAttention>().is_err(), "{bad}");
+    }
+    let auto = PrefillAttention::default();
+    assert!(!auto.block(PrefillAttention::DEFAULT_THRESHOLD - 1));
+    assert!(auto.block(PrefillAttention::DEFAULT_THRESHOLD));
+    assert!(PrefillAttention::Block.block(1) && !PrefillAttention::Query.block(u32::MAX));
+}

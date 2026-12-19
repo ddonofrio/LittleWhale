@@ -202,6 +202,25 @@ This explicit option requires Metal TensorOps and up to 120 MiB of
 temporary projection buffers in addition to the hybrid workspace. See the
 [measured comparison](../.agents/notes/2026-12-18-lwie-prefill-fp16.md).
 
+The FP16 route also computes the prompt's attention as block products
+([kernel](src/prefill_attention_block.metal)). A threadgroup takes eight
+positions of a block and the four query heads of one K/V head, reads each
+chunk of 64 cached keys and values once for those 32 query rows, and runs
+the scores and the weighted value sum as two TensorOps products with a
+row softmax between them. The queries and the softmax weights are rounded
+to FP16, the cache is read as stored, and both products accumulate in FP32.
+A later key of the same block gets weight 0 exactly, and keys past a
+threadgroup's last position are never read. `LWIE_PREFILL_ATTENTION`
+selects it: `auto` (the default) uses it for blocks whose last position
+sees at least 64 keys, where one launch of each costs the same, `auto:N`
+from N keys, `block` always, and `query` never. `hybrid` and `blocked` always keep the per-query
+kernels. The fixture
+[prefill_attention_block_metal.swift](tests/prefill_attention_block_metal.swift)
+checks it against Float64 and against later slots, and
+[prefill_attention_block_timing_metal.swift](tests/prefill_attention_block_timing_metal.swift)
+times one launch against today's kernel. See the
+[block attention measurements](../.agents/notes/2026-12-19-lwie-prefill-block-attention.md).
+
 ## Speculative step: proposers and the acceptance simulator
 
 The `speculative` feature holds the pure-Rust half of an exact speculative

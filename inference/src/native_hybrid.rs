@@ -31,6 +31,31 @@ struct HybridEncoder<'a> {
     interleaved_pack: bool,
     #[cfg(feature="prefill-fp16")]
     half_slots: Option<(Slice,Slice)>,
+    #[cfg(feature="prefill-fp16")]
+    attention: crate::attention_dispatch::PrefillAttention,
+}
+
+/// The block-product launch that replaces a per-query prefill attention
+/// launch of the FP16 prefill, or `None` to keep it. The per-query kernels
+/// take one position (four threadgroups) or, paired, two positions (two
+/// threadgroups) per K/V head, and the block's first position at buffer 4.
+#[cfg(feature="prefill-fp16")]
+fn block_attention(choice:crate::attention_dispatch::PrefillAttention,kernel:Kernel,groups:u32,
+                   inline:Option<(usize,&[u8])>)->Option<(Kernel,u32,[u8;8])> {
+    let (block,per_position)=match kernel {
+        Kernel::PrefillAttention=>(Kernel::PrefillAttentionBlock,4),
+        Kernel::PrefillAttentionHalf=>(Kernel::PrefillAttentionBlockHalf,4),
+        Kernel::PrefillAttentionPair=>(Kernel::PrefillAttentionBlock,2),
+        Kernel::PrefillAttentionPairHalf=>(Kernel::PrefillAttentionBlockHalf,2),
+        _=>return None,
+    };
+    let Some((4,p))=inline else {return None};
+    let (first,n)=(word(p,0),groups/per_position);
+    if n==0 || !choice.block(first+n) {return None;}
+    let mut params=[0u8;8];
+    params[..4].copy_from_slice(&first.to_le_bytes());
+    params[4..].copy_from_slice(&n.to_le_bytes());
+    Some((block,4*n.div_ceil(crate::metal::PREFILL_ATTENTION_BLOCK_ROWS),params))
 }
 
 fn percent(m: u32, k: u32, n: u32) -> u32 {
@@ -155,6 +180,12 @@ impl Encoder for HybridEncoder<'_> {
             }
         }
         #[cfg(feature="prefill-fp16")]
+        if self.half_slots.is_some() {
+            if let Some((block,groups,params))=block_attention(self.attention,kernel,groups,inline) {
+                return self.encoder()?.dispatch(block,groups,threads,bindings,Some((4,&params)));
+            }
+        }
+        #[cfg(feature="prefill-fp16")]
         if self.half_slots.is_some() && kernel==Kernel::PrefillDeltaStep && groups==1024 && threads==128 {
             if let Some((4,p))=inline {
                 let width=word(p,0);
@@ -237,6 +268,8 @@ pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]
         weight:None,dense,
         #[cfg(feature="prefill-fp16")]
         half_slots,
+        #[cfg(feature="prefill-fp16")]
+        attention:model.prefill_attention,
         interleaved_pack:false,
     };
     let plan=&model.blocked_prefill.as_ref().ok_or_else(||io::Error::other("No blocked prefill plan"))?.plan;
@@ -254,4 +287,42 @@ pub(super) fn execute(model:&NativeModel,tokens:&[u32],end:usize,dense:&mut[f32]
         feed_after(&mut encoder,&model.bindings,head,base)?;
     }
     encoder.pending.take().ok_or_else(||io::Error::other("Missing hybrid command"))?.finish()
+}
+
+#[cfg(all(test,feature="prefill-fp16"))]
+mod block_attention_tests {
+    use super::*;
+    use crate::attention_dispatch::PrefillAttention;
+
+    fn first(position:u32)->[u8;4] { position.to_le_bytes() }
+
+    #[test]
+    fn every_per_query_launch_becomes_one_block_launch_of_the_same_cache_precision() {
+        let p=first(3000);
+        for (kernel,groups,block) in [
+            (Kernel::PrefillAttention,4*17,Kernel::PrefillAttentionBlock),
+            (Kernel::PrefillAttentionHalf,4*17,Kernel::PrefillAttentionBlockHalf),
+            (Kernel::PrefillAttentionPair,2*512,Kernel::PrefillAttentionBlock),
+            (Kernel::PrefillAttentionPairHalf,2*1024,Kernel::PrefillAttentionBlockHalf),
+        ] {
+            let n=groups/if matches!(kernel,Kernel::PrefillAttention|Kernel::PrefillAttentionHalf) {4} else {2};
+            let (got,launch,params)=block_attention(PrefillAttention::Block,kernel,groups,Some((4,&p))).unwrap();
+            assert_eq!(got,block);
+            assert_eq!(launch,4*n.div_ceil(crate::metal::PREFILL_ATTENTION_BLOCK_ROWS));
+            assert_eq!(params[..4],p);
+            assert_eq!(u32::from_le_bytes(params[4..].try_into().unwrap()),n);
+        }
+    }
+
+    #[test]
+    fn the_choice_and_the_threshold_keep_the_per_query_kernels() {
+        let p=first(100);
+        assert!(block_attention(PrefillAttention::Query,Kernel::PrefillAttentionHalf,64,Some((4,&p))).is_none());
+        let at=|t:u32| PrefillAttention::Auto(std::num::NonZeroU32::new(t).unwrap());
+        // 100 cached keys before a block of 16 positions: its last sees 116.
+        assert!(block_attention(at(116),Kernel::PrefillAttentionHalf,64,Some((4,&p))).is_some());
+        assert!(block_attention(at(117),Kernel::PrefillAttentionHalf,64,Some((4,&p))).is_none());
+        assert!(block_attention(PrefillAttention::Block,Kernel::PrefillTile,64,Some((4,&p))).is_none());
+        assert!(block_attention(PrefillAttention::Block,Kernel::PrefillAttentionHalf,64,None).is_none());
+    }
 }

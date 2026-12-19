@@ -79,6 +79,12 @@ pub const ATTENTION_CHUNK: u32 = 64;
 /// Floats per chunk partial: 256 unnormalized outputs, maximum, sum, padding.
 pub const ATTENTION_RECORD_FLOATS: usize = 260;
 
+/// The FP16 prefill's block attention: positions per threadgroup (each with
+/// the four query heads of one K/V head) and keys per chunk. The Metal source
+/// receives them as `LWIE_PREFILL_ATTENTION_BLOCK_ROWS` and `_KEYS`.
+pub const PREFILL_ATTENTION_BLOCK_ROWS: u32 = 8;
+pub const PREFILL_ATTENTION_BLOCK_KEYS: u32 = 64;
+
 pub const ATTENTION_INPUTS_SOURCE: &str = include_str!("attention_inputs.metal");
 pub const ATTENTION_INPUTS_ENTRY: &str = "lwie_attention_inputs";
 pub const ATTENTION_INPUTS_THREADGROUPS: u32 = 20;
@@ -138,6 +144,10 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     PrefillHalfInput,
     #[cfg(feature="prefill-fp16")]
     PrefillHalfDeltaTwo,
+    #[cfg(feature="prefill-fp16")]
+    PrefillAttentionBlock,
+    #[cfg(feature="prefill-fp16")]
+    PrefillAttentionBlockHalf,
     #[cfg(feature="prefill-blocked")]
     PrefillAttentionPair,
     #[cfg(feature="prefill-blocked")]

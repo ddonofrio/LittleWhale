@@ -91,6 +91,56 @@ impl std::str::FromStr for AttentionPath {
     }
 }
 
+/// Select the FP16 prefill's attention, by the number of keys the block's
+/// last position sees. `Query` runs today's kernels, where each query walks
+/// its whole prefix; `Block` computes a block of positions as two matrix
+/// products per chunk of keys, with FP16 operands and FP32 accumulation.
+/// The strict prefill modes always run `Query`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PrefillAttention {
+    Query,
+    Block,
+    Auto(std::num::NonZeroU32),
+}
+
+impl PrefillAttention {
+    /// Keys from which `Auto` takes the block products: one launch of each
+    /// costs the same at 64 keys, and the per-query kernels win below.
+    pub const DEFAULT_THRESHOLD: u32 = 64;
+
+    pub fn auto() -> Self {
+        Self::Auto(std::num::NonZeroU32::new(Self::DEFAULT_THRESHOLD).unwrap())
+    }
+
+    /// Whether a block whose last position sees `keys` keys runs the block products.
+    pub fn block(self, keys: u32) -> bool {
+        match self {
+            Self::Query => false,
+            Self::Block => true,
+            Self::Auto(threshold) => keys >= threshold.get(),
+        }
+    }
+}
+
+impl Default for PrefillAttention {
+    fn default() -> Self { Self::auto() }
+}
+
+impl std::str::FromStr for PrefillAttention {
+    type Err = io::Error;
+
+    fn from_str(value: &str) -> io::Result<Self> {
+        match value {
+            "query" => Ok(Self::Query),
+            "block" => Ok(Self::Block),
+            "auto" => Ok(Self::auto()),
+            _ => value.strip_prefix("auto:").and_then(|n| n.parse().ok()).map(Self::Auto)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,
+                    "LWIE_PREFILL_ATTENTION must be query, block, auto, or auto:<positive key count>")),
+        }
+    }
+}
+
 /// Chunks covering `tokens` visible positions; chunk c starts at ATTENTION_CHUNK * c.
 pub const fn attention_chunks(tokens: u32) -> u32 {
     tokens.div_ceil(ATTENTION_CHUNK)

@@ -249,7 +249,8 @@ fn pipeline_index(kernel: Kernel) -> usize {
         #[cfg(feature="prefill-blocked")]
         Kernel::PrefillCacheLive => BASE_LEN-1,
         #[cfg(feature="prefill-fp16")]
-        Kernel::PrefillHalfWeight | Kernel::PrefillHalfProjection | Kernel::PrefillHalfInput | Kernel::PrefillHalfTile64 | Kernel::PrefillHalfTile128x32 | Kernel::PrefillHalfDeltaTwo =>
+        Kernel::PrefillHalfWeight | Kernel::PrefillHalfProjection | Kernel::PrefillHalfInput | Kernel::PrefillHalfTile64 | Kernel::PrefillHalfTile128x32 | Kernel::PrefillHalfDeltaTwo
+            | Kernel::PrefillAttentionBlock | Kernel::PrefillAttentionBlockHalf =>
             unreachable!("FP16 prefill uses a separate Metal library"),
         #[cfg(feature = "vocab-prune")]
         Kernel::VocabNorm => VOCAB_PIPELINE_BASE,
@@ -370,6 +371,10 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         Kernel::PrefillHalfTile128x32 => "lwie_prefill_half_tile128x32",
         #[cfg(feature = "prefill-fp16")]
         Kernel::PrefillHalfDeltaTwo => "lwie_prefill_half_delta_two",
+        #[cfg(feature = "prefill-fp16")]
+        Kernel::PrefillAttentionBlock => "lwie_prefill_attention_block",
+        #[cfg(feature = "prefill-fp16")]
+        Kernel::PrefillAttentionBlockHalf => "lwie_prefill_attention_block_half",
         #[cfg(feature = "vocab-prune")]
         Kernel::VocabNorm => "lwie_vocab_norm",
         #[cfg(feature = "vocab-prune")]
@@ -423,10 +428,18 @@ impl Drop for OwnedMetal {
     }
 }
 
+/// The kernels of the FP16 prefill's TensorOps library, with their threadgroup widths.
+#[cfg(feature="prefill-fp16")]
+const HALF_ENTRIES: [(Kernel,u32);8] = [
+    (Kernel::PrefillHalfWeight,128), (Kernel::PrefillHalfProjection,128), (Kernel::PrefillHalfInput,128),
+    (Kernel::PrefillHalfTile64,64), (Kernel::PrefillHalfTile128x32,128), (Kernel::PrefillHalfDeltaTwo,128),
+    (Kernel::PrefillAttentionBlock,128), (Kernel::PrefillAttentionBlockHalf,128),
+];
+
 pub(crate) struct Pipelines {
     states: [OwnedMetal; PIPELINE_SPECS.len()],
     #[cfg(feature="prefill-fp16")]
-    half: Option<[OwnedMetal;6]>,
+    half: Option<[OwnedMetal;HALF_ENTRIES.len()]>,
     #[cfg(feature="prefill-fp16")]
     half_checked:bool,
 }
@@ -485,17 +498,20 @@ impl Pipelines {
     }
 
     #[cfg(feature="prefill-fp16")]
-    unsafe fn compile_half(device: *const c_void) -> Option<[OwnedMetal;6]> {
+    unsafe fn compile_half(device: *const c_void) -> Option<[OwnedMetal;HALF_ENTRIES.len()]> {
         // Metal TensorOps is optional. Do not make the baseline library
         // depend on these headers, even when this Cargo feature is enabled.
-        let source=include_str!("prefill_half.metal");
+        let source=format!("#define LWIE_PREFILL_ATTENTION_BLOCK_ROWS {}\n#define LWIE_PREFILL_ATTENTION_BLOCK_KEYS {}\n{}\n{}",
+            metal::PREFILL_ATTENTION_BLOCK_ROWS,metal::PREFILL_ATTENTION_BLOCK_KEYS,
+            include_str!("prefill_half.metal"),include_str!("prefill_attention_block.metal"));
         let mut error=[0u8;1024];
         let lib=OwnedMetal(unsafe {lwie_metal_library(device,source.as_ptr(),source.len(),error.as_mut_ptr(),error.len())});
         if lib.0.is_null() {return None;}
         let mut result=std::array::from_fn(|_|OwnedMetal(ptr::null()));
-        for (i,name) in ["lwie_prefill_half_weight","lwie_prefill_half_projection","lwie_prefill_half_input","lwie_prefill_half_tile64","lwie_prefill_half_tile128x32","lwie_prefill_half_delta_two"].iter().enumerate() {
+        for (i,&(kernel,threads)) in HALF_ENTRIES.iter().enumerate() {
+            let name=entry(kernel);
             let pipeline=OwnedMetal(unsafe {
-                lwie_metal_pipeline(device,lib.0,name.as_ptr(),name.len(),if i==3 {64} else {128},error.as_mut_ptr(),error.len())
+                lwie_metal_pipeline(device,lib.0,name.as_ptr(),name.len(),threads,error.as_mut_ptr(),error.len())
             });
             if pipeline.0.is_null() {return None;}
             result[i]=pipeline;
@@ -516,15 +532,9 @@ impl Pipelines {
 
     fn get(&self, kernel: Kernel) -> *const c_void {
         #[cfg(feature="prefill-fp16")]
-        if let Some(i)=match kernel {
-            Kernel::PrefillHalfWeight=>Some(0),
-            Kernel::PrefillHalfProjection=>Some(1),
-            Kernel::PrefillHalfInput=>Some(2),
-            Kernel::PrefillHalfTile64=>Some(3),
-            Kernel::PrefillHalfTile128x32=>Some(4),
-            Kernel::PrefillHalfDeltaTwo=>Some(5),
-            _=>None,
-        } {return self.half.as_ref().map_or(ptr::null(),|p|p[i].0);}
+        if let Some(i)=HALF_ENTRIES.iter().position(|&(k,_)|k==kernel) {
+            return self.half.as_ref().map_or(ptr::null(),|p|p[i].0);
+        }
         self.states[pipeline_index(kernel)].0
     }
 }

@@ -67,6 +67,8 @@ struct Speculation {
 pub struct NativeModel {
     #[cfg(feature="prefill-fp16")]
     half_prefill:bool,
+    #[cfg(feature="prefill-fp16")]
+    prefill_attention:crate::attention_dispatch::PrefillAttention,
     #[cfg(feature="prefill-hybrid")]
     hybrid_enabled: bool,
     #[cfg(feature="prefill-hybrid")]
@@ -166,6 +168,8 @@ impl NativeModel {
         let mut model = Self {
             #[cfg(feature="prefill-fp16")]
             half_prefill:false,
+            #[cfg(feature="prefill-fp16")]
+            prefill_attention:crate::attention_dispatch::PrefillAttention::default(),
             #[cfg(feature="prefill-hybrid")]
             hybrid_enabled: false,
             #[cfg(feature="prefill-hybrid")]
@@ -385,6 +389,13 @@ impl NativeModel {
             self.half_prefill=enabled;
         }
         Ok(())
+    }
+
+    /// Choose the FP16 prefill's attention for later prompts: today's
+    /// per-query kernels or the block products. The strict modes ignore it.
+    #[cfg(feature="prefill-fp16")]
+    pub fn set_prefill_attention(&mut self,choice:crate::attention_dispatch::PrefillAttention) {
+        self.prefill_attention=choice;
     }
 
     #[cfg(feature = "prefill-blocked")]
@@ -1454,6 +1465,100 @@ mod fp16_prefill_checks {
         }
         model.set_fp16_prefill(false).unwrap();
         assert!(!model.half_prefill);
+    }
+
+    /// The largest and the root-mean-square difference of two value lists.
+    fn apart(a:&[f32],b:&[f32])->(f32,f64) {
+        let mut squared=0.0f64;
+        let mut max=0.0f32;
+        for (x,y) in a.iter().zip(b) {
+            let d=(x-y).abs();
+            assert!(d.is_finite(),"non-finite difference");
+            squared+=f64::from(d).powi(2);
+            max=max.max(d);
+        }
+        (max,(squared/a.len().max(1) as f64).sqrt())
+    }
+
+    fn floats(bytes:&[u8],half:bool)->Vec<f32> {
+        if !half { return bytes.chunks_exact(4).map(|p|f32::from_le_bytes(p.try_into().unwrap())).collect(); }
+        bytes.chunks_exact(2).map(|p| {
+            let h=u16::from_le_bytes(p.try_into().unwrap());
+            let (sign,exp,frac)=(u32::from(h>>15),u32::from((h>>10)&31),u32::from(h&1023));
+            let magnitude=match exp {
+                0=>frac as f32*2f32.powi(-24),
+                31=>if frac==0 {f32::INFINITY} else {f32::NAN},
+                _=>f32::from_bits((exp+112)<<23|frac<<13),
+            };
+            if sign==1 {-magnitude} else {magnitude}
+        }).collect()
+    }
+
+    /// The prompt's final state after one arm: the 24 recurrent states and
+    /// histories, the live K/V of the 8 attention layers, and the first logits.
+    fn final_state(m:&mut NativeModel,n:usize)->[Vec<f32>;3] {
+        use crate::decode_workspace::Persistent;
+        let (mut recurrent,mut cache)=(Vec::new(),Vec::new());
+        for layer in m.bindings.workspace.persistent().to_vec() {
+            match layer {
+                Persistent::Recurrent{history,state}=>for r in [history,state] {
+                    recurrent.extend(floats(buffer_bytes(&mut m.buffers,r.start,r.byte_len).unwrap(),false));
+                },
+                Persistent::Attention{key,value}=>for r in [key,value] {
+                    let bytes=buffer_bytes(&mut m.buffers,r.start,n*crate::attention_inputs::KV_SLOT_BYTES).unwrap();
+                    cache.extend(floats(bytes,crate::attention_inputs::KV_FP16_ENABLED));
+                },
+            }
+        }
+        let logits=floats(buffer_bytes(&mut m.buffers,m.bindings.workspace.output().logits,VOCABULARY as usize*4).unwrap(),false);
+        [recurrent,cache,logits]
+    }
+
+    /// The block products against today's per-query attention, both in the
+    /// FP16 route, next to the difference the FP16 route already has against
+    /// the strict hybrid route. LWIE_TEST_LONG_IDS may name a file of
+    /// comma-separated IDs to add a longer prompt.
+    #[test]
+    #[ignore="loads the 9B model and requires exclusive GPU access"]
+    fn block_attention_stays_within_the_fp16_route() {
+        use crate::attention_dispatch::PrefillAttention;
+        let f=File::open(env::var_os("LWIE_TEST_GGUF").expect("point at OmniCoder Q8_0")).unwrap();
+        let size=f.metadata().unwrap().len();
+        let mut reader=BufReader::new(f);
+        let tokenizer=crate::bpe::ByteBpe::from_gguf(crate::gguf::read_tokenizer(&mut reader,size).unwrap()).unwrap();
+        let mut ids=crate::text::encode(&tokenizer,include_str!("../tests/fixtures/python_decode_3000.py")).unwrap().repeat(2);
+        let mut cases=vec![(0,385),(17,1025),(0,3000),(0,6000)];
+        if let Some(path)=env::var_os("LWIE_TEST_LONG_IDS") {
+            ids=std::fs::read_to_string(path).unwrap().trim().split(',').map(|v|v.parse().unwrap()).collect();
+            cases.push((0,ids.len()));
+        }
+        let capacity=cases.iter().map(|&(s,n)|s+n).max().unwrap()+4;
+        let mut model=NativeModel::load(reader,size,capacity).unwrap();
+        for (start,n) in cases {
+            let mut arm=|half:bool,attention:PrefillAttention|{
+                model.set_fp16_prefill(false).unwrap();
+                model.set_hybrid_prefill(true).unwrap();
+                model.reset().unwrap();
+                if start!=0 {model.greedy(&ids[..start]).unwrap();}
+                model.set_fp16_prefill(half).unwrap();
+                model.set_prefill_attention(attention);
+                let first=model.greedy(&ids[start..start+n]).unwrap();
+                (first,final_state(&mut model,start+n))
+            };
+            let (strict_id,strict)=arm(false,PrefillAttention::Query);
+            let (query_id,query)=arm(true,PrefillAttention::Query);
+            let (block_id,block)=arm(true,PrefillAttention::Block);
+            assert_eq!(query_id,block_id,"first ID at {start}+{n}");
+            for (name,i) in [("recurrent",0),("cache",1),("logits",2)] {
+                let (route_max,route_rms)=apart(&strict[i],&query[i]);
+                let (block_max,block_rms)=apart(&query[i],&block[i]);
+                let (total_max,total_rms)=apart(&strict[i],&block[i]);
+                println!("BLOCK_ATTENTION n={n} offset={start} {name}: block-query max={block_max:.6} rms={block_rms:.6}; \
+                    fp16-strict max={route_max:.6} rms={route_rms:.6}; block-strict max={total_max:.6} rms={total_rms:.6}");
+            }
+            println!("BLOCK_ATTENTION n={n} offset={start} first: strict={strict_id} query={query_id} block={block_id}");
+        }
+        model.set_fp16_prefill(false).unwrap();
     }
 }
 

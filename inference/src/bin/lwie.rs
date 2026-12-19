@@ -1,6 +1,6 @@
 use std::{io, process::ExitCode};
 
-const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,... | --ids-file PATH) [--max-tokens N]\n       lwie MODEL.gguf --tokenize-file PATH (prints the IDs of a text file)\n       lwie MODEL.gguf PROMPT PROMPT [--max-tokens N]   (with sequences: two prompts, each a --text/--word/--ids/--ids-file pair, generated together)\nEnvironment: LWIE_CAPACITY=N context positions to allocate (default: the prompt and the continuation; 2048 interactive)\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with speculative): LWIE_SPECULATE=lookup|mtp|off\nEnvironment (with mtp): LWIE_MTP_GGUF=HEAD.gguf LWIE_MTP_DRAFT=1..8 LWIE_MTP_VOCAB=exact|rows:N|high|high:N[,...] LWIE_MTP_START=prompt|generated LWIE_MTP_CATCH_UP=lazy|eager LWIE_MTP_PREFILL=feed|empty";
+const USAGE: &str = "Usage: lwie MODEL.gguf N \"TEXT\" | lwie MODEL.gguf --interactive\n       lwie MODEL.gguf (--text TEXT | --word WORD | --ids ID,ID,... | --ids-file PATH) [--max-tokens N]\n       lwie MODEL.gguf --tokenize-file PATH (prints the IDs of a text file)\n       lwie MODEL.gguf PROMPT PROMPT [--max-tokens N]   (with sequences: two prompts, each a --text/--word/--ids/--ids-file pair, generated together)\nEnvironment: LWIE_CAPACITY=N context positions to allocate (default: the prompt and the continuation; 2048 interactive)\nEnvironment (with kv-shared): LWIE_KV_SHARING=auto|auto:N|always|off\nEnvironment (with attention-chunked): LWIE_ATTENTION=chunked|legacy\nEnvironment (with prefill-blocked): LWIE_PREFILL=blocked|hybrid|fp16|serial\nEnvironment (with prefill-fp16): LWIE_PREFILL_ATTENTION=auto|auto:N|block|query\nEnvironment (with speculative): LWIE_SPECULATE=lookup|mtp|off\nEnvironment (with mtp): LWIE_MTP_GGUF=HEAD.gguf LWIE_MTP_DRAFT=1..8 LWIE_MTP_VOCAB=exact|rows:N|high|high:N[,...] LWIE_MTP_START=prompt|generated LWIE_MTP_CATCH_UP=lazy|eager LWIE_MTP_PREFILL=feed|empty";
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use apple::run;
@@ -9,7 +9,7 @@ use apple::run;
 mod apple {
     use super::*;
     use std::{env, fs::File, io::{BufReader, Write}, time::Instant};
-    use lwie::{attention_dispatch::{AttentionPath, KvSharing}, bpe::ByteBpe, native_model::NativeModel, text};
+    use lwie::{attention_dispatch::{AttentionPath, KvSharing, PrefillAttention}, bpe::ByteBpe, native_model::NativeModel, text};
 
     fn invalid() -> io::Error { io::Error::new(io::ErrorKind::InvalidInput, USAGE) }
 
@@ -168,6 +168,8 @@ mod apple {
         model.set_blocked_prefill(blocked)?;
         model.set_hybrid_prefill(hybrid)?;
         model.set_fp16_prefill(fp16)?;
+        #[cfg(feature = "prefill-fp16")]
+        if let Ok(raw) = env::var("LWIE_PREFILL_ATTENTION") { model.set_prefill_attention(raw.parse::<PrefillAttention>()?); }
         println!("context_capacity={capacity}");
         eprintln!("load_ms={:.1}", loaded.elapsed().as_secs_f64() * 1000.0);
         eprintln!("metal_allocated_bytes={}", model.metal_allocated_bytes());
@@ -257,6 +259,15 @@ mod apple {
             Err(env::VarError::NotPresent)=>(false,false,false),
             _=>return Err(io::Error::new(io::ErrorKind::InvalidInput,"LWIE_PREFILL must be blocked, hybrid, fp16, or serial")),
         };
+        let prefill_attention = match env::var("LWIE_PREFILL_ATTENTION") {
+            Ok(raw) if cfg!(feature = "prefill-fp16") => Some(raw.parse::<PrefillAttention>()?),
+            Ok(_) => return Err(io::Error::new(io::ErrorKind::Unsupported,
+                "LWIE_PREFILL_ATTENTION requires the prefill-fp16 Cargo feature")),
+            Err(env::VarError::NotPresent) => None,
+            Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
+        };
+        #[cfg(not(feature = "prefill-fp16"))]
+        let _ = prefill_attention;
         // Plain generation stays the default, also in a speculative build.
         let speculate = match env::var("LWIE_SPECULATE") {
             Ok(raw) if raw == "lookup" && cfg!(feature = "speculative") => true,
@@ -316,6 +327,8 @@ mod apple {
             model.set_blocked_prefill(blocked_prefill)?;
             model.set_hybrid_prefill(hybrid_prefill)?;
             model.set_fp16_prefill(fp16_prefill)?;
+            #[cfg(feature = "prefill-fp16")]
+            if let Some(choice) = prefill_attention { model.set_prefill_attention(choice); }
             eprintln!("load_ms={:.1}", loaded.elapsed().as_secs_f64()*1000.0);
             #[cfg(feature = "prefill-blocked")]
             eprintln!("metal_allocated_bytes={}", model.metal_allocated_bytes());
@@ -338,6 +351,8 @@ mod apple {
             model.set_blocked_prefill(blocked_prefill)?;
             model.set_hybrid_prefill(hybrid_prefill)?;
             model.set_fp16_prefill(fp16_prefill)?;
+            #[cfg(feature = "prefill-fp16")]
+            if let Some(choice) = prefill_attention { model.set_prefill_attention(choice); }
             eprintln!("load_ms={:.1}; enter N TEXT, /exit to quit", loaded.elapsed().as_secs_f64()*1000.0);
             interactive(model, &tokenizer)
         }
