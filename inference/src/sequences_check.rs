@@ -226,7 +226,7 @@ fn sequences_lane_pass_leaves_each_sequence_as_its_plain_steps_alone() {
             let order = if name.ends_with("swapped") ^ (pass % 2 == 1 && name == "three and one") { [1, 0] } else { [0, 1] };
             let ids: Vec<Vec<u32>> = (0..2).map(|a| reference[a].tokens[done[a]..done[a] + counts[a]].to_vec()).collect();
             let lanes: Vec<(usize, &[u32])> = order.iter().map(|&a| (a, &ids[a][..])).collect();
-            let tokens = model.run_lanes(&lanes).unwrap();
+            let tokens = model.run_lanes(&lanes, Pass::Full).unwrap();
             let mut column = 0;
             for &a in &order {
                 for k in 0..counts[a] {
@@ -421,4 +421,39 @@ fn sequences_measure_two_in_parallel_against_one_after_the_other() {
         show(&ser_each[0]), show(&ser_each[1]), show(&gain), show(&aa_par), show(&aa_ser));
     println!("SEQ_MEASURE failures={}", failures.len());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The token-only path can leave fewer finite logits than a full pass.
+/// Check its state and every retained score against that full pass.
+#[test]
+#[ignore = "requires OmniCoder on Metal and exclusive machine access"]
+fn sequences_greedy_pair_matches_full_pass_across_swaps() {
+    const STEPS: usize = 6;
+    let prompts = check_prompts();
+    let mut model = load(prompts.iter().map(Vec::len).max().unwrap() + STEPS + MAX_WIDTH);
+    let mut inputs = [0; 2];
+    for s in 0..2 {
+        model.select(s).unwrap();
+        inputs[s] = model.greedy(&prompts[s]).unwrap();
+    }
+    let mut skipped = false;
+    for step in 0..STEPS {
+        let saved = [save(&mut model, 0), save(&mut model, 1)];
+        let order = if step % 2 == 0 { [0, 1] } else { [1, 0] };
+        let ids = order.map(|s| (s, std::slice::from_ref(&inputs[s])));
+        let expected = model.run_lanes(&ids, Pass::Full).unwrap();
+        let logits = [pass_logits(&model, 0), pass_logits(&model, 1)];
+        let state = order.map(|s| digest(&mut model, s, 0, prompts[s].len() + step + 1));
+        for s in 0..2 { restore(&mut model, s, &saved[s], prompts[s].len() + step); }
+        let tokens = model.step_sequences(&order.map(|s| (s, inputs[s]))).unwrap();
+        assert_eq!(tokens, expected);
+        for (i, s) in order.into_iter().enumerate() {
+            inputs[s] = tokens[i];
+            assert_eq!(digest(&mut model, s, 0, prompts[s].len() + step + 1), state[i]);
+            let kept = pass_logits(&model, i);
+            assert!(logit_differences("greedy pair", &kept, &logits[i]).is_empty());
+            skipped |= kept != logits[i];
+        }
+    }
+    assert!(skipped, "expected the pair to prove at least one row cannot win");
 }

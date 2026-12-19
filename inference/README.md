@@ -351,8 +351,16 @@ act on it unchanged, and [`step_sequences`](src/sequences.rs) advances both
 sequences by one token in one pass: one column per sequence through every
 projection, so the weights are read once, and the convolution, delta step,
 rotary preparation, K/V write and attention of each layer once per sequence
-on its own state. Each sequence's tokens, logits and state are those of a
-plain step of that sequence alone, bit for bit.
+on its own state. Each sequence's tokens, retained logits and state match
+a plain step of that sequence alone bit for bit.
+
+For a greedy pair the [vocabulary kernel](src/vocab_pair.metal) reads the
+high nibbles once for both requests. It scores the best provisional ID
+exactly in each request and keeps a row if its upper bound can reach that
+request's score in either column. Both columns score every retained row
+with the original weights. This keeps ties and the smallest-ID tie break.
+Unsafe inputs force a full scan. Sampling, speculative verification and
+callers requesting complete logits keep the full projection.
 
 In a two-request plain step, [one grid](src/spec_q8.metal) projects the
 recurrent alpha and beta gates for both requests. Each output row keeps

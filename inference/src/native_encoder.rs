@@ -169,6 +169,12 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_first_store", "", 128),
     #[cfg(feature = "speculative")]
     ("lwie_spec_rank_pair", "", 32),
+    #[cfg(feature = "speculative")]
+    ("lwie_pair_high", include_str!("vocab_pair.metal"), 128),
+    #[cfg(feature = "speculative")]
+    ("lwie_pair_seed", "", 64),
+    #[cfg(feature = "speculative")]
+    ("lwie_pair_exact", "", 128),
 
     // The MTP head: an embedding whose token ID is on the GPU, a row copy.
     #[cfg(feature = "mtp")]
@@ -195,7 +201,7 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
 
 /// Pipelines of the appended groups, in table order.
 const CHUNKED_PIPELINES: usize = if cfg!(feature = "attention-chunked") { 6 } else { 0 };
-const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 20 } else { 0 };
+const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 23 } else { 0 };
 const MTP_PIPELINES: usize = if cfg!(feature = "mtp") { 4 } else { 0 };
 const SAMPLE_PIPELINES: usize = if cfg!(feature = "sampling") { 5 } else { 0 };
 /// The table up to the appended groups, which the older offsets count from.
@@ -326,6 +332,12 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::SpecCopy => SPEC_PIPELINE_BASE + 16,
         #[cfg(feature = "speculative")]
         Kernel::SpecRankPair => SPEC_PIPELINE_BASE + 19,
+        #[cfg(feature = "speculative")]
+        Kernel::PairHigh => SPEC_PIPELINE_BASE + 20,
+        #[cfg(feature = "speculative")]
+        Kernel::PairSeed => SPEC_PIPELINE_BASE + 21,
+        #[cfg(feature = "speculative")]
+        Kernel::PairExact => SPEC_PIPELINE_BASE + 22,
         #[cfg(feature = "speculative")]
         Kernel::FirstProjectionLoad => SPEC_PIPELINE_BASE + 17,
         #[cfg(feature = "speculative")]
@@ -481,6 +493,12 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         Kernel::SpecCopy => "lwie_spec_copy",
         #[cfg(feature = "speculative")]
         Kernel::SpecRankPair => "lwie_spec_rank_pair",
+        #[cfg(feature = "speculative")]
+        Kernel::PairHigh => "lwie_pair_high",
+        #[cfg(feature = "speculative")]
+        Kernel::PairSeed => "lwie_pair_seed",
+        #[cfg(feature = "speculative")]
+        Kernel::PairExact => "lwie_pair_exact",
         #[cfg(feature = "speculative")]
         Kernel::FirstProjectionLoad => "lwie_first_load",
         #[cfg(feature = "speculative")]
@@ -839,7 +857,8 @@ mod pipeline_table {
         all.extend([Kernel::AttentionChunks, Kernel::AttentionChunksF16, Kernel::AttentionMerge,
             Kernel::AttentionChunksSplit, Kernel::AttentionChunksSplitF16, Kernel::AttentionMergeSplit]);
         #[cfg(feature = "speculative")]
-        all.extend([Kernel::SpecCopy, Kernel::SpecRankPair, Kernel::FirstProjectionLoad, Kernel::FirstProjectionStore]);
+        all.extend([Kernel::SpecCopy, Kernel::SpecRankPair, Kernel::FirstProjectionLoad, Kernel::FirstProjectionStore,
+            Kernel::PairHigh, Kernel::PairSeed, Kernel::PairExact]);
         #[cfg(feature = "speculative")]
         for layout in crate::metal::SpecLayout::ALL {
             for width in crate::metal::SpecWidth::ALL {

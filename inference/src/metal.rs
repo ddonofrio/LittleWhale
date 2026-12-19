@@ -214,6 +214,12 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     #[cfg(feature = "speculative")]
     SpecRankPair,
     #[cfg(feature = "speculative")]
+    PairHigh,
+    #[cfg(feature = "speculative")]
+    PairSeed,
+    #[cfg(feature = "speculative")]
+    PairExact,
+    #[cfg(feature = "speculative")]
     FirstProjectionLoad,
     #[cfg(feature = "speculative")]
     FirstProjectionStore,

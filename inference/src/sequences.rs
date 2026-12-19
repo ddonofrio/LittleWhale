@@ -9,7 +9,7 @@
 //! token each in one pass: one column per sequence through every projection,
 //! and the convolution, delta step, rotary preparation, K/V write and
 //! attention of each layer once per sequence on its own state
-//! (`speculate::Scratch::encode_lanes`). Each sequence's token, logits and
+//! (`speculate::Scratch::encode_lanes`). Each sequence's token, retained logits and
 //! state are those of a plain step of that sequence alone, bit for bit
 //! (checked on the real model below).
 use std::{io, time::{Duration, Instant}};
@@ -20,7 +20,7 @@ use crate::{
     metal::Slice,
     native_encoder::MetalEncoder,
     qwen35::VOCABULARY,
-    speculate::{width_for, Lane, MAX_WIDTH},
+    speculate::{width_for, Lane, Pass, MAX_WIDTH},
 };
 
 impl NativeModel {
@@ -80,14 +80,14 @@ impl NativeModel {
     pub fn step_sequences(&mut self, lanes: &[(usize, u32)]) -> io::Result<Vec<u32>> {
         let ids: Vec<(usize, [u32; 1])> = lanes.iter().map(|&(s, id)| (s, [id])).collect();
         let lanes: Vec<(usize, &[u32])> = ids.iter().map(|(s, id)| (*s, &id[..])).collect();
-        self.run_lanes(&lanes)
+        self.run_lanes(&lanes, Pass::Tokens)
     }
 
     /// One pass over lanes of any length: each sequence consumes its IDs at
     /// its next positions and keeps them all. Returns the greedy token after
     /// each column, lanes in order.
-    pub(crate) fn run_lanes(&mut self, lanes: &[(usize, &[u32])]) -> io::Result<Vec<u32>> {
-        let (starts, tokens) = self.pass_lanes(lanes, false)?;
+    pub(crate) fn run_lanes(&mut self, lanes: &[(usize, &[u32])], purpose: Pass) -> io::Result<Vec<u32>> {
+        let (starts, tokens) = self.pass_lanes(lanes, purpose)?;
         for (&(sequence, ids), start) in lanes.iter().zip(starts) { self.set_position_of(sequence, start + ids.len()); }
         Ok(tokens)
     }
@@ -100,7 +100,7 @@ impl NativeModel {
     /// by its `keep`. The state left in each sequence is the one plain steps
     /// over its kept IDs leave.
     pub fn speculate_sequences(&mut self, lanes: &[(usize, &[u32])]) -> io::Result<Vec<crate::agreement::Accepted>> {
-        let (starts, tokens) = self.pass_lanes(lanes, true)?;
+        let (starts, tokens) = self.pass_lanes(lanes, Pass::Archive)?;
         let mut verdicts = Vec::with_capacity(lanes.len());
         let mut replays = Vec::new();
         let mut column = 0;
@@ -130,10 +130,10 @@ impl NativeModel {
     }
 
     /// Encode and run one pass over `lanes` at each sequence's position
-    /// without moving it; with `verify`, first snapshot every sequence whose
+    /// without moving it; with `Pass::Archive`, first snapshot every sequence whose
     /// lane carries proposals and archive the recurrent inputs for a
     /// rollback. Returns each lane's start and the token after each column.
-    fn pass_lanes(&mut self, lanes: &[(usize, &[u32])], verify: bool) -> io::Result<(Vec<usize>, Vec<u32>)> {
+    fn pass_lanes(&mut self, lanes: &[(usize, &[u32])], purpose: Pass) -> io::Result<(Vec<usize>, Vec<u32>)> {
         if self.poisoned {
             return Err(io::Error::other("Reset the session after a failed Metal submission"));
         }
@@ -152,6 +152,7 @@ impl NativeModel {
             }
             passes.push(Lane { sequence, start, ids });
         }
+        let verify = purpose == Pass::Archive;
         let cached = match lanes {
             [(_, [a]), (_, [b])] if !verify => self.blocked_prefill.as_ref().and_then(|p| {
                 let storage = Slice { buffer: p.slot, byte_offset: 0 };
@@ -168,7 +169,8 @@ impl NativeModel {
             for lane in passes.iter().filter(|l| proposals && l.ids.len() > 1) {
                 spec.scratch.encode_snapshot_of(&mut encoder, &self.bindings, lane.sequence)?;
             }
-            spec.scratch.encode_lanes(&mut encoder, &self.bindings, self.dispatch.attention(), &passes, width, proposals, cached)?;
+            let output = if verify && !proposals { Pass::Full } else { purpose };
+            spec.scratch.encode_lanes(&mut encoder, &self.bindings, self.dispatch.attention(), &passes, width, output, cached)?;
         }
         self.poisoned = true;
         let completed = command.finish();

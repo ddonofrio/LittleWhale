@@ -314,6 +314,17 @@ impl Plane {
 
 fn at(slice: Slice, bytes: usize) -> Slice { Slice { byte_offset: slice.byte_offset + bytes, ..slice } }
 
+/// What a caller will read or replay after the pass.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pass {
+    /// Only the selected IDs or sampler candidates will be consumed.
+    Tokens,
+    /// Preserve all logits, including scores that cannot win.
+    Full,
+    /// Preserve all logits and the recurrent inputs for rollback.
+    Archive,
+}
+
 /// One sequence's share of a pass: `ids` at that sequence's positions
 /// `start..start + ids.len()`, in consecutive columns. Every stateless
 /// operation runs once over all lanes' columns; the convolution, the delta
@@ -567,17 +578,18 @@ impl Scratch {
     pub(crate) fn encode_pass(&self, e: &mut impl Encoder, b: &Bindings, plan: &AttentionDispatch, start: usize,
         ids: &[u32], width: SpecWidth) -> io::Result<()>
     {
-        self.encode_lanes(e, b, plan, &[Lane { sequence: b.workspace.selected(), start, ids }], width, true, None)
+        self.encode_lanes(e, b, plan, &[Lane { sequence: b.workspace.selected(), start, ids }], width, Pass::Archive, None)
     }
 
     /// Encode one pass over several sequences' lanes, the lanes' IDs in
     /// consecutive columns, with projections `width` columns wide. Leaves
-    /// each column's logits and token in the scratch and the state of every
-    /// lane's positions in its own sequence. With `archive`, each recurrent
+    /// the requested scores and tokens in the scratch and the state of every
+    /// lane's positions in its own sequence. With `Pass::Archive`, each recurrent
     /// layer's QKV, alpha and beta are archived for a rollback.
     pub(crate) fn encode_lanes(&self, e: &mut impl Encoder, b: &Bindings, plan: &AttentionDispatch, lanes: &[Lane],
-        width: SpecWidth, archive: bool, cached_first: Option<first_projection::Pair>) -> io::Result<()>
+        width: SpecWidth, purpose: Pass, cached_first: Option<first_projection::Pair>) -> io::Result<()>
     {
+        let archive = purpose == Pass::Archive;
         let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "Invalid speculative pass");
         let n: usize = lanes.iter().map(|l| l.ids.len()).sum();
         if n == 0 || n > width.positions() { return Err(invalid()); }
@@ -682,6 +694,16 @@ impl Scratch {
             let next_norm = b.layers().get(index + 1).map_or(b.output_norm, |l| l.norm);
             self.normalize(e, n, Some(self.projected), next_norm)?;
         }
+        #[cfg(feature = "sampling")]
+        let greedy = self.top.is_none();
+        #[cfg(not(feature = "sampling"))]
+        let greedy = true;
+        if greedy && purpose == Pass::Tokens && width == SpecWidth::Two && lanes.len() == 2 {
+            if let Some(norms) = b.vocab_prune {
+                debug_assert_eq!((self.norm.stride, self.logits.stride), (HIDDEN, VOCAB));
+                return greedy_pair(e, b.output, norms, self.norm.slice, self.logits.slice, self.tiles.slice, self.tokens);
+            }
+        }
         let low = at(b.output, HIGH_BYTES);
         self.project(e, width, SpecLayout::Vocab, &[b.output, low], self.norm, self.logits, VOCAB, HIDDEN)?;
         e.buffer_barrier()?;
@@ -699,6 +721,43 @@ impl Scratch {
         }
         e.buffer_barrier()
     }
+}
+
+/// Only two logits planes are live for a greedy pair. Reuse two more
+/// for upper bounds and a fifth for the input norms and exact cutoffs.
+/// The proxy scores and IDs are overwritten by the exact selection.
+pub(crate) fn greedy_pair<E: Encoder>(e: &mut E, weights: Slice, norms: Slice, x: Slice,
+    logits: Slice, tiles: Slice, ids: Slice) -> io::Result<()>
+{
+    const _: () = assert!(HIDDEN == 4096 && VOCAB == 248_320 && MAX_WIDTH >= 5);
+    let low = at(weights, HIGH_BYTES);
+    let bounds = at(logits, 2 * VOCAB * 4);
+    let lengths = at(logits, 4 * VOCAB * 4);
+    let cutoffs = at(lengths, 8);
+    let groups = (VOCAB / 4) as u32;
+    let select = |e: &mut E| -> io::Result<()> {
+        for i in 0..2 {
+            output::OutputDispatch::select(e, &output::Workspace {
+                normalized: at(x, i * HIDDEN * 4), logits: at(logits, i * VOCAB * 4),
+                tiles, token: at(ids, i * 4),
+            })?;
+            // The next reduction reuses the same tile scratch.
+            e.buffer_barrier()?;
+        }
+        Ok(())
+    };
+    for i in 0..2 {
+        e.dispatch(Kernel::VocabNorm, 1, 128, &[at(x, i * HIDDEN * 4), at(lengths, i * 4)], None)?;
+    }
+    e.buffer_barrier()?;
+    e.dispatch(Kernel::PairHigh, groups, 128, &[weights, x, norms, logits, bounds, lengths], None)?;
+    e.buffer_barrier()?;
+    select(e)?;
+    e.dispatch(Kernel::PairSeed, 1, 64, &[weights, low, x, ids, cutoffs], None)?;
+    e.buffer_barrier()?;
+    e.dispatch(Kernel::PairExact, groups, 128, &[weights, low, x, bounds, cutoffs, logits], None)?;
+    e.buffer_barrier()?;
+    select(e)
 }
 
 #[cfg(feature = "kv-fp16")]

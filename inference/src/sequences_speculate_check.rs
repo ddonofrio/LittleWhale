@@ -222,7 +222,7 @@ fn sequences_speculation_measure() {
         for _ in 0..7 {
             let t = Instant::now();
             if lanes.len() == 1 && lanes[0].1.len() == 1 { model.select(lanes[0].0).unwrap(); model.greedy(lanes[0].1).unwrap(); }
-            else { model.pass_lanes(&lanes, true).unwrap(); }
+            else { model.pass_lanes(&lanes, Pass::Archive).unwrap(); }
             v.push(t.elapsed().as_secs_f64() * 1e3);
             for a in 0..2 { model.set_position_of(a, lens[a]); }
         }
