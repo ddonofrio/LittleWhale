@@ -109,7 +109,8 @@ fn chunked_reader_launches_one_group_per_chunk_and_head_and_merges_past_one_chun
     let (weights, work) = fixture();
     let c = ATTENTION_CHUNK as usize;
     let plan = AttentionDispatch::new(3 * c + 1, 1e-6).unwrap();
-    let reader = if KV_FP16_ENABLED { Kernel::AttentionChunksF16 } else { Kernel::AttentionChunks };
+    // The default reader runs the split kernels (bit-identical to the serial ones).
+    let reader = if KV_FP16_ENABLED { Kernel::AttentionChunksSplitF16 } else { Kernel::AttentionChunksSplit };
     let partials = at(14, 1024);
     for (position, chunks) in [(0, 1), (c - 1, 1), (c, 2), (2 * c, 3), (3 * c, 4)] {
         let mut log = Log::default();
@@ -123,7 +124,7 @@ fn chunked_reader_launches_one_group_per_chunk_and_head_and_merges_past_one_chun
             Call::Barrier,
         ];
         if chunks > 1 {
-            expected.push(Call::Dispatch(Kernel::AttentionMerge, 16, 64, vec![buf(8), partials, buf(12)],
+            expected.push(Call::Dispatch(Kernel::AttentionMergeSplit, 16 * 4, 64, vec![buf(8), partials, buf(12)],
                                          Some((3, params.clone()))));
             expected.push(Call::Barrier);
         }
@@ -144,7 +145,8 @@ fn chunked_rows_launch_every_row_chunk_and_head_of_the_block() {
     let c = ATTENTION_CHUNK as usize;
     let capacity = 3000;
     let plan = AttentionDispatch::new(capacity, 1e-6).unwrap();
-    let reader = if KV_FP16_ENABLED { Kernel::AttentionChunksF16 } else { Kernel::AttentionChunks };
+    // The default reader runs the split kernels (bit-identical to the serial ones).
+    let reader = if KV_FP16_ENABLED { Kernel::AttentionChunksSplitF16 } else { Kernel::AttentionChunksSplit };
     let (queries, outputs, partials) = (buf(20), buf(21), at(14, 1024));
     for (start, rows) in [(0, 1), (0, 2), (10, 4), (c - 2, 4), (c, 8), (c - 8, 8), (capacity - 8, 8)] {
         let mut log = Log::default();
@@ -157,7 +159,7 @@ fn chunked_rows_launch_every_row_chunk_and_head_of_the_block() {
             Call::Barrier,
         ];
         if chunks > 1 {
-            expected.push(Call::Dispatch(Kernel::AttentionMerge, rows as u32 * 16, 64,
+            expected.push(Call::Dispatch(Kernel::AttentionMergeSplit, rows as u32 * 16 * 4, 64,
                                          vec![queries, partials, outputs], Some((3, params.clone()))));
             expected.push(Call::Barrier);
         }

@@ -141,6 +141,46 @@ impl std::str::FromStr for PrefillAttention {
     }
 }
 
+/// Which kernels the chunked reader runs. Both do the same floating-point
+/// operations in the same order, so their outputs are bit-identical; the
+/// split kernels read each V row once per threadgroup instead of once per
+/// SIMD group and merge the chunks with more threads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ChunkedReader {
+    /// The split kernels: in the timing fixture they were faster at every
+    /// context measured (3,000 to 50,000 positions, 1 to 8 rows; see the log
+    /// entry 2026-12-19-lwie-chunked-reader-at-the-bus.md).
+    Auto,
+    Serial,
+    Split,
+}
+
+/// Most chunks the split merge stages in threadgroup memory; longer
+/// contexts merge with the serial kernel (`MERGE_MAX_CHUNKS` in the source).
+pub const SPLIT_MERGE_MAX_CHUNKS: u32 = 2048;
+/// Threadgroups of the split merge per query head (`MERGE_SPLIT`).
+#[cfg(feature = "attention-chunked")]
+const SPLIT_MERGE_GROUPS: u32 = 4;
+
+impl ChunkedReader {
+    /// `LWIE_CHUNKED_READER=auto|serial|split`; `auto` when unset.
+    pub fn from_env() -> io::Result<Self> {
+        match std::env::var("LWIE_CHUNKED_READER").as_deref() {
+            Err(_) | Ok("auto") => Ok(Self::Auto),
+            Ok("serial") => Ok(Self::Serial),
+            Ok("split") => Ok(Self::Split),
+            Ok(_) => Err(io::Error::new(io::ErrorKind::InvalidInput, "LWIE_CHUNKED_READER must be auto, serial or split")),
+        }
+    }
+
+    /// Whether a launch whose last row sees `end` positions runs the split
+    /// kernel A, and whether it merges with the split kernel B.
+    pub const fn split(self, end: u32) -> (bool, bool) {
+        let a = !matches!(self, Self::Serial);
+        (a, a && attention_chunks(end) <= SPLIT_MERGE_MAX_CHUNKS)
+    }
+}
+
 /// Chunks covering `tokens` visible positions; chunk c starts at ATTENTION_CHUNK * c.
 pub const fn attention_chunks(tokens: u32) -> u32 {
     tokens.div_ceil(ATTENTION_CHUNK)
@@ -206,6 +246,8 @@ pub struct AttentionDispatch {
     epsilon_bytes: [u8; 4],
     kv_sharing: KvSharing,
     path: AttentionPath,
+    #[cfg_attr(not(feature = "attention-chunked"), allow(dead_code))]
+    reader: ChunkedReader,
 }
 
 impl AttentionDispatch {
@@ -222,6 +264,7 @@ impl AttentionDispatch {
             epsilon_bytes: epsilon.to_le_bytes(),
             kv_sharing: KvSharing::default(),
             path: AttentionPath::default(),
+            reader: ChunkedReader::from_env()?,
         })
     }
 
@@ -344,7 +387,13 @@ impl AttentionDispatch {
         let mut params = [0_u8; 8];
         params[..4].copy_from_slice(&tokens.to_le_bytes());
         params[4..].copy_from_slice(&(rows as u32).to_le_bytes());
-        let kernel = if KV_FP16_ENABLED { Kernel::AttentionChunksF16 } else { Kernel::AttentionChunks };
+        let (split, split_merge) = self.reader.split(end);
+        let kernel = match (split, KV_FP16_ENABLED) {
+            (false, false) => Kernel::AttentionChunks,
+            (false, true) => Kernel::AttentionChunksF16,
+            (true, false) => Kernel::AttentionChunksSplit,
+            (true, true) => Kernel::AttentionChunksSplitF16,
+        };
         encoder.dispatch(
             kernel, rows as u32 * attention_chunks(end) * 4, 128,
             &[queries, work.key_cache, work.value_cache, outputs, work.partials],
@@ -352,8 +401,13 @@ impl AttentionDispatch {
         )?;
         if attention_merges(end) {
             encoder.buffer_barrier()?;
-            encoder.dispatch(Kernel::AttentionMerge, rows as u32 * 16, 64, &[queries, work.partials, outputs],
-                Some((3, &params)))?;
+            if split_merge {
+                encoder.dispatch(Kernel::AttentionMergeSplit, rows as u32 * 16 * SPLIT_MERGE_GROUPS, 64,
+                    &[queries, work.partials, outputs], Some((3, &params)))?;
+            } else {
+                encoder.dispatch(Kernel::AttentionMerge, rows as u32 * 16, 64, &[queries, work.partials, outputs],
+                    Some((3, &params)))?;
+            }
         }
         encoder.buffer_barrier()
     }
@@ -371,6 +425,17 @@ mod tests {
         for bad in ["auto:0", "auto:", "auto:-1", "auto:4294967296", "fast"] {
             assert!(bad.parse::<KvSharing>().is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_split_reader_runs_where_chosen_and_merges_only_what_it_can_stage() {
+        let c = ATTENTION_CHUNK;
+        assert_eq!(ChunkedReader::Serial.split(50_000), (false, false));
+        assert_eq!(ChunkedReader::Split.split(1), (true, true));
+        assert_eq!(ChunkedReader::Split.split(SPLIT_MERGE_MAX_CHUNKS * c), (true, true));
+        // Past what its merge stages, kernel A' still runs; the serial merge reads the same records.
+        assert_eq!(ChunkedReader::Split.split(SPLIT_MERGE_MAX_CHUNKS * c + 1), (true, false));
+        assert_eq!(ChunkedReader::Auto.split(3_000), (true, true));
     }
 
     #[test]

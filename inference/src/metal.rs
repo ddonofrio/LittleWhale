@@ -182,6 +182,12 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     AttentionChunksF16,
     #[cfg(feature = "attention-chunked")]
     AttentionMerge,
+    #[cfg(feature = "attention-chunked")]
+    AttentionChunksSplit,
+    #[cfg(feature = "attention-chunked")]
+    AttentionChunksSplitF16,
+    #[cfg(feature = "attention-chunked")]
+    AttentionMergeSplit,
     #[cfg(feature = "speculative")]
     Spec(SpecLayout, SpecWidth),
     #[cfg(feature = "speculative")]

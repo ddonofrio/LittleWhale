@@ -98,7 +98,8 @@ fn stage(kernel: Kernel, inline: Option<(usize, &[u8])>) -> Stage {
     #[cfg(feature = "kv-fp16")]
     if kernel == Kernel::PackKvF16 { return Stage::KvPack; }
     #[cfg(feature = "attention-chunked")]
-    if matches!(kernel, Kernel::AttentionChunks | Kernel::AttentionChunksF16 | Kernel::AttentionMerge) {
+    if matches!(kernel, Kernel::AttentionChunks | Kernel::AttentionChunksF16 | Kernel::AttentionMerge
+        | Kernel::AttentionChunksSplit | Kernel::AttentionChunksSplitF16 | Kernel::AttentionMergeSplit) {
         return Stage::Attention;
     }
     #[cfg(feature = "prefill-fp16")]

@@ -51,9 +51,10 @@ fn two_positions_cross_all_layers_and_end_at_output_norm() {
         if fp16 { assert_eq!(count(Kernel::AttentionF16), if chunked { 0 } else { 8 }); }
         #[cfg(feature = "attention-chunked")]
         {
-            let reader = if fp16 { Kernel::AttentionChunksF16 } else { Kernel::AttentionChunks };
+            // The default reader runs the split kernels (bit-identical to the serial ones).
+            let reader = if fp16 { Kernel::AttentionChunksSplitF16 } else { Kernel::AttentionChunksSplit };
             assert_eq!(count(reader), 8);
-            assert_eq!(count(Kernel::AttentionMerge), 0, "two positions fit one chunk");
+            assert_eq!(count(Kernel::AttentionMergeSplit) + count(Kernel::AttentionMerge), 0, "two positions fit one chunk");
         }
         assert_eq!(count(Kernel::FfnGateUp), 32);
         #[cfg(feature = "ffn-down-tile")]

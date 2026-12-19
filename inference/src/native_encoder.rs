@@ -120,6 +120,12 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
     ("lwie_attention_chunks_f16", "", 128),
     #[cfg(feature = "attention-chunked")]
     ("lwie_attention_merge", "", 64),
+    #[cfg(feature = "attention-chunked")]
+    ("lwie_attention_chunks_split", "", 128),
+    #[cfg(feature = "attention-chunked")]
+    ("lwie_attention_chunks_split_f16", "", 128),
+    #[cfg(feature = "attention-chunked")]
+    ("lwie_attention_merge_split", "", 64),
 
     // Exact multi-position projections: one group, layout-major, then width.
     // Pipelines::compile appends their template instantiations to the source.
@@ -168,7 +174,7 @@ const PIPELINE_SPECS: &[(&str, &str, u32)] = &[
 ];
 
 /// Pipelines of the appended groups, in table order.
-const CHUNKED_PIPELINES: usize = if cfg!(feature = "attention-chunked") { 3 } else { 0 };
+const CHUNKED_PIPELINES: usize = if cfg!(feature = "attention-chunked") { 6 } else { 0 };
 const SPEC_PIPELINES: usize = if cfg!(feature = "speculative") { 17 } else { 0 };
 const MTP_PIPELINES: usize = if cfg!(feature = "mtp") { 3 } else { 0 };
 /// The table up to the appended groups, which the older offsets count from.
@@ -282,6 +288,12 @@ fn pipeline_index(kernel: Kernel) -> usize {
         Kernel::AttentionChunksF16 => CHUNKED_PIPELINE_BASE + 1,
         #[cfg(feature = "attention-chunked")]
         Kernel::AttentionMerge => CHUNKED_PIPELINE_BASE + 2,
+        #[cfg(feature = "attention-chunked")]
+        Kernel::AttentionChunksSplit => CHUNKED_PIPELINE_BASE + 3,
+        #[cfg(feature = "attention-chunked")]
+        Kernel::AttentionChunksSplitF16 => CHUNKED_PIPELINE_BASE + 4,
+        #[cfg(feature = "attention-chunked")]
+        Kernel::AttentionMergeSplit => CHUNKED_PIPELINE_BASE + 5,
         #[cfg(feature = "speculative")]
         Kernel::Spec(layout, width) => SPEC_PIPELINE_BASE + layout.index() * 4 + width.index(),
         #[cfg(feature = "speculative")]
@@ -405,6 +417,12 @@ pub(crate) fn entry(kernel: Kernel) -> &'static str {
         Kernel::AttentionChunksF16 => "lwie_attention_chunks_f16",
         #[cfg(feature = "attention-chunked")]
         Kernel::AttentionMerge => "lwie_attention_merge",
+        #[cfg(feature = "attention-chunked")]
+        Kernel::AttentionChunksSplit => "lwie_attention_chunks_split",
+        #[cfg(feature = "attention-chunked")]
+        Kernel::AttentionChunksSplitF16 => "lwie_attention_chunks_split_f16",
+        #[cfg(feature = "attention-chunked")]
+        Kernel::AttentionMergeSplit => "lwie_attention_merge_split",
         #[cfg(feature = "speculative")]
         Kernel::Spec(layout, width) => metal::SPEC_ENTRIES[layout.index()][width.index()],
         #[cfg(feature = "speculative")]
@@ -700,7 +718,8 @@ mod pipeline_table {
         #[cfg(feature = "kv-fp16")]
         all.extend([Kernel::PackKvF16, Kernel::AttentionF16, Kernel::AttentionSharedF16]);
         #[cfg(feature = "attention-chunked")]
-        all.extend([Kernel::AttentionChunks, Kernel::AttentionChunksF16, Kernel::AttentionMerge]);
+        all.extend([Kernel::AttentionChunks, Kernel::AttentionChunksF16, Kernel::AttentionMerge,
+            Kernel::AttentionChunksSplit, Kernel::AttentionChunksSplitF16, Kernel::AttentionMergeSplit]);
         #[cfg(feature = "speculative")]
         all.push(Kernel::SpecCopy);
         #[cfg(feature = "speculative")]

@@ -19,7 +19,9 @@ import Metal
 // it then also times kernel A and kernel B alone, and a plain read of the
 // same K/V bytes (`stream`) as the rate the bus gives this access.
 // LWIE_FIXTURE_PROBES=NO_SCORES and/or NO_VALUES remove the score or the
-// value half of kernel A, to see which one bounds it.
+// value half of kernel A, to see which one bounds it. LWIE_FIXTURE_SPLIT=1
+// also runs the split reader on the same inputs, counts its outputs that
+// differ in any bit from the reader's, and times it.
 // Optimized builds drop precondition messages; report and exit instead.
 func check(_ condition: Bool, _ message: @autoclosure () -> String = "check failed") {
     if !condition { print(message()); fflush(stdout); exit(1) }
@@ -37,6 +39,7 @@ let layers = 8
 let environment = ProcessInfo.processInfo.environment
 let capacity = Int(environment["LWIE_FIXTURE_CAPACITY"] ?? "6000")!
 let halfOnly = environment["LWIE_FIXTURE_HALF"] == "1"
+let splitToo = environment["LWIE_FIXTURE_SPLIT"] == "1"
 let lengthOverride = environment["LWIE_FIXTURE_LENGTHS"].map { $0.split(separator: ",").map { Int($0)! } }
 let samples = 25
 func buffer(_ bytes: Int) -> MTLBuffer { device.makeBuffer(length: bytes, options: .storageModeShared)! }
@@ -165,6 +168,7 @@ if mode == "legacy" {
         let text = probes + "#define LWIE_ATTENTION_CHUNK \(chunk)\n" + source("attention_chunked.metal")
         let library = try! device.makeLibrary(source: text, options: nil)
         let merge = try! device.makeComputePipelineState(function: library.makeFunction(name: "lwie_attention_merge")!)
+        let mergeSplit = try! device.makeComputePipelineState(function: library.makeFunction(name: "lwie_attention_merge_split")!)
         let streamSource = """
         #include <metal_stdlib>
         using namespace metal;
@@ -207,6 +211,69 @@ if mode == "legacy" {
                 }
                 let shape = multi ? "cached=\(length) n=\(rows)" : "L=\(tokens)"
                 print("C=\(chunk) \(shape) \(name.padding(toLength: 26, withPad: " ", startingAt: 0)) \(fmt(s))")
+                if splitToo {
+                    // The split reader on the same inputs: bit-identity of every
+                    // output row against the reader above, then its time.
+                    let ps = try! device.makeComputePipelineState(function:
+                        library.makeFunction(name: name.replacingOccurrences(of: "chunks", with: "chunks_split"))!)
+                    let encodeOld = { (e: MTLComputeCommandEncoder, layer: Int) in
+                        let (k, v) = caches(half, layer)
+                        e.setComputePipelineState(p)
+                        e.setBuffer(query, offset: 0, index: 0); e.setBuffer(k, offset: 0, index: 1)
+                        e.setBuffer(v, offset: 0, index: 2); e.setBuffer(output, offset: 0, index: 3)
+                        e.setBuffer(partials, offset: 0, index: 4)
+                        e.setBytes(&params, length: 8, index: 5)
+                        e.dispatchThreadgroups(MTLSize(width: groups * 4, height: 1, depth: 1),
+                                               threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
+                        if groups > rows {
+                            e.setComputePipelineState(merge)
+                            e.setBuffer(query, offset: 0, index: 0); e.setBuffer(partials, offset: 0, index: 1)
+                            e.setBuffer(output, offset: 0, index: 2)
+                            e.setBytes(&params, length: 8, index: 3)
+                            e.dispatchThreadgroups(MTLSize(width: rows * 16, height: 1, depth: 1),
+                                                   threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+                        }
+                    }
+                    let encodeA = { (e: MTLComputeCommandEncoder, layer: Int) in
+                        let (k, v) = caches(half, layer)
+                        e.setComputePipelineState(ps)
+                        e.setBuffer(query, offset: 0, index: 0); e.setBuffer(k, offset: 0, index: 1)
+                        e.setBuffer(v, offset: 0, index: 2); e.setBuffer(output, offset: 0, index: 3)
+                        e.setBuffer(partials, offset: 0, index: 4)
+                        e.setBytes(&params, length: 8, index: 5)
+                        e.dispatchThreadgroups(MTLSize(width: groups * 4, height: 1, depth: 1),
+                                               threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
+                    }
+                    let encodeB = { (e: MTLComputeCommandEncoder, layer: Int) in
+                        if groups > rows {
+                            e.setComputePipelineState(mergeSplit)
+                            e.setBuffer(query, offset: 0, index: 0); e.setBuffer(partials, offset: 0, index: 1)
+                            e.setBuffer(output, offset: 0, index: 2)
+                            e.setBytes(&params, length: 8, index: 3)
+                            e.dispatchThreadgroups(MTLSize(width: rows * 16 * 4, height: 1, depth: 1),
+                                                   threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+                        }
+                    }
+                    func once(_ encode: (MTLComputeCommandEncoder, Int) -> Void) -> [UInt32] {
+                        let o = output.contents().assumingMemoryBound(to: UInt32.self)
+                        for i in 0..<(rows * 4096) { o[i] = 0x7fc00001 }
+                        let command = queue.makeCommandBuffer()!
+                        let e = command.makeComputeCommandEncoder()!
+                        encode(e, 0)
+                        e.endEncoding(); command.commit(); command.waitUntilCompleted()
+                        return Array(UnsafeBufferPointer(start: o, count: rows * 4096))
+                    }
+                    let old = once(encodeOld)
+                    let new = once { e, layer in encodeA(e, layer); encodeB(e, layer) }
+                    let differ = zip(old, new).filter { $0 != $1 }.count
+                    let st = time { e, layer in encodeA(e, layer); encodeB(e, layer) }
+                    let sa = time(encodeA)
+                    let sb = time(encodeB)
+                    let bytes = Double((tokens + rows - 1) * 1024 * 2 * (half ? 2 : 4))
+                    print("C=\(chunk) \(shape) split A'+B'     \(fmt(st))  (\(String(format: "%.1f", bytes / st.median / 1e3)) GB/s of K+V) outputs differing from the old reader: \(differ) of \(rows * 4096)")
+                    print("C=\(chunk) \(shape) split A' alone  \(fmt(sa))")
+                    print("C=\(chunk) \(shape) split B' alone  \(fmt(sb))")
+                }
                 if halfOnly && groups > rows {
                     let onlyA = time { e, layer in
                         let (k, v) = caches(half, layer)
