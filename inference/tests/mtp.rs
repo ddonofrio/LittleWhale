@@ -155,7 +155,7 @@ fn the_plan_places_every_head_tensor_once_with_the_trunk_layouts() {
     assert_eq!(work.key_cache.buffer, 0);
     assert!(work.value_cache.byte_offset >= work.key_cache.byte_offset + capacity * slot);
     let ranges = [work.key_cache, work.value_cache, work.embedding, work.concat, work.residual,
-                  work.hidden_out, work.pending, work.tokens, work.no_cutoff, work.backlog];
+                  work.hidden_out, work.pending, work.tokens, work.no_cutoff, work.backlog, work.vocab_rows, work.vocab_ids];
     for pair in ranges.windows(2) { assert!(pair[0].byte_offset < pair[1].byte_offset); }
     assert!(work.backlog.byte_offset + mtp::BACKLOG_ROWS * 4096 * 4 <= lengths[0]);
     // The concatenated input is twice the width; tokens hold every chain of every variant.
@@ -163,7 +163,8 @@ fn the_plan_places_every_head_tensor_once_with_the_trunk_layouts() {
     assert!(work.no_cutoff.byte_offset - work.tokens.byte_offset >= mtp::MAX_VARIANTS * mtp::MAX_DRAFT * 4);
     assert_eq!(plan.resident_bytes(), lengths.iter().map(|&n| n as u64).sum::<u64>());
     assert!(plan.resident_bytes() >= HEAD_BYTES + 2 * (capacity * slot) as u64);
-    let backlog = (mtp::BACKLOG_ROWS * 4096 * 4) as u64;
+    // The backlog ring and the per-request draft vocabulary (rows and IDs).
+    let backlog = (mtp::BACKLOG_ROWS * 4096 * 4 + mtp::CONTEXT_ROWS * (mtp::HIGH_ROW_BYTES + 4)) as u64;
     assert!(plan.resident_bytes() >= HEAD_BYTES + 2 * (capacity * slot) as u64 + backlog);
     assert!(plan.resident_bytes() < HEAD_BYTES + 2 * (capacity * slot) as u64 + backlog + (1 << 20));
 }
@@ -179,7 +180,7 @@ fn each_sequence_has_its_own_head_cache_and_work_ranges_and_shares_the_weights()
     assert_eq!(two.sequences(), 2);
     // Sequence 0 is the single-sequence plan's work; the weights are shared.
     let ranges = |w: &mtp::HeadWork| [w.key_cache, w.value_cache, w.embedding, w.concat, w.residual,
-        w.hidden_out, w.pending, w.tokens, w.no_cutoff, w.backlog];
+        w.hidden_out, w.pending, w.tokens, w.no_cutoff, w.backlog, w.vocab_rows, w.vocab_ids];
     assert_eq!(ranges(two.work_of(0).unwrap()), ranges(one.work()));
     assert_eq!(two.uploads().len(), one.uploads().len());
     for (a, b) in two.uploads().iter().zip(one.uploads()) { assert_eq!(a.destination, b.destination); }
@@ -187,7 +188,8 @@ fn each_sequence_has_its_own_head_cache_and_work_ranges_and_shares_the_weights()
     let last = ranges(two.work_of(0).unwrap()).iter().map(|s| s.byte_offset).max().unwrap();
     for r in ranges(two.work_of(1).unwrap()) { assert!(r.buffer == 0 && r.byte_offset > last); }
     let extra = two.resident_bytes() - one.resident_bytes();
-    let backlog = (mtp::BACKLOG_ROWS * 4096 * 4) as u64;
+    // The backlog ring and the per-request draft vocabulary (rows and IDs).
+    let backlog = (mtp::BACKLOG_ROWS * 4096 * 4 + mtp::CONTEXT_ROWS * (mtp::HIGH_ROW_BYTES + 4)) as u64;
     let slot = lwie::attention_inputs::KV_SLOT_BYTES as u64;
     assert!(extra >= 2 * capacity as u64 * slot + backlog && extra < 2 * capacity as u64 * slot + backlog + (1 << 20));
     two.select(1).unwrap();
@@ -210,6 +212,11 @@ fn draft_vocabulary_variants_parse_and_size_their_launches() {
     assert_eq!("rows:65536".parse::<DraftVocab>().unwrap(), DraftVocab::Rows(65536));
     assert_eq!("high".parse::<DraftVocab>().unwrap(), DraftVocab::High(rows));
     assert_eq!("high:131072".parse::<DraftVocab>().unwrap(), DraftVocab::High(131072));
+    // A vocabulary per request: the first N rows plus the context, N at most half its rows.
+    assert_eq!("context:8192".parse::<DraftVocab>().unwrap(), DraftVocab::Context(8192));
+    assert!("context:8190".parse::<DraftVocab>().is_err());
+    assert!(format!("context:{}", mtp::CONTEXT_ROWS).parse::<DraftVocab>().is_err());
+    assert_eq!(DraftVocab::Context(8192).rows() as usize, mtp::CONTEXT_ROWS);
     for bad in ["", "rows", "rows:0", "rows:6", "rows:248324", "high:3", "fast", "rows:-4"] {
         assert!(bad.parse::<DraftVocab>().is_err(), "{bad}");
     }

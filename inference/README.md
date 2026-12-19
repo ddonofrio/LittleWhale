@@ -446,7 +446,7 @@ cargo run --release --manifest-path inference/Cargo.toml \
 | --- | --- |
 | `LWIE_MTP_GGUF` | The GGUF that holds the head. Setting it turns shadow drafting on. |
 | `LWIE_MTP_DRAFT` | Tokens drafted per step, 1 to 8. The default is 4. |
-| `LWIE_MTP_VOCAB` | Up to four comma-separated ways to choose a drafted token. `exact` searches the whole vocabulary, as the trunk does. `rows:N` takes the exact arg-max of the first N rows; byte-BPE IDs follow merge order, so low IDs are the frequent pieces. `high` and `high:N` use the high-nibble scores of the `vocab-prune` layout, over all rows or the first N. The default is `exact`. |
+| `LWIE_MTP_VOCAB` | Up to four comma-separated ways to choose a drafted token. `exact` searches the whole vocabulary, as the trunk does. `rows:N` takes the exact arg-max of the first N rows; byte-BPE IDs follow merge order, so low IDs are the frequent pieces. `high` and `high:N` use the high-nibble scores of the `vocab-prune` layout, over all rows or the first N. `context:N` (N at most 16,384) scores a vocabulary per request: the first N rows plus every distinct token of the sequence's prompt and output, at most 32,768 rows whose high planes are gathered into the sequence's own range of the head (76 MiB per sequence), extended as tokens are generated; after each window of 64 judged drafts, a sequence drafts the next window over the full high planes if more than 10% of this window's drafts were rejected at a token outside its vocabulary. The default is `exact`. |
 | `LWIE_MTP_START` | With `prompt`, the default, the head's cache covers every position. With `generated`, it starts empty at the first generated token. |
 
 The ignored test `native_model::mtp::measurement::measure_draft_cost` times

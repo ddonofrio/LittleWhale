@@ -285,6 +285,11 @@ pub struct SpeculativeJoint {
     pub rows: Vec<[usize; MAX_WIDTH + 1]>,
     /// Tokens the head drafted per sequence, used or not.
     pub drafted: Vec<usize>,
+    /// Per sequence at the end, its draft vocabulary's rows and the windows
+    /// that drafted over the full vocabulary (`DraftVocab::Context`).
+    pub vocab: Vec<(usize, usize)>,
+    /// Time to build every sequence's draft vocabulary from its prompt.
+    pub vocab_build: Duration,
 }
 
 /// Speculative greedy generation for several prompts at once, one per
@@ -353,8 +358,13 @@ pub fn speculate_from(model: &mut NativeModel, prompts: &[&[u32]], firsts: &[u32
         lookup.observe(out);
         lookup
     }).collect();
+    let built = Instant::now();
+    if let Some(h) = head.as_deref_mut() {
+        for s in 0..count { head_vocab(model, h, s, prompts[s], None, true)?; head_vocab(model, h, s, &outputs[s], None, false)?; }
+    }
+    result.vocab_build = built.elapsed();
     #[cfg(feature = "mtp")]
-    let per_draft = head.as_deref().map_or(0.0, |h| h.draft_cost());
+    let per_draft = head.as_deref_mut().map_or(0.0, |h| { let _ = h.select(0); h.draft_cost() });
     #[cfg(not(feature = "mtp"))]
     let per_draft = 0.0;
     let has_head = head.is_some();
@@ -431,6 +441,10 @@ pub fn speculate_from(model: &mut NativeModel, prompts: &[&[u32]], firsts: &[u32
             }
             let mut emitted = passes[s][1..keep].to_vec();
             emitted.push(verdict.next);
+            if let Some(h) = head.as_deref_mut() {
+                let judged = (carried > 0 && !use_lookup[s]).then_some((carried, keep, verdict.next));
+                head_vocab(model, h, s, &emitted, judged, false)?;
+            }
             if !use_lookup[s] && !guesses[s].is_empty() {
                 let seen = guesses[s].len().min(emitted.len());
                 let hits = guesses[s].iter().zip(&emitted).take_while(|(g, e)| g == e).count();
@@ -486,7 +500,30 @@ pub fn speculate_from(model: &mut NativeModel, prompts: &[&[u32]], firsts: &[u32
             joint: last.saturating_duration_since(joint_started) }
     }).collect();
     result.joint.joint = end.saturating_duration_since(joint_started);
+    #[cfg(feature = "mtp")]
+    if let Some(h) = head.as_deref_mut() {
+        for s in 0..count { h.select(s)?; result.vocab.push(h.vocab_state()); }
+    }
     Ok(result)
+}
+
+/// The draft vocabulary of sequence `s`: with `judged` (carried, keep,
+/// next) the verdict on its head's drafts first, then the IDs it consumed
+/// or emitted; with `start`, a new vocabulary from `ids`.
+#[cfg(feature = "mtp")]
+fn head_vocab(model: &mut NativeModel, head: &mut Head, s: usize, ids: &[u32], judged: Option<(usize, usize, u32)>,
+    start: bool) -> io::Result<()>
+{
+    head.select(s)?;
+    if let Some((carried, keep, next)) = judged { head.judge_vocab(carried, keep, next); }
+    if start { head.start_vocab(model, ids) } else { head.observe_vocab(model, ids) }
+}
+
+#[cfg(not(feature = "mtp"))]
+fn head_vocab(_: &mut NativeModel, head: &mut Head, _: usize, _: &[u32], _: Option<(usize, usize, u32)>, _: bool)
+    -> io::Result<()>
+{
+    match *head {}
 }
 
 /// The head's tails of a joint pass in one command buffer, per sequence

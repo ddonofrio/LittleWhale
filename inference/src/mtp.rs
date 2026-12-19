@@ -36,6 +36,10 @@ pub const MAX_VARIANTS: usize = 4;
 /// Rows of the backlog ring that a lazy catch-up keeps the trunk's final
 /// hidden states in until the head needs them: 16 MiB.
 pub const BACKLOG_ROWS: usize = 1024;
+/// Most rows a per-request draft vocabulary (`DraftVocab::Context`) holds.
+pub const CONTEXT_ROWS: usize = 32_768;
+/// Bytes of one output row's high planes in the `vocab-prune` layout.
+pub const HIGH_ROW_BYTES: usize = WIDTH as usize / 32 * 18;
 
 fn invalid(message: String) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, message) }
 
@@ -173,6 +177,10 @@ pub struct HeadWork {
     /// `BACKLOG_ROWS` rows of 4,096 FP32: the trunk's final normalized hidden
     /// state at position q in row `q % BACKLOG_ROWS`, kept for a lazy catch-up.
     pub backlog: Slice,
+    /// The per-request draft vocabulary: the high planes of up to
+    /// `CONTEXT_ROWS` output rows, gathered, and the token ID of each.
+    pub vocab_rows: Slice,
+    pub vocab_ids: Slice,
 }
 
 pub struct HeadPlan {
@@ -223,6 +231,8 @@ impl HeadPlan {
                 tokens: place(MAX_VARIANTS * MAX_DRAFT * size_of::<u32>())?,
                 no_cutoff: place(4 * size_of::<f32>())?,
                 backlog: place(BACKLOG_ROWS * WIDTH_BYTES)?,
+                vocab_rows: place(CONTEXT_ROWS * HIGH_ROW_BYTES)?,
+                vocab_ids: place(CONTEXT_ROWS * size_of::<u32>())?,
             });
         }
         if used > device_limit { return Err(bad()); }
@@ -298,12 +308,20 @@ pub enum DraftVocab {
     /// The arg-max of the high-nibble scores of the first N rows of the
     /// `vocab-prune` layout (reads 18 of every 34 bytes). Needs `vocab-prune`.
     High(u32),
+    /// The high-nibble arg-max over a vocabulary per request: the first N
+    /// rows plus every distinct token of the sequence's prompt and output,
+    /// at most `CONTEXT_ROWS`, gathered per sequence. Needs `vocab-prune`.
+    Context(u32),
 }
 
 impl DraftVocab {
     /// Rows scored per drafted token.
     pub fn rows(self) -> u32 {
-        match self { Self::Exact => VOCABULARY as u32, Self::Rows(n) | Self::High(n) => n }
+        match self {
+            Self::Exact => VOCABULARY as u32,
+            Self::Rows(n) | Self::High(n) => n,
+            Self::Context(_) => CONTEXT_ROWS as u32,
+        }
     }
 
     /// Bytes of the vocabulary matrix the variant reads at most per drafted
@@ -314,6 +332,7 @@ impl DraftVocab {
         match self {
             Self::Exact | Self::Rows(_) => u64::from(self.rows()) * blocks * 34,
             Self::High(n) => u64::from(n) * blocks * 18,
+            Self::Context(_) => CONTEXT_ROWS as u64 * blocks * 18,
         }
     }
 
@@ -341,9 +360,11 @@ impl std::str::FromStr for DraftVocab {
             "exact" => Some(Self::Exact),
             "high" => Some(Self::High(all)),
             _ => value.strip_prefix("rows:").and_then(rows).map(Self::Rows)
-                .or_else(|| value.strip_prefix("high:").and_then(rows).map(Self::High)),
+                .or_else(|| value.strip_prefix("high:").and_then(rows).map(Self::High))
+                .or_else(|| value.strip_prefix("context:").and_then(rows)
+                    .filter(|&n| n as usize <= CONTEXT_ROWS / 2).map(Self::Context)),
         }.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,
-            "An MTP vocabulary variant is exact, rows:N, high or high:N, N a positive multiple of 4 up to 248,320"))
+            "An MTP vocabulary variant is exact, rows:N, high, high:N or context:N, N a positive multiple of 4 up to 248,320 (16,384 for context)"))
     }
 }
 

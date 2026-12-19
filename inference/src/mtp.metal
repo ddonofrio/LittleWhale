@@ -85,3 +85,17 @@ kernel void lwie_mtp_prefill_input(
         out[col] = (local[part] * scale) * weights[col];
     }
 }
+
+// A per-request draft vocabulary scores a gathered subset of the output
+// rows; the arg-max is a row of the subset. Turn it into its token ID in
+// place: `ids[row]`, or u32::MAX for no valid row. One thread.
+kernel void lwie_mtp_map(
+    device uint *token [[buffer(0)]],
+    device const uint *ids [[buffer(1)]],
+    constant uint &rows [[buffer(2)]],
+    uint index [[thread_position_in_grid]]
+) {
+    if (index != 0) return;
+    const uint row = token[0];
+    token[0] = row < rows ? ids[row] : 0xffffffffu;
+}

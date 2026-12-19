@@ -456,7 +456,7 @@ fn sampling_pair_returns_each_sequence_alone() {
             _ => {
                 let mut head = (mode == "mtp").then(|| {
                     let mut h = MtpHead::load(&model, env::var_os("LWIE_MTP_GGUF").unwrap()).unwrap();
-                    h.set_variants(&[DraftVocab::High(131072)]).unwrap();
+                    h.set_variants(&[env::var("LWIE_MTP_VOCAB").map_or(DraftVocab::High(131072), |v| v.parse().unwrap())]).unwrap();
                     h
                 });
                 let joint = crate::native_model::sequences::generate_speculative(&mut model, &refs, &[tokens, tokens],

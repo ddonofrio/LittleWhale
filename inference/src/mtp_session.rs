@@ -104,6 +104,8 @@ pub struct MtpHead {
     /// (its origin and its lazy catch-up); its cache, pending row, drafted
     /// IDs and backlog ring are its own work ranges in the plan.
     parked: Vec<HeadSequence>,
+    /// The selected sequence's draft vocabulary (`DraftVocab::Context`).
+    subset: DraftSubset,
 }
 
 /// One sequence's host-side head state while another is selected.
@@ -113,7 +115,38 @@ struct HeadSequence {
     caught: usize,
     backlog: Vec<u32>,
     seed: bool,
+    subset: DraftSubset,
 }
+
+/// A sequence's draft vocabulary for `DraftVocab::Context`: the token ID of
+/// each gathered row in row order, which IDs it holds, and the fallback to
+/// the full high-plane step once too many of the model's choices fell
+/// outside it.
+#[derive(Clone, Debug, Default)]
+struct DraftSubset {
+    ids: Vec<u32>,
+    member: Vec<u64>,
+    /// Draft with `High(VOCABULARY)` instead (see `judge_vocab`).
+    full: bool,
+    /// In the current window: drafted proposals the passes judged, and the
+    /// rejections whose model token was outside the subset then.
+    judged: usize,
+    outside: usize,
+    /// Windows that drafted over the full vocabulary.
+    full_windows: usize,
+}
+
+impl DraftSubset {
+    fn holds(&self, id: u32) -> bool {
+        self.member.get(id as usize / 64).is_some_and(|w| w >> (id % 64) & 1 == 1)
+    }
+}
+
+/// The window of judged drafts the rule of `judge_vocab` decides on, and
+/// the share of them rejected at a token outside the subset above which the
+/// next window drafts over the full vocabulary.
+const SUBSET_JUDGED: usize = 64;
+const SUBSET_OUTSIDE: f64 = 0.10;
 
 /// Time spent on the speculative loop's second command buffers: how many
 /// were sent, the CPU time encoding them, the wall time from commit to
@@ -201,7 +234,7 @@ impl MtpHead {
             capacity, origin: 0,
             variants: Vec::new(), rows: Vec::new(),
             caught: 0, backlog: Vec::new(), ring: BACKLOG_ROWS, seed: false, clock: TailClock::default(), clock_flushes: 0,
-            parked: vec![HeadSequence::default(); sequences],
+            parked: vec![HeadSequence::default(); sequences], subset: DraftSubset::default(),
         };
         result.set_variants(&[DraftVocab::Exact])?;
         for s in (0..sequences).rev() {
@@ -221,8 +254,10 @@ impl MtpHead {
         if s == old { return Ok(()); }
         self.plan.select(s)?;
         let backlog = std::mem::take(&mut self.parked[s].backlog);
+        let subset = std::mem::take(&mut self.parked[s].subset);
         self.parked[old] = HeadSequence {
             origin: self.origin, caught: self.caught, backlog: std::mem::replace(&mut self.backlog, backlog), seed: self.seed,
+            subset: std::mem::replace(&mut self.subset, subset),
         };
         let next = &self.parked[s];
         (self.origin, self.caught, self.seed) = (next.origin, next.caught, next.seed);
@@ -237,7 +272,7 @@ impl MtpHead {
         if variants.is_empty() || variants.len() > MAX_VARIANTS { return Err(bad("One to four MTP vocabulary variants")); }
         let mut rows = Vec::with_capacity(variants.len());
         for &variant in variants {
-            if matches!(variant, DraftVocab::High(_)) && !cfg!(feature = "vocab-prune") {
+            if matches!(variant, DraftVocab::High(_) | DraftVocab::Context(_)) && !cfg!(feature = "vocab-prune") {
                 return Err(io::Error::new(io::ErrorKind::Unsupported, "The high-plane MTP vocabulary needs vocab-prune"));
             }
             rows.push(match variant {
@@ -404,8 +439,87 @@ impl MtpHead {
                 }
                 Err(io::Error::new(io::ErrorKind::Unsupported, "The high-plane MTP vocabulary needs vocab-prune"))
             }
+            DraftVocab::Context(_) => {
+                #[cfg(feature = "vocab-prune")]
+                if let Some(arena) = b.vocab_prune {
+                    let all = VOCABULARY as u32;
+                    let (weights, rows) = if self.subset.full || self.subset.ids.is_empty() { (b.output, all) }
+                        else { (self.slice(k.vocab_rows, base), (self.subset.ids.len() as u32).div_ceil(4) * 4) };
+                    let norm = Self::at(arena, prune::NORM);
+                    let partial = Self::at(arena, prune::PARTIAL);
+                    e.dispatch(Kernel::VocabNorm, 1, 128, &[work.normalized, norm], None)?;
+                    e.buffer_barrier()?;
+                    e.dispatch(Kernel::VocabHigh, rows / 4, 128, &[weights, work.normalized, arena, partial,
+                        Self::at(arena, prune::BOUNDS), norm], None)?;
+                    e.buffer_barrier()?;
+                    encode_argmax(e, partial, work.tiles, work.token, rows)?;
+                    if rows != all {
+                        e.dispatch(Kernel::MtpMap, 1, 32, &[work.token, self.slice(k.vocab_ids, base)],
+                            Some((2, &rows.to_le_bytes())))?;
+                        e.buffer_barrier()?;
+                    }
+                    return Ok(());
+                }
+                Err(io::Error::new(io::ErrorKind::Unsupported, "The per-request MTP vocabulary needs vocab-prune"))
+            }
         }
     }
+
+    /// Start the selected sequence's draft vocabulary (`DraftVocab::Context`
+    /// with N): the first N output rows, then every distinct token of
+    /// `context`, gathered from the model's high planes into the sequence's
+    /// own rows. Nothing to do for another variant.
+    pub fn start_vocab(&mut self, model: &mut NativeModel, context: &[u32]) -> io::Result<()> {
+        let Some(DraftVocab::Context(first)) = self.variants.first().copied() else { return Ok(()) };
+        self.subset = DraftSubset { member: vec![0; (VOCABULARY as usize).div_ceil(64)], ..Default::default() };
+        let low: Vec<u32> = (0..first).collect();
+        self.observe_vocab(model, &low)?;
+        self.observe_vocab(model, context)
+    }
+
+    /// Add the IDs the selected sequence's subset does not hold yet, while
+    /// it has room. Call between commands: the rows are written by the CPU.
+    pub fn observe_vocab(&mut self, model: &mut NativeModel, ids: &[u32]) -> io::Result<()> {
+        if !matches!(self.variants.first(), Some(DraftVocab::Context(_))) || self.subset.member.is_empty() { return Ok(()); }
+        let work = *self.plan.work();
+        for &id in ids {
+            if self.subset.ids.len() == head::CONTEXT_ROWS || u64::from(id) >= VOCABULARY { break; }
+            if self.subset.holds(id) { continue; }
+            let row = Slice { byte_offset: model.bindings.output.byte_offset + id as usize * head::HIGH_ROW_BYTES, ..model.bindings.output };
+            let source = buffer_bytes(&mut model.buffers, row, head::HIGH_ROW_BYTES)?;
+            let at = self.subset.ids.len();
+            let dest = buffer_bytes(&mut self.buffers, Self::at(work.vocab_rows, at * head::HIGH_ROW_BYTES), head::HIGH_ROW_BYTES)?;
+            dest.copy_from_slice(source);
+            buffer_bytes(&mut self.buffers, Self::at(work.vocab_ids, at * 4), 4)?.copy_from_slice(&id.to_le_bytes());
+            self.subset.ids.push(id);
+            self.subset.member[id as usize / 64] |= 1 << (id % 64);
+        }
+        Ok(())
+    }
+
+    /// After a pass judged `carried` of the selected sequence's drafts and
+    /// kept `keep - 1` of them, the model choosing `next` after the last
+    /// kept: count a rejection at a token the subset did not hold (whichever
+    /// vocabulary drafted). At the end of each window of `SUBSET_JUDGED`
+    /// judged drafts, the next window drafts over the full vocabulary if more
+    /// than `SUBSET_OUTSIDE` of this one's were such rejections, over the
+    /// subset otherwise; the subset grows meanwhile. Call before
+    /// `observe_vocab` adds `next`.
+    pub fn judge_vocab(&mut self, carried: usize, keep: usize, next: u32) {
+        let subset = &mut self.subset;
+        if subset.member.is_empty() || carried == 0 { return; }
+        subset.judged += carried.min(keep);
+        if keep - 1 < carried && !subset.holds(next) { subset.outside += 1; }
+        if subset.judged >= SUBSET_JUDGED {
+            subset.full = subset.outside as f64 > SUBSET_OUTSIDE * subset.judged as f64;
+            subset.full_windows += usize::from(subset.full);
+            (subset.judged, subset.outside) = (0, 0);
+        }
+    }
+
+    /// The selected sequence's draft vocabulary: rows held, and the windows
+    /// that drafted over the full vocabulary.
+    pub fn vocab_state(&self) -> (usize, usize) { (self.subset.ids.len(), self.subset.full_windows) }
 
     fn token_slot(&self, base: usize, variant: usize, index: usize) -> Slice {
         Self::at(self.slice(self.plan.work().tokens, base), (variant * MAX_DRAFT + index) * size_of::<u32>())
@@ -599,6 +713,10 @@ impl MtpHead {
             DraftVocab::Exact => 3.2,
             DraftVocab::High(n) => f64::from(n) * 2304.0 / 215e6,
             DraftVocab::Rows(n) => f64::from(n) * 4352.0 / 245e6,
+            DraftVocab::Context(n) => {
+                let rows = if self.subset.full { VOCABULARY as usize } else { self.subset.ids.len().max(n as usize) };
+                rows as f64 * 2304.0 / 215e6
+            }
         };
         (LAYER_MS + vocab_ms) / PLAIN_STEP_MS
     }
@@ -1010,6 +1128,8 @@ pub fn generate_mtp(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u32],
     lookup.reserve(model.capacity());
     lookup.observe(prompt);
     lookup.observe(&[first]);
+    head.start_vocab(model, prompt)?;
+    head.observe_vocab(model, &[first])?;
     let per_draft = head.draft_cost();
     let (mut from_lookup, mut from_head) = (Acceptance::new(), Acceptance::new());
     let mut stats = LoopStats::default();
@@ -1070,8 +1190,10 @@ pub fn generate_mtp(model: &mut NativeModel, head: &mut MtpHead, prompt: &[u32],
             source.2 += keep - 1;
             if use_lookup { lookup.feedback(carried, keep - 1); }
         }
+        if carried > 0 && !use_lookup { head.judge_vocab(carried, keep, next); }
         let mut emitted = pass[1..keep].to_vec();
         emitted.push(next);
+        head.observe_vocab(model, &emitted)?;
         // The lookup's guesses that were not carried cost nothing to judge:
         // compare them with what the pass emitted, as far as it reached, so
         // that its estimate follows the text while the head proposes.

@@ -206,6 +206,8 @@ fn sequences_speculation_measure() {
         if let Some(h) = head.as_mut() { for a in 0..2 { h.select(a).unwrap(); h.set_pending_row(&pending[a]).unwrap(); } }
     }}; }
 
+    // `LWIE_SEQ_QUICK`: generation only, against the plain parallel run.
+    let quick = env::var_os("LWIE_SEQ_QUICK").is_some();
     // Pass times, wall clock, median of 7; a lone row is a plain step.
     let ids = |a: usize, rows: usize| -> Vec<u32> {
         std::iter::once(firsts[a]).chain((1..rows as u32).map(|i| 1000 + 7919 * i)).collect()
@@ -224,18 +226,18 @@ fn sequences_speculation_measure() {
         median(&v).0
     };
     back!();
-    for a in 0..2 {
+    for a in (0..2).filter(|_| !quick) {
         let row: Vec<String> = [1, 2, 4, 8].iter().map(|&r| format!("{r}:{:.2}", time(&mut model, &[(a, r)]))).collect();
         println!("SEQ_PASS_ONE sequence={a} context={} ms_by_rows={}", lens[a], row.join(","));
     }
-    for (r0, r1) in [(1, 1), (2, 2), (4, 4), (1, 4), (4, 1), (2, 1), (1, 2)] {
+    for (r0, r1) in [(1, 1), (2, 2), (4, 4), (1, 4), (4, 1), (2, 1), (1, 2)].into_iter().filter(|_| !quick) {
         println!("SEQ_PASS_TWO contexts={lens:?} rows=({r0},{r1}) ms={:.2}", time(&mut model, &[(0, r0), (1, r1)]));
     }
 
     // The chunked reader alone at each sequence's context, the same layer
     // eight times, GPU time per layer; its two kernels apart.
     #[cfg(feature = "attention-chunked")]
-    for a in 0..2 {
+    for a in (0..2).filter(|_| !quick) {
         use crate::metal::{Encoder, Kernel};
         let start = lens[a] - 8;
         let work = model.bindings.workspace.attention_of(3, a).unwrap();
@@ -285,7 +287,7 @@ fn sequences_speculation_measure() {
     let mut reference = Vec::new();
     let mut alone_plain = [0.0; 2];
     back!();
-    for a in 0..2 {
+    for a in (0..2).filter(|_| !quick) {
         model.select(a).unwrap();
         let t = Instant::now();
         let mut out = vec![firsts[a]];
@@ -293,8 +295,8 @@ fn sequences_speculation_measure() {
         alone_plain[a] = t.elapsed().as_secs_f64();
         reference.push(out);
     }
-    println!("SEQ_RUN plain_alone tps=[{:.2},{:.2}] one_after_the_other_tps={:.2}", generated / alone_plain[0],
-        generated / alone_plain[1], 2.0 * generated / (alone_plain[0] + alone_plain[1]));
+    if !quick { println!("SEQ_RUN plain_alone tps=[{:.2},{:.2}] one_after_the_other_tps={:.2}", generated / alone_plain[0],
+        generated / alone_plain[1], 2.0 * generated / (alone_plain[0] + alone_plain[1])); }
     let mut failures = Vec::new();
     let prompt_refs: Vec<&[u32]> = prompts.iter().map(Vec::as_slice).collect();
     for round in 0..rounds {
@@ -307,13 +309,49 @@ fn sequences_speculation_measure() {
             out[1].push(next[1]);
         }
         let seconds = t.elapsed().as_secs_f64();
+        // Quick: the plain parallel run is the reference (it equals each alone, checked elsewhere).
+        if reference.is_empty() { reference = out.to_vec(); }
         if out[..] != reference[..] { failures.push(format!("round {round}: plain parallel IDs differ")); }
         println!("SEQ_RUN round={round} plain_parallel aggregate_tps={:.2}", 2.0 * generated / seconds);
+        // Each mode; the head once per draft vocabulary of `LWIE_SEQ_VOCABS`.
+        let mut runs: Vec<(String, Option<String>)> = Vec::new();
         for mode in modes() {
+            if mode == "mtp" {
+                match env::var("LWIE_SEQ_VOCABS") {
+                    Ok(list) => runs.extend(list.split(',').map(|v| (mode.clone(), Some(v.to_string())))),
+                    Err(_) => runs.push((mode, None)),
+                }
+            } else { runs.push((mode, None)); }
+        }
+        for (mode, vocab) in runs {
+            #[cfg(feature = "mtp")]
+            if let (Some(v), Some(h)) = (vocab.as_ref(), head.as_mut()) {
+                use super::super::mtp::Part;
+                h.set_variants(&[v.parse().unwrap()]).unwrap();
+                // Time of one drafted token's parts, each sequence from its restored state.
+                for a in 0..2 {
+                    back!();
+                    model.select(a).unwrap();
+                    let h = head.as_mut().unwrap();
+                    h.select(a).unwrap();
+                    let t = Instant::now();
+                    h.start_vocab(&mut model, &prompts[a]).unwrap();
+                    h.observe_vocab(&mut model, &[firsts[a]]).unwrap();
+                    let build_ms = t.elapsed().as_secs_f64() * 1e3;
+                    let mut part = |p: Part| {
+                        let v: Vec<f64> = (0..5).map(|_| h.time(&mut model, p).unwrap()).collect();
+                        median(&v).0
+                    };
+                    let (vocab_ms, layer_ms, chain) = (part(Part::Vocab { variant: 0 }), part(Part::Layer), part(Part::Chain { variant: 0, k: 4 }));
+                    println!("SEQ_DRAFT vocab={v} sequence={a} context={} subset={:?} build_ms={build_ms:.1} vocab_ms={vocab_ms:.3} \
+                        layer_ms={layer_ms:.3} chain4_ms_per_token={:.3}", lens[a], head.as_ref().unwrap().vocab_state(), chain / 4.0);
+                }
+            }
+            let mode = match &vocab { Some(v) => format!("{mode}[{v}]"), None => mode };
             back!();
             let now = (Duration::ZERO, Instant::now());
             #[cfg(feature = "mtp")]
-            let h = if mode == "mtp" { head.as_mut() } else { None };
+            let h = if mode.starts_with("mtp") { head.as_mut() } else { None };
             #[cfg(not(feature = "mtp"))]
             let h = None;
             let run = speculate_from(&mut model, &prompt_refs, &firsts, &[now, now], &[tokens, tokens], u32::MAX, h).unwrap();
@@ -321,9 +359,10 @@ fn sequences_speculation_measure() {
                 if run.joint.sequences[a].output != reference[a] { failures.push(format!("round {round} {mode} joint: sequence {a} differs")); }
             }
             println!("SEQ_RUN round={round} {mode}_parallel aggregate_tps={:.2} per_sequence_tps=[{:.2},{:.2}] lookup={:?} head={:?} \
-                rows={:?} drafted={:?}", 2.0 * generated / run.joint.joint.as_secs_f64(),
+                rows={:?} drafted={:?} vocab={:?} vocab_build_ms={:.1}", 2.0 * generated / run.joint.joint.as_secs_f64(),
                 generated / run.joint.sequences[0].joint.as_secs_f64(), generated / run.joint.sequences[1].joint.as_secs_f64(),
-                run.lookup, run.head, run.rows, run.drafted);
+                run.lookup, run.head, run.rows, run.drafted, run.vocab, run.vocab_build.as_secs_f64() * 1e3);
+            if quick { continue; }
             // Each alone, through the one-sequence loop.
             let mut seconds = [0.0; 2];
             for a in 0..2 {

@@ -230,6 +230,9 @@ pub enum Kernel { Q8MatVec, PrepareHeads, Attention, Convolution, DeltaInputs, D
     TopExactKept,
     #[cfg(feature = "sampling")]
     TopCompact,
+    /// A drafted row index of a per-request vocabulary turned into its token ID.
+    #[cfg(feature = "mtp")]
+    MtpMap,
 }
 
 /// Resident weight layout read by an exact multi-position projection.
