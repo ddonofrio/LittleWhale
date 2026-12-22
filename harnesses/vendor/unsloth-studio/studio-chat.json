@@ -518,6 +518,7 @@
       "answersWithoutWork": 3,
       "callsBeforeSplit": 100,
       "correctionsBeforeSplit": 3,
+      "mostOpenTasks": 10,
       "plannerWindowTokens": 100000,
       "plannerReplyTokens": 16000,
       "plannerResultChars": 800,

@@ -1,6 +1,6 @@
 // What the agents, their parents, the user, and a run's log read from the smart-planner feature. The messages to an
 // agent name its current task and what to do now, and nothing else of the plan. Pure functions; plugin.mjs sends them.
-import { currentTask, leftTasks, openTasks } from "./tree.mjs";
+import { currentTask, leftItems, leftTasks, openTasks, returnedTasks } from "./tree.mjs";
 import { oneLine, progressOf } from "./rules.mjs";
 
 /** The source kind of every message this feature sends an agent. */
@@ -116,12 +116,15 @@ export function orientationText(node, { needed, keep, asked }) {
 /** What an agent leaves, as lines for its parent; empty when it leaves nothing. `open`: tasks it delivered open. */
 export function leftText(node, { reviewed = true, open = [] } = {}) {
   const parts = [];
-  const items = node.pending.map((item) => `- ${item.text}`);
+  const items = leftItems(node).map((item) => `- ${item.text}`);
   if (items.length) parts.push(`Waiting for you:\n${items.join("\n")}`);
   // A task left with an item of the list says no more than its title: the item is above it.
   const said = new Set(node.pending.map((item) => oneLine(item.text)));
   const undone = [...leftTasks(node).map((task) => `- ${task.title}${task.outcome && !said.has(task.outcome) ? `: ${task.outcome}` : ""}`), ...open.map((task) => `- ${task.title}`)];
   if (undone.length) parts.push(`Not finished:\n${undone.join("\n")}`);
+  // Tasks beyond the most one agent has: new work for its parent, which nothing blocks.
+  const back = returnedTasks(node).map((item) => `- ${item.text}`);
+  if (back.length) parts.push(`This was more work than one agent takes. ${node.name} did what its answer says; each of these is still to do, and is for a fresh agent:\n${back.join("\n")}`);
   if (!reviewed) parts.push("(This answer was not reviewed: the planner failed.)");
   return parts.join("\n\n");
 }
@@ -131,14 +134,16 @@ export const withLeft = (text, left) => (left ? `${text.trimEnd()}\n\n${left}` :
 
 /** The result a parent reads in place of the answer of a subagent its planner stopped because its work is too much. */
 export function splitText(node, { why, parts }) {
+  // What went back before is part of what is left, and is given with it.
+  const own = leftText({ ...node, tasks: [], pending: leftItems(node) });
   const done = node.tasks.filter((task) => task.status === "done").map((task) => `- ${task.title}${task.outcome ? ` (${task.outcome})` : ""}`);
   return [
     `<task id="${node.name}" state="stopped">`,
     `This work was too much for one subagent, so its planner stopped it. ${why}`,
     ...(done.length ? ["Finished before that:", ...done] : ["Nothing of it was reported finished; some may be there already."]),
     "Launch what is left again, split: a fresh subagent for each part.",
-    ...parts.map((part) => `- ${part}`),
-    ...(leftText({ ...node, tasks: [] }) ? [leftText({ ...node, tasks: [] })] : []),
+    ...[...parts, ...returnedTasks(node).map((item) => item.text)].map((part) => `- ${part}`),
+    ...(own ? [own] : []),
     "</task>",
   ].join("\n");
 }
@@ -150,12 +155,12 @@ const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
 function decisionText({ tool, args }) {
   const short = (text) => (String(text ?? "").length > 160 ? `${String(text).slice(0, 160)}…` : String(text ?? ""));
   const titles = (tasks) => tasks.map((task) => task.title).join("; ");
-  const dropped = ({ answers }) => (answers ? `; not taken, as only the answer: ${short(answers.join("; "))}` : "");
+  const dropped = ({ answers, returned }) => `${answers ? `; not taken, as only the answer: ${short(answers.join("; "))}` : ""}${returned ? `; went back to whoever launched it: ${short(returned.join("; "))}` : ""}`;
   switch (tool) {
     case "set_goal": return `goal: ${short(args.goal)}`;
     case "write_tasks": return `wrote ${count(args.tasks.length, "task")}: ${short(titles(args.tasks))}${args.finished.length ? `; finished before: ${short(titles(args.finished))}` : ""}${dropped(args)}`;
     case "add_tasks": return `added ${count(args.tasks.length, "task")}: ${short(titles(args.tasks))}${dropped(args)}`;
-    case "mark_task": return `task ${args.task} ${args.status}: ${short(args.outcome)}`;
+    case "mark_task": return `task ${args.task} ${args.status}: ${short(args.outcome)}${dropped(args)}`;
     case "message_agent": return `${{ help: "helped", ask: "asked", firm: "told" }[args.kind]} the agent: ${short(args.line)}`;
     case "finish_review": return `${args.after_minutes ? `looks again after ${count(Number(args.after_minutes), "minute")}` : "looks again when it is due"}${args.note ? `; note: ${short(args.note)}` : ""}`;
     case "split_work": return `stopped the agent, to be split into ${count(args.parts.length, "part")}: ${short(args.why)}`;

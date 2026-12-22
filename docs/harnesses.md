@@ -274,6 +274,8 @@ The time you leave the work stopped, and the time the provider is away, do not c
 
 Each agent has its own planner, the subagents too, and what a subagent leaves goes to the agent that launched it. A planner that finds a subagent's work too much for one agent stops it and has it launched again in parts.
 
+A subagent has ten open tasks at most, so that it holds little at a time. When its planner finds more, the subagent keeps the first ten and works on, and the agent that launched it gets the others back with the answer, to give to fresh subagents. The agent you talk to has no such limit. **Open tasks of a launched agent at most** changes the number, and **No limit** turns it off.
+
 A planner runs on the harness's auxiliary model, or else on the agent's own, and the agent waits while it reads. It looks again after the minutes of **Review after**, unless it names a time itself. Each look that changes nothing doubles the time to the next, up to **Longest without a review**; one that corrects something brings it back. None of the numbers ends work that is going on. When the provider goes away in the middle of a review, the review waits for it as **Offline wait** says, and goes on from where it was. **Useless planner answers asked again** and **Longest review** are for a planner whose model answers but never decides: after them the agent goes on without that review. What each planner decided, and why it was called, is in the agent's [trace](runs.md#right-the-properties).
 
 **Task Chronometer** gives an agent a sense of time: after a tool call it is told, for instance, that it has been working on its current task for 15 minutes. Each task and each agent has its own time. It needs a Smart Planner, which gives the agent its tasks.

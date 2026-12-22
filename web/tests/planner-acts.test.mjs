@@ -29,6 +29,7 @@ test("every decision has its line, whatever a small model wrote in it", () => {
   assert.deepEqual(lines(ok("add_tasks", { tasks: '[{"title":"Door"}]' }), ok("split_work", { why: "Too long.", parts: ["North", "South"] })), ["Added 1 task: Door", "Stopped the agent, to be split into 2 parts: Too long.", "Part 1: North", "Part 2: South"]);
   assert.deepEqual(lines(ok("write_tasks", { finished: [{ title: "Dig", outcome: "Dug." }], tasks: [{ title: "Walls" }], answers: ["Write the report"] })), ["Wrote 1 task: Walls", "Finished before: Dig", "Not taken, as only the answer: Write the report"]);
   assert.deepEqual(lines(ok("add_tasks", { tasks: [{ title: "Door" }], answers: ["Report"] })), ["Added 1 task: Door", "Not taken, as only the answer: Report"]);
+  assert.deepEqual(lines(ok("write_tasks", { finished: [], tasks: [{ title: "Walls" }, { title: "Roof" }], returned: ["Roof"] })), ["Wrote 2 tasks: Walls; Roof", "Went back to the agent that launched it, for others: Roof"]);
   assert.deepEqual(lines(ok("let_through")), ["Let the answer through"]);
   assert.deepEqual(lines(ok("accept")), ["Agreed to drop the task"]);
   assert.deepEqual(lines(ok("accept_change", { title: "Paint it red" })), ["Changed the task to: Paint it red"]);

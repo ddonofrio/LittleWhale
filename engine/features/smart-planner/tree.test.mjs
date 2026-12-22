@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyOp, currentTask, emptyTree, isPlanned, leftTasks, MAX_NOTES, openTasks, servants, todosOf } from "./tree.mjs";
+import { applyOp, currentTask, emptyTree, isPlanned, leftItems, leftTasks, MAX_NOTES, openTasks, returnedTasks, servants, tasksBeyond, todosOf } from "./tree.mjs";
 
 /** The tree after operations on one agent, each at its place in time (1, 2, …) unless it says when. */
 const after = (...ops) => ops.reduce((tree, op, index) => applyOp(tree, { agent: "a", at: index + 1, ...op }), emptyTree());
@@ -69,6 +69,21 @@ test("what an agent leaves is given once: a delivery empties the list and marks 
   assert.deepEqual([before.agents.a.pending.map((item) => item.text), leftTasks(before.agents.a).map((task) => task.id)], [["a key"], [1]]);
   const node = applyOp(before, { op: "delivered", agent: "a", at: 9 }).agents.a;
   assert.deepEqual([node.pending, leftTasks(node), node.closed], [[], [], "delivered"]);
+});
+
+test("the open tasks beyond a number are the last ones, but never the one the agent is on; ended ones do not count", () => {
+  const titles = (tree, most) => tasksBeyond(tree.agents.a, most).map((task) => task.title);
+  const tree = after(open, tasks("One", "Two", "Three", "Four"), { op: "mark", task: 1, status: "done" });
+  assert.deepEqual([titles(tree, 2), titles(tree, 3), titles(tree, null)], [["Four"], [], []]);
+  assert.deepEqual(titles(applyOp(tree, { op: "mark", agent: "a", at: 9, task: 4, status: "current" }), 2), ["Three"]);
+});
+
+test("tasks that go back leave the plan and wait for the parent, beside what the agent left, until the answer is delivered", () => {
+  const tree = after(open, tasks("One", "Two", "Three"), { op: "leave", text: "a key" }, { op: "return", tasks: [{ id: 2, title: "Two", text: "Two. Two it" }, { id: 3, title: "Three", text: "Three. Three it" }] });
+  assert.deepEqual(shown(tree), ["1 One current"]);
+  assert.deepEqual(tree.agents.a.pending, [{ id: 1, text: "a key" }, { id: 2, title: "Two", text: "Two. Two it" }, { id: 3, title: "Three", text: "Three. Three it" }]);
+  assert.deepEqual([leftItems(tree.agents.a).length, returnedTasks(tree.agents.a).length], [1, 2]);
+  assert.deepEqual(applyOp(tree, { op: "delivered", agent: "a", at: 9 }).agents.a.pending, []);
 });
 
 test("a plan covers the work until it is delivered; what is asked next needs one again", () => {

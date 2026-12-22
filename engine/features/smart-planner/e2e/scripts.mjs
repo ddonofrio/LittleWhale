@@ -105,6 +105,25 @@ export function supervise(t, { lead = [], planner = [], options = {}, others = {
   });
 }
 
+/** A launch of an agent. */
+export const launch = (agent, prompt) => call("subagent", { description: "a part", agent, prompt });
+
+/** A harness whose lead launches `coder`, and `coder` launches `tester` when the depth allows. */
+export const team = (t, scripts, spec = {}) =>
+  supervise(t, scripts, {
+    agents: [{ tools: ["subagent"] }, { id: "coder", tools: ["write", "subagent"] }, { id: "tester", tools: ["write"] }],
+    swarm: { subagents: { enabled: true, agentIds: ["coder", "tester"], parallel: 3, serial: null, stopOthers: false } },
+    ...spec,
+    features: ["subagents", "agent-messaging", ...(spec.features ?? [])],
+    options: { ...spec.options, subagents: { maxDepth: 1, resumeChild: false, ...spec.options?.subagents } },
+  });
+
+/** The session of the first agent of an id that was launched. */
+export const sessionOf = (h, agentId) => h.eventsOf("agent").find((event) => event.agentId === agentId && event.change === "started").session;
+
+/** The tool results an agent's last request holds. */
+export const resultsOf = (h, id = "lead") => toolResults(ownRequests(h, id).at(-1)).map((result) => result.text);
+
 /** The requests of an agent's own, and those of its planner. */
 export const ownRequests = (h, id = "lead") => h.requests(id).filter((request) => !isPlanner(request));
 export const plannerRequests = (h, id = "lead") => h.requests(id).filter(isPlanner);

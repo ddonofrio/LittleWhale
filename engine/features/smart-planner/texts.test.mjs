@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatText, ENDS, parentOf, requestsText, REVIEWS, reviewText, systemText, toolLines, TOOLS, toolsOf } from "./planner-texts.mjs";
-import { answerText, askText, currentText, finishedText, firmText, helpText, leftText, orientationText, refusedText, reviewLine, sentBackText, TOOL_ANSWERS } from "./texts.mjs";
+import { answerText, askText, currentText, finishedText, firmText, helpText, leftText, orientationText, refusedText, reviewLine, sentBackText, splitText, TOOL_ANSWERS } from "./texts.mjs";
 import { applyOp, emptyTree } from "./tree.mjs";
 
 const treeOf = (...ops) => ops.reduce((tree, op, index) => applyOp(tree, { agent: "a", at: index + 1, ...op }), emptyTree());
@@ -140,6 +140,14 @@ test("an orientation names the last finished tasks and counts the ones before", 
 test("what an agent leaves is empty when it leaves nothing", () => {
   assert.equal(leftText(NODE), "");
   assert.equal(leftText(NODE, { reviewed: false }), "(This answer was not reviewed: the planner failed.)");
+});
+
+test("tasks that went back are told to the parent as work for fresh agents, apart from what the agent left, and to the planner as gone", () => {
+  const tree = treeOf({ op: "open", name: "coder-1", parent: "root" }, TASKS, { op: "leave", text: "a key" }, { op: "return", tasks: [{ id: 2, title: "Two", text: "Two. In two.txt." }] });
+  const { a } = tree.agents;
+  assert.equal(leftText(a), "Waiting for you:\n- a key\n\nThis was more work than one agent takes. coder-1 did what its answer says; each of these is still to do, and is for a fresh agent:\n- Two. In two.txt.");
+  assert.match(reviewText({ tree, node: a, calls: 0, now: 0, happened: "x", requestChars: 10 }).after, /Left for whoever gave it the work:\n- a key\nWent back to whoever launched it, for fresh agents\. Not this agent's work any more, and not missing from its answer:\n- Two\n/);
+  assert.match(splitText(a, { why: "Long.", parts: ["One"] }), /a fresh subagent for each part\.\n- One\n- Two\. In two\.txt\.\nWaiting for you:\n- a key\n<\/task>$/);
 });
 
 test("a review's line says why it ran, what it decided, what it read, and what it cost", () => {

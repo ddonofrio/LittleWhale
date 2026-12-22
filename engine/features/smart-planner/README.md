@@ -25,9 +25,10 @@ Turn `smartPlanner` on for a harness, or for some of its agents in `agentOptions
 | `answersWithoutWork` | 1–100 | Answers sent back in a row, with no tool call between them, before the next one goes through as it is | 3 |
 | `callsBeforeSplit` | 1–100 000, or no limit | Calls on one task before the planner is asked whether the work is too much for one agent | 100 |
 | `correctionsBeforeSplit` | 1–1000, or no limit | Corrections on one task (a question, a firm message, a refused request, an answer sent back; not help) before it is asked the same | 3 |
+| `mostOpenTasks` | 1–1000, or no limit | The most open tasks a launched agent has ([below](#work-that-is-too-much-for-one-agent)). The lead has no limit | 10 |
 | `plannerWindowTokens` | 8000–2 000 000 | The most tokens of one review, or the model's own window when smaller | 100 000 |
 | `plannerReplyTokens` | 1000–200 000, advanced | What of it is kept for the reply, at most a quarter | 16 000 |
-| `plannerResultChars` | 100–100 000, advanced | Characters of each tool result, and of each call's arguments, that it reads | 800 |
+| `plannerResultChars` | 100–100 000, advanced | Characters of each tool result, and of each call's arguments, that it reads; what a launched agent left or gave back is read whole | 800 |
 | `plannerThinking` | toggle, advanced | Whether it thinks before it answers | on |
 | `plannerRetries` | 0–100, or no limit, advanced | Answers of no use in a row (cut by the output limit, or with no tool called when one was owed) after which it is asked again before the review is given up. A planner that never gives a useful one holds its agent for good with no limit | 3 |
 | `plannerTimeoutMinutes` | 1–1440, or no limit, advanced | How long its model may work on one review; the time its provider is away does not count | 30 |
@@ -111,7 +112,15 @@ It believes what the agent says it did, and checks no work. It only compares a c
 
 ### Work that is too much for one agent
 
-A subagent whose planner calls `split_work` is stopped, and its parent reads, in place of an answer, what was finished and the parts to launch again to fresh subagents. The lead has nobody above it, so its planner writes the task as several smaller ones instead.
+An agent keeps its context small, so work that turns out larger than one agent goes back to whoever launched it, to be given to several. This holds for every launched agent, at any depth: one that launches others gets back what is too much for them, and gives back what is too much for it. The lead has nobody above it and takes its tasks one after another, so it keeps all it has; when a task of its is too large its planner writes it as several smaller ones.
+
+**Too many tasks.** A launched agent has `mostOpenTasks` open tasks at most; ended ones do not count. When a call of its planner (`write_tasks`, `add_tasks`, or `mark_task` that takes up an ended one) leaves more, the first stay, in their order, the current one always among them, and the others leave the plan. The agent is not stopped, loses no step, and is told nothing.
+
+- **The parent** reads the others under the agent's answer, each with its title and its detail, after a line that says that this was more work than one agent takes and that each is for a fresh agent. They are new work for it, not blocked tasks: they are not under `Not finished:`. When the agent is stopped to be split, they are among the parts.
+- **The agent's planner** reads in the tool's answer what stayed and what went back, and sees the latter in the plan at every later review as no longer this agent's. A task that went back stays gone, also when room opens: written again under its title it is not taken. Other new tasks are, up to the number.
+- **The parent's planner** reads what came back in the parent's chat, whole, however long the answer before it was.
+
+**`split_work`.** A subagent whose planner calls it is stopped, and its parent reads, in place of an answer, what was finished and the parts to launch again to fresh subagents.
 
 ### Reading what the planner did
 
@@ -144,7 +153,7 @@ Notices tell the client of the few moments a person should see: a planner that s
 | [`decisions.mjs`](decisions.mjs) | What each tool call of a planner does |
 | [`planner-texts.mjs`](planner-texts.mjs) | What a planner reads: its instructions, its tools, a review |
 | [`texts.mjs`](texts.mjs) | What the agents, their parents, the user, and the log read |
-| [`chat.mjs`](chat.mjs) | An agent's chat as its planner reads it, rendered by [conversation-archive](../conversation-archive/README.md)'s `renderTurn` |
+| [`chat.mjs`](chat.mjs) | An agent's chat as its planner reads it, with what came back from a launch whole, rendered by [conversation-archive](../conversation-archive/README.md)'s `renderTurn` |
 | [`planner.mjs`](planner.mjs) | One review: the side requests and their loop over tool calls |
 | [`plugin.mjs`](plugin.mjs) | The hooks, the state, and the service `littlewhaleSmartPlanner` |
 | [`tools-plugin.mjs`](tools-plugin.mjs) | The agent's four tools, with the texts of the [tool library](../../../tools/README.md) |
@@ -183,6 +192,8 @@ Nothing was ported. The design is LittleWhale's, from issue 32; the [Smart Harne
 - A planner acts between steps: an agent inside one long tool call is reviewed when the call returns.
 - An agent that was held has already streamed its answer: a client that shows text as it is written shows it.
 - The minutes and calls before the planner starts, counts since the last review, corrections, and a planner's chat are kept in memory. After a restart they start again, and the chat from what the agent's context still holds.
+- A task that went back is known by its title: a planner that writes it again in other words gives it to the agent all the same.
+- A task that went back reads as the planner wrote it. When its detail leans on what the agent had found, the next agent lacks that.
 - A task's time runs on while the node is closed.
 - The launch is followed for the `subagent` tool; agents that `workflow` or `ralph` start have planners, but what they leave reaches nobody by itself.
 - A subagent launched in the background that ends in an error gives nothing of what it left.

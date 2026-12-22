@@ -1,7 +1,7 @@
 // What a planner reads: its instructions, one job for each kind of review; its tools; and the review itself, built
 // afresh each time from the plan tree and the agent's chat. A planner runs on the same small model as its agent, so
 // each review has one job, says what the role is, and is short. Pure functions and data; planner.mjs sends them.
-import { servants } from "./tree.mjs";
+import { leftItems, returnedTasks, servants } from "./tree.mjs";
 import { minutesOf, oneLine } from "./rules.mjs";
 
 /** Who gave the agent its work, as its planner names it. */
@@ -151,8 +151,10 @@ function planText({ tree, node, calls, now }) {
   const lines = [`Goal: ${node.goal || "none yet"}`];
   if (node.tasks.length) lines.push("Tasks:", ...node.tasks.map((task) => taskLine(task, { tree, node, calls, now })));
   else lines.push("Tasks: none yet");
-  const left = node.pending.map((item) => `- ${item.text}`);
+  const left = leftItems(node).map((item) => `- ${item.text}`);
   if (left.length) lines.push("Left for whoever gave it the work:", ...left);
+  const back = returnedTasks(node).map((item) => `- ${item.title}`);
+  if (back.length) lines.push("Went back to whoever launched it, for fresh agents. Not this agent's work any more, and not missing from its answer:", ...back);
   if (node.notes.length) lines.push("Your notes:", ...node.notes.map((note) => `- ${note}`));
   return lines.join("\n");
 }

@@ -2,21 +2,7 @@
 // reaches the agent that launched it, and work too large for one agent comes back to be split.
 import assert from "node:assert/strict";
 import { covers, fail, test } from "../../../testing/index.mjs";
-import { call, done, letThrough, ownRequests, plan, plannerOf, plannerRequests, records, reviewIn, say, supervise, toolResults, work } from "./scripts.mjs";
-
-const launch = (agent, prompt) => call("subagent", { description: "a part", agent, prompt });
-
-/** A harness whose lead launches `coder`, and `coder` launches `tester` when the depth allows. */
-const team = (t, scripts, spec = {}) =>
-  supervise(t, scripts, {
-    features: ["subagents", "agent-messaging"],
-    agents: [{ tools: ["subagent"] }, { id: "coder", tools: ["write", "subagent"] }, { id: "tester", tools: ["write"] }],
-    swarm: { subagents: { enabled: true, agentIds: ["coder", "tester"], parallel: 3, serial: null, stopOthers: false } },
-    ...spec,
-    options: { subagents: { maxDepth: 1, resumeChild: false, ...spec.options?.subagents } },
-  });
-const sessionOf = (h, agentId) => h.eventsOf("agent").find((event) => event.agentId === agentId && event.change === "started").session;
-const resultsOf = (h, id = "lead") => toolResults(ownRequests(h, id).at(-1)).map((result) => result.text);
+import { call, done, launch, letThrough, plan, plannerOf, plannerRequests, records, resultsOf, reviewIn, say, sessionOf, team, work } from "./scripts.mjs";
 
 test("a subagent has a planner of its own, and what it leaves reaches the agent that launched it", async (t) => {
   covers(t, "smart-planner#pending-to-parent", "smart-planner#recorded");

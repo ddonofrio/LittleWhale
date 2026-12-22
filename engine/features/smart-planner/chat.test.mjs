@@ -20,6 +20,16 @@ test("a call and a result are cut at the length given, and thoughts are left out
   assert.match(entryText({ role: "tool", toolCallId: "1", content: [text("y".repeat(50))] }, 10), /^tool result: y{10}[^y]/);
 });
 
+test("what comes back with a launch is read whole, however long the answer before it", () => {
+  const result = (value) => entryText({ role: "tool", toolCallId: "1", content: [text(value)] }, 40);
+  const left = `coder-1 leaves this to you.\n\n${"- a task\n".repeat(20)}`;
+  const read = result(`${"y".repeat(500)}\n</task>\n\n${left}`);
+  assert.match(read, /^tool result: y{40}[^y]/);
+  assert.ok(read.endsWith(`\n${left}`), read);
+  const stopped = `<task id="coder-1" state="stopped">\n${"- a part\n".repeat(20)}</task>`;
+  assert.equal(result(stopped), `tool result: ${stopped}`);
+});
+
 test("a picture is named, not shown", () => {
   assert.equal(entryText({ role: "tool", toolCallId: "1", content: [{ type: "image" }] }, 100), "tool result: [a picture]");
   assert.equal(entryText({ role: "tool", toolCallId: "1", content: [text("The page"), { type: "image" }, { type: "image" }] }, 100), "tool result: The page [2 pictures]");

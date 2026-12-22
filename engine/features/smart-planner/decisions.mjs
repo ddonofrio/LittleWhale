@@ -2,7 +2,8 @@
 // (tree.mjs), something to say to the agent, or the end of the review with its outcome, and the answer the planner
 // reads. It reads arguments leniently, as a small model writes them. Pure functions; plugin.mjs applies the operations.
 import { RESULTS, TOOLS } from "./planner-texts.mjs";
-import { applyOp, currentTask, isPlanned, openTasks } from "./tree.mjs";
+import { taskOf } from "./texts.mjs";
+import { applyOp, currentTask, isPlanned, openTasks, returnedTasks, tasksBeyond } from "./tree.mjs";
 
 /** A call the planner has to correct: the message is its result. */
 class Refusal extends Error {}
@@ -98,10 +99,30 @@ export function notTaken(tool, args) {
   return parts.join(" ");
 }
 
+const nodeAfter = (node, ops) => ops.reduce((tree, op) => applyOp(tree, { at: 0, ...op, agent: node.agent }), { agents: { [node.agent]: node } }).agents[node.agent];
+
+/**
+ * Operations with the one that sends back the open tasks they leave beyond the most an agent has, and what the planner
+ * is told and the record keeps of those. An agent keeps the first; the rest are its parent's to give to others.
+ */
+function within(most, node, ops) {
+  const back = tasksBeyond(nodeAfter(node, ops), most);
+  if (!back.length) return { ops, told: "", kept: {} };
+  const titles = back.map((task) => task.title);
+  return {
+    ops: [...ops, { op: "return", tasks: back.map((task) => ({ id: task.id, title: task.title, text: taskOf(task) })) }],
+    told: ` One agent has ${most} open ${most === 1 ? "task" : "tasks"} at most, so these went back to whoever launched it, for fresh agents, and are no longer part of its plan: ${titles.join("; ")}.`,
+    kept: { returned: titles },
+  };
+}
+
+/** Tasks a planner writes again after they went back: they stay gone. */
+const goneAgain = (node, tasks) => tasks.filter((item) => returnedTasks(node).some((back) => same(back.title, item.title)));
+const goneText = (tasks) => (tasks.length ? ` Not taken, as they went back to whoever launched this agent, for fresh agents: ${tasks.map((item) => item.title).join("; ")}.` : "");
+
 /** The open tasks after operations, with the numbers mark_task takes. */
 function openAfter(node, ops) {
-  const after = ops.reduce((tree, op) => applyOp(tree, { at: 0, ...op, agent: node.agent }), { agents: { [node.agent]: node } }).agents[node.agent];
-  const open = openTasks(after);
+  const open = openTasks(nodeAfter(node, ops));
   return open.length ? `Open now: ${open.map((task) => `${task.id}. ${task.title}`).join("; ")}.` : "No task is open now.";
 }
 
@@ -122,45 +143,52 @@ const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const isOpen = (task) => task.status === "pending" || task.status === "current";
 
 /**
- * Each tool: `(node, args, review) => { ops?, say?, end?, args?, answer }`; `args`: what was taken of the call, for
- * the record, when that may not be all of it. `review.acted`: whether the agent ran a tool in this turn;
+ * Each tool: `(node, args, review, most) => { ops?, say?, end?, args?, answer }`; `args`: what was taken of the call, for
+ * the record, when that may not be all of it. `most`: the most open tasks the agent has, or null. `review.acted`: whether the agent ran a tool in this turn;
  * `review.warned`: whether this review was already told that tasks are open; `review.planless`: that there is no plan;
  * `review.answers`: the tasks it gave that were only the answer (`withoutAnswers`).
  */
 const ACT = {
   set_goal: (_node, args) => ({ ops: [{ op: "goal", goal: textArg(args, "goal") }], answer: "Goal written." }),
-  write_tasks(node, args, review) {
+  write_tasks(node, args, review, most) {
     const finished = finishedArg(args);
     // With everything finished there may be no task left to write.
     const { tasks: work, answers } = withoutAnswers(finished.length && !asList(args.tasks)?.length ? [] : tasksArg(args), review);
-    const listed = work.filter((item) => !finished.some((one) => same(one.title, item.title)));
+    const gone = goneAgain(node, work);
+    const listed = work.filter((item) => !gone.includes(item) && !finished.some((one) => same(one.title, item.title)));
     // A planner often lists the finished tasks again with the rest: they stay as they are.
     const again = listed.filter((item) => node.tasks.some((task) => !isOpen(task) && same(task.title, item.title)));
     // A call that only says what is finished takes nothing else off the plan.
     const still = listed.length ? [] : openTasks(node).filter((task) => !finished.some((one) => same(one.title, task.title)));
-    const tasks = finished.length && !listed.length ? still.map(({ title, detail }) => ({ title, detail })) : listed.filter((item) => !again.includes(item));
+    const tasks = (finished.length || gone.length) && !listed.length ? still.map(({ title, detail }) => ({ title, detail })) : listed.filter((item) => !again.includes(item));
+    if (!tasks.length && !finished.length && gone.length) throw new Refusal(`${goneText(gone).trim()} Write only work that is still this agent's.`);
     if (!tasks.length && !finished.length && answers.length) throw new Refusal(`${answersText(answers)} Write the work that is left; when none is, write no task.`);
     if (!tasks.length && !finished.length) throw new Refusal("All of these tasks have ended already. Write the ones still to do; to open one again, use mark_task with current.");
-    const ops = [{ op: "tasks", tasks, finished }];
+    const { ops, told, kept } = within(most, node, [{ op: "tasks", tasks, finished }]);
     const left = again.length ? ` Left out, as they have ended: ${again.map((item) => item.title).join("; ")}.` : "";
-    return { ops, args: { finished, tasks, ...(answers.length ? { answers } : {}) }, answer: `Tasks written. ${openAfter(node, ops)}${left}${answers.length ? ` ${answersText(answers)}` : ""}` };
+    return { ops, args: { finished, tasks, ...(answers.length ? { answers } : {}), ...kept }, answer: `Tasks written. ${openAfter(node, ops)}${told}${goneText(gone)}${left}${answers.length ? ` ${answersText(answers)}` : ""}` };
   },
-  add_tasks(node, args, review) {
-    const { tasks, answers } = withoutAnswers(tasksArg(args), review);
+  add_tasks(node, args, review, most) {
+    const { tasks: work, answers } = withoutAnswers(tasksArg(args), review);
+    const gone = goneAgain(node, work);
+    const tasks = work.filter((item) => !gone.includes(item));
+    if (!tasks.length && gone.length) throw new Refusal(`${goneText(gone).trim()} ${openAfter(node, [])}`);
     if (!tasks.length) throw new Refusal(`${answersText(answers)} ${openAfter(node, [])}`);
     // A planner also writes the place inside the first task; it can mean nothing else there.
     const place = given(args.before) ? args : (asList(args.tasks)[0] ?? {});
     const before = wholeArg(place, "before");
     if (given(place.before) && !openTasks(node).some((task) => task.id === before)) throw new Refusal(`before has to be the number of an open task, and ${place.before} is none. ${openAfter(node, [])} Leave before out to add them at the end.`);
-    const ops = [{ op: "add", tasks, ...(before ? { before } : {}) }];
-    return { ops, args: { tasks, ...(before ? { before } : {}), ...(answers.length ? { answers } : {}) }, answer: `Tasks added. ${openAfter(node, ops)}${answers.length ? ` ${answersText(answers)}` : ""}` };
+    const { ops, told, kept } = within(most, node, [{ op: "add", tasks, ...(before ? { before } : {}) }]);
+    return { ops, args: { tasks, ...(before ? { before } : {}), ...(answers.length ? { answers } : {}), ...kept }, answer: `Tasks added. ${openAfter(node, ops)}${told}${goneText(gone)}${answers.length ? ` ${answersText(answers)}` : ""}` };
   },
-  mark_task(node, args) {
+  mark_task(node, args, _review, most) {
     const task = taskArg(node, args);
     const status = oneOf(args, "status", ["done", "cancelled", "blocked", "current"]);
     const outcome = status === "current" ? "" : optionalText(args, "outcome");
     if (status === "blocked" && !outcome) throw new Refusal("Say in outcome what is missing for this task.");
-    return { ops: [{ op: "mark", task: task.id, status, outcome }], answer: `Task ${task.id} is ${status}.` };
+    // An ended task taken up again may be one too many.
+    const { ops, told, kept } = within(most, node, [{ op: "mark", task: task.id, status, outcome }]);
+    return { ops, args: { ...args, ...kept }, answer: `Task ${task.id} is ${status}.${told}` };
   },
   message_agent(_node, args) {
     return { say: { kind: oneOf(args, "kind", ["help", "ask", "firm"]), line: textArg(args, "line") }, answer: "The agent reads it before its next step." };
@@ -215,18 +243,20 @@ export function argsOf(text) {
  * @param {string} input.tool
  * @param {unknown} input.args  the call's arguments: an object, or its text
  * @param {string[]} input.offered  the tools of this review
+ * @param {number | null} [input.most]  the most open tasks the agent has: what a call leaves beyond it goes back to the
+ *   agent's parent; null for no limit
  * @param {{ acted: boolean, warned?: boolean, planless?: boolean, answers?: Set<string> }} input.review  kept over the calls of one review
  * @returns {{ ok: boolean, whole: boolean, args: object, answer: string, ops: object[], say: { kind: "help" | "ask" | "firm", line: string } | null, end: { how: string } | null }}
  *   `ok` false when the call has no effect and `answer` says why; `whole` false when that or a part of it had none, so
  *   that the planner has to read the answer
  */
-export function decide({ node, tool, args: given, offered, review }) {
+export function decide({ node, tool, args: given, offered, most = null, review }) {
   const args = argsOf(given) ?? {};
   const nothing = { ok: false, whole: false, args, ops: [], say: null, end: null };
   if (!offered.includes(tool)) return { ...nothing, answer: `There is no tool ${tool} here. Your tools are: ${offered.join(", ")}.` };
   if (!argsOf(given)) return { ...nothing, answer: "The arguments are not valid JSON. Call the tool again." };
   try {
-    const outcome = ACT[tool](node, args, review);
+    const outcome = ACT[tool](node, args, review, most);
     const missed = notTaken(tool, args);
     return { ok: true, whole: !missed, args, ops: [], say: null, end: null, ...outcome, answer: missed ? `${outcome.answer} ${missed}` : outcome.answer };
   } catch (error) {

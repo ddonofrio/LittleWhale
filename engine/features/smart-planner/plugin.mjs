@@ -325,7 +325,7 @@ export async function apply(ctx, config) {
         tools,
         mustEnd: kind !== "step",
         act(tool, args) {
-          const outcome = decide({ node: nodeOf(agent), tool, args, offered, review: state });
+          const outcome = decide({ node: nodeOf(agent), tool, args, offered, most: node.parent === null ? null : options.mostOpenTasks, review: state });
           if (outcome.ops.length) change(agent, outcome.ops);
           if (outcome.say) says.push(outcome.say);
           return outcome;

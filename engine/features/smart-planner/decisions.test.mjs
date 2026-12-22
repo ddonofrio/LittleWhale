@@ -8,7 +8,7 @@ const ALL = [...new Set(["step", "delivery", "cancel", "change", "compaction"].f
 const plan = (...ops) => [{ op: "open", name: "lead" }, ...ops].reduce((tree, op, index) => applyOp(tree, { agent: "a", at: index + 1, ...op }), emptyTree()).agents.a;
 const TWO = plan({ op: "tasks", tasks: [{ title: "One" }, { title: "Two" }] });
 const change = (title, detail = "") => ({ title, detail, result: "change" });
-const did = (tool, args, { node = TWO, review = { acted: true }, offered = ALL } = {}) => decide({ node, tool, args, offered, review });
+const did = (tool, args, { node = TWO, review = { acted: true }, offered = ALL, most = null } = {}) => decide({ node, tool, args, offered, most, review });
 
 test("a goal, tasks, and a mark become operations", () => {
   assert.deepEqual(did("set_goal", '{"goal":" Ship it. "}').ops, [{ op: "goal", goal: "Ship it." }]);
@@ -122,6 +122,35 @@ test("a place for new tasks is taken where a planner writes it, and one that is 
   const refused = did("add_tasks", { tasks: [change("A")], before: 9 });
   assert.deepEqual([refused.ok, refused.ops], [false, []]);
   assert.match(refused.answer, /^before has to be the number of an open task, and 9 is none\. Open now: 1\. One; 2\. Two\./);
+});
+
+const BACK = "went back to whoever launched it, for fresh agents, and are no longer part of its plan";
+
+test("tasks beyond the most an agent has go back, whole, and the planner reads what was kept and what went back", () => {
+  const tasks = ["A", "B", "C", "D"].map((title) => change(title, `${title} it`));
+  const outcome = did("write_tasks", { tasks }, { most: 2 });
+  assert.deepEqual(outcome.ops[1], { op: "return", tasks: [{ id: 5, title: "C", text: "C. C it" }, { id: 6, title: "D", text: "D. D it" }] });
+  assert.equal(outcome.answer, `Tasks written. Open now: 3. A; 4. B. One agent has 2 open tasks at most, so these ${BACK}: C; D.`);
+  assert.deepEqual([outcome.whole, outcome.args.returned], [true, ["C", "D"]]);
+  for (const most of [4, null]) assert.equal(did("write_tasks", { tasks }, { most }).ops.length, 1, `${most}`);
+});
+
+test("a full plan sends back the new tasks at its end, or those that new ones push past the number", () => {
+  assert.equal(did("add_tasks", { tasks: [change("A")] }, { most: 2 }).answer, `Tasks added. Open now: 1. One; 2. Two. One agent has 2 open tasks at most, so these ${BACK}: A.`);
+  assert.equal(did("add_tasks", { tasks: [change("A")], before: 1 }, { most: 2 }).answer, `Tasks added. Open now: 3. A; 1. One. One agent has 2 open tasks at most, so these ${BACK}: Two.`);
+  const node = plan({ op: "tasks", tasks: [{ title: "One" }, { title: "Two" }, { title: "Three" }] }, { op: "mark", task: 1, status: "done" });
+  assert.deepEqual(did("mark_task", { task: 1, status: "current" }, { node, most: 2 }).args.returned, ["Three"], "an ended task taken up again counts");
+});
+
+test("a task that went back stays gone when room opens, and new ones are taken", () => {
+  const node = plan({ op: "tasks", tasks: [{ title: "One" }, { title: "Two" }, { title: "Three" }] }, { op: "return", tasks: [{ id: 3, title: "Three", text: "Three" }] }, { op: "mark", task: 1, status: "done" });
+  const why = "Not taken, as they went back to whoever launched this agent, for fresh agents: three.";
+  const written = did("write_tasks", { tasks: ["Two", "three", "Four"].map((title) => change(title)) }, { node, most: 2 });
+  assert.deepEqual(written.ops, [{ op: "tasks", tasks: [{ title: "Two", detail: "" }, { title: "Four", detail: "" }], finished: [] }]);
+  assert.ok(written.answer.endsWith(` ${why}`), written.answer);
+  const added = did("add_tasks", { tasks: [change("three")] }, { node, most: 2 });
+  assert.deepEqual([added.ok, added.answer], [false, `${why} Open now: 2. Two.`]);
+  assert.equal(did("add_tasks", { tasks: [change("Four"), change("three")] }, { node, most: 2 }).ok, true);
 });
 
 test("arguments are an object, or the text of one", () => {

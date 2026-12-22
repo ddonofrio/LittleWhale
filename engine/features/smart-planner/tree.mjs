@@ -32,7 +32,8 @@ export const MAX_NOTES = 12;
  * @property {string[]} requests  what it was asked, in order: its brief, or the user's messages
  * @property {string} goal
  * @property {Task[]} tasks
- * @property {{ id: number, text: string }[]} pending  what it leaves for its parent and has not given yet
+ * @property {{ id: number, text: string, title?: string }[]} pending  what it leaves for its parent and has not given
+ *   yet; `title`: of a task of its plan that went back because it had too many (`return`)
  * @property {string[]} notes
  * @property {{ minutes: number | null }} review  after how many minutes its planner looks again, null before it has looked
  * @property {number} plannedAt  when its open tasks were last written, 0 before
@@ -57,6 +58,26 @@ export const currentTask = (node) => (node?.tasks ?? []).find((task) => task.sta
 /** Whether an agent's plan covers the work it does now: a goal and tasks, written after its last delivery. */
 export const isPlanned = (node) => Boolean(node?.goal) && node.tasks.length > 0 && node.plannedAt > node.deliveredAt;
 
+/** The tasks that went back to the parent since the last delivery, because the agent had too many. */
+export const returnedTasks = (node) => (node?.pending ?? []).filter((item) => item.title !== undefined);
+
+/** What the agent itself left for its parent since the last delivery. */
+export const leftItems = (node) => (node?.pending ?? []).filter((item) => item.title === undefined);
+
+/**
+ * The open tasks an agent has beyond a number: it keeps the first ones, and the one it is on wherever that stands.
+ * @param {PlanNode} node
+ * @param {number | null} most  null for no limit
+ * @returns {Task[]}
+ */
+export function tasksBeyond(node, most) {
+  const open = openTasks(node);
+  if (most === null || open.length <= most) return [];
+  const current = currentTask(node);
+  const kept = new Set([current, ...open.filter((task) => task !== current)].slice(0, most));
+  return open.filter((task) => !kept.has(task));
+}
+
 /** The tasks left for the parent since the last delivery. */
 export const leftTasks = (node) => (node?.tasks ?? []).filter((task) => task.status === "blocked" && !task.given);
 
@@ -74,6 +95,12 @@ function numbered(items, tasks) {
   let id = Math.max(0, ...tasks.map((task) => task.id));
   return items.map((item) => ({ id: (id += 1), title: item.title.trim(), detail: (item.detail ?? "").trim(), status: "pending", outcome: "", startedAt: null, calls: 0 }));
 }
+
+/** The items for the parent with more after them, numbered on. */
+const withItems = (pending, items) => {
+  const last = Math.max(0, ...pending.map((item) => item.id));
+  return [...pending, ...items.map((item, index) => ({ id: last + index + 1, ...item }))];
+};
 
 /** Each operation: `(node, op) => node`. */
 const OPS = {
@@ -126,7 +153,9 @@ const OPS = {
   },
   /** A task as it now reads. */
   change: (node, op) => ({ ...node, tasks: node.tasks.map((task) => (task.id === op.task ? { ...task, title: op.title.trim(), detail: (op.detail ?? "").trim() } : task)) }),
-  leave: (node, op) => ({ ...node, pending: [...node.pending, { id: Math.max(0, ...node.pending.map((item) => item.id)) + 1, text: op.text.trim() }] }),
+  leave: (node, op) => ({ ...node, pending: withItems(node.pending, [{ text: op.text.trim() }]) }),
+  /** Open tasks that go back to the parent, each `{ id, title, text }`: they leave the plan and are its to give out. */
+  return: (node, op) => ({ ...node, tasks: node.tasks.filter((task) => !op.tasks.some((back) => back.id === task.id)), pending: withItems(node.pending, op.tasks.map(({ title, text }) => ({ title, text }))) }),
   note: (node, op) => ({ ...node, notes: [...node.notes, op.text.trim()].slice(-MAX_NOTES) }),
   review: (node, op) => ({ ...node, review: { minutes: op.minutes } }),
   /** The agent delivered: what it left has been given to its parent. */
