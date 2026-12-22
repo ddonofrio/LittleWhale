@@ -132,6 +132,27 @@ export function hostChannelText(reason) {
 export const ESCALATION_OFF = "sandbox_permissions and justification are not available: this agent's commands always run under the same sandbox. Run the command without them, inside the environment folder.";
 
 /**
+ * What DeepSeek Harness adds after a denial, for a command or a file tool's operation (packages/sandbox/sandbox/src/escalation.ts,
+ * `escalationHintMarker`): the offer to ask the user for wider access, which an agent whose escalation is off has not.
+ */
+const ESCALATION_OFFER = /\[sandbox: escalation available — retry this exact (command|operation) once with sandbox_permissions[^\]]*\]/g;
+
+/** What stands in its place for such an agent, after `[sandbox: file access denied under … mode]`, by what was denied. */
+export const DENIED_FOR_GOOD = {
+  command: "[sandbox: the error above names what commands may not do here; it stays refused, so go on without it]",
+  operation: "[sandbox: this file may not be changed here; it stays refused, so go on without it]",
+};
+
+/**
+ * A text without DeepSeek Harness's offer of wider access: what was refused stays refused.
+ * @param {string} text
+ * @returns {string}
+ */
+export function withoutOffer(text) {
+  return text.replace(ESCALATION_OFFER, (_offer, subject) => DENIED_FOR_GOOD[subject]);
+}
+
+/**
  * Shown to the person asked to let a git command change the repository's `.git` folder (Kilo Code's
  * `sandbox_escalation` ask, worded as a sentence).
  * @param {string} command

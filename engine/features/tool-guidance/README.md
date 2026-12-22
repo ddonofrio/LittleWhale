@@ -26,7 +26,7 @@ options: { "tool-guidance": { toolGuidance: "littlewhale", compactBelowParamsB: 
 
 A model is small when its id gives a size under `compactBelowParamsB` billion parameters, read as Unsloth Studio reads it: active parameters (`a3b`), then effective (`e4b`), then total (`8b`, `360m`); an id without a size is not small. 0 never shortens.
 
-LittleWhale's lines, from [`rules.mjs`](rules.mjs), for an agent with `read` and `web_fetch`:
+LittleWhale's lines, from [`rules.mjs`](rules.mjs), name only the tools the agent has, also where one line speaks of two (an agent with `grep` and no `glob` reads `Find text in files with grep before you read them one by one.`). For an agent with `read` and `web_fetch`:
 
 ```
 Call a tool when it gets you a fact, a file, or a result you do not have. Otherwise answer directly.
@@ -40,7 +40,7 @@ The grounding nudge names the documents a `littlewhaleAttachments` service lists
 
 ## How it works
 
-[`plugin.mjs`](plugin.mjs) is mounted in each agent's preset. It registers the `littlewhale:tool-guidance` section in the `toolGuidance` slot of system-prompt-assembly; its text is computed at each assembly from the tools DeepSeek Harness offers the agent there (`toolSet.view(agent)`) and the model id. Unless the mode is `deepseek-sections`, it empties DeepSeek Harness's `tool:*` sections after the other `system-prompt/assemble` listeners. The compaction nudge follows the session's `plugin:littlewhale/compaction-strategy` records with `changed`; the checkpoint sentence follows a `checkpoint` one.
+[`plugin.mjs`](plugin.mjs) is mounted in each agent's preset. It registers the `littlewhale:tool-guidance` section in the `toolGuidance` slot of system-prompt-assembly; its text is computed at each assembly from the tools DeepSeek Harness offers the agent there (`toolSet.view(agent)`), less the library tools it was not given, which a plugin may register with one it was (DeepSeek Harness's search plugin registers `glob` with `grep`), and the model id. Unless the mode is `deepseek-sections`, it empties DeepSeek Harness's `tool:*` sections after the other `system-prompt/assemble` listeners. The compaction nudge follows the session's `plugin:littlewhale/compaction-strategy` records with `changed`; the checkpoint sentence follows a `checkpoint` one.
 
 ## What it took from which project
 
@@ -50,5 +50,6 @@ The grounding nudge names the documents a `littlewhaleAttachments` service lists
 
 ## Limits
 
+- Under `deepseek-sections` DeepSeek Harness's own sections are kept as they are, that of a tool registered with another the agent has included.
 - Unsloth Studio's full-access tip is never sent: the engine always confines tools to the environment folder. Its skills catalog is the skills feature's.
 - The compaction state is kept in memory: after a node restart the nudge returns with the next compaction.

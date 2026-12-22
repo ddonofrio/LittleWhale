@@ -93,6 +93,16 @@ test("Mini Coder's lead only launches its team and presents: it has no tool that
   }
 });
 
+test("what Mini Builder is told about where it runs is true of Mini Coder's harness", { skip: hostBackend() === "macos-seatbelt" ? false : "it needs Seatbelt" }, async (t) => {
+  const h = await open(t, { [LEAD]: [launch("mini-builder", "Goal: a note."), say("Done.")], [BUILDER]: [call("bash", { description: "Try", command: "touch /tmp/lw-mini-coder-$$" }), say("Changed: none")] });
+  await h.send("Write a note.");
+  const [first, second] = ownRequests(h, BUILDER);
+  assert.match(everything(first), /they write only inside the environment folder, and their temporary files go in \$TMPDIR, not \/tmp\.\\n\\nSome actions need approval before they run; the agent that launched you allows or refuses them\./, "its commands reach this computer and the internet, so nothing is said of the network");
+  assert.doesNotMatch(systemText(first), /\bglob\b/, "a tool it does not have");
+  assert.match(toolResults(second).at(-1).text, /it stays refused, so go on without it\]/);
+  assert.doesNotMatch(everything(second), /escalation available/);
+});
+
 test("Mini Coder's lead launches a fresh collaborator 120 times in one turn, its context compacted on the way, and no request carries a limit on the reply or the thought", async (t) => {
   const launches = 120;
   const h = await open(t, {

@@ -18,11 +18,49 @@ export function littlewhaleFolderText(folder) {
   return `Environment folder: ${JSON.stringify(folder)}. Read and write files only inside it.`;
 }
 
-/** LittleWhale's runtime context when the client answers approvals. */
+/** LittleWhale's runtime context when some calls ask the user, who answers. */
 export const LITTLEWHALE_APPROVAL_ASK = "Some actions need the user's approval before they run; the user is asked.";
 
 /** LittleWhale's runtime context when nobody answers approvals: what needs approval is refused. */
 export const LITTLEWHALE_APPROVAL_NONE = "No one can approve actions in this session: an action that needs approval is refused, so do not try it another way.";
+
+/** LittleWhale's runtime context when no call of the agent waits for anyone. */
+export const LITTLEWHALE_NOTHING_ASKS = "Your actions wait for nobody's approval: each one runs, or is refused with the reason.";
+
+/** A subagent's runtime context when the agents decide their approvals: the one that launched it does. */
+export const LITTLEWHALE_APPROVAL_PARENT = "Some actions need approval before they run; the agent that launched you allows or refuses them.";
+
+/** What an agent is told about approvals, by who answers them (approvals.mjs, `approverOf`). */
+export const APPROVAL_TEXTS = { user: LITTLEWHALE_APPROVAL_ASK, parent: LITTLEWHALE_APPROVAL_PARENT, nobody: LITTLEWHALE_APPROVAL_NONE, "nothing-asks": LITTLEWHALE_NOTHING_ASKS };
+
+/** This computer's own names, which a confined command cannot reach even when the harness lists them. */
+const OWN_NAMES = ["localhost", "127.0.0.1", "::1"];
+
+/**
+ * LittleWhale's runtime context about an agent's commands, when the operating system confines them: where they write,
+ * where their temporary files go, and what they reach on the network when that is not everything. Empty for an agent
+ * without a shell, and for commands nothing confines.
+ * @param {{ shell: boolean, browser: boolean, backend: string | null, network: string, hosts: string[] }} input  browser:
+ *   the agent has browser_navigate; backend: what confines its commands, or null; network, hosts: network-egress's
+ *   `shellNetwork` and `allowedHosts`
+ * @returns {string}
+ */
+export function commandsText({ shell, browser, backend, network, hosts }) {
+  if (!shell || !backend) return "";
+  // Only Seatbelt closes this computer's own addresses: under bubblewrap a command reaches them past the proxy.
+  const closed = backend === "macos-seatbelt";
+  const listed = hosts.filter((host) => !closed || !OWN_NAMES.includes(host));
+  const reach = {
+    "public-only": closed ? "They reach the internet, but no address of this computer (localhost, 127.0.0.1) or its network." : "",
+    allowlist: listed.length ? `On the network they reach only ${listed.join(", ")}.` : "They have no network.",
+    deny: "They have no network.",
+  }[network] ?? "";
+  return [
+    "Your commands run in a sandbox: they write only inside the environment folder, and their temporary files go in $TMPDIR, not /tmp.",
+    reach,
+    reach && closed && browser && network !== "deny" ? "The project's own server opens with browser_navigate." : "",
+  ].filter(Boolean).join(" ");
+}
 
 /**
  * DeepSeek Harness's file policy context for the workspace-write sandbox the engine runs. From
@@ -44,21 +82,24 @@ export const DSH_APPROVAL_ASK = "Approval prompts are enabled in this session: o
 export const DSH_APPROVAL_NONE = "Approval prompts are disabled in this session: actions that require approval are rejected automatically — do not request sandbox escalation (do not set `sandbox_permissions`).";
 
 /**
- * The runtime contexts of an agent, by name and DeepSeek Harness context order: the file policy and the approval
- * policy, in DeepSeek Harness's words for the `deepseek` style and in LittleWhale's for the others.
- * @param {{ style: string, folder: string, approvals: boolean }} input
- * @returns {{ name: string, order: number, text: string }[]}
+ * The runtime contexts of an agent, by name and DeepSeek Harness context order: the file policy, what its commands
+ * reach, and the approvals, in DeepSeek Harness's words for the `deepseek` style (which says nothing of the commands)
+ * and in LittleWhale's for the others.
+ * @param {{ style: string, folder: string, approver: keyof typeof APPROVAL_TEXTS, approvals: boolean, commands: Parameters<typeof commandsText>[0] }} input
+ *   approvals: whether somebody answers approvals, which is all DeepSeek Harness's words tell
+ * @returns {{ name: string, order: number, text: string }[]}  an empty text is not sent
  */
-export function runtimeContexts({ style, folder, approvals }) {
+export function runtimeContexts({ style, folder, approver, approvals, commands }) {
   if (style === "deepseek") {
     return [
       { name: "littlewhale:sandbox-policy", order: 110, text: dshSandboxText(folder) },
-      { name: "littlewhale:approval-policy", order: 115, text: approvals ? DSH_APPROVAL_ASK : DSH_APPROVAL_NONE },
+      { name: "littlewhale:approval-policy", order: 115, text: approvals && approver !== "nobody" ? DSH_APPROVAL_ASK : DSH_APPROVAL_NONE },
     ];
   }
   return [
     { name: "littlewhale:environment-folder", order: 110, text: littlewhaleFolderText(folder) },
-    { name: "littlewhale:approval-policy", order: 115, text: approvals ? LITTLEWHALE_APPROVAL_ASK : LITTLEWHALE_APPROVAL_NONE },
+    { name: "littlewhale:commands", order: 112, text: commandsText(commands) },
+    { name: "littlewhale:approval-policy", order: 115, text: APPROVAL_TEXTS[approver] },
   ];
 }
 

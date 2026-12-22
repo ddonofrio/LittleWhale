@@ -22,9 +22,11 @@ const COMPACTION_RECORD = "plugin:littlewhale/compaction-strategy";
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx  the agent preset's context
- * @param {{ mode: string, compactBelowB: number, grounding: boolean, compaction: boolean }} config
+ * @param {{ mode: string, withheld: string[], compactBelowB: number, grounding: boolean, compaction: boolean }} config  withheld:
+ *   library tools the agent is not given, though a plugin of its preset may register one
  */
 export function apply(ctx, config) {
+  const withheld = new Set(config.withheld);
   /** Per session id: whether a compaction changed the context, and whether the last was a checkpoint reset. */
   const compactions = new Map();
   ctx.on("session/event", (session, event) => {
@@ -33,7 +35,7 @@ export function apply(ctx, config) {
   });
 
   registerSection(ctx, "toolGuidance", (context) => {
-    const names = new Set(context.toolSet?.view?.(context.agent)?.keys?.() ?? []);
+    const names = new Set([...(context.toolSet?.view?.(context.agent)?.keys?.() ?? [])].filter((tool) => !withheld.has(tool)));
     const compact = isCompact(context.modelSelection?.model ?? context.agent?.model?.current?.()?.model ?? "", config.compactBelowB);
     const parts = [];
     if (config.mode === "littlewhale") parts.push(littlewhaleGuidance({ names, compact }));
@@ -53,8 +55,10 @@ export function apply(ctx, config) {
 
   if (config.mode === "deepseek-sections") return;
   ctx.on("system-prompt/assemble", async (assembly, context, next) => {
+    // Known by their orders, so before the others: system-prompt-assembly gives every section the order of its slot.
+    const theirs = new Set(assembly.sections.filter(isDshToolSection).map((section) => section.name));
     const out = await next();
-    for (const section of out.sections) if (isDshToolSection(section)) section.text = "";
+    for (const section of out.sections) if (theirs.has(section.name)) section.text = "";
     return out;
   });
 }

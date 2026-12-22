@@ -221,15 +221,26 @@ export function compactionNudge(names, { compacted, checkpoint }, searchable = t
 /** LittleWhale's opening line. */
 export const LITTLEWHALE_BASE = "Call a tool when it gets you a fact, a file, or a result you do not have. Otherwise answer directly.";
 
-/** LittleWhale's line per tool, full and compact, in the order they are written. */
+/** What each search tool finds, in the line on finding files. */
+const FINDS = { glob: "files with glob", grep: "text in files with grep" };
+
+/**
+ * LittleWhale's line per kind of tool, full and compact, in the order they are written. Each is a function of the
+ * line's tools the agent is offered, in the line's order, so that it names no other.
+ * @type {{ tools: string[], full: (offered: string[]) => string, compact: (offered: string[]) => string }[]}
+ */
 export const LITTLEWHALE_LINES = [
-  { tools: ["read"], full: "Read a file with read before you describe or change it.", compact: "Read a file before changing it." },
-  { tools: ["glob", "grep"], full: "Find files with glob and find text in them with grep before you read them one by one.", compact: "Find files with glob or grep first." },
-  { tools: ["edit", "apply_patch"], full: "Change part of a file with edit; never rewrite a whole file to change a few lines.", compact: "Change files with edit." },
-  { tools: ["write"], full: "Create a new file with write.", compact: "Create files with write." },
-  { tools: ["bash", "pwsh"], full: "Run commands in the environment folder with the shell tool; read its output before the next step.", compact: "Run commands with the shell tool." },
-  { tools: ["run_code"], full: "Use run_code for math, counting, and data processing instead of working it out in your head.", compact: "Use run_code for math." },
-  { tools: ["web_fetch"], full: "Use web_fetch to read a web page whose address you know.", compact: "Use web_fetch for web pages." },
+  { tools: ["read"], full: () => "Read a file with read before you describe or change it.", compact: () => "Read a file before changing it." },
+  {
+    tools: ["glob", "grep"],
+    full: (offered) => `Find ${offered.map((tool) => FINDS[tool]).join(" and ")} before you read them one by one.`,
+    compact: (offered) => (offered.length > 1 ? "Find files with glob or grep first." : `Find ${FINDS[offered[0]]} first.`),
+  },
+  { tools: ["edit", "apply_patch"], full: ([tool]) => `Change part of a file with ${tool}; never rewrite a whole file to change a few lines.`, compact: ([tool]) => `Change files with ${tool}.` },
+  { tools: ["write"], full: () => "Create a new file with write.", compact: () => "Create files with write." },
+  { tools: ["bash", "pwsh"], full: (offered) => `Run commands in the environment folder with ${offered.join(" or ")}; read its output before the next step.`, compact: (offered) => `Run commands with ${offered.join(" or ")}.` },
+  { tools: ["run_code"], full: () => "Use run_code for math, counting, and data processing instead of working it out in your head.", compact: () => "Use run_code for math." },
+  { tools: ["web_fetch"], full: () => "Use web_fetch to read a web page whose address you know.", compact: () => "Use web_fetch for web pages." },
 ];
 
 /**
@@ -240,11 +251,9 @@ export const LITTLEWHALE_LINES = [
  */
 export function littlewhaleGuidance({ names, compact }) {
   if (!names.size) return "";
-  const lines = LITTLEWHALE_LINES.filter((line) => line.tools.some((tool) => names.has(tool))).map((line) => {
-    const text = compact ? line.compact : line.full;
+  const lines = LITTLEWHALE_LINES.flatMap((line) => {
     const offered = line.tools.filter((tool) => names.has(tool));
-    // The shell line names the shell the agent has.
-    return line.tools.includes("bash") ? text.replace("the shell tool", offered.join(" or ")) : text;
+    return offered.length ? [(compact ? line.compact : line.full)(offered)] : [];
   });
   return [LITTLEWHALE_BASE, ...lines].join(compact ? " " : "\n");
 }

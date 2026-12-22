@@ -4,7 +4,7 @@
 
 Tells an agent where it works:
 
-- **Environment facts.** The environment folder, as the only place to read and write files, and whether actions can be approved: in DeepSeek Harness's runtime context (a message after the history, sent again only when a fact changes) or in Kilo Code's `<env>` block in the system prompt, with the model, whether the folder is a git repository, and the platform.
+- **Environment facts.** The environment folder, as the only place to read and write files, what the agent's commands may write and reach when the operating system confines them, and who approves its actions: in DeepSeek Harness's runtime context (a message after the history, sent again only when a fact changes) or in Kilo Code's `<env>` block in the system prompt, with the model, whether the folder is a git repository, and the platform.
 - **Reference folders.** Folders inside the environment the agents may read, listed in the system prompt.
 - **Per-message details.** Kilo Code's `<environment_details>` (the time a message was sent, the working directory, the environment folder) closing each user message.
 
@@ -24,16 +24,29 @@ options: { "environment-context": { environmentBlock: "runtime-context", perMess
 
 The texts, from [`texts.mjs`](texts.mjs), by the agent's `promptStyle`:
 
-| Style | Folder | Approvals answered | No one answers |
-|---|---|---|---|
-| `deepseek` | `Current DSH file policy: workspace-write. Any available operation … under the session workspace: "<folder>". …` | `Approval prompts are enabled in this session: …` | `Approval prompts are disabled in this session: …` |
-| others | `Environment folder: "<folder>". Read and write files only inside it.` | `Some actions need the user's approval before they run; the user is asked.` | `No one can approve actions in this session: an action that needs approval is refused, so do not try it another way.` |
+| Style | Folder | The user is asked | The launching agent is asked | No one answers | Nothing asks |
+|---|---|---|---|---|---|
+| `deepseek` | `Current DSH file policy: workspace-write. Any available operation … under the session workspace: "<folder>". …` | `Approval prompts are enabled in this session: …` | as when the user is asked | `Approval prompts are disabled in this session: …` | as when the client answers, or does not |
+| others | `Environment folder: "<folder>". Read and write files only inside it.` | `Some actions need the user's approval before they run; the user is asked.` | `Some actions need approval before they run; the agent that launched you allows or refuses them.` | `No one can approve actions in this session: an action that needs approval is refused, so do not try it another way.` | `Your actions wait for nobody's approval: each one runs, or is refused with the reason.` |
 
-Whether approvals are answered is the host's `client.approvals`. A reference folder outside the environment stops the harness from opening, naming it. Under the `kilo` style references are listed in Kilo Code's `<available_references>` (those with a description, by name); otherwise as `Reference folders, to read when they help:` and one line each.
+**Who approves.** [`approvals.mjs`](approvals.mjs) decides it for the agent as it is at that moment. `asksByMode` says, for each permission mode, whether any call of the agent can ask: by its permission rules, or by a feature that asks itself (sensitive paths, a path outside the folder, wider sandbox access, a plain `rm` among the blocked commands, MCP servers, the browser's sites and history, the computer, repeated calls, hooks). `approverOf` is the one function that then chooses between the user, the agent that launched a subagent (approval-flow's `approvalsDecidedBy` is `agents`; a lead's own call then runs, so nothing asks), nobody (the host's `client.approvals` is off, or the agent is a subagent and approval-flow refuses subagents' approvals), and nothing that asks; an option that sends approvals elsewhere adds its case there and its words to `APPROVAL_TEXTS`.
+
+**What the commands reach.** An agent that has a shell, whose commands run under OS isolation ([os-sandbox](../os-sandbox/README.md)), also reads, in every style but `deepseek`:
+
+| When | Text |
+|---|---|
+| Always | `Your commands run in a sandbox: they write only inside the environment folder, and their temporary files go in $TMPDIR, not /tmp.` |
+| [network-egress](../network-egress/README.md)'s `shellNetwork` is `public-only`, under Seatbelt | `They reach the internet, but no address of this computer (localhost, 127.0.0.1) or its network.`, and, with `browser_navigate`, `The project's own server opens with browser_navigate.` |
+| `allowlist` | `On the network they reach only <hosts>.` |
+| `deny`, or no host listed | `They have no network.` |
+
+Under `allow` nothing is said of the network. An agent without a shell, or whose commands nothing confines, reads nothing of this.
+
+A reference folder outside the environment stops the harness from opening, naming it. Under the `kilo` style references are listed in Kilo Code's `<available_references>` (those with a description, by name); otherwise as `Reference folders, to read when they help:` and one line each.
 
 ## How it works
 
-[`plugin.mjs`](plugin.mjs) is mounted in each agent's preset. Runtime contexts are registered with DeepSeek Harness's prompt registry as `required`, so the baseline's suppression of optional runtime context leaves them; the agent loop folds them with the working directory into one `<system-reminder>` message and sends it again only when a text changes. The `<env>` block and the references are system-prompt sections in the `environment` and `references` slots of system-prompt-assembly. Per-message details are added in `agent/pre-step` as a second text part of each human message the step enters, before the message is logged.
+[`plugin.mjs`](plugin.mjs) is mounted in each agent's preset. Runtime contexts are registered with DeepSeek Harness's prompt registry as `required`, so the baseline's suppression of optional runtime context leaves them; the agent loop folds them with the working directory into one `<system-reminder>` message and sends it again only when a text changes. The texts on commands and approvals are worked out at each request from the agent's tools, its session's permission mode, and the sandbox's launch plan, so a mode the client changes is told at the next one. The `<env>` block and the references are system-prompt sections in the `environment` and `references` slots of system-prompt-assembly. Per-message details are added in `agent/pre-step` as a second text part of each human message the step enters, before the message is logged.
 
 ## What it took from which project
 
@@ -45,4 +58,5 @@ Whether approvals are answered is the host's `client.approvals`. A reference fol
 
 - Kilo Code's details are ephemeral; here they are part of the logged message, so the log holds what the model read and later requests repeat it byte for byte.
 - The `<env>` block leaves out Kilo Code's configuration lines and adds the environment-folder line.
-- The approval sentence reflects whether the client answers approvals, not each permission mode's rules.
+- `asksByMode` holds a line for each feature that asks about a call itself: a new one adds its own there, or its agents are told that nothing asks.
+- The `<env>` block and DeepSeek Harness's words say nothing of what commands reach.

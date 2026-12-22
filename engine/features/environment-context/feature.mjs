@@ -1,9 +1,10 @@
 // The environment-context feature: what an agent is told about where it works. The environment folder, as the only
-// place to read and write, and whether actions can be approved, go in DeepSeek Harness's runtime context (a
+// place to read and write, what the agent's commands may write and reach, and who approves actions, go in DeepSeek Harness's runtime context (a
 // message after the history that is sent again only when it changes) or in Kilo Code's `<env>` block in the system
 // prompt; reference folders are listed in the system prompt; Kilo Code's per-message details may close each user
 // message. The texts are texts.mjs; plugin.mjs applies them in each agent's preset.
 import { promptStyleOf } from "../system-prompt-assembly/style.mjs";
+import { asksByMode } from "./approvals.mjs";
 import { BLOCKS, resolveReferences } from "./texts.mjs";
 
 /** The plugin's file URL, as the patch names it. */
@@ -19,7 +20,7 @@ export default {
       kind: "select",
       perAgent: true,
       label: "Environment facts",
-      help: "Where the agent reads that the environment folder is the only place to read and write, and whether actions can be approved. The runtime context is sent again only when it changes, so the system prompt stays the same.",
+      help: "Where the agent reads that the environment folder is the only place to read and write, what the sandbox lets its commands write and reach, and who approves its actions. The runtime context is sent again only when it changes, so the system prompt stays the same.",
       choices: [
         { id: "runtime-context", label: "Runtime context", help: "A message after the history, sent again only when a fact changes." },
         { id: "system-env", label: "<env> block in the system prompt", help: "Kilo Code's block: the model, the folder, whether it is a git repository, the platform." },
@@ -59,17 +60,18 @@ export default {
     { id: "git-line", text: "Under system-env, the <env> block says \"Is directory a git repo: yes\" when the environment holds .git, and \"no\" otherwise.", on: "scripted" },
     { id: "details-close-messages", text: "With perMessageDetails on, each user message ends with an <environment_details> part, and a later request repeats earlier messages byte for byte.", on: "scripted" },
     { id: "details-logged", text: "The details are logged as part of the user's message, so the session log holds what the model read.", on: "scripted" },
-    { id: "approval-truth", text: "With no client answering approvals, the runtime context says actions that need approval are refused; with one, it says the user is asked.", on: "scripted" },
+    { id: "approval-truth", text: "The runtime context says the user is asked when a call of the agent can ask and a client answers approvals, that such an action is refused when nobody answers, that the launching agent decides when the agents decide their approvals, and that nothing waits for approval when no rule of the harness can ask; it follows a change of the session's permission mode.", on: "scripted" },
+    { id: "commands-truth", text: "The runtime context of an agent whose commands the operating system confines says that they write only inside the folder, that temporary files go in $TMPDIR, and what they reach on the network when that is not everything; an agent without a shell, or whose commands nothing confines, reads nothing of it.", on: "scripted" },
     { id: "reference-outside-refused", text: "A reference folder outside the environment stops the harness from opening, with an error naming it.", on: "scripted" },
     { id: "references-listed", text: "With reference folders set, the system prompt lists them: in Kilo Code's <available_references> under the kilo style, as a list otherwise.", on: "scripted" },
   ],
   /**
-   * The row of each agent's preset, with its folder, its style, whether the client answers approvals, and the
-   * references resolved. A reference outside the folder throws.
+   * The row of each agent's preset, with its folder, its style, what the harness lets its calls ask and its commands
+   * reach, whether the client answers approvals, and the references resolved. A reference outside the folder throws.
    * @param {{ definition: object, options: { references: object[] }, optionsFor: (agent: object) => object, paths: { environment: string },
    *   client?: { approvals?: boolean }, platform?: string, routes?: Record<string, string> }} input
    */
-  compile({ definition, options, optionsFor, paths, client = {}, platform = process.platform, routes = {} }) {
+  compile({ definition, options, optionsFor, paths, client = {}, platform = process.platform, routes = {}, declarations = () => ({}) }) {
     const references = resolveReferences(options.references ?? [], paths.environment);
     const providers = Object.fromEntries(Object.entries(routes).map(([providerId, route]) => [route, providerId]));
     return {
@@ -77,10 +79,28 @@ export default {
         const own = optionsFor(agent);
         const block = BLOCKS.includes(own.environmentBlock) ? own.environmentBlock : "off";
         if (block === "off" && !own.perMessageDetails && !references.length) return [];
+        const egress = { ...definition.options?.["network-egress"], ...definition.agentOptions?.[agent.id]?.["network-egress"] };
+        const flow = definition.options?.["approval-flow"] ?? {};
+        const tools = declarations(agent);
         return [{
           id: "littlewhale-environment-context",
           name: PLUGIN,
-          config: { block, details: own.perMessageDetails === true, references, style: promptStyleOf(definition, agent), folder: paths.environment, approvals: client.approvals === true, platform, providers },
+          config: {
+            asks: asksByMode({ definition, agent, declarations: tools }),
+            flow: { approvalsDecidedBy: flow.approvalsDecidedBy ?? "user", noAnswererBehavior: flow.noAnswererBehavior ?? "reject", subagentApprovals: flow.subagentApprovals ?? "forward" },
+            shells: Object.keys(tools).filter((id) => tools[id].commands?.length),
+            browser: agent.tools.includes("browser_navigate"),
+            network: egress.shellNetwork ?? "allow",
+            hosts: [...(egress.allowedHosts ?? [])],
+            block,
+            details: own.perMessageDetails === true,
+            references,
+            style: promptStyleOf(definition, agent),
+            folder: paths.environment,
+            approvals: client.approvals === true,
+            platform,
+            providers,
+          },
         }];
       },
     };

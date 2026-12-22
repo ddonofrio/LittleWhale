@@ -9,6 +9,7 @@ import {
   compactionNudge,
   groundingNudge,
   isCompact,
+  LITTLEWHALE_LINES,
   littlewhaleGuidance,
   modelSizeB,
   rosterName,
@@ -27,7 +28,9 @@ test("the tool-guidance feature is a sound declaration", () => {
 test("compile mounts the plugin unless DeepSeek Harness's sections stand alone", () => {
   const out = (own) => feature.compile({ options: { compactBelowParamsB: 9 }, optionsFor: () => own }).preset({ id: "a" });
   assert.deepEqual(out({ toolGuidance: "deepseek-sections", groundingNudge: false, compactionNudge: false }), []);
-  assert.deepEqual(out({ toolGuidance: "littlewhale", groundingNudge: true, compactionNudge: false }), [{ id: "littlewhale-tool-guidance", name: PLUGIN, config: { mode: "littlewhale", compactBelowB: 9, grounding: true, compaction: false } }]);
+  assert.deepEqual(out({ toolGuidance: "littlewhale", groundingNudge: true, compactionNudge: false }), [{ id: "littlewhale-tool-guidance", name: PLUGIN, config: { mode: "littlewhale", withheld: [], compactBelowB: 9, grounding: true, compaction: false } }]);
+  const row = (agent, declarations) => feature.compile({ options: { compactBelowParamsB: 9 }, optionsFor: () => ({ toolGuidance: "littlewhale" }), families: [{ tools: [{ id: "glob" }, { id: "grep" }, { id: "run_code" }] }], declarations }).preset(agent)[0];
+  assert.deepEqual(row({ id: "a", tools: ["grep"] }, () => ({ run_code: {} })).config.withheld, ["glob"], "a tool of a feature is the agent's too");
 });
 
 test("a model's size is read as Unsloth Studio reads it: active, then effective, then total parameters", () => {
@@ -78,4 +81,22 @@ test("LittleWhale's lines name the shell the agent has, and say nothing without 
   assert.equal(littlewhaleGuidance({ names: new Set(), compact: false }), "");
   assert.match(littlewhaleGuidance({ names: new Set(["pwsh"]), compact: false }), /Run commands in the environment folder with pwsh;/);
   assert.match(littlewhaleGuidance({ names: new Set(["bash"]), compact: true }), / Run commands with bash\.$/);
+});
+
+test("LittleWhale's lines name only the tools the agent has", () => {
+  const text = (names, compact = false) => littlewhaleGuidance({ names: new Set(names), compact });
+  assert.match(text(["read", "grep"]), /\nFind text in files with grep before you read them one by one\.$/);
+  assert.match(text(["glob"]), /\nFind files with glob before you read them one by one\.$/);
+  assert.match(text(["glob", "grep"]), /\nFind files with glob and text in files with grep before you read them one by one\.$/);
+  assert.match(text(["grep"], true), / Find text in files with grep first\.$/);
+  assert.match(text(["apply_patch"]), /\nChange part of a file with apply_patch; never/);
+  const tools = LITTLEWHALE_LINES.flatMap((line) => line.tools);
+  for (const compact of [false, true]) {
+    for (const one of tools) {
+      for (const other of tools) {
+        const named = [...text([one, other], compact).matchAll(/\b(?:with|or|use|Use) ([a-z_]+)\b/g)].map((match) => match[1]).filter((word) => tools.includes(word));
+        assert.deepEqual(named.filter((tool) => ![one, other].includes(tool)), [], `${one} and ${other}${compact ? ", compact" : ""}`);
+      }
+    }
+  }
 });

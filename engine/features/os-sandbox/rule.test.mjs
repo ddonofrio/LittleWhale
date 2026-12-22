@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { escalationTransform, withoutEscalation } from "./gateway.mjs";
 import { launchArgv, MARK } from "./launch.mjs";
 import { bwrapArgs, closedToCommands, seatbeltProfile } from "./profile.mjs";
-import { backendOf, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, missingFoldersNotice, mutatesGit, roughCommands, RUNTIME_FOLDER_PREFIX, runtimeFolderPath, runtimeFolderRefusal } from "./rule.mjs";
+import { backendOf, DENIED_FOR_GOOD, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, missingFoldersNotice, mutatesGit, roughCommands, RUNTIME_FOLDER_PREFIX, runtimeFolderPath, runtimeFolderRefusal, withoutOffer } from "./rule.mjs";
 import { ensureRuntimeFolder } from "./runtime-folder.mjs";
 import { createScanner, scanEnvironment, SCAN_MAX_ENTRIES, SCAN_SECONDS } from "./scan.mjs";
 import feature from "./feature.mjs";
@@ -230,4 +230,12 @@ test("compile turns the platform sandbox off and gives each agent's options to t
   assert.deepEqual(out.root[0].config.agents, { "lw-lead": { sandbox: "os-required", sandboxReadScope: "all", sandboxReadFolders: [], gitReadOnly: false, gitWorktreeCommits: false, outsideHardLinks: "notice", escalation: "off" } });
   assert.equal(out.root[0].config.engineHome, "/home");
   assert.equal(out.gateway.length, 1);
+});
+
+test("an agent that may not ask for wider access is told that what was refused stays refused", () => {
+  const offer = (subject) => `[sandbox: escalation available — retry this exact ${subject} once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]`;
+  const denied = "[sandbox: file access denied under workspace-write mode]";
+  assert.equal(withoutOffer(`touch: /x: Operation not permitted\n${denied}\n${offer("command")}\n[exit code: 1]`), `touch: /x: Operation not permitted\n${denied}\n${DENIED_FOR_GOOD.command}\n[exit code: 1]`);
+  assert.equal(withoutOffer(`Error: ${denied}\n${offer("operation")}`), `Error: ${denied}\n${DENIED_FOR_GOOD.operation}`);
+  assert.equal(withoutOffer("done"), "done");
 });

@@ -9,6 +9,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { call, covers, harness, say, test, toolResults } from "../../../testing/index.mjs";
+import { DENIED_FOR_GOOD } from "../rule.mjs";
 
 const FEATURES = ["os-sandbox"];
 const skip = process.platform !== "darwin" && "the OS sandbox is tested on macOS";
@@ -304,6 +305,47 @@ test("with escalation ask, bash offers sandbox_permissions and an approved escal
   assert.ok(bashParameters(h.requests()[0]).includes("sandbox_permissions"));
   assert.equal(h.eventsOf("interaction").length, 1);
   assert.equal(existsSync(join(away, "x")), true);
+});
+
+/** DeepSeek Harness's words when a file access is denied, and its offer of wider access. */
+const DENIED = "[sandbox: file access denied under workspace-write mode]";
+const OFFER = /escalation available|sandbox_permissions/;
+
+test("with escalation off, a command the sandbox refuses is told that it stays refused, and is offered nothing", { skip }, async (t) => {
+  covers(t, "os-sandbox.escalation:off", "os-sandbox#refusal-stays");
+  const away = await outsideFolder(t);
+  const h = await run(t, [`touch ${away}/x`], { options: { "os-sandbox": { escalation: "off" } } });
+  await h.send("Write outside.");
+  const [{ text }] = resultsOf(h);
+  assert.ok(text.endsWith(`x: Operation not permitted\n${DENIED}\n${DENIED_FOR_GOOD.command}\n[exit code: 1]`), text);
+  assert.doesNotMatch(JSON.stringify(h.requests().at(-1).body), OFFER);
+  assert.doesNotMatch(JSON.stringify(h.sessionEvents()), /escalation available/, "the log holds what the model read");
+});
+
+test("with escalation off, a background command the sandbox refuses is told so when it is read and when it ends", { skip }, async (t) => {
+  covers(t, "os-sandbox#refusal-stays");
+  const away = await outsideFolder(t);
+  const start = (command) => call("bash", { description: "Start", command, run_in_background: true });
+  const jobOf = (request) => /started background job (\S+)/.exec(toolResults(request).at(-1).text)[1];
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["bash", "job_output"] }],
+    options: { "os-sandbox": { escalation: "off" } },
+    script: [start(`touch ${away}/x`), (request) => call("job_output", { job_id: jobOf(request), wait: true }), start(`sleep 0.5; touch ${away}/y`), bash("sleep 2"), say("Done.")],
+  });
+  await h.send("Write outside.");
+  const sent = JSON.stringify(h.requests().at(-1).body);
+  assert.match(toolResults(h.requests()[2]).at(-1).text, new RegExp(DENIED_FOR_GOOD.command.replace(/[[\]]/g, "\\$&")));
+  assert.match(sent, /background job [^"]*exit code: 1; [^"]*it stays refused/, "the notice of the second job's end");
+  assert.doesNotMatch(sent, OFFER);
+});
+
+test("with escalation ask, a command the sandbox refuses is offered to ask the user", { skip }, async (t) => {
+  covers(t, "os-sandbox.escalation:ask", "os-sandbox#refusal-stays");
+  const away = await outsideFolder(t);
+  const h = await run(t, [`touch ${away}/x`], { options: { "os-sandbox": { escalation: "ask" } } });
+  await h.send("Write outside.");
+  assert.match(resultsOf(h)[0].text, /\[sandbox: escalation available — retry this exact command once with sandbox_permissions .*; the approval prompt asks the user\]/);
 });
 
 test("an agent's own escalation value replaces the harness's", { skip }, async (t) => {

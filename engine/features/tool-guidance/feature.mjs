@@ -68,19 +68,23 @@ export default {
     { id: "no-tools-no-guidance", text: "An agent without tools gets no tool guidance.", on: "scripted" },
   ],
   /**
-   * The row of each agent's preset.
-   * @param {{ options: { compactBelowParamsB: number }, optionsFor: (agent: object) => { toolGuidance: string, groundingNudge: boolean, compactionNudge: boolean } }} input
+   * The row of each agent's preset, with the library tools the agent is not given: a plugin mounted for one of its
+   * tools may register others too (DeepSeek Harness's search plugin registers glob with grep), which the agent is not
+   * offered.
+   * @param {{ families?: { tools: { id: string }[] }[], declarations?: (agent: object) => Record<string, object>, options: { compactBelowParamsB: number }, optionsFor: (agent: object) => { toolGuidance: string, groundingNudge: boolean, compactionNudge: boolean } }} input
    */
-  compile({ options, optionsFor }) {
+  compile({ options, optionsFor, families = [], declarations = () => ({}) }) {
     return {
       preset(agent) {
         const own = optionsFor(agent);
         const mode = MODES.includes(own.toolGuidance) ? own.toolGuidance : "deepseek-sections";
         if (mode === "deepseek-sections" && !own.groundingNudge && !own.compactionNudge) return [];
+        const given = new Set([...(agent.tools ?? []), ...Object.keys(declarations(agent))]);
+        const withheld = families.flatMap((family) => family.tools.map((tool) => tool.id)).filter((id) => !given.has(id));
         return [{
           id: "littlewhale-tool-guidance",
           name: PLUGIN,
-          config: { mode, compactBelowB: options.compactBelowParamsB ?? 0, grounding: own.groundingNudge === true, compaction: own.compactionNudge === true },
+          config: { mode, withheld, compactBelowB: options.compactBelowParamsB ?? 0, grounding: own.groundingNudge === true, compaction: own.compactionNudge === true },
         }];
       },
     };

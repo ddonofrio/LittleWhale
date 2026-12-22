@@ -172,7 +172,7 @@ The message an agent is working on is kept: your newest message for the agent yo
 | Feature | Controls |
 |---|---|
 | System prompt | How each agent's system prompt is assembled and in what order |
-| Environment context | What an agent is told about where it works |
+| Environment context | What an agent is told about where it works: its folder, what the sandbox lets its commands write and reach, and who approves its actions |
 | Date and time | Where the date is told |
 | Project instructions | Instruction files in the environment, such as `AGENTS.md`, and the harness's global instructions |
 | Tool guidance | What the system prompt says about using tools |

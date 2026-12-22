@@ -25,6 +25,26 @@ test("LittleWhale's lines name only the tools the agent has, and DeepSeek Harnes
   );
 });
 
+test("an agent with grep and no glob is told of grep only", async (t) => {
+  covers(t, "tool-guidance#names-offered-only");
+  const h = await harness(t, { features: [ID], options: options(), agents: [{ tools: ["read", "grep"] }], script: [say("Hi.")] });
+  await h.send("Hello.");
+  const text = systemText(h.requests()[0]);
+  assert.ok(text.endsWith("\nFind text in files with grep before you read them one by one."), text);
+  assert.doesNotMatch(text, /glob/);
+});
+
+test("DeepSeek Harness's sections are left out whatever order the harness gives the prompt's sections", async (t) => {
+  covers(t, "tool-guidance#dsh-sections-replaced");
+  for (const sectionOrder of ["littlewhale", "deepseek"]) {
+    const h = await harness(t, { features: [ID, "system-prompt-assembly"], options: { ...options(), "system-prompt-assembly": { sectionOrder } }, agents: [{ tools: ["read", "grep"] }], script: [say("Hi.")] });
+    await h.send("Hello.");
+    const text = systemText(h.requests()[0]);
+    assert.doesNotMatch(text, READ_GUIDANCE, sectionOrder);
+    assert.doesNotMatch(text, /glob/, sectionOrder);
+  }
+});
+
 test("a small model gets the compact lines; with a threshold of 0 it gets the full ones; the largest threshold compacts a 70b model", async (t) => {
   covers(t, "tool-guidance.compactBelowParamsB:min", "tool-guidance.compactBelowParamsB:max", "tool-guidance#compact-small-models");
   const open = (id, compactBelowParamsB) => harness(t, { features: [ID], options: options({ compactBelowParamsB }), agents: [{ id, tools: ["read"] }], script: { [id]: [say("Hi.")] } });

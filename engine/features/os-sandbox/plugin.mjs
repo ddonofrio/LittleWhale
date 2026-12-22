@@ -14,7 +14,9 @@
 // when the environment is a linked git worktree (worktree.mjs, worked out at the node's first launch), the profile
 // also lets commands write what a commit from it needs in the main repository's git folder (under bubblewrap it
 // grants nothing and tells the user once); after it
-// (`tools/post-execute`) it adds the fallback note and records the launch in the agent's log. State is per session.
+// (`tools/post-execute`) it adds the fallback note and records the launch in the agent's log. For an agent whose
+// escalation is off, DeepSeek Harness's offer to ask for wider access is taken out of every tool result, and of the
+// notice of a background job's end, before either is logged. State is per session.
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -24,7 +26,7 @@ import { importDsh } from "../../runtime/dsh.mjs";
 import { makeOwnFolder } from "../../own-folder.mjs";
 import { launchArgv } from "./launch.mjs";
 import { bwrapArgs, closedToCommands, SANDBOX_EXEC, seatbeltProfile } from "./profile.mjs";
-import { backendOf, ESCALATION_OFF, FALLBACK_NOTE, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, missingFoldersNotice, mutatesGit, PRIVATE_TMP, roughCommands, SCAN_INCOMPLETE, TOOLS_REUSE_MS } from "./rule.mjs";
+import { backendOf, ESCALATION_OFF, FALLBACK_NOTE, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, missingFoldersNotice, mutatesGit, PRIVATE_TMP, roughCommands, SCAN_INCOMPLETE, TOOLS_REUSE_MS, withoutOffer } from "./rule.mjs";
 import { ensureRuntimeFolder } from "./runtime-folder.mjs";
 import { createServers } from "./servers.mjs";
 import { chosenFolders, commandTools, dataPlaces, mergeGrants } from "./tool-folders.mjs";
@@ -102,13 +104,42 @@ function withLine(decision, result, line) {
   return { ...(decision ?? {}), kind: decision?.kind === "block" ? "block" : "accept", content };
 }
 
+/** Content blocks without the offer of wider access, or null when none holds it. */
+function blocksWithoutOffer(blocks) {
+  let changed = false;
+  const out = (blocks ?? []).map((block) => {
+    const text = block?.type === "text" ? withoutOffer(block.text) : null;
+    if (text === null || text === block.text) return block;
+    changed = true;
+    return { ...block, text };
+  });
+  return changed ? out : null;
+}
+
+/** What a tool's result becomes without the offer of wider access: the decision itself when it does not hold it. */
+function decisionWithoutOffer(decision, result) {
+  if (decision?.kind === "block") {
+    const feedback = blocksWithoutOffer(decision.feedback);
+    return feedback ? { ...decision, feedback } : decision;
+  }
+  const content = blocksWithoutOffer(decision?.content ?? result?.content);
+  if (!content) return decision;
+  if (!result?.isError) return { ...decision, kind: "accept", content };
+  const { additionalContexts } = decision ?? {};
+  return { kind: "block", feedback: content, ...(result.error?.info ? { info: result.error.info } : {}), ...(additionalContexts ? { additionalContexts } : {}) };
+}
+
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
  * @param {{ environment: string, engineHome: string, agents: Record<string, { sandbox: string, sandboxReadScope: string, sandboxReadFolders: string[], gitReadOnly: boolean, gitWorktreeCommits?: boolean, escalation: string }>,
  *   fallback: string, tools: Record<string, { commands: string[] }> }} config
  */
 export async function apply(ctx, config) {
-  const [{ appendPluginRecord }, { SandboxUnavailableError }] = await Promise.all([importDsh("core/session/lib/index.js"), importDsh("sandbox/sandbox/lib/index.js")]);
+  const [{ appendPluginRecord }, { SandboxUnavailableError }, { freezeMessage }] = await Promise.all([
+    importDsh("core/session/lib/index.js"),
+    importDsh("sandbox/sandbox/lib/index.js"),
+    importDsh("llm/llm/lib/index.js"),
+  ]);
   const platform = process.platform;
   const environment = realpathSync(config.environment);
   const tmp = makeOwnFolder(environment, PRIVATE_TMP, { mode: 0o700 });
@@ -157,6 +188,18 @@ export async function apply(ctx, config) {
     const preset = sessions.get(String(options.sessionId))?.preset;
     if (entryOf(preset)?.escalation === "off") ctx.get("littlewhale")?.request(String(options.sessionId), { sandboxEscalation: "off" });
     return next();
+  });
+
+  // The notice of a background job's end carries its last line, the offer of wider access included.
+  ctx.on("agent/pre-step", async (payload, next) => {
+    const decision = await next();
+    if (decision.kind === "reject" || entryOf(remember(payload.agent))?.escalation !== "off") return decision;
+    const messages = decision.messages.map((message) => {
+      if (message.source?.kind === "user") return message;
+      const content = blocksWithoutOffer(message.content);
+      return content ? freezeMessage({ ...message, content }) : message;
+    });
+    return { ...decision, messages };
   });
 
   const planOf = (preset) => launchPlan({ level: entryOf(preset).sandbox, backend });
@@ -283,10 +326,12 @@ export async function apply(ctx, config) {
   );
 
   ctx.on("tools/post-execute", async (exec, result, next) => {
-    const decision = await next();
-    if (!shellTools.has(exec.name) || !exec.agent) return decision;
-    gitGrants.delete(String(exec.callId));
+    const settled = await next();
+    if (!exec.agent) return settled;
     const preset = remember(exec.agent);
+    const decision = entryOf(preset).escalation === "off" ? decisionWithoutOffer(settled, result) : settled;
+    if (!shellTools.has(exec.name)) return decision;
+    gitGrants.delete(String(exec.callId));
     const plan = planOf(preset);
     try {
       let limitations = lastScan && !lastScan.complete && plan.effective !== "off" ? [...plan.record.limitations, SCAN_INCOMPLETE] : plan.record.limitations;
