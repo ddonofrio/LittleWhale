@@ -15,7 +15,7 @@ test("an answer given with open tasks is refused by rule, then judged by the pla
   const answer = await h.send("Make three things.");
   assert.equal(answer.text, "All three are made.");
   const own = ownRequests(h);
-  assert.equal(lastText(own[3]), 'Not yet: 2 of your 3 tasks are open.\nYour current task (task 2 of 3): Two. Do two and see that it works.\nWhen it is complete, call task_done.\nIf it should be dropped or changed, ask with task_cancel_request or task_change_request. If it cannot go on without the user, use leave_pending and go on with the next one.\nWhat you just wrote did not reach the user: when the work is done, write your answer again, whole.');
+  assert.equal(lastText(own[3]), 'Not yet: 2 of your 3 tasks are open.\nYour current task (task 2 of 3): Two. Do two and see that it works.\nWhen its result is there, call task_done.\nIf it should be dropped or changed, ask with task_cancel_request or task_change_request. If it cannot go on without the user, use leave_pending and go on with the next one.\nWhat you just wrote did not reach the user: when the work is done, write your answer again, whole.');
   assert.match(lastText(own[4]), /^Your planner read your answer\. It is not finished: Two and three are not made yet\.\nYour current task \(task 2 of 3\): Two\./);
   assert.equal(plannerRequests(h).length, 3, "the first refusal asked no model");
   const review = plannerRequests(h)[1];
@@ -57,7 +57,7 @@ test("a planner that lets an answer through with open tasks settles them first",
   const h = await supervise(t, {
     options: { answersRefusedByRule: 0 },
     lead: [work(), say("Both are made.")],
-    planner: [plan(["One", "Two"]), letThrough(), calls([{ name: "mark_task", args: { task: 1, status: "done", outcome: "made" } }, { name: "mark_task", args: { task: 2, status: "left", outcome: "the shop is closed" } }, { name: "let_through", args: {} }])],
+    planner: [plan(["One", "Two"]), letThrough(), calls([{ name: "mark_task", args: { task: 1, status: "done", outcome: "made" } }, { name: "mark_task", args: { task: 2, status: "blocked", outcome: "the shop is closed" } }, { name: "let_through", args: {} }])],
   });
   assert.equal((await h.send("Make two.")).text, "Both are made.\n\nNot finished:\n- Two: the shop is closed");
   assert.match(toolResults(plannerRequests(h)[2]).at(-1).text, /^Still open: 1\. One; 2\. Two\. Set each with mark_task/);
@@ -148,6 +148,19 @@ test("an answer that points to an earlier message is sent back to be written who
   assert.equal((await h.send("Where is it?")).text, "It is in a.txt.");
   assert.match(systemText(plannerRequests(h)[1]), /The user reads that message and nothing before it\. When it points to another place/);
   assert.match(lastText(ownRequests(h)[3]), /^Your planner read your answer\. It is not finished: Write the place itself in your answer\.\nWhat you just wrote did not reach the user: when the work is done, write your answer again, whole\.$/);
+});
+
+test("an answer that reports what the agent's tools could not show is sent back, and what it could not see is left", async (t) => {
+  covers(t, "smart-planner#knows-the-tools");
+  const h = await supervise(t, {
+    lead: [work(), done("drawn"), say("The picture is drawn, and it looks right."), call("leave_pending", { item: "Look at the picture: I cannot see it.", blocks_task: false }), say("The picture is drawn. I could not look at it.")],
+    planner: [plan(["Draw it"]), back("None of your tools shows a picture. Say that you could not look at it, and leave that with leave_pending."), letThrough()],
+  });
+  assert.equal((await h.send("Draw it.")).text, "The picture is drawn. I could not look at it.\n\nWaiting for you:\n- Look at the picture: I cannot see it.");
+  const review = plannerRequests(h)[1];
+  assert.match(systemText(review), /it can only have seen or done what its tools allow, or what an agent it launched told it/);
+  assert.match(systemText(review), /It reports something its tools could not have shown it: call send_back\./);
+  assert.match(reviewIn(review), /^# Its tools\n\nwrite\n/);
 });
 
 test("a planner that decides nothing is told once how to answer, then the answer goes unreviewed", async (t) => {

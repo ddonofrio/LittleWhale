@@ -58,7 +58,7 @@ test("what was asked keeps the first request and the newest ones when it is too 
 const NODE = treeOf({ op: "open", name: "lead" }, TASKS).agents.a;
 
 test("an agent is told its current task and how to end it", () => {
-  assert.equal(currentText(NODE), "Your current task (task 1 of 2): One. First.\nWhen it is complete, call task_done.");
+  assert.equal(currentText(NODE), "Your current task (task 1 of 2): One. First.\nWhen its result is there, call task_done.");
   assert.equal(TOOL_ANSWERS.finished(NODE), finishedText(NODE));
 });
 
@@ -84,7 +84,7 @@ test("an agent about to answer is told that its next message is all that arrives
 
 test("an orientation names the last finished tasks and counts the ones before", () => {
   const titles = Array.from({ length: 14 }, (_, index) => `T${index + 1}`);
-  const node = treeOf({ op: "open", name: "lead" }, { op: "tasks", tasks: titles.map((title) => ({ title })) }, ...titles.slice(0, 13).map((_, index) => ({ op: "mark", task: index + 1, status: index === 12 ? "left" : "done", outcome: "ok" }))).agents.a;
+  const node = treeOf({ op: "open", name: "lead" }, { op: "tasks", tasks: titles.map((title) => ({ title })) }, ...titles.slice(0, 13).map((_, index) => ({ op: "mark", task: index + 1, status: index === 12 ? "blocked" : "done", outcome: "ok" }))).agents.a;
   const text = orientationText(node, { needed: "", keep: "", asked: "Do it all." });
   assert.match(text, /What you were asked:\nDo it all\.\n\nAlready finished:\n- 3 earlier tasks\n- T4 \(ok\)/);
   assert.match(text, /- left for later: T13 \(ok\)\n\nYour current task \(task 14 of 14\): T14/);

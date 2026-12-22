@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { covers, fail, hang, harness, test } from "../../../testing/index.mjs";
 import { withClock, testClock } from "../../date-time/e2e/clock.mjs";
 import smartPlanner from "../feature.mjs";
-import { call, done, FROM_THE_START, goOn, isPlanner, jobOf, ownRequests, plan, plannerRequests, records, reviewIn, routesOf, say, supervise, toolNames, toolResults, work } from "./scripts.mjs";
+import { call, calls, done, FROM_THE_START, goOn, isPlanner, jobOf, lastText, ownRequests, plan, plannerRequests, records, reviewIn, routesOf, say, supervise, toolNames, toolResults, work } from "./scripts.mjs";
 
 const bodies = (h) => plannerRequests(h).map((request) => request.body);
 
@@ -92,6 +92,34 @@ test("a planner's mistakes come back to it, and it corrects them", async (t) => 
   assert.match(answers[2], /^There is no tool write here\. Your tools are: set_goal, write_tasks/);
   assert.ok(!reviewIn(plannerRequests(h)[0]).includes("z".repeat(101)));
   assert.equal(h.sessionEvents().filter((event) => event.type === "tool/call" && event.data.name !== "write" && event.data.name !== "task_done").length, 0, "a planner's calls are not the agent's");
+});
+
+test("a planner that writes a status inside a task reads that it was not taken before its review ends, and sets it with the tool that does", async (t) => {
+  covers(t, "smart-planner#says-what-was-not-taken");
+  const h = await supervise(t, {
+    lead: [work("a"), work("b"), say("Two is made.")],
+    planner: [
+      calls([{ name: "set_goal", args: { goal: "g" } }, { name: "finish_review", args: { after_calls: 9, after_minutes: 9 } }, { name: "write_tasks", args: { tasks: [{ title: "One", detail: "d", status: "blocked", outcome: "no network" }, { title: "Two", detail: "d" }] } }]),
+      calls([{ name: "mark_task", args: { task: 1, status: "blocked", outcome: "no network" } }, { name: "finish_review", args: { after_calls: 9, after_minutes: 9 } }]),
+      calls([{ name: "mark_task", args: { task: 2, status: "done", outcome: "made" } }, { name: "let_through", args: {} }]),
+    ],
+    options: { answersRefusedByRule: 0 },
+  });
+  assert.equal((await h.send("Make two.")).text, "Two is made.\n\nNot finished:\n- One: no network");
+  const answers = toolResults(plannerRequests(h)[1]).map((result) => result.text);
+  assert.match(answers[1], /^Tasks written\. Open now: 1\. One; 2\. Two\. A task here has only a title and a detail: its status and outcome were not taken\. Set where a task stands with mark_task\.$/);
+  assert.equal(answers[2], "Not done yet. Something you called before had no effect, or not all of it: read its answer. Then call finish_review again.");
+  assert.match(lastText(ownRequests(h)[1]), /^Your current task \(task 2 of 2\): Two\./, "the agent is on the task that can go on");
+  assert.equal(records(h, "review")[0].requests, 2);
+});
+
+test("a review is kept open once at most, whatever its planner writes again", async (t) => {
+  covers(t, "smart-planner#says-what-was-not-taken");
+  const again = calls([{ name: "write_tasks", args: { tasks: [{ title: "One", status: "open" }] } }, { name: "finish_review", args: { after_calls: 9, after_minutes: 9 } }]);
+  const h = await supervise(t, { lead: [work("a"), done("made"), say("Made.")], planner: [again, again, call("let_through", { message: "Good." }), call("let_through", {})] });
+  assert.equal((await h.send("Make it.")).text, "Made.");
+  assert.match(toolResults(plannerRequests(h)[3]).at(-1).text, /^Not done yet\. let_through takes no message, so it was not taken\. Then call let_through again\.$/);
+  assert.deepEqual(records(h, "review").map((record) => record.requests), [2, 2]);
 });
 
 test("every option takes its largest value, and no limit where it has none", async (t) => {

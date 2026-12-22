@@ -543,8 +543,8 @@ export async function apply(ctx, config) {
     const node = nodeOf(agent);
     // One that goes as it is says nothing of tasks: they are those of earlier work, already given.
     const left = leftText(node, { reviewed: how !== "unreviewed", open: how === "as-is" ? [] : openTasks(node) });
-    const tasks = Object.fromEntries(["done", "cancelled", "left"].map((status) => [status, node.tasks.filter((task) => task.status === status).length]));
-    const line = `The answer of ${node.name} was delivered (${how}, step ${memory.step}): ${tasks.done} tasks done, ${tasks.cancelled} dropped, ${tasks.left} left, ${openTasks(node).length} open, ${node.pending.length} items waiting.`;
+    const tasks = Object.fromEntries(["done", "cancelled", "blocked"].map((status) => [status, node.tasks.filter((task) => task.status === status).length]));
+    const line = `The answer of ${node.name} was delivered (${how}, step ${memory.step}): ${tasks.done} tasks done, ${tasks.cancelled} dropped, ${tasks.blocked} blocked, ${openTasks(node).length} open, ${node.pending.length} items waiting.`;
     // The answer to the user is the turn's text as this record gives it: with what waits for them after it.
     const turnEnd = node.parent === null && left ? { turnEnd: { reason: memory.cut ? "max-tokens" : "completed", text: withLeft(text, left) } } : {};
     note(agent, { kind: "delivery", how, tasks: { ...tasks, open: openTasks(node).length }, left, text: line, ...turnEnd });
@@ -670,7 +670,7 @@ export async function apply(ctx, config) {
       async leave_pending(agent, { item, blocks_task: blocks }) {
         const node = change(agent, [{ op: "leave", text: item }]);
         note(agent, { kind: "left", item, blocks, text: `${node.name} leaves for ${node.parent === null ? "the user" : "its parent"}: ${item}` });
-        return blocks && currentTask(node) && memoryOf(agent).comes ? end(agent, "left", item, "Left") : TOOL_ANSWERS.noted(node);
+        return blocks && currentTask(node) && memoryOf(agent).comes ? end(agent, "blocked", item, "Left") : TOOL_ANSWERS.noted(node);
       },
     },
   });

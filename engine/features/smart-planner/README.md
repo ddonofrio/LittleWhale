@@ -92,6 +92,10 @@ Only an agent's last message reaches whoever gave it the work. So when its last 
 
 Help is no correction toward `correctionsBeforeSplit`: those count an agent losing its way, and one that needs advice is where it should be. A task it cannot get through shows in `callsBeforeSplit`. Each review names the agent's tools, so that the planner asks for what they can do.
 
+### How far a planner believes its agent
+
+It believes what the agent says it did, and checks no work. It only compares a claim with the list of the agent's tools: an answer that reports something none of them could have shown, nor an agent it launched told, is sent back to say so and to leave it. A task is done when the result it names is there; tried without that result it is `blocked`, with what is missing, and does not hold up the others. The agent says the same with `leave_pending`. Whether a result is there is the models' word: the harness cannot check it.
+
 ### Work that is too much for one agent
 
 A subagent whose planner calls `split_work` is stopped, and its parent reads, in place of an answer, what was finished and the parts to launch again to fresh subagents. The lead has nobody above it, so its planner writes the task as several smaller ones instead.
@@ -105,7 +109,7 @@ Every record is of type `plugin:littlewhale/smart-planner`, in the session's log
 | `review` | One review: `why`, what was `shown` (messages, messages left out, tokens, window), each tool call `decided`, `said`, `usage`, `requests`, `ms`, `error`, and the run's `overhead` so far |
 | `held` | An answer sent back, `by` a `rule` or the `planner`, with the `message` |
 | `told` | A message to the agent: its `task`, a `help`, an `ask`, a `firm` one, or an `orientation` |
-| `task` | A task that ended, or was made current |
+| `task` | A task that ended (`done`, `cancelled`, or `blocked`), or was made current |
 | `left` | An item left for the parent |
 | `delivery` | An answer let through: `how` is `reviewed`, `unreviewed`, `stuck`, or `as-is`, and the line names the step |
 | `split` | An agent stopped, with the parts |
@@ -144,6 +148,8 @@ Notices tell the client of the few moments a person should see: a planner that s
 **A planner is not an agent.** It has no session, so nothing draws, compacts, or supervises it. Each review is built afresh from the plan, its notes, and the chat, on the harness's [auxiliary model](../auxiliary-model/README.md) or else the agent's own. The chat is given whole while it fits; beyond that its oldest messages are left out and the plan stands for them. It is kept apart from the agent's context, so what a compaction takes from the agent its planner still reads. The size is estimated on the high side and corrected by what the provider counts; a prompt the provider still finds too long is sent again with half the chat.
 
 **The agent waits** during a review, so a planner's request never runs beside one of the agent's, whose request fields share its session id.
+
+**What a planner writes is taken or answered.** A small planner writes fields a tool does not have, such as a status inside a task of `write_tasks`. Those are not guessed at (in a real run `left` once meant blocked and once "still to do"): the answer says what was not taken and which tool does it, and `write_tasks` and `add_tasks` answer with the numbers of the open tasks, which `mark_task` takes. The same goes for a call that was refused. When such a call comes with the one that ends the review, the review stays open, once, so that the answer is read.
 
 **A planner that fails** stops nothing. A review of a step is skipped and tried at the next one, then after 2, 4, 8 calls, up to `reviewAfterCalls`; a request keeps the task as it is; an orientation is given without the planner's words; an answer with tasks open is held by the rule, up to `answersWithoutWork`, and one with none open goes through, marked.
 

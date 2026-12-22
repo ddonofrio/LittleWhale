@@ -1,7 +1,8 @@
 // What a planner's tool calls do: each call, with the agent's plan as it stands, becomes operations on the plan tree
 // (tree.mjs), something to say to the agent, or the end of the review with its outcome, and the answer the planner
 // reads. It reads arguments leniently, as a small model writes them. Pure functions; plugin.mjs applies the operations.
-import { currentTask, openTasks } from "./tree.mjs";
+import { TOOLS } from "./planner-texts.mjs";
+import { applyOp, currentTask, openTasks } from "./tree.mjs";
 
 /** A call the planner has to correct: the message is its result. */
 class Refusal extends Error {}
@@ -19,17 +20,19 @@ const wholeArg = (args, name) => {
   return Number.isFinite(value) && value >= 1 ? Math.floor(value) : null;
 };
 
-/** A list, given as one or as its JSON. */
-const listArg = (args, name) => {
-  let value = args?.[name];
-  if (typeof value === "string") {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      value = null;
-    }
+/** A list, given as one or as its JSON; null for anything else. */
+const asList = (value) => {
+  if (typeof value !== "string") return Array.isArray(value) ? value : null;
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
   }
-  if (!Array.isArray(value) || !value.length) throw new Refusal(`${name} has to be a list with at least one item. Call the tool again with it.`);
+};
+const listArg = (args, name) => {
+  const value = asList(args?.[name]);
+  if (!value?.length) throw new Refusal(`${name} has to be a list with at least one item. Call the tool again with it.`);
   return value;
 };
 
@@ -42,6 +45,39 @@ const tasksArg = (args) => {
   if (!tasks.length) throw new Refusal("Each task needs a title. Call the tool again with them.");
   return tasks;
 };
+
+const given = (value) => value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && !value.length);
+const extraOf = (value, known) => (value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).filter((key) => !Object.hasOwn(known, key) && given(value[key])) : []);
+
+/**
+ * What a call gives that its tool does not take, as sentences for the planner; empty when it takes everything. A
+ * planner writes a field it thinks a tool has, and would otherwise believe that it had its effect.
+ * @param {string} tool
+ * @param {Record<string, unknown>} args
+ * @returns {string}
+ */
+export function notTaken(tool, args) {
+  const { properties } = TOOLS[tool];
+  const parts = [];
+  const names = extraOf(args, properties);
+  if (names.length) parts.push(`${tool} takes no ${names.join(" and no ")}, so ${names.length > 1 ? "they were" : "it was"} not taken.`);
+  if (properties.tasks) {
+    const items = asList(args.tasks) ?? [];
+    const inside = [...new Set(items.flatMap((item) => extraOf(item, properties.tasks.items.properties)))].filter((name) => !(tool === "add_tasks" && name === "before"));
+    if (inside.length) parts.push(`A task here has only a title and a detail: its ${inside.join(" and ")} ${inside.length > 1 ? "were" : "was"} not taken.`);
+    if (inside.some((name) => ["status", "outcome"].includes(name))) parts.push("Set where a task stands with mark_task.");
+    const nameless = items.filter((item) => typeof item !== "string" && !optionalText(item, "title") && !optionalText(item, "detail")).length;
+    if (nameless) parts.push(`${nameless} without a title ${nameless > 1 ? "were" : "was"} left out.`);
+  }
+  if (tool === "mark_task" && optionalText(args, "status").toLowerCase() === "current" && optionalText(args, "outcome")) parts.push("A current task has no outcome, so it was not taken. What the agent has to know, tell it with message_agent.");
+  return parts.join(" ");
+}
+
+/** The open tasks after operations, with the numbers mark_task takes. */
+function openAfter(node, ops) {
+  const after = ops.reduce((tree, op) => applyOp(tree, { at: 0, ...op, agent: node.agent }), { agents: { [node.agent]: node } }).agents[node.agent];
+  return `Open now: ${openTasks(after).map((task) => `${task.id}. ${task.title}`).join("; ")}.`;
+}
 
 const taskArg = (node, args) => {
   const id = wholeArg(args, "task");
@@ -66,22 +102,28 @@ const isOpen = (task) => task.status === "pending" || task.status === "current";
 const ACT = {
   set_goal: (_node, args) => ({ ops: [{ op: "goal", goal: textArg(args, "goal") }], answer: "Goal written." }),
   write_tasks(node, args) {
-    const given = tasksArg(args);
+    const listed = tasksArg(args);
     // A planner often lists the finished tasks again with the rest: they stay as they are.
-    const again = given.filter((item) => node.tasks.some((task) => !isOpen(task) && same(task.title, item.title)));
-    const tasks = given.filter((item) => !again.includes(item));
+    const again = listed.filter((item) => node.tasks.some((task) => !isOpen(task) && same(task.title, item.title)));
+    const tasks = listed.filter((item) => !again.includes(item));
     if (!tasks.length) throw new Refusal("All of these tasks have ended already. Write the ones still to do; to open one again, use mark_task with current.");
-    return { ops: [{ op: "tasks", tasks }], answer: `Tasks written.${again.length ? ` Left out, as they have ended: ${again.map((item) => item.title).join("; ")}.` : ""}` };
+    const ops = [{ op: "tasks", tasks }];
+    return { ops, answer: `Tasks written. ${openAfter(node, ops)}${again.length ? ` Left out, as they have ended: ${again.map((item) => item.title).join("; ")}.` : ""}` };
   },
-  add_tasks(_node, args) {
-    const before = wholeArg(args, "before");
-    return { ops: [{ op: "add", tasks: tasksArg(args), ...(before ? { before } : {}) }], answer: "Tasks added." };
+  add_tasks(node, args) {
+    const tasks = tasksArg(args);
+    // A planner also writes the place inside the first task; it can mean nothing else there.
+    const place = given(args.before) ? args : (asList(args.tasks)[0] ?? {});
+    const before = wholeArg(place, "before");
+    if (given(place.before) && !openTasks(node).some((task) => task.id === before)) throw new Refusal(`before has to be the number of an open task, and ${place.before} is none. ${openAfter(node, [])} Leave before out to add them at the end.`);
+    const ops = [{ op: "add", tasks, ...(before ? { before } : {}) }];
+    return { ops, answer: `Tasks added. ${openAfter(node, ops)}` };
   },
   mark_task(node, args) {
     const task = taskArg(node, args);
-    const status = oneOf(args, "status", ["done", "cancelled", "left", "current"]);
+    const status = oneOf(args, "status", ["done", "cancelled", "blocked", "current"]);
     const outcome = status === "current" ? "" : optionalText(args, "outcome");
-    if (status === "left" && !outcome) throw new Refusal("Say in outcome what is missing for this task.");
+    if (status === "blocked" && !outcome) throw new Refusal("Say in outcome what is missing for this task.");
     return { ops: [{ op: "mark", task: task.id, status, outcome }], answer: `Task ${task.id} is ${status}.` };
   },
   message_agent(_node, args) {
@@ -101,7 +143,7 @@ const ACT = {
     const open = openTasks(node);
     if (open.length && review.acted && !review.warned) {
       review.warned = true;
-      throw new Refusal(`Still open: ${open.map((task) => `${task.id}. ${task.title}`).join("; ")}. Set each with mark_task (done, cancelled, or left), or call send_back. If the answer has to go as it is, call let_through again: these tasks are then given as not finished.`);
+      throw new Refusal(`Still open: ${open.map((task) => `${task.id}. ${task.title}`).join("; ")}. Set each with mark_task (done, cancelled, or blocked), or call send_back. If the answer has to go as it is, call let_through again: these tasks are then given as not finished.`);
     }
     return { end: { how: "through" }, answer: "Done." };
   },
@@ -136,16 +178,19 @@ export function argsOf(text) {
  * @param {unknown} input.args  the call's arguments: an object, or its text
  * @param {string[]} input.offered  the tools of this review
  * @param {{ acted: boolean, warned?: boolean }} input.review  kept over the calls of one review
- * @returns {{ ok: boolean, args: object, answer: string, ops: object[], say: { kind: "help" | "ask" | "firm", line: string } | null, end: { how: string } | null }}
- *   `ok` false when the call has no effect and `answer` says why
+ * @returns {{ ok: boolean, whole: boolean, args: object, answer: string, ops: object[], say: { kind: "help" | "ask" | "firm", line: string } | null, end: { how: string } | null }}
+ *   `ok` false when the call has no effect and `answer` says why; `whole` false when that or a part of it had none, so
+ *   that the planner has to read the answer
  */
 export function decide({ node, tool, args: given, offered, review }) {
   const args = argsOf(given) ?? {};
-  const nothing = { ok: false, args, ops: [], say: null, end: null };
+  const nothing = { ok: false, whole: false, args, ops: [], say: null, end: null };
   if (!offered.includes(tool)) return { ...nothing, answer: `There is no tool ${tool} here. Your tools are: ${offered.join(", ")}.` };
   if (!argsOf(given)) return { ...nothing, answer: "The arguments are not valid JSON. Call the tool again." };
   try {
-    return { ok: true, args, ops: [], say: null, end: null, ...ACT[tool](node, args, review) };
+    const outcome = ACT[tool](node, args, review);
+    const missed = notTaken(tool, args);
+    return { ok: true, whole: !missed, args, ops: [], say: null, end: null, ...outcome, answer: missed ? `${outcome.answer} ${missed}` : outcome.answer };
   } catch (error) {
     if (error instanceof Refusal) return { ...nothing, answer: error.message };
     throw error;

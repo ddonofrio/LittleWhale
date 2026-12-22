@@ -5,7 +5,7 @@ kind: tool
 used: Sent as the description of the `task_done` tool, which the harness gives to an agent with a Smart Planner.
 ---
 
-Report your current task as complete, as soon as it is. The answer gives you your next task, or tells you that none is left and you can write your final answer.
+Report your current task as complete, as soon as its result is there. The answer gives you your next task, or tells you that none is left and you can write your final answer. When you tried and the result could not be had, the task is not complete: call leave_pending with blocks_task true instead, and say what is missing.
 
 ## Parameters
 

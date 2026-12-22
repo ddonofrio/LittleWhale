@@ -20,7 +20,7 @@ const giver = (node) => (node.parent === null ? "the user" : "whoever launched y
 /** Told to an agent when its planner gave it another current task, or changed how it reads. */
 export function currentText(node) {
   const task = currentTask(node);
-  return `Your current task (${place(node)}): ${taskOf(task)}\nWhen it is complete, call task_done.`;
+  return `Your current task (${place(node)}): ${taskOf(task)}\nWhen its result is there, call task_done.`;
 }
 
 /** Where an agent's answer goes, told whenever it is about to write it: only its last message arrives. */
@@ -99,10 +99,10 @@ export function orientationText(node, { needed, keep, asked }) {
   const lines = ["Part of your earlier conversation was cleared to make room. This is where you are."];
   if (asked) lines.push(`\nWhat you were asked:\n${asked}`);
   if (node.goal) lines.push(`\nThe goal: ${node.goal}`);
-  const ended = node.tasks.filter((task) => ["done", "cancelled", "left"].includes(task.status));
+  const ended = node.tasks.filter((task) => ["done", "cancelled", "blocked"].includes(task.status));
   if (ended.length) {
     const shown = ended.slice(-ORIENTATION_DONE);
-    const word = { done: "", cancelled: "dropped: ", left: "left for later: " };
+    const word = { done: "", cancelled: "dropped: ", blocked: "left for later: " };
     lines.push("\nAlready finished:", ...(ended.length > shown.length ? [`- ${ended.length - shown.length} earlier tasks`] : []), ...shown.map((task) => `- ${word[task.status]}${task.title}${task.outcome ? ` (${task.outcome})` : ""}`));
   }
   if (needed) lines.push(`\nWhat you need to go on: ${needed}`);

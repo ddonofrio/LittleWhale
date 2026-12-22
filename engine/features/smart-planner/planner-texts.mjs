@@ -16,7 +16,7 @@ const ROLE = `You are the planner of one agent, {{name}}. The agent does the wor
 
 You read what it was asked, its chat, and its plan, and you act by calling your tools. The agent reads only what your tools send it.
 
-You believe what the agent says it did: checking the work belongs to the work, not to you. What you ask of it must be something its tools can do.`;
+You believe what the agent says it did: checking the work belongs to the work, not to you. But it can only have seen or done what its tools allow, or what an agent it launched told it. What you ask of it must be something its tools can do.`;
 
 /** The job of a review while the agent works. */
 const STEP = `# Your job now: keep the plan true to the work
@@ -37,9 +37,10 @@ const DELIVERY = `# Your job now: may the agent deliver?
 The last message of its chat is its answer to {{parent}}. Compare it with what it was asked and with its plan.
 
 - {{Parent}} reads that message and nothing before it. When it points to another place ("see above", "in task_done") or lacks what was asked for, call send_back: the agent has to write its answer whole.
+- It reports something its tools could not have shown it: call send_back. The agent has to say plainly that it could not see or do it, and leave it for whoever gave it the work with its tool leave_pending.
 - Work it can still do is left: call send_back and say what is missing and where to go on. Add work the plan lacks with add_tasks first.
 - A task is finished in the chat but still open in the plan: call mark_task.
-- A task cannot go on without {{parent}}: mark it left, with what is needed. It does not hold up the other tasks.
+- A task cannot go on without {{parent}}: mark it blocked, with what is missing. It does not hold up the other tasks.
 - It asks {{parent}} something and can go on without the answer: call send_back. {{Parent}} reads it only when the work ends, so the agent decides what it can, leaves the question with its tool leave_pending, and does the rest.
 - Nothing is left that it can do: call let_through.
 - It only answered {{parent}}, or greeted back: call let_through; its open tasks stay open.`;
@@ -83,7 +84,7 @@ const ENDED = { delivered: "delivered", split: "stopped, its work has to be spli
 
 /** One task as a planner reads it. */
 function taskLine(task, { tree, node, calls, now }) {
-  const about = { pending: "open", current: `current, ${calls} calls, ${minutesOf(now - (task.startedAt ?? now))} minutes`, done: "done", cancelled: "cancelled", left: "left" }[task.status];
+  const about = { pending: "open", current: `current, ${calls} calls, ${minutesOf(now - (task.startedAt ?? now))} minutes`, done: "done", cancelled: "cancelled", blocked: "blocked" }[task.status];
   const ended = !["pending", "current"].includes(task.status);
   const rest = ended ? task.outcome && ` -> ${oneLine(task.outcome)}` : task.detail && `: ${task.detail}`;
   const helpers = ended ? [] : servants(tree, node.agent, task.id).map((helper) => `${helper.name} ${ENDED[helper.closed] ?? "working"}`);
@@ -181,7 +182,7 @@ const TASKS = (description) => ({
   description,
   items: {
     type: "object",
-    properties: { title: string("The task in a few words, starting with a verb."), detail: string("What has to be done, on what, and how one sees that it is done.") },
+    properties: { title: string("The task in a few words, starting with a verb."), detail: string("What has to be done, on what, and what in the work itself shows that it is done.") },
     required: ["title", "detail"],
   },
 });
@@ -206,8 +207,8 @@ export const TOOLS = {
     description: "Set where a task stands, when the plan does not show it yet.",
     properties: {
       task: TASK_NUMBER,
-      status: { type: "string", enum: ["done", "cancelled", "left", "current"], description: "done: finished. cancelled: not needed any more. left: cannot go on without whoever gave the agent its work. current: the agent has to work on it now." },
-      outcome: string("In one line: what came out of it, why it is not needed, or what is missing."),
+      status: { type: "string", enum: ["done", "cancelled", "blocked", "current"], description: "done: the result it names is there. cancelled: not needed any more. blocked: the result could not be had, and needs something from whoever gave the agent its work. current: the agent has to work on it now." },
+      outcome: string("In one line: what came out of it, why it is not needed, or what is missing. Leave it empty for current."),
     },
   },
   message_agent: {
@@ -238,7 +239,7 @@ export const TOOLS = {
   accept: { description: "Drop the task. The agent goes on with the next one.", properties: {} },
   accept_change: {
     description: "Change the task. The agent goes on with it as you write it here.",
-    properties: { title: string("The task in a few words, starting with a verb."), detail: string("What has to be done, on what, and how one sees that it is done.") },
+    properties: { title: string("The task in a few words, starting with a verb."), detail: string("What has to be done, on what, and what in the work itself shows that it is done.") },
   },
   refuse: { description: "Keep the task as it is.", properties: { why: string("To the agent: why the task stands and how to go on with it, in one or two sentences.") } },
   orient: {
@@ -277,6 +278,9 @@ export function toolsOf(kind, { child }) {
       return { name, description, parameters: { type: "object", properties, required, additionalProperties: false } };
     });
 }
+
+/** Sent in place of ending a review whose last calls a planner has not read the answers of: `why` says what it missed. */
+export const READ_FIRST = (tool, why) => `Not done yet. ${why} Then call ${tool} again.`;
 
 /** Sent when a planner answered without calling any tool. */
 export const CALL_A_TOOL = (names) => `Only your tools have an effect. Answer by calling them: ${names.join(", ")}.`;

@@ -56,7 +56,7 @@ test("a changed task keeps its time", () => {
 });
 
 test("what an agent leaves is given once: a delivery empties the list and marks the tasks left", () => {
-  const before = after(open, tasks("One"), { op: "leave", text: "a key" }, { op: "mark", task: 1, status: "left", outcome: "a key" });
+  const before = after(open, tasks("One"), { op: "leave", text: "a key" }, { op: "mark", task: 1, status: "blocked", outcome: "a key" });
   assert.deepEqual([before.agents.a.pending.map((item) => item.text), leftTasks(before.agents.a).map((task) => task.id)], [["a key"], [1]]);
   const node = applyOp(before, { op: "delivered", agent: "a", at: 9 }).agents.a;
   assert.deepEqual([node.pending, leftTasks(node), node.closed], [[], [], "delivered"]);
@@ -92,6 +92,6 @@ test("an operation on an unknown agent, or an unknown one, changes nothing", () 
 });
 
 test("the tasks read as a todo list", () => {
-  const tree = after(open, tasks("One", "Two", "Three"), { op: "mark", task: 1, status: "left" });
+  const tree = after(open, tasks("One", "Two", "Three"), { op: "mark", task: 1, status: "blocked" });
   assert.deepEqual(todosOf(tree.agents.a), [{ content: "1. One (left for its parent)", status: "completed" }, { content: "2. Two", status: "in_progress" }, { content: "3. Three", status: "pending" }]);
 });

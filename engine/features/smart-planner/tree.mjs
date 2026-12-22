@@ -3,8 +3,8 @@
 // serves. Every change is an operation, a plain object; `applyOp` folds one into the tree, both live and when a
 // restarted node reads the root session's log again. Pure functions over plain values; they write no text for a model.
 
-/** What a task can be. `left`: it cannot go on without the agent's parent, to whom it was left. */
-export const STATUSES = ["pending", "current", "done", "cancelled", "left"];
+/** What a task can be. `blocked`: it cannot go on without the agent's parent, to whom it was left. */
+export const STATUSES = ["pending", "current", "done", "cancelled", "blocked"];
 
 /** The statuses of a task the agent can still work on. */
 const OPEN = new Set(["pending", "current"]);
@@ -17,7 +17,7 @@ export const MAX_NOTES = 12;
  * @property {number} id  its number in the agent's plan, never reused
  * @property {string} title
  * @property {string} detail
- * @property {"pending" | "current" | "done" | "cancelled" | "left"} status
+ * @property {"pending" | "current" | "done" | "cancelled" | "blocked"} status
  * @property {string} outcome  what came out of it, or why it was cancelled or left
  * @property {number | null} startedAt  when it became current, in epoch milliseconds
  * @property {number} calls  the agent's tool calls on it, known once it ended
@@ -58,7 +58,7 @@ export const currentTask = (node) => (node?.tasks ?? []).find((task) => task.sta
 export const isPlanned = (node) => Boolean(node?.goal) && node.tasks.length > 0 && node.plannedAt > node.deliveredAt;
 
 /** The tasks left for the parent since the last delivery. */
-export const leftTasks = (node) => (node?.tasks ?? []).filter((task) => task.status === "left" && !task.given);
+export const leftTasks = (node) => (node?.tasks ?? []).filter((task) => task.status === "blocked" && !task.given);
 
 const sameTitle = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -123,7 +123,7 @@ const OPS = {
   note: (node, op) => ({ ...node, notes: [...node.notes, op.text.trim()].slice(-MAX_NOTES) }),
   review: (node, op) => ({ ...node, review: { afterCalls: op.afterCalls ?? null, afterMinutes: op.afterMinutes ?? null } }),
   /** The agent delivered: what it left has been given to its parent. */
-  delivered: (node, op) => ({ ...node, deliveredAt: op.at, closed: "delivered", pending: [], tasks: node.tasks.map((task) => (task.status === "left" ? { ...task, given: true } : task)) }),
+  delivered: (node, op) => ({ ...node, deliveredAt: op.at, closed: "delivered", pending: [], tasks: node.tasks.map((task) => (task.status === "blocked" ? { ...task, given: true } : task)) }),
   /** The agent ended without delivering: `split`, its work is to be launched again in parts, or `stopped`. */
   ended: (node, op) => ({ ...node, closed: op.how }),
 };
@@ -160,6 +160,6 @@ export const servants = (tree, agent, task) => Object.values(tree.agents).filter
  */
 export function todosOf(node) {
   const status = { pending: "pending", current: "in_progress" };
-  const word = { cancelled: "cancelled", left: "left for its parent" };
+  const word = { cancelled: "cancelled", blocked: "left for its parent" };
   return node.tasks.map((task) => ({ content: `${task.id}. ${task.title}${word[task.status] ? ` (${word[task.status]})` : ""}`, status: status[task.status] ?? "completed" }));
 }

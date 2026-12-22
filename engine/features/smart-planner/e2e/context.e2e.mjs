@@ -36,7 +36,7 @@ test("after each compaction the agent's next request ends with where it is", asy
     "Keep to this: Use blue.",
     "",
     "Your current task (task 2 of 3): Two. Do two and see that it works.",
-    "When it is complete, call task_done.",
+    "When its result is there, call task_done.",
   ].join("\n"));
   const own = ownRequests(h);
   for (const { message } of orientations(h)) assert.equal(own.filter((request) => lastText(request) === message).length, 1);

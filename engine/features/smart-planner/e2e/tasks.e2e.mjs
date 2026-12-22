@@ -14,7 +14,7 @@ test("an agent with six tasks is told them one at a time, and delivers when none
 
   assert.equal(isPlanner(h.requests()[0]), false, "the agent starts before its planner is called");
   assert.deepEqual(toolNames(h.requests()[0]).sort(), ["leave_pending", "task_cancel_request", "task_change_request", "task_done", "write"]);
-  assert.match(lastText(ownRequests(h)[1]), /^Your current task \(task 1 of 6\): One\. Do one and see that it works\.\nWhen it is complete, call task_done\.$/);
+  assert.match(lastText(ownRequests(h)[1]), /^Your current task \(task 1 of 6\): One\. Do one and see that it works\.\nWhen its result is there, call task_done\.$/);
   const told = toolResults(ownRequests(h).at(-1)).slice(1).map((result) => result.text);
   for (const [index, title] of SIX.slice(1).entries()) assert.match(told[index], new RegExp(`^Done: ${SIX[index]}\\.\\nYour current task \\(task ${index + 2} of 6\\): ${title}\\.`));
   assert.equal(told[5], "Done: Six.\nNo task is left. Your next message is your answer to the user, and the only one they read. Write it whole: what you did, and everything they need of what came out of it, also what you wrote before.");
@@ -59,7 +59,7 @@ test("a task the planner does not agree to drop stands, and the agent reads why"
     planner: [plan(["One"]), call("refuse", { why: "It is what you were asked for. Write the file first." }), letThrough()],
   });
   await h.send("Make a thing.");
-  assert.equal(toolResults(ownRequests(h)[2]).at(-1).text, "Your planner keeps this task: It is what you were asked for. Write the file first.\nYour current task (task 1 of 1): One. Do one and see that it works.\nWhen it is complete, call task_done.");
+  assert.equal(toolResults(ownRequests(h)[2]).at(-1).text, "Your planner keeps this task: It is what you were asked for. Write the file first.\nYour current task (task 1 of 1): One. Do one and see that it works.\nWhen its result is there, call task_done.");
   assert.deepEqual(records(h, "task").map((record) => record.status), ["done"]);
 });
 
@@ -71,7 +71,7 @@ test("a task the planner agrees to change reads as the planner wrote it", async 
   });
   await h.send("Make a thing.");
   assert.match(reviewIn(plannerRequests(h)[1]), /The agent asks to change its current task to: Make a blue one\nIts reason: The red one is there\.$/);
-  assert.equal(toolResults(ownRequests(h)[2]).at(-1).text, "Your planner changed your task.\nYour current task (task 1 of 1): Make a blue one. Beside the red one.\nWhen it is complete, call task_done.");
+  assert.equal(toolResults(ownRequests(h)[2]).at(-1).text, "Your planner changed your task.\nYour current task (task 1 of 1): Make a blue one. Beside the red one.\nWhen its result is there, call task_done.");
   assert.match(records(h, "task")[0].text, /"Make a blue one": made/);
 });
 
@@ -87,7 +87,7 @@ test("what the lead leaves reaches the user after its answer, and a task it bloc
   const [, noted, left] = toolResults(ownRequests(h).at(-1)).map((result) => result.text);
   assert.equal(noted, "Noted; the user will read it with your answer. Go on with your current task: One.");
   assert.match(left, /^Left: One\.\nYour current task \(task 2 of 2\): Two\./);
-  assert.match(reviewIn(plannerRequests(h)[1]), /1\. \[left\] One -> I need the key of the shop\.[\s\S]*Left for whoever gave it the work:\n- Which colour do you want\?/);
+  assert.match(reviewIn(plannerRequests(h)[1]), /1\. \[blocked\] One -> I need the key of the shop\.[\s\S]*Left for whoever gave it the work:\n- Which colour do you want\?/);
 });
 
 test("before there is a task, the task tools say to go on with the work", async (t) => {

@@ -103,6 +103,7 @@ export default {
     { id: "asks-about-scope", text: "A planner that suspects the agent left its task asks it, in a message that names the task.", on: "scripted" },
     { id: "firm-about-scope", text: "A planner that is sure sends a firm message that sends the agent back to its task.", on: "scripted" },
     { id: "helps-on-task", text: "A planner that helps an agent on its task sends its advice in a message that says so, which is no correction.", on: "scripted" },
+    { id: "says-what-was-not-taken", text: "What a planner writes that its tool does not take, or a call of it that had no effect, is told to it before the review can end.", on: "scripted" },
     { id: "knows-the-tools", text: "Each review names the tools its agent works with.", on: "scripted" },
     { id: "answer-arrives-whole", text: "An agent whose last task ended, or whose answer was held, is told that only its last message arrives; an answer that points elsewhere is sent back by its planner to be written whole.", on: "scripted" },
     { id: "outcome-is-a-line", text: "A long outcome of a task is kept as a line, and the agent is told that its findings belong in its answer.", on: "scripted" },

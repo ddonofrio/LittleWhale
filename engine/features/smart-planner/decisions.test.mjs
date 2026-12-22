@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { argsOf, decide } from "./decisions.mjs";
+import { argsOf, decide, notTaken } from "./decisions.mjs";
 import { toolsOf } from "./planner-texts.mjs";
 import { applyOp, emptyTree } from "./tree.mjs";
 
@@ -54,8 +54,8 @@ test("a call that cannot be done has no effect and says how to correct it", () =
     ["set_goal", {}, /^goal is missing/],
     ["set_goal", "{", /not valid JSON/],
     ["mark_task", { task: 9, status: "done" }, /^There is no task 9\. The tasks are: 1\. One; 2\. Two\./],
-    ["mark_task", { task: 1, status: "finished" }, /^status has to be one of: done, cancelled, left, current\./],
-    ["mark_task", { task: 1, status: "left" }, /what is missing/],
+    ["mark_task", { task: 1, status: "finished" }, /^status has to be one of: done, cancelled, blocked, current\./],
+    ["mark_task", { task: 1, status: "blocked" }, /what is missing/],
     ["write_tasks", { tasks: [{}] }, /needs a title/],
     ["message_agent", { kind: "shout", line: "x" }, /help, ask, firm/],
   ]) {
@@ -64,6 +64,24 @@ test("a call that cannot be done has no effect and says how to correct it", () =
     assert.match(outcome.answer, answer);
   }
   assert.match(did("set_goal", { goal: "x" }, { offered: ["orient"] }).answer, /^There is no tool set_goal here\. Your tools are: orient\.$/);
+});
+
+test("what a tool does not take is said, with the tool that does it, and has no effect", () => {
+  const outcome = did("write_tasks", { tasks: [{ title: "One", status: "left", outcome: "no network" }, { title: "Three" }, {}] });
+  assert.deepEqual([outcome.ok, outcome.whole], [true, false]);
+  assert.deepEqual(outcome.ops, [{ op: "tasks", tasks: [{ title: "One", detail: "" }, { title: "Three", detail: "" }] }]);
+  assert.equal(outcome.answer, "Tasks written. Open now: 1. One; 4. Three. A task here has only a title and a detail: its status and outcome were not taken. Set where a task stands with mark_task. 1 without a title was left out.");
+  assert.equal(notTaken("set_goal", { goal: "x", priority: "high" }), "set_goal takes no priority, so it was not taken.");
+  assert.match(did("mark_task", { task: 2, status: "current", outcome: "not run yet" }).answer, /^Task 2 is current\. A current task has no outcome, so it was not taken\. What the agent has to know, tell it with message_agent\.$/);
+  for (const [tool, args] of [["write_tasks", { tasks: ["A", { title: "B", detail: "b", note: "" }] }], ["finish_review", { after_calls: 5, after_minutes: 5 }], ["mark_task", { task: 1, status: "done", outcome: "x" }], ["add_tasks", { tasks: [{ title: "A", before: 2 }] }]]) assert.equal(notTaken(tool, args), "", tool);
+});
+
+test("a place for new tasks is taken where a planner writes it, and one that is no open task is refused", () => {
+  assert.equal(did("add_tasks", { tasks: [{ title: "A", before: 2 }] }).ops[0].before, 2);
+  assert.match(did("add_tasks", { tasks: ["A"], before: 2 }).answer, /^Tasks added\. Open now: 1\. One; 3\. A; 2\. Two\.$/);
+  const refused = did("add_tasks", { tasks: ["A"], before: 9 });
+  assert.deepEqual([refused.ok, refused.ops], [false, []]);
+  assert.match(refused.answer, /^before has to be the number of an open task, and 9 is none\. Open now: 1\. One; 2\. Two\./);
 });
 
 test("arguments are an object, or the text of one", () => {

@@ -7,8 +7,8 @@ import { importDsh } from "../../runtime/dsh.mjs";
 import { isOverflow } from "../compaction-triggers/rules.mjs";
 import { modelLimits } from "../output-token-cap/models.mjs";
 import { textTokens, toolsTokens } from "../token-budget/estimate.mjs";
-import { argsOf } from "./decisions.mjs";
-import { CALL_A_TOOL, chatText, ENDS } from "./planner-texts.mjs";
+import { argsOf, notTaken } from "./decisions.mjs";
+import { CALL_A_TOOL, chatText, ENDS, READ_FIRST } from "./planner-texts.mjs";
 import { FACTOR, factorOf, newestThatFit, promptRoom } from "./rules.mjs";
 
 /** The purpose a planner's requests are labelled with: the features that act on an agent's own requests skip them. */
@@ -109,7 +109,7 @@ export async function createPlanner(ctx, { models, options, minuteMs = 60_000 })
    * @param {{ text: string, tokens: number }[]} input.chat  the agent's messages, in order
    * @param {number} input.forgotten  how many older ones are not in `chat` any more
    * @param {{ name: string, description: string, parameters: object }[]} input.tools
-   * @param {(tool: string, args: unknown) => { ok: boolean, args: object, answer: string, end: object | null }} input.act
+   * @param {(tool: string, args: unknown) => { ok: boolean, whole: boolean, args: object, answer: string, end: object | null }} input.act
    * @param {boolean} input.mustEnd  whether the review needs a call that ends it: every kind but a step's
    * @param {AbortSignal} input.signal
    * @returns {Promise<{ end: object | null, decided: { tool: string, args: object, ok: boolean, answer: string }[], said: string,
@@ -139,6 +139,8 @@ export async function createPlanner(ctx, { models, options, minuteMs = 60_000 })
       };
       const later = [];
       let silent = 0;
+      /** Whether the review was already kept open for its planner to read what had no effect. Once is enough. */
+      let kept = false;
       while (!outcome.end && outcome.requests < MAX_REQUESTS) {
         let answer = null;
         for (let attempt = 0; !answer; attempt += 1) {
@@ -169,11 +171,24 @@ export async function createPlanner(ctx, { models, options, minuteMs = 60_000 })
           continue;
         }
         // A call that ends the review ends it once the others of the same answer have run, in whatever order they came.
+        // When something of them had no effect, the planner has to read that first, so the review stays open.
+        const keep = !kept;
+        let missed = false;
         for (const call of [...calls].sort((a, b) => Number(ENDS.has(a.name)) - Number(ENDS.has(b.name)))) {
-          if (outcome.end) break;
-          const result = act(call.name, call.arguments);
-          outcome.decided.push({ tool: call.name, args: result.args ?? argsOf(call.arguments) ?? {}, ok: result.ok, answer: result.answer });
-          outcome.end = result.end ?? null;
+          const args = argsOf(call.arguments) ?? {};
+          const ends = ENDS.has(call.name) && names.includes(call.name);
+          const extra = ends ? notTaken(call.name, args) : "";
+          let result;
+          if (outcome.end) result = { ok: false, args, answer: "Not run: the review had ended." };
+          else if (ends && keep && (missed || extra)) {
+            kept = true;
+            result = { ok: false, args, answer: READ_FIRST(call.name, missed ? "Something you called before had no effect, or not all of it: read its answer." : extra) };
+          } else {
+            result = act(call.name, call.arguments);
+            missed ||= !result.whole;
+            outcome.end = result.end ?? null;
+          }
+          outcome.decided.push({ tool: call.name, args: result.args, ok: result.ok, answer: result.answer });
           later.push(createToolResultMessage({ callId: call.id, content: [{ type: "text", text: result.answer }], isError: !result.ok }));
         }
       }
