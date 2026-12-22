@@ -267,7 +267,7 @@ test("a long job goes through its tasks: early answers and a question are sent b
         call("write", { file_path: "b.txt", content: "b" }),
         say("Changed: b.txt, new"),
       ],
-      [CHECKER]: [...["a.txt", "b.txt"].map((file) => call("bash", { description: "Print the note", command: `cat ${file}` })), clock.at("10:10", call("bash", { description: "Print the draft", command: "cat draft.txt" })), say("Result: PASS")],
+      [CHECKER]: [call("read", { file_path: "a.txt" }), call("read", { file_path: "b.txt" }), clock.at("10:10", call("read", { file_path: "draft.txt" })), say("Result: PASS")],
     },
     {
       [LEAD]: [plan(["Write the notes", "Check the notes"], { goal: "Two notes that read well." }), call("send_back", { message: "Yes, checking them is your task." }), letThrough()],
@@ -312,7 +312,9 @@ test("Mini Coder builds a page and checks it by sight in a folder without git, e
     assert.doesNotMatch(everything(first), /teapot/, "a collaborator sees its brief, not the conversation");
     assert.match(everything(first), /counter\.html/);
   }
-  assert.ok(!toolNames(ownRequests(h, CHECKER)[0]).some((name) => ["write", "edit", "read", "grep", "glob"].includes(name)), "the checker changes nothing, and has no tool for reading the source");
+  const checkerTools = toolNames(ownRequests(h, CHECKER)[0]);
+  assert.ok(!checkerTools.some((name) => ["write", "edit"].includes(name)), "the checker changes nothing");
+  assert.ok(checkerTools.includes("read"), "and it can read the project's files");
   const [opened, clicked, pressed, seen] = toolResults(ownRequests(h, CHECKER).at(-1)).map((result) => result.text);
   assert.match(opened, /Not started/);
   assert.match(clicked, /Count 0/);
