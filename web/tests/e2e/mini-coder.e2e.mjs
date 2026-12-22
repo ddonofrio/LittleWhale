@@ -11,7 +11,7 @@ import { importDshDependencyOf } from "../../../engine/runtime/dsh.mjs";
 import { call, say, startScriptedModel, toolNames, toolResults } from "../../../engine/testing/scripted-model/index.mjs";
 import { chromePrograms, firstPresent, programFile } from "../../../engine/tools/browser/chrome.mjs";
 import { MINI_CODER_WORKFLOW } from "../../public/mini-coder-setup.js";
-import { startWebServer } from "../../server.mjs";
+import { startWebServer } from "./web-server.mjs";
 import { clickInFrame } from "./frame-click.mjs";
 
 const CHROME = firstPresent(chromePrograms(), (name) => programFile(name) !== null);

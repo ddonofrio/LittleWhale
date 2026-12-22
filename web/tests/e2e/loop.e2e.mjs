@@ -8,10 +8,9 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { fail, hang, say, startScriptedModel, systemText } from "../../../engine/testing/scripted-model/index.mjs";
+import { SERVER } from "./web-server.mjs";
 
-const SERVER = fileURLToPath(new URL("../../server.mjs", import.meta.url));
 
 /** Whether a request titles the session (session-titles), which a preset may make beside the turn's. */
 const isTitle = (request) => /Create a concise title|You are a title generator/.test(systemText(request));

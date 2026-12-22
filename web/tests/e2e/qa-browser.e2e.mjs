@@ -15,7 +15,7 @@ import { test } from "node:test";
 import { refIn } from "../../../engine/tools/browser/e2e/site.mjs";
 import { chromePrograms, firstPresent, programFile } from "../../../engine/tools/browser/chrome.mjs";
 import { call, say, startScriptedModel, systemText, toolNames, toolResults } from "../../../engine/testing/scripted-model/index.mjs";
-import { startWebServer } from "../../server.mjs";
+import { startWebServer } from "./web-server.mjs";
 
 /** The predefined QA workflow and its Test Writer. */
 const QA = "1e0a0230-0000-4000-8000-000000000005";

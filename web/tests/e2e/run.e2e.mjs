@@ -8,11 +8,10 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { call, lastUserText, say, startScriptedModel, systemText } from "../../../engine/testing/scripted-model/index.mjs";
 import { WIZARD } from "../../builtins.mjs";
+import { SERVER } from "./web-server.mjs";
 
-const SERVER = fileURLToPath(new URL("../../server.mjs", import.meta.url));
 const WRITE = "vendor/deepseek-harness/files/write.json";
 
 /**

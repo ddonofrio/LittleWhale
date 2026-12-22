@@ -4,15 +4,15 @@
 // file and open its folder in the file manager, or give the folder to copy where there is none. The browser is a
 // Chrome or Chromium of this machine, driven by the Playwright of DeepSeek Harness: without either, it is skipped.
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { importDshDependencyOf } from "../../../engine/runtime/dsh.mjs";
 import { call, say, startScriptedModel, systemText } from "../../../engine/testing/scripted-model/index.mjs";
 import { chromePrograms, firstPresent, programFile } from "../../../engine/tools/browser/chrome.mjs";
-import { startWebServer } from "../../server.mjs";
 import { clickInFrame } from "./frame-click.mjs";
+import { askedOfFileManager, startWebServer } from "./web-server.mjs";
 
 const CHROME = firstPresent(chromePrograms(), (name) => programFile(name) !== null);
 const playwright = await importDshDependencyOf("experimental/browser-use-playwright-mcp", "@playwright/mcp", "playwright-core").catch(() => null);
@@ -35,8 +35,7 @@ let browser;
 let model;
 let run;
 let folder;
-let bin;
-const kept = { PATH: process.env.PATH, DISPLAY: process.env.DISPLAY, WAYLAND_DISPLAY: process.env.WAYLAND_DISPLAY };
+const kept = { DISPLAY: process.env.DISPLAY, WAYLAND_DISPLAY: process.env.WAYLAND_DISPLAY };
 
 const api = async (method, path, body) => {
   const response = await fetch(server.url + path, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -89,11 +88,6 @@ before(async () => {
   folder = join(await realpath(join(home, "environments", "Games")), "out");
   await api("POST", `/api/runs/${run.id}/messages`, { text: "Make a falling-block game." });
   await answered("The game is ready.");
-  // A file manager that notes the folder it is asked to open, in place of the computer's.
-  bin = join(home, "bin");
-  await mkdir(bin);
-  await writeFile(join(bin, "xdg-open"), `#!/bin/sh\nprintf '%s' "$1" > "${join(bin, "opened")}"\n`);
-  await chmod(join(bin, "xdg-open"), 0o755);
 });
 after(async () => {
   for (const [name, value] of Object.entries(kept)) {
@@ -177,7 +171,15 @@ test("its links open, download, and copy the real file", { skip }, async (t) => 
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), GAME);
 });
 
-test("its folder opens in the file manager, or is given to copy where there is none", { skip: skip || (process.platform !== "linux" && "the stand-in for the file manager is Linux's") }, async (t) => {
+test("its folder opens in the computer's file manager", { skip: skip || (process.platform === "win32" && "the stand-in for Windows's file manager notes nothing") }, async (t) => {
+  const { page } = await journal(t);
+  process.env.DISPLAY = ":99"; // Linux opens a folder only on a desktop
+  await Promise.all([page.waitForResponse((response) => response.url().endsWith("/folder") && response.ok()), page.getByRole("button", { name: "Open folder" }).click()]);
+  assert.deepEqual(askedOfFileManager().at(-1), process.platform === "darwin" ? ["-R", join(folder, "blocks.html")] : [folder]);
+  assert.equal(await page.locator(".run-shown-said").isVisible(), false, "there is nothing to say");
+});
+
+test("its folder is given to copy where there is no file manager", { skip: skip || (process.platform !== "linux" && "macOS and Windows always have a desktop") }, async (t) => {
   const { page } = await journal(t);
   delete process.env.DISPLAY;
   delete process.env.WAYLAND_DISPLAY;
@@ -187,9 +189,4 @@ test("its folder opens in the file manager, or is given to copy where there is n
   await page.getByRole("button", { name: "Copy the path" }).click();
   await page.getByText("Copied.").waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), folder);
-  process.env.DISPLAY = ":99";
-  process.env.PATH = `${bin}${delimiter}${kept.PATH}`;
-  await page.getByRole("button", { name: "Open folder" }).click();
-  await page.locator(".run-shown-said").waitFor({ state: "hidden" });
-  assert.equal(await readFile(join(bin, "opened"), "utf8"), folder);
 });

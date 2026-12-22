@@ -27,10 +27,9 @@ import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { call, lastUserText, say, startScriptedModel, systemText, toolNames, toolResults } from "../../../engine/testing/scripted-model/index.mjs";
+import { SERVER } from "./web-server.mjs";
 
-const SERVER = fileURLToPath(new URL("../../server.mjs", import.meta.url));
 /** The predefined Software development board, and the Coder its Developer launches. */
 const SOFTWARE = "1e0a0240-0000-4000-8000-000000000001";
 const CODER = "1e0a0200-0000-4000-8000-000000000011";

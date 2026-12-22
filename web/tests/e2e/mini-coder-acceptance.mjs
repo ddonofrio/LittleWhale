@@ -13,9 +13,9 @@ import { importDshDependencyOf } from "../../../engine/runtime/dsh.mjs";
 import { chromePrograms, firstPresent, programFile } from "../../../engine/tools/browser/chrome.mjs";
 import { MINI_CODER_WORKFLOW } from "../../public/mini-coder-setup.js";
 import { agentTree } from "../../public/trace-stats.js";
-import { startWebServer } from "../../server.mjs";
 import { tuningReport } from "./mini-coder-report.mjs";
 import { playWithKeys } from "./play-probe.mjs";
+import { askedOfFileManager, startWebServer } from "./web-server.mjs";
 
 const CHROME = firstPresent(chromePrograms(), (name) => programFile(name) !== null);
 const playwright = await importDshDependencyOf("experimental/browser-use-playwright-mcp", "@playwright/mcp", "playwright-core").catch(() => null);
@@ -261,7 +261,9 @@ async function play({ server, browser, home, key, baseURL, modelId, limitMs, che
       assert.equal(body.folder, await realpath(join(folder, shown.file.path, "..")), body.error);
       // A computer with no desktop has nothing to open it with, and gives the folder instead.
       if (process.platform === "darwin" || process.platform === "win32") assert.equal(answer.status(), 200, body.error);
-      return answer.status() === 200 ? "the folder opened" : "no desktop here: the folder was given to copy";
+      // The tests' stand-in for the file manager was asked, not the computer's own.
+      if (answer.status() === 200 && process.platform !== "win32") assert.ok(askedOfFileManager().at(-1)?.at(-1)?.startsWith(body.folder), "the file manager was asked for another folder");
+      return answer.status() === 200 ? "the file manager was asked to open the folder" : "no desktop here: the folder was given to copy";
     });
   }
 

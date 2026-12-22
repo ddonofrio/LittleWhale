@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { importDshDependencyOf } from "../../../engine/runtime/dsh.mjs";
 import { chromePrograms, firstPresent, programFile } from "../../../engine/tools/browser/chrome.mjs";
-import { startWebServer } from "../../server.mjs";
+import { startWebServer } from "./web-server.mjs";
 
 const CHROME = firstPresent(chromePrograms(), (name) => programFile(name) !== null);
 const playwright = await importDshDependencyOf("experimental/browser-use-playwright-mcp", "@playwright/mcp", "playwright-core").catch(() => null);

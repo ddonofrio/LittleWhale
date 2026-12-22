@@ -26,6 +26,8 @@ A unit test is `tests/<name>.test.mjs`; an end-to-end test is `tests/e2e/<name>.
 
 A browser test clicks inside a presented page, or any other sandboxed frame, with `clickInFrame` of [`frame-click.mjs`](tests/e2e/frame-click.mjs): Playwright's own click there is lost now and then.
 
+An end-to-end test takes `startWebServer`, or `SERVER` for a server in a process of its own, from [`web-server.mjs`](tests/e2e/web-server.mjs), never from the server's own file: there the computer's file manager has a stand-in, so that a click on **Open folder** opens no window on your screen. `askedOfFileManager()` gives what it was asked to open. A unit test fails when a file starts the server another way.
+
 ### Mini Coder on a real model
 
 Whether a small model really makes a game with Mini Coder is told by a live test, the acceptance test of [issue 31](https://github.com/ddonofrio/littlewhale/issues/31). Run it after changing one of Mini Coder's prompts, agents, or tools, from the repository root:
@@ -43,7 +45,7 @@ It needs:
 
 It costs money, as every live test does, and may take many minutes. It waits up to 60 for the game; `LITTLEWHALE_MINI_CODER_MINUTES=90` before the command changes that. It tries once, not three times, so that each run has one report.
 
-The test starts LittleWhale on a temporary profile and does in Chrome what a person would: it opens Mini Coder, sets up OpenRouter and `qwen/qwen3.5-9b` in the chat's footer, asks for a falling-block game, plays it in the chat with the arrow keys, follows its links (**Open folder** opens a window of the Finder), looks for everything in Advanced View, and opens Mini Coder again. The first line it prints has an address at which to watch the run in your own browser; do not click there while it works.
+The test starts LittleWhale on a temporary profile and does in Chrome what a person would: it opens Mini Coder, sets up OpenRouter and `qwen/qwen3.5-9b` in the chat's footer, asks for a falling-block game, plays it in the chat with the arrow keys, follows its links (**Open folder** reaches the tests' stand-in, so no window opens), looks for everything in Advanced View, and opens Mini Coder again. The first line it prints has an address at which to watch the run in your own browser; do not click there while it works.
 
 It ends with a tuning report, printed and saved as `tuning-report.md` beside the run's logs in the temporary profile, with a picture of the game: each check with its outcome; the time and the cost; for each agent its turns, tool calls, tokens, and context at the end; the trouble, which is every failed call, retry, refusal, and notice in the order it came; and what each agent thought, said, and called. Its last lines say where the whole trace and the files are. The profile stays for you to read, without the key; delete it when you are done.
 

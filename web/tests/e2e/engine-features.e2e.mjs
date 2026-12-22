@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { manualClock } from "../../../engine/features/scheduling/clock.mjs";
 import { call, lastUserText, say, startScriptedModel, systemText, toolResults } from "../../../engine/testing/scripted-model/index.mjs";
-import { startWebServer } from "../../server.mjs";
+import { startWebServer } from "./web-server.mjs";
 
 const WRITE = "vendor/deepseek-harness/files/write.json";
 const SCHEDULE = "vendor/deepseek-harness/schedule/schedule-create.json";
