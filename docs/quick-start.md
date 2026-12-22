@@ -13,7 +13,7 @@ npm run setup
 npm run start:web
 ```
 
-Open `http://127.0.0.1:5173` in a browser. You see **User View**, a welcome over an animated ASCII whale. The icons are on **Advanced View**, the desktop to its left: click **Go to Advanced View** ([The desktops](desktop.md#the-desktops)). To serve on another address or port, set `HOST` or `PORT` before `npm run start:web`.
+Open `http://127.0.0.1:5173` in a browser. You see **User View**, a welcome over an animated ASCII whale, with **Mini Coder**, a coding assistant: click it to have it build something at once, with no other step on this page ([Mini Coder](mini-coder.md)). The icons, with which you build your own, are on **Advanced View**, the desktop to its left: click **Go to Advanced View** ([The desktops](desktop.md#the-desktops)). To serve on another address or port, set `HOST` or `PORT` before `npm run start:web`.
 
 Leave the terminal open: closing it stops the server and every run.
 

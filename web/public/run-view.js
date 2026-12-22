@@ -18,7 +18,7 @@ import { renderMarkdown } from "/markdown.js";
 import { pageFrame } from "/show-page.js";
 import { chartSvg, chartTable } from "/chart-svg.js";
 import { costText, liveControls as liveOf } from "/harness-options.js";
-import { composerHtml, composerMode, interactionItem, messageItem, queueItems, typingItem, wireComposer } from "/run-chat.js";
+import { composerHtml, composerMode, interactionItem, messageBody, messageItem, queueItems, typingItem, wireComposer } from "/run-chat.js";
 import { changesElement, controlsElement, nodeCommand } from "/run-controls.js";
 import { fileUrl, openFileWindow, traceElement } from "/run-trace.js";
 import { openRun, runStatus, watchRuns } from "/runs.js";
@@ -267,7 +267,23 @@ export function openRunView(runId, initial = null, host = desktop()) {
   if (body.childElementCount) return;
   win.style.width = `${Math.max(640, Math.min(1400, host.clientWidth - win.offsetLeft - 24))}px`;
   win.style.height = `${Math.max(360, Math.min(820, host.clientHeight - win.offsetTop - 24))}px`;
+  const stop = mountRun(body, runId, { initial, onRun: (run) => (win.querySelector(".window-title").textContent = run.name) });
+  setWindowCloseHandler(win, stop);
+}
+
+/** The runs shown as a chat now, each with the element it is in: the user hears of them there (desktop.js). */
+const chats = new Map();
+/** The element a run is shown in as a chat, or null. */
+export const chatOf = (runId) => chats.get(runId) ?? null;
+
+/**
+ * Draw a run in `body` and keep it current; returns what stops that. `onRun` hears the run at each change. With
+ * `chat`, only the conversation shows, as a chat: the newest message last, the composer under it, and of the agents
+ * only the ones that talk with the user, with how many subagents are at work beside what each is doing.
+ */
+export function mountRun(body, runId, { initial = null, chat = false, onRun = () => {} } = {}) {
   body.classList.add("run-view");
+  body.classList.toggle("run-as-chat", chat);
   body.innerHTML = `
     <div class="run-view-bar"><span class="run-view-status"></span><span class="workflow-hint"></span>
       <div class="run-views" role="group" aria-label="Run view">
@@ -337,7 +353,7 @@ export function openRunView(runId, initial = null, host = desktop()) {
   const panels = readPanels();
   let compactView = "chat";
   const switches = body.querySelectorAll(".run-views button");
-  const isCompact = () => body.clientWidth <= 680;
+  const isCompact = () => chat || body.clientWidth <= 680;
   const panelOpen = (name) => isCompact() ? compactView === name : panels[name].open;
 
   function layoutPanels() {
@@ -678,6 +694,7 @@ export function openRunView(runId, initial = null, host = desktop()) {
     insight = next;
     drawAgents();
     drawPanel();
+    if (chat) redrawThread();
   }
 
   // ---- Commands: the menus and what they do ----
@@ -814,6 +831,7 @@ export function openRunView(runId, initial = null, host = desktop()) {
       return;
     }
     title.textContent = "Journal · the whole run";
+    const leads = chat ? new Set(Object.values(run.sessions ?? {})) : null;
     const kinds = new Map(run.workflow.nodes.map((node) => [node.id, node.kind]));
     const entries = run.messages.map((message) => {
       const fromUser = kinds.get(message.from) === "user";
@@ -822,7 +840,7 @@ export function openRunView(runId, initial = null, host = desktop()) {
       const scheduled = message.scheduled ? `Schedule “${message.scheduled.title || message.scheduled.id}”` : null;
       const meta = message.scheduled && !message.unasked
         ? `${scheduled} → ${labelOf(run, message.from)} · ${clock(message.at)}`
-        : `${labelOf(run, message.from)} → ${names(run, message.to)}${message.steer ? " · steered" : ""}${message.note ? " · update, still working" : ""}${message.unasked ? (scheduled ? ` · answering ${scheduled}` : " · on its own") : ""}${notice} · ${clock(message.at)}`;
+        : `${chat ? (fromUser ? "You" : labelOf(run, message.from)) : `${labelOf(run, message.from)} → ${names(run, message.to)}`}${message.steer ? " · steered" : ""}${message.note ? " · update, still working" : ""}${message.unasked ? (scheduled ? ` · answering ${scheduled}` : " · on its own") : ""}${notice} · ${clock(message.at)}`;
       const el = messageItem({
         side: fromUser || (message.scheduled && !message.unasked) ? "user" : "harness",
         avatar: fromUser ? userSvg() : harnessSvg(),
@@ -840,14 +858,20 @@ export function openRunView(runId, initial = null, host = desktop()) {
     // Each approval or question shows where it happened, among the messages.
     for (const asked of run.interactions ?? []) entries.push({ at: asked.at, el: interactionItem({ asked, runId, label: labelOf(run, asked.node), avatar: harnessSvg(), act }) });
     const messages = entries.sort((a, b) => a.at.localeCompare(b.at)).map((entry) => entry.el);
-    messages.reverse();
-    const now = liveItems();
+    const now = liveItems(leads);
     // A harness at work that is not writing right now shows what it is doing.
-    const writingNodes = new Set(Object.entries(live).filter(([, sessions]) => Object.keys(sessions).length).map(([id]) => id));
+    const writingNodes = new Set(Object.entries(live).filter(([, sessions]) => Object.keys(sessions).some((id) => !leads || leads.has(id))).map(([id]) => id));
     for (const id of run.status === "stopped" || run.status === "finished" ? [] : run.waitingOn) {
-      if (!writingNodes.has(id)) now.push(typingItem({ avatar: harnessSvg(), meta: `${labelOf(run, id)} · ${run.status === "paused" ? "paused" : (run.activity?.[id] ?? "waiting to start")}` }));
+      if (!writingNodes.has(id)) now.push(typingItem({ avatar: harnessSvg(), meta: `${labelOf(run, id)} · ${run.status === "paused" ? "paused" : (run.activity?.[id] ?? "waiting to start")}${chat ? helpersAtWork(id) : ""}` }));
     }
-    thread.replaceChildren(...now, ...queueItems(run, act), ...messages);
+    if (chat) thread.replaceChildren(...messages, ...now, ...queueItems(run, act));
+    else thread.replaceChildren(...now, ...queueItems(run, act), ...messages.reverse());
+  }
+
+  /** How many subagents of a harness work now, as the end of the line of what it is doing. */
+  function helpersAtWork(nodeId) {
+    const count = (insight.nodes[nodeId]?.agents ?? []).filter((agent) => !agent.root && agent.active).length;
+    return count ? ` · ${count} subagent${count === 1 ? "" : "s"} at work` : "";
   }
 
   /** What a harness asked to show, where it happened in the journal: files, a chart, or a page. */
@@ -969,12 +993,13 @@ export function openRunView(runId, initial = null, host = desktop()) {
     const sessions = selectedSessions();
     const traced = Object.fromEntries(Object.entries(traces).map(([id, events]) => [id, events.length]));
     const active = sessions.map(({ node, session }) => agentOf(node, session)?.active ?? null);
-    const key = JSON.stringify([run.status, run.waitingOn, run.messages.at(-1)?.id ?? null, run.queue ?? [], run.interactions ?? [], run.activity ?? {}, selection, traced, live, active]);
+    const key = JSON.stringify([run.status, run.waitingOn, run.messages.at(-1)?.id ?? null, run.queue ?? [], run.interactions ?? [], run.activity ?? {}, selection, traced, live, active, chat ? run.waitingOn.map(helpersAtWork) : null]);
     if (key === drawnThread) return;
     drawnThread = key;
-    const atTop = log.scrollTop < 40;
+    // A chat's log is laid out from its end, where its scroll is 0 and goes negative upward.
+    const atTop = Math.abs(log.scrollTop) < 40;
     drawThread();
-    // What is happening now stays in sight at the top.
+    // What is happening now stays in sight: at the top, or at a chat's end.
     if (atTop) log.scrollTop = 0;
   }
 
@@ -993,9 +1018,7 @@ export function openRunView(runId, initial = null, host = desktop()) {
         }
         return act("POST", `/api/runs/${runId}/nodes/${picked.node.id}/message`, { text, sessionId: picked.sessionId });
       }
-      const images = attachments.filter((item) => item.kind === "image").map(({ name, mimeType, data }) => ({ name, mimeType, data }));
-      const files = attachments.filter((item) => item.kind === "text").map(({ name, text: content }) => ({ name, text: content }));
-      return run && act("POST", `/api/runs/${runId}/messages`, { text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) });
+      return run && act("POST", `/api/runs/${runId}/messages`, messageBody(text, attachments));
     },
     // The commands a user may type after "/": those of the harnesses the message would reach.
     commands: async () => {
@@ -1026,7 +1049,7 @@ export function openRunView(runId, initial = null, host = desktop()) {
       placeholder = `Message ${label}: it reads it at its next step…`;
     } else {
       mode = composerMode(run);
-      placeholder = mode === "send" ? `Message as ${labelOf(run, run.turn)}…` : mode === "queue" ? "Queue a message, or stop them…" : "";
+      placeholder = mode === "send" ? (chat ? "Write a message…" : `Message as ${labelOf(run, run.turn)}…`) : mode === "queue" ? "Queue a message, or stop them…" : "";
     }
     chatBox.set(mode, placeholder, { attachments: !picked });
     // With an agent selected, Enter sends to it at once; the send button stays beside the stop button.
@@ -1257,7 +1280,7 @@ export function openRunView(runId, initial = null, host = desktop()) {
     if (!found) showKept();
     run = found ?? run;
     if (!run) return;
-    win.querySelector(".window-title").textContent = run.name;
+    onRun(run);
     const workflowKey = JSON.stringify(run.workflow);
     if (workflowKey !== drawnWorkflow) {
       drawWorkflow(run.workflow);
@@ -1329,14 +1352,16 @@ export function openRunView(runId, initial = null, host = desktop()) {
   observer.observe(body);
   if (initial) show([initial]);
   const stopWatching = watchRuns(show);
-  setWindowCloseHandler(win, () => {
+  if (chat) chats.set(runId, body);
+  textarea.focus();
+  return () => {
     stopWatching();
     clearInterval(liveTimer);
     clearInterval(detailTimer);
     observer.disconnect();
     document.removeEventListener("run-places-changed", reloadPlaces);
-  });
-  textarea.focus();
+    if (chats.get(runId) === body) chats.delete(runId);
+  };
 }
 
 /** Open a harness node's trace in a window of its own, the newest first, refreshed while the window is open. */

@@ -7,7 +7,8 @@
 // board, and says when it is at work (started and not paused), read from the boards at each look at the runs. The
 // Agent training icon opens My Little Whale on Agent training. A run that comes to need the user, or finishes with results,
 // opens its canvas by itself; a wizard's run that built a workflow opens it. They open here also while another desktop
-// is shown, which stays: Advanced View is marked as having something new.
+// is shown, which stays: Advanced View is marked as having something new. A run open as a chat (Mini Coder) opens nothing:
+// the desktop its chat is on is marked instead.
 // A right click on an icon opens a menu with what the icon can do now: a run's icon offers its run window's buttons
 // that are on; My Little Whale's also offers Reset to Factory Defaults.
 import { request } from "/api.js";
@@ -16,6 +17,7 @@ import { confirmDialog } from "/dialog.js";
 import { openMenu } from "/menu.js";
 import { renderMyLittleWhale } from "/my-little-whale.js";
 import { isActive, userRuns } from "/run.js";
+import { chatOf } from "/run-view.js";
 import { elapsed, openRun, openRunView, playSvg, runStatus, watchRuns } from "/runs.js";
 import { openSelfImprovement, selfImprovementSvg, showSelfImprovementStatus } from "/self-improvement.js";
 import { openAgentTraining, trainingSvg } from "/trainings.js";
@@ -160,7 +162,11 @@ watchRuns((all) => {
     const before = seen.get(run.id);
     seen.set(run.id, state);
     if (before === undefined || before === state) continue;
-    if (state === "turn" || state === "ended" || state.startsWith("asked:")) openRunWindow(run, state);
+    if (state !== "turn" && state !== "ended" && !state.startsWith("asked:")) continue;
+    // A run open as a chat has its user there already.
+    const chat = chatOf(run.id);
+    if (chat) desktops.mark(chat.closest("[data-desktop-id]").dataset.desktopId);
+    else openRunWindow(run, state);
   }
 });
 

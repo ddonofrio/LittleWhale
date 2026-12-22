@@ -4,7 +4,7 @@ An agent runs on a model, and a model is served by an inference provider. Connec
 
 ## Inference providers
 
-Open **My Little Whale** → **Providers**.
+Open **My Little Whale** → **Providers**. [Mini Coder](mini-coder.md#the-provider-and-the-model) adds and uses the same providers from its chat.
 
 ### Adding a provider
 

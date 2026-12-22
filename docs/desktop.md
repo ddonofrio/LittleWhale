@@ -7,7 +7,7 @@ LittleWhale opens in the browser as a row of desktops over an animated ASCII wha
 | Desktop | Where | What it holds |
 |---|---|---|
 | **Advanced View** | On the left | The icons, My Little Whale, and every window in which you build, run, and tune something |
-| **User View** | In the centre; LittleWhale opens on it | A welcome, for now: its content is still to come. **Go to Advanced View** takes you to the other desktop |
+| **User View** | In the centre; LittleWhale opens on it | What is ready to use, each with what it is for: [**Mini Coder**](mini-coder.md), a coding assistant you talk to. **Go to Advanced View** takes you to the other desktop |
 
 Both work on the same agents, workflows, and runs. Going from one to the other stops nothing: runs go on, and each desktop keeps its windows open, where and as you left them.
 
@@ -21,7 +21,7 @@ The dots in the middle of the top edge are the **desktop switcher**, one dot for
 
 The desktops slide toward the side you go to. When your system asks for reduced motion, the other one appears at once.
 
-A run opens its window by itself when it needs you or finishes ([Runs](runs.md)). It does so on Advanced View; when you are on another desktop you stay there, and Advanced View's dot turns yellow until you go to it.
+A run opens its window by itself when it needs you or finishes ([Runs](runs.md)). It does so on Advanced View; when you are on another desktop you stay there, and Advanced View's dot turns yellow until you go to it. A run open as a [Mini Coder](mini-coder.md) chat opens no window: you already have it there.
 
 ### Icons
 

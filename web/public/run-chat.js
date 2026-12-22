@@ -259,6 +259,13 @@ export async function readAttachment(file) {
   return { kind: "text", name: file.name, text };
 }
 
+/** A message as the server takes it (`POST /api/runs/<id>/messages`), from its text and the files read for it. */
+export function messageBody(text, attachments = []) {
+  const images = attachments.filter((item) => item.kind === "image").map(({ name, mimeType, data }) => ({ name, mimeType, data }));
+  const files = attachments.filter((item) => item.kind === "text").map(({ name, text: content }) => ({ name, text: content }));
+  return { text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) };
+}
+
 /** The commands that match what the user typed after "/", or none once a space ends the name. */
 export function matchingCommands(commands, text) {
   const match = /^\/([a-z0-9_-]*)$/.exec(text);

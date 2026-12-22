@@ -14,6 +14,7 @@ To change this guide, read [DEVELOPMENT.md](DEVELOPMENT.md): which page a change
 | Page | What it covers |
 |---|---|
 | [Desktop and My Little Whale](desktop.md) | The desktops and how to go between them, their icons and menus, windows, the My Little Whale window, its sidebar, Favorites, and the Workspace overview |
+| [Mini Coder](mini-coder.md) | The coding assistant of User View: its chat, choosing its provider and model, starting a new chat, and where its work is |
 | [Inference providers and models](providers-and-models.md) | Adding a provider, online and offline status, the Models view, and each model's sampling settings |
 | [Prompt and tool libraries](libraries.md) | Browsing the prompts and tools agents are built from, and what each tool window tells you |
 | [Agents](agents.md) | An agent's name, descriptions, models, reasoning effort, prompts, and tools |

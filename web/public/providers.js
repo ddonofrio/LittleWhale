@@ -132,6 +132,15 @@ function openPicker() {
   const win = openWindow({ id: "add-provider", title: "Add Provider", host: desktop() });
   const body = win.querySelector(".window-body");
   if (body.childElementCount) return;
+  fillPicker(body, (provider) => {
+    body.classList.remove("provider-picker");
+    setWindowTitle(win, provider.name);
+    showForm(win, provider);
+  });
+}
+
+/** Fill an element with the picker; `onPick` gets the provider picked, as a draft for `providerForm`. */
+export function fillPicker(body, onPick) {
   body.classList.add("provider-picker");
   const search = document.createElement("input");
   search.type = "search";
@@ -146,11 +155,7 @@ function openPicker() {
     { id: CUSTOM, name: "Custom Provider" },
     ...[...PROVIDERS].sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" })),
   ];
-  const pick = (kind) => {
-    body.classList.remove("provider-picker");
-    setWindowTitle(win, kind.name);
-    showForm(win, { kind: kind.id, name: kind.name, baseURL: kind.baseURL ?? "", api: "openai" });
-  };
+  const pick = (kind) => onPick({ kind: kind.id, name: kind.name, baseURL: kind.baseURL ?? "", api: "openai" });
   for (const kind of kinds) {
     const li = iconItem({ label: kind.name, svg: "" });
     const mark = document.createElement("span");
@@ -197,59 +202,12 @@ function openEditor(provider) {
 /** Show a provider's form in a window; closing the window saves it, as a new provider when it has no id. */
 function showForm(win, provider) {
   const body = win.querySelector(".window-body");
-  const entry = catalogEntry(provider.kind);
   body.innerHTML = "";
   body.classList.add("provider-form-body");
-  const form = document.createElement("form");
-  form.className = "provider-form";
-  form.innerHTML = `
-    <div class="provider-form-head"></div>
-    <label><span>Name</span><input name="name" autocomplete="off" maxlength="80"></label>
-    ${
-      provider.kind === CUSTOM
-        ? `<label><span>Protocol</span><select name="api">${CUSTOM_APIS.map((api) => `<option value="${api.id}">${api.label}</option>`).join("")}</select></label>`
-        : ""
-    }
-    <label><span>Base URL</span><input name="baseURL" type="url" autocomplete="off" spellcheck="false"></label>
-    <label><span>API key</span><input name="apiKey" type="password" autocomplete="off" spellcheck="false"></label>
-    <p class="provider-form-note"></p>
-    <div class="provider-form-buttons">
-      <button type="button" class="form-button" data-action="delete">${provider.id ? "Delete" : "Cancel"}</button>
-      <button type="submit" class="form-button primary">Save provider</button>
-    </div>`;
-  const head = form.querySelector(".provider-form-head");
-  head.innerHTML = `${tileSvg(provider)}<h3 class="finder-title">Connection settings</h3>`;
-  form.elements.name.value = provider.name;
-  form.elements.baseURL.value = provider.baseURL ?? "";
-  form.elements.baseURL.placeholder = entry?.baseURL ?? "https://…";
-  if (form.elements.api) form.elements.api.value = provider.api ?? "openai";
-  form.elements.apiKey.placeholder = provider.hasApiKey ? "Saved; type a new key to replace it" : "";
-  const note = form.querySelector(".provider-form-note");
-  if (entry?.keyEnv) note.textContent = `Without a key, ${entry.keyEnv} from the server's environment is used.`;
-  else note.remove();
+  const { form, save } = providerForm(provider);
   body.append(form);
   form.elements.name.focus();
 
-  const save = async () => {
-    const fields = {
-      kind: provider.kind,
-      name: form.elements.name.value,
-      baseURL: form.elements.baseURL.value,
-      apiKey: form.elements.apiKey.value,
-      api: form.elements.api?.value,
-    };
-    try {
-      if (provider.id) await request("PUT", `/api/providers/${provider.id}`, fields);
-      else await request("POST", "/api/providers", fields);
-    } catch (error) {
-      // A malformed base URL is dropped rather than losing the provider.
-      if (!fields.baseURL) throw error;
-      fields.baseURL = "";
-      if (provider.id) await request("PUT", `/api/providers/${provider.id}`, fields);
-      else await request("POST", "/api/providers", fields);
-    }
-    document.dispatchEvent(new Event("providers-changed"));
-  };
   const saveQuietly = () => save().catch((error) => console.warn("LittleWhale: could not save the provider.", error));
   // Saving and closing both keep the form. Cancel discards a new draft and Delete removes a saved provider.
   setWindowCloseHandler(win, saveQuietly);
@@ -270,6 +228,67 @@ function showForm(win, provider) {
   });
 }
 
+/**
+ * A provider's form: `{ form, save }`. `save()` keeps what the form holds, as a new provider when it has no id, and
+ * resolves with the saved provider; saving again changes that one. A base URL that is not an HTTP address is dropped,
+ * so that the rest is kept; with `strict`, it is refused.
+ * @param {object} provider  a saved provider, or a draft from `fillPicker`
+ * @param {{ submit?: string, back?: string }} [labels]  what the form's two buttons say
+ */
+export function providerForm(provider, { submit = "Save provider", back = provider.id ? "Delete" : "Cancel" } = {}) {
+  const entry = catalogEntry(provider.kind);
+  const form = document.createElement("form");
+  form.className = "provider-form";
+  form.innerHTML = `
+    <div class="provider-form-head"></div>
+    <label><span>Name</span><input name="name" autocomplete="off" maxlength="80"></label>
+    ${
+      provider.kind === CUSTOM
+        ? `<label><span>Protocol</span><select name="api">${CUSTOM_APIS.map((api) => `<option value="${api.id}">${api.label}</option>`).join("")}</select></label>`
+        : ""
+    }
+    <label><span>Base URL</span><input name="baseURL" type="url" autocomplete="off" spellcheck="false"></label>
+    <label><span>API key</span><input name="apiKey" type="password" autocomplete="off" spellcheck="false"></label>
+    <p class="provider-form-note"></p>
+    <div class="provider-form-buttons">
+      <button type="button" class="form-button" data-action="delete">${back}</button>
+      <button type="submit" class="form-button primary">${submit}</button>
+    </div>`;
+  const head = form.querySelector(".provider-form-head");
+  head.innerHTML = `${tileSvg(provider)}<h3 class="finder-title">Connection settings</h3>`;
+  form.elements.name.value = provider.name;
+  form.elements.baseURL.value = provider.baseURL ?? "";
+  form.elements.baseURL.placeholder = entry?.baseURL ?? "https://…";
+  if (form.elements.api) form.elements.api.value = provider.api ?? "openai";
+  form.elements.apiKey.placeholder = provider.hasApiKey ? "Saved; type a new key to replace it" : "";
+  const note = form.querySelector(".provider-form-note");
+  if (entry?.keyEnv) note.textContent = `Without a key, ${entry.keyEnv} from the server's environment is used.`;
+  else note.remove();
+
+  let id = provider.id;
+  const send = (fields) => (id ? request("PUT", `/api/providers/${id}`, fields) : request("POST", "/api/providers", fields));
+  const save = async ({ strict = false } = {}) => {
+    const fields = {
+      kind: provider.kind,
+      name: form.elements.name.value,
+      baseURL: form.elements.baseURL.value,
+      apiKey: form.elements.apiKey.value,
+      api: form.elements.api?.value,
+    };
+    let saved;
+    try {
+      saved = await send(fields);
+    } catch (error) {
+      if (strict || !fields.baseURL) throw error;
+      saved = await send({ ...fields, baseURL: "" });
+    }
+    id = saved.id;
+    document.dispatchEvent(new Event("providers-changed"));
+    return saved;
+  };
+  return { form, save };
+}
+
 // Why a provider is offline, after "Offline" in its tooltip; see `reason` in web/model-listing.mjs.
 const OFFLINE_REASONS = {
   unchecked: ": LittleWhale cannot check this provider yet",
@@ -279,7 +298,8 @@ const OFFLINE_REASONS = {
   unreachable: ": could not reach the provider",
 };
 
-function offlineReason(reason) {
+/** What follows "offline" to say why, or nothing. */
+export function offlineReason(reason) {
   if (reason?.startsWith("http-")) return `: the provider answered HTTP ${reason.slice(5)}`;
   return OFFLINE_REASONS[reason] ?? "";
 }

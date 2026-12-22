@@ -9,6 +9,7 @@ This guide describes the present: what a user sees and does now. A change to the
 | Installing, starting, the first steps | [quick-start.md](quick-start.md) |
 | A new kind of item, or how items relate | [concepts.md](concepts.md) |
 | The desktops, the desktop switcher, User View, icons and menus, windows, My Little Whale's sidebar, Favorites, Workspace, collection views | [desktop.md](desktop.md) |
+| Mini Coder: its shortcut, its chat window, its provider and model controls | [mini-coder.md](mini-coder.md) |
 | Providers, the provider catalog, the Models view, sampling settings | [providers-and-models.md](providers-and-models.md) |
 | The Prompts or Tools views, a tool window, a tool family | [libraries.md](libraries.md) |
 | The agent form | [agents.md](agents.md) |

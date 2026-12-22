@@ -1,0 +1,33 @@
+# Mini Coder
+
+Mini Coder is a lightweight coding assistant for models that run on your own computer: an ordinary one will do. You say what you want in a chat, and it does the work. It is a shortcut on **User View**, the desktop LittleWhale opens on.
+
+## The chat
+
+Click **Mini Coder**. Its chat opens at once. Write what you want and press Enter; Shift+Enter starts a new line, and the clip attaches images and text files.
+
+- While Mini Coder works, the chat shows what it is writing and how many of its subagents are at work. A message you send meanwhile waits its turn: **Steer** gives it to Mini Coder now, **Delete** drops it. The stop button, or Escape, interrupts the work.
+- When it needs your approval or has a question, the chat asks, with a button for each answer.
+- Closing the window stops nothing. Open Mini Coder again and you are back in the same chat.
+- **New chat** starts over. It stops the chat in progress, and asks first when Mini Coder is still working. The files of the earlier chat stay where they are.
+
+Each chat works in a new folder of its own, `~/.littlewhale/environments/<name>`, the only one its agents may write in.
+
+## The provider and the model
+
+Under the message box are the provider and the model Mini Coder runs on. The chat asks only for what is missing, and you can write your message before you choose: it stays in the box.
+
+1. With no provider yet, click **Connect a model provider**. For a model on your computer, open **Custom Provider** and give the address of its server, such as `http://localhost:1234/v1` for LM Studio or `http://localhost:11434/v1` for Ollama; it needs no key. For an online provider, open it and give its API key. Click **Connect**: LittleWhale checks the connection and, when it fails, says why in the same form.
+2. Choose one of its models. When the provider has only one Mini Coder can use, it is chosen for you. A model the provider says cannot call tools is left out, since Mini Coder could not write a file with it.
+
+The send button lights up as soon as both are in place. After that:
+
+- pick another provider in the list, or click **+** to add one;
+- click the model's name to choose another. A chat in progress goes on with the model it started with, and the next one uses the new one;
+- the gear opens the model's [settings](providers-and-models.md#model-settings-sampling).
+
+A provider that does not answer shows a gray dot, and the line under it says why, with **Edit connection** and **Check again**.
+
+## In Advanced View
+
+Mini Coder is made of the same things as everything else in LittleWhale. On **Advanced View** you find its provider in **Providers**; its workflow, harness, swarm, and agents in their views; the model as the workflow's **Model**; and each chat as a [run](runs.md), with its agents, its trace, and the files it wrote. What you change in one place shows in the other.
