@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatText, ENDS, parentOf, requestsText, REVIEWS, reviewText, systemText, toolLines, TOOLS, toolsOf } from "./planner-texts.mjs";
-import { answerText, askText, currentText, finishedText, firmText, helpText, leftText, orientationText, refusedText, reviewLine, sentBackText, splitText, TOOL_ANSWERS } from "./texts.mjs";
+import { chatText, deliveryHappened, ENDS, parentOf, requestsText, REVIEWS, reviewText, systemText, toolLines, TOOLS, toolsOf } from "./planner-texts.mjs";
+import { answerText, askText, compactedText, currentText, finishedText, firmText, helpText, leftText, orientationText, refusedText, reviewLine, sentBackText, splitText, TOOL_ANSWERS } from "./texts.mjs";
 import { applyOp, emptyTree } from "./tree.mjs";
 
 const treeOf = (...ops) => ops.reduce((tree, op, index) => applyOp(tree, { agent: "a", at: index + 1, ...op }), emptyTree());
@@ -148,6 +148,41 @@ test("tasks that went back are told to the parent as work for fresh agents, apar
   assert.equal(leftText(a), "Waiting for you:\n- a key\n\nThis was more work than one agent takes. coder-1 did what its answer says; each of these is still to do, and is for a fresh agent:\n- Two. In two.txt.");
   assert.match(reviewText({ tree, node: a, calls: 0, now: 0, happened: "x", requestChars: 10 }).after, /Left for whoever gave it the work:\n- a key\nWent back to whoever launched it, for fresh agents\. Not this agent's work any more, and not missing from its answer:\n- Two\n/);
   assert.match(splitText(a, { why: "Long.", parts: ["One"] }), /a fresh subagent for each part\.\n- One\n- Two\. In two\.txt\.\nWaiting for you:\n- a key\n<\/task>$/);
+});
+
+const compactedTimes = (times, ...ops) => treeOf({ op: "open", name: "coder-1", parent: "root" }, { op: "request", text: "Go." }, ...ops, ...Array.from({ length: times }, () => ({ op: "compacted" })));
+
+test("a warned agent reads how often its context was compacted and that it may give the work back", () => {
+  assert.equal(compactedText(compactedTimes(1).agents.a), "Your context has been compacted once: this work is very big for one agent, and it is taking too long. Consider whether you can finish it. If you cannot, give it back to whoever launched you: answer now with what you have done, ask for the rest to be split, and leave what is left with leave_pending.");
+  assert.match(compactedText(compactedTimes(2).agents.a), /^Your context has been compacted twice: /);
+});
+
+test("a planner reads how often its agent's context was compacted, and at how many the work goes back", () => {
+  const read = (times, returnsAt) => {
+    const tree = compactedTimes(times);
+    return reviewText({ tree, node: tree.agents.a, calls: 0, now: 0, happened: "x", requestChars: 10, returnsAt }).after;
+  };
+  assert.match(read(2, 3), /\nIts context has been compacted twice, which shows very big work\. At 3 compactions it is stopped, and its work goes back to whoever launched it, to be split\.\n/);
+  for (const text of [read(0, 3), read(2, null), read(3, 3)]) assert.doesNotMatch(text, /compacted/);
+  assert.match(deliveryHappened({ open: 1, worked: true, acted: true, again: 1, warned: true }), /let it through: what is open is given as not finished\.$/);
+  const offered = (input) => toolsOf("compaction", input).map((tool) => tool.name);
+  assert.deepEqual([offered({ child: true }), offered({ child: true, counted: false }), offered({ child: false })], [["orient", "split_work"], ["orient"], ["orient"]]);
+});
+
+test("the parent of an agent stopped for its compactions reads why, what was finished, and what is left", () => {
+  const node = compactedTimes(3, TASKS, { op: "mark", task: 1, status: "done", outcome: "made" }).agents.a;
+  assert.equal(splitText(node, { parts: ["North", "South"], done: "Half of two\nis in two.txt.", compacted: true }), [
+    '<task id="coder-1" state="stopped">',
+    "This work was too much for one subagent: its context was compacted 3 times and it could not finish, so it was stopped.",
+    "Finished before that:",
+    "- One (made)",
+    "- Half of two is in two.txt.",
+    "Launch what is left again, split: a fresh subagent for each part.",
+    "- North",
+    "- South",
+    "</task>",
+  ].join("\n"));
+  assert.match(splitText(node, { parts: ["Two"], compacted: true }), /\nWhat is left is still one piece\. Launch it again divided into smaller ones, a fresh subagent for each:\n- Two\n<\/task>$/);
 });
 
 test("a review's line says why it ran, what it decided, what it read, and what it cost", () => {

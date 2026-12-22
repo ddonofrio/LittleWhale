@@ -3,7 +3,8 @@
 // planner (planner.mjs). Until it starts, the agent works as one without a planner, and only its place in the tree and
 // what it leaves are kept; an answer that goes to the person starts it at once. Once it has:
 // - before a step (`agent/pre-step`, after the rest of the chain) it calls the planner when a review is due, or gives
-//   the agent its orientation after a compaction; the agent waits, and what it is told enters last;
+//   the agent its orientation after a compaction, with a warning for a launched one, whose work goes back to its parent
+//   after some compactions; the agent waits, and what it is told enters last;
 // - after a tool call (`tools/post-execute`) it counts it, and, for a launch, gives the parent what the subagent left;
 // - when an agent answers (`agent/turn-stopping`) it holds the answer until a rule or the planner lets it through.
 // The agent's own task tools (tools-plugin.mjs) act through the service it provides, `littlewhaleSmartPlanner`, which
@@ -23,10 +24,10 @@ import { askedText, entryText, isAsking } from "./chat.mjs";
 import { decide } from "./decisions.mjs";
 import { TASK_TOOLS } from "./feature.mjs";
 import { createPlanner, tokensOf } from "./planner.mjs";
-import { COMPACTION_HAPPENED, deliveryHappened, HAPPENED, parentOf, requestHappened, requestsText, reviewText, SPLIT_ASKED, systemText, toolsOf } from "./planner-texts.mjs";
-import { answerJudged, asksIn, gateOf, minutesOf, nextLook, oneLine, plannerStarts, reviewDue, startsWork } from "./rules.mjs";
+import { COMPACTION_HAPPENED, COMPACTION_SPLIT, deliveryHappened, HAPPENED, parentOf, requestHappened, requestsText, returnHappened, reviewText, SPLIT_ASKED, systemText, toolsOf } from "./planner-texts.mjs";
+import { answerJudged, asksIn, gateOf, minutesOf, nextLook, oneLine, plannerStarts, reviewDue, startsWork, timesText } from "./rules.mjs";
 import {
-  askText, currentText, cutText, firmText, helpText, leftText, orientationText, reasonText, refusedText, reviewLine, sentBackText, SOURCE, splitText, taskLine, taskOf, TOOL_ANSWERS, withLeft,
+  askText, compactedText, currentText, cutText, firmText, helpText, leftText, orientationText, reasonText, refusedText, reviewLine, sentBackText, SOURCE, splitText, taskLine, taskOf, TOOL_ANSWERS, withLeft,
 } from "./texts.mjs";
 import { applyOp, currentTask, emptyTree, isPlanned, openTasks, todosOf } from "./tree.mjs";
 
@@ -187,6 +188,9 @@ export async function apply(ctx, config) {
       held: 0,
       /** Its context was cut and it has not been told where it is. */
       compacted: false,
+      /** Of a launched agent: a compaction not counted yet, and one it has not been warned of. */
+      uncounted: false,
+      unwarned: false,
       /** Its current task as it was last told. */
       told: null,
       reviews: 0,
@@ -238,6 +242,12 @@ export async function apply(ctx, config) {
       id = agent ? parentSession(agent) : null;
     }
   }
+
+  /** After how many compactions an agent's work goes back to the one that launched it; null for the lead, or with no limit. */
+  const returnsAt = (node) => (node.parent === null ? null : options.compactionsBeforeReturn);
+
+  /** Whether an agent was told, after a compaction, to give back what it cannot finish. */
+  const warned = (node) => returnsAt(node) !== null && node.compactions > 0;
 
   const nodeOf = (agent) => treeOf(agent).tree.agents[keyOf(agent)] ?? null;
 
@@ -311,7 +321,7 @@ export async function apply(ctx, config) {
       const started = Date.now();
       // Tasks still open from earlier work are a plan to judge an answer by.
       const planless = !isPlanned(node) && !openTasks(node).length;
-      const tools = toolsOf(kind, { child: node.parent !== null, planless });
+      const tools = toolsOf(kind, { child: node.parent !== null, planless, counted: returnsAt(node) !== null });
       const offered = tools.map((tool) => tool.name);
       const state = { acted: memory.acted };
       const says = [];
@@ -319,7 +329,7 @@ export async function apply(ctx, config) {
         agent,
         name: node.name,
         system: systemText(kind, { name: node.name, parent: parentOf(node, entry.tree), tools: toolsOfAgent(agent), place: memory.place, planless }),
-        text: reviewText({ tree: entry.tree, node, calls: memory.taskCalls, now: clock.now(), happened, requestChars: Math.min(REQUEST_CHARS, options.plannerWindowTokens) }),
+        text: reviewText({ tree: entry.tree, node, calls: memory.taskCalls, now: clock.now(), happened, requestChars: Math.min(REQUEST_CHARS, options.plannerWindowTokens), returnsAt: returnsAt(node) }),
         chat: [...memory.chat, ...entering.map(entryOf).filter(Boolean)],
         forgotten: memory.forgotten,
         tools,
@@ -346,13 +356,20 @@ export async function apply(ctx, config) {
     }
   }
 
-  /** Stop a subagent, whose parent is told to launch its work again in parts. */
+  /** Stop a subagent, whose parent is told to launch its work again in parts (`compacted`: for its compactions). */
   function split(agent, end, { answering = false } = {}) {
     const node = nodeOf(agent);
     const text = splitText(node, end);
     change(agent, [{ op: "ended", how: "split" }]);
-    note(agent, { kind: "split", why: end.why, parts: end.parts, text: `${node.name} was stopped by its planner, to be split into ${end.parts.length}: ${end.why}` });
-    notice("warn", `${node.name} was stopped by its planner: its work is too much for one agent (${end.why}). ${node.parent === ROOT ? "The lead" : "Whoever launched it"} is told to launch it again in ${end.parts.length} parts.`);
+    const reader = node.parent === ROOT ? "The lead" : "Whoever launched it";
+    if (end.compacted) {
+      const why = `its context was compacted ${timesText(node.compactions)}`;
+      note(agent, { kind: "split", why, parts: end.parts, compactions: node.compactions, text: `${node.name} was stopped, as ${why}. ${reader} is told to launch its work again, divided: ${end.parts.map(oneLine).join("; ")}` });
+      notice("warn", `${node.name} was stopped: ${why}, so its work is too much for one agent. ${reader} is told what it finished and to launch the rest again, divided.`);
+    } else {
+      note(agent, { kind: "split", why: end.why, parts: end.parts, text: `${node.name} was stopped by its planner, to be split into ${end.parts.length}: ${end.why}` });
+      notice("warn", `${node.name} was stopped by its planner: its work is too much for one agent (${end.why}). ${reader} is told to launch it again in ${end.parts.length} parts.`);
+    }
     handOver(agent, { split: true, text });
     if (answering) return;
     const parent = ctx.agents.get(parentSession(agent));
@@ -419,8 +436,13 @@ export async function apply(ctx, config) {
   /** What an agent whose context was cut is told, its planner's words in it unless the planner failed. */
   async function orient(agent, entering, signal) {
     const memory = memoryOf(agent);
-    const result = await reviewOf(agent, { kind: "compaction", why: "compaction", happened: COMPACTION_HAPPENED, entering, signal });
+    const happened = returnsAt(nodeOf(agent)) === null ? COMPACTION_HAPPENED : `${COMPACTION_HAPPENED} ${COMPACTION_SPLIT}`;
+    const result = await reviewOf(agent, { kind: "compaction", why: "compaction", happened, entering, signal });
     memory.compacted = false;
+    if (result.end?.how === "split") {
+      split(agent, result.end);
+      return null;
+    }
     const node = nodeOf(agent);
     // What it was asked is given again only when the compaction took it: the strategy may have kept it.
     const seen = [...agent.session.deriveMessages(), ...entering].map(textOf);
@@ -430,6 +452,48 @@ export async function apply(ctx, config) {
     memory.told = tellingOf(node);
     note(agent, { kind: "told", what: "orientation", planned: !result.error, message: text, text: `${node.name} was oriented after its context was cut${result.error ? `, without its planner (${result.error})` : ""}: ${text}` });
     return text;
+  }
+
+  /** Count a compaction of an agent, and say whether its work goes back now. Several before one step are one. */
+  function goesBack(agent) {
+    const memory = memoryOf(agent);
+    const limit = returnsAt(nodeOf(agent));
+    const fresh = memory.uncounted;
+    memory.uncounted = false;
+    if (limit === null) return false;
+    if (fresh) {
+      memory.unwarned = true;
+      change(agent, [{ op: "compacted" }]);
+    }
+    return memory.unwarned && nodeOf(agent).compactions >= limit;
+  }
+
+  /**
+   * End an agent whose context was compacted too often: its parent reads what is done, and what is left as parts. Those
+   * are the open tasks of its plan. When it has fewer than two, that divides nothing, so its planner is asked, in the
+   * request the orientation would have taken; when that fails they are what there is: the one task, or its brief.
+   */
+  async function giveBack(agent, entering, signal) {
+    const memory = memoryOf(agent);
+    const node = nodeOf(agent);
+    // Before its planner has started, tasks still open are of earlier work.
+    const open = memory.planned ? openTasks(node).map(taskOf) : [];
+    const { end } = open.length > 1 ? { end: null } : await reviewOf(agent, { kind: "return", why: "return", happened: returnHappened(node.compactions), entering, signal });
+    Object.assign(memory, { compacted: false, unwarned: false });
+    const left = open.length ? open : [requestsText(node.requests, REQUEST_CHARS)];
+    split(agent, { parts: end?.parts.length ? end.parts : left, done: end?.done ?? "", compacted: true });
+  }
+
+  /** What an agent is told before it goes on, with the warning of a compaction after it. */
+  function withWarning(agent, text) {
+    const memory = memoryOf(agent);
+    const node = nodeOf(agent);
+    // One that was just stopped goes on no more.
+    if (!memory.unwarned || node.closed === "split") return text;
+    memory.unwarned = false;
+    const warning = compactedText(node);
+    note(agent, { kind: "told", what: "compacted", compactions: node.compactions, message: warning, text: `${node.name} was warned that its context has been compacted ${timesText(node.compactions)}: ${warning}` });
+    return text ? `${text}\n\n${warning}` : warning;
   }
 
   /** Do something for an agent that must never end its work: what goes wrong is told, and the agent goes on. */
@@ -459,7 +523,16 @@ export async function apply(ctx, config) {
     }
     memory.step += 1;
     memory.planned ||= plannerStarts({ worked: clock.now() - memory.workSince, calls: memory.workCalls }, options);
-    if (!memory.planned) return null;
+    if (goesBack(agent)) {
+      await giveBack(agent, entering, signal);
+      return null;
+    }
+    return withWarning(agent, memory.planned ? await fromPlanner(agent, entering, signal) : null);
+  }
+
+  /** What an agent's planner tells it before a step: where it is after a compaction, or what a review that is due says. */
+  async function fromPlanner(agent, entering, signal) {
+    const memory = memoryOf(agent);
     if (memory.compacted) return orient(agent, entering, signal);
     const work = { looked: memory.looked, calls: memory.calls, since: memory.since, taskCalls: memory.splitCalls, corrections: memory.corrections, spoke: memory.spoke, failures: memory.failures };
     const due = reviewDue({ node: nodeOf(agent), work, now: clock.now(), options });
@@ -486,8 +559,12 @@ export async function apply(ctx, config) {
     async (payload, next) => {
       const request = await next();
       const { agent, signal } = payload;
-      if (!supervised(agent) || !memories.get(String(agent.session.id))?.compacted) return request;
-      const text = await guarded("could not say where an agent is", signal, () => orient(agent, [], signal));
+      const memory = supervised(agent) && memories.get(String(agent.session.id));
+      if (!memory || !(memory.compacted || memory.uncounted)) return request;
+      const text = await guarded("could not say where an agent is", signal, async () => {
+        if (goesBack(agent)) return giveBack(agent, [], signal);
+        return withWarning(agent, memory.compacted ? await orient(agent, [], signal) : null);
+      });
       if (text && !signal.aborted) agent.session.append("user/message", message(text, "From the planner"), { surfaceOp: "append" });
       return request;
     },
@@ -499,7 +576,7 @@ export async function apply(ctx, config) {
     const memory = memories.get(String(session.id));
     if (!memory) return;
     // An agent whose planner has not started goes on after a compaction as any other does.
-    if (event?.type === "plugin:littlewhale/compaction-strategy" && event.data?.changed) memory.compacted = memory.planned;
+    if (event?.type === "plugin:littlewhale/compaction-strategy" && event.data?.changed) Object.assign(memory, { compacted: memory.planned, uncounted: true });
     try {
       if (event?.type === "turn/end") memory.stoppedAt = clock.now();
       if (!MESSAGE_EVENTS.has(event?.type) || replaces(event)) return;
@@ -621,7 +698,7 @@ export async function apply(ctx, config) {
     const text = last ? textOf(last) : "";
     const count = openTasks(node).length;
     // Before its planner has started, tasks still open are of earlier work, and no rule holds an answer for them.
-    const gate = gateOf({ judged: answerJudged({ planned: memory.planned, parent: node.parent }), worked: memory.worked, acted: memory.acted, open: memory.planned ? count : 0, refusals: memory.refusals, held: memory.held, cut: memory.cut, asks: asksIn(text) }, options);
+    const gate = gateOf({ judged: answerJudged({ planned: memory.planned, parent: node.parent }), worked: memory.worked, acted: memory.acted, open: memory.planned ? count : 0, refusals: memory.refusals, held: memory.held, cut: memory.cut, asks: asksIn(text), warned: warned(node) }, options);
     // An answer nobody judges. Of an agent that only talked nothing is recorded but that this piece of work has ended.
     const asIs = () => {
       if (memory.acted || leftText(node)) deliver(agent, { how: "as-is", text });
@@ -636,10 +713,10 @@ export async function apply(ctx, config) {
     }
     // Judging an answer starts the planner, and is its first look: the next one is due by the minutes from here.
     memory.planned = true;
-    const result = await reviewOf(agent, { kind: "delivery", why: "delivery", happened: deliveryHappened({ open: count, worked: memory.worked, acted: memory.acted, again: memory.tries }), signal });
+    const result = await reviewOf(agent, { kind: "delivery", why: "delivery", happened: deliveryHappened({ open: count, worked: memory.worked, acted: memory.acted, again: memory.tries, warned: warned(node) }), signal });
     if (result.error && !count && !memory.acted) return asIs();
     // With a planner that failed, work known to be open is held by the rule, up to the answers in a row that let any through.
-    if (result.error && count && memory.acted) return hold(agent, "rule", refusedText(nodeOf(agent)));
+    if (result.error && count && memory.acted && !warned(node)) return hold(agent, "rule", refusedText(nodeOf(agent)));
     if (result.error) return deliver(agent, { how: "unreviewed", text, error: result.error });
     Object.assign(memory, { looked: true, calls: 0, since: clock.now(), spoke: false });
     if (result.end.how === "split") return split(agent, result.end, { answering: true });

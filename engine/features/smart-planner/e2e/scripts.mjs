@@ -2,6 +2,7 @@
 // answers for the agent and for its planner. Both run on the agent's model, so a script is a function of the request:
 // a planner's request is known by its system prompt, and each side answers from a queue of its own. Not a test file.
 import { call, calls, harness, say, systemText, toolNames, toolResults } from "../../../testing/index.mjs";
+import { contextOptions, CORE, smallAgent } from "../../compaction-strategy/e2e/helpers.mjs";
 import { testClock, withClock } from "../../date-time/e2e/clock.mjs";
 import smartPlanner from "../feature.mjs";
 
@@ -123,6 +124,17 @@ export const sessionOf = (h, agentId) => h.eventsOf("agent").find((event) => eve
 
 /** The tool results an agent's last request holds. */
 export const resultsOf = (h, id = "lead") => toolResults(ownRequests(h, id).at(-1)).map((result) => result.text);
+
+/** The features that compact an agent, and the options that make them do it under the checkpoint strategy. */
+export const COMPACTING = [...CORE, "checkpoint-reset", "rolling-drop", "compaction-limits-and-refusals"];
+export const compacting = (own = {}) => ({ features: COMPACTING, options: { ...contextOptions({ "compaction-strategy": { compactionStrategy: "checkpoint" } }, COMPACTING), ...own } });
+
+/** A step whose arguments fill the agent's context. */
+export const heavy = (name, chars = 6000) => call("write", { file_path: `${name}.txt`, content: `${name} ${"y ".repeat(chars / 2)}` });
+
+/** `team` with a coder whose context is small enough to be compacted by a few heavy steps. */
+export const smallTeam = (t, scripts, own = {}) =>
+  team(t, scripts, { ...compacting(own), agents: [{ tools: ["subagent"] }, smallAgent({ id: "coder", tools: ["write"], contextWindow: 6000 }), { id: "tester", tools: ["write"] }] });
 
 /** The requests of an agent's own, and those of its planner. */
 export const ownRequests = (h, id = "lead") => h.requests(id).filter((request) => !isPlanner(request));

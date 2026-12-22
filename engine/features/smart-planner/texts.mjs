@@ -1,7 +1,7 @@
 // What the agents, their parents, the user, and a run's log read from the smart-planner feature. The messages to an
 // agent name its current task and what to do now, and nothing else of the plan. Pure functions; plugin.mjs sends them.
 import { currentTask, leftItems, leftTasks, openTasks, returnedTasks } from "./tree.mjs";
-import { oneLine, progressOf } from "./rules.mjs";
+import { oneLine, progressOf, timesText } from "./rules.mjs";
 
 /** The source kind of every message this feature sends an agent. */
 export const SOURCE = "littlewhale-smart-planner";
@@ -113,6 +113,9 @@ export function orientationText(node, { needed, keep, asked }) {
   return lines.join("\n");
 }
 
+/** Told to a launched agent after each compaction before the one at which its work goes back, last of what it reads. */
+export const compactedText = (node) => `Your context has been compacted ${timesText(node.compactions)}: this work is very big for one agent, and it is taking too long. Consider whether you can finish it. If you cannot, give it back to ${giver(node)}: answer now with what you have done, ask for the rest to be split, and leave what is left with leave_pending.`;
+
 /** What an agent leaves, as lines for its parent; empty when it leaves nothing. `open`: tasks it delivered open. */
 export function leftText(node, { reviewed = true, open = [] } = {}) {
   const parts = [];
@@ -132,17 +135,25 @@ export function leftText(node, { reviewed = true, open = [] } = {}) {
 /** An answer with what is left after it. */
 export const withLeft = (text, left) => (left ? `${text.trimEnd()}\n\n${left}` : text);
 
-/** The result a parent reads in place of the answer of a subagent its planner stopped because its work is too much. */
-export function splitText(node, { why, parts }) {
+/**
+ * The result a parent reads in place of the answer of a subagent whose work is too much for one: its planner stopped
+ * it, or its context was compacted too often.
+ * @param {import("./tree.mjs").PlanNode} node
+ * @param {{ why?: string, parts: string[], done?: string, compacted?: boolean }} input  `why`: its planner's reason;
+ *   `done`: what is there beyond the plan's done tasks; `compacted`: that the compactions ended it
+ */
+export function splitText(node, { why, parts, done: more = "", compacted = false }) {
   // What went back before is part of what is left, and is given with it.
   const own = leftText({ ...node, tasks: [], pending: leftItems(node) });
   const done = node.tasks.filter((task) => task.status === "done").map((task) => `- ${task.title}${task.outcome ? ` (${task.outcome})` : ""}`);
+  if (more) done.push(`- ${more.replace(/\s+/g, " ").trim()}`);
+  const left = [...parts, ...returnedTasks(node).map((item) => item.text)];
   return [
     `<task id="${node.name}" state="stopped">`,
-    `This work was too much for one subagent, so its planner stopped it. ${why}`,
+    compacted ? `This work was too much for one subagent: its context was compacted ${timesText(node.compactions)} and it could not finish, so it was stopped.` : `This work was too much for one subagent, so its planner stopped it. ${why}`,
     ...(done.length ? ["Finished before that:", ...done] : ["Nothing of it was reported finished; some may be there already."]),
-    "Launch what is left again, split: a fresh subagent for each part.",
-    ...[...parts, ...returnedTasks(node).map((item) => item.text)].map((part) => `- ${part}`),
+    left.length > 1 || !compacted ? "Launch what is left again, split: a fresh subagent for each part." : "What is left is still one piece. Launch it again divided into smaller ones, a fresh subagent for each:",
+    ...left.map((part) => `- ${part}`),
     ...(own ? [own] : []),
     "</task>",
   ].join("\n");
@@ -164,6 +175,7 @@ function decisionText({ tool, args }) {
     case "message_agent": return `${{ help: "helped", ask: "asked", firm: "told" }[args.kind]} the agent: ${short(args.line)}`;
     case "finish_review": return `${args.after_minutes ? `looks again after ${count(Number(args.after_minutes), "minute")}` : "looks again when it is due"}${args.note ? `; note: ${short(args.note)}` : ""}`;
     case "split_work": return `stopped the agent, to be split into ${count(args.parts.length, "part")}: ${short(args.why)}`;
+    case "give_back": return `gave its work back in ${count(args.parts.length, "part")}${args.done ? `; done: ${short(args.done)}` : ""}`;
     case "let_through": return "let the answer through";
     case "send_back": return `sent the agent back: ${short(args.message)}`;
     case "accept": return "dropped the task";
@@ -177,7 +189,7 @@ function decisionText({ tool, args }) {
 /** Why a review ran, for a run's log. */
 const WHY = {
   start: "the work has grown long enough to plan", minutes: "its time was due", message: "the user wrote", large: "the task is long",
-  corrected: "corrected often", delivery: "the agent wants to deliver", cancel: "asked to drop its task", change: "asked to change its task", compaction: "the agent's context was cut",
+  corrected: "corrected often", delivery: "the agent wants to deliver", cancel: "asked to drop its task", change: "asked to change its task", compaction: "the agent's context was cut", return: "the agent's context was compacted too often",
 };
 
 /** Why a review ran, as its record says it. */

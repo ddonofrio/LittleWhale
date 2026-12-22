@@ -444,6 +444,7 @@
       "callsBeforeSplit": 100,
       "correctionsBeforeSplit": 3,
       "mostOpenTasks": 10,
+      "compactionsBeforeReturn": 3,
       "plannerWindowTokens": 100000,
       "plannerReplyTokens": 16000,
       "plannerResultChars": 800,

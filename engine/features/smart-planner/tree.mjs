@@ -35,6 +35,7 @@ export const MAX_NOTES = 12;
  * @property {{ id: number, text: string, title?: string }[]} pending  what it leaves for its parent and has not given
  *   yet; `title`: of a task of its plan that went back because it had too many (`return`)
  * @property {string[]} notes
+ * @property {number} compactions  how often the context of a launched agent was compacted, over its whole life
  * @property {{ minutes: number | null }} review  after how many minutes its planner looks again, null before it has looked
  * @property {number} plannedAt  when its open tasks were last written, 0 before
  * @property {number} deliveredAt  when it last delivered, 0 before
@@ -46,7 +47,7 @@ export const emptyTree = () => ({ agents: {} });
 
 /** An agent's node before anything happened to it. */
 const emptyNode = ({ agent, name, parent = null, serves = null }) => ({
-  agent, name, parent, serves, requests: [], goal: "", tasks: [], pending: [], notes: [], review: { minutes: null }, plannedAt: 0, deliveredAt: 0, closed: null,
+  agent, name, parent, serves, requests: [], goal: "", tasks: [], pending: [], notes: [], compactions: 0, review: { minutes: null }, plannedAt: 0, deliveredAt: 0, closed: null,
 });
 
 /** The tasks an agent can still work on. */
@@ -157,6 +158,7 @@ const OPS = {
   /** Open tasks that go back to the parent, each `{ id, title, text }`: they leave the plan and are its to give out. */
   return: (node, op) => ({ ...node, tasks: node.tasks.filter((task) => !op.tasks.some((back) => back.id === task.id)), pending: withItems(node.pending, op.tasks.map(({ title, text }) => ({ title, text }))) }),
   note: (node, op) => ({ ...node, notes: [...node.notes, op.text.trim()].slice(-MAX_NOTES) }),
+  compacted: (node) => ({ ...node, compactions: node.compactions + 1 }),
   review: (node, op) => ({ ...node, review: { minutes: op.minutes } }),
   /** The agent delivered: what it left has been given to its parent. */
   delivered: (node, op) => ({ ...node, deliveredAt: op.at, closed: "delivered", pending: [], tasks: node.tasks.map((task) => (task.status === "blocked" ? { ...task, given: true } : task)) }),

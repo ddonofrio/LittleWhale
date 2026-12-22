@@ -1,8 +1,10 @@
 // Work that is too much for one launched agent goes back to the agent that launched it: the tasks its planner writes
-// beyond the most an agent has. The lead, which nobody launched, keeps all it has.
+// beyond the most an agent has, and all of it when its context was compacted too often, of which it is warned each time
+// before. The lead, which nobody launched, keeps all it has.
 import assert from "node:assert/strict";
-import { covers, test } from "../../../testing/index.mjs";
-import { calls, done, launch, letThrough, onClock, ownRequests, plan, plannerRequests, records, resultsOf, reviewIn, say, sessionOf, supervise, task, team, toolResults, wholeText, work } from "./scripts.mjs";
+import { covers, fail, overflow, test } from "../../../testing/index.mjs";
+import { recordsOf, smallAgent } from "../../compaction-strategy/e2e/helpers.mjs";
+import { call, calls, compacting, done, heavy, lastText, launch, letThrough, onClock, ownRequests, plan, plannerRequests, records, resultsOf, reviewIn, say, sessionOf, smallTeam, supervise, task, team, toolResults, wholeText, work } from "./scripts.mjs";
 
 const titles = (count, from = 1) => Array.from({ length: count }, (_, index) => `Task ${index + from}`);
 const MORE = (name) => `This was more work than one agent takes. ${name} did what its answer says; each of these is still to do, and is for a fresh agent:`;
@@ -82,4 +84,164 @@ test("an agent that was launched and launches others gets back what is too much 
   assert.ok(resultsOf(h, "coder")[1].endsWith(`${MORE("tester-1")}\n${item("Lock")}`));
   assert.ok(resultsOf(h)[0].endsWith(`${MORE("coder-1")}\n${item("Door")}`));
   assert.doesNotMatch(resultsOf(h)[0], /Lock/, "each reads what its own agent gave back");
+});
+
+/** As many compactions in a turn as it takes, as Mini Coder has it. */
+const UNBOUND = { "compaction-limits-and-refusals": { compactionAttempts: null, whenContextCannotFit: "sendAnyway", refuseToolCallsWithoutRoom: false } };
+const heavies = (count) => Array.from({ length: count }, (_, index) => heavy(`h${index}`));
+const compactions = (h, session) => recordsOf(h, "compaction-strategy", session).filter((record) => record.changed).length;
+const warnings = (h, session) => records(h, "told", session).filter((record) => record.what === "compacted");
+const endOf = (h, session) => h.sessionEvents(session).findLast((event) => event.type === "turn/end").data.reason.kind;
+const WARNED = (times) => `Your context has been compacted ${times}: this work is very big for one agent, and it is taking too long. Consider whether you can finish it. If you cannot, give it back to whoever launched you: answer now with what you have done, ask for the rest to be split, and leave what is left with leave_pending.`;
+const STOPPED = (times) => `This work was too much for one subagent: its context was compacted ${times} and it could not finish, so it was stopped.`;
+/** A coder that works until its context was compacted twice, then does what the steps say. */
+const untilTwice = (...then) => {
+  let twice = false;
+  return Array.from({ length: 30 }, (_, index) => (request) => {
+    twice ||= wholeText(request).includes(WARNED("twice"));
+    return twice ? then.shift() : heavy(`h${index}`);
+  });
+};
+
+test("a launched agent compacted once and twice reads the warning each time after where it is, its planner knows, and it goes on", async (t) => {
+  covers(t, "smart-planner#warned-at-compaction", "smart-planner#planner-knows-compactions", "smart-planner.compactionsBeforeReturn:typical");
+  const h = await smallTeam(t, {
+    lead: [launch("coder", "Build the walls."), say("Good.")],
+    others: { coder: untilTwice(done("made"), say("The walls stand.")) },
+    plannersOf: { coder: [plan(["Walls"]), call("orient", { needed: "North is up." }), call("orient", { needed: "South is up." }), letThrough()] },
+  });
+  await h.send("Walls, please.");
+  const session = sessionOf(h, "coder");
+  assert.equal(compactions(h, session), 2);
+  assert.deepEqual(warnings(h, session).map((record) => [record.compactions, record.message]), [[1, WARNED("once")], [2, WARNED("twice")]]);
+  const told = ownRequests(h, "coder").map(lastText).filter((text) => text.startsWith("Part of your earlier conversation was cleared"));
+  assert.equal(told.length, 2);
+  assert.ok(told[0].includes("What you need to go on: North is up.") && told[0].endsWith(`call task_done.\n\n${WARNED("once")}`), told[0]);
+  assert.ok(told[1].endsWith(`\n\n${WARNED("twice")}`));
+  const [, first, second, delivery] = plannerRequests(h, "coder");
+  assert.deepEqual(first.body.tools.map((tool) => tool.function.name), ["orient", "split_work"]);
+  assert.match(reviewIn(first), /Its context has been compacted once, which shows very big work\. At 3 compactions it is stopped[\s\S]*call split_work instead\.$/);
+  for (const review of [second, delivery]) assert.match(reviewIn(review), /Its context has been compacted twice, /);
+  assert.match(resultsOf(h)[0], /^<task id="coder-1" state="completed">[\s\S]*The walls stand\./);
+});
+
+test("at the third compaction a launched agent is stopped, and its parent reads what was finished and the open tasks", async (t) => {
+  covers(t, "smart-planner#goes-back-after-compactions");
+  const h = await smallTeam(t, {
+    lead: [launch("coder", "Build the walls."), say("I will split it.")],
+    others: { coder: [work("a"), done("dug"), ...heavies(30)] },
+    plannersOf: { coder: [plan(["Dig", "North", "South"])] },
+  });
+  assert.equal((await h.send("Walls, please.")).text, "I will split it.");
+  const session = sessionOf(h, "coder");
+  assert.equal(compactions(h, session), 3);
+  assert.equal(warnings(h, session).length, 2);
+  assert.equal(endOf(h, session), "aborted");
+  assert.equal(resultsOf(h)[0], [
+    '<task id="coder-1" state="stopped">', STOPPED("3 times"), "Finished before that:", "- Dig (dug)", "Launch what is left again, split: a fresh subagent for each part.",
+    "- North. Do north and see that it works.", "- South. Do south and see that it works.", "</task>",
+  ].join("\n"));
+  assert.equal(plannerRequests(h, "coder").length, 3, "the plan and two orientations: the tasks are the parts, so no request more");
+  const [split] = records(h, "split", session);
+  assert.deepEqual([split.compactions, split.parts.length], [3, 2]);
+  assert.ok(h.eventsOf("notice").some((event) => /^coder-1 was stopped: its context was compacted 3 times, so its work is too much for one agent\./.test(event.text)));
+});
+
+test("with one open task the planner divides what is left, and when it fails the parent reads the task and is asked to divide it", async (t) => {
+  covers(t, "smart-planner#goes-back-after-compactions", "smart-planner.compactionsBeforeReturn:min");
+  const run = async (answer) => {
+    const h = await smallTeam(t, {
+      options: { compactionsBeforeReturn: 1 },
+      lead: [launch("coder", "Build the walls."), say("I will split it.")],
+      others: { coder: heavies(30) },
+      plannersOf: { coder: [plan(["Walls"]), answer] },
+    });
+    await h.send("Walls, please.");
+    assert.equal(warnings(h, sessionOf(h, "coder")).length, 0, "it is stopped at the first");
+    return h;
+  };
+  const divided = await run(call("give_back", { done: "The floor is in floor.txt.", parts: ["North on floor.txt", "South on floor.txt"] }));
+  assert.equal(resultsOf(divided)[0], ['<task id="coder-1" state="stopped">', STOPPED("once"), "Finished before that:", "- The floor is in floor.txt.", "Launch what is left again, split: a fresh subagent for each part.", "- North on floor.txt", "- South on floor.txt", "</task>"].join("\n"));
+  const review = plannerRequests(divided, "coder").at(-1);
+  assert.deepEqual(review.body.tools.map((tool) => tool.function.name), ["give_back"]);
+  assert.match(reviewIn(review), /agent called write: .*h0\.txt[\s\S]*The agent's context was compacted once and it has not finished, so it is stopped\.$/);
+  const whole = await run(fail(400, { message: "broken" }));
+  assert.match(resultsOf(whole)[0], /What is left is still one piece\. Launch it again divided into smaller ones, a fresh subagent for each:\n- Walls\. Do walls and see that it works\.\n<\/task>$/);
+});
+
+test("a launched agent whose planner has not started is warned and stopped all the same, and its brief goes back when nothing divides it", async (t) => {
+  covers(t, "smart-planner#warned-at-compaction", "smart-planner#goes-back-after-compactions");
+  const h = await smallTeam(t, {
+    options: { plannerStartsAfterMinutes: null, plannerStartsAfterCalls: null, compactionsBeforeReturn: 2 },
+    lead: [launch("coder", "Build the walls."), done("x"), say("I will split it.")],
+    others: { coder: heavies(30) },
+    plannersOf: { coder: [fail(400, { message: "broken" })] },
+  });
+  await h.send("Walls, please.");
+  assert.equal(ownRequests(h, "coder").filter((request) => lastText(request) === WARNED("once")).length, 1, "the warning alone, as there is no plan");
+  assert.match(resultsOf(h)[0], /Nothing of it was reported finished; some may be there already\.\nWhat is left is still one piece\.[^\n]*\n- Build the walls\.\n<\/task>$/);
+});
+
+test("a warned agent that answers with tasks open is judged, and what it leaves and what is open reach its parent", async (t) => {
+  covers(t, "smart-planner#gives-back-itself");
+  const h = await smallTeam(t, {
+    lead: [launch("coder", "Build the walls."), say("I will split it.")],
+    others: { coder: untilTwice(call("leave_pending", { item: "The south wall, in south.txt.", blocks_task: false }), say("The north wall stands. Split the rest, please.")) },
+    plannersOf: { coder: [plan(["North", "South"]), call("orient", { needed: "x" }), call("orient", { needed: "x" }), letThrough(), letThrough()] },
+  });
+  await h.send("Walls, please.");
+  assert.equal(records(h, "held", sessionOf(h, "coder")).length, 0);
+  assert.match(reviewIn(plannerRequests(h, "coder")[3]), /it was told that it may give back what it cannot finish, to be split\. When its answer does that, let it through: what is open is given as not finished\.$/);
+  assert.match(resultsOf(h)[0], /Split the rest, please\.\n<\/task_result>\n<\/task>\n\ncoder-1 leaves this to you\.\n\nWaiting for you:\n- The south wall, in south\.txt\.\n\nNot finished:\n- North\n- South$/);
+});
+
+test("a planner may split the work right after a compaction", async (t) => {
+  covers(t, "smart-planner#planner-knows-compactions", "smart-planner#splits-work");
+  const h = await smallTeam(t, {
+    lead: [launch("coder", "Build the walls."), say("I will split it.")],
+    others: { coder: heavies(30) },
+    plannersOf: { coder: [plan(["Walls"]), call("split_work", { why: "Two long walls.", parts: ["North", "South"] })] },
+  });
+  await h.send("Walls, please.");
+  const session = sessionOf(h, "coder");
+  assert.deepEqual([compactions(h, session), warnings(h, session).length, endOf(h, session)], [1, 0, "aborted"]);
+  assert.match(resultsOf(h)[0], /so its planner stopped it\. Two long walls\.[\s\S]*- North\n- South\n<\/task>$/);
+});
+
+test("a compaction in the middle of a step counts too, and stops the agent before its request is sent again", async (t) => {
+  covers(t, "smart-planner#goes-back-after-compactions");
+  const h = await smallTeam(t, {
+    options: { compactionsBeforeReturn: 1 },
+    lead: [launch("coder", "Build the walls."), say("I will split it.")],
+    others: { coder: [work("a"), heavy("one", 8400), heavy("two", 8400), overflow()] },
+    plannersOf: { coder: [plan(["North", "South"])] },
+  }, { "compaction-triggers": { autoCompact: true, thresholdPercent: 95, overflowRetries: 2 } });
+  assert.equal((await h.send("Walls, please.")).text, "I will split it.");
+  const session = sessionOf(h, "coder");
+  assert.deepEqual([compactions(h, session), endOf(h, session), ownRequests(h, "coder").length], [1, "aborted", 4]);
+  assert.ok(resultsOf(h)[0].includes(STOPPED("once")));
+});
+
+test("the lead goes on after three compactions, and is not warned", async (t) => {
+  covers(t, "smart-planner#lead-compacts-on");
+  const h = await supervise(t, { lead: [...heavies(12), done("made"), say("Made.")], planner: [plan(["One"])] }, { agents: [smallAgent({ tools: ["write"], contextWindow: 6000 })], ...compacting(UNBOUND) });
+  assert.equal((await h.send("Make it.")).text, "Made.");
+  assert.ok(compactions(h) >= 3, `it compacted ${compactions(h)} times`);
+  assert.equal(warnings(h).length, 0);
+  assert.ok(plannerRequests(h).every((request) => !/has been compacted|split_work/.test(JSON.stringify(request.body))));
+});
+
+test("with no limit a launched agent goes on after three compactions, and is not warned", async (t) => {
+  covers(t, "smart-planner.compactionsBeforeReturn:unlimited");
+  const h = await smallTeam(t, {
+    options: { compactionsBeforeReturn: null },
+    lead: [launch("coder", "Build the walls."), say("Good.")],
+    others: { coder: [...heavies(12), done("made"), say("The walls stand.")] },
+    plannersOf: { coder: [plan(["Walls"])] },
+  }, UNBOUND);
+  await h.send("Walls, please.");
+  const session = sessionOf(h, "coder");
+  assert.ok(compactions(h, session) >= 3, `it compacted ${compactions(h, session)} times`);
+  assert.equal(warnings(h, session).length, 0);
+  assert.match(resultsOf(h)[0], /The walls stand\.\n<\/task_result>\n<\/task>$/);
 });

@@ -2,7 +2,7 @@
 // afresh each time from the plan tree and the agent's chat. A planner runs on the same small model as its agent, so
 // each review has one job, says what the role is, and is short. Pure functions and data; planner.mjs sends them.
 import { leftItems, returnedTasks, servants } from "./tree.mjs";
-import { minutesOf, oneLine } from "./rules.mjs";
+import { minutesOf, oneLine, timesText } from "./rules.mjs";
 
 /** Who gave the agent its work, as its planner names it. */
 export function parentOf(node, tree) {
@@ -73,7 +73,12 @@ const COMPACTION = `# Your job now: help the agent go on
 
 The agent's context was just cleared to make room: it no longer remembers its chat. It is told by itself what the goal is, what is done, and what its current task is. Call orient with what is missing for it to go on with that task: what it had found out, the files and places it was working on, the step it had reached, and anything it was told and must keep to. Write it to the agent. Take it from the chat below; add nothing that is not there.`;
 
-const JOBS = { step: STEP, delivery: DELIVERY, cancel: CANCEL, change: CHANGE, compaction: COMPACTION };
+/** The job of the review of an agent whose context was compacted so often that its work goes back. */
+const RETURN = `# Your job now: divide what is left
+
+The work was too much for one agent's context. The agent stops here, and its work goes back to {{parent}}, to be given to several fresh agents. Call give_back with what is done and with what is left, divided. Take it from the chat below; add nothing that is not there.`;
+
+const JOBS = { step: STEP, delivery: DELIVERY, cancel: CANCEL, change: CHANGE, compaction: COMPACTION, return: RETURN };
 
 /** The kinds of review. */
 export const REVIEWS = Object.keys(JOBS);
@@ -147,7 +152,7 @@ function taskLine(task, { tree, node, calls, now }) {
 }
 
 /** The plan as its planner reads it. */
-function planText({ tree, node, calls, now }) {
+function planText({ tree, node, calls, now, returnsAt }) {
   const lines = [`Goal: ${node.goal || "none yet"}`];
   if (node.tasks.length) lines.push("Tasks:", ...node.tasks.map((task) => taskLine(task, { tree, node, calls, now })));
   else lines.push("Tasks: none yet");
@@ -156,6 +161,7 @@ function planText({ tree, node, calls, now }) {
   const back = returnedTasks(node).map((item) => `- ${item.title}`);
   if (back.length) lines.push("Went back to whoever launched it, for fresh agents. Not this agent's work any more, and not missing from its answer:", ...back);
   if (node.notes.length) lines.push("Your notes:", ...node.notes.map((note) => `- ${note}`));
+  if (returnsAt && node.compactions && node.compactions < returnsAt) lines.push(`Its context has been compacted ${timesText(node.compactions)}, which shows very big work. At ${returnsAt} compactions it is stopped, and its work goes back to whoever launched it, to be split.`);
   return lines.join("\n");
 }
 
@@ -177,17 +183,17 @@ export function requestsText(requests, chars) {
 /**
  * What the planner reads around the agent's chat, as `{ before, after }`: what the work is part of and what was asked;
  * then the plan and what happened. The chat goes between, so that what the job needs most is read last.
- * @param {{ tree: object, node: import("./tree.mjs").PlanNode, calls: number, now: number, happened: string, requestChars: number }} input
- *   `calls`: the agent's calls on its current task
+ * @param {{ tree: object, node: import("./tree.mjs").PlanNode, calls: number, now: number, happened: string, requestChars: number, returnsAt?: number | null }} input
+ *   `calls`: the agent's calls on its current task; `returnsAt`: the compactions at which its work goes back, or null
  * @returns {{ before: string, after: string }}
  */
-export function reviewText({ tree, node, calls, now, happened, requestChars }) {
+export function reviewText({ tree, node, calls, now, happened, requestChars, returnsAt = null }) {
   const before = [];
   const parent = node.serves ? tree.agents[node.serves.agent] : null;
   const served = parent?.tasks.find((task) => task.id === node.serves.task);
   if (parent?.goal) before.push(`# What its work is part of\n\nGoal of ${parent.name}: ${parent.goal}${served ? `\nThe task it helps with: ${served.title}` : ""}`);
   before.push(`# What it was asked\n\n${requestsText(node.requests, requestChars)}`);
-  return { before: before.join("\n\n"), after: `# Its plan\n\n${planText({ tree, node, calls, now })}\n\n# What happened\n\n${happened}` };
+  return { before: before.join("\n\n"), after: `# Its plan\n\n${planText({ tree, node, calls, now, returnsAt })}\n\n# What happened\n\n${happened}` };
 }
 
 /**
@@ -216,10 +222,13 @@ export const SPLIT_ASKED = {
   root: "If what is left of its current task is still large, write it again as several small tasks with write_tasks.",
 };
 
-/** What happened, for a review of a delivery. `again`: how often it tried since a task last ended. */
-export function deliveryHappened({ open, worked, acted, again }) {
+/**
+ * What happened, for a review of a delivery. `again`: how often it tried since a task last ended; `warned`: that it was
+ * told, after a compaction, to give back what it cannot finish.
+ */
+export function deliveryHappened({ open, worked, acted, again, warned = false }) {
   if (!acted && (open || !worked)) return `The agent wrote an answer without calling any tool, ${open ? `with ${open} tasks open` : "before it did any work"}.`;
-  return `The agent wants to deliver${open ? ` with ${open} tasks open` : ""}.${again > 1 ? ` It is its try number ${again} since a task last ended.` : ""}`;
+  return `The agent wants to deliver${open ? ` with ${open} tasks open` : ""}.${again > 1 ? ` It is its try number ${again} since a task last ended.` : ""}${warned ? " After its context was compacted it was told that it may give back what it cannot finish, to be split. When its answer does that, let it through: what is open is given as not finished." : ""}`;
 }
 
 /** What happened, for a request about the current task. */
@@ -230,6 +239,12 @@ export const requestHappened = {
 
 /** What happened, after the agent's context was cut. */
 export const COMPACTION_HAPPENED = "The agent's context was cleared. It goes on as soon as you called orient.";
+
+/** Added to it for an agent whose compactions are counted. */
+export const COMPACTION_SPLIT = "If what is left is too much for it, call split_work instead.";
+
+/** What happened, when the agent's context was compacted so often that its work goes back. */
+export const returnHappened = (compactions) => `The agent's context was compacted ${timesText(compactions)} and it has not finished, so it is stopped.`;
 
 const string = (description) => ({ type: "string", description });
 
@@ -294,6 +309,10 @@ export const TOOLS = {
     description: "Stop this agent because its work is too much for one agent. Whoever launched it is told to launch the parts to fresh agents.",
     properties: { why: string("In one sentence, what made it too much."), parts: { type: "array", items: { type: "string" }, description: "What is left, as small pieces of work, each one for a separate agent that knows nothing of this chat." } },
   },
+  give_back: {
+    description: "Give the agent's work back to whoever launched it, who launches the parts to fresh agents.",
+    properties: { done: string("What the agent finished, changed, and found out, and where it is. Leave it empty when there is nothing."), parts: { type: "array", items: { type: "string" }, description: "What is left, as small pieces of work, each one for a separate agent that knows nothing of this chat." } },
+  },
   let_through: { description: "Let the agent's answer go to whoever gave it the work.", properties: {} },
   send_back: {
     description: "Keep the agent working: its answer is not delivered.",
@@ -315,31 +334,35 @@ export const TOOLS = {
   },
 };
 
-/** The tools of each kind of review, in the order they are offered. `split_work` is only for an agent with a parent. */
+/**
+ * The tools of each kind of review, in the order they are offered. `split_work` is only for an agent with a parent, and
+ * after a compaction only for one whose compactions are counted (`toolsOf`).
+ */
 const OFFERED = {
   step: ["set_goal", "write_tasks", "add_tasks", "mark_task", "message_agent", "split_work", "finish_review"],
   delivery: ["mark_task", "add_tasks", "let_through", "send_back", "split_work"],
   cancel: ["accept", "refuse"],
   change: ["accept_change", "refuse"],
-  compaction: ["orient"],
+  compaction: ["orient", "split_work"],
+  return: ["give_back"],
 };
 
 /** The tools of the review of an answer that comes before there is a plan. */
 const OFFERED_PLANLESS = ["set_goal", "write_tasks", "let_through", "send_back", "split_work"];
 
 /** The tools whose call ends a review. */
-export const ENDS = new Set(["finish_review", "let_through", "send_back", "split_work", "accept", "accept_change", "refuse", "orient"]);
+export const ENDS = new Set(["finish_review", "let_through", "send_back", "split_work", "give_back", "accept", "accept_change", "refuse", "orient"]);
 
 /**
  * The tools a review offers, as a model request lists them.
  * @param {string} kind
- * @param {{ child: boolean, planless?: boolean }} input  whether the agent was launched by another, and whether there is
- *   no plan for the work yet
+ * @param {{ child: boolean, planless?: boolean, counted?: boolean }} input  whether the agent was launched by another,
+ *   whether there is no plan for the work yet, and whether its work goes back after some compactions
  * @returns {{ name: string, description: string, parameters: object }[]}
  */
-export function toolsOf(kind, { child, planless = false }) {
+export function toolsOf(kind, { child, planless = false, counted = child }) {
   return (kind === "delivery" && planless ? OFFERED_PLANLESS : OFFERED[kind])
-    .filter((name) => name !== "split_work" || child)
+    .filter((name) => name !== "split_work" || (kind === "compaction" ? counted : child))
     .map((name) => {
       const { description, properties, required = Object.keys(properties) } = TOOLS[name];
       return { name, description, parameters: { type: "object", properties, required, additionalProperties: false } };

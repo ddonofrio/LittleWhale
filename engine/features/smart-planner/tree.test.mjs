@@ -86,6 +86,11 @@ test("tasks that go back leave the plan and wait for the parent, beside what the
   assert.deepEqual(applyOp(tree, { op: "delivered", agent: "a", at: 9 }).agents.a.pending, []);
 });
 
+test("compactions are counted over an agent's whole life, deliveries aside", () => {
+  const tree = after(open, { op: "compacted" }, { op: "delivered" }, { op: "request", text: "more" }, { op: "compacted" });
+  assert.equal(tree.agents.a.compactions, 2);
+});
+
 test("a plan covers the work until it is delivered; what is asked next needs one again", () => {
   const planned = after(open, { op: "goal", goal: "g" }, tasks("One"));
   assert.equal(isPlanned(planned.agents.a), true);

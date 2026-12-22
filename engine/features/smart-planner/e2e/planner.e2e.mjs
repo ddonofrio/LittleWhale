@@ -153,7 +153,7 @@ test("every option takes its largest value, and no limit where it has none", asy
   covers(
     t,
     "smart-planner.reviewAfterMinutes:max", "smart-planner.longestUnreviewedMinutes:max", "smart-planner.answersRefusedByRule:max",
-    "smart-planner.answersWithoutWork:max", "smart-planner.callsBeforeSplit:max", "smart-planner.correctionsBeforeSplit:max", "smart-planner.mostOpenTasks:max", "smart-planner.plannerWindowTokens:max", "smart-planner.plannerReplyTokens:max",
+    "smart-planner.answersWithoutWork:max", "smart-planner.callsBeforeSplit:max", "smart-planner.correctionsBeforeSplit:max", "smart-planner.mostOpenTasks:max", "smart-planner.compactionsBeforeReturn:max", "smart-planner.plannerWindowTokens:max", "smart-planner.plannerReplyTokens:max",
     "smart-planner.plannerRetries:max", "smart-planner.plannerRetries:unlimited", "smart-planner.plannerTimeoutMinutes:max", "smart-planner.plannerTimeoutMinutes:unlimited",
   );
   const largest = Object.fromEntries(smartPlanner.options.filter((option) => option.kind === "number").map((option) => [option.id, option.max]));

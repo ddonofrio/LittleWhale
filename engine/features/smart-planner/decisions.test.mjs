@@ -4,7 +4,7 @@ import { argsOf, decide, notTaken } from "./decisions.mjs";
 import { toolsOf } from "./planner-texts.mjs";
 import { applyOp, emptyTree } from "./tree.mjs";
 
-const ALL = [...new Set(["step", "delivery", "cancel", "change", "compaction"].flatMap((kind) => toolsOf(kind, { child: true }).map((tool) => tool.name)))];
+const ALL = [...new Set(["step", "delivery", "cancel", "change", "compaction", "return"].flatMap((kind) => toolsOf(kind, { child: true }).map((tool) => tool.name)))];
 const plan = (...ops) => [{ op: "open", name: "lead" }, ...ops].reduce((tree, op, index) => applyOp(tree, { agent: "a", at: index + 1, ...op }), emptyTree()).agents.a;
 const TWO = plan({ op: "tasks", tasks: [{ title: "One" }, { title: "Two" }] });
 const change = (title, detail = "") => ({ title, detail, result: "change" });
@@ -83,6 +83,8 @@ test("letting an answer through asks once to settle the open tasks, unless the a
 test("what ends a review carries what it says", () => {
   assert.deepEqual(did("send_back", { message: "Two is missing." }).end, { how: "back", message: "Two is missing." });
   assert.deepEqual(did("split_work", { why: "large", parts: ["a", " ", "b"] }).end, { how: "split", why: "large", parts: ["a", "b"] });
+  assert.deepEqual(did("give_back", { done: " Half. ", parts: ["a", "b"] }).end, { how: "returned", parts: ["a", "b"], done: "Half." });
+  assert.equal(did("give_back", { done: "" }).ok, false, "work that goes back needs its parts");
   assert.deepEqual(did("refuse", { why: "no" }).end, { how: "refused", why: "no" });
   assert.deepEqual(did("orient", { needed: "x" }).end, { how: "oriented", needed: "x", keep: "" });
   assert.deepEqual(did("accept_change", { title: "New", detail: "d" }).ops, [{ op: "change", task: 1, title: "New", detail: "d" }]);

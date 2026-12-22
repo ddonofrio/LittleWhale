@@ -98,20 +98,21 @@ export function reviewDue({ node, work, now, options }) {
  *
  * An answer the output limit cut is no delivery: the agent is told to go on. An agent that ran nothing in this turn
  * but has open tasks may only have answered a question, so its planner reads what it was. One that asks something
- * before it did anything may be putting off work it could start on, so its planner reads that too.
- * @param {{ judged: boolean, worked: boolean, acted: boolean, open: number, refusals: number, held: number, cut: boolean, asks: boolean }} input
+ * before it did anything may be putting off work it could start on, so its planner reads that too. One that was told
+ * to give back what it cannot finish may answer with tasks open, so no rule refuses that.
+ * @param {{ judged: boolean, worked: boolean, acted: boolean, open: number, refusals: number, held: number, cut: boolean, asks: boolean, warned?: boolean }} input
  *   `worked`: whether it ran a tool in this piece of work, `acted`: in this turn; `refusals`: answers
  *   refused by rule since a task last ended or the planner last judged one; `held`: answers in a row sent back with no
- *   tool call between them
+ *   tool call between them; `warned`: whether it was told, after a compaction, to give back what it cannot finish
  * @param {{ ruleRefusals: number, stuckAnswers: number }} options
  * @returns {"pass" | "refuse" | "review" | "stuck"}
  */
-export function gateOf({ judged, worked, acted, open, refusals, held, cut, asks }, { ruleRefusals, stuckAnswers }) {
+export function gateOf({ judged, worked, acted, open, refusals, held, cut, asks, warned = false }, { ruleRefusals, stuckAnswers }) {
   if (!judged) return "pass";
   if (!worked && !open) return asks && !cut && held < stuckAnswers ? "review" : "pass";
   if (held >= stuckAnswers) return "stuck";
   if (cut) return "refuse";
-  if (open && acted && refusals < ruleRefusals) return "refuse";
+  if (open && acted && !warned && refusals < ruleRefusals) return "refuse";
   return "review";
 }
 
@@ -181,6 +182,9 @@ export function factorOf({ estimated, counted }, known) {
   if (!counted || !estimated) return known;
   return Math.min(FACTOR.most, Math.max(FACTOR.least, (counted / estimated) * 1.05));
 }
+
+/** How often something happened, in words. */
+export const timesText = (count) => ({ 1: "once", 2: "twice" })[count] ?? `${count} times`;
 
 /** The minutes an elapsed time holds, whole. */
 export const minutesOf = (ms) => Math.max(0, Math.floor(ms / MINUTE));

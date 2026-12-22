@@ -2,7 +2,7 @@
 
 # Options
 
-The harness has 91 features with 317 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
+The harness has 91 features with 318 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
 
 | Preset | What it is |
 |---|---|
@@ -942,6 +942,7 @@ A planner beside each agent that holds its goal and its tasks, tells it one task
 | Tool calls on one task before asking to split | `callsBeforeSplit` | number: 1 to 100000, or no limit |  | 100 | 100 | 100 | 100 |
 | Corrections before asking to split | `correctionsBeforeSplit` | number: 1 to 1000, or no limit |  | 3 | 3 | 3 | 3 |
 | Open tasks of a launched agent at most | `mostOpenTasks` | number: 1 to 1000, or no limit |  | 10 | 10 | 10 | 10 |
+| Compactions before the work goes back | `compactionsBeforeReturn` | number: 1 to 100, or no limit |  | 3 | 3 | 3 | 3 |
 | Planner's window (tokens) | `plannerWindowTokens` | number: 8000 to 2000000 |  | 100000 | 100000 | 100000 | 100000 |
 | Kept for the planner's reply (tokens) | `plannerReplyTokens` | number: 1000 to 200000 |  | 16000 | 16000 | 16000 | 16000 |
 | Tool results the planner reads (characters) | `plannerResultChars` | number: 100 to 100000 |  | 800 | 800 | 800 | 800 |

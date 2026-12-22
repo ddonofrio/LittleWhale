@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerJudged, asksIn, FACTOR, factorOf, gateOf, LINE_CHARS, minutesOf, newestThatFit, nextLook, oneLine, plannerStarts, progressOf, promptRoom, reviewDue, startsWork, THOUGHT_CHARS, withThought } from "./rules.mjs";
+import { answerJudged, asksIn, FACTOR, factorOf, gateOf, LINE_CHARS, minutesOf, newestThatFit, nextLook, oneLine, plannerStarts, progressOf, promptRoom, reviewDue, startsWork, THOUGHT_CHARS, timesText, withThought } from "./rules.mjs";
 import { applyOp, emptyTree } from "./tree.mjs";
 
 const OPTIONS = { startsAfterMinutes: 5, startsAfterCalls: 20, reviewAfterMinutes: 10, longestMinutes: 30, callsBeforeSplit: 100, correctionsBeforeSplit: 3, ruleRefusals: 1, stuckAnswers: 3 };
@@ -167,4 +167,15 @@ test("a review's record keeps what the planner thought at each request, up to it
   const long = withThought(["a"], "b".repeat(THOUGHT_CHARS));
   assert.equal(long[1], `${"b".repeat(THOUGHT_CHARS - 1)}… [1 more characters not kept]`);
   assert.equal(withThought(long, "more")[2], "… [4 more characters not kept]");
+});
+
+test("an agent warned of its compactions may answer with tasks open: its planner judges, and no rule refuses it", () => {
+  const input = { judged: true, worked: true, acted: true, open: 2, refusals: 0, held: 0, cut: false, asks: false };
+  assert.equal(gateOf(input, OPTIONS), "refuse");
+  assert.equal(gateOf({ ...input, warned: true }, OPTIONS), "review");
+  assert.equal(gateOf({ ...input, warned: true, cut: true }, OPTIONS), "refuse", "a cut reply is no answer");
+});
+
+test("how often is said in words", () => {
+  assert.deepEqual([1, 2, 3].map(timesText), ["once", "twice", "3 times"]);
 });

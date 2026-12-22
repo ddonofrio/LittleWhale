@@ -37,6 +37,9 @@ const listArg = (args, name) => {
   return value;
 };
 
+/** The parts work is divided into. */
+const partsArg = (args) => listArg(args, "parts").map((part) => (typeof part === "string" ? part.trim() : JSON.stringify(part))).filter(Boolean);
+
 /** Tasks as the plan takes them: a bare text is a task's title. */
 const tasksArg = (args) => {
   const tasks = listArg(args, "tasks")
@@ -202,8 +205,12 @@ const ACT = {
     return { ops: note ? [{ op: "note", text: note }] : [], end: { how: "finished", minutes: wholeArg(args, "after_minutes") }, answer: "Done." };
   },
   split_work(_node, args) {
-    const parts = listArg(args, "parts").map((part) => (typeof part === "string" ? part.trim() : JSON.stringify(part))).filter(Boolean);
-    return { end: { how: "split", why: textArg(args, "why"), parts }, answer: "Done." };
+    return { end: { how: "split", why: textArg(args, "why"), parts: partsArg(args) }, answer: "Done." };
+  },
+  give_back(_node, args) {
+    const parts = partsArg(args);
+    const done = optionalText(args, "done");
+    return { end: { how: "returned", parts, done }, args: { done, parts }, answer: "Done." };
   },
   let_through(node, _args, review) {
     const open = openTasks(node);

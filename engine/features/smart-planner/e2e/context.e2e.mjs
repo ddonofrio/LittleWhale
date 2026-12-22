@@ -2,13 +2,9 @@
 // compacted, however long the agent's chat; and a session continued in a new node finds its plan.
 import assert from "node:assert/strict";
 import { covers, fail, hang, overflow, test } from "../../../testing/index.mjs";
-import { contextOptions, CORE, recordsOf, smallAgent } from "../../compaction-strategy/e2e/helpers.mjs";
-import { call, done, goOn, lastText, letThrough, onClock, ownRequests, plan, plannerRequests, records, reviewIn, say, supervise, toolResults, wholeText, work } from "./scripts.mjs";
+import { recordsOf, smallAgent } from "../../compaction-strategy/e2e/helpers.mjs";
+import { call, COMPACTING, compacting, done, goOn, heavy, lastText, letThrough, onClock, ownRequests, plan, plannerRequests, records, reviewIn, say, supervise, toolResults, wholeText, work } from "./scripts.mjs";
 
-const COMPACTING = [...CORE, "checkpoint-reset", "rolling-drop", "compaction-limits-and-refusals"];
-const compacting = (own = {}) => ({ features: COMPACTING, options: { ...contextOptions({ "compaction-strategy": { compactionStrategy: "checkpoint" } }, COMPACTING), ...own } });
-/** A step whose arguments fill the agent's context. */
-const heavy = (name, chars = 6000) => call("write", { file_path: `${name}.txt`, content: `${name} ${"y ".repeat(chars / 2)}` });
 const orient = (needed, keep) => call("orient", { needed, ...(keep ? { keep } : {}) });
 const compactions = (h, session) => recordsOf(h, "compaction-strategy", session).filter((record) => record.changed);
 const orientations = (h, session) => records(h, "told", session).filter((record) => record.what === "orientation");

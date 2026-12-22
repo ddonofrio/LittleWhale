@@ -63,7 +63,7 @@ A [Smart Planner](harnesses.md#smart) is no agent of the canvas, so the journal 
 
 - **Each time it looks**: why it looked, such as *its time was due* or *the agent wants to deliver*; what it thought, folded to two lines that open with a click; what it decided, a line for each thing: the goal, the tasks it wrote or marked, what was finished before it came, a task it was refused because it was only the answer, the tasks beyond what one subagent takes, which went back to the agent that launched it, the answer it let through or sent back, the work it split, and when it looks again; and what it told the agent, in full, as help, a question, a firm message, its current task, or, after its context was cut, where it is.
 - **A look that changed nothing** is one line. Several in a row about one agent are one line with their number, which opens to show each.
-- **What the harness does by its own rules**: an answer held because tasks are open, a task that ended and the one that follows, and an item an agent left.
+- **What the harness does by its own rules**: an answer held because tasks are open, a task that ended and the one that follows, an item an agent left, a subagent warned that its context was compacted, and one stopped because it was compacted too often.
 
 With an agent selected, only what was done about that agent shows, among its messages and tools. The whole run's journal shows the newest 600 of these records. A very long thought is cut at 16,000 characters.
 

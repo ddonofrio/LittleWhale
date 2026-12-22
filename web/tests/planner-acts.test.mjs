@@ -30,6 +30,7 @@ test("every decision has its line, whatever a small model wrote in it", () => {
   assert.deepEqual(lines(ok("write_tasks", { finished: [{ title: "Dig", outcome: "Dug." }], tasks: [{ title: "Walls" }], answers: ["Write the report"] })), ["Wrote 1 task: Walls", "Finished before: Dig", "Not taken, as only the answer: Write the report"]);
   assert.deepEqual(lines(ok("add_tasks", { tasks: [{ title: "Door" }], answers: ["Report"] })), ["Added 1 task: Door", "Not taken, as only the answer: Report"]);
   assert.deepEqual(lines(ok("write_tasks", { finished: [], tasks: [{ title: "Walls" }, { title: "Roof" }], returned: ["Roof"] })), ["Wrote 2 tasks: Walls; Roof", "Went back to the agent that launched it, for others: Roof"]);
+  assert.deepEqual(lines(ok("give_back", { done: "The floor.", parts: ["North", "South"] })), ["Gave its work back in 2 parts", "Done: The floor.", "Part 1: North", "Part 2: South"]);
   assert.deepEqual(lines(ok("let_through")), ["Let the answer through"]);
   assert.deepEqual(lines(ok("accept")), ["Agreed to drop the task"]);
   assert.deepEqual(lines(ok("accept_change", { title: "Paint it red" })), ["Changed the task to: Paint it red"]);
@@ -49,6 +50,11 @@ test("an answer sent back is with the review that sent it back, and one held by 
 test("a task the agent ended and what it left are entries, and so is an orientation no review gave", () => {
   const acts = plannerActs([record("task", { text: "lead: task 1 done. Now on task 2." }), record("left", { text: "lead leaves for the user: a key" }), record("told", { what: "orientation", message: "Your goal is a shop." }), record("plan", { change: {} }), record("delivery", { text: "delivered" })]);
   assert.deepEqual(acts.map((act) => [act.title, act.text]), [["", "lead: task 1 done. Now on task 2."], ["", "lead leaves for the user: a key"], ["Where it is, after its context was cut", "Your goal is a shop."]]);
+});
+
+test("a warning of a compaction is an entry beside the orientation, and so is an agent stopped for its compactions", () => {
+  const acts = plannerActs([review([ok("orient", { needed: "x" })], { review: "compaction" }), record("told", { what: "orientation", message: "Here." }), record("told", { what: "compacted", message: "Compacted once." }), record("split", { compactions: 3, text: "coder was stopped" }), record("split", { text: "by its planner" })]);
+  assert.deepEqual(acts.map((act) => [act.kind, act.told?.text ?? act.title, act.text ?? null]), [["review", "Here.", null], ["note", "Its context was compacted", "Compacted once."], ["note", "", "coder was stopped"]]);
 });
 
 test("a task that ended after a review was given up is shown", () => {

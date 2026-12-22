@@ -7,10 +7,12 @@
 export const PLANNER_RECORD = "plugin:littlewhale/smart-planner";
 /** The kinds the journal shows, and `reviewing`, which says where a review starts. */
 const KINDS = new Set(["reviewing", "review", "told", "held", "task", "left"]);
-export const isPlannerRecord = (event) => event.type === PLANNER_RECORD && KINDS.has(event.data?.kind);
+/** An agent stopped by a rule for its compactions is shown; one its planner stopped is shown by that review. */
+const isReturn = (data) => data?.kind === "split" && Boolean(data.compactions);
+export const isPlannerRecord = (event) => event.type === PLANNER_RECORD && (KINDS.has(event.data?.kind) || isReturn(event.data));
 
 /** What each message to an agent is. */
-const TOLD = { help: "Help", ask: "A question", firm: "Firm", task: "Its current task", orientation: "Where it is, after its context was cut" };
+const TOLD = { help: "Help", ask: "A question", firm: "Firm", task: "Its current task", orientation: "Where it is, after its context was cut", compacted: "Its context was compacted" };
 
 /** Whether a review's record holds what its entry is drawn from. */
 export const isWholeReview = (data) => Boolean(data.reason) && Array.isArray(data.thought) && Array.isArray(data.decided) && data.decided.every((item) => !item.ok || item.args);
@@ -47,6 +49,10 @@ function linesOf({ tool, args }, told) {
     case "split_work": {
       const parts = listOf(args.parts);
       return [`Stopped the agent, to be split into ${count(parts.length, "part")}: ${args.why}`, ...parts.map((part, index) => `Part ${index + 1}: ${typeof part === "string" ? part : JSON.stringify(part)}`)];
+    }
+    case "give_back": {
+      const parts = listOf(args.parts);
+      return [`Gave its work back in ${count(parts.length, "part")}`, ...(args.done ? [`Done: ${args.done}`] : []), ...parts.map((part, index) => `Part ${index + 1}: ${part}`)];
     }
     case "let_through": return ["Let the answer through"];
     case "send_back": return [told ? "Sent the answer back" : `Sent the answer back: ${args.message}`];

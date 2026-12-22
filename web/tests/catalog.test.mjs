@@ -106,7 +106,7 @@ const MINI_CODER_FREE = [
 // Coder"). A harness not listed here is not checked against the preset.
 const OWN_CHANGES = {
   // It works for hours unattended, so nothing that ends, refuses, or cuts the work by a count or by elapsed time has a
-  // value (MINI_CODER_FREE). A single tool call may last an hour (a launch is no such call: it has no limit), and an
+  // value (MINI_CODER_FREE), but for the compactions at which a subagent's work goes back to be divided, the preset's. A single tool call may last an hour (a launch is no such call: it has no limit), and an
   // answer that never starts or falls silent is asked for again after an hour, so that neither hangs an agent forever. A thought is as long as the model makes it. The lead
   // has one tool to work with, the launch, so it is never taken away. Receipts for old arguments are off: the token budget
   // subtracts their saving twice (tool-argument-elision's README, Limits), so in a long turn the context would fill

@@ -26,6 +26,7 @@ Turn `smartPlanner` on for a harness, or for some of its agents in `agentOptions
 | `callsBeforeSplit` | 1–100 000, or no limit | Calls on one task before the planner is asked whether the work is too much for one agent | 100 |
 | `correctionsBeforeSplit` | 1–1000, or no limit | Corrections on one task (a question, a firm message, a refused request, an answer sent back; not help) before it is asked the same | 3 |
 | `mostOpenTasks` | 1–1000, or no limit | The most open tasks a launched agent has ([below](#work-that-is-too-much-for-one-agent)). The lead has no limit | 10 |
+| `compactionsBeforeReturn` | 1–100, or no limit | Compactions of a launched agent's context at which it is stopped and its work goes back ([below](#work-that-is-too-much-for-one-agent)); it is warned at each one before. The lead is never stopped so | 3 |
 | `plannerWindowTokens` | 8000–2 000 000 | The most tokens of one review, or the model's own window when smaller | 100 000 |
 | `plannerReplyTokens` | 1000–200 000, advanced | What of it is kept for the reply, at most a quarter | 16 000 |
 | `plannerResultChars` | 100–100 000, advanced | Characters of each tool result, and of each call's arguments, that it reads; what a launched agent left or gave back is read whole | 800 |
@@ -33,7 +34,7 @@ Turn `smartPlanner` on for a harness, or for some of its agents in `agentOptions
 | `plannerRetries` | 0–100, or no limit, advanced | Answers of no use in a row (cut by the output limit, or with no tool called when one was owed) after which it is asked again before the review is given up. A planner that never gives a useful one holds its agent for good with no limit | 3 |
 | `plannerTimeoutMinutes` | 1–1440, or no limit, advanced | How long its model may work on one review; the time its provider is away does not count | 30 |
 
-None of these ends work that is going on: they say when a planner is called, and when an agent that only repeats its answer is let go.
+Only `compactionsBeforeReturn` ends an agent that is at work, and never the lead. The others say when a planner is called, how much a launched agent is given, and when an agent that only repeats its answer is let go.
 
 ### When the planner is called
 
@@ -42,13 +43,14 @@ None of these ends work that is going on: they say when a planner is called, and
 | Before a step, once it has started, when a review is due: the first one, which writes the plan; after the minutes ([below](#when-it-looks-again)); after a message of the user; when a task has taken `callsBeforeSplit` calls or the agent was corrected `correctionsBeforeSplit` times | Keep the plan true to the work | `set_goal`, `write_tasks`, `add_tasks`, `mark_task`, `message_agent`, `split_work` (a launched agent only), `finish_review` |
 | The agent's final answer, once the rules let it get that far | May it deliver? | `mark_task`, `add_tasks`, `let_through`, `send_back`, `split_work` |
 | `task_cancel_request`, `task_change_request` | May the task be dropped, or changed? | `accept` or `accept_change`, `refuse` |
-| After every compaction of an agent whose planner has started | What it needs to go on | `orient` |
+| After every compaction of an agent whose planner has started | What it needs to go on | `orient`, `split_work` (an agent whose compactions are counted only) |
+| The compaction at which an agent's work goes back, when its plan has fewer than two open tasks | What is done, and what is left, divided | `give_back` |
 
 It is not called when `task_done` or `leave_pending` is.
 
 ### When the planner starts
 
-Short work needs no plan, and each review is time the agent waits. So an agent has no planner until it has worked `plannerStartsAfterMinutes` on what it was asked, or made more than `plannerStartsAfterCalls` tool calls on it, whichever comes first. Until then it runs as an agent without a planner: no goal, no task, no review, no message, and no orientation after a compaction.
+Short work needs no plan, and each review is time the agent waits. So an agent has no planner until it has worked `plannerStartsAfterMinutes` on what it was asked, or made more than `plannerStartsAfterCalls` tool calls on it, whichever comes first. Until then it runs as an agent without a planner: no goal, no task, no review, no message, and no orientation after a compaction. The warning of a compaction, and the return of the work at the last one, need no plan and hold from the start.
 
 **Whether an answer is judged depends on who it goes to.** One that goes to the agent that asked for the work is read at once by one that can launch again, so before the planner has started it goes as it is, whatever it says, and that work costs no planner request. One that goes to the person is always judged, from the first minute: it is all they read, and they may be away for hours. Only talk passes without a request: an answer of an agent that ran no tool in this piece of work and asks nothing, such as a greeting.
 
@@ -77,7 +79,7 @@ An answer is held while the agent waits, so its parent, or the user, does not re
 2. The agent ran nothing in this piece of work, has nothing open, and asks nothing: it only talked, and the answer goes through. When it asks something, a question mark ending a word, its planner judges: an agent that could start is sent back to decide what it can and leave the rest with `leave_pending`.
 3. `answersWithoutWork` answers were sent back in a row with nothing done between: it goes through, its open tasks named.
 4. The output limit cut the reply: that is no answer. The agent is told to go on, in a new turn, since DeepSeek Harness counts a turn with a cut reply as cut to its end; the message is still answered by the turn the work ends in (`turnContinues`, [host](../../host/README.md)).
-5. Tasks are open: the first `answersRefusedByRule` are sent back by rule with the current task.
+5. Tasks are open: the first `answersRefusedByRule` are sent back by rule with the current task. Not those of an agent warned of its compactions, which was told that it may give back what it cannot finish: its planner is told so too, and judges.
 6. The planner judges. Letting an answer through with tasks open, it is told once to settle them; if it insists they are given as not finished. When the agent ran nothing in this turn, it may only have answered a question, and the tasks stay open.
 
 What goes through carries what is left: `Waiting for you:` with the items of `leave_pending`, and `Not finished:` with the tasks left. A subagent's comes after its answer in its parent's tool result; the lead's after its answer to the user. An answer whose planner failed goes through marked `(This answer was not reviewed: the planner failed.)`.
@@ -122,6 +124,13 @@ An agent keeps its context small, so work that turns out larger than one agent g
 
 **`split_work`.** A subagent whose planner calls it is stopped, and its parent reads, in place of an answer, what was finished and the parts to launch again to fresh subagents.
 
+**Too many compactions.** Only an agent that is lost or has too much on its hands fills its context again and again. The compactions of each launched agent are counted over its whole life, whatever it delivers meanwhile, in the plan tree, so a restart keeps the count. Several before one step of the agent count as one.
+
+- **Before the number of `compactionsBeforeReturn`**, the agent reads after each one how many there were, that the work is very big for one agent, and that it may give it back: answer with what it did, ask for the rest to be split, and leave that with `leave_pending`. It comes after its planner's orientation, or alone when its planner has not started. The planner reads the count, and the number, at every review from then on, and right after a compaction it may call `split_work` in place of `orient`.
+- **At that number** the agent is stopped as by `split_work`, and its parent reads why, what was finished, and what is left. With two open tasks or more in the plan, those are the parts, and no model is asked. With fewer, nothing is divided yet, so the planner is asked with `give_back`, in the one request that the orientation would have taken: it says what is done and divides the rest. When that fails, the parent reads the one task, or the agent's brief, and that it has to be divided.
+
+A command the agent left running goes on in both cases, and its parent is told of it ([long-commands](../long-commands/README.md)).
+
 ### Reading what the planner did
 
 Every record is of type `plugin:littlewhale/smart-planner`, in the session's log and, in the Web interface, in the run's `<node>.trace.jsonl`. Those about an agent are in that agent's session and hold a `text` that says it in a line, which the trace view shows, with the thoughts of a review under it. The [journal](../../../docs/runs.md#what-the-planner-does) of a run shows them as entries of its own:
@@ -130,11 +139,11 @@ Every record is of type `plugin:littlewhale/smart-planner`, in the session's log
 |---|---|
 | `review` | One review: `why`, and the `reason` in words; what was `shown` (messages, messages left out, tokens, window); what the planner `thought`, a text for each of its requests that thought, 16 000 characters of them at most; each tool call `decided`, `said`, `usage`, `requests`, `ms`, `error`, and the run's `overhead` so far |
 | `held` | An answer sent back, `by` a `rule` or the `planner`, with the `message` |
-| `told` | A message to the agent: its `task`, a `help`, an `ask`, a `firm` one, or an `orientation` |
+| `told` | A message to the agent: its `task`, a `help`, an `ask`, a `firm` one, an `orientation`, or `compacted`, the warning of a compaction with their number in `compactions` |
 | `task` | A task that ended (`done`, `cancelled`, or `blocked`), or was made current |
 | `left` | An item left for the parent |
 | `delivery` | An answer let through: `how` is `reviewed`, `unreviewed`, `stuck`, or `as-is`, and the line names the step |
-| `split` | An agent stopped, with the parts |
+| `split` | An agent stopped, with the parts; `compactions` when these ended it |
 | `reviewing` | A review starts (`activity`, which the run's live line shows) |
 | `plan` | A change of the plan tree, in the root's session (`change`), which a restart reads back, and from which the Web interface draws [the plan of a run](../../../docs/runs.md#the-plan) |
 
@@ -142,7 +151,7 @@ Every record is of type `plugin:littlewhale/smart-planner`, in the session's log
 grep '"plugin:littlewhale/smart-planner"' <node>.trace.jsonl | jq -r '.data.text // empty'
 ```
 
-Notices tell the client of the few moments a person should see: a planner that starts failing, an answer sent back by a planner, an agent stopped to be split, an answer delivered unjudged, and the lead's delivery.
+Notices tell the client of the few moments a person should see: a planner that starts failing, an answer sent back by a planner, an agent stopped by its planner or for its compactions, an answer delivered unjudged, and the lead's delivery.
 
 ## How it works
 
@@ -160,8 +169,8 @@ Notices tell the client of the few moments a person should see: a planner that s
 
 | Hook | What it does |
 |---|---|
-| `agent/pre-step`, after the rest of the chain | Opens the agent's plan at its first step, tied to its parent's current task; notes what it was asked; runs the review or the orientation that is due, and adds what the agent is told as the last message |
-| `agent/request` | Gives the orientation when a compaction came in the middle of a step, after the provider refused the prompt as too long |
+| `agent/pre-step`, after the rest of the chain | Opens the agent's plan at its first step, tied to its parent's current task; notes what it was asked; counts a compaction, runs the review or the orientation that is due or stops the agent, and adds what the agent is told as the last message |
+| `agent/request` | The same for a compaction, when it came in the middle of a step, after the provider refused the prompt as too long |
 | `tools/post-execute` | Counts calls; on a launch's result, adds what the subagent left, or puts the split in its place |
 | `agent/turn-stopping`, registered at the first step so that it runs after the other features' | The gate; `agent.steer` sends the agent on |
 | `session/event` | Follows the chat and the compaction-strategy records |
