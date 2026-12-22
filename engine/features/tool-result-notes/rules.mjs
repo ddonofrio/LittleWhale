@@ -7,6 +7,7 @@
 // studio/backend/core/inference/llama_cpp.py (_MAX_IDENTICAL_TOOL_RESULTS, _MIN_USEFUL_RESULT_TOKENS,
 // _WINDOW_NOTICE_MARKER, _ZERO_ROOM_MARKER, and the no-progress guard's key in the GGUF tool loop).
 import { createHash } from "node:crypto";
+import { callAsDeclared } from "../../definition/arguments.mjs";
 
 /** Below this many tokens of room, a result has no room in the window (Unsloth's _MIN_USEFUL_RESULT_TOKENS). */
 export const MIN_USEFUL_RESULT_TOKENS = 64;
@@ -15,7 +16,21 @@ export const MIN_USEFUL_RESULT_TOKENS = 64;
 export const WINDOW_NOTICE_MARKERS = ["chars for the model;", "no context room left"];
 
 /**
- * Appended to a result a tool returned the same several times in a row: Unsloth's repeated_result_message.
+ * Whether a call only reads, so that the same result again says that there is nothing new to read. A tool that acts may
+ * answer in the same words each time it does something: its result says nothing of what a further call would do. Read
+ * from the tool's declaration, as it holds for this call; a tool nobody declares, such as one of an MCP server, counts
+ * as one that acts.
+ * @param {Record<string, import("../../definition/arguments.mjs").Declaration>} declarations  those of the agent's tools, by name
+ * @param {string} tool
+ * @param {Record<string, unknown> | undefined} args
+ * @returns {boolean}
+ */
+export function onlyReads(declarations, tool, args) {
+  return callAsDeclared(declarations, tool, args ?? {}).declaration?.readOnly === true;
+}
+
+/**
+ * Appended to a result a tool that only reads returned the same several times in a row: Unsloth's repeated_result_message.
  * @param {string} tool
  * @param {number} times
  * @returns {string}

@@ -194,7 +194,7 @@ The rules of `repeatThresholds` each preset starts with:
 
 ### Tool result notes (`tool-result-notes`)
 
-Telling the model that a tool's result will not change, or that a result had no room in the context window. [README](../features/tool-result-notes/README.md)
+Telling the model that what a tool reads will not change, or that a result had no room in the context window. [README](../features/tool-result-notes/README.md)
 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|

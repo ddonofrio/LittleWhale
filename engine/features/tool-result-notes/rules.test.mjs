@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { toolDeclarations } from "../../definition/arguments.mjs";
+import { families } from "../../tools/index.mjs";
 import { problemsOfFeature } from "../../definition/options.mjs";
 import feature, { PLUGIN } from "./feature.mjs";
-import { countResult, identicalResultNote, isStarved, isWindowNotice, MIN_USEFUL_RESULT_TOKENS, noRoomNote, resultKey, roomFor } from "./rules.mjs";
+import { countResult, identicalResultNote, isStarved, isWindowNotice, MIN_USEFUL_RESULT_TOKENS, noRoomNote, onlyReads, resultKey, roomFor } from "./rules.mjs";
 
 test("the notes are Unsloth Studio's texts", () => {
   assert.equal(identicalResultNote("read", 3), "\n\n[read returned exactly this 3 times; it will not change. Continue from what you have, in parts if needed, and finish the task.]");
@@ -33,6 +35,17 @@ test("the same result for other arguments is another result, unless it is the wi
   assert.equal(isWindowNotice("no context room left"), true);
 });
 
+test("a call only reads when its tool declares so for these arguments, through an alias too; one nobody declares acts", () => {
+  const library = toolDeclarations(families);
+  const declarations = { ...library, look: { as: { tool: "browser_screenshot", arguments: { path: "{file}" } } }, press: { as: { tool: "browser_press_key", arguments: { key: "w" } } } };
+  const reads = (tool, args) => onlyReads(declarations, tool, args);
+  for (const tool of ["read", "grep", "web_fetch", "browser_snapshot", "browser_screenshot", "look"]) assert.equal(reads(tool, {}), true, tool);
+  for (const tool of ["browser_hold_key", "browser_press_key", "browser_click", "browser_evaluate", "press", "bash", "write", "computer", "subagent", "mcp__maps__move"]) assert.equal(reads(tool, {}), false, tool);
+  assert.equal(reads("browser_screenshot", { path: "a.png" }), false, "a picture kept in a file is written");
+  assert.equal(reads("look", { file: "a.png" }), false);
+  assert.equal(reads("read", undefined), true);
+});
+
 test("a result had no room when under 64 tokens were left and it is empty or the window's notice", () => {
   assert.equal(MIN_USEFUL_RESULT_TOKENS, 64);
   assert.equal(roomFor({ contextWindow: 1000, inputTokens: 900, outputTokens: 50 }), 50);
@@ -48,9 +61,9 @@ test("the feature is sound, follows Unsloth in its preset, and mounts nothing wh
   assert.deepEqual(problemsOfFeature(feature), []);
   assert.deepEqual(feature.options.map((option) => option.presets.unsloth), [3, true]);
   assert.deepEqual(feature.options.map((option) => option.presets.deepseek), [null, false]);
-  const definition = { agents: [], options: { nudges: { noticePlacement: "user-message" } } };
+  const definition = { agents: [{ id: "lead", models: [] }], options: { nudges: { noticePlacement: "user-message" } } };
   assert.deepEqual(feature.compile({ definition, options: { identicalResultLimit: null, noRoomNote: false }, routes: {} }), {});
-  const [row] = feature.compile({ definition, options: { identicalResultLimit: 3, noRoomNote: true }, routes: {} }).root;
+  const [row] = feature.compile({ definition, options: { identicalResultLimit: 3, noRoomNote: true }, routes: {}, declarations: (agent) => ({ read: { readOnly: true, of: agent.id } }) }).root;
   assert.equal(row.name, PLUGIN);
-  assert.deepEqual(row.config, { identicalResultLimit: 3, noRoomNote: true, placement: "user-message", models: {} });
+  assert.deepEqual(row.config, { identicalResultLimit: 3, noRoomNote: true, placement: "user-message", models: { "lw-lead": [] }, declarations: { "lw-lead": { read: { readOnly: true, of: "lead" } } } });
 });

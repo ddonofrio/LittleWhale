@@ -1,13 +1,15 @@
 // The tool-result-notes feature's Cordis plugin, at the root. On `tools/post-execute` it adds, where
 // `nudges.noticePlacement` says, the "no room" note to a result that had no room in the window and the "it will not
-// change" note to the result a tool returned the same `identicalResultLimit` times in a row (rules.mjs). The room is
-// the agent's model's context window less the request that asked for the call and the answer that made it, read
-// from the session log (`assistant/message` usage) and the model of the agent's last request (`llm/stream`). Calls
-// that never ran, harness notices, and calls made by a program are left alone, and a job still running is not counted. State is per agent.
-import { modelEntry } from "../provider-connections/agent-models.mjs";
+// change" note to the result a tool that only reads returned the same `identicalResultLimit` times in a row
+// (rules.mjs). A call that acts gets no such note and starts the count over, as what is read after it may differ. The
+// room is the agent's model's context window less the request that asked for the call and the answer that made it, read
+// from the session log (`assistant/message` usage) and the model of the agent's last request (`llm/stream`). Calls that
+// never ran, harness notices, and calls made by a program are left alone, and a job still running is not counted.
+// State is per agent.
+import { modelEntry, presetOf } from "../provider-connections/agent-models.mjs";
 import { importDsh } from "../../runtime/dsh.mjs";
 import { isNoticeResult, resultText, withNotice } from "../nudges/notices.mjs";
-import { countResult, identicalResultNote, isStarved, noRoomNote, resultKey, roomFor } from "./rules.mjs";
+import { countResult, identicalResultNote, isStarved, noRoomNote, onlyReads, resultKey, roomFor } from "./rules.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-tool-result-notes";
@@ -24,7 +26,9 @@ const SOURCE = { kind: "littlewhale-tool-result-notes", form: "notice" };
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
  * @param {{ identicalResultLimit: number | null, noRoomNote: boolean, placement: "tool-result" | "user-message",
- *   models: Record<string, import("../provider-connections/agent-models.mjs").ModelEntry[]> }} config
+ *   models: Record<string, import("../provider-connections/agent-models.mjs").ModelEntry[]>,
+ *   declarations: Record<string, Record<string, import("../../definition/arguments.mjs").Declaration>> }} config
+ *   `declarations`: what each agent's tools declare, by its preset
  */
 export async function apply(ctx, config) {
   const { createUserMessage } = await importDsh("llm/llm/lib/index.js");
@@ -60,6 +64,10 @@ export async function apply(ctx, config) {
     let out = decision;
     const starved = config.noRoomNote && isStarved({ room: roomOf(entry), text });
     if (starved) out = withNotice({ decision: out, result, text: noRoomNote(exec.name), placement: config.placement, message });
+    if (!onlyReads(config.declarations[presetOf(ctx, exec.agent)] ?? {}, exec.name, exec.arguments)) {
+      entry.counter = { lastKey: null, runs: 0 };
+      return out;
+    }
     // Of a job still running the result will change, however often it reads the same.
     if (["running", "stopping"].includes(result?.value?.job?.status)) return out;
     const times = countResult(entry.counter, resultKey({ tool: exec.name, text, args: exec.arguments, starved }), config.identicalResultLimit);

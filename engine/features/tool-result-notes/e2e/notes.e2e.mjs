@@ -1,7 +1,8 @@
 // The tool-result-notes feature through the public API, on the scripted model: the "it will not change" note at each
 // class of identicalResultLimit, a same result for other arguments, and the "no room" note on an empty result of a
 // call made with the window nearly full. A test family's `echo_text` stands in for a result squeezed to nothing.
-// repeated-calls is not mounted, so identical calls run.
+// It
+// declares no `readOnly`, so it is a tool that acts. repeated-calls is not mounted, so identical calls run.
 import assert from "node:assert/strict";
 import { call, covers, harness, say, test, toolResults } from "../../../testing/index.mjs";
 import { identicalResultNote, noRoomNote } from "../rules.mjs";
@@ -44,6 +45,24 @@ test("the third identical result in a row is noted, the fourth is not, the sixth
   assert.deepEqual(noted(results), [2, 5]);
   assert.ok(results[2].endsWith(identicalResultNote("read", 3)), results[2]);
   assert.ok(results[2].startsWith(results[0]), "the note follows the tool's own result");
+});
+
+test("a tool that acts and returns the same text each time gets no note, and a tool that reads does", async (t) => {
+  covers(t, "tool-result-notes#acting-not-noted", "tool-result-notes#identical-noted");
+  const ACT = call("echo_text", { text: "The page, as before." });
+  const h = await lead(t, [ACT, ACT, ACT, ACT, READ_A, READ_A, READ_A, say("Done.")], { identicalResultLimit: 3 });
+  await h.send("Press it, then read a.txt.");
+  const results = lastResults(h);
+  assert.deepEqual(results.slice(0, 4), Array(4).fill("The page, as before."));
+  assert.deepEqual(noted(results), [6]);
+});
+
+test("a call that acts between reads starts their count over", async (t) => {
+  covers(t, "tool-result-notes#acting-not-noted");
+  const ACT = call("echo_text", { text: "The page, as before." });
+  const h = await lead(t, [READ_A, READ_A, ACT, READ_A, READ_A, ACT, READ_A, say("Done.")], { identicalResultLimit: 3 });
+  await h.send("Press it and read a.txt.");
+  assert.deepEqual(noted(lastResults(h)), []);
 });
 
 test("with a limit of 2, the second identical result is noted", async (t) => {
