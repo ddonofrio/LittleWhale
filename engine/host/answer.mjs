@@ -67,6 +67,17 @@ export function turnEndOf(event) {
   return turnEnd && typeof turnEnd.reason === "string" && turnEnd.reason ? turnEnd : null;
 }
 
+/**
+ * What a feature adds under the answer to the user, whatever the answer turns out to be: a string `answerNote` in the
+ * data of a `plugin:littlewhale/<feature id>` record of the turn, such as the commands that go on running.
+ * @param {{ type: string, data: any }} event
+ * @returns {string | null}
+ */
+export function answerNoteOf(event) {
+  const note = typeof event?.type === "string" && event.type.startsWith(RECORD_PREFIX) ? event.data?.answerNote : null;
+  return typeof note === "string" && note ? note : null;
+}
+
 /** The text parts of an assistant message, joined. */
 function textOf(message) {
   return (message?.content ?? []).filter((part) => part?.type === "text").map((part) => part.text ?? "").join("");
@@ -87,11 +98,15 @@ export function answerOf({ events, session, interrupted = false }) {
   let text = "";
   /** The ending a feature recorded for the last turn, if any. */
   let recorded = null;
+  let notes = [];
   for (const event of events) {
     if (event.type === "turn/start") {
       text = "";
       recorded = null;
+      notes = [];
     }
+    const note = answerNoteOf(event);
+    if (note) notes.push(note);
     recorded = turnEndOf(event) ?? recorded;
     if (event.type !== "assistant/message") continue;
     const reported = event.data?.usage;
@@ -117,5 +132,6 @@ export function answerOf({ events, session, interrupted = false }) {
   // A feature that ended the turn as an error with words of its own (structured output that never came) gives them.
   if (error) text = recorded?.reason === "error" && typeof recorded.text === "string" ? recorded.text : end ? errorSentence(end.error) : NO_TURN_TEXT;
   else if (reason === "max-tokens" && !text) text = MAX_TOKENS_TEXT;
+  if (!error && notes.length) text = [text.trimEnd(), ...notes].filter(Boolean).join("\n\n");
   return { text, error, stopped: reason === "stopped", interrupted: reason === "interrupted", reason, session, usage, cost: runCost(events) };
 }

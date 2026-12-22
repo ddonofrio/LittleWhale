@@ -158,6 +158,11 @@
       "decision": "kept"
     },
     {
+      "path": "littlewhale/shell/job-background.json",
+      "id": "job_background",
+      "decision": "kept"
+    },
+    {
       "path": "littlewhale/planning/task-done.json",
       "id": "task_done",
       "decision": "kept"

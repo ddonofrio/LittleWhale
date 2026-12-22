@@ -37,6 +37,7 @@ A tool kept as a project defines it stays under `tools/vendor/<project>`; a merg
 | | `glob`, `grep` | DeepSeek Harness | its `tool-fs-search` (ripgrep) |
 | **Shell** | `bash` (POSIX), `pwsh` (Windows) | DeepSeek Harness | its sandboxed shell |
 | | `job_output`, `job_list`, `job_kill` | DeepSeek Harness | its jobs |
+| | `job_background` | LittleWhale | the engine: the long-commands feature gives it to an agent with a shell |
 | | `terminal_open`, `terminal_close`, `terminal_list`, `terminal_read`, `terminal_send`, `terminal_signal` | DeepSeek Harness | its persistent terminals |
 | **Code** | `python` | Unsloth Studio | ported: a sandboxed Python process |
 | | `run_code` | DeepSeek Harness | its programmatic tool calling: the agent calls its other tools from a program |

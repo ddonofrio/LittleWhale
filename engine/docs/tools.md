@@ -2,7 +2,7 @@
 
 # Tools
 
-The engine runs 121 tools in 31 tool families. A family is a set of tools that share an implementation; an agent is given tools by naming their ids in its `tools` ([concepts.md](concepts.md#tools)). This page lists them as `engine.tools()` gives them, with each tool's file in the [tool library](../../tools/README.md).
+The engine runs 122 tools in 31 tool families. A family is a set of tools that share an implementation; an agent is given tools by naming their ids in its `tools` ([concepts.md](concepts.md#tools)). This page lists them as `engine.tools()` gives them, with each tool's file in the [tool library](../../tools/README.md).
 
 | Column | Meaning |
 |---|---|
@@ -15,7 +15,7 @@ The engine runs 121 tools in 31 tool families. A family is a set of tools that s
 
 - [Files](#files-files): `read`, `read_image`, `write`, `edit`, `apply_patch`, `glob`, `grep`
 - [Shell](#shell-shell): `bash`, `pwsh`
-- [Background jobs](#background-jobs-jobs): `job_output`, `job_list`, `job_kill`
+- [Background jobs](#background-jobs-jobs): `job_output`, `job_list`, `job_kill`, `job_background`
 - [Terminals](#terminals-terminals): `terminal_open`, `terminal_send`, `terminal_read`, `terminal_signal`, `terminal_close`, `terminal_list`
 - [Code](#code-code): `run_code`, `python`
 - [Notebooks](#notebooks-notebooks): `notebook_read`, `notebook_edit`, `notebook_execute`
@@ -70,13 +70,14 @@ The engine runs 121 tools in 31 tool families. A family is a set of tools that s
 
 ## Background jobs (`jobs`)
 
-3 tools. [README](../tools/jobs/README.md)
+4 tools. [README](../tools/jobs/README.md)
 
 | Tool | From | Replaces | Needs | Only reads |
 |---|---|---|---|---|
 | [`job_output`](../../tools/vendor/deepseek-harness/shell/job-output.json) | DeepSeek Harness | Kilo Code `background_process` |  | yes |
 | [`job_list`](../../tools/vendor/deepseek-harness/shell/job-list.json) | DeepSeek Harness | Kilo Code `background_process` |  | yes |
 | [`job_kill`](../../tools/vendor/deepseek-harness/shell/job-kill.json) | DeepSeek Harness | Kilo Code `background_process` |  |  |
+| [`job_background`](../../tools/littlewhale/shell/job-background.json) | LittleWhale |  |  | yes |
 
 ## Terminals (`terminals`)
 

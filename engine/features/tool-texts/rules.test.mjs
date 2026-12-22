@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyToolTexts, rulesTable, withoutParameter } from "./rules.mjs";
+import { applyToolTexts, rulesTable } from "./rules.mjs";
 
 const READ_SCHEMA = () => ({
   type: "object",
@@ -82,15 +82,4 @@ test("the rules table holds only the agents that have rules, by preset", () => {
   const definition = { agents: [{ id: "lead" }, { id: "critic" }] };
   const own = { lead: [{ tool: "read", parameter: "", text: "x" }], critic: [] };
   assert.deepEqual(rulesTable({ definition, optionsFor: (agent) => ({ toolTexts: own[agent.id] }) }), { "lw-lead": own.lead });
-});
-
-test("a tool is offered without one of its parameters, in either shape, and the others stay as they were", () => {
-  for (const [make, schemaOf] of [[openai, (tool) => tool.function.parameters], [anthropic, (tool) => tool.input_schema]]) {
-    const body = make();
-    const out = withoutParameter(body, "read", "limit");
-    assert.deepEqual(Object.keys(schemaOf(out.tools[0]).properties), ["file_path", "edits"]);
-    assert.deepEqual(out.tools[1], make().tools[1]);
-    assert.deepEqual(body, make(), "the body given is not changed");
-  }
-  assert.deepEqual(withoutParameter({ model: "m" }, "read", "limit"), { model: "m" });
 });

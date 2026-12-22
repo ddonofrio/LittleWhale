@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { problemsOfFamily } from "../../definition/options.mjs";
 import shell, { shellConfig } from "./family.mjs";
-import jobs, { hasJobTools, JOBS_ROW } from "../jobs/family.mjs";
+import jobs, { hasJobTools, JOBS_ROW, NO_LONG_COMMANDS } from "../jobs/family.mjs";
 
 test("the shell and jobs families are sound declarations", () => {
   assert.deepEqual(problemsOfFamily(shell), []);
@@ -32,4 +32,11 @@ test("the job tools mount tool-jobs once, with the tools asked for on the surfac
   const out = jobs.compile({ tools: ["job_output", "job_kill"] });
   assert.deepEqual(out.preset, [JOBS_ROW]);
   assert.deepEqual(out.surface, { job_output: { from: "job_output" }, job_kill: { from: "job_kill" } });
+});
+
+test("job_background is the long-commands feature's to give: the family mounts nothing for it, and says when it is not given", () => {
+  const agent = { name: "Coder", tools: ["bash", "job_background"] };
+  const compiled = (options) => jobs.compile({ agent, tools: ["job_background"], options });
+  assert.deepEqual(compiled({}), { preset: [], surface: {}, notes: [`The tool job_background is not offered to Coder: ${NO_LONG_COMMANDS}.`] });
+  assert.deepEqual(compiled({ "long-commands": { longCommands: true } }).notes, []);
 });

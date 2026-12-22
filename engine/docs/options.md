@@ -90,7 +90,7 @@ How long one tool call may run before it is stopped and the model reads that it 
 
 ### Long commands (`long-commands`)
 
-A shell command that takes long gives the turn back to its agent with what it printed so far, and keeps running until it ends or the agent stops it. [README](../features/long-commands/README.md)
+A shell command that takes long gives the turn back to its agent with what it printed so far, and keeps running until it ends or somebody stops it. [README](../features/long-commands/README.md)
 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|

@@ -35,7 +35,7 @@ The list below is written by `npm run docs` from what each feature declares (its
 | [`tool-call-caps/`](tool-call-caps/README.md) | Tool call caps | How many times a tool may run in one turn, and how many steps of refused calls end in an answer. |
 | [`tool-call-parallelism/`](tool-call-parallelism/README.md) | Parallel tool calls | How many of a step's tool calls run at once, and whether only the first runs. |
 | [`tool-call-timeout/`](tool-call-timeout/README.md) | Tool call time limit | How long one tool call may run before it is stopped and the model reads that it timed out. |
-| [`long-commands/`](long-commands/README.md) | Long commands | A shell command that takes long gives the turn back to its agent with what it printed so far, and keeps running until it ends or the agent stops it. |
+| [`long-commands/`](long-commands/README.md) | Long commands | A shell command that takes long gives the turn back to its agent with what it printed so far, and keeps running until it ends or somebody stops it. |
 | [`tool-presentation/`](tool-presentation/README.md) | Tool presentation | Whether the model calls its tools directly, or writes programs that call them. |
 
 ### Tool calls

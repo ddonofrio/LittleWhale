@@ -84,3 +84,12 @@ test("the answer's cost is what the cost-accounting feature recorded in the run"
   assert.equal(answer.cost.requests, 1);
   assert.deepEqual(answer.cost.tokens, request.tokens);
 });
+
+test("what a feature notes under the answer follows it, whoever gave its last text, and an answer without text is the note", () => {
+  const note = (text) => ({ type: "plugin:littlewhale/long-commands", data: { answerNote: text } });
+  const recorded = { type: "plugin:littlewhale/smart-planner", data: { turnEnd: { reason: "completed", text: "Done, and more." } } };
+  const text = (...events) => answerOf({ session: "s", events: run(...events, end({ kind: "completed" })) }).text;
+  assert.equal(text(message("Done."), note("Still running: x"), note("And y")), "Done.\n\nStill running: x\n\nAnd y");
+  assert.equal(text(message("Done."), note("Still running: x"), recorded), "Done, and more.\n\nStill running: x");
+  assert.equal(answerOf({ session: "s", events: [...run(message("One."), note("Old"), end({ kind: "completed" })), ...run(message("Two."), end({ kind: "completed" }))] }).text, "Two.", "a note is of its turn");
+});

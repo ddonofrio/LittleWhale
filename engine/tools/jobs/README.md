@@ -13,6 +13,9 @@ Name the tools in an agent's `tools` next to the tools that start jobs (`bash`, 
 | `job_output` | `job_id`, `wait`, `timeout_ms` | `valid`, `wait`, `invalid-arguments`, `failure`, `limits`, `live` |
 | `job_list` | none | `valid`, `live` |
 | `job_kill` | `job_id` | `valid`, `failure`, `live` |
+| `job_background` | `job_id` | `valid`, `invalid-arguments`, `failure` |
+
+`job_background` sends a running command to the background. The [long-commands](../../features/long-commands/README.md) feature mounts it for each agent with a shell; without that feature a note says it is not offered.
 
 `boundary` does not apply: a job tool touches no file, and a job only runs what another tool, with its own boundary, started.
 

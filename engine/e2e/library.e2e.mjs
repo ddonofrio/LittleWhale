@@ -54,9 +54,10 @@ const FULL_OPTIONS = {
 /** What the harnesses offered: each tool's definitions as requests carried them, the notes, and the system prompts. */
 const seen = { tools: new Map(), notes: new Set(), systems: [], defaults: new Set() };
 
-/** Keep the tools and the system prompt of a request. */
-function keep(request) {
+/** Keep the tools and the system prompt of a request; `only`: the tools to keep, all when left out. */
+function keep(request, only) {
   for (const { function: tool } of request.body.tools ?? []) {
+    if (only && !only.includes(tool.name)) continue;
     if (!seen.tools.has(tool.name)) seen.tools.set(tool.name, []);
     seen.tools.get(tool.name).push(tool);
   }
@@ -106,6 +107,13 @@ test("with the defaults, the lead is offered the tools the defaults allow", asyn
 
 test("with tools presented as programs, the lead is offered run_code", async (t) => {
   await offer(t, { agents: [{ tools: ["run_code", "read"] }], options: { "tool-presentation": { toolPresentation: "ptc" }, "os-sandbox": FULL_OPTIONS["os-sandbox"] } });
+});
+
+test("with long commands looked in on, an agent with a shell is offered job_background", async (t) => {
+  // The other tools of a command are reworded there, by the rules of tool-texts, which the library does not show.
+  const h = await harness(t, { features: ["long-commands"], families: FAMILIES, agents: [{ tools: ["bash"] }], options: { "long-commands": { longCommands: true } }, script: [say("Done.")] });
+  await h.send("Hello.");
+  keep(h.requests()[0], ["job_background"]);
 });
 
 test("a Ralph worker is offered structured_output", async (t) => {

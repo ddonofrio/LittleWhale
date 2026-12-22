@@ -34,7 +34,7 @@ The list below is written by `npm run docs` from what each family declares (its 
 | [`context/`](context/README.md) | Context | `get_context_info`, `compact` |
 | [`files/`](files/README.md) | Files | `read`, `read_image`, `write`, `edit`, `apply_patch`, `glob`, `grep` |
 | [`goals/`](goals/README.md) | Goals | `create_goal`, `get_goal`, `update_goal` |
-| [`jobs/`](jobs/README.md) | Background jobs | `job_output`, `job_list`, `job_kill` |
+| [`jobs/`](jobs/README.md) | Background jobs | `job_output`, `job_list`, `job_kill`, `job_background` |
 | [`knowledge/`](knowledge/README.md) | Knowledge | `knowledge_search`, `embed` |
 | [`lsp/`](lsp/README.md) | Language servers | `lsp` |
 | [`mcp/`](mcp/README.md) | MCP | `list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`, `mcp_tool_search` |

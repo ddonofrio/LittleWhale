@@ -1,0 +1,19 @@
+{
+  "id": "job_background",
+  "name": "Job Background",
+  "summary": "Sends a running command to the background, so that the agent can run others and answer while it goes on.",
+  "category": "shell",
+  "source": "engine/features/long-commands/feature.mjs",
+  "availability": "Given by the harness to an agent with a shell while Look in on long commands is on.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/job-background.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "job_id",
+      "type": "string",
+      "required": true,
+      "description": "The id of the running command, as its result gives it."
+    }
+  ]
+}
