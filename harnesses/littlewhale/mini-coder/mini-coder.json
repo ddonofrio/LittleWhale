@@ -504,7 +504,7 @@
       "plannerResultChars": 800,
       "plannerThinking": true,
       "plannerRetries": 3,
-      "plannerTimeoutMinutes": 30
+      "plannerTimeoutMinutes": null
     },
     "task-chronometer": {
       "taskChronometer": true,

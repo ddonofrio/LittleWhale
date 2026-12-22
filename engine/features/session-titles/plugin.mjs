@@ -5,6 +5,7 @@
 // auxiliary model (or the agent's own) without holding the turn up, and writes the cleaned answer as the session's
 // title. A session's title input is folded from its log by a session projection; the attempts are counted in memory.
 import { importDsh } from "../../runtime/dsh.mjs";
+import { agentName, createSideAsker, timeLimit } from "../../runtime/side-request.mjs";
 import { childTitle, cleanTitle, emptyInput, foldInput, MAX_ATTEMPTS, shouldTitle, titleRequest } from "./rules.mjs";
 import { TITLE_SYSTEM } from "./texts.mjs";
 
@@ -23,7 +24,10 @@ export const PURPOSE = "session-title";
 /** A ceiling on a deferred title's answer, against a model that thinks at length; DeepSeek Harness's for its titles. */
 export const TITLE_MAX_TOKENS = 4096;
 
-/** The longest a deferred title request may take, in milliseconds; DeepSeek Harness's for its titles. */
+/**
+ * The longest a deferred title's answer may take, in milliseconds; DeepSeek Harness's for its titles. The time its
+ * provider is away does not count.
+ */
 export const TITLE_TIMEOUT_MS = 60_000;
 
 /**
@@ -31,7 +35,7 @@ export const TITLE_TIMEOUT_MS = 60_000;
  * @param {{ mode: "first-prompt" | "deferred", route: { provider: string, model: string } | null }} config
  */
 export async function apply(ctx, config) {
-  const { BlockAssembler } = await importDsh("llm/llm/lib/index.js");
+  const askModel = await createSideAsker(ctx);
   const { normalizeSessionTitle } = await importDsh("session/session-title/lib/index.js");
   const inputs = await ctx.sessionProjections.register({
     key: "littlewhaleTitleInput",
@@ -42,10 +46,11 @@ export async function apply(ctx, config) {
   });
   /** Title requests made, by session. */
   const attempts = new Map();
-  /** Sessions with a title request under way. */
-  const running = new Set();
-  const lifetime = new AbortController();
-  ctx.effect(() => () => lifetime.abort(), "littlewhale-session-titles.lifetime");
+  /** Sessions with a title request under way, each with what ends it: one whose provider is away may wait for long. */
+  const running = new Map();
+  ctx.effect(() => () => {
+    for (const stop of running.values()) stop.abort();
+  }, "littlewhale-session-titles.requests");
 
   const append = (session, title, messageSeqs, model) => {
     session.append("session/title", { title, messageSeqs, source: { kind: "provider", provider: PROVIDER_ID, ...(model ? { model } : {}) } });
@@ -80,17 +85,23 @@ export async function apply(ctx, config) {
     const agent = ctx.agents.get(session.id);
     const route = config.route ?? agent?.model?.current?.() ?? null;
     if (!route) return;
-    running.add(id);
-    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(TITLE_TIMEOUT_MS)]);
+    const stop = new AbortController();
+    const { signal } = stop;
+    running.set(id, stop);
     try {
-      const assembler = new BlockAssembler();
       const messages = [
         { role: "system", content: [{ type: "text", text: TITLE_SYSTEM }] },
         { role: "user", content: [{ type: "text", text: titleRequest(input) }] },
       ];
-      for await (const chunk of ctx.llm.stream({ provider: route.provider, model: route.model, messages, maxTokens: TITLE_MAX_TOKENS, sessionId: session.id, purpose: PURPOSE, signal })) assembler.push(chunk);
-      if (assembler.finish?.kind !== "stop") return;
-      const text = assembler.blocks().filter((block) => block.type === "text").map((block) => block.text).join("");
+      const { finish, blocks } = await askModel({
+        session,
+        who: `the title of ${agentName(ctx, agent)}'s conversation`,
+        request: { provider: route.provider, model: route.model, messages, maxTokens: TITLE_MAX_TOKENS, purpose: PURPOSE },
+        signal,
+        limit: timeLimit(TITLE_TIMEOUT_MS),
+      });
+      if (finish.kind !== "stop") return;
+      const text = blocks.filter((block) => block.type === "text").map((block) => block.text).join("");
       const cleaned = cleanTitle(text);
       const title = cleaned ? normalizeSessionTitle(cleaned, Number.MAX_SAFE_INTEGER) : "";
       if (!title || signal.aborted) return;
@@ -100,7 +111,7 @@ export async function apply(ctx, config) {
       if (ctx.agents.get(session.id)?.session !== session) return;
       append(session, title, input.recent.map((message) => message.seq), { provider: route.provider, model: route.model });
     } catch (error) {
-      if (!lifetime.signal.aborted) process.stderr.write(`littlewhale-session-titles: a title request failed (${attempts.get(id)} of ${MAX_ATTEMPTS}): ${error?.message ?? error}\n`);
+      if (!signal.aborted) process.stderr.write(`littlewhale-session-titles: a title request failed (${attempts.get(id)} of ${MAX_ATTEMPTS}): ${error?.message ?? error}\n`);
     } finally {
       running.delete(id);
     }
@@ -124,5 +135,6 @@ export async function apply(ctx, config) {
   });
   ctx.on("session/disposed", (session) => {
     attempts.delete(String(session?.id));
+    running.get(String(session?.id))?.abort();
   });
 }

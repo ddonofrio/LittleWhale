@@ -4,7 +4,12 @@
 // steps, and the retry of the current step is sent to it through `llm/stream`, since DeepSeek Harness fixes a
 // step's model before the step starts. Every retry and every takeover is a `plugin:littlewhale/model-request-retry`
 // record in the session log before its wait. Counters are per session, per model, per step.
+//
+// A request a part of the engine makes on the side (runtime/side-request.mjs) is retried by the same rule and options,
+// with counters of its own and `who` made it in its records. No other model takes it over: giving up leaves the failure
+// to whoever asked.
 import { importDsh } from "../../runtime/dsh.mjs";
+import { SIDE_END, SIDE_ERROR } from "../../runtime/side-request.mjs";
 import { modelEntry, presetOf } from "../provider-connections/agent-models.mjs";
 import { decide, failoverText, failureKind, nextModel, writesOutput } from "./rule.mjs";
 
@@ -55,6 +60,8 @@ export async function apply(ctx, config) {
 
   /** Per session: retries by model and kind, whether the answer in flight wrote output, the model it went to, a takeover. */
   const sessions = new Map();
+  /** The retries of each side request, by its id. */
+  const sides = new Map();
   const stateOf = (id) => {
     let state = sessions.get(id);
     if (!state) sessions.set(id, (state = { counts: new Map(), wrote: false, requested: null, takeover: null }));
@@ -70,7 +77,7 @@ export async function apply(ctx, config) {
   ctx.on("session/event", (session, event) => {
     const id = String(session.id);
     if (event?.type === "step/start" || event?.type === "turn/end") startOver(id);
-    else if (event?.type === OFFLINE_RECORD && event.data?.state === "restored") sessions.get(id)?.counts.clear();
+    else if (event?.type === OFFLINE_RECORD && event.data?.state === "restored") (event.data.request ? sides.get(event.data.request) : sessions.get(id)?.counts)?.clear();
   });
   ctx.on("session/disposed", (session) => sessions.delete(String(session?.id)));
 
@@ -81,7 +88,9 @@ export async function apply(ctx, config) {
   });
 
   // The request of a step whose model gave up goes to the model that took over; everything else passes untouched.
+  // A side request is not the step's: it keeps the model it names.
   ctx.on("llm/stream", (options, next) => {
+    if (options?.purpose !== undefined) return next();
     const id = options?.sessionId === undefined ? null : String(options.sessionId);
     const state = id ? sessions.get(id) : undefined;
     const takeover = state?.takeover;
@@ -94,42 +103,62 @@ export async function apply(ctx, config) {
     return next();
   });
 
-  const record = (agent, data) => {
+  const record = (session, data) => {
     try {
-      appendPluginRecord(agent.session, RECORD, data);
+      appendPluginRecord(session, RECORD, data);
     } catch (error) {
       process.stderr.write(`littlewhale-model-request-retry: could not record ${data.kind}: ${error?.message ?? error}\n`);
     }
   };
+
+  /**
+   * Apply the rule to a failed request: count and wait before a retry, or say what else it decided.
+   * @param {{ session: object, place: object, counts: Map<string, number>, provider: string, model: string, failure: object, wroteOutput: boolean, signal: AbortSignal }} request
+   *   `place`: what its records say of where it was made
+   * @returns {Promise<{ kind: "retry" | "pass" | "stopped" } | { kind: "give-up", reason: string }>}
+   */
+  async function retryOrNot({ session, place, counts, provider, model, failure, wroteOutput, signal }) {
+    const kind = failureKind(failure);
+    const key = `${provider}\n${model}\n${kind === "bad-request" ? "400" : "*"}`;
+    const retries = counts.get(key) ?? 0;
+    const decision = decide({ failure, retries, wroteOutput, options: config.options });
+    if (decision.kind === "pass") return decision;
+    if (signal.aborted || lifetime.signal.aborted) return { kind: "stopped" };
+    if (decision.kind === "give-up") return decision;
+    counts.set(key, retries + 1);
+    const limit = kind === "bad-request" ? 2 : config.options.modelRetries;
+    record(session, { kind: "retry", ...place, provider, model, retry: retries + 1, maxRetries: limit, delayMs: decision.delayMs, failure: shown(failure) });
+    return { kind: (await sleep(decision.delayMs, AbortSignal.any([signal, lifetime.signal]))) ? "retry" : "stopped" };
+  }
+
+  ctx.on(SIDE_END, ({ asker }) => sides.delete(asker.id));
+  ctx.on(SIDE_ERROR, async ({ asker, provider, model, failure, wroteOutput, signal }, next) => {
+    if (!sides.has(asker.id)) sides.set(asker.id, new Map());
+    const place = { who: asker.who, request: asker.id };
+    const decision = await retryOrNot({ session: asker.session, place, counts: sides.get(asker.id), provider, model, failure, wroteOutput, signal });
+    if (decision.kind === "pass") return next();
+    if (decision.kind === "give-up") record(asker.session, { kind: "give-up", ...place, provider, model, reason: decision.reason, failure: shown(failure) });
+    return decision.kind === "retry" ? { kind: "retry" } : undefined;
+  });
 
   ctx.on("agent/request-error", async (payload, next) => {
     const { agent, turn, step, provider, failure, signal } = payload;
     const id = String(agent.id);
     const state = stateOf(id);
     const current = state.requested ?? { provider, model: agent.model.current()?.model ?? "" };
-    const kind = failureKind(failure);
-    const key = `${current.provider}\n${current.model}\n${kind === "bad-request" ? "400" : "*"}`;
-    const retries = state.counts.get(key) ?? 0;
-    const decision = decide({ failure, retries, wroteOutput: state.wrote, options: config.options });
+    const decision = await retryOrNot({ session: agent.session, place: { turn, step }, counts: state.counts, ...current, failure, wroteOutput: state.wrote, signal });
     if (decision.kind === "pass") return next();
-    if (signal.aborted || lifetime.signal.aborted) return undefined;
-
-    if (decision.kind === "retry") {
-      state.counts.set(key, retries + 1);
-      const limit = kind === "bad-request" ? 2 : config.options.modelRetries;
-      record(agent, { kind: "retry", turn, step, provider: current.provider, model: current.model, retry: retries + 1, maxRetries: limit, delayMs: decision.delayMs, failure: shown(failure) });
-      if (!(await sleep(decision.delayMs, AbortSignal.any([signal, lifetime.signal])))) return undefined;
-      return { kind: "retry" };
-    }
+    if (decision.kind === "stopped") return undefined;
+    if (decision.kind === "retry") return { kind: "retry" };
 
     const found = modelEntry(config.models, presetOf(ctx, agent), current.provider, current.model);
     const after = found ? nextModel(found.models, found.index) : null;
     if (!after) {
-      record(agent, { kind: "give-up", turn, step, provider: current.provider, model: current.model, reason: decision.reason, failure: shown(failure) });
+      record(agent.session, { kind: "give-up", turn, step, provider: current.provider, model: current.model, reason: decision.reason, failure: shown(failure) });
       return undefined;
     }
     const effort = after.effort === "none" ? "off" : (after.effort ?? undefined);
-    record(agent, { kind: "takeover", turn, step, from: current, to: { provider: after.provider, model: after.model }, reason: decision.reason, failure: shown(failure) });
+    record(agent.session, { kind: "takeover", turn, step, from: current, to: { provider: after.provider, model: after.model }, reason: decision.reason, failure: shown(failure) });
     ctx.littlewhale.emit("notice", { level: "warn", feature: "model-request-retry", text: failoverText(current, after, decision.reason) });
     agent.model.select({ provider: after.provider, model: after.model, ...(effort ? { reasoningEffort: effort } : {}) });
     state.takeover = { provider: after.provider, model: after.model, effort };

@@ -64,4 +64,5 @@ Behaviors: `facts-block`, `over-budget`, `unchanged-save`, `scope-full`, `off-no
 - With memory off the memory tools are still offered, as the swarm's table decides: `off` only takes the block and the save rules away.
 - The full refusal is a denial, so the model reads it after `Error: `.
 - Unsloth Studio's `personal` scope, which follows one user across projects, has no counterpart; nor do Kilo Code's typed memories and recall search.
+- A digest whose provider is away waits for it ([`side-request.mjs`](../../runtime/side-request.mjs)); the turns that end meanwhile are not digested one by one.
 - A digest costs one model request per turn, and it reads the turn after it ended; a turn the node closes during is not digested.

@@ -7,6 +7,7 @@
 // Studio's acknowledgement after the summary (transforms.mjs).
 import { randomUUID } from "node:crypto";
 import { importDsh } from "../../runtime/dsh.mjs";
+import { agentName, createSideAsker } from "../../runtime/side-request.mjs";
 import { agentOptions } from "../token-budget/agents.mjs";
 import { isDropMarker, isSummary, roleOf, runsOf, textOf, turnStartOf } from "../compaction-strategy/surface.mjs";
 import { replaceSpans, shadowPrice } from "../compaction-strategy/transaction.mjs";
@@ -53,12 +54,13 @@ const OFF_EFFORTS = ["off", "none"];
  * @param {{ table: { options: object, agents: Record<string, object> }, routes: { options: object | null, agents: Record<string, object | null> }, local: Record<string, boolean> }} config
  */
 export async function apply(ctx, config) {
-  const [{ BlockAssembler, LlmError, createUserMessage, createDeveloperMessage, createAssistantMessage }, { appendPluginRecord }, { compactCheckpointSource }] = await Promise.all([
+  const [{ LlmError, createUserMessage, createDeveloperMessage, createAssistantMessage }, { appendPluginRecord }, { compactCheckpointSource }] = await Promise.all([
     importDsh("llm/llm/lib/index.js"),
     importDsh("core/session/lib/index.js"),
     importDsh("compaction/compaction/lib/index.js"),
   ]);
   const dsh = { createUserMessage, createDeveloperMessage };
+  const askModel = await createSideAsker(ctx);
   const budget = ctx.littlewhaleTokenBudget;
   const optionsOf = agentOptions(ctx, config.table);
   const presetOfOptions = (agent) => Object.keys(config.table.agents).find((id) => config.table.agents[id] === optionsOf(agent));
@@ -103,40 +105,43 @@ export async function apply(ctx, config) {
 
   /**
    * One summary call: the text of the model's answer, or an error with code MAX_TOKENS, EMPTY_SUMMARY, or the
-   * provider's.
+   * provider's. While its provider is away the call waits (runtime/side-request.mjs), and the compaction with it.
    */
   async function call(agent, { route, messages, tools, toolHistory, maxTokens, signal, style }) {
-    const assembler = new BlockAssembler();
     const off = await offEffort(route, signal);
-    // Unsloth Studio's time-outs: the first chunk, the wait between chunks, and the total from the first chunk.
-    const controller = new AbortController();
+    // Unsloth Studio's time-outs: the first chunk, the wait between chunks, and the total from the first chunk. Each
+    // attempt has them anew.
     let expired = null;
-    const watch = summaryWatchdog({ firstMs: summaryFirstChunkTimeout(budget.price(agent, messages)), totalMs: summaryTimeout(maxTokens) }, (kind) => {
-      expired = kind;
-      controller.abort();
-    });
-    const bound = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-    const options = { provider: route.provider, model: route.model, ...(off ? { reasoningEffort: off } : {}), messages, ...(tools?.length ? { tools } : {}), ...(toolHistory ? { toolHistory } : {}), ...(maxTokens ? { maxTokens } : {}), sessionId: agent.session.id, purpose: "compaction", signal: bound };
+    const firstMs = summaryFirstChunkTimeout(budget.price(agent, messages));
+    const limit = {
+      start() {
+        const controller = new AbortController();
+        const watch = summaryWatchdog({ firstMs, totalMs: summaryTimeout(maxTokens) }, (kind) => {
+          expired = kind;
+          controller.abort();
+        });
+        return { signal: controller.signal, ...watch };
+      },
+    };
+    const request = { provider: route.provider, model: route.model, ...(off ? { reasoningEffort: off } : {}), messages, ...(tools?.length ? { tools } : {}), ...(toolHistory ? { toolHistory } : {}), ...(maxTokens ? { maxTokens } : {}), purpose: "compaction" };
     const session = String(agent.session.id);
-    if (config.local[presetOfOptions(agent)] !== false) thinkingOff.add(session);
+    const local = config.local[presetOfOptions(agent)] !== false;
+    if (local) thinkingOff.set(session, (thinkingOff.get(session) ?? 0) + 1);
+    let answer;
     try {
-      for await (const chunk of ctx.llm.stream(options)) {
-        watch.chunk();
-        assembler.push(chunk);
-      }
+      answer = await askModel({ session: agent.session, who: `the summary of ${agentName(ctx, agent)}'s context`, request, signal, limit });
     } finally {
-      watch.stop();
-      thinkingOff.delete(session);
+      if (local) thinkingOff.set(session, thinkingOff.get(session) - 1);
+      if (!thinkingOff.get(session)) thinkingOff.delete(session);
     }
-    if (expired && assembler.finish?.kind !== "stop" && assembler.finish?.kind !== "max-tokens") throw Object.assign(new Error(timeoutText(expired)), { code: "SUMMARY_TIMEOUT" });
-    const finish = assembler.finish;
+    if (answer.expired) throw Object.assign(new Error(timeoutText(expired)), { code: "SUMMARY_TIMEOUT" });
+    const { finish, blocks } = answer;
     if (finish?.kind === "error" || finish?.kind === "aborted") throw LlmError.fromFailure(finish.failure);
     if (finish?.kind === "max-tokens") throw Object.assign(new Error("summarization truncated at the token cap (incomplete checkpoint)"), { code: "MAX_TOKENS" });
-    const blocks = assembler.blocks();
     let text = blocks.filter((block) => block.type === "text").map((block) => block.text).join("");
     if (style === "unsloth") text = stripThink(text);
     if (!text.trim()) throw Object.assign(new Error("summarization produced no text summary content"), { code: "EMPTY_SUMMARY" });
-    return { text, usage: assembler.usage, rawOutput: blocks };
+    return { text, usage: answer.usage, rawOutput: blocks };
   }
 
   /**
@@ -152,11 +157,12 @@ export async function apply(ctx, config) {
     }
   }
 
-  // Sessions whose summary call is under way on a route that reads chat-template arguments (a local server): their
+  // Sessions with summary calls under way on a route that reads chat-template arguments (a local server), each with how
+  // many: a long span is summarized in chunks at once, and one of them may be sent again after another ended. Their
   // request turns the template's thinking off. The fields are set after the rest of the `llm/stream` waterfall has
   // run, so a feature that sets the template's thinking for every request (reasoning) does not turn it back on; the
   // request's headers, which carry the fields, are built only once the stream is read.
-  const thinkingOff = new Set();
+  const thinkingOff = new Map();
   ctx.on("llm/stream", (request, next) => {
     const stream = next();
     const session = request?.sessionId === undefined ? null : String(request.sessionId);
@@ -249,6 +255,8 @@ export async function apply(ctx, config) {
     try {
       return await once();
     } catch (error) {
+      // A stop, which may come while the provider is waited for, is no failure of the summary: nothing is dropped for it.
+      input.signal?.throwIfAborted();
       const kind = failureKind(error);
       if (policy === "error") throw error;
       if (policy === "retryThenError") {

@@ -3,8 +3,10 @@
 // signal, and when that timer, not the caller, stopped the call, replaces the result with the `TOOL_TIMEOUT` error.
 // It follows DeepSeek Harness's timeout-policy (MIT) and uses its timeout reason, so a caller's cancel during the
 // call stays an ordinary abort. It provides `littlewhaleToolTimeout`, through which a call that lasts as long
-// as another agent's work, such as a subagent launch, says that no limit applies to it.
+// as another agent's work, such as a subagent launch, says that no limit applies to it. While a call waits for a model
+// it asked on the side whose provider is away (runtime/side-request.mjs), its clock stands still.
 import { importDsh } from "../../runtime/dsh.mjs";
+import { SIDE_WAIT } from "../../runtime/side-request.mjs";
 import { budgetMs, callClock, timeoutResult, TOOL_TIMEOUT } from "./rule.mjs";
 
 /** Cordis plugin name. */
@@ -21,6 +23,13 @@ export async function apply(ctx, config) {
   const { TimeoutReason, timeoutOf } = await importDsh("util/timeout/lib/index.js");
   /** The clock of each call in progress, by its execution (the object the tool's body also receives). */
   const clocks = new WeakMap();
+  /** The same clocks by the signal the tool's body runs with, which names the call in a side request's wait. */
+  const bySignal = new WeakMap();
+  ctx.on(SIDE_WAIT, ({ signal, waiting }) => {
+    const clock = bySignal.get(signal);
+    if (waiting) clock?.hold();
+    else clock?.release();
+  });
   ctx.on("tools/execute", async (exec, next) => {
     if (config.unlimited.includes(exec.name)) return next();
     const timeoutMs = budgetMs(config.toolTimeout, ctx.tools.get(exec.name, exec.agent)?.timeoutMs);
@@ -29,6 +38,7 @@ export async function apply(ctx, config) {
     const upstream = exec.signal;
     exec.signal = clock.signal;
     clocks.set(exec, clock);
+    bySignal.set(clock.signal, clock);
     try {
       const result = await next();
       // Only this plugin's own timer counts; a caller's cancel, or another deadline that fired first, stays as it is.

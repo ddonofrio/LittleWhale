@@ -175,6 +175,7 @@ The runtime labels every request with headers naming the session, the turn, the 
 - **`lead.mjs`**: puts the node's root agent on its preset, and again on resume.
 - **`headers.mjs`**: labels model requests for the gateway.
 - **`shown-files.mjs`**: the one shape of a `show` event of files, which every tool that shows files builds with it.
+- **`side-request.mjs`**: the one way a plugin asks a model beside an agent's own loop, such as for a summary or a planner's review: a provider that is away is waited for, and a failure retried, by the rules and options of the agents' own requests.
 - **`services.mjs`**: `littlewhaleServices`, which reaches the definition's services through the gateway (above).
 
 A feature's plugin uses DeepSeek Harness's hooks ([the table](../../vendor/deepseek/docs/event-producer-consumer.md)):
@@ -186,7 +187,8 @@ A feature's plugin uses DeepSeek Harness's hooks ([the table](../../vendor/deeps
 | Bound a tool call's time | `tools/execute`, which may only change the signal |
 | Change what a tool returned, or add context after it | `tools/post-execute` |
 | Keep a turn going when the model stops | `agent/turn-stopping`, with `agent.steer` |
-| Retry or give up on a failed request | `agent/request-error` |
+| Retry or give up on a failed request | `agent/request-error`, and `littlewhale/side-request-error` for a request made on the side |
+| Ask a model beside an agent's loop | `createSideAsker` of `runtime/side-request.mjs` |
 | Change what is sent to the provider, or what comes back | a gateway transform |
 
 ## Dependencies

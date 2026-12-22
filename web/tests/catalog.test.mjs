@@ -99,6 +99,7 @@ const MINI_CODER_FREE = [
   "goal-mode.goalStallRounds",
   "scheduling.maxWakeupsPerSession",
   "scheduling.unattendedRunTimeoutSeconds",
+  "smart-planner.plannerTimeoutMinutes",
 ];
 
 // What each of LittleWhale's own harnesses changes from the LittleWhale preset, and why (docs/agents.md, "Mini

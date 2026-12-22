@@ -48,6 +48,7 @@ export default {
   behaviors: [
     { id: "first-token-timeout", text: "A request that gets no first byte within firstTokenTimeout fails as a time-out, which the request retries handle.", on: "scripted" },
     { id: "stall-retried", text: "An answer silent for stallTimeout after its first data fails as stalled, is retried stallRetries times, then the turn ends with the error.", on: "scripted" },
+    { id: "side-stall-retried", text: "An answer to a request made on the side that goes silent is retried stallRetries times, as an agent's is.", on: "scripted" },
     { id: "no-limit-waits", text: "With no limits, an answer that starts late and pauses for seconds is not aborted.", on: "scripted" },
   ],
   /**

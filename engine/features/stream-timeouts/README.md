@@ -20,7 +20,7 @@ A request with no first byte within `firstTokenTimeout` fails as the gateway's 5
 
 ## How it works
 
-`compile` returns `timeouts`, which compile hands to the host and the host to the gateway (`access.setTimeouts`); the runtime routes' own timers are then set to their maximum so the gateway's decide. [`rule.mjs`](rule.mjs) converts the options and recognizes a stall: the gateway's idle text, or DeepSeek Harness's `STREAM_IDLE_TIMEOUT`. [`plugin.mjs`](plugin.mjs) listens on `agent/request-error` before the other listeners: a stall is retried until `stallRetries` stalls of the step were retried, then the turn ends; each decision is a `plugin:littlewhale/stream-timeouts` record. Other failures go on to model-request-retry.
+`compile` returns `timeouts`, which compile hands to the host and the host to the gateway (`access.setTimeouts`); the runtime routes' own timers are then set to their maximum so the gateway's decide. [`rule.mjs`](rule.mjs) converts the options and recognizes a stall: the gateway's idle text, or DeepSeek Harness's `STREAM_IDLE_TIMEOUT`. [`plugin.mjs`](plugin.mjs) listens on `agent/request-error` before the other listeners: a stall is retried until `stallRetries` stalls of the step were retried, then the turn ends. A stalled answer to a request made on the side ([`side-request.mjs`](../../runtime/side-request.mjs)) is retried by the same limit, counted for that request, and its records say `who` asked. Each decision is a `plugin:littlewhale/stream-timeouts` record. Other failures go on to model-request-retry.
 
 ## What it took from which project
 

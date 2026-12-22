@@ -31,7 +31,7 @@ Behaviors: `first-prompt-title`, `fallback-first-words`, `deferred-waits`, `thin
 [`plugin.mjs`](plugin.mjs), at the root:
 
 - titles a subagent's session when its first turn starts, from the agents registry (`littlewhaleAgents`: the launch's description and the agent's name), once the session is done telling its observers of that event;
-- under `deferred`, after each `turn/end` of a root session whose title is still the fallback, asks [`rules.mjs`](rules.mjs) `shouldTitle` and, when it says so, sends the title request (`llm.stream`, purpose `session-title`, Kilo Code's title prompt from [`texts.mjs`](texts.mjs), at most 4096 tokens and a minute) without holding the turn up, and writes the cleaned title unless a user or another source titled the session meanwhile.
+- under `deferred`, after each `turn/end` of a root session whose title is still the fallback, asks [`rules.mjs`](rules.mjs) `shouldTitle` and, when it says so, sends the title request (a side request, [`side-request.mjs`](../../runtime/side-request.mjs), waited for while the provider is away; purpose `session-title`, Kilo Code's title prompt from [`texts.mjs`](texts.mjs), at most 4096 tokens and a minute) without holding the turn up, and writes the cleaned title unless a user or another source titled the session meanwhile.
 
 A session's title input (its human messages, the latest four, the tools that ran since the latest) is folded from its log by the session projection `littlewhaleTitleInput`, so a continued session keeps it.
 

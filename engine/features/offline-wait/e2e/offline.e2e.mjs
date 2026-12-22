@@ -4,7 +4,7 @@
 // that stays up), one that keeps answering so, and one that is busy.
 import assert from "node:assert/strict";
 import { createServer, connect } from "node:net";
-import { covers, fail, harness, hang, rateLimit, raw, say, test } from "../../../testing/index.mjs";
+import { calls, covers, fail, harness, hang, rateLimit, raw, say, test } from "../../../testing/index.mjs";
 
 /** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
 const FEATURES = ["model-request-retry", "stream-timeouts", "offline-wait"];
@@ -188,4 +188,33 @@ test("a provider that is busy is not away: its failures stay with the retries", 
   assert.equal(answer.text, "Done.");
   assert.deepEqual(records(h), []);
   assert.equal(retryRecords(h).filter((record) => record.kind === "retry").length, 3);
+});
+
+test("two agents waiting for one provider are one outage to the person, and each has its own records", async (t) => {
+  covers(t, "offline-wait#one-outage");
+  // The provider serves again once it has refused both subagents.
+  const refused = new Set();
+  const respond = (request) => {
+    const who = /Do (one|two)\./.exec(JSON.stringify(request.body.messages))[1];
+    if (refused.size === 2) return say(`Did ${who}.`);
+    refused.add(who);
+    return fail(503, { message: "engine is recovering; retry shortly" });
+  };
+  const launch = (task) => ({ name: "subagent", args: { description: task, agent: "coder", prompt: `Do ${task}.` } });
+  const h = await harness(t, {
+    features: [...FEATURES, "agent-definition", "subagents", "agent-messaging"],
+    agents: [{ tools: ["subagent"] }, { id: "coder", tools: [] }],
+    swarm: { subagents: { enabled: true, agentIds: ["coder"], parallel: 2, serial: null, stopOthers: false } },
+    options: { "offline-wait": { offlineWait: 5 }, "model-request-retry": { modelRetries: 0 } },
+    routes: [{ match: (request) => request.model === "coder", respond }],
+    script: { lead: [calls([launch("one"), launch("two")]), say("Both are done.")] },
+  });
+  assert.equal((await h.send("Have both done.")).text, "Both are done.");
+  await backNotice(h);
+  assert.deepEqual(h.eventsOf("notice").filter((event) => event.feature === "offline-wait").map((event) => /is back/.test(event.text)), [false, true]);
+  const sessions = h.eventsOf("agent").filter((event) => event.agentId === "coder" && event.change === "started").map((event) => event.session);
+  assert.equal(sessions.length, 2);
+  const waited = sessions.map((session) => h.sessionEvents(session).filter((event) => event.type === "plugin:littlewhale/offline-wait").map((event) => event.data));
+  for (const own of waited) assert.deepEqual(own.map((record) => record.state), ["offline", "restored"]);
+  assert.deepEqual(waited.map((own) => own[0].who).sort(), ["coder-1", "coder-2"]);
 });

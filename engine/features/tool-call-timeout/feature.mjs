@@ -32,6 +32,7 @@ export default {
     { id: "tool-limit-applies", text: "A tool that declares a shorter time limit of its own times out at that limit.", on: "scripted" },
     { id: "no-limit-runs-on", text: "With no limit, a tool that declares none runs until it returns.", on: "scripted" },
     { id: "delegated-work-unlimited", text: "A call that lasts as long as another agent's work, a subagent launch or continuation, is never timed out, whether the subagent works past the limit or waits for its place.", on: "scripted" },
+    { id: "outage-not-counted", text: "The time a call waits for the provider of a model it asked is not counted: a call that outlives its limit only for that completes.", on: "scripted" },
     { id: "cancel-is-aborted", text: "A call the user cancels before its limit ends as aborted, not as timed out.", on: "scripted" },
   ],
   /**

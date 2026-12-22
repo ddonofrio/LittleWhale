@@ -41,18 +41,44 @@ export function timeoutResult(timeoutMs) {
  * The time limit of one tool call: the signal the tool runs with aborts when the caller cancels or when the timer
  * fires, whichever comes first, and only the timer's abort carries `reason()`. `lift` takes the limit off for the
  * rest of the call, which then ends only by itself or by the caller's cancel. It is for a call that lasts as long as
- * another agent's work, such as a subagent launch.
- * @param {{ upstream?: AbortSignal, timeoutMs: number, reason: () => Error, timers?: { set: (fn: () => void, ms: number) => unknown, clear: (id: unknown) => void } }} input
- * @returns {{ signal: AbortSignal, lift: () => void, dispose: () => void }}
+ * another agent's work, such as a subagent launch. `hold` stops the clock until `release`, and it goes on from where it
+ * was: for the time a call waits for a model's provider that is away. Holds may overlap.
+ * @param {{ upstream?: AbortSignal, timeoutMs: number, reason: () => Error, timers?: { set: (fn: () => void, ms: number) => unknown, clear: (id: unknown) => void, now: () => number } }} input
+ * @returns {{ signal: AbortSignal, lift: () => void, hold: () => void, release: () => void, dispose: () => void }}
  */
-export function callClock({ upstream, timeoutMs, reason, timers = { set: setTimeout, clear: clearTimeout } }) {
+export function callClock({ upstream, timeoutMs, reason, timers = { set: setTimeout, clear: clearTimeout, now: Date.now } }) {
   const timer = new AbortController();
-  const id = timers.set(() => timer.abort(reason()), timeoutMs);
-  const disarm = () => timers.clear(id);
+  let left = timeoutMs;
+  let since = 0;
+  let id = null;
+  let holds = 0;
+  let over = false;
+  const arm = () => {
+    since = timers.now();
+    id = timers.set(() => {
+      over = true;
+      timer.abort(reason());
+    }, left);
+  };
+  const disarm = () => {
+    over = true;
+    timers.clear(id);
+  };
+  arm();
   return {
     // AbortSignal.any takes the reason of whichever aborts first, so a caller's cancel stays an ordinary abort.
     signal: upstream ? AbortSignal.any([upstream, timer.signal]) : timer.signal,
     lift: disarm,
+    hold() {
+      holds += 1;
+      if (over || holds > 1) return;
+      timers.clear(id);
+      left = Math.max(0, left - (timers.now() - since));
+    },
+    release() {
+      holds -= 1;
+      if (!over && holds === 0) arm();
+    },
     dispose: disarm,
   };
 }

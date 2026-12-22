@@ -1,19 +1,24 @@
 // Asks the agent that launched a subagent whether a call of the subagent may run: a side model request on that
 // agent's own model, answered with one of two tools (parent-question.mjs), sent once more when the answer decides
-// nothing. It never retries a request that failed and never waits past its time, so that a call is decided or refused
-// soon. It decides nothing itself and records nothing; plugin.mjs does.
+// nothing. The request is made as every side request is (runtime/side-request.mjs): while the provider is away the call
+// waits, and only a failure that waiting does not cure, or an answer that takes too long, leaves it undecided. It
+// decides nothing itself and records nothing; plugin.mjs does.
 //
 // The request goes out under the session of the subagent that asks, not of the agent asked: request fields are kept
 // by session, and the subagent is held at its call, while the agent asked may be at a request of its own (a launch in
 // the background) or be asked by several subagents at once. What the request costs is so counted with the call's.
 import { importDsh } from "../../runtime/dsh.mjs";
+import { createSideAsker, timeLimit } from "../../runtime/side-request.mjs";
 import { modelLimits } from "../output-token-cap/models.mjs";
 import { ANSWER_AGAIN, decisionOf, questionText, systemText, toolsFor } from "./parent-question.mjs";
 
 /** The purpose the requests are labelled with: the features that act on an agent's own requests skip them. */
 export const PURPOSE = "approval";
 
-/** The longest an answer is waited for, in milliseconds: a thinking model on a busy local server needs a minute or two. */
+/**
+ * The longest the asked agent's model may take to answer, in milliseconds: a thinking model on a busy local server needs
+ * a minute or two. The time its provider is away does not count.
+ */
 export const ANSWER_MS = 300_000;
 
 /** The most requests one question makes: the question, and one correction. */
@@ -25,7 +30,8 @@ const MAX_REQUESTS = 2;
  * @param {{ models: object, answerMs?: number }} config  `models`: output-token-cap's `declaredModels`; `answerMs`: a test's own time
  */
 export async function createAsker(ctx, { models, answerMs = ANSWER_MS }) {
-  const { BlockAssembler, createAssistantMessage, createToolResultMessage } = await importDsh("llm/llm/lib/index.js");
+  const { createAssistantMessage, createToolResultMessage } = await importDsh("llm/llm/lib/index.js");
+  const askModel = await createSideAsker(ctx);
 
   /** The request in flight of each subagent, by session: whether a catalog describes the model's provider. */
   const inFlight = new Map();
@@ -43,19 +49,19 @@ export async function createAsker(ctx, { models, answerMs = ANSWER_MS }) {
   });
 
   /** One request: its answer, or an error. */
-  async function request({ route, sessionId, catalog, messages, tools, signal }) {
-    const assembler = new BlockAssembler();
-    inFlight.set(String(sessionId), { catalog });
+  async function request({ route, session, who, catalog, messages, tools, signal, limit }) {
+    inFlight.set(String(session.id), { catalog });
+    let answer;
     try {
-      for await (const chunk of ctx.llm.stream({ provider: route.provider, model: route.model, ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}), messages, tools, sessionId, purpose: PURPOSE, signal })) assembler.push(chunk);
+      answer = await askModel({ session, who, request: { provider: route.provider, model: route.model, ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}), messages, tools, purpose: PURPOSE }, signal, limit });
     } finally {
-      inFlight.delete(String(sessionId));
+      inFlight.delete(String(session.id));
     }
-    signal.throwIfAborted();
-    const { finish } = assembler;
-    if (!finish || finish.kind === "error" || finish.kind === "aborted") throw new Error(finish?.failure?.message || "its answer ended early");
+    const { finish, blocks, replayState, expired } = answer;
+    if (expired) throw Object.assign(new Error("its answer took too long"), { expired });
+    if (finish.kind === "error" || finish.kind === "aborted") throw new Error(finish.failure?.message || "its answer ended early");
     if (finish.kind === "max-tokens") throw new Error("its answer was cut by the output limit");
-    return { blocks: assembler.blocks(), replayState: assembler.replayState };
+    return { blocks, replayState };
   }
 
   /** Run a question once the one before it of the same subagent has its answer. */
@@ -76,8 +82,7 @@ export async function createAsker(ctx, { models, answerMs = ANSWER_MS }) {
   async function question({ parent, agent, child, brief, tool, args, reason, signal }) {
     const route = parent?.model?.current?.();
     if (!route) return { error: "It is no longer at work.", requests: 0 };
-    const timer = AbortSignal.timeout(answerMs);
-    const bound = signal ? AbortSignal.any([signal, timer]) : timer;
+    const limit = timeLimit(answerMs);
     const tools = toolsFor(child);
     const messages = [
       { role: "system", content: [{ type: "text", text: systemText(child) }] },
@@ -85,10 +90,10 @@ export async function createAsker(ctx, { models, answerMs = ANSWER_MS }) {
     ];
     let requests = 0;
     try {
-      const { catalog } = await modelLimits(ctx.llm, models, { provider: route.provider, model: route.model, signal: bound });
+      const { catalog } = await modelLimits(ctx.llm, models, { provider: route.provider, model: route.model, signal });
       while (requests < MAX_REQUESTS) {
         requests += 1;
-        const { blocks, replayState } = await request({ route, sessionId: agent.session.id, catalog, messages, tools, signal: bound });
+        const { blocks, replayState } = await request({ route, session: agent.session, who: `the approval of a call of ${child}`, catalog, messages, tools, signal, limit });
         const calls = blocks.filter((block) => block.type === "tool-call");
         const decision = decisionOf(calls);
         if (decision) return { ...decision, requests, error: null };
@@ -99,7 +104,7 @@ export async function createAsker(ctx, { models, answerMs = ANSWER_MS }) {
       return { error: "It was asked twice and did not decide.", requests };
     } catch (error) {
       signal?.throwIfAborted();
-      return { error: timer.aborted ? `It gave no answer in ${Math.round(answerMs / 1000)} seconds.` : `Its model's request failed: ${String(error?.message ?? error).replace(/\s+/g, " ").slice(0, 300)}`, requests };
+      return { error: error.expired ? `It gave no answer in ${Math.round(answerMs / 1000)} seconds.` : `Its model's request failed: ${String(error?.message ?? error).replace(/\s+/g, " ").slice(0, 300)}`, requests };
     }
   }
 

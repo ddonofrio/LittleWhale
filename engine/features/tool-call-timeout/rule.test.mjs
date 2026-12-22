@@ -43,6 +43,7 @@ function fakeTimers() {
       }
     },
     pending: () => due.size,
+    now: () => now,
   };
 }
 
@@ -78,4 +79,32 @@ test("a caller's cancel aborts with its own reason, and an ended clock leaves no
   assert.equal(clock.signal.reason.message, "stopped");
   clock.dispose();
   assert.equal(timers.pending(), 0);
+});
+
+test("a held clock stands still, and goes on from where it was once every hold is released", () => {
+  const timers = fakeTimers();
+  const clock = callClock({ timeoutMs: 1000, reason, timers });
+  timers.run(600);
+  clock.hold();
+  clock.hold();
+  timers.run(24 * 3_600_000);
+  clock.release();
+  timers.run(24 * 3_600_000);
+  assert.equal(clock.signal.aborted, false);
+  clock.release();
+  timers.run(399);
+  assert.equal(clock.signal.aborted, false);
+  timers.run(1);
+  assert.equal(clock.signal.reason.code, TOOL_TIMEOUT);
+});
+
+test("a clock lifted or ended while it is held stays off when the hold is released", () => {
+  const timers = fakeTimers();
+  for (const off of ["lift", "dispose"]) {
+    const clock = callClock({ timeoutMs: 1000, reason, timers });
+    clock.hold();
+    clock[off]();
+    clock.release();
+    assert.equal(timers.pending(), 0, off);
+  }
 });

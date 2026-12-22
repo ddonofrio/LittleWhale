@@ -4,6 +4,7 @@
 // agents as the agents family does; this plugin adds the summaries, written by the caller's own model, and the
 // check that a loaded context fits the caller's window. Ported from web/runtime/cordis/swarm-tools.mjs.
 import { importDsh } from "../../runtime/dsh.mjs";
+import { agentName, createSideAsker } from "../../runtime/side-request.mjs";
 import {
   CANNOT_COMPACT_TEXT, compactedResultText, contextResultText, contextText, dialogueText, EMPTY_SUMMARY_TEXT, fitDecision, hasConversation,
   NO_MODEL_TEXT, noConversationText, RESERVE_TOKENS, roughTokens, SOURCE_KIND, SUMMARY_INSTRUCTION, summaryFailedText, tooLargeText,
@@ -25,9 +26,10 @@ const READ_ONLY = new Set(["memory_read", "read_dialogue", "read_compacted_conte
  * @param {{ tools: string[] }} config
  */
 export async function apply(ctx, config) {
-  const [{ defineTool }, { HarnessError, createUserMessage, BlockAssembler }] = await Promise.all([importDsh("core/tools/lib/index.js"), importDsh("llm/llm/lib/index.js")]);
+  const [{ defineTool }, { HarnessError, createUserMessage }] = await Promise.all([importDsh("core/tools/lib/index.js"), importDsh("llm/llm/lib/index.js")]);
   const toolError = (code, message) => new HarnessError(message, code);
   const state = ctx.littlewhaleSwarmState;
+  const askModel = await createSideAsker(ctx);
 
   const swarm = (agent, toolId, memory, operation) => {
     const swarmId = state.swarmFor(agent, memory, operation);
@@ -35,24 +37,20 @@ export async function apply(ctx, config) {
     return swarmId;
   };
 
-  /** A summary of messages, written by the caller's current model. From web/runtime/cordis/swarm-tools.mjs. */
+  /** A summary of messages, written by the caller's current model, waited for while its provider is away. From web/runtime/cordis/swarm-tools.mjs. */
   async function summarize(caller, messages, signal) {
     const route = caller.model.current();
     if (!route) throw toolError("MODEL_UNKNOWN", NO_MODEL_TEXT);
-    const assembler = new BlockAssembler();
     const request = {
       provider: route.provider,
       model: route.model,
       ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}),
       messages: [createUserMessage({ content: [{ type: "text", text: `${contextText(messages)}\n\n---\n\n${SUMMARY_INSTRUCTION}` }], source: { kind: SOURCE_KIND } })],
-      sessionId: caller.session.id,
       purpose: "compaction",
-      signal,
     };
-    for await (const chunk of ctx.llm.stream(request)) assembler.push(chunk);
-    const finish = assembler.finish;
+    const { finish, blocks } = await askModel({ session: caller.session, who: `a context summary ${agentName(ctx, caller)} asked for`, request, signal });
     if (finish.kind === "error" || finish.kind === "aborted") throw toolError("SUMMARY_FAILED", summaryFailedText(String(finish.failure?.message ?? "the model returned an error").replace(/[.\s]+$/, "")));
-    const text = assembler.blocks().filter((block) => block.type === "text").map((block) => block.text).join("\n").trim();
+    const text = blocks.filter((block) => block.type === "text").map((block) => block.text).join("\n").trim();
     if (!text) throw toolError("SUMMARY_EMPTY", EMPTY_SUMMARY_TEXT);
     return text;
   }

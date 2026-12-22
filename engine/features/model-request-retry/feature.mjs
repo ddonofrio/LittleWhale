@@ -97,6 +97,7 @@ export default {
     { id: "stop-during-wait", text: "Stopping the agent while it waits to retry ends the turn as stopped, and no further request is sent.", on: "scripted" },
     { id: "counter-per-step", text: "The retry counter starts over at each step.", on: "scripted" },
     { id: "next-model-takes-over", text: "When an agent's model gives up, its next model answers the same step and the later steps.", on: "scripted" },
+    { id: "side-request-retried", text: "A request a part of the engine makes on the side is retried by the same rule and options, counted for that request, and no other model takes it over.", on: "scripted" },
     { id: "last-model-gives-up", text: "When the agent's last model gives up, the turn ends with the error.", on: "scripted" },
   ],
   /**

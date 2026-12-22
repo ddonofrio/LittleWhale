@@ -5,6 +5,7 @@
 // mode, when an agent goes idle after a turn, it asks a model for Kilo Code's digest of the turn's last messages and
 // keeps it, redacted, under `digest.<agent name>` in the same memory, through the swarm-shared-state feature's store. The client hears of each digest as a `feature` event.
 import { importDsh } from "../../runtime/dsh.mjs";
+import { createSideAsker } from "../../runtime/side-request.mjs";
 import { presetOf } from "../provider-connections/agent-models.mjs";
 import { DIGEST_KEY_PREFIX, digestRequestText, FULL_TEXT, parseDigestAnswer, saveDecision, unchangedText } from "./rules.mjs";
 
@@ -29,7 +30,8 @@ export function digestFailedText(agentName, reason) {
  * @param {{ agents: Record<string, { mode: string, scopeBytes: number | null }>, captureRoute: { provider: string, model: string } | null }} config
  */
 export async function apply(ctx, config) {
-  const [{ createUserMessage, BlockAssembler }] = await Promise.all([importDsh("llm/llm/lib/index.js")]);
+  const { createUserMessage } = await importDsh("llm/llm/lib/index.js");
+  const askModel = await createSideAsker(ctx);
   const ownOf = (agent) => config.agents[presetOf(ctx, agent)] ?? null;
   const notice = (text) => ctx.littlewhale.emit("notice", { level: "warn", text, feature: "memory" });
 
@@ -69,9 +71,14 @@ export async function apply(ctx, config) {
   /** Agents whose digest is being written, and the conversation length each was last digested at. */
   const busy = new Set();
   const digested = new Map();
+  /** What ends the digest of each agent when the agent goes: one whose provider is away may wait for long. */
+  const stops = new Map();
+  ctx.effect(() => () => {
+    for (const stop of stops.values()) stop.abort();
+  }, "littlewhale-memory.digests");
 
   /** One digest of an agent's latest turn. */
-  async function digest(agent) {
+  async function digest(agent, signal) {
     const state = ctx.get("littlewhaleSwarmState");
     const id = String(agent.id);
     const agentName = state?.nameOf(agent) ?? id;
@@ -85,19 +92,18 @@ export async function apply(ctx, config) {
     const memory = await state.readMemory(swarmId);
     const route = config.captureRoute ?? ctx.get("littlewhaleAuxiliary")?.route(agent) ?? agent.model.current();
     if (!route) return notice(digestFailedText(agentName, "no model is set for it."));
-    const assembler = new BlockAssembler();
     const request = {
       provider: route.provider,
       model: route.model,
       messages: [createUserMessage({ content: [{ type: "text", text: digestRequestText(messages, memory.entries[key] ?? "") }], source: { kind: "littlewhale-memory" } })],
-      sessionId: agent.session.id,
       purpose: "memory",
     };
-    for await (const chunk of ctx.llm.stream(request)) assembler.push(chunk);
-    if (assembler.finish.kind === "error" || assembler.finish.kind === "aborted") return notice(digestFailedText(agentName, String(assembler.finish.failure?.message ?? "the model returned an error.")));
-    const value = parseDigestAnswer(assembler.blocks().filter((block) => block.type === "text").map((block) => block.text).join("\n"));
+    const { finish, blocks } = await askModel({ session: agent.session, who: `the memory digest of ${agentName}'s turn`, request, signal });
+    if (finish.kind === "error" || finish.kind === "aborted") return notice(digestFailedText(agentName, String(finish.failure?.message ?? "the model returned an error.")));
+    const value = parseDigestAnswer(blocks.filter((block) => block.type === "text").map((block) => block.text).join("\n"));
     if (!value) return;
-    const decision = saveDecision(memory.entries, key, value, ownOf(agent)?.scopeBytes ?? null);
+    // Read again: the memory may have changed while the digest was written.
+    const decision = saveDecision((await state.readMemory(swarmId)).entries, key, value, ownOf(agent)?.scopeBytes ?? null);
     if (decision === "unchanged") return;
     if (decision === "full") return notice(digestFailedText(agentName, FULL_TEXT));
     const result = await state.changeMemory(swarmId, key, value, agent);
@@ -110,9 +116,17 @@ export async function apply(ctx, config) {
     const id = String(agent.id);
     if (busy.has(id)) return;
     busy.add(id);
-    digest(agent)
-      .catch((error) => notice(digestFailedText(id, String(error?.message ?? error))))
-      .finally(() => busy.delete(id));
+    const stop = new AbortController();
+    stops.set(id, stop);
+    digest(agent, stop.signal)
+      .catch((error) => stop.signal.aborted || notice(digestFailedText(id, String(error?.message ?? error))))
+      .finally(() => {
+        busy.delete(id);
+        stops.delete(id);
+      });
   });
-  ctx.on("agent/disposed", ({ agent }) => digested.delete(String(agent.id)));
+  ctx.on("agent/disposed", ({ agent }) => {
+    digested.delete(String(agent.id));
+    stops.get(String(agent.id))?.abort();
+  });
 }

@@ -46,8 +46,8 @@ export const TOOL_ANSWERS = {
   changed: (node) => `Your planner changed your task.\n${currentText(node)}`,
   /** A request was refused. */
   refused: (why, node) => `Your planner keeps this task: ${why}\n${currentText(node)}`,
-  /** The planner could not be reached. */
-  unreached: (node) => `Your planner could not be reached, so your task stays as it is. Go on with it.\n${currentText(node)}`,
+  /** The planner failed, in a way that waiting does not cure. */
+  unanswered: (node) => `Your planner could not decide on it, so your task stays as it is. Go on with it.\n${currentText(node)}`,
   /** Something was left for the parent, and the task goes on. */
   noted: (node) => `Noted; ${giver(node)} will read it with your answer. Go on${currentTask(node) ? ` with your current task: ${currentTask(node).title}` : " with the rest"}.`,
 };
@@ -92,7 +92,7 @@ const ORIENTATION_DONE = 10;
  * What an agent reads first after its context was cut.
  * @param {import("./tree.mjs").PlanNode} node
  * @param {{ needed: string, keep: string, asked: string | null }} input  `needed`, `keep`: the planner's words, empty
- *   when it could not be reached; `asked`: what the agent was asked, when its context no longer holds it
+ *   when it failed or has not come in; `asked`: what the agent was asked, when its context no longer holds it
  * @returns {string}
  */
 export function orientationText(node, { needed, keep, asked }) {
@@ -120,7 +120,7 @@ export function leftText(node, { reviewed = true, open = [] } = {}) {
   const said = new Set(node.pending.map((item) => oneLine(item.text)));
   const undone = [...leftTasks(node).map((task) => `- ${task.title}${task.outcome && !said.has(task.outcome) ? `: ${task.outcome}` : ""}`), ...open.map((task) => `- ${task.title}`)];
   if (undone.length) parts.push(`Not finished:\n${undone.join("\n")}`);
-  if (!reviewed) parts.push("(This answer was not reviewed: the planner could not be reached.)");
+  if (!reviewed) parts.push("(This answer was not reviewed: the planner failed.)");
   return parts.join("\n\n");
 }
 

@@ -75,8 +75,8 @@ export default {
     option({ id: "plannerReplyTokens", kind: "number", min: 1000, max: 200_000, advanced: true, label: "Kept for the planner's reply (tokens)", help: "How much of the planner's window is kept free for its thinking and its answer, at most a quarter of the window." }, 16_000),
     option({ id: "plannerResultChars", kind: "number", min: 100, max: 100_000, advanced: true, label: "Tool results the planner reads (characters)", help: "How much of each tool result, and of each call's arguments, the planner reads. What the agent and the user write is given whole." }, 800),
     option({ id: "plannerThinking", kind: "toggle", advanced: true, label: "The planner thinks", help: "Whether the planner thinks before it answers, as the agent does. Off, a model that can answer without thinking does, which is faster." }, true),
-    option({ id: "plannerRetries", kind: "number", min: 0, max: 100, advanced: true, label: "Planner request retries", help: "How often a planner's request that failed is sent again, after a second, then two, then four, before the agent goes on without it." }, 3),
-    option({ id: "plannerTimeoutMinutes", kind: "number", min: 1, max: 1440, unlimited: true, advanced: true, label: "Longest review (minutes)", help: "After this long a review is given up, and the agent goes on without it." }, 30),
+    option({ id: "plannerRetries", kind: "number", min: 0, max: 100, unlimited: true, advanced: true, label: "Useless planner answers asked again", help: "How many answers in a row that are of no use (cut by the output limit, or with no tool called when one was needed) the planner is asked again after, before the review is given up and the agent goes on without it. With no limit, a model that never gives a useful answer holds its agent. A request that fails because the provider is away or in trouble does not count: it is waited for and sent again as the agent's own requests are." }, 3),
+    option({ id: "plannerTimeoutMinutes", kind: "number", min: 1, max: 1440, unlimited: true, advanced: true, label: "Longest review (minutes)", help: "After the planner's model has worked this long on one review, the review is given up, and the agent goes on without it. The time the provider is away does not count." }, 30),
   ],
   behaviors: [
     { id: "task-by-task", text: "The agent is told its tasks one at a time: when it reports one done it reads the next, until none is left and it is told to answer.", on: "scripted" },
@@ -109,6 +109,7 @@ export default {
     { id: "outcome-is-a-line", text: "A long outcome of a task is kept as a line, and the agent is told that its findings belong in its answer.", on: "scripted" },
     { id: "splits-work", text: "A subagent whose planner says its work is too much is stopped, and its parent reads the parts to launch, with no offer to resume it.", on: "scripted" },
     { id: "planner-away", text: "With a planner that fails, the agent goes on with its work, its requests are answered, and its answer is delivered, marked as not reviewed.", on: "scripted" },
+    { id: "outage-waited", text: "A provider that is away while a planner is at work is waited for: the review goes on from where it was, what it had decided holds once, and the agent does not go on, or deliver, without it.", on: "scripted" },
     { id: "nested-plan", text: "A subagent's subagent has a planner of its own, under the task it was launched for.", on: "scripted" },
     { id: "planner-fits-window", text: "A chat longer than the planner's window reaches it without its oldest messages, and nothing of it is compacted.", on: "scripted" },
     { id: "found-after-restart", text: "A session continued in a new node finds its goal, its tasks, and the current one.", on: "scripted" },

@@ -131,9 +131,9 @@ A command in the background goes on while its agent does other things, and after
 | Cut replies | Recovering a reply cut by its token limit. When the whole window filled up, the context is compacted and the model is asked again, whatever it was writing |
 | Empty and blocked replies | Asking again for an empty reply; handling filtered replies |
 | Structured output | Making the lead's answer a JSON object that fits a schema |
-| Model request retries | Retries, waits between them, and handing over to the agent's next model |
+| Model request retries | Retries, waits between them, and handing over to the agent's next model. The requests made beside the agents, such as a planner's, are retried the same way |
 | Answer time-outs | How long to wait for an answer to start or while it is silent |
-| Offline wait | Waiting for a provider that is away to come back instead of ending the turn: one whose host cannot be reached, or whose host answers that it is not serving now (restarting, loading its model, no model loaded). A busy provider is not away |
+| Offline wait | Waiting for a provider that is away to come back instead of ending the turn: one whose host cannot be reached, or whose host answers that it is not serving now (restarting, loading its model, no model loaded). A busy provider is not away. Everything in a run that asks a model waits so: the agents, their planners, summaries, and the decisions agents take for each other. Nothing is skipped or decided without the model meanwhile, and you are told once that it is away and once that it is back |
 | Provider connections | Refusing addresses that are not providers; adapting requests to a provider |
 | Auxiliary model | The model that titles, summaries, and other side requests go to |
 
@@ -264,7 +264,7 @@ A subagent that answers after one or two quick steps of tool calls, such as one 
 
 Each agent has its own planner, the subagents too, and what a subagent leaves goes to the agent that launched it. A planner that finds a subagent's work too much for one agent stops it and has it launched again in parts.
 
-A planner runs on the harness's auxiliary model, or else on the agent's own, and the agent waits while it reads. **Review after**, in tool calls and minutes, is used when the planner does not say itself when it looks again, and **Longest without a review** holds whatever it says. None of the numbers ends work that is going on. What each planner decided, and why it was called, is in the agent's [trace](runs.md#right-the-properties).
+A planner runs on the harness's auxiliary model, or else on the agent's own, and the agent waits while it reads. **Review after**, in tool calls and minutes, is used when the planner does not say itself when it looks again, and **Longest without a review** holds whatever it says. None of the numbers ends work that is going on. When the provider goes away in the middle of a review, the review waits for it as **Offline wait** says, and goes on from where it was. **Useless planner answers asked again** and **Longest review** are for a planner whose model answers but never decides: after them the agent goes on without that review. What each planner decided, and why it was called, is in the agent's [trace](runs.md#right-the-properties).
 
 **Task Chronometer** gives an agent a sense of time: after a tool call it is told, for instance, that it has been working on its current task for 15 minutes. Each task and each agent has its own time. It needs a Smart Planner, which gives the agent its tasks.
 

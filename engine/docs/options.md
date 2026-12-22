@@ -946,7 +946,7 @@ A planner beside each agent that holds its goal and its tasks, tells it one task
 | Kept for the planner's reply (tokens) | `plannerReplyTokens` | number: 1000 to 200000 |  | 16000 | 16000 | 16000 | 16000 |
 | Tool results the planner reads (characters) | `plannerResultChars` | number: 100 to 100000 |  | 800 | 800 | 800 | 800 |
 | The planner thinks | `plannerThinking` | toggle: on or off |  | on | on | on | on |
-| Planner request retries | `plannerRetries` | number: 0 to 100 |  | 3 | 3 | 3 | 3 |
+| Useless planner answers asked again | `plannerRetries` | number: 0 to 100, or no limit |  | 3 | 3 | 3 | 3 |
 | Longest review (minutes) | `plannerTimeoutMinutes` | number: 1 to 1440, or no limit |  | 30 | 30 | 30 | 30 |
 
 ### Task Chronometer (`task-chronometer`)

@@ -117,5 +117,7 @@ export const offlineText = (model, way) => way === "not-serving"
   : `The provider of ${model} cannot be reached. Waiting for it to come back.`;
 /** The notice the client gets when the provider answers again: a request went through, or failed for another reason. */
 export const restoredText = (model) => `The provider of ${model} is back.`;
-/** The notice the client gets when the wait runs out, and the message of the OFFLINE error. */
+/** The notice the client gets when an agent's wait runs out, and the message of the OFFLINE error. */
 export const expiredText = (minutes) => `The provider was away for ${minutes} min, so the turn ended.`;
+/** The notice the client gets when the wait of a side request runs out, and the message of the failure it ends with. */
+export const sideExpiredText = (minutes, who) => `The provider was away for ${minutes} min, so the request of ${who} was given up.`;

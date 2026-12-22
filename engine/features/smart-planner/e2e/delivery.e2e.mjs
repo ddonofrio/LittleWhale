@@ -44,7 +44,7 @@ test("a question asked instead of working is sent back, and reaches the user wit
   assert.match(lastText(ownRequests(h)[1]), /^Your planner read your answer\. It is not finished: Choose the colour yourself, and start\.\nWhat you just wrote did not reach the user: when the work is done, write your answer again, whole\.$/);
 });
 
-test("a greeting that asks something is let through and leaves no trace of work, with its planner away too", async (t) => {
+test("a greeting that asks something is let through and leaves no trace of work, also when its planner fails", async (t) => {
   for (const planner of [[letThrough()], [fail(400, { message: "away" })]]) {
     const h = await supervise(t, { options: { plannerRetries: 0 }, lead: [say("Hello! What shall we make?")], planner });
     assert.equal((await h.send("Hi.")).text, "Hello! What shall we make?");
@@ -116,7 +116,7 @@ test("with one answer allowed in a row, the second goes through", async (t) => {
 });
 
 test("a planner that fails stops nothing: the work goes on, requests are answered, and the answer is marked", async (t) => {
-  covers(t, "smart-planner#planner-away", "smart-planner.plannerRetries:min");
+  covers(t, "smart-planner#planner-away");
   const away = fail(400, { message: "no such model" });
   const h = await supervise(t, {
     options: { plannerRetries: 0 },
@@ -124,15 +124,15 @@ test("a planner that fails stops nothing: the work goes on, requests are answere
     planner: [away, plan(["One"]), away, away],
   });
   const answer = await h.send("Make it.");
-  assert.deepEqual([answer.reason, answer.text], ["completed", "Made.\n\n(This answer was not reviewed: the planner could not be reached.)"]);
-  assert.match(toolResults(ownRequests(h)[3]).at(-1).text, /^Your planner could not be reached, so your task stays as it is\. Go on with it\.\nYour current task/);
+  assert.deepEqual([answer.reason, answer.text], ["completed", "Made.\n\n(This answer was not reviewed: the planner failed.)"]);
+  assert.match(toolResults(ownRequests(h)[3]).at(-1).text, /^Your planner could not decide on it, so your task stays as it is\. Go on with it\.\nYour current task/);
   const reviews = records(h, "review");
   assert.deepEqual(reviews.map((record) => Boolean(record.error)), [true, false, true, true]);
   assert.match(reviews[0].text, /failed: .*no such model/);
   assert.ok(h.eventsOf("notice").some((event) => /The planner of lead failed at review 1/.test(event.text)));
 });
 
-test("with its planner away, an answer given with open tasks is still held, and an agent that only repeats it is let go", async (t) => {
+test("with a planner that fails, an answer given with open tasks is still held, and an agent that only repeats it is let go", async (t) => {
   covers(t, "smart-planner#planner-away");
   const away = fail(400, { message: "away" });
   const h = await supervise(t, { options: { plannerRetries: 0 }, lead: [work(), say("Done."), say("Done."), done("made"), say("Made.")], planner: [plan(["One"]), away, letThrough()] });
@@ -163,8 +163,9 @@ test("an answer that reports what the agent's tools could not show is sent back,
   assert.match(reviewIn(review), /^# Its tools\n\nwrite\n/);
 });
 
-test("a planner that decides nothing is told once how to answer, then the answer goes unreviewed", async (t) => {
-  const h = await supervise(t, { options: { answersRefusedByRule: 0 }, lead: [work(), say("Made.")], planner: [say("Looks fine."), say("Still fine."), say("It may go."), say("Yes.")] });
+test("a planner that decides nothing is told how to answer as often as the option says, then the answer goes unreviewed", async (t) => {
+  covers(t, "smart-planner.plannerRetries:typical");
+  const h = await supervise(t, { options: { answersRefusedByRule: 0, plannerRetries: 1 }, lead: [work(), say("Made.")], planner: [say("Looks fine."), say("Still fine."), say("It may go."), say("Yes.")] });
   assert.match((await h.send("Make it.")).text, /^Made\.\n\n\(This answer was not reviewed/);
   assert.match(lastText(plannerRequests(h)[3]), /^Only your tools have an effect\. Answer by calling them: mark_task, add_tasks, let_through, send_back\.$/);
   assert.equal(records(h, "review")[1].said, "It may go.\nYes.");

@@ -48,12 +48,11 @@ test("after each compaction the agent's next request ends with where it is", asy
   assert.match(reviewIn(review), /agent called write: .*one\.txt/, "its planner still reads what the agent forgot");
 });
 
-test("after a compaction a subagent still has its brief, once, and is told where it is, also when its planner is away", async (t) => {
+test("after a compaction a subagent still has its brief, once, and is told where it is, also when its planner fails", async (t) => {
   covers(t, "smart-planner#oriented-after-compaction");
   const h = await supervise(
     t,
     {
-      options: { plannerRetries: 0 },
       lead: [call("subagent", { description: "a part", agent: "coder", prompt: "Build the harbour with six piers." }), say("Built.")],
       others: { coder: [work("a"), heavy("one"), heavy("two"), heavy("three"), heavy("four"), done("built"), say("Six piers stand.")] },
       plannersOf: { coder: [plan(["Piers"]), fail(400, { message: "away" })] },
@@ -111,7 +110,7 @@ test("a chat longer than the planner's window reaches it without its oldest mess
 });
 
 test("a prompt the provider finds too long is sent again with half the chat", async (t) => {
-  covers(t, "smart-planner.plannerRetries:typical");
+  covers(t, "smart-planner#planner-fits-window");
   const h = await supervise(t, { lead: [work("a"), heavy("one", 4000), heavy("two", 4000), done("made"), say("Made.")], planner: [plan(["One"], { calls: 2 }), overflow(), goOn()] });
   await h.send("Make it.");
   const [, long, short] = plannerRequests(h);

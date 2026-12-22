@@ -234,3 +234,18 @@ test("a tool that asks from its own body, as the browser does, gives the subagen
   assert.doesNotMatch(shown, /declined|not run/);
   assert.deepEqual(h.eventsOf("interaction"), []);
 });
+
+test("a provider away while the agent that launched it is asked is waited for, and its decision holds", async (t) => {
+  covers(t, "approval-flow#parent-allows", "offline-wait#side-request-waits");
+  const h = await open(t, { lead: [launch(), fail(503, { message: "engine is recovering; retry shortly" }), allow(), say("Done.")], coder: [write(), say("Written.")] }, {
+    features: ["offline-wait", "model-request-retry"],
+    options: { "permission-rules": { permissionRules: RULES }, "approval-flow": { approvalsDecidedBy: "agents" }, "offline-wait": { offlineWait: 5 }, "model-request-retry": { modelRetries: 0 } },
+  });
+  assert.equal((await h.send("Have a.txt written.")).text, "Done.");
+  assert.equal((await h.files())["a.txt"], "text of a.txt");
+  const [first, second] = questions(h);
+  assert.deepEqual(second.body, first.body);
+  const session = sessionOf(h, "coder");
+  assert.deepEqual(decisions(h, session).map((record) => record.outcome), ["allowed"]);
+  assert.deepEqual(h.sessionEvents(session).filter((event) => event.type === "plugin:littlewhale/offline-wait").map((event) => [event.data.state, event.data.who]), [["offline", "the approval of a call of coder-1"], ["restored", "the approval of a call of coder-1"]]);
+});

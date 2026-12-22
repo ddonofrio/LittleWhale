@@ -2,7 +2,7 @@
 // the window cut, inside a tool call, an answer, or a thought, is asked for again after a compaction, in the same step
 // and turn; one a cap cut is not; and a compaction that makes no room ends the matter.
 import assert from "node:assert/strict";
-import { call, callRaw, covers, harness, say, test } from "../../../testing/index.mjs";
+import { call, callRaw, covers, fail, harness, say, test } from "../../../testing/index.mjs";
 import { agentRequests, CORE, contextOptions, long, recordsOf, smallAgent, wireText } from "../../compaction-strategy/e2e/helpers.mjs";
 import { ACT_NOW_TEXT, CONTINUE_TEXT, CUT_CALL_PROGRESS, CUT_CALL_TEXT, OUTPUT_LENGTH_WARNING } from "../rules.mjs";
 
@@ -149,4 +149,17 @@ test("a reply its own cap cuts is not compacted for; one capped at the room the 
   });
   assert.equal((await roomed.send("Write a.txt.")).reason, "completed");
   assert.equal(compactions(roomed).length, 1);
+});
+
+test("a provider away when the step is asked for again after a compaction changes nothing of what is asked", async (t) => {
+  covers(t, "output-cut-recovery#window-cut-answer");
+  const h = await open(t, {
+    features: [...FEATURES, "offline-wait", "model-request-retry"],
+    script: [say("The answer is fo", cutBy()), fail(503, { message: "engine is recovering; retry shortly" }), say("ur.")],
+    options: { "offline-wait": { offlineWait: 5 }, "model-request-retry": { modelRetries: 0, retryAfterOutput: true } },
+  });
+  assert.equal((await h.send("What is two plus two?")).text, "The answer is four.");
+  const [first, second] = agentRequests(h).slice(-2);
+  assert.deepEqual(second.body.messages, first.body.messages);
+  assert.equal(compactions(h).length, 1);
 });

@@ -2,12 +2,14 @@
 // provides `littlewhaleResearch`, whose `start(agent, question)` the tool plugin calls: the run is recorded in the
 // agent's session log and starts once the agent is idle, as the agent's maintenance work, so the agent takes no turn
 // while it runs and a stop of the agent cancels it. The run (run.mjs) calls the agent's own model directly, one
-// request per phase in JSON mode where it asks for JSON; searches through the engine's backend under the agent's
+// request per phase in JSON mode where it asks for JSON, waited for while its provider is away
+// (runtime/side-request.mjs); searches through the engine's backend under the agent's
 // website policy; reads pages with DeepSeek Harness's HTTP fetcher, as web_fetch does; asks the user to approve its plan through DeepSeek
 // Harness's question service; and records each step. When it ends, the report goes to the client as a `research`
 // event and to the agent as a message it reads at its next turn. A node that continues a session continues its
 // unfinished run. The client may also start a run with the `research` command.
 import { importDsh } from "../../runtime/dsh.mjs";
+import { agentName, createSideAsker } from "../../runtime/side-request.mjs";
 import { presetOf } from "../../features/provider-connections/agent-models.mjs";
 import { conversationContext, promptCharBudget } from "../../features/deep-research-mode/budget.mjs";
 import { parseEditedPlan } from "../../features/deep-research-mode/parsing.mjs";
@@ -46,12 +48,13 @@ const textOf = (message) => (Array.isArray(message?.content) ? message.content.f
  * @param {{ agents: Record<string, { maxSteps: number, maxSources: number, reportMaxTokens: number, approval: boolean, policy: object, settings: object, local: boolean, contextWindow: number | null, instructions: string }> }} config
  */
 export async function apply(ctx, config) {
-  const [{ BlockAssembler, createUserMessage }, { appendPluginRecord }, { formatFetchOutput }, { HttpFetchProvider, DEFAULT_USER_AGENT }] = await Promise.all([
+  const [{ createUserMessage }, { appendPluginRecord }, { formatFetchOutput }, { HttpFetchProvider, DEFAULT_USER_AGENT }] = await Promise.all([
     importDsh("llm/llm/lib/index.js"),
     importDsh("core/session/lib/index.js"),
     importDsh("web/tool-web/lib/index.js"),
     importDsh("web/web-fetch-http/lib/index.js"),
   ]);
+  const askModel = await createSideAsker(ctx);
   // DeepSeek Harness's fetcher with the limits its web-fetch-http plugin defaults to, which web_fetch uses.
   const fetcher = new HttpFetchProvider({ maxResponseBytes: 5_000_000, maxBodyChars: 100_000, timeoutMs: 30_000, maxRedirects: 5, userAgent: DEFAULT_USER_AGENT });
   const runs = await ctx.sessionProjections.register({
@@ -133,33 +136,47 @@ export async function apply(ctx, config) {
         check();
         const off = thinking ? null : await offEffort(route, signal);
         const fields = { maxTokens, ...(json ? { responseFormat: { type: "json_object" } } : {}), ...(!thinking && entry.local ? { templateArguments: { enable_thinking: false } } : {}) };
-        const assembler = new BlockAssembler();
-        // Studio's waits: the first output within two minutes, and no two minutes without output after it.
-        const watchdog = new AbortController();
-        let timer = setTimeout(() => watchdog.abort(), MODEL_OUTPUT_TIMEOUT_SECONDS * 1000);
-        const bound = AbortSignal.any([signal, watchdog.signal]);
+        // Studio's waits, for each attempt: the first output within two minutes, and no two minutes without output after it.
+        const limit = {
+          start() {
+            const watchdog = new AbortController();
+            const arm = () => setTimeout(() => watchdog.abort(), MODEL_OUTPUT_TIMEOUT_SECONDS * 1000);
+            let timer = arm();
+            const stop = () => clearTimeout(timer);
+            return {
+              signal: watchdog.signal,
+              chunk() {
+                stop();
+                timer = arm();
+              },
+              stop,
+            };
+          },
+        };
         pendingFields.set(session, fields);
+        let answer;
         try {
-          const stream = ctx.llm.stream({
-            provider: route.provider, model: route.model, ...(off ? { reasoningEffort: off } : {}),
-            messages: messages.map((message) => (message.role === "system" ? { role: "system", content: [{ type: "text", text: message.text }] } : createUserMessage({ content: [{ type: "text", text: message.text }] }))),
-            maxTokens, sessionId: agent.session.id, purpose: PURPOSE, signal: bound,
+          answer = await askModel({
+            session: agent.session,
+            who: `the research of ${agentName(ctx, agent)}`,
+            request: {
+              provider: route.provider, model: route.model, ...(off ? { reasoningEffort: off } : {}),
+              messages: messages.map((message) => (message.role === "system" ? { role: "system", content: [{ type: "text", text: message.text }] } : createUserMessage({ content: [{ type: "text", text: message.text }] }))),
+              maxTokens, purpose: PURPOSE,
+            },
+            signal,
+            limit,
           });
-          for await (const chunk of stream) {
-            clearTimeout(timer);
-            timer = setTimeout(() => watchdog.abort(), MODEL_OUTPUT_TIMEOUT_SECONDS * 1000);
-            assembler.push(chunk);
-          }
+        } catch (error) {
+          check();
+          throw error;
         } finally {
-          clearTimeout(timer);
           pendingFields.delete(session);
         }
-        check();
-        const finish = assembler.finish;
-        if (watchdog.signal.aborted && finish?.kind !== "stop" && finish?.kind !== "max-tokens") throw new Error(`The model gave no output for ${MODEL_OUTPUT_TIMEOUT_SECONDS} seconds during ${phase}`);
+        const { finish, blocks, expired } = answer;
+        if (expired) throw new Error(`The model gave no output for ${MODEL_OUTPUT_TIMEOUT_SECONDS} seconds during ${phase}`);
         if (finish?.kind === "error") throw new Error(finish.failure?.message ?? `The model request failed during ${phase}`);
         if (finish?.kind === "aborted") throw new RunCancelled();
-        const blocks = assembler.blocks();
         return {
           text: blocks.filter((block) => block.type === "text").map((block) => block.text).join(""),
           reasoning: blocks.filter((block) => block.type === "reasoning").map((block) => block.text).join(""),

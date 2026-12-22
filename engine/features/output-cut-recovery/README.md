@@ -39,7 +39,7 @@ Behaviors: `thought-retried`, `answer-prefilled`, `answer-asked`, `echo-not-cont
 
 **The window, or a cap.** A server ends both with the same finish reason (`length`), so [`rules.mjs`](rules.mjs) `cutByWindow` tells them apart by the usage: the window cut the reply when the prompt and the reply reach it, or when the cap was only the room the prompt left ([output-token-cap](../output-token-cap/README.md) `isRoom`), which is an estimate. Without a usage or a known window, a reply with no cap was cut by the window.
 
-**Asking again.** The compaction is compaction-triggers' `compactForReply`, run while the cut request ends. That request then finishes in a failure of this feature's, `REPLY_CUT_BY_WINDOW`, and `agent/request-error` answers it with a retry, so DeepSeek Harness's loop logs the cut attempt outside the context (`assistant/attempt`) and builds the step's request from the compacted one. The plugin adds the messages above to that request alone, and puts the text already written at the head of the step's reply. The tools offered do not change.
+**Asking again.** The compaction is compaction-triggers' `compactForReply`, run while the cut request ends. That request then finishes in a failure of this feature's, `REPLY_CUT_BY_WINDOW`, and `agent/request-error` answers it with a retry, so DeepSeek Harness's loop logs the cut attempt outside the context (`assistant/attempt`) and builds the step's request from the compacted one. The plugin adds the messages above to that request alone, and puts the text already written at the head of the step's reply. The tools offered do not change. When that request itself fails, as when the provider is away, what it adds is kept for the loop's next retry, which asks the same.
 
 ## What it took from which project
 

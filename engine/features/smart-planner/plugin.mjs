@@ -278,6 +278,7 @@ export async function apply(ctx, config) {
       const says = [];
       const result = await ask({
         agent,
+        name: node.name,
         system: systemText(kind, { name: node.name, parent: parentOf(node, entry.tree) }),
         text: reviewText({ tree: entry.tree, node, calls: memory.taskCalls, now: clock.now(), happened, requestChars: Math.min(REQUEST_CHARS, options.plannerWindowTokens), agentTools: toolsOfAgent(agent) }),
         chat: [...memory.chat, ...entering.map(entryOf).filter(Boolean)],
@@ -353,10 +354,17 @@ export async function apply(ctx, config) {
     const numbers = { calls: memory.calls, minutes: minutesOf(clock.now() - memory.since), taskCalls: memory.taskCalls, corrections: memory.corrections };
     const happened = `${HAPPENED[due.why](numbers)}${due.split ? ` ${node.parent === null ? SPLIT_ASKED.root : SPLIT_ASKED.child}` : ""}`;
     const result = await reviewOf(agent, { kind: "step", why: due.why, happened, entering, signal });
+    const tell = () => {
+      const text = tellingAfter(agent, result.says);
+      if (text) note(agent, { kind: "told", what: result.says.at(-1)?.kind ?? "task", message: text, text: `${node.name} was told by its planner: ${text}` });
+      return text;
+    };
+    // A planner whose provider is away is waited for (planner.mjs): what ends here is a failure that waiting does not cure.
     if (result.error) {
       memory.failures += 1;
       if (memory.failures === 1) notice("warn", `The planner of ${node.name} failed at review ${memory.reviews}: ${result.error}. ${node.name} goes on, and it is tried again.`);
-      return null;
+      // What it had said to the agent before it failed holds: nothing says it again.
+      return result.says.length ? tell() : null;
     }
     Object.assign(memory, { calls: 0, since: clock.now(), spoke: false, failures: 0, ...(due.split ? { splitCalls: 0, corrections: 0 } : {}) });
     if (result.end?.how === "split") {
@@ -365,12 +373,10 @@ export async function apply(ctx, config) {
     }
     // A planner that did not say when it looks again leaves it to the options, not to what it said the time before.
     if (!result.end) change(agent, [{ op: "review", afterCalls: null, afterMinutes: null }]);
-    const text = tellingAfter(agent, result.says);
-    if (text) note(agent, { kind: "told", what: result.says.at(-1)?.kind ?? "task", message: text, text: `${node.name} was told by its planner: ${text}` });
-    return text;
+    return tell();
   }
 
-  /** What an agent whose context was cut is told, its planner's words in it when it can be reached. */
+  /** What an agent whose context was cut is told, its planner's words in it unless the planner failed. */
   async function orient(agent, entering, signal) {
     const memory = memoryOf(agent);
     const comes = memory.comes;
@@ -582,7 +588,7 @@ export async function apply(ctx, config) {
     }
     const result = await reviewOf(agent, { kind: "delivery", why: "delivery", happened: deliveryHappened({ open: count, worked: memory.worked, acted: memory.acted, again: memory.tries }), signal });
     if (result.error && !count && !memory.acted) return asIs();
-    // Without its planner, work known to be open is held by the rule, up to the answers in a row that let any through.
+    // With a planner that failed, work known to be open is held by the rule, up to the answers in a row that let any through.
     if (result.error && count && memory.acted) return hold(agent, "rule", refusedText(nodeOf(agent)));
     if (result.error) return deliver(agent, { how: "unreviewed", text, error: result.error });
     Object.assign(memory, { calls: 0, since: clock.now(), spoke: false });
@@ -629,7 +635,7 @@ export async function apply(ctx, config) {
       memory.told = tellingOf(nodeOf(agent));
       return text;
     };
-    if (result.error) return told(TOOL_ANSWERS.unreached(nodeOf(agent)));
+    if (result.error) return told(TOOL_ANSWERS.unanswered(nodeOf(agent)));
     if (result.end.how === "refused") {
       memory.corrections += 1;
       return told(TOOL_ANSWERS.refused(result.end.why, nodeOf(agent)));

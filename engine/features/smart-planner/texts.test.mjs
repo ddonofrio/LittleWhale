@@ -93,7 +93,7 @@ test("an orientation names the last finished tasks and counts the ones before", 
 
 test("what an agent leaves is empty when it leaves nothing", () => {
   assert.equal(leftText(NODE), "");
-  assert.equal(leftText(NODE, { reviewed: false }), "(This answer was not reviewed: the planner could not be reached.)");
+  assert.equal(leftText(NODE, { reviewed: false }), "(This answer was not reviewed: the planner failed.)");
 });
 
 test("a review's line says why it ran, what it decided, what it read, and what it cost", () => {

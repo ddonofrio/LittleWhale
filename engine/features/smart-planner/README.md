@@ -32,8 +32,8 @@ Turn `smartPlanner` on for a harness, or for some of its agents in `agentOptions
 | `plannerReplyTokens` | 1000–200 000, advanced | What of it is kept for the reply, at most a quarter | 16 000 |
 | `plannerResultChars` | 100–100 000, advanced | Characters of each tool result, and of each call's arguments, that it reads | 800 |
 | `plannerThinking` | toggle, advanced | Whether it thinks before it answers | on |
-| `plannerRetries` | 0–100, advanced | Times a failed request of it is sent again, after 1, 2, 4… seconds | 3 |
-| `plannerTimeoutMinutes` | 1–1440, or no limit, advanced | The longest review | 30 |
+| `plannerRetries` | 0–100, or no limit, advanced | Answers of no use in a row (cut by the output limit, or with no tool called when one was owed) after which it is asked again before the review is given up. A planner that never gives a useful one holds its agent for good with no limit | 3 |
+| `plannerTimeoutMinutes` | 1–1440, or no limit, advanced | How long its model may work on one review; the time its provider is away does not count | 30 |
 
 None of these ends work that is going on: they say when a planner is called, and when an agent that only repeats its answer is let go.
 
@@ -74,7 +74,7 @@ An answer is held while the agent waits, so its parent, or the user, does not re
 5. Tasks are open: the first `answersRefusedByRule` are sent back by rule with the current task.
 6. The planner judges. Letting an answer through with tasks open, it is told once to settle them; if it insists they are given as not finished. When the agent ran nothing in this turn, it may only have answered a question, and the tasks stay open.
 
-What goes through carries what is left: `Waiting for you:` with the items of `leave_pending`, and `Not finished:` with the tasks left. A subagent's comes after its answer in its parent's tool result; the lead's after its answer to the user. An answer the planner could not judge goes through marked `(This answer was not reviewed: the planner could not be reached.)`.
+What goes through carries what is left: `Waiting for you:` with the items of `leave_pending`, and `Not finished:` with the tasks left. A subagent's comes after its answer in its parent's tool result; the lead's after its answer to the user. An answer whose planner failed goes through marked `(This answer was not reviewed: the planner failed.)`.
 
 A turn that is stopped, fails, or was ended by a tool (a rejected approval, a structured answer) passes no gate.
 
@@ -132,7 +132,7 @@ Notices tell the client of the few moments a person should see: a planner that s
 | [`planner-texts.mjs`](planner-texts.mjs) | What a planner reads: its instructions, its tools, a review |
 | [`texts.mjs`](texts.mjs) | What the agents, their parents, the user, and the log read |
 | [`chat.mjs`](chat.mjs) | An agent's chat as its planner reads it, rendered by [conversation-archive](../conversation-archive/README.md)'s `renderTurn` |
-| [`planner.mjs`](planner.mjs) | One review: the side request and its loop over tool calls |
+| [`planner.mjs`](planner.mjs) | One review: the side requests and their loop over tool calls |
 | [`plugin.mjs`](plugin.mjs) | The hooks, the state, and the service `littlewhaleSmartPlanner` |
 | [`tools-plugin.mjs`](tools-plugin.mjs) | The agent's four tools, with the texts of the [tool library](../../../tools/README.md) |
 
@@ -145,13 +145,15 @@ Notices tell the client of the few moments a person should see: a planner that s
 | `session/event` | Follows the chat and the compaction-strategy records |
 | `llm/stream` | On a planner's own requests, after the other features have set theirs: tools offered and free to be called, no reply limit on a server no catalog describes, thinking off when the option says so |
 
-**A planner is not an agent.** It has no session, so nothing draws, compacts, or supervises it. Each review is built afresh from the plan, its notes, and the chat, on the harness's [auxiliary model](../auxiliary-model/README.md) or else the agent's own. The chat is given whole while it fits; beyond that its oldest messages are left out and the plan stands for them. It is kept apart from the agent's context, so what a compaction takes from the agent its planner still reads. The size is estimated on the high side and corrected by what the provider counts; a prompt the provider still finds too long is sent again with half the chat.
+**A planner is not an agent.** It has no session, so nothing draws, compacts, or supervises it. Each review is built afresh from the plan, its notes, and the chat, on the harness's [auxiliary model](../auxiliary-model/README.md) or else the agent's own. The chat is given whole while it fits; beyond that its oldest messages are left out and the plan stands for them. It is kept apart from the agent's context, so what a compaction takes from the agent its planner still reads. The size is estimated on the high side and corrected by what the provider counts; a prompt the provider still finds too long is sent again with half the chat, until none is left.
 
 **The agent waits** during a review, so a planner's request never runs beside one of the agent's, whose request fields share its session id.
 
 **What a planner writes is taken or answered.** A small planner writes fields a tool does not have, such as a status inside a task of `write_tasks`. Those are not guessed at (in a real run `left` once meant blocked and once "still to do"): the answer says what was not taken and which tool does it, and `write_tasks` and `add_tasks` answer with the numbers of the open tasks, which `mark_task` takes. The same goes for a call that was refused. When such a call comes with the one that ends the review, the review stays open, once, so that the answer is read.
 
-**A planner that fails** stops nothing. A review of a step is skipped and tried at the next one, then after 2, 4, 8 calls, up to `reviewAfterCalls`; a request keeps the task as it is; an orientation is given without the planner's words; an answer with tasks open is held by the rule, up to `answersWithoutWork`, and one with none open goes through, marked.
+**A provider that is away** is waited for, by the rules and options of the agent's own requests ([offline-wait](../offline-wait/README.md), [model-request-retry](../model-request-retry/README.md), [stream-timeouts](../stream-timeouts/README.md); [`side-request.mjs`](../../runtime/side-request.mjs)). The review waits where it is, with what it had decided, and goes on; the agent is held meanwhile, so it neither goes on unreviewed nor delivers unjudged, and no option of the planner counts the wait or the retries.
+
+**A planner that fails**, in a way that waiting does not cure (a request the provider refuses, a planner that decides nothing, a review past its time), stops nothing. What it had told its agent before it failed still reaches it. A review of a step is skipped and tried at the next one, then after 2, 4, 8 calls, up to `reviewAfterCalls`; a request keeps the task as it is; an orientation is given without the planner's words; an answer with tasks open is held by the rule, up to `answersWithoutWork`, and one with none open goes through, marked.
 
 **Its service**, `littlewhaleSmartPlanner`, tells another feature which task an agent is on and since when: `currentTask(agent)` gives `{ id, title, startedAt }`, or null. The [task-chronometer](../task-chronometer/README.md) feature reads it.
 

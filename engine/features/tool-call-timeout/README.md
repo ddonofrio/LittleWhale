@@ -25,9 +25,11 @@ A call may run the smaller of `toolTimeout` and the tool's own declared `timeout
 Error: tool call timed out after 300000ms
 ```
 
-Behaviors: `times-out` (a call past the limit returns that error and the turn goes on), `tool-limit-applies` (a shorter limit the tool declares wins), `no-limit-runs-on` (with no limit, a tool that declares none runs until it returns), `delegated-work-unlimited` (a subagent launch or continuation is never timed out), `cancel-is-aborted` (a call the user stops is `ABORTED`, not `TOOL_TIMEOUT`).
+Behaviors: `times-out` (a call past the limit returns that error and the turn goes on), `tool-limit-applies` (a shorter limit the tool declares wins), `no-limit-runs-on` (with no limit, a tool that declares none runs until it returns), `delegated-work-unlimited` (a subagent launch or continuation is never timed out), `outage-not-counted` (the time a call waits for the provider of a model it asked is not its time), `cancel-is-aborted` (a call the user stops is `ABORTED`, not `TOOL_TIMEOUT`).
 
 The limit is for a call's own work, such as a command. A [subagent](../subagents/README.md) launch or continuation lasts as long as another agent's work, which has no time limit, so it says so through the service this feature provides, `littlewhaleToolTimeout`: `delegates(exec)` takes the limit off that call, whether the subagent runs or waits for a free place. `exec` is the call's execution, as the tool's body receives it. Without a limit, or without this feature, it does nothing. It is only for a call that waits for another agent; it is not a way for a tool to get more time.
+
+A call that asks a model, such as `task_change_request`, may find its provider away. The time it waits for it is not its own: the call's clock stands still between `littlewhale/side-request-wait`'s two events ([`side-request.mjs`](../../runtime/side-request.mjs)), found by the signal the call passed on, and goes on from where it was.
 
 Nor has a shell command a limit, or a `job_output` that waits for one, while [long-commands](../long-commands/README.md) is on: those calls give the turn back by themselves, and stopping one would stop its command. `compile` names them to the plugin (`unlimited`).
 

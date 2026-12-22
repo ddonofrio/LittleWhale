@@ -1,5 +1,5 @@
-// A planner's own requests: which model they go to, what they carry, how long they are waited for, and how often they
-// are sent again; and that every option takes its largest value.
+// A planner's own requests: which model they go to, what they carry, how long they may take, and how often a
+// useless answer is asked for again; and that every option takes its largest value.
 import assert from "node:assert/strict";
 import { covers, fail, hang, harness, test } from "../../../testing/index.mjs";
 import { withClock, testClock } from "../../date-time/e2e/clock.mjs";
@@ -63,11 +63,24 @@ test("only the agents with a planner have one", async (t) => {
   assert.deepEqual(plannerRequests(h, "coder").map(jobOf), ["keep the plan true to the work", "may the agent deliver?"]);
 });
 
-test("a planner's request that fails is sent again, and the agent never knows", async (t) => {
-  covers(t, "smart-planner.plannerRetries:typical");
-  const h = await supervise(t, { options: { plannerRetries: 1 }, lead: [work("a"), done("x"), say("Made.")], planner: [fail(503, { message: "loading" }), plan(["One"])] });
+test("a planner's answer the output limit cut is asked for again, and with no retries ends the review", async (t) => {
+  covers(t, "smart-planner.plannerRetries:typical", "smart-planner.plannerRetries:min");
+  const cut = say("I think that", { finish: "length" });
+  const lead = [work("a"), work("b"), done("x"), say("Made.")];
+  const again = await supervise(t, { options: { plannerRetries: 1 }, lead, planner: [cut, plan(["One"])] });
+  assert.equal((await again.send("Make it.")).text, "Made.");
+  assert.deepEqual(records(again, "review").map((record) => [record.error, record.requests]), [[null, 2], [null, 1]]);
+  const none = await supervise(t, { options: { plannerRetries: 0 }, lead, planner: [cut, plan(["One"])] });
+  assert.equal((await none.send("Make it.")).text, "Made.");
+  assert.equal(records(none, "review")[0].error, "the planner's answer was cut by the output limit");
+});
+
+test("a planner's request the provider refuses is not sent again", async (t) => {
+  const h = await supervise(t, { lead: [work("a"), work("b"), done("x"), say("Made.")], planner: [fail(400, { message: "no such model" }), plan(["One"])] });
   assert.equal((await h.send("Make it.")).text, "Made.");
-  assert.deepEqual(records(h, "review").map((record) => [record.error, record.requests]), [[null, 2], [null, 1]]);
+  const [first] = records(h, "review");
+  assert.match(first.error, /no such model/);
+  assert.equal(first.requests, 1);
 });
 
 test("a review that takes too long is given up, and the agent goes on", async (t) => {
@@ -141,10 +154,10 @@ test("every option takes its largest value, and no limit where it has none", asy
     t,
     "smart-planner.reviewAfterCalls:max", "smart-planner.reviewAfterMinutes:max", "smart-planner.longestUnreviewedCalls:max", "smart-planner.longestUnreviewedMinutes:max", "smart-planner.answersRefusedByRule:max",
     "smart-planner.answersWithoutWork:max", "smart-planner.callsBeforeSplit:max", "smart-planner.correctionsBeforeSplit:max", "smart-planner.plannerWindowTokens:max", "smart-planner.plannerReplyTokens:max",
-    "smart-planner.plannerRetries:max", "smart-planner.plannerTimeoutMinutes:max", "smart-planner.plannerTimeoutMinutes:unlimited",
+    "smart-planner.plannerRetries:max", "smart-planner.plannerRetries:unlimited", "smart-planner.plannerTimeoutMinutes:max", "smart-planner.plannerTimeoutMinutes:unlimited",
   );
   const largest = Object.fromEntries(smartPlanner.options.filter((option) => option.kind === "number").map((option) => [option.id, option.max]));
-  for (const options of [largest, { ...largest, plannerTimeoutMinutes: null }]) {
+  for (const options of [largest, { ...largest, plannerRetries: null, plannerTimeoutMinutes: null }]) {
     const h = await supervise(t, { options, lead: [work("a"), done("x"), say("Made.")], planner: [plan(["One"]), goOn()] });
     h.model.requests.length = 0;
     const answer = await h.send("Make it.");

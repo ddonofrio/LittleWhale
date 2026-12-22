@@ -270,3 +270,24 @@ for (const [name, route, options_] of [["summarized", summaryRoute(), {}], ["dro
     assert.ok(!allText(agentRequests(h).at(-1)).includes("a yyy"), "the first text made room");
   });
 }
+
+test("a provider away while a summary is written is waited for, and the summary lands whatever the failure policy", async (t) => {
+  covers(t, "summary-compaction#one-summary-then-tail", "offline-wait#side-request-waits");
+  let calls = 0;
+  const h = await harness(t, {
+    features: [...FEATURES, "offline-wait", "model-request-retry"],
+    agents: [smallAgent()],
+    options: { ...options({ summaryFailure: "evict" }), "offline-wait": { offlineWait: 5 }, "model-request-retry": { modelRetries: 0 } },
+    routes: [{ match: isSummaryCall, respond: () => ((calls += 1) === 1 ? fail(503, { message: "engine is recovering; retry shortly" }) : say("## Goal\nKeep going.")) }],
+    script: turns.map((word) => say(`Done ${word}.`)),
+  });
+  for (const word of turns) await h.send(long(word));
+  const [first, second] = summaryRequests(h);
+  assert.deepEqual(second.body, first.body);
+  assert.ok(summaries(h).length >= 1);
+  assert.ok(compactions(h).every((record) => !record.detail?.evicted), "nothing was dropped for it");
+  assert.deepEqual(recordsOf(h, "summary-compaction"), [], "and the model is not blocked");
+  const waits = recordsOf(h, "offline-wait");
+  assert.deepEqual(waits.map((record) => record.state), ["offline", "restored"]);
+  assert.match(waits[0].who, /^the summary of .*'s context$/);
+});

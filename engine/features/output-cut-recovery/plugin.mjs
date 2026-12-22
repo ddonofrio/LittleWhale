@@ -11,8 +11,10 @@
 // compact the agent, it does so at once, and the request ends in a failure of this feature's (WINDOW_CUT_CODE), which
 // `agent/request-error` answers with a retry: the loop builds the step's request again from the compacted context,
 // and this feature adds to it the text the reply had written and what the model is told (`resumes`). The cut attempt,
-// with a tool call that never ran, stays in the log and out of the context.
+// with a tool call that never ran, stays in the log and out of the context. When that request fails, what it adds is
+// kept for the loop's next retry, so a provider that is away for a while changes nothing of it.
 import { importDsh } from "../../runtime/dsh.mjs";
+import { isOverflow } from "../compaction-triggers/rules.mjs";
 import { modelLimits } from "../output-token-cap/models.mjs";
 import { estimatedRoom } from "../output-token-cap/rule.mjs";
 import { textTokens } from "../token-budget/estimate.mjs";
@@ -220,6 +222,16 @@ export async function apply(ctx, config) {
     })();
   }
 
+  /** The stream of a resumed request, which leaves what it resumes for the next try when the request itself failed. */
+  async function* keptOnFailure(session, resume, stream) {
+    for await (const chunk of stream) {
+      const failure = chunk?.type === "finish" && chunk.reason?.kind === "error" ? chunk.reason.failure : null;
+      // A reply the window cut again has left its own; a prompt too long is compacted for, and asked for anew.
+      if (failure && failure.code !== WINDOW_CUT_CODE && !isOverflow(failure)) resumes.set(session, resume);
+      yield chunk;
+    }
+  }
+
   // The loop's retry of a step the window cut, sent with what the step had come to. It is a request of its own, which
   // passes every listener below as any other, so nothing else sees the one it replaces.
   ctx.on(
@@ -232,7 +244,7 @@ export async function apply(ctx, config) {
       const agent = ctx.agents.get(options.sessionId);
       const thinkingOff = resume.thought.length > 0;
       const request = { ...(thinkingOff ? withoutEffort(options) : options), messages: [...options.messages, ...resume.added.map((item) => messageOf(item, options))], [RESUMED]: resume };
-      return agent ? send(session, request, { prefill: resume.prefill, thinkingOff }) : next();
+      return agent ? keptOnFailure(session, resume, send(session, request, { prefill: resume.prefill, thinkingOff })) : next();
     },
     { prepend: true },
   );
