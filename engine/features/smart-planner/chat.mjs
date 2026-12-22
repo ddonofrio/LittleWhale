@@ -1,6 +1,7 @@
 // An agent's chat as its planner reads it: what was said, called, and answered, each message a line or a few, long
-// arguments and results cut, no thoughts and no pictures. It is kept apart from the agent's context, so a compaction
-// of the agent takes nothing from its planner. Pure functions of messages; the rendering is conversation-archive's.
+// arguments and results cut but for what a launched agent answered, no thoughts and no pictures. It is kept apart
+// from the agent's context, so a compaction of the agent takes nothing from its planner. Pure functions of messages;
+// the rendering is conversation-archive's.
 import { renderTurn } from "../conversation-archive/rules.mjs";
 import { roleOf, textOf } from "../compaction-strategy/surface.mjs";
 import { SOURCE } from "./texts.mjs";
@@ -22,9 +23,11 @@ function speakerOf(message) {
   return ASKING.has(kind) ? "user" : "harness";
 }
 
-/** Where a launch's result says what the agent left (plugin.mjs), and how the result of one that was stopped starts. */
-const LEAVES = /^[^\n]+ leaves this to you\.\n\n/m;
-const STOPPED = /^<task id="[^"]+" state="stopped">/;
+/**
+ * How the result of a launch starts, however the agent ended (the subagents feature's `taskText`, texts.mjs
+ * `splitText`): its answer follows, and what it left or gave back.
+ */
+const LAUNCHED = /^\s*<task id="[^"]+" state="[^"]+">/;
 
 /** Whether a message asks the agent for something: its brief, or a message of the user. */
 export const isAsking = (message) => roleOf(message) === "user" && ASKING.has(message.source?.kind ?? "user");
@@ -33,29 +36,24 @@ export const isAsking = (message) => roleOf(message) === "user" && ASKING.has(me
 export const askedText = (message) => textOf(message).replace(SENT_BY, "").trim();
 
 /**
- * What of a tool's result its cut would take from the planner and must not: the work that came back with a launch, which
- * is the agent's to give out again. An answer before it is cut as any result is.
+ * Where a message's tool result is cut. What came back from an agent that this one launched is not: it is the outcome
+ * of the task the planner follows, and one read in part looks unfinished.
  * @param {object} message
  * @param {number} chars
- * @returns {{ chars: number, rest: string }}  where to cut, and what follows the cut
+ * @returns {number}
  */
-function cutOf(message, chars) {
-  const text = roleOf(message) === "tool" ? textOf(message) : "";
-  if (text.length <= chars) return { chars, rest: "" };
-  if (STOPPED.test(text)) return { chars: text.length, rest: "" };
-  const at = text.search(LEAVES);
-  return at < 0 ? { chars, rest: "" } : { chars: Math.min(chars, at), rest: `\n${text.slice(at)}` };
+function resultCharsOf(message, chars) {
+  return roleOf(message) === "tool" && LAUNCHED.test(textOf(message)) ? Infinity : chars;
 }
 
 /**
  * A message as the planner reads it, or an empty text for one it does not need (a prompt, a summary, a marker).
  * @param {object} message
- * @param {number} chars  the longest arguments or result, in characters
+ * @param {number} chars  the longest arguments or result, in characters; the result of a launch is given whole
  * @returns {string}
  */
 export function entryText(message, chars) {
-  const cut = cutOf(message, chars);
-  const text = `${renderTurn([message], { argsChars: chars, resultChars: cut.chars, nameOf: speakerOf })}${cut.rest}`;
+  const text = renderTurn([message], { argsChars: chars, resultChars: resultCharsOf(message, chars), nameOf: speakerOf });
   const pictures = (message?.content ?? []).filter((block) => block?.type === "image").length;
   if (!pictures) return text;
   const label = roleOf(message) === "tool" ? "tool result" : speakerOf(message);

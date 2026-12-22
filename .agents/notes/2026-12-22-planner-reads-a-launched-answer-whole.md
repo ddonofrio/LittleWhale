@@ -1,0 +1,7 @@
+# A planner reads whole what an agent launched by its agent answered
+
+In a real run of Mini Coder a Mini Checker answered the lead in 3,072 characters, and said in them that it had reached the place it was sent to. The lead's planner read the first 800, as of any tool result (`plannerResultChars`), took the report for one that was cut off, worked out from its start that the place had not been reached, and told the lead that the task was not done. The lead lost 75 seconds seeing through it and still sent the next agent to confirm the same thing.
+
+A planner of the [Smart Planner](../../engine/features/smart-planner/README.md#what-it-reads-of-a-launched-agent) now reads the result of a launch whole: the answer, what the agent left, and what it gave back, of which it already read the last two. It knows such a result by how it starts, the `<task id=… state=…>` line that every launch's result has ([`chat.mjs`](../../engine/features/smart-planner/chat.mjs)). That is the outcome of the task the planner follows, and launched agents answer briefly by their own prompts. Every other result, and every call's arguments, the brief of a launch among them, stay cut.
+
+Checked and left as they were: an agent's own final answer reaches its planner whole, as it is no tool result, and so does the answer of a launch in the background, which comes later as a message. `wait_agent` quotes an answer inside its own result, which is cut: the answer itself comes with that message.

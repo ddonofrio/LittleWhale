@@ -20,14 +20,22 @@ test("a call and a result are cut at the length given, and thoughts are left out
   assert.match(entryText({ role: "tool", toolCallId: "1", content: [text("y".repeat(50))] }, 10), /^tool result: y{10}[^y]/);
 });
 
-test("what comes back with a launch is read whole, however long the answer before it", () => {
+test("what a launched agent answered, left, or gave back is read whole, and any other result is cut", () => {
   const result = (value) => entryText({ role: "tool", toolCallId: "1", content: [text(value)] }, 40);
-  const left = `coder-1 leaves this to you.\n\n${"- a task\n".repeat(20)}`;
-  const read = result(`${"y".repeat(500)}\n</task>\n\n${left}`);
-  assert.match(read, /^tool result: y{40}[^y]/);
-  assert.ok(read.endsWith(`\n${left}`), read);
+  const answer = `<task id="coder-1" state="completed">\n<task_result>\n${"y".repeat(3000)}\nIt stands.\n</task_result>\n</task>`;
+  const left = `coder-1 leaves this to you.\n\n${"- a task\n".repeat(20)}- the last`;
+  const failed = `<task id="coder-1" state="error">\n<task_error>\n${"y".repeat(500)}\n</task_error>\n</task>`;
   const stopped = `<task id="coder-1" state="stopped">\n${"- a part\n".repeat(20)}</task>`;
-  assert.equal(result(stopped), `tool result: ${stopped}`);
+  for (const whole of [answer, `${answer}\n\n${left}`, failed, stopped]) assert.equal(result(whole), `tool result: ${whole}`);
+  assert.equal(result(`A page about ${answer}`).length, "tool result: ".length + 40 + " ...".length, "a text that only holds such a result is not one");
+});
+
+test("the brief of a launch is cut as any arguments are, and an agent's own answer is whole", () => {
+  const launch = { role: "assistant", content: [{ type: "tool-call", id: "1", name: "subagent", arguments: "x".repeat(50) }] };
+  assert.match(entryText(launch, 10), /^agent called subagent: x{10}\D/);
+  const answer = "y".repeat(3000);
+  assert.equal(entryText({ role: "assistant", content: [text(answer)] }, 10), `agent: ${answer}`);
+  assert.equal(entryText(user(answer, "subagent-settled"), 10), `harness: ${answer}`, "so is one that came later, from a launch in the background");
 });
 
 test("a picture is named, not shown", () => {

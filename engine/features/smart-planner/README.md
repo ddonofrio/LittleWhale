@@ -29,7 +29,7 @@ Turn `smartPlanner` on for a harness, or for some of its agents in `agentOptions
 | `compactionsBeforeReturn` | 1–100, or no limit | Compactions of a launched agent's context at which it is stopped and its work goes back ([below](#work-that-is-too-much-for-one-agent)); it is warned at each one before. The lead is never stopped so | 3 |
 | `plannerWindowTokens` | 8000–2 000 000 | The most tokens of one review, or the model's own window when smaller | 100 000 |
 | `plannerReplyTokens` | 1000–200 000, advanced | What of it is kept for the reply, at most a quarter | 16 000 |
-| `plannerResultChars` | 100–100 000, advanced | Characters of each tool result, and of each call's arguments, that it reads; what a launched agent left or gave back is read whole | 800 |
+| `plannerResultChars` | 100–100 000, advanced | Characters of each tool result, and of each call's arguments, that it reads; what a launched agent answered, left, or gave back is read whole | 800 |
 | `plannerThinking` | toggle, advanced | Whether it thinks before it answers | on |
 | `plannerRetries` | 0–100, or no limit, advanced | Answers of no use in a row (cut by the output limit, or with no tool called when one was owed) after which it is asked again before the review is given up. A planner that never gives a useful one holds its agent for good with no limit | 3 |
 | `plannerTimeoutMinutes` | 1–1440, or no limit, advanced | How long its model may work on one review; the time its provider is away does not count | 30 |
@@ -104,6 +104,10 @@ Help is no correction toward `correctionsBeforeSplit`: those count an agent losi
 
 The start of a planner's instructions, the same in every review of an agent so that the provider's cache holds it, says what the agent can do: a line for each of its tools, the first sentences of the tool's own description; under the tool that launches agents, a line for each it may launch; and what the agent itself is told about its folder, its commands' sandbox, and approvals ([environment-context](../environment-context/README.md)). It is told to say no more of a tool than its line does.
 
+### What it reads of a launched agent
+
+A planner reads the first `plannerResultChars` characters of a tool's result, and of a call's arguments, which keeps its reading small. The result of a launch it reads whole: the answer, what the agent left, and what it gave back. That is the outcome of the task the planner follows; an answer read in part looks unfinished, and what it says last is what is lost. The answer of a launch in the background reaches the parent later, as a message, and messages are read whole too. So is the agent's own final answer when its planner judges it.
+
 ### What a task is
 
 A task leaves something: each names its `result`, a `change`, a `finding`, or the `answer`. One that names the answer, such as "write the report", is not taken by `write_tasks` or `add_tasks`, and the planner is told why: the agent writes its answer by itself once no task is left. The planner says which it is, not a list of words, and a title given once as the answer stays out for the rest of that review whatever result it is given next. When other tasks were taken with it, the review need not go on for it. A report that is a file of the work is a `change`.
@@ -120,7 +124,7 @@ An agent keeps its context small, so work that turns out larger than one agent g
 
 - **The parent** reads the others under the agent's answer, each with its title and its detail, after a line that says that this was more work than one agent takes and that each is for a fresh agent. They are new work for it, not blocked tasks: they are not under `Not finished:`. When the agent is stopped to be split, they are among the parts.
 - **The agent's planner** reads in the tool's answer what stayed and what went back, and sees the latter in the plan at every later review as no longer this agent's. A task that went back stays gone, also when room opens: written again under its title it is not taken. Other new tasks are, up to the number.
-- **The parent's planner** reads what came back in the parent's chat, whole, however long the answer before it was.
+- **The parent's planner** reads what came back in the parent's chat, whole, as it does [the answer](#what-it-reads-of-a-launched-agent) before it.
 
 **`split_work`.** A subagent whose planner calls it is stopped, and its parent reads, in place of an answer, what was finished and the parts to launch again to fresh subagents.
 
@@ -162,7 +166,7 @@ Notices tell the client of the few moments a person should see: a planner that s
 | [`decisions.mjs`](decisions.mjs) | What each tool call of a planner does |
 | [`planner-texts.mjs`](planner-texts.mjs) | What a planner reads: its instructions, its tools, a review |
 | [`texts.mjs`](texts.mjs) | What the agents, their parents, the user, and the log read |
-| [`chat.mjs`](chat.mjs) | An agent's chat as its planner reads it, with what came back from a launch whole, rendered by [conversation-archive](../conversation-archive/README.md)'s `renderTurn` |
+| [`chat.mjs`](chat.mjs) | An agent's chat as its planner reads it, with what a launched agent answered, left, or gave back whole, rendered by [conversation-archive](../conversation-archive/README.md)'s `renderTurn` |
 | [`planner.mjs`](planner.mjs) | One review: the side requests and their loop over tool calls |
 | [`plugin.mjs`](plugin.mjs) | The hooks, the state, and the service `littlewhaleSmartPlanner` |
 | [`tools-plugin.mjs`](tools-plugin.mjs) | The agent's four tools, with the texts of the [tool library](../../../tools/README.md) |

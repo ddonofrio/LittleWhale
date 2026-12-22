@@ -22,6 +22,26 @@ test("a subagent has a planner of its own, and what it leaves reaches the agent 
   assert.match(reviewIn(plannerRequests(h).at(-1)), /whoever|1\. \[done\] Build the shop -> built/);
 });
 
+test("a launched agent's long answer reaches its parent's planner whole, and another tool's long result is cut", async (t) => {
+  covers(t, "smart-planner#launched-answer-whole", "smart-planner.plannerResultChars:typical");
+  const answer = `Result: PASS. ${"I walked on and looked. ".repeat(125)}I reached the north end.`;
+  assert.ok(answer.length > 3000);
+  const page = `${"line of the log\n".repeat(200)}the end of the log\n`;
+  const h = await team(t, {
+    lead: [call("read", { file_path: "log.txt" }), launch("coder", "Go to the north end."), done("reached"), say("It is reached.")],
+    planner: [plan(["Reach the north end"]), letThrough()],
+    others: { coder: [work("a"), done("reached"), say(answer)] },
+    plannersOf: { coder: [plan(["Walk north"]), letThrough()] },
+  }, { agents: [{ tools: ["read", "subagent"] }, { id: "coder", tools: ["write"] }, { id: "tester", tools: ["write"] }], files: { "log.txt": page } });
+  assert.equal((await h.send("Is the north end reached?")).text, "It is reached.");
+  assert.ok(resultsOf(h)[0].includes("the end of the log"), "the lead itself reads the whole file");
+  const review = reviewIn(plannerRequests(h).at(-1));
+  assert.ok(review.includes(`<task_result>\n${answer}\n</task_result>`), "the answer is whole");
+  assert.ok(review.includes("line of the log"));
+  assert.ok(!review.includes("the end of the log"), "the file is cut");
+  assert.ok(reviewIn(plannerRequests(h, "coder").at(-1)).includes(`agent: ${answer}`), "and its own planner judged the whole answer");
+});
+
 test("a subagent whose work is too much is stopped, and its parent reads the parts to launch", async (t) => {
   covers(t, "smart-planner#splits-work", "smart-planner.callsBeforeSplit:typical");
   const split = call("split_work", { why: "Each wall takes long.", parts: ["Build the north wall in north.txt", "Build the south wall in south.txt"] });
