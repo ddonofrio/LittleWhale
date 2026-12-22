@@ -393,7 +393,7 @@
       "openFiles": 16384
     },
     "network-egress": {
-      "shellNetwork": "public-only",
+      "shellNetwork": "allow",
       "allowedHosts": [],
       "websiteAllowedDomains": [],
       "websiteBlockedDomains": []

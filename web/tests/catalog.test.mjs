@@ -129,6 +129,8 @@ const OWN_CHANGES = {
     "browser-agent-policy.browserPermissions",
     "browser-agent-policy.browserHistory",
     "shell-command-policy.blockedCommands",
+    // Its commands reach the servers the project runs on this computer.
+    "network-egress.shellNetwork",
     "smart-planner.smartPlanner",
     "task-chronometer.taskChronometer",
     "subagents.resumeChild",
