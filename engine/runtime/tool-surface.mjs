@@ -6,15 +6,17 @@
 // "ptc"`, which hands the agent's tools to a program executor (tool-presentation; tools/code/executor.mjs) that
 // offers only `run_code` and binds the same surface inside programs, with `ptcLimits` over its nested calls. A
 // feature may also set `dynamic` (surface.mjs `withDynamic`): tools registered while the node runs under one of its
-// prefixes, such as an MCP server's, are offered under their own names, in both presentations.
+// prefixes, such as an MCP server's, are offered under their own names, in both presentations. In both, the tools are
+// decided again for a request that follows a compaction (late-tools.mjs).
 import { importDsh } from "./dsh.mjs";
+import { withLateTools } from "./late-tools.mjs";
 import { offered, registeredName, withDynamic, withParallelLimit } from "./surface.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-tool-surface";
 
-/** Tool registration and scoped dispatch; the system prompt, for the program executor's sections. */
-export const inject = ["tools", "systemPrompt"];
+/** Tool registration and scoped dispatch; the system prompt, for the program executor's sections; the tools decided again after a compaction. */
+export const inject = ["tools", "systemPrompt", "littlewhaleLateTools"];
 
 /** Tool calls run at once in one batch when no feature sets a limit, as DeepSeek Harness's native executor runs them. */
 export const MAX_PARALLEL = 10;
@@ -29,7 +31,7 @@ export async function apply(ctx, config) {
   const limit = Number.isInteger(config.maxParallel) && config.maxParallel >= 1 ? config.maxParallel : undefined;
   if (config.presentation === "ptc") {
     const { createPtcExecutor } = await import("../tools/code/executor.mjs");
-    ctx.tools.setExecutor(await createPtcExecutor(ctx, { surface, dynamic, maxParallel: limit ?? MAX_PARALLEL, limited: limit !== undefined, limits: config.ptcLimits }));
+    ctx.tools.setExecutor(withLateTools(ctx, await createPtcExecutor(ctx, { surface, dynamic, maxParallel: limit ?? MAX_PARALLEL, limited: limit !== undefined, limits: config.ptcLimits })));
     return;
   }
   const [{ projectToolSchema }, { ToolExecutionPipeline, executeToolBatch }] = await Promise.all([
@@ -43,7 +45,7 @@ export async function apply(ctx, config) {
       return from === undefined ? undefined : tools.executable(from, scope, toolSet);
     },
   });
-  ctx.tools.setExecutor({
+  ctx.tools.setExecutor(withLateTools(ctx, {
     describe(visible) {
       const current = withDynamic(surface, dynamic, visible);
       const list = offered(current, visible);
@@ -59,5 +61,5 @@ export async function apply(ctx, config) {
     execute(input) {
       return executeToolBatch(withParallelLimit(input, limit), pipeline, () => limit ?? MAX_PARALLEL);
     },
-  });
+  }));
 }

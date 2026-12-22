@@ -172,6 +172,7 @@ The runtime labels every request with headers naming the session, the turn, the 
 - **`health.mjs`**: reports the rows that loaded and the ones that did not.
 - **`live.mjs`**: the `stream` and `agent` messages the host turns into events, and the host's `steer`, `stop`, `interrupt`, and `agents`.
 - **`tool-surface.mjs`** and **`surface.mjs`**: the tool executor of each agent's preset. It decides which tools the model sees, under which name and description, and maps each call back to the plugin that runs it. Tool plugins register what they register; the surface shows the agent only the tools its definition lists.
+- **`late-tools.mjs`**: decides an agent's tools again for a request that follows a compaction, so a tool that a compaction makes available comes in that request and not one later.
 - **`lead.mjs`**: puts the node's root agent on its preset, and again on resume.
 - **`headers.mjs`**: labels model requests for the gateway.
 - **`shown-files.mjs`**: the one shape of a `show` event of files, which every tool that shows files builds with it.

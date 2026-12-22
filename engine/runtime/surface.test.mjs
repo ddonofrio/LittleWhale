@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boundDefinitions, DEFERS, LOADED, offered, registeredName, sameDefinitions, withDynamic, withParallelLimit } from "./surface.mjs";
+import { boundDefinitions, declarationsOf, DEFERS, LOADED, offered, registeredName, sameDefinitions, withDynamic, withParallelLimit } from "./surface.mjs";
 
 const registered = [{ name: "read" }, { name: "write" }, { name: "edit" }, { name: "dsh_question" }];
 
@@ -77,4 +77,11 @@ test("a visible surface tool that defers a prefix hides its tools until a loaded
   assert.deepEqual(Object.keys(loaded), ["mcp_tool_search", "mcp__a__one"]);
   // A deferring tool the agent was not given defers nothing.
   assert.deepEqual(Object.keys(withDynamic({}, dynamic, [search, { name: "mcp__a__one" }])), ["mcp__a__one"]);
+});
+
+test("an executor's schemas are declared by name, detached, with the fields the prompt registry gives", () => {
+  const schemas = [{ parameters: { type: "object" }, name: "write", description: "Writes." }, { name: "Read", description: "Reads.", parameters: {}, deferLoading: true, extra: 1 }];
+  const declared = declarationsOf(schemas);
+  assert.equal(JSON.stringify(declared), '[{"name":"Read","description":"Reads.","parameters":{},"deferLoading":true},{"name":"write","description":"Writes.","parameters":{"type":"object"}}]');
+  assert.notEqual(declared[1].parameters, schemas[0].parameters);
 });

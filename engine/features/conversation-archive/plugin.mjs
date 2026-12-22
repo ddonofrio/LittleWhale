@@ -57,13 +57,18 @@ export async function apply(ctx, config) {
   const optionsOf = agentOptions(ctx, config.table);
   /**
    * Per session id: its session, its message events by seq, the seqs that open a turn group (for turn numbers),
-   * whether anything was archived, the indexing in flight, whether a recall is due, and its transcript's path.
+   * the highest turn number an earlier process of the node archived,
+   * whether anything was archived (by an earlier process of the node too), whether a compaction ever removed turns,
+   * the indexing in flight, whether a recall is due, and its transcript's path.
    */
   const sessions = new Map();
   const stateOf = (session) => {
     const id = String(session.id);
     let state = sessions.get(id);
-    if (!state) sessions.set(id, (state = { session, events: new Map(), groupStarts: [], archived: false, indexing: Promise.resolve(), recallDue: false, transcript: null, documents: 0 }));
+    if (!state) {
+      const before = knowledge.documents(scopeOf(id));
+      sessions.set(id, (state = { session, events: new Map(), groupStarts: [], turnsBefore: before.reduce((most, document) => Math.max(most, document.ordinal ?? 0), 0), archived: before.length > 0, compacted: false, indexing: Promise.resolve(), recallDue: false, transcript: null, documents: 0 }));
+    }
     state.session = session;
     return state;
   };
@@ -76,6 +81,13 @@ export async function apply(ctx, config) {
     }
   };
   const searchableFor = (agent) => Boolean(agent) && optionsOf(agent).conversationArchive === "searchable";
+
+  /** Whether a compaction has ever removed turns from an agent's conversation; once true, it stays so. */
+  function compactedFor(agent) {
+    const state = stateOf(agent.session);
+    state.compacted ||= state.archived || wasCut(agent.session.deriveMessages());
+    return state.compacted;
+  }
 
   /** The agent's name in the definition, from its preset, for its transcript's file. */
   function agentName(agent) {
@@ -95,11 +107,11 @@ export async function apply(ctx, config) {
     return path;
   }
 
-  /** The turn number of a seq: how many turn groups opened up to it. */
+  /** The turn number of a seq: how many turn groups opened up to it, after those archived before a restart. */
   const turnOf = (state, seq) => {
     let count = 0;
     for (const start of state.groupStarts) if (start <= seq) count += 1;
-    return Math.max(1, count);
+    return state.turnsBefore + Math.max(1, count);
   };
 
   /** Archive the messages a replacement shadowed, one document per turn group. */
@@ -220,7 +232,7 @@ export async function apply(ctx, config) {
   async function searchText(agent, query, requested, signal) {
     const state = stateOf(agent.session);
     await state.indexing;
-    if (!state.archived) return wasCut(agent.session.deriveMessages()) ? NO_ARCHIVE : NOTHING_REMOVED;
+    if (!state.archived) return compactedFor(agent) ? NO_ARCHIVE : NOTHING_REMOVED;
     const room = await roomOf(agent);
     let k = searchTopK(requested, room);
     if (k <= 0) return NO_ROOM;
@@ -311,6 +323,8 @@ export async function apply(ctx, config) {
   ctx.provide("littlewhaleArchive", {
     /** Whether an agent's dropped turns are archived and can be searched. */
     searchable: (agent) => searchableFor(agent),
+    /** Whether an agent's dropped turns can be searched and there are any: a compaction has removed some. */
+    compacted: (agent) => searchableFor(agent) && compactedFor(agent),
     /** The path of an agent's transcript, or null when it keeps none. */
     transcriptPath: (agent) => (agent && searchableFor(agent) && optionsOf(agent).transcriptFile ? transcriptOf(agent) : null),
     /** How the dropped turns are searched, for a compaction's notes. */

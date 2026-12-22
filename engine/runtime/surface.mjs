@@ -112,6 +112,19 @@ export function sameDefinitions(a, b) {
 }
 
 /**
+ * An executor's schemas as DeepSeek Harness's prompt registry declares them to a model (system-prompt/src/index.ts
+ * `assemble`): the same fields in the same order, detached, sorted by name. A list made here and one made there of the
+ * same tools are equal, so the session's log records no change between them.
+ * @param {readonly { name: string, description: string, parameters: object, deferLoading?: boolean }[]} schemas
+ * @returns {{ name: string, description: string, parameters: object, deferLoading?: true }[]}
+ */
+export function declarationsOf(schemas) {
+  return schemas
+    .map(({ name, description, parameters, deferLoading }) => ({ name, description, parameters: structuredClone(parameters), ...(deferLoading === true ? { deferLoading } : {}) }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/**
  * A tool batch with the agent's own limit on calls running at once. The agent loop passes the root's limit with
  * every batch, and DeepSeek Harness's scheduler prefers it to the executor's, so the agent's limit replaces it.
  * @template {{ maxParallelToolCalls?: number }} T

@@ -51,7 +51,7 @@ Class notes: `path` and `conversation` are parameter groups; `dense` is a search
 
 The index is a file in the node's folder (`knowledge.sqlite`). Before each files search the environment is scanned: a new or changed file (size or modification time) is read and cut again, a removed one dropped. Passages without a vector of the service's model are embedded, 256 a job in batches of 32, each request tried up to three times on 408, 429, and 5xx answers, 120 seconds each; a passage still without one is found by words. A search fuses the two rankings, each at least as long as `top_k`, and keeps each hit's exact similarity. Embeddings go through `littlewhaleServices` (`POST /embeddings`, the gateway adding the key), with the service's `dimensions` setting when it has one.
 
-An agent given `knowledge_search` only for its conversation (by the conversation-archive feature) gets a copy whose description and parameters name only the conversation. It has it from its first request, and until a compaction removes something a search says that there is nothing to look for yet.
+An agent given `knowledge_search` only for its conversation (by the conversation-archive feature) gets a copy whose description and parameters name only the conversation. It is registered with a `when` that offers it from the agent's first compaction on; before that there is nothing to search.
 
 ## What it took from which project
 

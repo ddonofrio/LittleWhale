@@ -3,8 +3,8 @@
 // index of the environment up to date first, then searches it; a conversation search is the conversation-archive
 // feature's (`littlewhaleArchive`), which knows the agent's archive and the room its context has left. Given only
 // the conversation scope (`scopes`), as the conversation-archive feature mounts it for an agent that does not list
-// the tool, knowledge_search is there from the agent's first request too, and stays: a tool that came with the first
-// compaction would change the offered tools in the middle of a turn, and with them the prompt the provider keeps.
+// the tool, knowledge_search is offered from the agent's first compaction on, in the very request that follows it
+// (runtime/late-tools.mjs), and stays: before it there is nothing to search, and that request is read anew anyway.
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { importDsh } from "../../runtime/dsh.mjs";
@@ -57,6 +57,7 @@ export async function apply(ctx, config) {
   }
 
   if (config.tools.includes("knowledge_search")) {
+    const onlyConversation = scopes.length === 1 && scopes[0] === "conversation";
     ctx.tools.register(
       defineTool({
         name: "knowledge_search",
@@ -75,6 +76,7 @@ export async function apply(ctx, config) {
           return await archive.searchText(exec.agent, query, args?.top_k, exec.signal);
         },
       }),
+      onlyConversation ? { when: ({ agent }) => Boolean(ctx.get("littlewhaleArchive")?.compacted(agent)) } : {},
     );
   }
 

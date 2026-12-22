@@ -26,10 +26,13 @@ export const NO_CHUNKS = "No matching chunks were found in the knowledge base.";
 /** Sent when a conversation search finds nothing (Unsloth Studio `_search_conversation`). */
 export const NO_TURNS = "No earlier turns of this conversation matched that query.";
 
-/** Sent when a conversation search runs before a compaction removed anything: there is nothing to look for elsewhere. */
+/**
+ * Sent when a conversation search runs before a compaction removed anything. Only an agent whose definition lists
+ * knowledge_search can meet it: one given the tool for its conversation has it from its first compaction on.
+ */
 export const NOTHING_REMOVED = "There is no earlier conversation to search yet: no turn has been removed from your context, so the whole conversation is still in front of you.";
 
-/** Sent when turns were removed but none of them was archived, as before a node restarted (Unsloth Studio). */
+/** Sent when turns were removed but none of them was archived, as in a conversation branched from a compacted one (Unsloth Studio). */
 export const NO_ARCHIVE = "There is no earlier conversation to search.";
 
 /** Sent when a conversation search finds no room in the context for even one passage (Unsloth Studio). */
