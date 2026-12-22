@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chunkMessages, failureKind, foldChunks, frameSummary, kiloChunkSize, kiloNeedsChunks, kiloSerialize, stripThink, summaryCap, summaryFirstChunkTimeout, summaryTimeout, summaryWatchdog, unslothTranscript } from "./rules.mjs";
+import { chunkMessages, failureKind, foldChunks, frameSummary, kiloChunkSize, kiloNeedsChunks, kiloSerialize, stripThink, summaryCap, summaryFirstChunkTimeout, summaryTimeout, summaryWatchdog, turnSpan, unslothTranscript } from "./rules.mjs";
+import { isTurnStart } from "../compaction-strategy/surface.mjs";
 import { applyAck } from "./transforms.mjs";
 import { summaryRoute } from "./feature.mjs";
 import { UNSLOTH_ACK, UNSLOTH_HEADER } from "./texts.mjs";
@@ -110,4 +111,14 @@ test("a summary call times out without a first chunk, after 120 s without a chun
   for (let step = 0; step < 4; step += 1) { run(now + 60_000); steady.chunk(); }
   assert.deepEqual(total, ["total"]);
   assert.equal(failureKind(Object.assign(new Error("x"), { code: "SUMMARY_TIMEOUT" })), "timeout");
+});
+
+test("a turn in progress is spanned to its last balanced cut, with the message that opened it, once work followed it", () => {
+  const items = (messages) => messages.map((message, seq) => ({ seq, message }));
+  const span = (list) => turnSpan(list, { from: 1, startsTurn: isTurnStart });
+  const system = { role: "system", content: [] };
+  assert.deepEqual(span(items([system, user("do it"), call("c1"), result("c1", "z"), call("c2")])), { opening: 1, end: 4 });
+  assert.equal(span(items([system, user("do it")])), null);
+  assert.equal(span(items([system, call("c1"), result("c1", "z")])), null, "nothing opened it");
+  assert.deepEqual(span([...items([system, user("do it"), call("c1"), result("c1", "z")]), { seq: null, message: user("and that") }]), { opening: 1, end: 4 });
 });

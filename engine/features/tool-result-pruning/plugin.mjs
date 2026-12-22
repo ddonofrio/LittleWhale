@@ -8,6 +8,7 @@
 // trigger of its own besides the turn's end.
 import { importDsh } from "../../runtime/dsh.mjs";
 import { agentOptions } from "../token-budget/agents.mjs";
+import { turnStartOf } from "../compaction-strategy/surface.mjs";
 import { rewriteNodes } from "../compaction-strategy/transaction.mjs";
 import { planClearOld, planHeadTail, prunesAt } from "./rules.mjs";
 
@@ -70,7 +71,7 @@ export async function apply(ctx, config) {
         rewrites = planHeadTail(items, limits);
         detail = limits;
       } else {
-        const plan = planClearOld(items, { protectTokens: options.pruneProtectTokens, minFreed: options.pruneMinFreedTokens });
+        const plan = planClearOld(items, { protectTokens: options.pruneProtectTokens, minFreed: options.pruneMinFreedTokens, startsTurn: turnStartOf(agent) });
         rewrites = plan.rewrites;
         detail = { protectTokens: options.pruneProtectTokens, minFreed: options.pruneMinFreedTokens, prunable: plan.total };
       }

@@ -115,10 +115,10 @@ export function planHeadTail(items, limits) {
  * result already cleared, passes over protected tools and failed calls, keeps the newest `protectTokens` of tool
  * output, and takes the rest, but only when they add up to more than `minFreed` tokens.
  * @param {{ seq: number, event: object | null, message: object | null, tokens: number }[]} items
- * @param {{ protectTokens: number, minFreed: number, protectedTools?: string[] }} limits
+ * @param {{ protectTokens: number, minFreed: number, protectedTools?: string[], startsTurn?: (message: object) => boolean }} limits  `startsTurn`: turnStartOf the agent
  * @returns {{ rewrites: { item: object, content: object[] }[], freed: number, total: number }}
  */
-export function planClearOld(items, { protectTokens, minFreed, protectedTools = PROTECTED_TOOLS }) {
+export function planClearOld(items, { protectTokens, minFreed, protectedTools = PROTECTED_TOOLS, startsTurn = isTurnStart }) {
   const names = toolNames(items);
   let turns = 0;
   let total = 0;
@@ -126,7 +126,7 @@ export function planClearOld(items, { protectTokens, minFreed, protectedTools = 
   const chosen = [];
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
-    if (isTurnStart(item.message)) turns += 1;
+    if (startsTurn(item.message)) turns += 1;
     if (turns < RECENT_TURNS) continue;
     if (isSummary(item.message)) break;
     if (!prunable(item) || item.message.isError) continue;

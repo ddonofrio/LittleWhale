@@ -8,12 +8,13 @@
 import { randomUUID } from "node:crypto";
 import { importDsh } from "../../runtime/dsh.mjs";
 import { agentOptions } from "../token-budget/agents.mjs";
-import { isDropMarker, isTurnStart, isSummary, roleOf, textOf } from "../compaction-strategy/surface.mjs";
+import { isDropMarker, isSummary, roleOf, runsOf, textOf, turnStartOf } from "../compaction-strategy/surface.mjs";
 import { replaceSpans, shadowPrice } from "../compaction-strategy/transaction.mjs";
+import { keptText } from "../instruction-pins/rules.mjs";
 import { tailStart } from "../verbatim-tail/rules.mjs";
 import {
   chunkMessages, failureKind, foldChunks, frameSummary, KILO_CONCURRENCY, KILO_CHUNK_OUTPUT, KILO_DEPTH, kiloChunkSize, kiloNeedsChunks, kiloSerialize,
-  stripThink, summaryCap, summaryFirstChunkTimeout, summaryTimeout, summaryWatchdog, timeoutText, unslothTranscript,
+  stripThink, summaryCap, summaryFirstChunkTimeout, summaryTimeout, summaryWatchdog, timeoutText, turnSpan, unslothTranscript,
 } from "./rules.mjs";
 import {
   DSH_CLOSE_TAG, DSH_INSTRUCTION, DSH_OPEN_TAG, DSH_PREAMBLE, KILO_EMPTY_SUMMARY, KILO_SYSTEM, KILO_TRUNCATED_SUMMARY, kiloChunkPrompt, kiloPartials, kiloPrompt,
@@ -279,11 +280,12 @@ export async function apply(ctx, config) {
     const options = optionsOf(agent);
     const session = agent.session;
     const { items } = job;
+    const startsTurn = turnStartOf(agent);
     let from = 0;
     while (from < items.length && roleOf(items[from].message) === "system") from += 1;
     const tail = ctx.get("littlewhaleTail");
     const tailOf = (tailZero) =>
-      tail ? tail.start(agent, { items, from, limits: job.limits, tailZero }) : { start: tailStart({ items, from, target: 0, tailTurns: null, cut: "turnStart", tailZero }), target: 0 };
+      tail ? tail.start(agent, { items, from, limits: job.limits, tailZero }) : { start: tailStart({ items, from, target: 0, tailTurns: null, cut: "turnStart", tailZero, startsTurn }), target: 0 };
     const useful = (end) => items.slice(from, end).some((item) => item.message && !isSummary(item.message) && !isDropMarker(item.message) && item.seq !== null);
     let tailZero = Boolean(job.tailZero);
     let picked = tailOf(tailZero);
@@ -291,6 +293,16 @@ export async function apply(ctx, config) {
     if (!useful(picked.start) && !tailZero) {
       tailZero = true;
       picked = tailOf(true);
+    }
+    // The turn in progress fills the prompt by itself: its work is summarized too, and the message that opened it is
+    // kept word for word, after the summary.
+    let opening = null;
+    if (!useful(picked.start)) {
+      const inTurn = turnSpan(items, { from, startsTurn });
+      if (inTurn) {
+        opening = items[inTurn.opening];
+        picked = { ...picked, start: inTurn.end };
+      }
     }
     const end = picked.start;
     if (!useful(end)) return { changed: false, after: job.measured, detail: { nothing: true } };
@@ -330,9 +342,11 @@ export async function apply(ctx, config) {
         // The bracket ends with the summary's failure, since it holds no summary; the drop is priced outside it.
         ended = true;
         session.append("compaction/end", { ...lifecycle, error: outcome.error ? `The summary failed, so the span was dropped: ${outcome.error?.message ?? outcome.error}` : "The summary model is blocked, so the span was dropped." });
-        const turns = spanItems.filter((item) => isTurnStart(item.message)).length;
+        const turns = spanItems.filter((item) => item !== opening && startsTurn(item.message)).length;
         const text = ctx.get("littlewhaleRollingDrop")?.notice?.(agent, turns) ?? null;
-        replaceSpans(dsh, session, { turn: job.turn ?? 0, step: job.step ?? 0, open: job.open, spans: [{ items: spanItems, text, data: { strategy: "summary-evict", turns } }] });
+        const dropped = runsOf(spanItems.flatMap((item, index) => (item === opening ? [] : [index])));
+        const spans = dropped.map((run, index) => ({ items: run.map((at) => spanItems[at]), text: index === dropped.length - 1 ? text : null, data: { strategy: "summary-evict", turns } }));
+        replaceSpans(dsh, session, { turn: job.turn ?? 0, step: job.step ?? 0, open: job.open, spans });
         return { changed: true, detail: { style, evicted: true, ...tailDetail } };
       }
       const summaryEvent = session.append("compaction/summary", {
@@ -347,8 +361,8 @@ export async function apply(ctx, config) {
         ...(cap ? { maxTokens: cap } : {}),
         ...(outcome.usage ? { usage: outcome.usage } : {}),
       });
-      // What the instruction-pins feature keeps word for word from the span follows the summary (its `kept`).
-      const kept = ctx.get("littlewhalePins")?.kept?.(agent, spanItems) ?? "";
+      // The pinned instructions of the span, and the message that opened the turn in progress, follow the summary.
+      const kept = keptText(spanItems.map((item) => (item === opening ? { ...item, protected: true } : item)), startsTurn);
       session.append("user/message", createUserMessage({ content: frameSummary(style, `${outcome.text}${kept}`), source: compactCheckpointSource(compactionId) }), {
         surfaceOp: { op: "replace", startSeq: seqs[0], endSeq: seqs.at(-1) },
         sourceEventSeqs: [startEvent.seq, summaryEvent.seq, ...seqs],

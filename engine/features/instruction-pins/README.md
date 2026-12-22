@@ -16,7 +16,7 @@ Behaviors: `survives-rolling-drop`, `never-clipped`, `kept-in-summary`, `continu
 
 ## How it works
 
-[plugin.mjs](plugin.mjs), at the root, provides `littlewhalePins`: `protects(agent, seq, { budget, entering })`, which compaction-strategy asks for every node it reads, so the node is marked protected (a drop keeps its group, middle-out neither drops nor clips it), and `kept(agent, span)`, which summary-compaction appends to a summary. Pins are worked out from the surface each time ([rules.mjs](rules.mjs) `pinnedSeqs`), cached until the surface changes; when a new turn's message is about to enter, every turn on the surface is an earlier one. No record is written.
+[plugin.mjs](plugin.mjs), at the root, provides `littlewhalePins`: `protects(agent, seq, { budget, entering })`, which compaction-strategy asks for every node it reads, so the node is marked protected (a drop keeps its group, middle-out neither drops nor clips it). summary-compaction appends the pinned instructions of the span it summarizes, word for word ([rules.mjs](rules.mjs) `keptText`). Pins are worked out from the surface each time ([rules.mjs](rules.mjs) `pinnedSeqs`), cached until the surface changes; when a new turn's message is about to enter, every turn on the surface is an earlier one. No record is written.
 
 ## What it took from which project
 

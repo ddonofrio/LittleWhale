@@ -6,7 +6,7 @@
 // assistant text between two user messages the drop left touching (transforms.mjs).
 import { importDsh } from "../../runtime/dsh.mjs";
 import { agentOptions } from "../token-budget/agents.mjs";
-import { isDropMarker, isTurnStart, roleOf, runsOf } from "../compaction-strategy/surface.mjs";
+import { isDropMarker, roleOf, runsOf, turnStartOf } from "../compaction-strategy/surface.mjs";
 import { replaceSpans } from "../compaction-strategy/transaction.mjs";
 import { dropNoticeText, OMITTED_TOOL_EXCHANGE, planDrop, RECALL_RESERVE, trimTarget } from "./rules.mjs";
 import { FIELD } from "./transforms.mjs";
@@ -65,12 +65,13 @@ export async function apply(ctx, config) {
   function run(agent, job) {
     const options = optionsOf(agent);
     const canSearch = searchable(agent);
+    const startsTurn = turnStartOf(agent);
     const target = job.target ?? trimTarget({ threshold: job.threshold, headroomPercent: options.headroomPercent, recallReserve: canSearch ? RECALL_RESERVE : 0 });
-    const plan = planDrop({ items: job.items, current: job.measured, target, minBite: options.headroomPercent > 0 });
+    const plan = planDrop({ items: job.items, current: job.measured, target, minBite: options.headroomPercent > 0, startsTurn });
     if (!plan.drop.length) return { changed: false, after: job.measured, nothingToDrop: true, detail: { target, nothingToDrop: true } };
     const spans = runsOf(plan.drop).map((run) => {
       const items = run.map((at) => job.items[at]);
-      const turns = items.reduce((count, item) => count + (isDropMarker(item.message) ? (item.message.source?.turns ?? 0) : isTurnStart(item.message) ? 1 : 0), 0);
+      const turns = items.reduce((count, item) => count + (isDropMarker(item.message) ? (item.message.source?.turns ?? 0) : startsTurn(item.message) ? 1 : 0), 0);
       return { items, turns, text: options.dropNotice ? dropNoticeText(Math.max(1, turns), canSearch) : null, data: { strategy: "rolling", turns } };
     });
     replaceSpans(dsh, agent.session, { turn: job.turn ?? 0, step: job.step, open: job.open, spans });

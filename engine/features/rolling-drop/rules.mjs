@@ -41,12 +41,12 @@ export function trimTarget({ threshold, headroomPercent, recallReserve = 0 }) {
 
 /**
  * Which items to drop: whole eviction units, oldest first, pass after pass, until the prompt is at most `target`.
- * @param {{ items: { seq: number | null, message: object | null, tokens: number, protected?: boolean }[], current: number, target: number, minBite: boolean }} input
+ * @param {{ items: { seq: number | null, message: object | null, tokens: number, protected?: boolean }[], current: number, target: number, minBite: boolean, startsTurn?: (message: object) => boolean }} input  `startsTurn`: turnStartOf the agent
  * @returns {{ drop: number[], after: number, turns: number }}  item indexes, the tokens left, and how many user turns went
  */
-export function planDrop({ items, current, target, minBite }) {
+export function planDrop({ items, current, target, minBite, startsTurn = isTurnStart }) {
   const groups = groupTurns(items);
-  const held = protectedGroups(items, groups);
+  const held = protectedGroups(items, groups, startsTurn);
   const units = evictionUnits(items, groups, held).filter((unit) => unit.every((group) => groups[group].every((at) => items[at].seq !== null && items[at].seq !== undefined)));
   const dropped = new Set();
   let left = current;
@@ -65,6 +65,6 @@ export function planDrop({ items, current, target, minBite }) {
     if (!bit) break;
   }
   const drop = [...dropped].flatMap((unit) => unit.flatMap((group) => groups[group]));
-  const turns = drop.reduce((count, at) => count + (isTurnStart(items[at].message) ? 1 : 0) + (isDropMarker(items[at].message) ? (items[at].message.source?.turns ?? 0) : 0), 0);
+  const turns = drop.reduce((count, at) => count + (startsTurn(items[at].message) ? 1 : 0) + (isDropMarker(items[at].message) ? (items[at].message.source?.turns ?? 0) : 0), 0);
   return { drop: drop.sort((a, b) => a - b), after: left, turns };
 }

@@ -3,7 +3,7 @@ import { stepOpen } from "./transaction.mjs";
 import { test } from "node:test";
 import { CLIP_MARKER, clipMiddle, clipOrder, isLocalAddress, middleDrop, middleOutReplyCap, resolveStrategy } from "./rules.mjs";
 import { applyMiddleOut } from "./transforms.mjs";
-import { balancedCuts, evictionUnits, groupTurns, isTurnStart, protectedGroups, runsOf } from "./surface.mjs";
+import { balancedCuts, evictionUnits, groupTurns, isTurnStart, protectedGroups, runsOf, turnStartOf } from "./surface.mjs";
 
 const user = (text, source = { kind: "user" }) => ({ role: "user", content: [{ type: "text", text }], source });
 const assistant = (text, calls = []) => ({ role: "assistant", content: [{ type: "text", text }, ...calls.map((id) => ({ type: "tool-call", id, name: "read", arguments: "{}" }))] });
@@ -64,6 +64,18 @@ test("a turn starts with a message the user wrote, not the runtime's reminder or
   assert.equal(isTurnStart(user("<system-reminder>", { kind: "runtime-context" })), false);
   assert.equal(isTurnStart(user("note", { kind: "littlewhale-x", form: "notice" })), false);
   assert.equal(isTurnStart(assistant("a")), false);
+});
+
+test("a turn of a subagent starts with a message of the agent that launched it too, and of no other agent", () => {
+  const from = (senderSessionId) => user("Agent lead sent a message: do it", { kind: "agent-message", form: "relay", senderSessionId });
+  const child = turnStartOf({ session: { header: { parentSession: "p" } } });
+  assert.equal(child(from("p")), true);
+  assert.equal(child(from("its-own-child")), false);
+  assert.equal(child(user("hi")), true);
+  assert.equal(child(user("note", { kind: "subagent-settled", form: "notice", senderSessionId: "p" })), false);
+  const lead = turnStartOf({ session: { header: {} } });
+  assert.equal(lead(from("c")), false);
+  assert.equal(lead(user("hi", { kind: "littlewhale-user" })), true, "the engine's own way to hand on the user's words");
 });
 
 test("cuts are balanced only where no tool call waits for its result", () => {

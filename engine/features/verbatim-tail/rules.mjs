@@ -23,16 +23,14 @@ export function retainTarget(limits, options, thresholdPercent = null) {
   return Math.min(Math.max(share, options.retainMinTokens), options.retainMaxTokens ?? Infinity);
 }
 
-/** Whether an item is a user message a person or agent wrote (not a summary or a drop's notice). */
-const isUserTurn = (item) => isTurnStart(item.message);
-
 /**
  * Where the tail starts, as an item index: everything from `from` up to it is summarized.
- * @param {{ items: { seq: number | null, message: object | null, tokens: number }[], from: number, target: number, tailTurns: number | null, cut: string, tailZero?: boolean }} input
- *   `tailZero`: keep only the current user message (an overflow)
+ * @param {{ items: { seq: number | null, message: object | null, tokens: number }[], from: number, target: number, tailTurns: number | null, cut: string, tailZero?: boolean, startsTurn?: (message: object) => boolean }} input
+ *   `tailZero`: keep only the current user message (an overflow); `startsTurn`: turnStartOf the agent
  * @returns {number}
  */
-export function tailStart({ items, from, target, tailTurns, cut, tailZero = false }) {
+export function tailStart({ items, from, target, tailTurns, cut, tailZero = false, startsTurn = isTurnStart }) {
+  const isUserTurn = (item) => startsTurn(item.message);
   const end = items.length;
   const firstEntering = items.findIndex((item) => item.seq === null || item.seq === undefined);
   const surfaceEnd = firstEntering < 0 ? end : firstEntering;

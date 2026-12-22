@@ -162,6 +162,8 @@ Compaction strategies:
 | **Clip the middle** | Keeps the start and the end of the conversation and clips the middle | |
 | **By provider** | Chooses the strategy by where the model runs | Unsloth Studio |
 
+The message an agent is working on is kept: your newest message for the agent you speak to, and, for a subagent, what it was launched or continued to do. Two settings may shorten it: **Clip the middle** cuts a very long message, and a **Summary** whose kept part may start at any message or inside a turn (**Verbatim tail**, the DeepSeek Harness and Kilo Code presets) may retell it.
+
 ### Prompt
 
 | Feature | Controls |

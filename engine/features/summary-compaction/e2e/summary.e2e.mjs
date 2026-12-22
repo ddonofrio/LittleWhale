@@ -257,3 +257,16 @@ test("a model blocked under evict stays blocked when a restarted node continues 
   assert.ok(compactions(h).filter((record) => record.changed).length > evictions, "the continued session compacted again");
   assert.equal(summaryRequests(h).length, calls, "without a summary call");
 });
+
+for (const [name, route, options_] of [["summarized", summaryRoute(), {}], ["dropped when its summary fails", summaryRoute(say("")), { summaryFailure: "evict" }]]) {
+  test(`a turn in progress that fills the prompt by itself has its work ${name}, and keeps the message that opened it`, async (t) => {
+    covers(t, "summary-compaction#turn-in-progress");
+    const files = Object.fromEntries([..."abcdefghijklmnopqr"].map((word) => [`${word}.txt`, `${word} ${"y".repeat(400)}`]));
+    const asked = "Read every text, and tell me which one is about kerbs.";
+    const h = await harness(t, { features: FEATURES, agents: [smallAgent({ tools: ["read"] })], options: options(options_), routes: [route], files, script: [...Object.keys(files).map((path) => call("read", { file_path: path })), say("None.")] });
+    assert.equal((await h.send(asked)).text, "None.");
+    assert.ok(compactions(h).filter((record) => record.changed).length >= 2, "compacted more than once");
+    for (const request of agentRequests(h)) assert.equal(allText(request).split(asked).length, 2, "the message is there, once");
+    assert.ok(!allText(agentRequests(h).at(-1)).includes("a yyy"), "the first text made room");
+  });
+}

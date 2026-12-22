@@ -22,13 +22,31 @@ export const callsTools = (message) => roleOf(message) === "assistant" && (messa
 /** Whether a message is a marker a drop left. */
 export const isDropMarker = (message) => message?.source?.kind === DROP_SOURCE;
 
-/** Whether a message is a summary that replaced a span. */
-/**
- * Whether a message opens a turn: a user message the user wrote. The runtime's own user messages (its
- * `runtime-context` reminder), harness notices, summaries, and drop markers do not.
- */
-export const isTurnStart = (message) => roleOf(message) === "user" && (!message.source || message.source.kind === "user");
+/** The source kinds of a message the user wrote: DeepSeek Harness's, and the engine's own for one its client sends to an agent. */
+const USER_SOURCES = ["user", "littlewhale-user"];
 
+/**
+ * Whether a message opens a turn of an agent the user speaks to: a user message the user wrote. The runtime's own user
+ * messages (its `runtime-context` reminder), harness notices, summaries, and drop markers do not. For any agent,
+ * `turnStartOf` is the rule.
+ */
+export const isTurnStart = (message) => roleOf(message) === "user" && (!message.source || USER_SOURCES.includes(message.source.kind));
+
+/**
+ * What opens a turn of an agent: a message of the one it works for. That is the user, and, for a subagent, also the
+ * agent that launched it, whose messages are its launch prompt, each continuation, and what it is told meanwhile. A
+ * message of any other agent, a collaborator's to the one that launched it included, is something the agent reads
+ * while it works and opens none.
+ * @param {{ session?: { header?: { parentSession?: string } } }} agent
+ * @returns {(message: object) => boolean}
+ */
+export function turnStartOf(agent) {
+  const parent = agent?.session?.header?.parentSession;
+  if (parent === undefined || parent === null) return isTurnStart;
+  return (message) => isTurnStart(message) || (roleOf(message) === "user" && message.source?.kind === "agent-message" && String(message.source.senderSessionId) === String(parent));
+}
+
+/** Whether a message is a summary that replaced a span. */
 export const isSummary = (message) => roleOf(message) === "user" && message?.source?.kind === CHECKPOINT_SOURCE;
 
 /**
@@ -84,12 +102,13 @@ export function groupTurns(items) {
  * user message, the last group, and any group holding a protected item.
  * @param {{ message: object | null, protected?: boolean }[]} items
  * @param {number[][]} groups
+ * @param {(message: object) => boolean} [startsTurn]  turnStartOf the agent
  * @returns {Set<number>}
  */
-export function protectedGroups(items, groups) {
+export function protectedGroups(items, groups, startsTurn = isTurnStart) {
   let newestUser = -1;
   for (let index = groups.length - 1; index >= 0 && newestUser < 0; index -= 1) {
-    if (groups[index].some((at) => isTurnStart(items[at].message))) newestUser = index;
+    if (groups[index].some((at) => startsTurn(items[at].message))) newestUser = index;
   }
   const held = new Set();
   groups.forEach((group, index) => {

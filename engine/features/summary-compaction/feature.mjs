@@ -126,6 +126,7 @@ export default {
     { id: "deepseek-prefix", text: "In the deepseek style the summary request replays the conversation's messages before the directive.", on: "scripted" },
     { id: "transcript-caps", text: "In the kilo and unsloth styles the summary request holds one rendered transcript, a 5000-character tool result cut by the style's cap.", on: "scripted" },
     { id: "unsloth-ack", text: "In the unsloth style the model sees a user message starting [Conversation summary], then the acknowledgement, then the tail.", on: "scripted" },
+    { id: "turn-in-progress", text: "When the turn in progress fills the prompt by itself, its work is summarized and the message that opened it follows the summary word for word, also after later summaries.", on: "scripted" },
     { id: "span-boundaries", text: "The summary never holds node 0, and the span never splits a tool call from its result.", on: "scripted" },
     { id: "summary-model", text: "With summaryModel set, the summary is written by that model and recorded with it.", on: "scripted" },
     { id: "chunking", text: "mapReduce summarizes a long span in several calls, at most three at once; fold calls one after another, each carrying the summary so far.", on: "scripted" },

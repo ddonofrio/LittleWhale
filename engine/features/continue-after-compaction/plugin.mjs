@@ -4,7 +4,7 @@
 // instead of answering the summary. An overflow's re-send keeps the user's message last, so it never needs one.
 import { importDsh } from "../../runtime/dsh.mjs";
 import { agentOptions } from "../token-budget/agents.mjs";
-import { isDropMarker, isSummary, roleOf } from "../compaction-strategy/surface.mjs";
+import { isDropMarker, isSummary, roleOf, turnStartOf } from "../compaction-strategy/surface.mjs";
 import { CONTINUE_TEXT, needsContinue } from "./rules.mjs";
 
 /** Cordis plugin name. */
@@ -40,7 +40,7 @@ export async function apply(ctx, config) {
     const messages = payload.agent.session.deriveMessages();
     const last = messages.at(-1) ?? null;
     const ending = { role: roleOf(last), marker: isSummary(last) || isDropMarker(last) || last === null };
-    if (!needsContinue({ entering: decision.messages, ending })) return decision;
+    if (!needsContinue({ entering: decision.messages, ending, startsTurn: turnStartOf(payload.agent) })) return decision;
     return { ...decision, messages: [...decision.messages, createUserMessage({ content: [{ type: "text", text: CONTINUE_TEXT }], source: SOURCE })] };
   });
   ctx.on("session/disposed", (session) => compacted.delete(String(session?.id)));

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isSubstantive, KEPT_HEADING, keptText, pinCeiling, pinnedSeqs } from "./rules.mjs";
+import { turnStartOf } from "../compaction-strategy/surface.mjs";
 
 const user = (seq, text, content) => ({ seq, message: { role: "user", source: { kind: "user" }, content: content ?? [{ type: "text", text }] } });
 const reply = (seq, text) => ({ seq, message: { role: "assistant", content: [{ type: "text", text }] } });
@@ -43,4 +44,13 @@ test("a summary keeps the pinned instructions of its span under the heading", ()
 test("a summary that merges an earlier one keeps what that one kept", () => {
   const earlier = { seq: 1, message: { role: "user", source: { kind: "compact-checkpoint" }, content: [{ type: "text", text: `Summary.\n\n${KEPT_HEADING}\n${long("old")}` }] } };
   assert.equal(keptText([earlier, { ...user(2, long("new")), protected: true }]), `\n\n${KEPT_HEADING}\n${long("old")}\n\n${long("new")}`);
+});
+
+test("a subagent's earlier prompts are pinned as a user's are, with the rule for its turns", () => {
+  const from = (seq, text) => ({ seq, message: { role: "user", source: { kind: "agent-message", senderSessionId: "p" }, content: [{ type: "text", text }] } });
+  const startsTurn = turnStartOf({ session: { header: { parentSession: "p" } } });
+  const items = [from(1, long("brief")), reply(2, "ok"), from(3, long("more")), reply(4, "ok")];
+  assert.deepEqual([...pinnedSeqs(items, { count: 2, ceiling: 1000, price, startsTurn })], [1]);
+  assert.deepEqual([...pinnedSeqs(items, { count: 2, ceiling: 1000, price })], [], "to another agent they are no instruction");
+  assert.equal(keptText([{ ...items[0], protected: true }], startsTurn), `\n\n${KEPT_HEADING}\n${long("brief")}`);
 });

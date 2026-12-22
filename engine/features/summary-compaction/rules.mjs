@@ -7,6 +7,7 @@
 // and packages/opencode/src/kilocode/session/compaction-chunks.ts (the chunk constants); and from Unsloth Studio
 // (AGPL-3.0, commit 2453070), studio/backend/core/inference/cloud_compaction.py (`render_transcript`,
 // `summary_chunks`, `summary_max_tokens`, the transcript caps, `<think>` stripping, and `collect_summary`'s time-outs).
+import { balancedCuts, roleOf } from "../compaction-strategy/surface.mjs";
 import { DSH_CLOSE_TAG, DSH_OPEN_TAG, DSH_PREAMBLE, UNSLOTH_HEADER } from "./texts.mjs";
 
 /** The styles, chunkings, and failure policies, in the order a form shows them. */
@@ -271,4 +272,20 @@ export function failureKind(error) {
   if (code === "EMPTY_SUMMARY") return "empty";
   if (/request entity too large|function_payload_too_large/i.test(String(error?.message ?? ""))) return "payload";
   return "error";
+}
+
+/**
+ * The span of a turn in progress that fills the prompt by itself: everything on the surface up to its last balanced
+ * cut, and the message that opened it, which is kept. Null when no work followed that message.
+ * @param {{ seq: number | null, message: object | null }[]} items
+ * @param {{ from: number, startsTurn: (message: object) => boolean }} input  `from`: the first item after the system prompt
+ * @returns {{ opening: number, end: number } | null}  item indexes
+ */
+export function turnSpan(items, { from, startsTurn }) {
+  const entering = items.findIndex((item) => item.seq === null || item.seq === undefined);
+  let end = entering < 0 ? items.length : entering;
+  const balanced = balancedCuts(items);
+  while (end > from && !balanced[end]) end -= 1;
+  const opening = items.slice(0, end).findLastIndex((item, index) => index >= from && startsTurn(item.message));
+  return opening >= 0 && items.slice(opening, end).some((item) => roleOf(item.message) === "assistant") ? { opening, end } : null;
 }

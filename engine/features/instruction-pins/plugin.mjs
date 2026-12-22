@@ -1,12 +1,11 @@
 // The instruction-pins feature's Cordis plugin, at the root. It provides `littlewhalePins`, which the compaction
 // features read: `protects(agent, seq, { budget, entering })` says whether a surface node is one of the agent's pinned
-// instructions, which no drop removes and middle-out never clips (compaction-strategy marks it protected), and
-// `kept(agent, span)` gives the text a summary of that span ends with, the pinned instructions inside it word for
-// word. An agent whose strategy is checkpoint has no pins: a checkpoint carries the user's instructions forward in
+// instructions, which no drop removes and middle-out never clips (compaction-strategy marks it protected), and which a
+// summary that takes it in ends with, word for word (rules.mjs `keptText`). An agent whose strategy is checkpoint has no pins: a checkpoint carries the user's instructions forward in
 // its own block. Pins are worked out from the surface each time they are asked for, so they need no record.
-import { isTurnStart } from "../compaction-strategy/surface.mjs";
+import { turnStartOf } from "../compaction-strategy/surface.mjs";
 import { agentOptions } from "../token-budget/agents.mjs";
-import { keptText, pinCeiling, pinnedSeqs } from "./rules.mjs";
+import { pinCeiling, pinnedSeqs } from "./rules.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-instruction-pins";
@@ -37,11 +36,12 @@ export function apply(ctx, config) {
     const nodes = budget.log.nodes(agent.session);
     if (!nodes?.length) return new Set();
     const ceiling = pinCeiling(context?.budget ?? null);
-    const newestEntering = (context?.entering ?? []).some((message) => isTurnStart(message));
+    const startsTurn = turnStartOf(agent);
+    const newestEntering = (context?.entering ?? []).some(startsTurn);
     const key = `${nodes.length}\n${nodes.at(-1).seq}\n${count}\n${ceiling}\n${newestEntering}`;
     const cached = cache.get(String(agent.id));
     if (cached?.key === key) return cached.seqs;
-    const seqs = pinnedSeqs(nodes, { count, ceiling, newestEntering, price: (messages) => budget.price(agent, messages) });
+    const seqs = pinnedSeqs(nodes, { count, ceiling, newestEntering, startsTurn, price: (messages) => budget.price(agent, messages) });
     cache.set(String(agent.id), { key, seqs });
     return seqs;
   }
@@ -54,7 +54,5 @@ export function apply(ctx, config) {
     pinned,
     /** Whether a surface node of an agent is a pinned instruction. */
     protects: (agent, seq, context) => pinned(agent, context).has(seq),
-    /** What a summary of `span` (items marked `protected`) ends with: its pinned instructions, word for word. */
-    kept: (agent, span) => (optionsOf(agent).pinnedInstructions ? keptText(span) : ""),
   });
 }

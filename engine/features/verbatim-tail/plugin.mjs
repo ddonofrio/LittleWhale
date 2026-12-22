@@ -1,6 +1,7 @@
 // The verbatim-tail feature's Cordis plugin, at the root. It provides `littlewhaleTail`, which the summary-compaction
 // feature asks where an agent's verbatim tail starts (rules.mjs `tailStart`), with the agent's own options.
 import { agentOptions } from "../token-budget/agents.mjs";
+import { turnStartOf } from "../compaction-strategy/surface.mjs";
 import { retainTarget, tailStart } from "./rules.mjs";
 
 /** Cordis plugin name. */
@@ -27,7 +28,7 @@ export function apply(ctx, config) {
       const options = optionsOf(agent);
       const thresholdPercent = ctx.get("littlewhaleCompactionTriggers")?.optionsOf(agent)?.thresholdPercent ?? null;
       const target = retainTarget(limits, options, thresholdPercent);
-      return { start: tailStart({ items, from, target, tailTurns: options.tailTurns, cut: options.tailCut, tailZero }), target };
+      return { start: tailStart({ items, from, target, tailTurns: options.tailTurns, cut: options.tailCut, tailZero, startsTurn: turnStartOf(agent) }), target };
     },
   });
 }

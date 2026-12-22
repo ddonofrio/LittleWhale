@@ -10,7 +10,7 @@
 // that placeholder instead of an error. Each offload is recorded as `plugin:littlewhale/media-in-context`.
 import { basename } from "node:path";
 import { importDsh } from "../../runtime/dsh.mjs";
-import { isTurnStart } from "../compaction-strategy/surface.mjs";
+import { turnStartOf } from "../compaction-strategy/surface.mjs";
 import { agentOptions } from "../token-budget/agents.mjs";
 import { imageNames, imagesBeforeNewestTurn, imagesOverCap, offloadTargets, textOnlyPlaceholder, textOnlyRefusal, toolImageCounts } from "./rules.mjs";
 import { NAMES_FIELD, PLACEMENT_FIELD } from "./transforms.mjs";
@@ -123,8 +123,9 @@ export async function apply(ctx, config) {
     afterCompaction(agent, input = {}) {
       if (!optionsOf(agent).stripImagesAfterCompaction) return { changed: false };
       const nodes = budget.log.nodes(agent.session);
-      const newestEntering = (input.entering ?? []).some((message) => isTurnStart(message));
-      return { changed: nodes ? offload(agent, imagesBeforeNewestTurn(nodes, { newestEntering }), "compaction") : false };
+      const startsTurn = turnStartOf(agent);
+      const newestEntering = (input.entering ?? []).some(startsTurn);
+      return { changed: nodes ? offload(agent, imagesBeforeNewestTurn(nodes, { newestEntering, startsTurn }), "compaction") : false };
     },
   });
 }

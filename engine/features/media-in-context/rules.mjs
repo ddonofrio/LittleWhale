@@ -119,12 +119,12 @@ export function imagesOverCap(items, { limit, entering = 0 }) {
  * The images older than the newest user turn: what a compaction strips. When a new turn's message is about to enter
  * (`newestEntering`), every image on the surface is older.
  * @param {{ seq: number, event: object | null, message: object | null }[]} items
- * @param {{ newestEntering?: boolean }} [input]
+ * @param {{ newestEntering?: boolean, startsTurn?: (message: object) => boolean }} [input]  `startsTurn`: turnStartOf the agent
  * @returns {{ seq: number, index: number }[]}
  */
-export function imagesBeforeNewestTurn(items, { newestEntering = false } = {}) {
+export function imagesBeforeNewestTurn(items, { newestEntering = false, startsTurn = isTurnStart } = {}) {
   if (newestEntering) return retainedImages(items);
-  const newest = items.findLastIndex((item) => isTurnStart(item.message));
+  const newest = items.findLastIndex((item) => startsTurn(item.message));
   return newest <= 0 ? [] : retainedImages(items.slice(0, newest));
 }
 

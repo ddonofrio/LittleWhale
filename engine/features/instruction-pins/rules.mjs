@@ -59,20 +59,20 @@ export function pinCeiling(budget) {
  * kept by every compaction anyway; when its message has not entered the surface yet (`newestEntering`), every turn
  * on the surface is an earlier one.
  * @param {{ seq: number | null, message: object | null }[]} items
- * @param {{ count: number, ceiling: number, price: (messages: object[]) => number, newestEntering?: boolean }} input
+ * @param {{ count: number, ceiling: number, price: (messages: object[]) => number, newestEntering?: boolean, startsTurn?: (message: object) => boolean }} input  `startsTurn`: turnStartOf the agent
  * @returns {Set<number>}
  */
-export function pinnedSeqs(items, { count, ceiling, price, newestEntering = false }) {
+export function pinnedSeqs(items, { count, ceiling, price, newestEntering = false, startsTurn = isTurnStart }) {
   const pinned = new Set();
   if (count <= 0 || ceiling <= 0 || !items.length) return pinned;
   const groups = groupTurns(items);
   let newest = -1;
-  for (let index = groups.length - 1; index >= 0 && newest < 0 && !newestEntering; index -= 1) if (groups[index].some((at) => isTurnStart(items[at].message))) newest = index;
+  for (let index = groups.length - 1; index >= 0 && newest < 0 && !newestEntering; index -= 1) if (groups[index].some((at) => startsTurn(items[at].message))) newest = index;
   let spent = 0;
   for (let index = groups.length - 1; index >= 0 && pinned.size < count; index -= 1) {
     if (index === newest) continue;
     const head = items[groups[index][0]];
-    if (head.seq === null || head.seq === undefined || !isTurnStart(head.message) || !isSubstantive(head.message)) continue;
+    if (head.seq === null || head.seq === undefined || !startsTurn(head.message) || !isSubstantive(head.message)) continue;
     const cost = price(groups[index].map((at) => items[at].message).filter(Boolean));
     if (spent + cost > ceiling) continue;
     pinned.add(head.seq);
@@ -100,11 +100,12 @@ export function keptBefore(message) {
  * pinned instructions inside it, under their heading, or nothing. A summary that merges an earlier one keeps what
  * that one kept, since the messages themselves are gone.
  * @param {{ message: object | null, protected?: boolean }[]} span
+ * @param {(message: object) => boolean} [startsTurn]  turnStartOf the agent
  * @returns {string}
  */
-export function keptText(span) {
+export function keptText(span, startsTurn = isTurnStart) {
   const earlier = span.filter((item) => isSummary(item.message)).map((item) => keptBefore(item.message));
-  const pinned = span.filter((item) => item.protected && isTurnStart(item.message)).map((item) => textOf(item.message).trim());
+  const pinned = span.filter((item) => item.protected && startsTurn(item.message)).map((item) => textOf(item.message).trim());
   const kept = [...earlier, ...pinned].filter(Boolean);
   return kept.length ? `\n\n${KEPT_HEADING}\n${kept.join("\n\n")}` : "";
 }

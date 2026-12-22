@@ -5,7 +5,7 @@
 // `plugin:littlewhale/checkpoint-reset` record and, around each request, merged into the system message by the
 // gateway (transforms.mjs; DECISIONS C6). A reset that cannot fit says so, and the strategy drops turns instead.
 import { importDsh } from "../../runtime/dsh.mjs";
-import { groupTurns, isTurnStart, roleOf, runsOf, textOf } from "../compaction-strategy/surface.mjs";
+import { groupTurns, roleOf, runsOf, textOf, turnStartOf } from "../compaction-strategy/surface.mjs";
 import { replaceSpans } from "../compaction-strategy/transaction.mjs";
 import { carriedItems, completedToolAnswer, holdTarget, renderBlock } from "./rules.mjs";
 import { FIELD } from "./transforms.mjs";
@@ -69,7 +69,8 @@ export async function apply(ctx) {
     const promptBudget = job.limits.budget ?? job.window;
     let from = 0;
     while (from < items.length && roleOf(items[from].message) === "system") from += 1;
-    const isTurn = (item) => isTurnStart(item.message);
+    const startsTurn = turnStartOf(agent);
+    const isTurn = (item) => startsTurn(item.message);
     const entering = items.findIndex((item) => item.seq === null || item.seq === undefined);
     let newest = entering >= 0 && items.slice(entering).some(isTurn) ? entering : -1;
     if (newest < 0) for (let index = items.length - 1; index >= from && newest < 0; index -= 1) if (isTurn(items[index]) && items[index].seq !== null) newest = index;
@@ -108,7 +109,7 @@ export async function apply(ctx) {
     // The previous question and its final answer after a tool loop are restored when they fit under the hold target
     // (Unsloth Studio's `_try_completed_tool_answer`); not after a manual reset, which starts anew.
     let restored = false;
-    const pair = job.reason === "manual" || newest >= items.length ? null : completedToolAnswer(items.map((item) => item.message), newest, isTurnStart);
+    const pair = job.reason === "manual" || newest >= items.length ? null : completedToolAnswer(items.map((item) => item.message), newest, startsTurn);
     if (pair && pair.every((index) => evict.includes(index))) {
       const kept = evict.filter((index) => !pair.includes(index));
       const freed = released.reduce((total, index) => total + items[index].tokens, 0);

@@ -34,6 +34,7 @@ export default {
     },
   ],
   behaviors: [
+    { id: "subagent-brief", text: "A subagent whose context is compacted in the middle of its work still has the prompt it was launched or continued with, under every strategy, as the agent the user speaks to has the user's message.", on: "scripted" },
     { id: "marker-shapes", text: "Each strategy leaves its own marker: a summary user message, a drop marker, or a checkpoint's reset, and nothing else.", on: "scripted" },
     { id: "checkpoint-falls-back", text: "A checkpoint whose reset cannot fit is a rolling drop in the same compaction, recorded with fallback rolling.", on: "scripted" },
     { id: "middle-out-keeps-ends", text: "Middle-out keeps node 0, the first turn, and the last three groups, merges touching user messages, and clips a 10,000-character tool result in the middle to 1500 + marker + 1500, then 400 + marker + 400.", on: "scripted" },
