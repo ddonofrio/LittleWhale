@@ -9,6 +9,8 @@ export const NEWEST = 3;
 export const PAGE = 50;
 /** Characters of a goal the line that stays in sight has room for, in a narrow journal: a longer one is cut there. */
 const GOAL_IN_SIGHT = 80;
+/** How many records of what the planners did are kept of a harness node, the newest, by the server and by the page. */
+export const RECORDS_KEPT = 600;
 /** Agents at work on one task that open by themselves; more than these stay folded. */
 const OPEN_AT_WORK = 3;
 
@@ -17,24 +19,29 @@ const AGENT_WORDS = { working: "Working", delivered: "Done", split: "Stopped, to
 
 /**
  * The plans held, by harness node, with what the server answered: an answer about the plan held brings the agents that
- * changed, any other brings a plan whole.
- * @param {Record<string, { id: string, changes: number, agents: Map<string, object> }>} held
- * @param {Record<string, { id: string, changes: number, agents: object[] }>} answered
- * @returns {{ plans: Record<string, { id: string, changes: number, agents: Map<string, object> }>, changed: boolean }}
+ * changed and the records of what the planners did since, any other brings a plan whole.
+ * @param {Record<string, { id: string, changes: number, agents: Map<string, object>, seen: number, records: object[] }>} held
+ * @param {Record<string, { id: string, changes: number, agents: object[], seen: number, records: object[] }>} answered
+ * @returns {{ plans: Record<string, { id: string, changes: number, agents: Map<string, object>, seen: number, records: object[] }>, changed: boolean, acted: boolean }}
+ *   `changed`: a plan did; `acted`: there are new records
  */
 export function mergePlans(held, answered) {
   const plans = {};
   let changed = Object.keys(held).some((node) => !answered[node]);
-  for (const [node, { id, changes, agents }] of Object.entries(answered)) {
+  let acted = changed;
+  for (const [node, { id, changes, agents, seen, records }] of Object.entries(answered)) {
     const same = held[node]?.id === id ? held[node] : null;
-    if (same && !agents.length) {
-      plans[node] = same;
-      continue;
-    }
-    changed = true;
-    plans[node] = { id, changes, agents: new Map([...(same?.agents ?? []), ...agents.map((agent) => [agent.agent, agent])]) };
+    changed ||= !same || agents.length > 0;
+    acted ||= !same || records.length > 0;
+    plans[node] = {
+      id,
+      changes,
+      agents: same && !agents.length ? same.agents : new Map([...(same?.agents ?? []), ...agents.map((agent) => [agent.agent, agent])]),
+      seen,
+      records: records.length ? [...(same?.records ?? []), ...records].slice(-RECORDS_KEPT) : (same?.records ?? []),
+    };
   }
-  return { plans, changed };
+  return { plans, changed, acted };
 }
 
 /** The agents of a plan by whom they were launched by and for which task: `<agent>/<task>`, or `<agent>/` for none. */

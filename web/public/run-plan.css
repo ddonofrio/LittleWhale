@@ -183,3 +183,56 @@ ul.run-plan-left {
 }
 .run-as-chat .run-plan-head[aria-expanded="false"] .run-plan-now { display: none; }
 .run-as-chat .run-plan-head[aria-expanded="false"] .run-plan-count { flex: none; }
+
+/* What a planner did, among the messages of the journal (planner-item.js): lighter than a message, as it is about one. */
+.run-planner .run-message-body {
+  flex: 1;
+  max-width: none;
+  min-width: 0;
+  color: var(--lw-muted);
+  font: 12px/1.5 var(--lw-font);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.run-planner .run-message-avatar { opacity: 0.6; }
+.run-planner summary { cursor: pointer; }
+.run-planner summary:focus-visible {
+  outline: 2px solid var(--lw-lilac);
+  outline-offset: 2px;
+}
+.run-planner-label { font-weight: 600; }
+/* A thought shows two lines until it is opened, and then the whole of it below. */
+.run-planner-thought:not([open]) > summary {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.run-planner-thought[open] .run-planner-preview { display: none; }
+.run-planner-whole, .run-planner-text { white-space: pre-wrap; }
+.run-planner-whole {
+  max-height: 320px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.3);
+}
+.run-planner-said { margin: 0; }
+.run-planner-decided {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--lw-light);
+}
+.run-planner-told {
+  padding: 6px 10px;
+  border-left: 2px solid var(--lw-lilac);
+  color: var(--lw-light);
+}
+.run-planner-looks > ul {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}

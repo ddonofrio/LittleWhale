@@ -23,7 +23,7 @@ async function trace(t, ...lines) {
 const started = () => [change("root", "open", { name: "lead", parent: null, serves: null }), change("root", "request", { text: "Build\n a shop." }), change("root", "goal", { goal: "A shop." }), change("root", "tasks", tasks("Walls", "Roof"))];
 
 test("the plan of a node is the goal, the tasks, and the agents launched for them", async (t) => {
-  const { file, plans } = await trace(t, line({}, "turn/start"), ...started(), line({ kind: "review", text: "no change" }), change("s2", "open", { name: "coder-1", parent: "root", serves: { agent: "root", task: 1 } }));
+  const { file, plans } = await trace(t, line({}, "turn/start"), ...started(), line({ kind: "delivery", text: "delivered" }), change("s2", "open", { name: "coder-1", parent: "root", serves: { agent: "root", task: 1 } }));
   const plan = await plans.read(file);
   assert.equal(plan.changes, 5);
   assert.deepEqual(plan.agents, [
@@ -82,4 +82,17 @@ test("a restarted run's plan is read from its start though its trace is as long 
   const plan = await plans.read(file);
   assert.equal(plan.changes, 5);
   assert.equal(plan.agents[0].goal, "A longer goal than the one there was.");
+});
+
+test("the records of what the planners did go with the plan, each once, without what only the planner read", async (t) => {
+  const review = line({ kind: "review", review: "step", why: "calls", reason: "its calls were due", number: 1, decided: [{ tool: "finish_review", args: { after_calls: 8 }, ok: true, answer: "Done." }], thought: ["On task."], said: "", error: null, shown: { messages: 4 }, usage: { input: 9, output: 1 }, text: "Planner of lead" });
+  const { file, plans } = await trace(t, ...started(), review);
+  const first = await plans.read(file);
+  assert.equal(first.seen, 1);
+  assert.deepEqual(first.records.map((record) => [record.sessionId, record.data]), [["s1", { kind: "review", review: "step", reason: "its calls were due", thought: ["On task."], said: "", error: null, decided: [{ tool: "finish_review", args: { after_calls: 8 }, ok: true }] }]]);
+  const seen = `${first.id}:${first.changes}:${first.seen}`;
+  assert.deepEqual((await plans.read(file, seen)).records, []);
+  await appendFile(file, line({ kind: "left", text: "lead leaves for the user: a key" }));
+  const next = await plans.read(file, seen);
+  assert.deepEqual([next.seen, next.records.map((record) => record.data.kind), next.agents], [2, ["left"], []]);
 });

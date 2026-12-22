@@ -1,7 +1,8 @@
 // The plan of a run in a real browser, on the real server and engine, against the engine's scripted model: Mini Coder's
 // lead gets a goal and three tasks, launches a subagent that gets its own, ends a task, and leaves something for the
 // user. The journal shows it above the messages and the chat in a line that opens to the same; both follow it as it
-// changes and show it again after a reload; and a run whose agents have no planner shows none of it. The browser is a
+// changes and show it again after a reload. The journal also shows what the planner thought, decided, and told its
+// agent, and a look that changed nothing; and a run whose agents have no planner shows none of it. The browser is a
 // Chrome or Chromium of this machine, driven by the Playwright of DeepSeek Harness: without either, it is skipped.
 // LITTLEWHALE_SHOTS=<folder> saves pictures of the two.
 import assert from "node:assert/strict";
@@ -9,7 +10,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { call, done, isPlanner, letThrough, goOn, jobOf, plan, plannerOf } from "../../../engine/features/smart-planner/e2e/scripts.mjs";
+import { call, calls, done, isPlanner, letThrough, goOn, jobOf, plan, plannerOf } from "../../../engine/features/smart-planner/e2e/scripts.mjs";
 import { importDshDependencyOf } from "../../../engine/runtime/dsh.mjs";
 import { say, startScriptedModel, systemText, toolNames } from "../../../engine/testing/scripted-model/index.mjs";
 import { chromePrograms, firstPresent, programFile } from "../../../engine/tools/browser/chrome.mjs";
@@ -41,7 +42,17 @@ const agents = {
   scout: Array.from({ length: 3 }, () => say("The folder is empty.")),
 };
 const planners = {
-  lead: [plan(["Build the walls", "Paint the roof", "Hang the door"], { goal: "A small house with walls, a roof, and a door." })],
+  lead: [
+    {
+      ...calls([
+        { name: "set_goal", args: { goal: "A small house with walls, a roof, and a door." } },
+        { name: "write_tasks", args: { tasks: ["Build the walls", "Paint the roof", "Hang the door"].map((title) => ({ title, detail: `${title} and see that it holds.` })) } },
+        { name: "message_agent", args: { kind: "help", line: "One builder can make all four walls." } },
+        { name: "finish_review", args: { after_calls: 1, after_minutes: 30 } },
+      ]),
+      reasoning: "The folder is empty, so the walls come first.",
+    },
+  ],
   builder: [plan(["Write three walls", "Write the last wall"], { goal: "Four walls, each in a file of its own." })],
 };
 function team(request) {
@@ -163,12 +174,29 @@ test("the plan of the lead and its subagents is above the journal's messages and
     await taskIn(win, "Build the walls").getByText("The last wall is there.").waitFor();
     await planIn(win).locator("li.run-plan-left", { hasText: "Waiting for you" }).getByText("Which colour should the roof be?").waitFor();
   }
+  // What the planner did is in the journal, in its place, and not in the chat.
+  const planner = journal.locator(".run-chat-thread > li.run-planner");
+  const planning = planner.filter({ hasText: "Planner of Mini Coder · every step until there is a plan" });
+  await planning.getByText("Wrote 3 tasks: Build the walls; Paint the roof; Hang the door").waitFor();
+  await planning.getByText("Looks again after 1 call or 30 minutes").waitFor();
+  await planning.getByText("Told the agent · Help").waitFor();
+  await planning.locator(".run-planner-told").getByText("One builder can make all four walls.").waitFor();
+  const thought = planning.locator(".run-planner-thought");
+  assert.equal(await thought.locator(".run-planner-whole").isVisible(), false);
+  await thought.locator("summary").click();
+  await thought.locator(".run-planner-whole").getByText("The folder is empty, so the walls come first.").waitFor();
+  await planner.filter({ hasText: "Planner of Mini Coder looked, nothing to change · its calls were due" }).waitFor();
+  await planner.filter({ hasText: "leaves for the user: Which colour should the roof be?" }).waitFor();
+  await planner.filter({ hasText: "Planner of mini-builder-1" }).first().waitFor();
+  assert.equal(await chat.locator(".run-planner").count(), 0);
   await shot(chat, "e2e-chat-open");
   await shot(journal, "e2e-journal-open");
 
   // The journal of the subagent has its own plan alone.
   await journal.locator(".run-agent", { hasText: "Mini Builder" }).click();
   await headOf(journal).getByText("Four walls, each in a file of its own.").waitFor();
+  await planner.filter({ hasText: "Planner of mini-builder-1" }).first().waitFor();
+  assert.equal(await planning.count(), 0, "what the lead's planner did is not the subagent's");
   assert.equal(await planIn(journal).getByText("A small house").count(), 0);
   await journal.locator(".run-canvas").click({ position: { x: 5, y: 5 } });
   await headOf(journal).getByText("A small house").waitFor();
@@ -184,6 +212,11 @@ test("the plan of the lead and its subagents is above the journal's messages and
   await shot(again, "e2e-chat-folded");
   await headOf(journal).click();
   await shot(journal, "e2e-journal-folded");
+  await other.reload();
+  await other.locator('[data-icon-id="agent-training"]').waitFor({ state: "attached" });
+  const reopened = await openJournal(other, run);
+  await reopened.locator("li.run-planner", { hasText: "The folder is empty, so the walls come first." }).waitFor();
+  await reopened.locator("li.run-planner", { hasText: "nothing to change" }).first().waitFor();
   assert.deepEqual([...page.errors, ...other.errors], []);
 });
 

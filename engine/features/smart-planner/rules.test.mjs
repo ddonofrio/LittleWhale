@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerJudged, LINE_CHARS, oneLine, asksIn, cadenceOf, FACTOR, factorOf, gateOf, minutesOf, newestThatFit, plannerComes, progressOf, promptRoom, reviewDue, startsWork } from "./rules.mjs";
+import { answerJudged, LINE_CHARS, oneLine, asksIn, cadenceOf, FACTOR, factorOf, gateOf, minutesOf, newestThatFit, plannerComes, progressOf, promptRoom, reviewDue, startsWork, THOUGHT_CHARS, withThought } from "./rules.mjs";
 import { applyOp, emptyTree } from "./tree.mjs";
 
 const OPTIONS = { everyStepUntilPlanned: true, reviewAfterCalls: 10, reviewAfterMinutes: 10, longestCalls: 30, longestMinutes: 30, callsBeforeSplit: 100, correctionsBeforeSplit: 3, ruleRefusals: 1, stuckAnswers: 3 };
@@ -153,4 +153,12 @@ test("the measure follows what the provider counted, within bounds", () => {
 test("minutes are whole, and progress says where the current task stands", () => {
   assert.equal(minutesOf(15 * 60_000 + 59_000), 15);
   assert.deepEqual(progressOf(node(...PLANNED, { op: "mark", task: 1, status: "done" })), { total: 2, open: 1, place: 2 });
+});
+
+test("a review's record keeps what the planner thought at each request, up to its room", () => {
+  assert.deepEqual(withThought([], " It is on task 2.\n"), ["It is on task 2."]);
+  assert.deepEqual(withThought(["a"], " "), ["a"], "one that did not think adds nothing");
+  const long = withThought(["a"], "b".repeat(THOUGHT_CHARS));
+  assert.equal(long[1], `${"b".repeat(THOUGHT_CHARS - 1)}… [1 more characters not kept]`);
+  assert.equal(withThought(long, "more")[2], "… [4 more characters not kept]");
 });

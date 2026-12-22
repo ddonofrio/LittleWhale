@@ -57,6 +57,16 @@ When an agent has a [Smart Planner](harnesses.md#smart), its plan is above the m
 
 Of a task with many agents only the newest three are listed: **Show 50 of 120 earlier agents** lists more. What you open stays open while the window is. With nothing selected the plan is that of the agent you gave the work to (of each harness, when several have one); with a harness selected, that harness's; with an agent selected, that agent's own. A run whose agents have no planner, or that only talked, shows no plan.
 
+#### What the planner does
+
+A [Smart Planner](harnesses.md#smart) is no agent of the canvas, so the journal says what it does, in its place among the messages and under the name of the agent it plans for:
+
+- **Each time it looks**: why it looked, such as *its calls were due* or *the agent wants to deliver*; what it thought, folded to two lines that open with a click; what it decided, a line for each thing: the goal, the tasks it wrote or marked, the answer it let through or sent back, the work it split, and when it looks again; and what it told the agent, in full, as help, a question, a firm message, its current task, or, after its context was cut, where it is.
+- **A look that changed nothing** is one line. Several in a row about one agent are one line with their number, which opens to show each.
+- **What the harness does by its own rules**: an answer held because tasks are open, a task that ended and the one that follows, and an item an agent left.
+
+With an agent selected, only what was done about that agent shows, among its messages and tools. The whole run's journal shows the newest 600 of these records. A very long thought is cut at 16,000 characters.
+
 #### The composer
 
 - **Enter** sends; **Shift+Enter** starts a new line.
@@ -143,7 +153,7 @@ With **one agent** selected, it is that agent's window: the share used, tokens u
 | **An agent** | Its task, who launched it, its model and state, its conversation title, **While it runs** for its own session, and its own trace |
 | **Several things** | What each is |
 
-The **trace** shows, newest first, each agent and subagent, each turn (the latest open), each step, and in it what the agent was told, what it thought and said, and each tool call with its arguments and result. Of an agent with a [Smart Planner](harnesses.md#smart), it also shows each review of its planner (why it was called, what it read, what it decided, and what it cost), each answer that was held, and each task that ended. **Open in a window** shows a trace in its own window that keeps up with the run.
+The **trace** shows, newest first, each agent and subagent, each turn (the latest open), each step, and in it what the agent was told, what it thought and said, and each tool call with its arguments and result. Of an agent with a [Smart Planner](harnesses.md#smart), it also shows each review of its planner (why it was called, what it read, what it thought, what it decided, and what it cost), each answer that was held, and each task that ended. **Open in a window** shows a trace in its own window that keeps up with the run.
 
 A **file** opens in its own window: text, images, and PDFs show there, and **Open raw** gives the file as it is.
 
@@ -200,7 +210,7 @@ Tools can show things in the journal, and they stay there when you open the run 
 
 When an agent takes a screenshot of a page in its browser, or reads a picture file, the journal shows you the same picture as a thumbnail. **Click it** to open it in a window, as large as fits; **Open raw** there gives it at its own size in a tab.
 
-- In the **whole run's journal**, the pictures an agent saw between two messages are one strip, with the agent's name and how many it saw. The newest is the first, each with the time it was seen, and a strip grows as the agent goes on. It shows 24; the button at its end brings the earlier ones. An agent launched several times in between, one subagent after another, has one strip for them all.
+- In the **whole run's journal**, the pictures an agent saw between two messages, or between two entries of [what the planner does](#what-the-planner-does), are one strip, with the agent's name and how many it saw. The newest is the first, each with the time it was seen, and a strip grows as the agent goes on. It shows 24; the button at its end brings the earlier ones. An agent launched several times in between, one subagent after another, has one strip for them all.
 - With **an agent selected**, each picture is under the step that showed it.
 
 They are there for every agent, subagents included, and again when you open the run later. A model that takes no images takes no pictures: its call is refused, and there is nothing to show.

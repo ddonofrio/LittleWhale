@@ -47,9 +47,10 @@
 //                                          statistics of the run's model calls and what fills its agents' context
 //                                          windows, of each harness node's, and of each of its agents, the
 //                                          node's own and its subagents, each agent with its parent and state
-//   GET    /api/runs/<id>/plan?seen=<n>:<plan>:<changes>  {nodes: {<node>: {id, changes, agents}}}: the plan tree of
-//                                          each harness node whose agents have a Smart Planner (run-plan.mjs); of a
-//                                          plan the page has seen (`seen`, once per node), the agents changed since
+//   GET    /api/runs/<id>/plan?seen=<n>:<plan>:<changes>:<records>  {nodes: {<node>: {id, changes, agents, seen, records}}}:
+//                                          the plan tree of each harness node whose agents have a Smart Planner, and
+//                                          the records of what the planners did (run-plan.mjs); of a plan the page has
+//                                          seen (`seen`, once per node), the agents changed and the records since
 //   GET    /api/runs/<id>/live            {nodes: {<node>: {<session>: {reasoning, text, tools, ...}}}}: what the
 //                                          models of working nodes are writing now
 //   POST   /api/runs/<id>/nodes/<n>/message  {text, sessionId?}: steer one agent of a working harness node, its own
@@ -365,7 +366,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     res.end(picture.data);
   }
 
-  /** The plan tree of each harness node of a run that has one; `seen` is what the page has: `<node>:<plan>:<changes>`. */
+  /** The plan tree of each harness node of a run that has one; `seen` is what the page has: `<node>:<plan>:<changes>:<records>`. */
   const plans = createRunPlans();
   async function plansOf(run, seen) {
     const folder = await logFolder(run);

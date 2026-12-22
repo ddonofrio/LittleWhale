@@ -23,7 +23,7 @@ import { createPlanner, tokensOf } from "./planner.mjs";
 import { COMPACTION_HAPPENED, deliveryHappened, HAPPENED, parentOf, requestHappened, requestsText, reviewText, SPLIT_ASKED, systemText, toolsOf } from "./planner-texts.mjs";
 import { answerJudged, asksIn, gateOf, minutesOf, oneLine, plannerComes, reviewDue, startsWork } from "./rules.mjs";
 import {
-  askText, currentText, cutText, firmText, helpText, leftText, orientationText, refusedText, reviewLine, sentBackText, SOURCE, splitText, taskLine, taskOf, TOOL_ANSWERS, withLeft,
+  askText, currentText, cutText, firmText, helpText, leftText, orientationText, reasonText, refusedText, reviewLine, sentBackText, SOURCE, splitText, taskLine, taskOf, TOOL_ANSWERS, withLeft,
 } from "./texts.mjs";
 import { applyOp, currentTask, emptyTree, isPlanned, openTasks, todosOf } from "./tree.mjs";
 
@@ -298,7 +298,7 @@ export async function apply(ctx, config) {
       overhead.input += result.usage.input;
       overhead.output += result.usage.output;
       const { end, ...shown } = result;
-      const data = { kind: "review", review: kind, why, number, ...shown, ms: Date.now() - started, overhead: { ...overhead } };
+      const data = { kind: "review", review: kind, why, reason: reasonText(why), number, ...shown, ms: Date.now() - started, overhead: { ...overhead } };
       note(agent, { ...data, text: reviewLine({ name: node.name, ...data }) });
       return { ...result, says };
     } finally {

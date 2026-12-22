@@ -5,6 +5,7 @@
 // has open, or has the focus on moves when the plan changes.
 import { request } from "/api.js";
 import { LEAD, mergePlans, planOutline } from "/plan-outline.js";
+import { plannerActs } from "/planner-acts.js";
 import { isActive } from "/run.js";
 
 const POLL_MS = 1000;
@@ -141,15 +142,18 @@ function sync(list, rows, context) {
 /**
  * The plan section of a run, hidden while there is no plan to show.
  * @param {string} runId
- * @returns {{ element: HTMLElement, show: (run: object, targets: { node: string, agent: string }[]) => void, refresh: () => Promise<void>, stop: () => void }}
+ * @param {{ onActs?: () => void }} [options]  `onActs` hears that the planners did something more
+ * @returns {{ element: HTMLElement, show: (run: object, targets: { node: string, agent: string }[]) => void, refresh: () => Promise<void>, stop: () => void, acts: () => { node: string, act: object }[], nameOf: (node: string, session: string) => string | null }}
  *   `show` draws the plans of these agents (plan-outline.js) as the run is now; `refresh` asks the server for what
- *   changed; `stop` ends the asking
+ *   changed; `stop` ends the asking; `acts` gives what the planners did (planner-acts.js), the same list until there is
+ *   more; `nameOf` a subagent's name in its run, such as `mini-builder-3`
  */
-export function runPlan(runId) {
+export function runPlan(runId, { onActs = () => {} } = {}) {
   const element = make("section", "run-plan");
   element.setAttribute("aria-label", "Plan");
   element.hidden = true;
   let plans = {};
+  let acts = [];
   let run = null;
   let targets = [];
   // What the user opened or folded, and how many more agents they asked for, by line, for as long as the window is open.
@@ -227,12 +231,16 @@ export function runPlan(runId) {
     asking = (async () => {
       do {
         again = false;
-        const seen = Object.entries(plans).map(([node, plan]) => `seen=${encodeURIComponent(`${node}:${plan.id}:${plan.changes}`)}`);
+        const seen = Object.entries(plans).map(([node, plan]) => `seen=${encodeURIComponent(`${node}:${plan.id}:${plan.changes}:${plan.seen}`)}`);
         const answer = await request("GET", `/api/runs/${runId}/plan${seen.length ? `?${seen.join("&")}` : ""}`).catch(() => null);
         if (!answer) continue;
         const merged = mergePlans(plans, answer.nodes);
         plans = merged.plans;
         if (merged.changed) draw();
+        if (merged.acted) {
+          acts = Object.entries(plans).flatMap(([node, plan]) => plannerActs(plan.records).map((act) => ({ node, act })));
+          onActs();
+        }
       } while (again);
     })().finally(() => (asking = null));
     return asking;
@@ -255,5 +263,7 @@ export function runPlan(runId) {
     },
     refresh,
     stop: () => clearInterval(timer),
+    acts: () => acts,
+    nameOf: (node, session) => plans[node]?.agents.get(session)?.name ?? null,
   };
 }

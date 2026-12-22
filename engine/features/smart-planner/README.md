@@ -102,11 +102,11 @@ A subagent whose planner calls `split_work` is stopped, and its parent reads, in
 
 ### Reading what the planner did
 
-Every record is of type `plugin:littlewhale/smart-planner`, in the session's log and, in the Web interface, in the run's `<node>.trace.jsonl`. Those about an agent are in that agent's session and hold a `text` that says it in a line, which the trace view shows:
+Every record is of type `plugin:littlewhale/smart-planner`, in the session's log and, in the Web interface, in the run's `<node>.trace.jsonl`. Those about an agent are in that agent's session and hold a `text` that says it in a line, which the trace view shows, with the thoughts of a review under it. The [journal](../../../docs/runs.md#what-the-planner-does) of a run shows them as entries of its own:
 
 | `kind` | What it records |
 |---|---|
-| `review` | One review: `why`, what was `shown` (messages, messages left out, tokens, window), each tool call `decided`, `said`, `usage`, `requests`, `ms`, `error`, and the run's `overhead` so far |
+| `review` | One review: `why`, and the `reason` in words; what was `shown` (messages, messages left out, tokens, window); what the planner `thought`, a text for each of its requests that thought, 16 000 characters of them at most; each tool call `decided`, `said`, `usage`, `requests`, `ms`, `error`, and the run's `overhead` so far |
 | `held` | An answer sent back, `by` a `rule` or the `planner`, with the `message` |
 | `told` | A message to the agent: its `task`, a `help`, an `ask`, a `firm` one, or an `orientation` |
 | `task` | A task that ended (`done`, `cancelled`, or `blocked`), or was made current |

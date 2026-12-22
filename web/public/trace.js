@@ -92,10 +92,14 @@ function entryOf(event, results) {
       return { kind: "note", text: "Context compacted into a summary" };
     case "compaction/prune":
       return { kind: "note", text: "Old tool results pruned" };
-    case "plugin:littlewhale/smart-planner":
+    case "plugin:littlewhale/smart-planner": {
+      // What an agent's planner and the harness's rules did about it (Smart Planner), in the words the engine wrote, and
+      // what the planner thought in a review.
+      const thinking = data.thought?.join("\n\n");
+      return data.text ? { kind: "note", text: data.text, ...(thinking ? { thinking } : {}) } : null;
+    }
     case "plugin:littlewhale/approval-flow":
-      // What an agent's planner and the harness's rules did about it (Smart Planner), and how the agents decided a call
-      // that needed approval, in the words the engine wrote.
+      // How the agents decided a call that needed approval, in the words the engine wrote.
       return data.text ? { kind: "note", text: data.text } : null;
     default:
       return null;

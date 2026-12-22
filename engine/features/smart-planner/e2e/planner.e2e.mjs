@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { covers, fail, hang, harness, test } from "../../../testing/index.mjs";
 import { withClock, testClock } from "../../date-time/e2e/clock.mjs";
 import smartPlanner from "../feature.mjs";
-import { call, calls, done, FROM_THE_START, goOn, isPlanner, jobOf, lastText, ownRequests, plan, plannerRequests, records, reviewIn, routesOf, say, supervise, toolNames, toolResults, work } from "./scripts.mjs";
+import { call, calls, done, FROM_THE_START, goOn, isPlanner, jobOf, lastText, letThrough, ownRequests, plan, plannerRequests, records, reviewIn, routesOf, say, supervise, toolNames, toolResults, work } from "./scripts.mjs";
 
 const bodies = (h) => plannerRequests(h).map((request) => request.body);
 
@@ -76,6 +76,20 @@ test("a review that takes too long is given up, and the agent goes on", async (t
   const h = await supervise(t, { options: { plannerTimeoutMinutes: 1 }, lead: [work("a"), work("b"), done("x"), say("Made.")], planner: [hang(), plan(["One"])] }, { mount: withClock(smartPlanner, clock.path, { minuteMs: 200 }) });
   assert.equal((await h.send("Make it.")).text, "Made.");
   assert.equal(records(h, "review")[0].error, "it took more than 1 minutes");
+});
+
+test("a review's record keeps why it ran and what the planner thought at each request, and the agent reads none of it", async (t) => {
+  covers(t, "smart-planner#recorded");
+  const h = await supervise(t, {
+    lead: [work("a"), done("x"), say("Made.")],
+    planner: [{ ...call("write_tasks", { tasks: [] }), reasoning: "One file is all there is to do." }, { ...plan(["One"]), reasoning: "The list was empty." }, letThrough()],
+  });
+  assert.equal((await h.send("Make it.")).text, "Made.");
+  assert.deepEqual(records(h, "review").map((record) => [record.reason, record.thought]), [
+    ["every step until there is a plan", ["One file is all there is to do.", "The list was empty."]],
+    ["the agent wants to deliver", []],
+  ]);
+  assert.ok(ownRequests(h).every((request) => !JSON.stringify(request.body).includes("One file is all there is to do.")));
 });
 
 test("a planner's mistakes come back to it, and it corrects them", async (t) => {

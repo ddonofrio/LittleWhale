@@ -62,8 +62,13 @@ function entryElement(entry) {
       for (const todo of entry.todos) list.append(element("li", "", `${mark[todo.status] ?? "[ ]"} ${todo.content}`));
       return fold("Plan", list, { open: true });
     }
-    default:
-      return element("div", "trace-note", entry.text);
+    default: {
+      const note = element("div", "trace-note", entry.text);
+      if (!entry.thinking) return note;
+      const el = element("div", "trace-assistant");
+      el.append(note, fold("Thinking", element("pre", "trace-pre", entry.thinking), { className: "trace-muted" }));
+      return el;
+    }
   }
 }
 

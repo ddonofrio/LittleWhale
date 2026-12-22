@@ -2,12 +2,12 @@
 // is folded, and under which task each agent goes. e2e/plan.e2e.mjs shows it drawn, in the journal and in the chat.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LEAD, NEWEST, PAGE, mergePlans, planOutline } from "../public/plan-outline.js";
+import { LEAD, NEWEST, PAGE, RECORDS_KEPT, mergePlans, planOutline } from "../public/plan-outline.js";
 
 const task = (id, status, outcome = "") => ({ id, title: `Task ${id}`, status, outcome });
 const agent = (key, fields = {}) => ({ agent: key, name: key, parent: LEAD, serves: null, asked: "", goal: `Goal of ${key}`, tasks: [], left: [], closed: null, ...fields });
 const lead = (fields = {}) => agent(LEAD, { name: "lead", parent: null, goal: "A shop.", tasks: [task(1, "done", "Built."), task(2, "current"), task(3, "pending")], ...fields });
-const planOf = (...agents) => mergePlans({}, { h: { id: "p", changes: 1, agents } }).plans.h;
+const planOf = (...agents) => mergePlans({}, { h: { id: "p", changes: 1, agents, seen: 0, records: [] } }).plans.h;
 const helper = (key, on, fields) => agent(key, { serves: { agent: LEAD, task: on }, ...fields });
 /** The outline of the lead's plan, or of another agent's, with what the user opened and asked for more of. */
 const outline = (plan, { of = LEAD, active = true, over = false, opened = {}, more = {} } = {}) =>
@@ -99,13 +99,27 @@ test("once a task with many agents has ended they are one line, and at work toge
   assert.deepEqual(outline(planOf(lead(), ...working), open).items[1].agents.map((row) => row.open), [undefined, false, false, false]);
 });
 
+/** What the server answers of a node's plan. */
+const answer = (id, changes, agents, seen = 0, records = []) => ({ h: { id, changes, agents, seen, records } });
+
 test("an answer of the server adds to the plan held, and one of another plan takes its place", () => {
-  const first = mergePlans({}, { h: { id: "p", changes: 2, agents: [lead(), helper("a", 2)] } });
-  const same = mergePlans(first.plans, { h: { id: "p", changes: 2, agents: [] } });
+  const first = mergePlans({}, answer("p", 2, [lead(), helper("a", 2)]));
+  const same = mergePlans(first.plans, answer("p", 2, []));
   assert.equal(same.changed, false);
-  const next = mergePlans(same.plans, { h: { id: "p", changes: 3, agents: [helper("a", 2, { goal: "New" })] } });
+  const next = mergePlans(same.plans, answer("p", 3, [helper("a", 2, { goal: "New" })]));
   assert.deepEqual([next.changed, next.plans.h.changes, next.plans.h.agents.size, next.plans.h.agents.get("a").goal], [true, 3, 2, "New"]);
-  const other = mergePlans(next.plans, { h: { id: "q", changes: 1, agents: [lead()] } });
+  const other = mergePlans(next.plans, answer("q", 1, [lead()]));
   assert.deepEqual([other.changed, other.plans.h.agents.size], [true, 1]);
-  assert.deepEqual(mergePlans(other.plans, {}), { plans: {}, changed: true });
+  assert.deepEqual(mergePlans(other.plans, {}), { plans: {}, changed: true, acted: true });
+});
+
+test("what the planners did is added to what is held, which keeps the newest", () => {
+  const first = mergePlans({}, answer("p", 1, [lead()], 2, ["one", "two"]));
+  const quiet = mergePlans(first.plans, answer("p", 1, [], 2));
+  assert.deepEqual([quiet.changed, quiet.acted, quiet.plans.h.records], [false, false, ["one", "two"]]);
+  const more = mergePlans(quiet.plans, answer("p", 1, [], 3, ["three"]));
+  assert.deepEqual([more.changed, more.acted, more.plans.h.seen, more.plans.h.records], [false, true, 3, ["one", "two", "three"]]);
+  const many = mergePlans(more.plans, answer("p", 1, [], 3 + RECORDS_KEPT, Array(RECORDS_KEPT).fill("later")));
+  assert.deepEqual([many.plans.h.records.length, many.plans.h.records[0]], [RECORDS_KEPT, "later"]);
+  assert.deepEqual(mergePlans(many.plans, answer("q", 1, [lead()], 1, ["new"])).plans.h.records, ["new"]);
 });

@@ -171,6 +171,9 @@ const WHY = {
   corrected: "corrected often", delivery: "the agent wants to deliver", cancel: "asked to drop its task", change: "asked to change its task", compaction: "the agent's context was cut",
 };
 
+/** Why a review ran, as its record says it. */
+export const reasonText = (why) => WHY[why];
+
 /** One review in a line, for a run's log. */
 export function reviewLine({ name, number, why, decided, shown, usage, requests, ms, error }) {
   const what = decided.filter((item) => item.ok).map(decisionText).join(" | ") || "decided nothing";

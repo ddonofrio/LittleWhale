@@ -48,9 +48,10 @@ test("what an agent's planner did is a note where it happened, and its bookkeepi
     event("root", "step/start", { turn: 1, step: 1 }),
     event("root", type, { kind: "plan", change: { op: "request", text: "Go." } }),
     event("root", type, { kind: "reviewing", activity: "Planner reviewing lead" }),
-    event("root", type, { kind: "review", text: "Planner of lead, review 1: goal: g." }),
+    event("root", type, { kind: "review", text: "Planner of lead, review 1: goal: g.", thought: ["It has", "no goal."] }),
+    event("root", type, { kind: "review", text: "Planner of lead, review 2.", thought: [] }),
   ];
-  assert.deepEqual(traceTree(events, "root")[0].turns[0].steps[0].entries, [{ kind: "note", text: "Planner of lead, review 1: goal: g." }]);
+  assert.deepEqual(traceTree(events, "root")[0].turns[0].steps[0].entries, [{ kind: "note", text: "Planner of lead, review 1: goal: g.", thinking: "It has\n\nno goal." }, { kind: "note", text: "Planner of lead, review 2." }]);
 });
 
 test("a call the agents decided among themselves is a note where it happened, and the user's own answers show none", () => {

@@ -149,6 +149,27 @@ export function promptRoom({ windowTokens, replyTokens, modelWindow }) {
   return { window, prompt: window - Math.min(replyTokens, Math.floor(window / 4)) };
 }
 
+/**
+ * Characters of a review's thoughts its record keeps, its requests together. An agent's own thoughts are kept whole in
+ * its session and cut at 20 000 characters a text in a run's trace; a planner's go in a record of the log, so one bound
+ * holds for both, below the trace's. It is about 4000 tokens, more than a review usually thinks, and keeps a night of
+ * ten hours with thirty reviews an hour under 5 MB.
+ */
+export const THOUGHT_CHARS = 16_000;
+
+/**
+ * The thoughts of a review with those of one more request, cut where the room ends.
+ * @param {string[]} kept  one text for each request that thought
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function withThought(kept, text) {
+  const thought = text.trim();
+  if (!thought) return kept;
+  const room = Math.max(0, THOUGHT_CHARS - kept.reduce((sum, item) => sum + item.length, 0));
+  return [...kept, thought.length > room ? `${thought.slice(0, room)}… [${thought.length - room} more characters not kept]` : thought];
+}
+
 /** How many tokens a text is: the measure errs on the high side, as a planner's prompt must never overflow. */
 export const FACTOR = { start: 1.2, least: 1, most: 3 };
 

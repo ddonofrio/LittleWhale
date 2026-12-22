@@ -9,7 +9,7 @@ import { modelLimits } from "../output-token-cap/models.mjs";
 import { textTokens, toolsTokens } from "../token-budget/estimate.mjs";
 import { argsOf, notTaken } from "./decisions.mjs";
 import { CALL_A_TOOL, chatText, ENDS, READ_FIRST } from "./planner-texts.mjs";
-import { FACTOR, factorOf, newestThatFit, promptRoom } from "./rules.mjs";
+import { FACTOR, factorOf, newestThatFit, promptRoom, withThought } from "./rules.mjs";
 
 /** The purpose a planner's requests are labelled with: the features that act on an agent's own requests skip them. */
 export const PURPOSE = "smart-planner";
@@ -28,6 +28,9 @@ const ESTIMATOR = "dense";
 
 /** Tokens of a text, before the factor learned from the provider's counts. */
 export const tokensOf = (text) => textTokens(text, ESTIMATOR);
+
+/** What a model thought before an answer, from the answer's blocks. */
+const thoughtIn = (blocks) => blocks.filter((block) => block.type === "reasoning").map((block) => block.text ?? "").join("\n");
 
 const sleep = (ms, signal) =>
   new Promise((resolve, reject) => {
@@ -96,7 +99,7 @@ export async function createPlanner(ctx, { models, options, minuteMs = 60_000 })
     if (!finish || finish.kind === "error" || finish.kind === "aborted") {
       throw Object.assign(new Error(finish?.failure?.message || "the model's answer ended early"), { overflow: isOverflow(finish?.failure) });
     }
-    if (finish.kind === "max-tokens") throw new Error("the planner's answer was cut by the output limit");
+    if (finish.kind === "max-tokens") throw Object.assign(new Error("the planner's answer was cut by the output limit"), { blocks: assembler.blocks() });
     return { blocks: assembler.blocks(), usage: assembler.usage, replayState: assembler.replayState };
   }
 
@@ -112,12 +115,13 @@ export async function createPlanner(ctx, { models, options, minuteMs = 60_000 })
    * @param {(tool: string, args: unknown) => { ok: boolean, whole: boolean, args: object, answer: string, end: object | null }} input.act
    * @param {boolean} input.mustEnd  whether the review needs a call that ends it: every kind but a step's
    * @param {AbortSignal} input.signal
-   * @returns {Promise<{ end: object | null, decided: { tool: string, args: object, ok: boolean, answer: string }[], said: string,
+   * @returns {Promise<{ end: object | null, decided: { tool: string, args: object, ok: boolean, answer: string }[], said: string, thought: string[],
    *   shown: { messages: number, dropped: number, tokens: number, window: number }, usage: { input: number, output: number }, requests: number, error: string | null }>}
+   *   `thought`: what the planner thought, a text for each request that did, bounded (rules.mjs `withThought`);
    *   never rejects but when `signal` aborts: a review that failed says why in `error`
    */
   return async function review({ agent, system, text, chat, forgotten, tools, act, mustEnd, signal }) {
-    const outcome = { end: null, decided: [], said: "", shown: { messages: 0, dropped: 0, tokens: 0, window: options.plannerWindowTokens }, usage: { input: 0, output: 0 }, requests: 0, error: null };
+    const outcome = { end: null, decided: [], said: "", thought: [], shown: { messages: 0, dropped: 0, tokens: 0, window: options.plannerWindowTokens }, usage: { input: 0, output: 0 }, requests: 0, error: null };
     const route = routeOf(agent);
     if (!route) return { ...outcome, error: "the agent has no model yet" };
     const timer = options.plannerTimeoutMinutes === null ? null : AbortSignal.timeout(options.plannerTimeoutMinutes * minuteMs);
@@ -154,11 +158,14 @@ export async function createPlanner(ctx, { models, options, minuteMs = 60_000 })
             outcome.usage.output += answer.usage?.outputTokens ?? 0;
             factor = factorOf({ estimated, counted }, factor);
           } catch (error) {
+            // One that thought until its answer was cut shows what it was at.
+            if (error.blocks) outcome.thought = withThought(outcome.thought, thoughtIn(error.blocks));
             if (bound.aborted || attempt >= options.plannerRetries) throw error;
             if (error.overflow) share /= 2;
             else await sleep(RETRY_MS * 2 ** attempt, bound);
           }
         }
+        outcome.thought = withThought(outcome.thought, thoughtIn(answer.blocks));
         const calls = answer.blocks.filter((block) => block.type === "tool-call");
         const said = answer.blocks.filter((block) => block.type === "text").map((block) => block.text).join("").trim();
         if (said) outcome.said = outcome.said ? `${outcome.said}\n${said}` : said;

@@ -2,12 +2,13 @@
 // each agent with a Smart Planner, and the task of its parent it was launched for. It is folded from the planner's own
 // records in the node's trace (`kind: "plan"`, engine/features/smart-planner), with the operations the planner folds
 // them with (tree.mjs), so it is there after a restart and for a run that has ended. A trace only grows, so each look
-// reads what was added since the last one; a page says what it has seen and is given the agents that changed.
+// reads what was added since the last one; a page says what it has seen and is given the agents that changed. With the
+// plan go the records of what the planners did, the newest ones, which the journal shows (public/planner-acts.js).
 import { open } from "node:fs/promises";
 import { applyOp } from "../engine/features/smart-planner/tree.mjs";
+import { isPlannerRecord, isWholeReview, PLANNER_RECORD } from "./public/planner-acts.js";
+import { RECORDS_KEPT } from "./public/plan-outline.js";
 
-/** The type of the planner's records in a session's log. */
-const RECORD = "plugin:littlewhale/smart-planner";
 /** Bytes read from a trace at a time: a long run's holds many megabytes. */
 const CHUNK = 4 * 1024 * 1024;
 /** Characters of what an agent was asked that a page shows while it has no goal. */
@@ -16,7 +17,7 @@ const ASKED = 200;
 const NEWLINE = 10;
 
 /** Nothing read yet of the file with this inode. */
-const unread = (ino) => ({ ino, offset: 0, id: null, changes: 0, agents: new Map() });
+const unread = (ino) => ({ ino, offset: 0, id: null, changes: 0, agents: new Map(), seen: 0, records: [] });
 
 /** One change of the plan. An operation touches one agent, whose node keeps the number of the change (`changed`). */
 function follow(plan, op) {
@@ -43,18 +44,32 @@ const shown = ({ node, given }) => ({
   closed: node.closed,
 });
 
-/** Follow the changes in some whole lines of a trace. */
+/** A record as a page gets it: of a review, what the journal shows; the answers its planner read stay in the trace. */
+function slim(event) {
+  const { sessionId, type, seq, time, data } = event;
+  if (data.kind !== "review") return { sessionId, type, seq, time, data };
+  if (!isWholeReview(data)) return { sessionId, type, seq, time, data: { kind: data.kind, text: data.text } };
+  const { kind, review, reason, thought, said, error } = data;
+  return { sessionId, type, seq, time, data: { kind, review, reason, thought, said, error, decided: data.decided.map(({ tool, args, ok }) => ({ tool, args, ok })) } };
+}
+
+/** Follow the changes and the records in some whole lines of a trace. */
 function followLines(plan, text) {
   for (const line of text.split("\n")) {
-    if (!line.includes(RECORD)) continue;
+    if (!line.includes(PLANNER_RECORD)) continue;
     let event;
     try {
       event = JSON.parse(line);
     } catch {
       continue;
     }
-    if (event.type === RECORD && event.data?.kind === "plan" && event.data.change) follow(plan, event.data.change);
+    if (event.type === PLANNER_RECORD && event.data?.kind === "plan" && event.data.change) follow(plan, event.data.change);
+    else if (isPlannerRecord(event)) {
+      plan.seen += 1;
+      plan.records.push(slim(event));
+    }
   }
+  plan.records.splice(0, plan.records.length - RECORDS_KEPT);
 }
 
 /** The plans of the traces read, each kept as far as its trace was read. */
@@ -95,18 +110,21 @@ export function createRunPlans() {
   /**
    * The plan in a node's trace, or null when its agents have no planner.
    * @param {string} file  the trace (trace-log.mjs `traceFile`)
-   * @param {string | null} [seen]  what the page has, `<id>:<changes>`: only the agents changed since are given, or
-   *   all of them when it is another plan's
-   * @returns {Promise<{ id: string, changes: number, agents: object[] } | null>}
+   * @param {string | null} [seen]  what the page has, `<id>:<changes>:<seen>`: only the agents changed and the
+   *   records written since are given, or all of them when it is another plan's
+   * @returns {Promise<{ id: string, changes: number, agents: object[], seen: number, records: object[] } | null>}
+   *   `seen`: how many records there have been, of which the newest are kept
    */
   async function read(file, seen = null) {
     const look = (reading.get(file) ?? Promise.resolve()).catch(() => {}).then(() => catchUp(file));
     reading.set(file, look);
     const plan = await look.finally(() => reading.get(file) === look && reading.delete(file));
     if (!plan?.changes) return null;
-    const [id, changes] = seen?.split(":") ?? [];
-    const after = id === plan.id ? Number(changes) || 0 : 0;
-    return { id: plan.id, changes: plan.changes, agents: [...plan.agents.values()].filter((agent) => agent.changed > after).map(shown) };
+    const [id, changes, records] = seen?.split(":") ?? [];
+    const same = id === plan.id;
+    const after = same ? Number(changes) || 0 : 0;
+    const fresh = plan.seen - (same ? Number(records) || 0 : 0);
+    return { id: plan.id, changes: plan.changes, agents: [...plan.agents.values()].filter((agent) => agent.changed > after).map(shown), seen: plan.seen, records: fresh > 0 ? plan.records.slice(-fresh) : [] };
   }
 
   /** Forget the traces of a run's log folder, which is cleared. */

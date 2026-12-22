@@ -2,12 +2,13 @@
 // harness as a tree of boxes beside it, and on the right the properties of what is selected, its statistics first.
 // Both side panels resize by dragging their inner edge and fold to a thin bar; only the journal is open at first.
 // The journal shows the plan at the top, when an agent has a planner (run-plan.js), then what is happening now: what
-// the models are writing as they write it, then the messages, the newest first. With nothing selected it is the run's; with harnesses or agents selected, theirs. A
-// click selects a node or an agent, Cmd or Ctrl and a click adds it to the selection or takes it out; a harness
-// stands for all its agents. Writing goes to one selected agent, or to the run with nothing selected. A right click
-// on a node, an agent, or the canvas offers what can be done to it now. The agents fill the empty space of the canvas
-// (agent-tree.js); when they do not fit, it is moved by dragging its background, by the wheel, by touch, and by the
-// keys, and what is looked at stays in its place while agents arrive.
+// the models are writing as they write it, then the messages, the newest first, with what the planners did among them
+// (planner-item.js) and the pictures the agents were shown (run-pictures.js). With nothing selected it is the run's;
+// with harnesses or agents selected, theirs. A click selects a node or an agent, Cmd or Ctrl and a click adds it to the
+// selection or takes it out; a harness stands for all its agents. Writing goes to one selected agent, or to the run with
+// nothing selected. A right click on a node, an agent, or the canvas offers what can be done to it now. The agents fill
+// the empty space of the canvas (agent-tree.js); when they do not fit, it is moved by dragging its background, by the
+// wheel, by touch, and by the keys, and what is looked at stays in its place while agents arrive.
 // See web/README.md, "Runs".
 import { layoutMap } from "/agent-tree.js";
 import { arrowPath } from "/arrows.js";
@@ -22,6 +23,8 @@ import { costText, liveControls as liveOf } from "/harness-options.js";
 import { composerHtml, composerMode, interactionItem, messageBody, messageItem, queueItems, typingItem, wireComposer } from "/run-chat.js";
 import { changesElement, controlsElement, nodeCommand } from "/run-controls.js";
 import { LEAD } from "/plan-outline.js";
+import { foldLooks, plannerActs } from "/planner-acts.js";
+import { plannerItems } from "/planner-item.js";
 import { runPictures } from "/run-pictures.js";
 import { runPlan } from "/run-plan.js";
 import { runShown } from "/run-shown.js";
@@ -328,7 +331,10 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
   const shown = runShown(runId);
   const pictures = runPictures(runId);
   const note = body.querySelector(".run-chat-note");
-  const plan = runPlan(runId);
+  // What the planners did is entries of the journal; a chat, which is the conversation, has the plan's line alone.
+  const plan = runPlan(runId, { onActs: () => run && !chat && redrawThread() });
+  const plannerItem = plannerItems();
+  let actsDrawn = null;
   note.after(plan.element);
   const composer = body.querySelector(".run-composer");
   const textarea = composer.elements.text;
@@ -858,6 +864,9 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     return items;
   }
 
+  /** An entry of what an agent's planner did, by the agent's name: its own in the run, or its harness's. */
+  const plannerEntry = ({ node, act }) => plannerItem(act, plan.nameOf(node, act.session) ?? agentLabel(node, act.session));
+
   /**
    * The journal of the selected agents: what each was told and answered, with the tools it used, all in the order
    * it happened, the newest first. Each event belongs to one agent, so none shows twice.
@@ -868,6 +877,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
       const label = agentLabel(node, session);
       const lead = agentOf(node, session)?.root ?? session === run.sessions?.[node];
       for (const entry of harnessChat(traces[node] ?? [], session)) entries.push({ ...entry, label, lead, node, session });
+      for (const act of plannerActs(traces[node] ?? [], session)) entries.push({ act, time: act.time, node });
     }
     // The approvals and questions of the selected agents show where they happened.
     const asked = new Set(sessions.map((each) => each.session));
@@ -876,7 +886,8 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     }
     entries.sort((a, b) => a.time - b.time);
     const several = sessions.length > 1;
-    const items = entries.map((entry) => {
+    const items = foldLooks(entries).map((entry) => {
+      if (entry.act) return plannerEntry(entry);
       if (entry.role === "ask") return interactionItem({ asked: entry.asked, runId, label: entry.label, avatar: harnessSvg(), act });
       if (entry.role === "tool") {
         const line = element(entry.pictures ? "span" : "li", `run-message run-chat-tool${entry.error ? " failed" : ""}`, `${entry.error ? "✕" : "⚙"} ${several ? `${entry.label} used` : "Used"} ${entry.text} · ${clock(entry.time)}`);
@@ -940,11 +951,13 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     });
     // Each approval or question shows where it happened, among the messages.
     for (const asked of run.interactions ?? []) entries.push({ id: asked.id, at: asked.at, el: interactionItem({ asked, runId, label: labelOf(run, asked.node), avatar: harnessSvg(), act }) });
+    // What the planners did shows in its place among them.
+    if (!chat) for (const { node, act } of plan.acts()) entries.push({ id: act.key, at: new Date(act.time).toISOString(), act, node });
     const byTime = (a, b) => a.at.localeCompare(b.at);
-    entries.sort(byTime);
-    // The pictures the agents were shown stand where they saw them.
-    entries.push(...pictures.strips(run, entries, (picture) => (picture.agent ? `${labelOf(run, picture.node)} › ${picture.agent}` : labelOf(run, picture.node))));
-    const messages = entries.sort(byTime).map((entry) => entry.el);
+    const placed = foldLooks(entries.sort(byTime));
+    // The pictures the agents were shown stand where they saw them, between two of these entries.
+    placed.push(...pictures.strips(run, placed, (picture) => (picture.agent ? `${labelOf(run, picture.node)} › ${picture.agent}` : labelOf(run, picture.node))));
+    const messages = placed.sort(byTime).map((entry) => (entry.act ? plannerEntry(entry) : entry.el));
     const now = liveItems(leads);
     // A harness at work that is not writing right now shows what it is doing.
     const writingNodes = new Set(Object.entries(live).filter(([, sessions]) => Object.keys(sessions).some((id) => !leads || leads.has(id))).map(([id]) => id));
@@ -966,8 +979,9 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     const traced = Object.fromEntries(Object.entries(traces).map(([id, events]) => [id, events.length]));
     const active = sessions.map(({ node, session }) => agentOf(node, session)?.active ?? null);
     const key = JSON.stringify([run.status, run.waitingOn, run.messages.at(-1)?.id ?? null, run.queue ?? [], run.interactions ?? [], run.activity ?? {}, selection, traced, live, active, pictures.count(), chat ? run.waitingOn.map(helpersAtWork) : null]);
-    if (key === drawnThread) return;
+    if (key === drawnThread && (chat || actsDrawn === plan.acts())) return;
     drawnThread = key;
+    actsDrawn = plan.acts();
     // A chat's log is laid out from its end, where its scroll is 0 and goes negative upward.
     const atTop = Math.abs(log.scrollTop) < 40;
     const height = log.scrollHeight;
