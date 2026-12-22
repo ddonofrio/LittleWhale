@@ -1,6 +1,6 @@
 # Mini Coder
 
-Mini Coder is a lightweight coding assistant for models that run on your own computer: an ordinary one will do. You say what you want in a chat, and it does the work. It is a shortcut on **User View**, the desktop LittleWhale opens on.
+Mini Coder is a lightweight coding assistant for models that run on your own computer: an ordinary one will do. You say what you want in a chat, and it does the work. It is an icon on **User View**, the desktop LittleWhale opens on.
 
 ## The chat
 

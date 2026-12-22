@@ -55,14 +55,15 @@ async function step(page, key) {
 test("LittleWhale opens on User View, and the keyboard goes left to Advanced View and back", { skip }, async (t) => {
   const page = await open(t);
   assert.equal(await shown(page), "user");
-  assert.equal(await page.getByRole("heading", { name: "Welcome to LittleWhale" }).isVisible(), true);
+  assert.equal(await page.getByRole("button", { name: "Mini Coder", exact: true }).isVisible(), true);
+  assert.equal(await page.locator('[data-desktop-id="user"]').innerText(), "Mini Coder", "User View shows its icons and no other text");
   assert.equal(await page.locator('[data-icon-id="my-little-whale"]').isVisible(), false);
   await step(page, "ArrowRight");
   assert.equal(await shown(page), "user", "there is nothing to the right");
   await step(page, "ArrowLeft");
   assert.equal(await shown(page), "advanced");
   assert.equal(await page.locator('[data-icon-id="my-little-whale"]').isVisible(), true);
-  assert.equal(await page.getByRole("heading", { name: "Welcome to LittleWhale" }).isVisible(), false);
+  assert.equal(await page.getByRole("button", { name: "Mini Coder", exact: true }).isVisible(), false);
   await step(page, "ArrowRight");
   assert.equal(await shown(page), "user");
   assert.deepEqual(page.errors, []);

@@ -7,7 +7,7 @@ LittleWhale opens in the browser as a row of desktops over an animated ASCII wha
 | Desktop | Where | What it holds |
 |---|---|---|
 | **Advanced View** | On the left | The icons, My Little Whale, and every window in which you build, run, and tune something |
-| **User View** | In the centre; LittleWhale opens on it | What is ready to use, each with what it is for: [**Mini Coder**](mini-coder.md), a coding assistant you talk to. **Go to Advanced View** takes you to the other desktop |
+| **User View** | In the centre; LittleWhale opens on it | The icons of what is ready to use: [**Mini Coder**](mini-coder.md), a coding assistant you talk to. The [switcher](#going-from-one-to-another) at the top takes you to the other desktop |
 
 Both work on the same agents, workflows, and runs. Going from one to the other stops nothing: runs go on, and each desktop keeps its windows open, where and as you left them.
 

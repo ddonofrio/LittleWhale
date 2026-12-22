@@ -1,7 +1,6 @@
-// The User View: the desktop LittleWhale opens on, for what a user comes to do. It holds a welcome, the capabilities
-// that are ready to use, each a shortcut with what it is for, and the way to Advanced View, where everything they are
-// made of is. A capability's code is loaded when it is opened. One more capability is one more entry here.
-import { desktops } from "/desktops.js";
+// The User View: the desktop LittleWhale opens on, for what a user comes to do. It holds the capabilities that are
+// ready to use, each an icon with its name, as the icons of Advanced View are (desktop.css's `.icon`), and no other
+// text. A capability's code is loaded when it is opened. One more capability is one more entry here.
 
 /** Mini Coder's icon: a chat bubble that holds code. */
 const miniCoderSvg = `<svg viewBox="0 0 64 64" aria-hidden="true">
@@ -14,35 +13,26 @@ const CAPABILITIES = [
   {
     id: "mini-coder",
     label: "Mini Coder",
-    detail: "A lightweight coding assistant for models that run on your own computer. An ordinary one will do: no expensive machine needed.",
     svg: miniCoderSvg,
     open: () => import("/mini-coder.js").then(({ openMiniCoder }) => openMiniCoder()),
   },
 ];
 
-/** Draw the User View in its desktop. */
+/** Draw the User View in its desktop: its icons, and nothing else. */
 export function renderUserView(host) {
-  host.innerHTML = `
-    <div class="user-view">
-      <header class="user-view-head">
-        <h1>Welcome to LittleWhale</h1>
-        <p>This is your User View, the place to start from.</p>
-      </header>
-      <div class="user-view-content"></div>
-      <p class="user-view-more">Everything you can build and run is one desktop to the left. <button type="button" class="form-button">Go to Advanced View</button></p>
-    </div>`;
-  host.querySelector(".user-view-content").append(...CAPABILITIES.map(shortcut));
-  host.querySelector(".user-view-more button").addEventListener("click", () => desktops.show("advanced"));
+  const view = document.createElement("div");
+  view.className = "user-view";
+  view.append(...CAPABILITIES.map(shortcut));
+  host.replaceChildren(view);
 }
 
-function shortcut({ id, label, detail, svg, open }) {
+function shortcut({ id, label, svg, open }) {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "capability";
+  button.className = "icon";
   button.dataset.capability = id;
-  button.innerHTML = `${svg}<strong></strong><span></span>`;
-  button.querySelector("strong").textContent = label;
-  button.querySelector("span").textContent = detail;
+  button.innerHTML = `${svg}<span></span>`;
+  button.querySelector("span").textContent = label;
   button.addEventListener("click", () => open().catch((error) => console.warn(`LittleWhale: could not open ${label}.`, error)));
   return button;
 }
