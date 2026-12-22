@@ -5,9 +5,11 @@
 // messages, the newest first. With nothing selected it is the run's; with harnesses or agents selected, theirs. A
 // click selects a node or an agent, Cmd or Ctrl and a click adds it to the selection or takes it out; a harness
 // stands for all its agents. Writing goes to one selected agent, or to the run with nothing selected. A right click
-// on a node, an agent, or the canvas offers what can be done to it now.
+// on a node, an agent, or the canvas offers what can be done to it now. The agents fill the empty space of the canvas
+// (agent-tree.js); when they do not fit, it is moved by dragging its background, by the wheel, by touch, and by the
+// keys, and what is looked at stays in its place while agents arrive.
 // See web/README.md, "Runs".
-import { AGENT, freeSpot, layoutTree } from "/agent-tree.js";
+import { layoutMap } from "/agent-tree.js";
 import { arrowPath } from "/arrows.js";
 import { agentSvg } from "/agents.js";
 import { request } from "/api.js";
@@ -28,7 +30,7 @@ import { NODE, userSvg } from "/workflows.js";
 import { openWindow, setWindowCloseHandler } from "/window.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const STAGE = { width: 3000, height: 2000 };
+const DRAG = 4; // how far the pointer goes, in pixels, before a press on the canvas moves it
 const POLL_MS = 3000;
 const LIVE_MS = 800;
 const PANELS = { key: "littlewhale-run-view-panels", min: 200, bar: 26 };
@@ -300,7 +302,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     </section>
     <button type="button" class="run-panel-bar" data-panel="chat" title="Open the journal"><span>Journal</span></button>
     <div class="run-resizer" data-panel="chat" title="Drag to resize"></div>
-    <div class="workflow-canvas run-canvas">
+    <div class="workflow-canvas run-canvas" tabindex="0" role="group" aria-label="Map of the run">
       <div class="workflow-stage">
         <svg class="workflow-edges"><defs>
           <marker id="run-arrow-${runId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#BDAAF1"/></marker>
@@ -315,8 +317,6 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     </aside>`;
   const canvas = body.querySelector(".run-canvas");
   const stage = body.querySelector(".workflow-stage");
-  stage.style.width = `${STAGE.width}px`;
-  stage.style.height = `${STAGE.height}px`;
   const edgeLayer = body.querySelector('[data-part="edges"]');
   const agentEdgeLayer = body.querySelector('[data-part="agent-edges"]');
   const panel = body.querySelector(".run-properties-body");
@@ -329,6 +329,8 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
   const nodeElements = new Map();
   const edgeElements = new Map();
   const agentElements = new Map(); // sessionId -> element
+  let agentBoxes = new Map(); // sessionId -> its box on the canvas
+  let home = { x: 0, y: 0 }; // where the canvas is looked at until the user moves it
   let run = null;
   let drawnWorkflow = "";
   let drawnThread = "";
@@ -490,65 +492,84 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
   }
 
   /**
-   * The agents of each harness node, as a tree of boxes beside it: an arrow from the harness to its own agent, and
-   * arrows both ways between each agent and the subagents it launched. Each tree goes where it covers no node and no
-   * other tree: under its harness, else above, to the right, or to the left, else further down.
+   * The agents of each harness node, as a tree of boxes in the empty space of the canvas: an arrow from the harness to
+   * its own agent, and a line from each agent to the subagents it launched. Drawn again when an agent arrives and when
+   * the canvas changes size; the boxes already there only move.
    */
   function drawAgents() {
-    const key = JSON.stringify([run.workflow.nodes.map((node) => [node.id, node.x, node.y]), Object.entries(insight.nodes).map(([id, node]) => [id, node.agents.map((agent) => [agent.id, agent.parent, agent.label, agent.agentName])])]);
+    const area = { width: canvas.clientWidth, height: canvas.offsetHeight };
+    // A canvas that is not shown has no size: it is laid out once it is.
+    if (!run || !area.width || !area.height) return;
+    const teams = run.workflow.nodes.filter((node) => node.kind === "harness" && insight.nodes[node.id]?.agents.length).map((node) => ({ node: node.id, agents: insight.nodes[node.id].agents }));
+    const key = JSON.stringify([area, run.workflow.nodes.map((node) => [node.id, node.x, node.y]), teams.map(({ node, agents }) => [node, agents.map((agent) => [agent.id, agent.parent, agent.label, agent.agentName, agent.model])])]);
     if (key === drawnAgents) return markAgents();
     drawnAgents = key;
-    for (const el of agentElements.values()) el.remove();
-    agentElements.clear();
-    const lines = [];
-    const taken = run.workflow.nodes.map((node) => ({ x: node.x, y: node.y, width: NODE.width, height: NODE.height }));
-    let right = STAGE.width;
-    let bottom = STAGE.height;
-    for (const node of run.workflow.nodes.filter((item) => item.kind === "harness")) {
-      const agents = insight.nodes[node.id]?.agents ?? [];
-      const root = agents.find((agent) => agent.root);
-      if (!root) continue;
-      const tree = layoutTree(agents, root);
-      const spot = freeSpot({ x: node.x, y: node.y, width: NODE.width, height: NODE.height }, tree, taken);
-      taken.push({ x: spot.x, y: spot.y, width: tree.width, height: tree.height });
-      const harnessBox = { x: node.x, y: node.y, width: NODE.width, height: NODE.height };
-      const boxes = new Map();
+    const nodes = run.workflow.nodes.map((node) => ({ id: node.id, kind: node.kind, x: node.x, y: node.y, width: NODE.width, height: NODE.height }));
+    const map = layoutMap({ area, nodes, teams });
+    const keep = lookedAt(area);
+    for (const [id, el] of agentElements) {
+      if (map.agents.has(id)) continue;
+      el.remove();
+      agentElements.delete(id);
+    }
+    const arrows = [];
+    for (const { node, agents } of teams) {
       for (const agent of agents) {
-        const at = tree.at.get(agent.id);
-        if (!at) continue;
-        const box = { x: spot.x + at.x, y: spot.y + at.y, width: AGENT.width, height: AGENT.height };
-        boxes.set(agent.id, box);
-        right = Math.max(right, box.x + box.width + 40);
-        bottom = Math.max(bottom, box.y + box.height + 40);
-        stage.append(agentBox(node, agent, box));
-      }
-      lines.push(arrowGroup(harnessBox, boxes.get(root.id), false, "run-edge run-agent-edge run-lead-edge"));
-      for (const agent of agents) {
-        if (agent.root || !boxes.has(agent.id) || !boxes.has(agent.parent)) continue;
-        lines.push(arrowGroup(boxes.get(agent.parent), boxes.get(agent.id), true, "run-edge run-agent-edge"), arrowGroup(boxes.get(agent.id), boxes.get(agent.parent), true, "run-edge run-agent-edge"));
+        const box = map.agents.get(agent.id);
+        if (!box) continue;
+        const el = agentElements.get(agent.id) ?? agentBox(nodeOf(node), agent);
+        nameAgent(el, agent);
+        el.style.left = `${box.x}px`;
+        el.style.top = `${box.y}px`;
+        if (agent.root) arrows.push(arrowGroup(nodes.find((each) => each.id === node), box, false, "run-edge run-agent-edge"));
       }
     }
-    stage.style.width = `${right}px`;
-    stage.style.height = `${bottom}px`;
-    agentEdgeLayer.replaceChildren(...lines);
+    stage.style.width = `${map.width}px`;
+    stage.style.height = `${map.height}px`;
+    agentEdgeLayer.replaceChildren(
+      ...arrows,
+      ...map.lines.map(({ path }) => {
+        const line = document.createElementNS(SVG_NS, "path");
+        line.setAttribute("class", "run-agent-line");
+        line.setAttribute("d", path);
+        return line;
+      }),
+    );
+    agentBoxes = map.agents;
+    home = map.home;
+    keep();
     markAgents();
   }
 
+  /**
+   * What the user looks at on the canvas, so that a new layout leaves it in its place: returns what scrolls the canvas
+   * there once the layout is drawn. What did not move scrolls nothing, as that would cut short a scroll of the user's.
+   * Until the user moves the canvas, it is where the canvas starts; afterwards, the node or the agent nearest the
+   * middle, or the one selected while it is in sight.
+   */
+  function lookedAt(area) {
+    const from = { x: canvas.scrollLeft, y: canvas.scrollTop };
+    const follow = (was, now) => (was.x !== now.x || was.y !== now.y) && canvas.scrollTo(from.x + now.x - was.x, from.y + now.y - was.y);
+    const start = home;
+    if (Math.abs(from.x - home.x) < 2 && Math.abs(from.y - home.y) < 2) return () => follow(start, home);
+    const middle = (box, size, side, start) => box[side] + box[size] / 2 - start - area[size] / 2;
+    const away = ([, box]) => Math.hypot(middle(box, "width", "x", from.x), middle(box, "height", "y", from.y));
+    const inSight = ([, box]) => Math.abs(middle(box, "width", "x", from.x)) < area.width / 2 && Math.abs(middle(box, "height", "y", from.y)) < area.height / 2;
+    const all = [...run.workflow.nodes.map((node) => [node.id, { x: node.x, y: node.y, ...sizeOf(node) }]), ...agentBoxes];
+    const chosen = all.find((entry) => inSight(entry) && (agentElements.get(entry[0]) ?? nodeElements.get(entry[0]))?.classList.contains("selected"));
+    const [id, was] = chosen ?? all.reduce((best, entry) => (away(entry) < away(best) ? entry : best));
+    // A node never moves, and an agent that is gone leaves the canvas where it is.
+    return () => follow(was, agentBoxes.get(id) ?? was);
+  }
+
   /** One agent's box: its icon, its name, its task, and what it is doing; it selects like a node. */
-  function agentBox(node, agent, box) {
+  function agentBox(node, agent) {
     const el = document.createElement("div");
     el.className = `run-agent${agent.root ? " lead" : ""}`;
     el.tabIndex = 0;
     el.dataset.session = agent.id;
-    el.style.left = `${box.x}px`;
-    el.style.top = `${box.y}px`;
     el.innerHTML = `<span class="run-agent-icon"></span><span class="run-agent-text"><span class="run-agent-label"></span><span class="run-agent-task"></span><span class="run-agent-detail"></span></span>`;
     el.querySelector(".run-agent-icon").innerHTML = agentSvg();
-    const name = agentName(agent);
-    el.querySelector(".run-agent-label").textContent = name;
-    const task = agent.root ? "Harness agent" : agent.label;
-    el.querySelector(".run-agent-task").textContent = task;
-    el.title = `${name} · ${task}${agent.model ? `\n${agent.model}` : ""}`;
     const item = { kind: "agent", node: node.id, session: agent.id };
     el.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -564,11 +585,20 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
       event.preventDefault();
       event.stopPropagation();
       if (!isSelected(item)) select(item);
-      agentMenu(node, agent, event);
+      agentMenu(nodeOf(node.id), agentOf(node.id, agent.id) ?? agent, event);
     });
     stage.append(el);
     agentElements.set(agent.id, el);
     return el;
+  }
+
+  /** Write an agent's name and task in its box: what it is called may be known only after it was launched. */
+  function nameAgent(el, agent) {
+    const name = agentName(agent);
+    const task = agent.root ? "Harness agent" : agent.label;
+    el.querySelector(".run-agent-label").textContent = name;
+    el.querySelector(".run-agent-task").textContent = task;
+    el.title = `${name} · ${task}${agent.model ? `\n${agent.model}` : ""}`;
   }
 
   function markAgents() {
@@ -663,6 +693,45 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     }
     refreshDetails();
   }
+  // The background goes with the mouse, as a page does with a finger, which the browser scrolls by itself. A press that
+  // stays where it is remains a click.
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || event.pointerType === "touch" || event.target.closest(".run-node, .run-agent")) return;
+    // A press on the scroll bar is the bar's.
+    const area = canvas.getBoundingClientRect();
+    if (event.clientX - area.left >= canvas.clientWidth || event.clientY - area.top >= canvas.clientHeight) return;
+    const from = { x: event.clientX, y: event.clientY };
+    let at = from;
+    let panning = false;
+    const move = (moved) => {
+      if (!panning && Math.hypot(moved.clientX - from.x, moved.clientY - from.y) < DRAG) return;
+      if (!panning) {
+        panning = true;
+        canvas.setPointerCapture(event.pointerId);
+        canvas.classList.add("panning");
+      }
+      // By each step, not from the start: an agent that arrives meanwhile may have moved the canvas.
+      canvas.scrollBy(at.x - moved.clientX, at.y - moved.clientY);
+      at = { x: moved.clientX, y: moved.clientY };
+    };
+    const end = () => {
+      canvas.removeEventListener("pointermove", move);
+      canvas.removeEventListener("pointerup", end);
+      canvas.removeEventListener("pointercancel", end);
+      removeEventListener("pointerup", end);
+      if (!panning) return;
+      canvas.classList.remove("panning");
+      // The click that ends a drag selects nothing; it comes before any timer.
+      const swallow = (click) => click.stopPropagation();
+      canvas.addEventListener("click", swallow, { capture: true });
+      setTimeout(() => canvas.removeEventListener("click", swallow, { capture: true }));
+    };
+    canvas.addEventListener("pointermove", move);
+    canvas.addEventListener("pointerup", end);
+    canvas.addEventListener("pointercancel", end);
+    // Let go outside the canvas before it moved, the press is over too.
+    addEventListener("pointerup", end);
+  });
   canvas.addEventListener("click", (event) => {
     if (!(event.metaKey || event.ctrlKey)) select(null);
   });
@@ -1177,6 +1246,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
       drawWorkflow(run.workflow);
       drawnWorkflow = workflowKey;
       drawnAgents = "";
+      drawAgents();
       applySelection();
     }
     for (const [id, el] of nodeElements) {
@@ -1241,6 +1311,8 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
   document.addEventListener("run-places-changed", reloadPlaces);
   const observer = new ResizeObserver(layoutPanels);
   observer.observe(body);
+  const mapObserver = new ResizeObserver(drawAgents);
+  mapObserver.observe(canvas);
   if (initial) show([initial]);
   const stopWatching = watchRuns(show);
   if (chat) chats.set(runId, body);
@@ -1250,6 +1322,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     clearInterval(liveTimer);
     clearInterval(detailTimer);
     observer.disconnect();
+    mapObserver.disconnect();
     document.removeEventListener("run-places-changed", reloadPlaces);
     if (chats.get(runId) === body) chats.delete(runId);
   };

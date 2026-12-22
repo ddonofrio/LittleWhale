@@ -79,7 +79,7 @@ Each line is taken from the module's first comment, or from its code where it ha
 | [`run-chat.js`](run-chat.js) | The chat a run and the wizard share: messages, approvals and questions, the queue, and the composer |
 | [`run-controls.js`](run-controls.js) | What a user does to a live harness from its properties, and what each of its turns changed |
 | [`run-trace.js`](run-trace.js) | A harness node's trace, laid out like DeepSeek Harness's, and the window that shows one file of a run's environment |
-| [`agent-tree.js`](agent-tree.js) | How a run's canvas lays out the agents of a harness, with no DOM |
+| [`agent-tree.js`](agent-tree.js) | How a run's canvas lays out the agents of its harnesses in its empty space, with no DOM |
 | [`trace.js`](trace.js) | A harness node's trace as a tree of sessions, turns, and steps, with no DOM |
 
 ### Kanban

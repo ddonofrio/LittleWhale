@@ -75,7 +75,15 @@ A message you write while harnesses work waits in a queue (up to 20):
 The workflow as it was launched:
 
 - the node whose turn it is **glows green**; a harness at work **pulses**;
-- from each harness that has run, an arrow leads to its **agents**: a tree of boxes with the harness's own agent and, under each agent, the subagents it launched. A box appears when its subagent is launched, pulses while it works, and stays, dimmed, once it is done.
+- from each harness that has run, an arrow leads to its **agents**: a tree of boxes with the harness's own agent and, under each agent, joined by a line, the subagents it launched, in the order they were launched. A box appears when its subagent is launched, pulses while it works (unless your system asks for reduced motion), and stays, dimmed, once it is done.
+
+The workflow's nodes stay where the workflow has them. The agents fill the empty space around them: side by side while they fit, then in rows, laid out again when you resize the window or a side panel. When they do not fit, they go on downward, and you **move the map**:
+
+- **drag the background** with the mouse, or slide a finger over it;
+- use the **wheel** or the trackpad;
+- with the map focused (**Tab**, or a click on it), use the **arrow keys**, **Page Up**, **Page Down**, **Home**, and **End**.
+
+New agents do not move what you are looking at. The map does not follow the newest agent; what is happening now is at the top of the journal.
 
 Selecting:
 

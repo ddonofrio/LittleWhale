@@ -3044,6 +3044,14 @@ details[open] > .sidebar-heading::after { transform: rotate(45deg); }
   opacity: 0.7;
 }
 
+/* The line from an agent to the subagents it launched. */
+.run-agent-line {
+  fill: none;
+  stroke: var(--lw-lilac);
+  stroke-width: 1.5;
+  opacity: 0.55;
+}
+
 /* Statistics: tiles, the output and prompt split in a bar each, and facts. */
 .run-stats {
   display: grid;
@@ -3325,10 +3333,31 @@ details[open] > .sidebar-heading::after { transform: rotate(45deg); }
   grid-column: 1 / -1;
 }
 
+/* The map: it moves by dragging its background. Room for its scroll bar is kept, so that the agents that bring the bar
+   are not laid out again for the width it takes. */
 .run-canvas {
   min-width: 0;
   min-height: 0;
-  cursor: default;
+  background: #1b1c21;
+  cursor: grab;
+  scrollbar-gutter: stable;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.run-canvas.panning,
+.run-canvas.panning * {
+  cursor: grabbing;
+}
+
+.run-canvas:focus-visible {
+  outline: 2px solid var(--lw-lilac);
+  outline-offset: -2px;
+}
+
+.run-canvas > .workflow-stage {
+  min-width: 100%;
+  min-height: 100%;
 }
 
 .run-node.selected {
@@ -3773,6 +3802,13 @@ details[open] > .sidebar-heading::after { transform: rotate(45deg); }
 @keyframes run-working {
   50% {
     background: rgb(189 170 241 / 0.25);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-agent.working,
+  .run-node.working {
+    animation: none;
   }
 }
 
