@@ -22,6 +22,7 @@ A web page is one file: its style and its script inside it, nothing loaded from 
 # Rules
 
 - When a part of the brief does not match what you find, or cannot be done, leave it with `leave_pending`, saying what you found, and do the rest.
+- Something outside your files that stops you twice in the same way, such as a refusal or a server that does not answer, is not yours to get round: leave it with `leave_pending`, in the exact words of the error, and do the rest.
 - Leave nothing running, and commit or install only what the brief asks for.
 
 # Your answer

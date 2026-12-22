@@ -241,6 +241,21 @@ test("a job that begins by looking launches the checker first, and what it saw a
   assert.match((await h.files())["counter.html"], /#c00/);
 });
 
+test("a picture a builder saved is looked at by a checker, the only one of the team that can see", { skip: hostBackend() ? false : "it needs an OS sandbox: without one Mini Coder's agents run no command" }, async (t) => {
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const h = await open(t, {
+    [LEAD]: [launch("mini-builder", "Goal: save a picture of the chart.\nFiles: chart.png"), launch("mini-checker", "Open: chart.png\nFiles: chart.png\nMust: the chart is red"), say("The chart is red.")],
+    [BUILDER]: [call("bash", { description: "Save the picture", command: `printf %s '${PNG}' | base64 -d > chart.png` }), say("Changed: chart.png, new")],
+    [CHECKER]: [call("read_image", { file_path: "chart.png" }), say("Result: PASS\nSaw: a red chart")],
+  });
+  const answer = await h.send("Make a picture of the chart, and tell me its colour.");
+  assert.equal(answer.text, "The chart is red.");
+  const sees = [LEAD, BUILDER, CHECKER].filter((id) => toolNames(ownRequests(h, id)[0]).some((name) => ["read_image", "browser_screenshot"].includes(name)));
+  assert.deepEqual(sees, [CHECKER]);
+  assert.match(everything(ownRequests(h, CHECKER).at(-1)), new RegExp(`data:image/png;base64,${PNG.slice(0, 40)}`), "the checker is sent the picture itself");
+  assert.doesNotMatch(everything(ownRequests(h, LEAD).at(-1)), /data:image/);
+});
+
 test("Mini Scout answers from the web as well as from the code, and changes and runs nothing", async (t) => {
   const site = await startSite(t);
   const h = await open(t, {
