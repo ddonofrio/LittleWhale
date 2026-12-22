@@ -1,6 +1,6 @@
 {
   "id": "1e0a0140-0000-4000-8000-000000000001",
-  "name": "Little Coder",
+  "name": "Mini Coder",
   "startId": "user",
   "nodes": [
     {
@@ -14,7 +14,7 @@
       "id": "coder",
       "kind": "harness",
       "harnessId": "1e0a0130-0000-4000-8000-000000000001",
-      "label": "Little Coder",
+      "label": "Mini Coder",
       "x": 320,
       "y": 80
     }

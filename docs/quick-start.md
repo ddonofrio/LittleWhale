@@ -43,7 +43,7 @@ The wizard's run opens. Answer its questions in the journal on the left; it buil
 
 ## 3b. The quickest way: run a predefined workflow
 
-Predefined workflows run as they are: their agents come without a model, and you choose it when you launch. Open **Runs**, click **Little Coder** (a coding agent for small models), and go to step 4.
+Predefined workflows run as they are: their agents come without a model, and you choose it when you launch. Open **Runs**, click **Mini Coder** (a coding agent for small models), and go to step 4.
 
 ## 3c. The hands-on way: build it yourself
 

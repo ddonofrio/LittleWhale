@@ -243,7 +243,7 @@ One package, shipped like the other predefined items, in LittleWhale's folders:
 
 | Kind | Item | Where |
 |---|---|---|
-| Agents | **Smart Coder** (the working agent, a coding agent built from the best of Little Coder and the vendored presets), and the sentinels **Rule Writer**, **Planner**, **Plan Watcher**, **Evaluator** | `agents/littlewhale/smart-harness/` |
+| Agents | **Smart Coder** (the working agent, a coding agent built from the best of Mini Coder and the vendored presets), and the sentinels **Rule Writer**, **Planner**, **Plan Watcher**, **Evaluator** | `agents/littlewhale/smart-harness/` |
 | Prompts | Each sentinel's prompt, each schema's field descriptions, and the texts the model reads (refusals, recitation, gate, drift) | `prompts/littlewhale/agents/smart-harness/` |
 | Swarm | **Smart Coder** | `swarms/littlewhale/smart-harness/` |
 | Harnesses | **Smart Coder** (all three modules), **Smart Coder Guard only** (the Guard on an otherwise plain harness, for users who want only the prohibitions), **Smart Coder Small** (tuned for a small local model: sentinels on the same model, recitation every step, smaller steps) | `harnesses/littlewhale/smart-harness/` |
@@ -251,7 +251,7 @@ One package, shipped like the other predefined items, in LittleWhale's folders:
 | Engine features | `smart-guard`, `smart-plan-keeper`, `smart-finish-line`, in a new options group **Smart** | `engine/features/` |
 | User guide | A **Smart Harness** page, replacing this proposal, and rows in [harnesses.md](harnesses.md) | `docs/` |
 
-The modules are features, so any harness can use them: a Kanban team, a Little Coder, a vendored preset. Smart Coder is the example that uses all three.
+The modules are features, so any harness can use them: a Kanban team, a Mini Coder, a vendored preset. Smart Coder is the example that uses all three.
 
 ### Options (first draft)
 
@@ -313,7 +313,7 @@ Questions this research leaves open, to define before or during development.
 8. **Drift on a small model.** Whether a small Plan Watcher judges drift well enough, or the deterministic file-and-command check alone is better. Measure before shipping the sentinel.
 9. **Interaction with goal-mode and boards.** A board's team already has a ticket as its plan. Whether Plan Keeper reads the ticket as its goal and the team's own plan as steps, or stays off on boards.
 10. **Subagents.** Whether a subagent inherits the lead's rules (proposed: yes, always; rules only tighten) and whether it gets its own ledger or a step of the lead's.
-11. **The working agent itself.** Whether Smart Coder is a new agent or Little Coder with the Smart modules on. Proposal: start from Little Coder and the vendored coding presets, and decide by measurement.
+11. **The working agent itself.** Whether Smart Coder is a new agent or Mini Coder with the Smart modules on. Proposal: start from Mini Coder and the vendored coding presets, and decide by measurement.
 12. **Names.** "Smart Harness", "sentinel", "Guard", "Plan Keeper", "Finish Line" are working names.
 
 ## References

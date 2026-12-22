@@ -104,7 +104,7 @@ It serves its desktops in the browser at `http://127.0.0.1:5173`. Go to **Advanc
 | [`web/`](web/README.md) | The Web interface and its server: libraries, agents, swarms, harnesses, workflows, the Wizard, Kanban boards, and runs. Go there to change what the desktop shows or the HTTP API behind it. |
 | [`tools/`](tools/README.md) | The tool library: one JSON file per tool, with the description and parameters a model receives. Go there to see or add a tool an agent can be given. |
 | [`prompts/`](prompts/README.md) | The prompt library: LittleWhale's own prompts and other projects' copies. Go there to read or change what an agent or a tool tells a model. |
-| [`agents/`](agents/README.md) | The predefined agents, such as the Workflow Wizard, Little Coder, and the Kanban boards' teams. Go there to add or change an agent that comes with LittleWhale. |
+| [`agents/`](agents/README.md) | The predefined agents, such as the Workflow Wizard, Mini Coder, and the Kanban boards' teams. Go there to add or change an agent that comes with LittleWhale. |
 | [`swarms/`](swarms/README.md) | The predefined swarms, which group those agents. Go there to add or change a swarm that comes with LittleWhale. |
 | [`harnesses/`](harnesses/README.md) | The predefined harnesses, each a preset with the changes its use needs. Go there to add or change a harness that comes with LittleWhale. |
 | [`workflows/`](workflows/README.md) | The predefined workflows, which put those harnesses on a canvas. Go there to add or change a workflow that comes with LittleWhale. |

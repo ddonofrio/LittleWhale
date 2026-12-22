@@ -1,12 +1,12 @@
 # Workflows
 
-Workflows that come with LittleWhale, shown in the **Workflows** view of the My Little Whale window inside a **LittleWhale** folder (one subfolder per group, such as **Little Coder**), and other projects' in a **Vendor** folder. The user's own workflows are kept in `~/.littlewhale/workflows.json`; these are predefined, read-only in the view, and can be duplicated into the user's own.
+Workflows that come with LittleWhale, shown in the **Workflows** view of the My Little Whale window inside a **LittleWhale** folder (one subfolder per group, such as **Mini Coder**), and other projects' in a **Vendor** folder. The user's own workflows are kept in `~/.littlewhale/workflows.json`; these are predefined, read-only in the view, and can be duplicated into the user's own.
 
 ```
 workflows/
   littlewhale/              LittleWhale's own workflows, one subfolder per group
     kanban/                 the teams of the Kanban boards
-    little-coder/           Little Coder
+    mini-coder/             Mini Coder
     self-improvement/       the Self-Improvement board's Product team
     training/               the three roles Agent training calls
     workflow-wizard/        the Workflow Wizard
@@ -28,7 +28,7 @@ The **Workflow Wizard** workflow is the one the Workflow Creator Wizard launches
 
 - **Workflow Wizard**: the agent, swarm, harness, and workflow the Workflow Creator Wizard runs.
 - **Kanban**: the teams that work the predefined Kanban boards, one workflow each, shaped User, the team's harness, and an end: Viability, Architect, Developer, Peer Review, QA, Design Review, Security Review, Documentation, and Merge, each with its swarm and harness of the same name, and their agents (the leads Viability Lead, Architect, Developer, and QA Lead, the teams of one Peer Reviewer, Design Reviewer, Security Reviewer, Technical Writer, and Merger, and the collaborators Problem Checker, Intent Checker, Value Checker, Project Reader, Development Planner, QA Planner, Design Adviser, Security Adviser, Code Scout, Coder, Test Writer, and Work Checker). [`boards/littlewhale/README.md`](../boards/littlewhale/README.md) says who does what; `web/tests/catalog.test.mjs` checks what each harness changes from the LittleWhale preset, and that every board names only teams that exist.
-- **Little Coder**: a coding agent for models with small context windows, with its collaborators Little Scout, Little Builder, Little Checker, and Little Planner; the swarms **Little Coder** and **Little Planner**, the harnesses of the same names, and the workflows **Little Coder** and **Little Coder Plan then Code**. The user guide's [Little Coder](../docs/agents.md#little-coder) explains how they work together; `web/tests/catalog.test.mjs` checks what each harness changes from the LittleWhale preset.
+- **Mini Coder**: a lightweight coding assistant for models that run on ordinary computers, which coordinates its collaborators Mini Builder, Mini Checker, and Mini Scout; the swarm, the harness, and the workflow **Mini Coder**. The user guide's [Mini Coder](../docs/agents.md#mini-coder) explains how they work together, and [`engine/e2e/mini-coder.e2e.mjs`](../engine/e2e/mini-coder.e2e.mjs) runs them as they ship; `web/tests/catalog.test.mjs` checks what each harness changes from the LittleWhale preset.
 - **Self-Improvement**: the **Product** team of the Self-Improvement board, which proposes the stories the board's other teams (Kanban) build on LittleWhale's own code: the agents Product Manager, Junior Product Manager, and Technical Product Manager, with the Kanban teams' Work Checker, and the swarm, harness, and workflow **Product**. [`boards/littlewhale/README.md`](../boards/littlewhale/README.md) says who does what, and the user guide's [Self-Improvement](../docs/self-improvement.md) what the board does; `web/tests/catalog.test.mjs` checks what the harness changes from the LittleWhale preset.
 - **Training**: the three roles [Agent training](../docs/agent-training.md) calls, each an agent with its swarm, harness, and workflow of the same name (User, the role, End): the **Matter Lister**, which lists the matters of the reference's work on a problem; the **Judge**, which classes an output against those matters; and the **Adjuster**, which edits the trained agent's version. Each answers through structured output and reads only its own folder; the Adjuster writes only in `version/`. [`web/training-roles.mjs`](../web/training-roles.mjs) gives their schemas and messages; their prompts are in [`prompts/littlewhale/agents/training`](../prompts/littlewhale/agents/training). A training runs them on the models chosen for it.
 
