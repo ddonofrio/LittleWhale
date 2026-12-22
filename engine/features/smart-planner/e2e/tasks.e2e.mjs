@@ -99,7 +99,7 @@ test("before there is a task, the task tools say to go on with the work", async 
   });
   assert.equal((await h.send("Go.")).text, "Done.\n\nWaiting for you:\n- a key");
   assert.deepEqual(toolResults(ownRequests(h).at(-1)).map((result) => result.text), ["There is no task list yet, so there is nothing to report. Go on with the work you were given, and when it is done, write your answer to the user.", ask, ask, "Noted; the user will read it with your answer. Go on with the rest."]);
-  assert.equal(plannerRequests(h).length, 0);
+  assert.equal(plannerRequests(h).length, 1, "the planner reads the answer to the user, and nothing before it");
 });
 
 test("a task tool called without its arguments says which is missing", async (t) => {

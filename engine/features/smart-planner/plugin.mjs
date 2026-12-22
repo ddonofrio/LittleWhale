@@ -1,7 +1,7 @@
 // The smart-planner feature's Cordis plugin, at the root of a node, so it sees the lead and every agent launched
-// under it. It keeps the plan tree (tree.mjs) and, beside each supervised agent that has worked long enough for one, a
+// under it. It keeps the plan tree (tree.mjs) and, beside each supervised agent that has done enough work for one, a
 // planner (planner.mjs). Until it starts, the agent works as one without a planner, and only its place in the tree and
-// what it leaves are kept. Once it has:
+// what it leaves are kept; an answer that goes to the person starts it at once. Once it has:
 // - before a step (`agent/pre-step`, after the rest of the chain) it calls the planner when a review is due, or gives
 //   the agent its orientation after a compaction; the agent waits, and what it is told enters last;
 // - after a tool call (`tools/post-execute`) it counts it, and, for a launch, gives the parent what the subagent left;
@@ -24,7 +24,7 @@ import { decide } from "./decisions.mjs";
 import { TASK_TOOLS } from "./feature.mjs";
 import { createPlanner, tokensOf } from "./planner.mjs";
 import { COMPACTION_HAPPENED, deliveryHappened, HAPPENED, parentOf, requestHappened, requestsText, reviewText, SPLIT_ASKED, systemText, toolsOf } from "./planner-texts.mjs";
-import { asksIn, gateOf, minutesOf, nextLook, oneLine, plannerStarts, reviewDue, startsWork } from "./rules.mjs";
+import { answerJudged, asksIn, gateOf, minutesOf, nextLook, oneLine, plannerStarts, reviewDue, startsWork } from "./rules.mjs";
 import {
   askText, currentText, cutText, firmText, helpText, leftText, orientationText, reasonText, refusedText, reviewLine, sentBackText, SOURCE, splitText, taskLine, taskOf, TOOL_ANSWERS, withLeft,
 } from "./texts.mjs";
@@ -154,6 +154,8 @@ export async function apply(ctx, config) {
       workSince: clock.now(),
       /** When its last turn ended, until the next one starts. */
       stoppedAt: null,
+      /** Its calls in the work in hand. */
+      workCalls: 0,
       /** In the work in hand: whether it ran a tool, whether its planner has started, and whether that has looked at it. */
       worked: false,
       planned: isPlanned(nodeOf(agent)),
@@ -307,14 +309,16 @@ export async function apply(ctx, config) {
       const number = memory.reviews;
       note(agent, { kind: "reviewing", review: kind, why, activity: `Planner reviewing ${node.name}` });
       const started = Date.now();
-      const tools = toolsOf(kind, { child: node.parent !== null });
+      // Tasks still open from earlier work are a plan to judge an answer by.
+      const planless = !isPlanned(node) && !openTasks(node).length;
+      const tools = toolsOf(kind, { child: node.parent !== null, planless });
       const offered = tools.map((tool) => tool.name);
       const state = { acted: memory.acted };
       const says = [];
       const result = await ask({
         agent,
         name: node.name,
-        system: systemText(kind, { name: node.name, parent: parentOf(node, entry.tree), tools: toolsOfAgent(agent), place: memory.place }),
+        system: systemText(kind, { name: node.name, parent: parentOf(node, entry.tree), tools: toolsOfAgent(agent), place: memory.place, planless }),
         text: reviewText({ tree: entry.tree, node, calls: memory.taskCalls, now: clock.now(), happened, requestChars: Math.min(REQUEST_CHARS, options.plannerWindowTokens) }),
         chat: [...memory.chat, ...entering.map(entryOf).filter(Boolean)],
         forgotten: memory.forgotten,
@@ -386,7 +390,7 @@ export async function apply(ctx, config) {
   async function beforeStep(agent, due, entering, signal) {
     const memory = memoryOf(agent);
     const node = nodeOf(agent);
-    const numbers = { minutes: minutesOf(clock.now() - (due.why === "start" ? memory.workSince : memory.since)), taskCalls: memory.taskCalls, corrections: memory.corrections };
+    const numbers = { minutes: minutesOf(clock.now() - (due.why === "start" ? memory.workSince : memory.since)), calls: memory.workCalls, taskCalls: memory.taskCalls, corrections: memory.corrections };
     const happened = `${HAPPENED[due.why](numbers)}${due.split ? ` ${node.parent === null ? SPLIT_ASKED.root : SPLIT_ASKED.child}` : ""}`;
     const planOf = () => JSON.stringify([nodeOf(agent).goal, nodeOf(agent).tasks]);
     const before = planOf();
@@ -449,12 +453,12 @@ export async function apply(ctx, config) {
     }
     const asked = entering.filter(isAsking).map(askedText).filter(Boolean);
     if (asked.length) {
-      if (startsWork(nodeOf(agent))) Object.assign(memory, { step: 0, workSince: clock.now(), worked: false, planned: false, looked: false, compacted: false });
+      if (startsWork(nodeOf(agent))) Object.assign(memory, { step: 0, workSince: clock.now(), workCalls: 0, worked: false, planned: false, looked: false, compacted: false });
       change(agent, asked.map((text) => ({ op: "request", text })));
       if (memory.looked) memory.spoke = true;
     }
     memory.step += 1;
-    memory.planned ||= plannerStarts(clock.now() - memory.workSince, options);
+    memory.planned ||= plannerStarts({ worked: clock.now() - memory.workSince, calls: memory.workCalls }, options);
     if (!memory.planned) return null;
     if (memory.compacted) return orient(agent, entering, signal);
     const work = { looked: memory.looked, calls: memory.calls, since: memory.since, taskCalls: memory.splitCalls, corrections: memory.corrections, spoke: memory.spoke, failures: memory.failures };
@@ -564,6 +568,7 @@ export async function apply(ctx, config) {
     // Its own task tools are no work on the task.
     if (!TASK_TOOLS.includes(exec.name)) {
       memory.calls += 1;
+      memory.workCalls += 1;
       memory.taskCalls += 1;
       memory.splitCalls += 1;
     }
@@ -615,7 +620,8 @@ export async function apply(ctx, config) {
     if (!memory.cut && last?.content.some((block) => block.type === "tool-call")) return;
     const text = last ? textOf(last) : "";
     const count = openTasks(node).length;
-    const gate = gateOf({ planned: memory.planned, worked: memory.worked, acted: memory.acted, open: count, refusals: memory.refusals, held: memory.held, cut: memory.cut, asks: asksIn(text) }, options);
+    // Before its planner has started, tasks still open are of earlier work, and no rule holds an answer for them.
+    const gate = gateOf({ judged: answerJudged({ planned: memory.planned, parent: node.parent }), worked: memory.worked, acted: memory.acted, open: memory.planned ? count : 0, refusals: memory.refusals, held: memory.held, cut: memory.cut, asks: asksIn(text) }, options);
     // An answer nobody judges. Of an agent that only talked nothing is recorded but that this piece of work has ended.
     const asIs = () => {
       if (memory.acted || leftText(node)) deliver(agent, { how: "as-is", text });
@@ -628,12 +634,14 @@ export async function apply(ctx, config) {
       if (!memory.cut) memory.refusals += 1;
       return hold(agent, "rule", memory.cut ? cutText(node) : refusedText(node));
     }
+    // Judging an answer starts the planner, and is its first look: the next one is due by the minutes from here.
+    memory.planned = true;
     const result = await reviewOf(agent, { kind: "delivery", why: "delivery", happened: deliveryHappened({ open: count, worked: memory.worked, acted: memory.acted, again: memory.tries }), signal });
     if (result.error && !count && !memory.acted) return asIs();
     // With a planner that failed, work known to be open is held by the rule, up to the answers in a row that let any through.
     if (result.error && count && memory.acted) return hold(agent, "rule", refusedText(nodeOf(agent)));
     if (result.error) return deliver(agent, { how: "unreviewed", text, error: result.error });
-    Object.assign(memory, { calls: 0, since: clock.now(), spoke: false });
+    Object.assign(memory, { looked: true, calls: 0, since: clock.now(), spoke: false });
     if (result.end.how === "split") return split(agent, result.end, { answering: true });
     if (result.end.how === "back") {
       memory.corrections += 1;

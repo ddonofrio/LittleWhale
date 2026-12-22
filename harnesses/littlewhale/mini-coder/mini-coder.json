@@ -489,6 +489,7 @@
     "smart-planner": {
       "smartPlanner": true,
       "plannerStartsAfterMinutes": 5,
+      "plannerStartsAfterCalls": 20,
       "reviewAfterMinutes": 10,
       "longestUnreviewedMinutes": 30,
       "answersRefusedByRule": 1,

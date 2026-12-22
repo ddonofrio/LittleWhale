@@ -30,19 +30,33 @@ const STEP = `# Your job now: keep the plan true to the work
 4. **Direction.** Compare its last actions with its current task. Each message costs the agent a step, so use message_agent only for what it lacks and needs now: help when it is on its task and stuck, ask when it may have left it, firm when it clearly has. Of a tool, say no more than its line above says. What the agent found out can also be a reason to change the plan.
 5. End with finish_review. A plan that is still right needs nothing else, and that is a good review.`;
 
-/** The job of the review of an agent that wants to deliver. */
+/** The job of the review of an agent that wants to deliver; what it says of the plan is `PLAN` or, without one, `NO_PLAN`. */
 const DELIVERY = `# Your job now: may the agent deliver?
 
-The last message of its chat is its answer to {{parent}}. Compare it with what it was asked and with its plan.
+The last message of its chat is its answer to {{parent}}. Compare it with {{against}}.
 
 - {{Parent}} reads that message and nothing before it. When it points to another place ("see above", "in task_done") or lacks what was asked for, call send_back: the agent has to write its answer whole.
 - It reports something its tools could not have shown it: call send_back. The agent has to say plainly that it could not see or do it, and leave it for whoever gave it the work with its tool leave_pending.
-- Work it can still do is left: call send_back and say what is missing and where to go on. Add work the plan lacks with add_tasks first.
-- A task is finished in the chat but still open in the plan: call mark_task.
-- A task cannot go on without {{parent}}: mark it blocked, with what is missing. It does not hold up the other tasks.
+- Work it can still do is left: call send_back and say what is missing and where to go on. {{plan}}
 - It asks {{parent}} something and can go on without the answer: call send_back. {{Parent}} reads it only when the work ends, so the agent decides what it can, leaves the question with its tool leave_pending, and does the rest.
 - Nothing is left that it can do: call let_through.
-- It only answered {{parent}}, or greeted back: call let_through; its open tasks stay open.`;
+- It only answered {{parent}}, or greeted back: call let_through{{open}}.`;
+
+/** What the job of a delivery says of the plan. */
+const PLAN = {
+  against: "what it was asked and with its plan",
+  plan: `Add work the plan lacks with add_tasks first.
+- A task is finished in the chat but still open in the plan: call mark_task.
+- A task cannot go on without {{parent}}: mark it blocked, with what is missing. It does not hold up the other tasks.`,
+  open: "; its open tasks stay open",
+};
+
+/** The same when the answer comes before there is a plan: one is written only for work that goes on. */
+const NO_PLAN = {
+  against: "what it was asked. It has no plan yet, and needs one only if work is left",
+  plan: "In the same answer write the goal with set_goal, and with write_tasks what is finished and what is left.",
+  open: "",
+};
 
 /** The job of the review of a task the agent asks to drop. */
 const CANCEL = `# Your job now: may this task be dropped?
@@ -105,16 +119,18 @@ export function toolLines(tools) {
  * A planner's system prompt for a kind of review. All of it but the job stays the same while the agent lives, so that
  * the provider's cache keeps it.
  * @param {keyof typeof JOBS} kind
- * @param {{ name: string, parent: string, tools: { name: string, description?: string }[], place: string }} input
- *   the agent's name, who gave it the work, the tools it works with, and what it is told about where it works
+ * @param {{ name: string, parent: string, tools: { name: string, description?: string }[], place: string, planless?: boolean }} input
+ *   the agent's name, who gave it the work, the tools it works with, what it is told about where it works, and whether
+ *   there is no plan for the work yet
  * @returns {string}
  */
-export function systemText(kind, { name, parent, tools, place }) {
+export function systemText(kind, { name, parent, tools, place, planless = false }) {
+  const job = fill(JOBS[kind], { ...(planless ? NO_PLAN : PLAN), parent: "{{parent}}", Parent: "{{Parent}}" });
   return [
     fill(ROLE, { name, parent }),
     `# Its tools\n\n${toolLines(tools) || "none"}`,
     ...(place ? [`# Where it works, as the agent is told\n\n${place}`] : []),
-    fill(JOBS[kind], { parent, Parent: parent.charAt(0).toUpperCase() + parent.slice(1) }),
+    fill(job, { parent, Parent: parent.charAt(0).toUpperCase() + parent.slice(1) }),
   ].join("\n\n");
 }
 
@@ -185,7 +201,7 @@ export function chatText(texts, dropped) {
 
 /** What happened, for a review of a step: why the planner is called now. */
 export const HAPPENED = {
-  start: ({ minutes }) => `The agent has worked ${minutes} minutes on this without you, and there is no plan for it yet. Write the goal, what it has finished, and the work left.`,
+  start: ({ minutes, calls }) => `The agent has worked ${minutes} minutes and made ${calls} tool calls on this without you, and there is no plan for it yet. Write the goal, what it has finished, and the work left.`,
   minutes: ({ minutes }) => `${minutes} minutes passed since you last looked.`,
   message: () => "The user wrote to the agent. See whether the goal or the tasks change.",
   large: ({ taskCalls }) => `The agent has made ${taskCalls} tool calls on its current task. That is a lot for one task.`,
@@ -306,17 +322,21 @@ const OFFERED = {
   compaction: ["orient"],
 };
 
+/** The tools of the review of an answer that comes before there is a plan. */
+const OFFERED_PLANLESS = ["set_goal", "write_tasks", "let_through", "send_back", "split_work"];
+
 /** The tools whose call ends a review. */
 export const ENDS = new Set(["finish_review", "let_through", "send_back", "split_work", "accept", "accept_change", "refuse", "orient"]);
 
 /**
  * The tools a review offers, as a model request lists them.
  * @param {string} kind
- * @param {{ child: boolean }} input  whether the agent was launched by another
+ * @param {{ child: boolean, planless?: boolean }} input  whether the agent was launched by another, and whether there is
+ *   no plan for the work yet
  * @returns {{ name: string, description: string, parameters: object }[]}
  */
-export function toolsOf(kind, { child }) {
-  return OFFERED[kind]
+export function toolsOf(kind, { child, planless = false }) {
+  return (kind === "delivery" && planless ? OFFERED_PLANLESS : OFFERED[kind])
     .filter((name) => name !== "split_work" || child)
     .map((name) => {
       const { description, properties, required = Object.keys(properties) } = TOOLS[name];

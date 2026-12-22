@@ -1,6 +1,6 @@
 // The predefined Mini Coder as it ships (agents/, swarms/, harnesses/, and prompts/, each under its mini-coder/
 // folder), on the whole engine and the scripted model: the lead only launches its team and hands over the finished
-// file, an agent that has worked five minutes has a planner that gives it its tasks and holds an answer that comes too early, what nobody but the
+// file, an agent that has worked five minutes or made more than twenty calls has a planner that gives it its tasks and holds an answer that comes too early, the answer to the user is always judged, what nobody but the
 // user can settle waits for the final answer, every collaborator starts from its brief alone, a job about something that already runs is looked at before it is built, the scout
 // answers from the web too, the checker sees and works the page in the engine's browser in a folder that is not a git repository, a file a collaborator presents reaches the client too, and a turn goes on
 // past any number of launches, with no limit on a reply or a thought, and a call that needs approval is decided by the
@@ -112,7 +112,7 @@ test("what Mini Builder is told about where it runs is true of Mini Coder's harn
   assert.doesNotMatch(everything(second), /escalation available/);
 });
 
-test("a job of a few minutes costs no planner request: nobody's work is planned, and every answer goes as it is", async (t) => {
+test("a job of a few minutes costs one planner request, about the answer to the user: nobody's work is planned, and the collaborators' answers go as they are", async (t) => {
   const clock = await onClock(t);
   const h = await open(t, {
     [LEAD]: [launch("mini-scout", "Question: is there a note?"), launch("mini-builder", "Goal: a note."), clock.at("10:04", launch("mini-scout", "Question: what does it say?")), say("There is a note now.")],
@@ -120,8 +120,8 @@ test("a job of a few minutes costs no planner request: nobody's work is planned,
     [BUILDER]: [...Array.from({ length: 15 }, (_, index) => call("write", { file_path: `draft-${index}.txt`, content: "x" })), call("write", { file_path: "note.txt", content: "Hello." }), say("Changed: note.txt, new")],
   }, {}, timed(clock));
   assert.equal((await h.send("Write a note.")).text, "There is a note now.");
-  assert.deepEqual([LEAD, BUILDER, SCOUT].flatMap((id) => plannerRequests(h, id)), []);
-  assert.deepEqual(records(h, "delivery").map((record) => record.how), ["as-is"]);
+  assert.deepEqual([LEAD, BUILDER, SCOUT].flatMap((id) => plannerRequests(h, id)).map(jobOf), ["may the agent deliver?"]);
+  assert.deepEqual([h.requests(LEAD).filter(isPlanner).length, records(h, "delivery").map((record) => record.how)], [1, ["reviewed"]]);
 });
 
 test("Mini Coder's lead launches a fresh collaborator 120 times in one turn, its context compacted on the way, and no request carries a limit on the reply or the thought", async (t) => {
@@ -192,7 +192,7 @@ test("a long job goes through its tasks: early answers and a question are sent b
   assert.match(lastText(own[5]), /^Not yet: 1 of your 2 tasks are open\.\nYour current task \(task 2 of 2\): Check the notes\./);
   assert.match(lastText(own[6]), /^Your planner read your answer\. It is not finished: Yes, checking them is your task\./);
   assert.deepEqual(records(h, "held").map((record) => record.by), ["rule", "planner"]);
-  assert.deepEqual([...new Set([BUILDER, CHECKER].flatMap((id) => plannerRequests(h, id).map(plannerOf)))], ["mini-builder-1", "mini-checker-1"], "a collaborator has a planner of its own once it has worked five minutes, and none when it answers sooner");
+  assert.deepEqual([...new Set([BUILDER, CHECKER].flatMap((id) => plannerRequests(h, id).map(plannerOf)))], ["mini-builder-1", "mini-checker-1"], "a collaborator has a planner of its own once it has worked five minutes or made more than twenty calls, and none when it answers sooner");
   assert.equal(isPlanner(h.requests(LEAD)[1]), true, "and so has the lead");
   assert.match(reviewIn(plannerRequests(h, CHECKER)[0]), /Goal of lead: Two notes that read well\.\nThe task it helps with: Check the notes/);
 });

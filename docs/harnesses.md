@@ -262,7 +262,11 @@ When **Environment variables** is **A short list, with a home of its own**, a co
 
 **Smart Planner** is for long work with small models. It is off in every preset, and **Smart Planner** may be set per agent. With it, the agent starts on what you ask at once, and when the work grows long its planner writes the goal and the tasks as the work shows them. The agent is told one task at a time and reports each with a tool of its own; it can ask its planner to drop or change a task, and leave for you what only you can resolve while it goes on with the rest. An answer it gives with work still open is not delivered: it is sent back. The answer you receive ends with what waits for you and what was not finished, if anything. After its context is compacted, it is told the goal, what is done, and what it was doing.
 
-An agent has no planner until it has worked five minutes on what it was asked, so short work costs no planning time: nothing is planned, and its answer goes as it is, to you too. After that the planner looks before the agent's next step, writes down what is done and what is left, and judges the answer. **Planner starts after** changes the five minutes. The time you leave the work stopped, and the time the provider is away, do not count.
+An agent has no planner until it has worked five minutes on what it was asked or made more than 20 tool calls, whichever comes first, so short work is not planned. After that the planner looks before the agent's next step, writes down what is done and what is left, and judges the answer. **Planner starts after** changes the five minutes and **Or after more than** the 20 calls; with **No limit** either is left out.
+
+An answer that goes to you is always judged by the planner, however early it comes, as you may be away for hours: a question the agent can settle itself, or a "done" with work left, is sent back. Plain talk, with nothing done and nothing asked, is not judged. The answer of a subagent goes as it is to the agent that launched it until the subagent's planner has started: that agent reads it and can launch again.
+
+The time you leave the work stopped, and the time the provider is away, do not count.
 
 Each agent has its own planner, the subagents too, and what a subagent leaves goes to the agent that launched it. A planner that finds a subagent's work too much for one agent stops it and has it launched again in parts.
 

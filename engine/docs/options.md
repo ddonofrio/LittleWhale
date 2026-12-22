@@ -2,7 +2,7 @@
 
 # Options
 
-The harness has 91 features with 313 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
+The harness has 91 features with 314 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
 
 | Preset | What it is |
 |---|---|
@@ -931,7 +931,8 @@ A planner beside each agent that holds its goal and its tasks, tells it one task
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
 | Smart Planner | `smartPlanner` | toggle: on or off | yes | off | off | off | off |
-| Planner starts after (minutes) | `plannerStartsAfterMinutes` | number: 0 to 1440 |  | 5 | 5 | 5 | 5 |
+| Planner starts after (minutes) | `plannerStartsAfterMinutes` | number: 0 to 1440, or no limit |  | 5 | 5 | 5 | 5 |
+| Or after more than (tool calls) | `plannerStartsAfterCalls` | number: 1 to 10000, or no limit |  | 20 | 20 | 20 | 20 |
 | Review after (minutes) | `reviewAfterMinutes` | number: 1 to 1440 |  | 10 | 10 | 10 | 10 |
 | Longest without a review (minutes) | `longestUnreviewedMinutes` | number: 1 to 1440, or no limit |  | 30 | 30 | 30 | 30 |
 | Answers refused by rule | `answersRefusedByRule` | number: 0 to 100 |  | 1 | 1 | 1 | 1 |

@@ -2,7 +2,7 @@
 // that it never keeps an agent that has stopped, was stopped, or can only answer.
 import assert from "node:assert/strict";
 import { covers, fail, hang, harness, systemText, test } from "../../../testing/index.mjs";
-import { call, calls, done, goOn, isPlanner, lastText, letThrough, ownRequests, plan, plannerRequests, records, reviewIn, say, supervise, toolNames, toolResults, work } from "./scripts.mjs";
+import { call, calls, done, goOn, isPlanner, lastText, letThrough, ownRequests, plan, plannerRequests, records, reviewIn, say, supervise, task, toolNames, toolResults, work } from "./scripts.mjs";
 
 const back = (message) => call("send_back", { message });
 
@@ -35,13 +35,13 @@ test("a question asked instead of working is sent back, and reaches the user wit
   covers(t, "smart-planner#question-sent-back");
   const h = await supervise(t, {
     lead: [say("Which colour do you want?"), work(), call("leave_pending", { item: "Is blue right? I chose it.", blocks_task: false }), say("One is made. Shall I go on with two?"), done("made"), done("made"), say("Both are made, in blue.")],
-    planner: [back("Choose the colour yourself, and start."), plan(["One", "Two"]), back("Yes: two is yours to make."), letThrough()],
+    planner: [calls([{ name: "set_goal", args: { goal: "Two things stand." } }, { name: "write_tasks", args: { finished: [], tasks: [task("One"), task("Two")] } }, { name: "send_back", args: { message: "Choose the colour yourself, and start." } }]), back("Yes: two is yours to make."), letThrough()],
     options: { answersRefusedByRule: 0 },
   });
   assert.equal((await h.send("Make two things.")).text, "Both are made, in blue.\n\nWaiting for you:\n- Is blue right? I chose it.");
   const [first] = plannerRequests(h);
   assert.match(reviewIn(first), /The agent wrote an answer without calling any tool, before it did any work\.$/);
-  assert.match(lastText(ownRequests(h)[1]), /^Your planner read your answer\. It is not finished: Choose the colour yourself, and start\.\nWhat you just wrote did not reach the user: when the work is done, write your answer again, whole\.$/);
+  assert.match(lastText(ownRequests(h)[1]), /^Your planner read your answer\. It is not finished: Choose the colour yourself, and start\.\nYour current task \(task 1 of 2\): One\.[^\n]*\n[^\n]*\nWhat you just wrote did not reach the user: when the work is done, write your answer again, whole\.$/);
 });
 
 test("a greeting that asks something is let through and leaves no trace of work, also when its planner fails", async (t) => {
@@ -167,7 +167,7 @@ test("a planner that decides nothing is told how to answer as often as the optio
   covers(t, "smart-planner.plannerRetries:typical");
   const h = await supervise(t, { options: { answersRefusedByRule: 0, plannerRetries: 1 }, lead: [work(), say("Made.")], planner: [say("Looks fine."), say("Still fine."), say("It may go."), say("Yes.")] });
   assert.match((await h.send("Make it.")).text, /^Made\.\n\n\(This answer was not reviewed/);
-  assert.match(lastText(plannerRequests(h)[3]), /^Only your tools have an effect\. Answer by calling them: mark_task, add_tasks, let_through, send_back\.$/);
+  assert.match(lastText(plannerRequests(h)[3]), /^Only your tools have an effect\. Answer by calling them: set_goal, write_tasks, let_through, send_back\.$/);
   assert.equal(records(h, "review")[1].said, "It may go.\nYes.");
 });
 

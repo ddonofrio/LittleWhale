@@ -2,7 +2,7 @@
 
 ## What it does
 
-A small model left alone on a long job loses its place in the plan after a compaction, declares the work done with most of it open, drops everything when one part is blocked, or goes on into work nobody gave it. This feature takes the plan out of the agent that does the work. Beside each supervised agent, called the **Doer** here, a **planner** holds the goal and the tasks once the work has taken some minutes; the harness moves the Doer from one task to the next by rule and holds its final answer until the work it can do is done.
+A small model left alone on a long job loses its place in the plan after a compaction, declares the work done with most of it open, drops everything when one part is blocked, or goes on into work nobody gave it. This feature takes the plan out of the agent that does the work. Beside each supervised agent, called the **Doer** here, a **planner** holds the goal and the tasks once the work has taken some minutes or tool calls; the harness moves the Doer from one task to the next by rule and holds its final answer until the work it can do is done.
 
 - **The Doer** starts on its request at once and is told one task at a time. It has four tools: `task_done`, `task_cancel_request`, `task_change_request`, and `leave_pending`, which leaves something for whoever gave it the work. It has none that writes the plan.
 - **The planner** is a side model request at chosen moments, with instructions and tools of its own. It reads what the Doer was asked, its chat, and its plan, and writes the goal and the tasks, asks or tells the Doer to keep to its task, judges a request to drop or change a task, judges the final answer, and says when it looks again. It trusts what the Doer says it did.
@@ -17,7 +17,8 @@ Turn `smartPlanner` on for a harness, or for some of its agents in `agentOptions
 | Option | Kind | Effect | Starts at |
 |---|---|---|---|
 | `smartPlanner` | toggle, per agent | The agent has a planner | off |
-| `plannerStartsAfterMinutes` | 0–1440 | Minutes an agent works on what it was asked before its planner starts; until then it works as an agent without one. 0 has the planner from the start | 5 |
+| `plannerStartsAfterMinutes` | 0–1440, or no limit | Minutes an agent works on what it was asked before its planner starts; until then it works as an agent without one. 0 has the planner from the start, no limit leaves the start to the calls | 5 |
+| `plannerStartsAfterCalls` | 1–10 000, or no limit | The planner also starts once the agent has made more tool calls than this on what it was asked, if that comes first; no limit leaves the start to the minutes | 20 |
 | `reviewAfterMinutes` | 1–1440 | Minutes after which it looks again, when it did not say. Doubled by each look that changed nothing | 10 |
 | `longestUnreviewedMinutes` | 1–1440, or no limit | It looks after so many minutes at the latest, whatever it named and however often it found nothing | 30 |
 | `answersRefusedByRule` | 0–100 | Final answers with open tasks sent back without asking the planner, since a task last ended | 1 |
@@ -46,17 +47,22 @@ It is not called when `task_done` or `leave_pending` is.
 
 ### When the planner starts
 
-Short work needs no plan, and each review is time the agent waits. So an agent has no planner until it has worked `plannerStartsAfterMinutes` on what it was asked. Only time counts, not its steps or its calls. Until then it runs as an agent without a planner, the lead as much as a subagent: no goal, no task, no review, no message, no orientation after a compaction, and its answer goes as it is, whatever it says and whoever asked. Work that ends sooner costs no planner request.
+Short work needs no plan, and each review is time the agent waits. So an agent has no planner until it has worked `plannerStartsAfterMinutes` on what it was asked, or made more than `plannerStartsAfterCalls` tool calls on it, whichever comes first. Until then it runs as an agent without a planner: no goal, no task, no review, no message, and no orientation after a compaction.
+
+**Whether an answer is judged depends on who it goes to.** One that goes to the agent that asked for the work is read at once by one that can launch again, so before the planner has started it goes as it is, whatever it says, and that work costs no planner request. One that goes to the person is always judged, from the first minute: it is all they read, and they may be away for hours. Only talk passes without a request: an answer of an agent that ran no tool in this piece of work and asks nothing, such as a greeting.
+
+Judging an answer starts the planner. With no plan yet it compares the answer with what was asked, and its tools are `set_goal`, `write_tasks`, `let_through`, and `send_back`: when work is left it writes the plan as it sends the agent back, and otherwise none is written. That review is its first look, so the next one comes after `reviewAfterMinutes`, not at the next step nor when the minutes of the start have passed.
 
 - **A piece of work** is what the agent was asked, from the request that starts it until the answer to it is delivered. An agent's first request starts one, and so does the first after a delivery. A message that comes in between, or after a turn that was stopped, belongs to the work in hand.
-- **The minutes** run from the request that starts the piece of work: thinking, tool calls, and waiting for a subagent count. The time between a turn that was stopped and the next does not, nor the time a provider was away, from the agent or from a subagent it waits for ([offline-wait](../offline-wait/README.md) records it). A session continued in a new node counts from when that opened, unless it has a plan, whose planner goes on. They are looked at when a step starts, so a long step of thinking that ends in the answer starts no planner.
+- **The minutes** run from the request that starts the piece of work: thinking, tool calls, and waiting for a subagent count. The time between a turn that was stopped and the next does not, nor the time a provider was away, from the agent or from a subagent it waits for ([offline-wait](../offline-wait/README.md) records it). A session continued in a new node counts from when that opened, unless it has a plan, whose planner goes on. They are looked at when a step starts, so a long step of thinking that ends in the answer starts no planner by itself.
+- **The calls** are the agent's own on that piece of work, its task tools aside. They count for the start only.
 - **The first review** comes before the next step. It writes the goal and the tasks from what was asked and from what the agent did: what is finished goes in `finished` of `write_tasks`, and is in the plan as done. A planner that ends it without a plan is told once to write one.
 
 What still works without a planner:
 
 - **The task tools are offered from the first request**, as the tools of a request never change in a turn. With no task, `task_done` says that there is nothing to report and to write the answer when the work is done, and the two requests say that how the work is done is the agent's to decide.
 - **`leave_pending`** keeps the item, and whoever gave the work reads it with the answer. With `blocks_task` there is no task to end, so the agent is told to go on.
-- **The plan tree** has the agent, under the task its parent's planner had that one on, and says when it delivered. So the parent's planner sees it under that task. The log has a `delivery` record with `how: "as-is"` when it ran a tool or left something.
+- **The plan tree** has the agent, under the task its parent's planner had that one on, and says when it delivered. So the parent's planner sees it under that task. The log has a `delivery` record with `how: "as-is"` when its answer was not judged and it ran a tool or left something.
 
 ### When it looks again
 
@@ -66,7 +72,7 @@ After `reviewAfterMinutes`. A review that changed nothing (no message, and the g
 
 An answer is held while the agent waits, so its parent, or the user, does not receive it. In order:
 
-1. The agent's planner has not started: it goes through as it is.
+1. It goes to the agent that launched this one, whose planner has not started: it goes through as it is.
 2. The agent ran nothing in this piece of work, has nothing open, and asks nothing: it only talked, and the answer goes through. When it asks something, a question mark ending a word, its planner judges: an agent that could start is sent back to decide what it can and leave the rest with `leave_pending`.
 3. `answersWithoutWork` answers were sent back in a row with nothing done between: it goes through, its open tasks named.
 4. The output limit cut the reply: that is no answer. The agent is told to go on, in a new turn, since DeepSeek Harness counts a turn with a cut reply as cut to its end; the message is still answered by the turn the work ends in (`turnContinues`, [host](../../host/README.md)).
@@ -172,11 +178,11 @@ Nothing was ported. The design is LittleWhale's, from issue 32; the [Smart Harne
 
 ## Limits
 
-- An agent that says it is done before its planner starts is believed by the harness, the lead too: whether it is true is for whoever asked to see.
+- A launched agent that says it is done before its planner starts is believed by the harness: whether it is true is for the agent that launched it to see.
 - Under Kilo Code's `<env>` block (`environmentBlock: "system-env"`) a planner is not told where its agent works: it reads the runtime context only.
 - A planner acts between steps: an agent inside one long tool call is reviewed when the call returns.
 - An agent that was held has already streamed its answer: a client that shows text as it is written shows it.
-- The minutes before the planner starts, counts since the last review, corrections, and a planner's chat are kept in memory. After a restart they start again, and the chat from what the agent's context still holds.
+- The minutes and calls before the planner starts, counts since the last review, corrections, and a planner's chat are kept in memory. After a restart they start again, and the chat from what the agent's context still holds.
 - A task's time runs on while the node is closed.
 - The launch is followed for the `subagent` tool; agents that `workflow` or `ralph` start have planners, but what they leave reaches nobody by itself.
 - A subagent launched in the background that ends in an error gives nothing of what it left.

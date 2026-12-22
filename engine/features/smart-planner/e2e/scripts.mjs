@@ -112,4 +112,4 @@ export const plannerRequests = (h, id = "lead") => h.requests(id).filter(isPlann
 /** This feature's records in a session's log, one kind of them or all. */
 export const records = (h, kind, session) => h.sessionEvents(session).filter((event) => event.type === "plugin:littlewhale/smart-planner" && (!kind || event.data.kind === kind)).map((event) => event.data);
 
-export { call, calls, say, toolNames, toolResults };
+export { call, calls, say, systemText, toolNames, toolResults };

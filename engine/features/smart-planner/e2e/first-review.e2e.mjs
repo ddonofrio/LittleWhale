@@ -1,10 +1,11 @@
-// When an agent's planner starts: once the agent has worked the minutes the option says on what it was asked, however
-// many steps and calls it took. Before that the agent works as one without a planner, and its answer goes as it is, to
-// the user too. The option is at its starting value, 5, but where a test says otherwise, on a clock the tests move.
+// When an agent's planner starts: once the agent has worked the minutes, or made more tool calls than the options say, on
+// what it was asked. Before that the agent works as one without a planner, and its answer goes as it is to the agent
+// that launched it; one that goes to the user is judged whenever it comes. The options are at their starting values, 5
+// and 20, but where a test says otherwise, on a clock the tests move.
 import assert from "node:assert/strict";
 import { covers, fail, hang, test } from "../../../testing/index.mjs";
 import { contextOptions, CORE, recordsOf, smallAgent } from "../../compaction-strategy/e2e/helpers.mjs";
-import { call, calls, done, goOn, isPlanner, lastText, onClock, ownRequests, plan, plannerRequests, records, reviewIn, say, supervise, task, toolResults, work } from "./scripts.mjs";
+import { call, calls, done, goOn, isPlanner, jobOf, lastText, onClock, ownRequests, plan, plannerRequests, records, reviewIn, say, supervise, systemText, task, toolNames, toolResults, work } from "./scripts.mjs";
 
 const FIVE = { plannerStartsAfterMinutes: 5 };
 /** The order of an agent's requests, its own as A and its planner's as P. */
@@ -14,24 +15,79 @@ const steps = (count) => Array.from({ length: count }, (_, index) => work(`f${in
 const TEAM = { features: ["subagents", "agent-messaging"], agents: [{ tools: ["write", "subagent"] }, { id: "scout", tools: ["write"] }], swarm: { subagents: { enabled: true, agentIds: ["scout"], parallel: 1, serial: null, stopOthers: false } } };
 const launch = call("subagent", { description: "x", agent: "scout", prompt: "Where is it?" });
 
-test("agents that end in under five minutes make no planner request, whatever their steps, and the answers go as they are, to the user too", async (t) => {
-  covers(t, "smart-planner#short-work-unplanned", "smart-planner.plannerStartsAfterMinutes:typical");
+test("a launched agent that ends in under five minutes and with no more than twenty calls makes no planner request, and its answer goes as it is", async (t) => {
+  covers(t, "smart-planner#short-work-unplanned", "smart-planner.plannerStartsAfterMinutes:typical", "smart-planner.plannerStartsAfterCalls:typical");
   const { mount, at } = await onClock(t);
-  const h = await supervise(t, { options: FIVE, lead: [launch, ...steps(12), at("10:04", work("last")), say("Found. Shall I go on?")], others: { scout: [...steps(20), done("found"), say("In a.txt.")] } }, { ...TEAM, mount });
-  assert.equal((await h.send("Find it.")).text, "Found. Shall I go on?");
-  assert.deepEqual([order(h).includes("P"), order(h, "scout").includes("P")], [false, false]);
+  const h = await supervise(t, { options: FIVE, lead: [launch, ...steps(12), at("10:04", work("last")), say("Found.")], others: { scout: [...steps(20), done("found"), say("In a.txt.")] } }, { ...TEAM, mount });
+  assert.equal((await h.send("Find it.")).text, "Found.");
+  assert.equal(order(h, "scout").includes("P"), false);
+  assert.deepEqual(plannerRequests(h).map(jobOf), ["may the agent deliver?"], "the lead's only one is about its answer to the user");
   assert.match(toolResults(ownRequests(h)[1])[0].text, /In a\.txt\.\n<\/task_result>\n<\/task>$/, "untouched");
   assert.match(toolResults(ownRequests(h, "scout").at(-1)).at(-1).text, /^There is no task list yet, so there is nothing to report\. .* write your answer to whoever launched you\.$/);
-  assert.deepEqual(records(h).filter((record) => ["review", "told", "held", "task"].includes(record.kind)), []);
-  assert.deepEqual(records(h, "delivery").map((record) => record.how), ["as-is"]);
+  assert.deepEqual(records(h).filter((record) => ["told", "held", "task"].includes(record.kind)), []);
+  assert.deepEqual(records(h, "delivery").map((record) => record.how), ["reviewed"]);
 });
 
-test("an answer after a long last step starts no planner", async (t) => {
+test("an answer after a long last step starts no planner of a launched agent", async (t) => {
   covers(t, "smart-planner#short-work-unplanned");
   const { mount, at } = await onClock(t);
-  const h = await supervise(t, { options: FIVE, lead: [work("a"), at("10:20", say("Made."))] }, { mount });
-  assert.equal((await h.send("Make it.")).text, "Made.");
-  assert.equal(order(h), "AA");
+  const h = await supervise(t, { options: FIVE, lead: [launch, say("Found.")], others: { scout: [work("n"), at("10:20", say("In a.txt."))] } }, { ...TEAM, mount });
+  assert.equal((await h.send("Find it.")).text, "Found.");
+  assert.equal(order(h, "scout"), "AA");
+});
+
+test("an agent that makes more than twenty calls gets its plan before the next step, however quick it was, and later calls start no review", async (t) => {
+  covers(t, "smart-planner#starts-by-calls", "smart-planner.plannerStartsAfterCalls:typical");
+  const { mount } = await onClock(t);
+  const h = await supervise(t, { options: FIVE, lead: [launch, say("Found.")], others: { scout: [...steps(21), ...steps(40), done("found"), say("In a.txt.")] }, plannersOf: { scout: [plan(["Find it"])] } }, { ...TEAM, mount });
+  await h.send("Find it.");
+  assert.equal(order(h, "scout"), `${"A".repeat(21)}P${"A".repeat(42)}P`);
+  assert.match(reviewIn(plannerRequests(h, "scout")[0]), /The agent has worked 0 minutes and made 21 tool calls on this without you,/);
+});
+
+test("either start can be turned off, and the calls take one and their largest", async (t) => {
+  covers(t, "smart-planner.plannerStartsAfterMinutes:unlimited", "smart-planner.plannerStartsAfterCalls:unlimited", "smart-planner.plannerStartsAfterCalls:min", "smart-planner.plannerStartsAfterCalls:max");
+  const starts = async (options, count, end = "10:00") => {
+    const { mount, at } = await onClock(t);
+    const h = await supervise(t, { options: { ...FIVE, ...options }, lead: [...steps(count - 1), at(end, work("last")), work("more"), say("Made.")], planner: [plan([])] }, { mount });
+    await h.send("Make it.");
+    return records(h, "review")[0].why;
+  };
+  assert.equal(await starts({ plannerStartsAfterMinutes: null }, 3, "20:00"), "delivery");
+  assert.equal(await starts({ plannerStartsAfterMinutes: null }, 21), "start");
+  assert.equal(await starts({ plannerStartsAfterCalls: null }, 30), "delivery");
+  assert.equal(await starts({ plannerStartsAfterCalls: null }, 2, "10:05"), "start");
+  assert.equal(await starts({ plannerStartsAfterCalls: 1 }, 2), "start");
+  assert.equal(await starts({ plannerStartsAfterCalls: 10_000 }, 30), "delivery");
+});
+
+test("an early answer to the user with work left is sent back with a plan, and the next look is due by the minutes from there", async (t) => {
+  covers(t, "smart-planner#user-answer-judged", "smart-planner#judging-starts");
+  const { mount, at } = await onClock(t);
+  const back = calls([
+    { name: "set_goal", args: { goal: "Both files are there." } },
+    { name: "write_tasks", args: { finished: [{ title: "Write a.txt", outcome: "there" }], tasks: [task("Write b.txt")] } },
+    { name: "send_back", args: { message: "b.txt is missing." } },
+  ]);
+  const h = await supervise(t, { options: FIVE, lead: [work("a"), say("Done!"), at("10:06", work("b")), at("10:10", work("c")), done("b.txt is there"), say("Both are there.")], planner: [back] }, { mount });
+  assert.equal((await h.send("Write a.txt and b.txt.")).text, "Both are there.");
+  assert.equal(order(h), "AAPAAPAAP");
+  const [first] = plannerRequests(h);
+  assert.deepEqual(toolNames(first), ["set_goal", "write_tasks", "let_through", "send_back"]);
+  assert.match(systemText(first), /It has no plan yet, and needs one only if work is left\./);
+  assert.match(lastText(ownRequests(h)[2]), /^Your planner read your answer\. It is not finished: b\.txt is missing\.\nYour current task \(task 2 of 2\): Write b\.txt\./);
+  assert.match(toolResults(ownRequests(h)[5]).at(-1).text, /^Done: Write b\.txt\./);
+  assert.deepEqual(records(h, "review").map((record) => record.why), ["delivery", "minutes", "delivery"]);
+});
+
+test("a question to the user before any work is judged, and a greeting costs no planner request", async (t) => {
+  covers(t, "smart-planner#user-answer-judged", "smart-planner#talk-passes");
+  const asks = await supervise(t, { options: FIVE, lead: [say("Shall I start with a.txt?"), work("a"), say("Made.")], planner: [call("send_back", { message: "You decide. Start." })] });
+  assert.equal((await asks.send("Write the files.")).text, "Made.");
+  assert.equal(order(asks), "APAAP");
+  const greets = await supervise(t, { options: FIVE, lead: [say("Hello!")] });
+  assert.equal((await greets.send("Hi.")).text, "Hello!");
+  assert.equal(order(greets), "A");
 });
 
 test("what an agent without a planner leaves reaches the one that launched it, and that one's planner sees it under the task it served", async (t) => {
@@ -54,7 +110,7 @@ test("what the lead leaves before it has a planner reaches the user after its an
   covers(t, "smart-planner#pending-to-user");
   const h = await supervise(t, { options: FIVE, lead: [work("a"), call("leave_pending", { item: "Which colour?", blocks_task: true }), say("Made.")] });
   assert.equal((await h.send("Make it.")).text, "Made.\n\nWaiting for you:\n- Which colour?");
-  assert.equal(order(h), "AAA");
+  assert.equal(order(h), "AAAP");
 });
 
 test("an agent that goes on gets its plan after five minutes, with what it had finished as done", async (t) => {
@@ -68,14 +124,14 @@ test("an agent that goes on gets its plan after five minutes, with what it had f
   await h.send("Make both.");
   assert.equal(order(h), "AAAAAAAAPAAP");
   const [first, delivery] = plannerRequests(h);
-  assert.match(reviewIn(first), /agent called write: .*a\.txt[\s\S]*Tasks: none yet[\s\S]*The agent has worked 5 minutes on this without you, and there is no plan for it yet\. Write the goal, what it has finished, and the work left\.$/);
+  assert.match(reviewIn(first), /agent called write: .*a\.txt[\s\S]*Tasks: none yet[\s\S]*The agent has worked 5 minutes and made 8 tool calls on this without you, and there is no plan for it yet\. Write the goal, what it has finished, and the work left\.$/);
   assert.match(lastText(ownRequests(h)[8]), /^Your current task \(task 2 of 2\): Two\./);
   assert.match(reviewIn(delivery), /1\. \[done\] One -> a\.txt is there\n2\. \[done\] Two -> made/);
 });
 
 test("at 0 the planner is there from the start, and at its largest it does not start in a day's first hours", async (t) => {
   covers(t, "smart-planner.plannerStartsAfterMinutes:min", "smart-planner.plannerStartsAfterMinutes:max");
-  for (const [plannerStartsAfterMinutes, expected] of [[0, "APAAP"], [1440, "AAA"]]) {
+  for (const [plannerStartsAfterMinutes, expected] of [[0, "APAAP"], [1440, "AAAP"]]) {
     const { mount, at } = await onClock(t);
     const h = await supervise(t, { options: { plannerStartsAfterMinutes }, lead: [at("20:00", work("a")), done("made"), say("Made.")], planner: [plan(["One"])] }, { mount });
     await h.send("Make it.");
@@ -168,5 +224,5 @@ test("an agent compacted before its planner starts goes on as one without a plan
   await h.send("Make it.");
   assert.ok(recordsOf(h, "compaction-strategy").some((record) => record.changed));
   assert.deepEqual(records(h, "told"), []);
-  assert.equal(order(h), "AAA");
+  assert.equal(order(h), "AAAP", "the planner's only request is about the answer");
 });

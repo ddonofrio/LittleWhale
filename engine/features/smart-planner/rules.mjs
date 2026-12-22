@@ -35,13 +35,23 @@ export function oneLine(text) {
 }
 
 /**
- * Whether an agent has worked long enough on the work in hand for its planner to start. Until then it works as an
- * agent without one. Only time counts: a quick agent makes many calls in work that needs no plan.
- * @param {number} worked  the time it has worked on it, in milliseconds
- * @param {{ startsAfterMinutes: number }} options
+ * Whether an agent has done enough of the work in hand for its planner to start: it has worked the minutes, or made
+ * more tool calls than the option says, whichever comes first. Until then it works as an agent without one.
+ * @param {{ worked: number, calls: number }} work  the time it has worked on it, in milliseconds, and its calls on it
+ * @param {{ startsAfterMinutes: number | null, startsAfterCalls: number | null }} options  null leaves one out
  * @returns {boolean}
  */
-export const plannerStarts = (worked, { startsAfterMinutes }) => worked >= startsAfterMinutes * MINUTE;
+export const plannerStarts = ({ worked, calls }, { startsAfterMinutes, startsAfterCalls }) => (startsAfterMinutes !== null && worked >= startsAfterMinutes * MINUTE) || (startsAfterCalls !== null && calls > startsAfterCalls);
+
+/**
+ * Whether an agent's final answer is judged by its planner. One that goes to the person always is, from the first
+ * minute: it is all they read, and they may be away for hours. One that goes to the agent that asked for the work is
+ * read at once, by one that may launch again, so it is judged only once the planner has started.
+ * @param {{ planned: boolean, parent: string | null }} input  `planned`: whether its planner has started; `parent`: the
+ *   agent that asked for the work, null for the person
+ * @returns {boolean}
+ */
+export const answerJudged = ({ planned, parent }) => planned || parent === null;
 
 /**
  * Whether what an agent is asked starts a new piece of work: the first thing it is asked, or the first after its last
@@ -80,7 +90,7 @@ export function reviewDue({ node, work, now, options }) {
 /**
  * What happens to an agent's final answer before it reaches its parent.
  *
- * - `pass`: it goes as it is. Its planner has not started, or the agent only talked: it ran nothing in this piece of
+ * - `pass`: it goes as it is. It is not judged (`answerJudged`), or the agent only talked: it ran nothing in this piece of
  *   work, has nothing open, and asks nothing.
  * - `refuse`: the harness sends it back by rule, without asking a model.
  * - `review`: its planner decides.
@@ -89,15 +99,15 @@ export function reviewDue({ node, work, now, options }) {
  * An answer the output limit cut is no delivery: the agent is told to go on. An agent that ran nothing in this turn
  * but has open tasks may only have answered a question, so its planner reads what it was. One that asks something
  * before it did anything may be putting off work it could start on, so its planner reads that too.
- * @param {{ planned: boolean, worked: boolean, acted: boolean, open: number, refusals: number, held: number, cut: boolean, asks: boolean }} input
- *   `planned`: whether its planner has started; `worked`: whether it ran a tool in this piece of work, `acted`: in this turn; `refusals`: answers
+ * @param {{ judged: boolean, worked: boolean, acted: boolean, open: number, refusals: number, held: number, cut: boolean, asks: boolean }} input
+ *   `worked`: whether it ran a tool in this piece of work, `acted`: in this turn; `refusals`: answers
  *   refused by rule since a task last ended or the planner last judged one; `held`: answers in a row sent back with no
  *   tool call between them
  * @param {{ ruleRefusals: number, stuckAnswers: number }} options
  * @returns {"pass" | "refuse" | "review" | "stuck"}
  */
-export function gateOf({ planned, worked, acted, open, refusals, held, cut, asks }, { ruleRefusals, stuckAnswers }) {
-  if (!planned) return "pass";
+export function gateOf({ judged, worked, acted, open, refusals, held, cut, asks }, { ruleRefusals, stuckAnswers }) {
+  if (!judged) return "pass";
   if (!worked && !open) return asks && !cut && held < stuckAnswers ? "review" : "pass";
   if (held >= stuckAnswers) return "stuck";
   if (cut) return "refuse";

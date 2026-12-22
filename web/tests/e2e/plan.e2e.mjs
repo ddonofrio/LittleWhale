@@ -4,7 +4,7 @@
 // changes and show it again after a reload. The journal also shows what the planner thought, decided, and told its
 // agent, and a look that changed nothing; and a run whose agents have no planner shows none of it. The browser is a
 // Chrome or Chromium of this machine, driven by the Playwright of DeepSeek Harness: without either, it is skipped.
-// LITTLEWHALE_SHOTS=<folder> saves pictures of the two. A planner starts after five minutes of work, so the planner and
+// LITTLEWHALE_SHOTS=<folder> saves pictures of the two. A planner starts after five minutes of work or twenty calls, so the planner and
 // the chronometer read the test's clock: the server's engine runs in this process and mounts the registry changed here.
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";

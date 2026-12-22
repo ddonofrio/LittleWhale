@@ -40,6 +40,18 @@ test("a planner reads its agent's tools and place before its job, the same in ev
   assert.doesNotMatch(systemText("step", { ...input, place: "" }), /Where it works/);
 });
 
+test("an answer that comes before there is a plan is judged by what was asked, with the tools that write a plan for the work left", () => {
+  const input = { name: "lead", parent: "the user", tools: [], place: "" };
+  const names = (planless) => toolsOf("delivery", { child: false, planless }).map((tool) => tool.name);
+  assert.deepEqual(names(true), ["set_goal", "write_tasks", "let_through", "send_back"]);
+  assert.deepEqual(names(false), ["mark_task", "add_tasks", "let_through", "send_back"]);
+  const text = systemText("delivery", { ...input, planless: true });
+  assert.match(text, /Compare it with what it was asked\. It has no plan yet, and needs one only if work is left\./);
+  assert.match(text, /In the same answer write the goal with set_goal, and with write_tasks what is finished and what is left\./);
+  assert.doesNotMatch(text, /mark_task|add_tasks|its open tasks|\{\{/);
+  assert.match(systemText("delivery", input), /with its plan\.[\s\S]*add_tasks first\.[\s\S]*A task cannot go on without the user: mark it blocked[\s\S]*its open tasks stay open\.$/);
+});
+
 test("a planner is told to send a message only when the agent needs it", () => {
   const text = systemText("step", { name: "lead", parent: "the user", tools: [], place: "" });
   assert.match(text, /Each message costs the agent a step, so use message_agent only for what it lacks and needs now/);
