@@ -85,6 +85,15 @@ test("with four images kept, nine pictures leave at most four in a request, drop
   assert.match(textOf(h.requests().at(-1)), /image omitted to fit request image limits/);
 });
 
+test("with twelve images kept, six go at once, and between drops each request begins with the whole of the one before", async (t) => {
+  covers(t, "media-in-context#cap-in-steps");
+  const h = await picturesOneByOne(t, 12, 20);
+  assert.deepEqual(h.requests().map((request) => imagesOf(request).length), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 7, 8, 9, 10, 11, 12, 7, 8]);
+  const sent = h.requests().map((request) => request.body.messages.map((message) => JSON.stringify(message)));
+  const changed = sent.flatMap((messages, at) => (at && sent[at - 1].some((message, index) => messages[index] !== message) ? [at + 1] : []));
+  assert.deepEqual(changed, [13, 19], "only a drop changes what was sent before");
+});
+
 test("with one image kept, only the newest is sent; with a hundred or no limit, all are", async (t) => {
   covers(t, "media-in-context.maxImagesInContext:min", "media-in-context.maxImagesInContext:max", "media-in-context.maxImagesInContext:unlimited");
   const one = await picturesOneByOne(t, 1, 3);

@@ -154,7 +154,7 @@ How an agent's conversation is kept within its model's context window.
 | Compaction limits and refusals | How many compactions a turn may run, or no limit, and what happens when it still does not fit |
 | Continue after compaction | Tells the model to go on after a compaction |
 | Conversation archive | Keeps what compaction removed searchable |
-| Images in context, Attachments in context | How images and attached files enter the context |
+| Images in context, Attachments in context | How images and attached files enter the context, and how many images stay |
 | Knowledge injection | Gives the agent passages of its folder that match a new message, without a tool call |
 
 Compaction strategies:
@@ -168,6 +168,8 @@ Compaction strategies:
 | **By provider** | Chooses the strategy by where the model runs | Unsloth Studio |
 
 The message an agent is working on is kept: your newest message for the agent you speak to, and, for a subagent, what it was launched or continued to do. Two settings may shorten it: **Clip the middle** cuts a very long message, and a **Summary** whose kept part may start at any message or inside a turn (**Verbatim tail**, the DeepSeek Harness and Kilo Code presets) may retell it.
+
+Past **Images kept in context** the oldest images leave an agent's context, half of that number at once and at least four. Each time, a local model reads most of the conversation again, so for an agent that takes many pictures raise the number as far as the model's window allows: a 1024×768 picture takes about 800 tokens. Mini Coder keeps 16; the LittleWhale preset, made for small windows, keeps 4.
 
 ### Prompt
 

@@ -4,7 +4,8 @@
 //
 // Ported from Unsloth Studio (AGPL-3.0, commit 2453070), studio/backend/core/inference/mcp_images.py: the caption
 // `IMAGE_TURN_TEXT` and its "(shown of total)" count (`_turn_text`), four images a result (`MAX_MODEL_IMAGES`), the
-// stepped drop that keeps the prompt append-only between drops (`stepped_keep`, `IMAGE_TRIM_STEP` 4), and merging into
+// stepped drop that keeps the prompt append-only between drops (`stepped_keep`, `IMAGE_TRIM_STEP` 4, here also half
+// the cap when that is more), and merging into
 // a following user turn (`_merge_into_trailing_user_turn`). Selecting the oldest images is DeepSeek Harness's
 // `offloadOldestImages` (MIT), packages/compaction/compaction-image-offload/src/image-offload.ts. The caption pi-ai
 // writes for Chat Completions is read from its openai-completions adapter.
@@ -31,8 +32,20 @@ export const IMAGE_RETURNED = "[image returned]";
 /** The most images of one tool result moved to a user turn (Unsloth Studio's `MAX_MODEL_IMAGES`). */
 export const MAX_IMAGES_PER_RESULT = 4;
 
-/** Past the cap, this many of the oldest images go at once, so the prompt stays the same between drops. */
+/** Past the cap, at least this many of the oldest images go at once, so the prompt stays the same between drops. */
 export const IMAGE_TRIM_STEP = 4;
+
+/**
+ * How many of the oldest images go at once past a cap: half of it, and no fewer than Unsloth Studio's four, or all of
+ * a smaller cap. Each drop changes the prompt from its oldest image on, so the provider reads the rest again; the more
+ * go at once, the more images enter before the next drop. LittleWhale's own above a cap of eight, where half is more
+ * than four, and below one of four, where Studio's rule drops one at every new image.
+ * @param {number} limit
+ * @returns {number}
+ */
+export function trimStep(limit) {
+  return Math.max(Math.min(IMAGE_TRIM_STEP, limit), Math.ceil(limit / 2));
+}
 
 /** The text DeepSeek Harness sends for an image a text-only model cannot take (packages/llm/llm/src/content.ts). */
 export const DSH_TEXT_ONLY = /\[image omitted because this model accepts text only; attachment sha256:([0-9a-f]{8})\]/g;
@@ -58,11 +71,10 @@ export const textOnlyRefusal = (model) => `The model ${model} cannot see images,
  * @param {number} [step]
  * @returns {number}
  */
-export function steppedKeep(count, limit, step = IMAGE_TRIM_STEP) {
+export function steppedKeep(count, limit, step = trimStep(limit)) {
   if (limit <= 0) return 0;
   if (count <= limit) return count;
-  const bite = limit >= step ? step : 1;
-  return count - Math.ceil((count - limit) / bite) * bite;
+  return Math.max(0, count - Math.ceil((count - limit) / step) * step);
 }
 
 /** Whether a node can hold input images: a user message or a tool result. */

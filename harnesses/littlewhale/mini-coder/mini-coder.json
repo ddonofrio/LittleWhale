@@ -218,7 +218,7 @@
     },
     "media-in-context": {
       "toolImagesPlacement": "userTurnIfUnsupported",
-      "maxImagesInContext": 4,
+      "maxImagesInContext": 16,
       "stripImagesAfterCompaction": true,
       "imagesForTextOnlyModels": "placeholder"
     },

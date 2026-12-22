@@ -124,6 +124,8 @@ const OWN_CHANGES = {
     "long-commands.longCommands",
     "stream-timeouts.firstTokenTimeout",
     "stream-timeouts.stallTimeout",
+    // Its checker takes one picture after another, and each drop of the old ones makes the model read all of it again.
+    "media-in-context.maxImagesInContext",
     "memory.memoryMode",
     "swarm-shared-state.memoryNotices",
     // Nothing asks a person during the work: it runs unattended for hours, under the OS sandbox. What still needs

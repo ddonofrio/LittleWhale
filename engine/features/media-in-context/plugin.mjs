@@ -1,6 +1,6 @@
 // The media-in-context feature's Cordis plugin, at the root. Before each step (`agent/pre-step`, prepended) it refuses
 // a message with an image for a model that cannot see when the agent's `imagesForTextOnlyModels` is `refuse`, and
-// offloads the oldest images past `maxImagesInContext`, in steps of four. After a compaction (compaction-triggers
+// offloads the oldest images past `maxImagesInContext`, several at once (rules.mjs `trimStep`). After a compaction (compaction-triggers
 // calls `littlewhaleMedia.afterCompaction`) it offloads the images older than the newest user turn when
 // `stripImagesAfterCompaction` is on. An offload is DeepSeek Harness's durable `image/offload` decision, which every
 // route then sends as placeholder text; the feature mounts its own instance of DeepSeek Harness's image-offload

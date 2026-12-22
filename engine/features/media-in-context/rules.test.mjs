@@ -1,17 +1,52 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ADAPTER_CAPTION, IMAGE_RETURNED, IMAGE_TURN_TEXT, imageNames, imagesBeforeNewestTurn, imagesOverCap, nameTextOnlyImages, offloadTargets, placeToolImages, steppedKeep, toolImageCounts } from "./rules.mjs";
+import { ADAPTER_CAPTION, IMAGE_RETURNED, IMAGE_TURN_TEXT, imageNames, imagesBeforeNewestTurn, imagesOverCap, nameTextOnlyImages, offloadTargets, placeToolImages, steppedKeep, toolImageCounts, trimStep } from "./rules.mjs";
 
 const image = (n, offloaded) => ({ type: "image", attachment: { attachmentId: `sha256:${String(n).padStart(8, "a")}`, name: `p${n}.png` }, ...(offloaded ? { offloaded: true } : {}) });
 const userNode = (seq, ...blocks) => ({ seq, event: { type: "user/message" }, message: { role: "user", source: { kind: "user" }, content: [{ type: "text", text: "look" }, ...blocks] } });
 const toolNode = (seq, id, ...blocks) => ({ seq, event: { type: "tool/result" }, message: { role: "tool", toolCallId: id, content: [{ type: "text", text: "r" }, ...blocks] } });
 const url = (n) => ({ type: "image_url", image_url: { url: `data:image/png;base64,${n}` } });
 
-test("images are dropped four at a time past the cap", () => {
+test("past the cap images are dropped half a cap at a time, at least four, and all of a smaller cap", () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 8, 9, 16, 100].map(trimStep), [1, 2, 3, 4, 4, 4, 5, 8, 50]);
   assert.equal(steppedKeep(9, 4), 1);
   assert.equal(steppedKeep(8, 4), 4);
   assert.equal(steppedKeep(3, 4), 3);
-  assert.equal(steppedKeep(5, 2), 2);
+  assert.equal(steppedKeep(3, 2), 1);
+  assert.equal(steppedKeep(2, 1), 1);
+  assert.equal(steppedKeep(16, 16), 16);
+  assert.equal(steppedKeep(17, 16), 9);
+  assert.equal(steppedKeep(30, 16), 14);
+  assert.equal(steppedKeep(5, 0), 0);
+});
+
+/** The prompt an agent sends after each of `count` pictures taken one after another under a cap, as text. */
+function promptsOfPictures(count, limit) {
+  const items = [];
+  const prompts = [];
+  for (let n = 1; n <= count; n += 1) {
+    items.push(toolNode(n, `c${n}`, image(n)));
+    for (const { seq, imageIndexes } of offloadTargets(imagesOverCap(items, { limit }))) {
+      const { message } = items.find((item) => item.seq === seq);
+      let index = -1;
+      message.content = message.content.map((block) => (block.type === "image" && imageIndexes.includes((index += 1)) ? { ...block, offloaded: true } : block));
+    }
+    prompts.push(items.flatMap(({ message }) => message.content.map((block) => (block.offloaded ? `[omitted ${block.attachment.name}]` : JSON.stringify(block)))).join("\n"));
+  }
+  return prompts;
+}
+
+test("between two drops each prompt begins with the whole of the one before, byte for byte, and drops are rare", () => {
+  const drops = (limit) => promptsOfPictures(40, limit).flatMap((prompt, at, all) => (at && !prompt.startsWith(all[at - 1]) ? [at + 1] : []));
+  assert.deepEqual(drops(4), [5, 9, 13, 17, 21, 25, 29, 33, 37]);
+  assert.deepEqual(drops(8), [9, 13, 17, 21, 25, 29, 33, 37]);
+  assert.deepEqual(drops(16), [17, 25, 33]);
+  assert.deepEqual(drops(100), []);
+});
+
+test("a dropped picture stays dropped: the pictures the first drop took are gone from every later prompt", () => {
+  const omitted = promptsOfPictures(40, 16).slice(16).map((prompt) => prompt.split("\n").filter((line) => line.startsWith("[omitted")).slice(0, 8));
+  for (const lines of omitted) assert.deepEqual(lines, [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `[omitted p${n}.png]`));
 });
 
 test("the oldest retained images past the cap are offloaded, counting the ones entering", () => {
