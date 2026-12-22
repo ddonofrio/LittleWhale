@@ -103,6 +103,16 @@ test("a planner that suspects the agent left its task asks; one that is sure is 
   assert.match(reviewIn(plannerRequests(h)[3]), /You have corrected this agent 2 times\.[^\n]* If what is left of its current task is still large, write it again as several small tasks/);
 });
 
+test("a planner that helps sends advice in a message of its own kind, and helping often is no correction", async (t) => {
+  covers(t, "smart-planner#helps-on-task");
+  const help = calls([{ name: "message_agent", args: { kind: "help", line: "Read the log before you run it again." } }, { name: "finish_review", args: { after_calls: 1, after_minutes: 30 } }]);
+  const h = await supervise(t, { options: { correctionsBeforeSplit: 1 }, lead: [...steps(4), done("made"), say("Made.")], planner: [plan(["One"], { calls: 1 }), help, help, goOn()] });
+  await h.send("Make it.");
+  assert.equal(lastText(ownRequests(h)[2]), 'This is your planner, with help for your current task, "One": Read the log before you run it again. Use it as far as it fits what you see. The task stays the same.');
+  assert.deepEqual(records(h, "told").map((record) => record.what), ["task", "help", "help"]);
+  assert.deepEqual(whys(h), ["planning", "calls", "calls", "calls", "delivery"], "never asked whether to split");
+});
+
 test("with no such limits, neither a long task nor corrections ask whether to split", async (t) => {
   covers(t, "smart-planner.callsBeforeSplit:unlimited", "smart-planner.correctionsBeforeSplit:unlimited");
   const h = await supervise(t, {

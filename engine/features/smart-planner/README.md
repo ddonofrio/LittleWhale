@@ -18,6 +18,7 @@ Turn `smartPlanner` on for a harness, or for some of its agents in `agentOptions
 |---|---|---|---|
 | `smartPlanner` | toggle, per agent | The agent has a planner | off |
 | `firstReviewStep` | 1–1000 | The step of a piece of work before which the planner first looks; a subagent that answers sooner has none | 4 |
+| `firstReviewMinutes` | 1–1440, or no limit | It also first looks before any later step once the agent has worked this long on the piece of work; no limit counts steps only | 2 |
 | `reviewEveryStepUntilPlanned` | toggle | Once it has come in, the planner looks after every step until there are a goal and tasks for the work in hand | on |
 | `reviewAfterCalls` | 1–1000 | Tool calls after which it looks again, when it did not say | 10 |
 | `reviewAfterMinutes` | 1–1440 | Minutes after which it looks again, when it did not say | 10 |
@@ -26,7 +27,7 @@ Turn `smartPlanner` on for a harness, or for some of its agents in `agentOptions
 | `answersRefusedByRule` | 0–100 | Final answers with open tasks sent back without asking the planner, since a task last ended | 1 |
 | `answersWithoutWork` | 1–100 | Answers sent back in a row, with no tool call between them, before the next one goes through as it is | 3 |
 | `callsBeforeSplit` | 1–100 000, or no limit | Calls on one task before the planner is asked whether the work is too much for one agent | 100 |
-| `correctionsBeforeSplit` | 1–1000, or no limit | Corrections on one task (a question, a firm message, a refused request, an answer sent back) before it is asked the same | 3 |
+| `correctionsBeforeSplit` | 1–1000, or no limit | Corrections on one task (a question, a firm message, a refused request, an answer sent back; not help) before it is asked the same | 3 |
 | `plannerWindowTokens` | 8000–2 000 000 | The most tokens of one review, or the model's own window when smaller | 100 000 |
 | `plannerReplyTokens` | 1000–200 000, advanced | What of it is kept for the reply, at most a quarter | 16 000 |
 | `plannerResultChars` | 100–100 000, advanced | Characters of each tool result, and of each call's arguments, that it reads | 800 |
@@ -49,15 +50,16 @@ It is not called when `task_done` or `leave_pending` is.
 
 ### When the planner comes in
 
-Work of a question or two needs no plan, so the planner looks at no step before `firstReviewStep` of the piece of work in hand. With the starting value, 4, an agent that answers after one or two steps of tool calls has no planner; after a third, the planner looks before the agent's next request.
+Work of a question or two needs no plan, so the planner first looks before the agent's `firstReviewStep`-th step of the piece of work in hand, or before any step after the first once the agent has worked `firstReviewMinutes` on it, whichever comes first. With the starting values, 4 and 2, an agent that answers after one or two quick steps of tool calls has no planner; one whose first launch of another agent took six minutes has it before its second step.
 
 - **A step** is one request of the agent's model that ends in tool calls or in an answer. Several tool calls in one reply are one step, the final answer is a step too, and a request sent again after a failure is the same step.
 - **A piece of work** is what the agent was asked, from the request that starts it until the answer to it is delivered. An agent's first request starts one, and so does the first after a delivery. A message that comes in between, or after a turn that was stopped, belongs to the work in hand.
+- **The minutes** run from the request that starts the piece of work: thinking, tool calls, waiting for a subagent, and a turn that was stopped all count. The time a node is closed does not: a session continued counts from when it opened. They are looked at when a step starts, so a long step of thinking that ends in the answer starts no planner.
 
 **Who judges the answer of short work is the one who asked for it, if they are there to read it.**
 
 - A subagent's answer is read by the agent that launched it, which can judge it and launch again. So before its planner comes in it goes as it is, whatever it says, with what the subagent left. No planner is called, its task tools answer that there is no task list, and after a compaction it is told where it is without a planner's words. Its node of the plan says that it delivered, so its parent's planner sees it under the task it served, and the log has a `delivery` record with `how: "as-is"` when it ran a tool or left something.
-- An answer to the user is read by nobody while the work goes on, so the planner stands in: it judges the answer however short the work was, when the agent ran a tool in this piece of work or asks something. Plain talk goes through without it. Once the planner has judged one, the agent has the tasks it wrote, and its steps are still reviewed from `firstReviewStep` on.
+- An answer to the user is read by nobody while the work goes on, so the planner stands in: it judges the answer however short the work was, when the agent ran a tool in this piece of work or asks something. Plain talk goes through without it. Once the planner has judged one, the agent has the tasks it wrote, and its steps are still reviewed only once the planner would have come in by itself.
 
 With 1, the planner looks from the end of the first step on, for every agent.
 
@@ -76,6 +78,20 @@ What goes through carries what is left: `Waiting for you:` with the items of `le
 
 A turn that is stopped, fails, or was ended by a tool (a rejected approval, a structured answer) passes no gate.
 
+### What an agent is told about its answer
+
+Only an agent's last message reaches whoever gave it the work. So when its last task ends it reads that its next message is its answer, to whom it goes, and that it is the only one they read; when an answer was held it reads that what it wrote did not arrive and has to be written again, whole. The planner knows it too: it sends back an answer that points to another place, and writes no task for giving the answer. `task_done` keeps one line of an outcome (240 characters); an agent that puts its findings there is told that they belong in its answer.
+
+### What the planner tells its agent
+
+| `kind` of `message_agent` | When | What its frame adds |
+|---|---|---|
+| `help` | The agent is on its task, and the planner sees how it can get on | That it is help, to use as far as it fits; the task stays |
+| `ask` | It may have left its task | The question whether it is still on it |
+| `firm` | It clearly has | To stop, and go back to it or answer |
+
+Help is no correction toward `correctionsBeforeSplit`: those count an agent losing its way, and one that needs advice is where it should be. A task it cannot get through shows in `callsBeforeSplit`. Each review names the agent's tools, so that the planner asks for what they can do.
+
 ### Work that is too much for one agent
 
 A subagent whose planner calls `split_work` is stopped, and its parent reads, in place of an answer, what was finished and the parts to launch again to fresh subagents. The lead has nobody above it, so its planner writes the task as several smaller ones instead.
@@ -88,7 +104,7 @@ Every record is of type `plugin:littlewhale/smart-planner`, in the session's log
 |---|---|
 | `review` | One review: `why`, what was `shown` (messages, messages left out, tokens, window), each tool call `decided`, `said`, `usage`, `requests`, `ms`, `error`, and the run's `overhead` so far |
 | `held` | An answer sent back, `by` a `rule` or the `planner`, with the `message` |
-| `told` | A message to the agent: its `task`, an `ask`, a `firm` one, or an `orientation` |
+| `told` | A message to the agent: its `task`, a `help`, an `ask`, a `firm` one, or an `orientation` |
 | `task` | A task that ended, or was made current |
 | `left` | An item left for the parent |
 | `delivery` | An answer let through: `how` is `reviewed`, `unreviewed`, `stuck`, or `as-is`, and the line names the step |

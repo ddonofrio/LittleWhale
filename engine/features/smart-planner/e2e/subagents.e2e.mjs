@@ -32,7 +32,7 @@ test("a subagent has a planner of its own, and what it leaves reaches the agent 
   assert.match(second, /Built, without prices\.\n<\/task_result>\n<\/task>\n\ncoder-2 leaves this to you\.\n\nWaiting for you:\n- Which prices\?\n\nNot finished:\n- Prices$/);
   const [review] = plannerRequests(h, "coder");
   assert.equal(plannerOf(review), "coder-2");
-  assert.match(reviewIn(review), /^# What its work is part of\n\nGoal of lead: A shop that sells\.\nThe task it helps with: Build the shop\n\n# What it was asked\n\nBuild the shop\.\n\n# Its chat\n\nwhoever launched it: /);
+  assert.match(reviewIn(review), /^# What its work is part of\n\nGoal of lead: A shop that sells\.\nThe task it helps with: Build the shop\n\n# Its tools\n\n[\w, ]+\n\n# What it was asked\n\nBuild the shop\.\n\n# Its chat\n\nwhoever launched it: /);
   assert.match(reviewIn(plannerRequests(h).at(-1)), /whoever|1\. \[done\] Build the shop -> built/);
 });
 

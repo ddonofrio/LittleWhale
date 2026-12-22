@@ -101,7 +101,7 @@ test("a chat longer than the planner's window reaches it without its oldest mess
   await h.send("Make it all.");
   const review = plannerRequests(h)[1];
   const text = reviewIn(review);
-  assert.match(text, /^# What it was asked\n\nMake it all\.\n\n# Its chat\n\n\(Its \d+ oldest messages are left out; the plan below says what came of them\.\)/);
+  assert.match(text, /\n# What it was asked\n\nMake it all\.\n\n# Its chat\n\n\(Its \d+ oldest messages are left out; the plan below says what came of them\.\)/);
   assert.match(text, /six\.txt/);
   assert.doesNotMatch(text, /one\.txt/);
   const { shown } = records(h, "review")[1];
@@ -132,7 +132,7 @@ test("a session continued in a new node finds its goal, its tasks, and the curre
   const again = await h.open({ session });
   assert.equal((await again.send("Go on.")).text, "Both stand.");
   const delivery = plannerRequests(h).at(-1);
-  assert.match(reviewIn(delivery), /^# What it was asked\n\nMake two things\.\n\nThen: Go on\.\n\n# Its chat\n\nuser: Make two things\./, "what was asked and the chat before");
+  assert.match(reviewIn(delivery), /\n# What it was asked\n\nMake two things\.\n\nThen: Go on\.\n\n# Its chat\n\nuser: Make two things\./, "what was asked and the chat before");
   assert.match(reviewIn(delivery), /Goal: Two things stand\.\nTasks:\n1\. \[done\] One -> one stands\n2\. \[done\] Two -> two stands/);
   assert.match(toolResults(ownRequests(h).at(-1)).at(-1).text, /^Done: Two\./, "and the current task was the second");
 });

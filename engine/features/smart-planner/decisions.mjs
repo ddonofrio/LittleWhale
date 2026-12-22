@@ -85,7 +85,7 @@ const ACT = {
     return { ops: [{ op: "mark", task: task.id, status, outcome }], answer: `Task ${task.id} is ${status}.` };
   },
   message_agent(_node, args) {
-    return { say: { kind: oneOf(args, "kind", ["ask", "firm"]), line: textArg(args, "line") }, answer: "The agent reads it before its next step." };
+    return { say: { kind: oneOf(args, "kind", ["help", "ask", "firm"]), line: textArg(args, "line") }, answer: "The agent reads it before its next step." };
   },
   finish_review(_node, args) {
     const note = optionalText(args, "note");
@@ -136,7 +136,7 @@ export function argsOf(text) {
  * @param {unknown} input.args  the call's arguments: an object, or its text
  * @param {string[]} input.offered  the tools of this review
  * @param {{ acted: boolean, warned?: boolean }} input.review  kept over the calls of one review
- * @returns {{ ok: boolean, args: object, answer: string, ops: object[], say: { kind: "ask" | "firm", line: string } | null, end: { how: string } | null }}
+ * @returns {{ ok: boolean, args: object, answer: string, ops: object[], say: { kind: "help" | "ask" | "firm", line: string } | null, end: { how: string } | null }}
  *   `ok` false when the call has no effect and `answer` says why
  */
 export function decide({ node, tool, args: given, offered, review }) {

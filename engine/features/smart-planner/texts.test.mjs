@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatText, ENDS, parentOf, requestsText, REVIEWS, reviewText, systemText, TOOLS, toolsOf } from "./planner-texts.mjs";
-import { askText, currentText, FINISHED, firmText, leftText, orientationText, reviewLine, TOOL_ANSWERS } from "./texts.mjs";
+import { answerText, askText, currentText, finishedText, firmText, helpText, leftText, orientationText, refusedText, reviewLine, sentBackText, TOOL_ANSWERS } from "./texts.mjs";
 import { applyOp, emptyTree } from "./tree.mjs";
 
 const treeOf = (...ops) => ops.reduce((tree, op, index) => applyOp(tree, { agent: "a", at: index + 1, ...op }), emptyTree());
@@ -36,8 +36,8 @@ test("each review offers only its own tools, one of which ends it, and only a la
 test("a review holds what was asked, the plan, what is left, the notes, and last what happened", () => {
   const tree = treeOf({ op: "open", name: "lead" }, { op: "request", text: "Go." }, { op: "goal", goal: "All of it." }, TASKS, { op: "mark", task: 1, status: "done", outcome: "made\nwell" }, { op: "leave", text: "a key" }, { op: "note", text: "blue" });
   const helped = applyOp(tree, { op: "open", agent: "b", name: "coder-1", parent: "a", serves: { agent: "a", task: 2 }, at: 20 });
-  const { before, after } = reviewText({ tree: helped, node: helped.agents.a, calls: 3, now: 5 + 120_000, happened: "It wants to deliver.", requestChars: 1000 });
-  assert.equal(before, "# What it was asked\n\nGo.");
+  const { before, after } = reviewText({ tree: helped, node: helped.agents.a, calls: 3, now: 5 + 120_000, happened: "It wants to deliver.", requestChars: 1000, agentTools: ["read", "bash"] });
+  assert.equal(before, "# Its tools\n\nread, bash\n\n# What it was asked\n\nGo.");
   assert.equal(after, [
     "# Its plan", "", "Goal: All of it.", "Tasks:", "1. [done] One -> made well", "2. [current, 3 calls, 2 minutes] Two", "   Launched for it: coder-1 working",
     "Left for whoever gave it the work:", "- a key", "Your notes:", "- blue", "", "# What happened", "", "It wants to deliver.",
@@ -59,14 +59,27 @@ const NODE = treeOf({ op: "open", name: "lead" }, TASKS).agents.a;
 
 test("an agent is told its current task and how to end it", () => {
   assert.equal(currentText(NODE), "Your current task (task 1 of 2): One. First.\nWhen it is complete, call task_done.");
-  assert.equal(TOOL_ANSWERS.finished, FINISHED);
+  assert.equal(TOOL_ANSWERS.finished(NODE), finishedText(NODE));
 });
 
 test("the planner's messages name the task, and still say something without one", () => {
   assert.match(askText("Hm.", NODE), /"One"/);
   assert.match(firmText("Hm.", NODE), /go back to your current task, "One"/);
   assert.match(askText("Hm.", EMPTY.agents.a), /is this part of what you were asked\?/);
-  assert.match(firmText("Hm.", EMPTY.agents.a), /write your final answer/);
+});
+
+test("help says that it is help, and that the task stays", () => {
+  assert.equal(helpText("Read the log first.", NODE), 'This is your planner, with help for your current task, "One": Read the log first. Use it as far as it fits what you see. The task stays the same.');
+  assert.equal(helpText("Read the log first.", EMPTY.agents.a), "This is your planner, with help for your work: Read the log first. Use it as far as it fits what you see.");
+});
+
+test("an agent about to answer is told that its next message is all that arrives, and who reads it", () => {
+  const child = { ...NODE, parent: "root" };
+  assert.equal(finishedText(NODE), "No task is left. Your next message is your answer to the user, and the only one they read. Write it whole: what you did, and everything they need of what came out of it, also what you wrote before.");
+  assert.match(answerText(child), /^Your next message is your answer to whoever launched you,/);
+  assert.ok(firmText("Hm.", EMPTY.agents.a).endsWith(`Stop here. ${answerText(EMPTY.agents.a)}`));
+  // With nothing open too: the planner may have sent the agent back to work, not to write.
+  for (const held of [refusedText(child), sentBackText("Two is missing.", child), sentBackText("Start.", { ...EMPTY.agents.a, parent: "root" })]) assert.match(held, /What you just wrote did not reach whoever launched you: when the work is done, write your answer again, whole\.$/);
 });
 
 test("an orientation names the last finished tasks and counts the ones before", () => {

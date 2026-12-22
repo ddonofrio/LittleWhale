@@ -154,7 +154,7 @@ test("a long job goes through its tasks: early answers and a question are sent b
   assert.match(split, /^<task id="mini-builder-1" state="stopped">[\s\S]*- Write a\.txt\n- Write b\.txt\n<\/task>/);
   assert.match(first, /mini-builder-2 leaves this to you\.\n\nWaiting for you:\n- The brief names no title\.$/);
   assert.match(lastText(own[5]), /^Not yet: 1 of your 2 tasks are open\.\nYour current task \(task 2 of 2\): Check the notes\./);
-  assert.match(lastText(own[6]), /^Your planner read your answer\. The work is not finished: Yes, checking them is your task\./);
+  assert.match(lastText(own[6]), /^Your planner read your answer\. It is not finished: Yes, checking them is your task\./);
   assert.deepEqual(records(h, "held").map((record) => record.by), ["rule", "planner"]);
   assert.deepEqual([...new Set([BUILDER, CHECKER].flatMap((id) => plannerRequests(h, id).map(plannerOf)))], ["mini-builder-1", "mini-checker-1"], "a collaborator has a planner of its own once it took three steps of tool calls, and none when it answers sooner");
   assert.equal(isPlanner(h.requests(LEAD)[3]), true, "and so has the lead");

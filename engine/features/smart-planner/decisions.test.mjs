@@ -57,7 +57,7 @@ test("a call that cannot be done has no effect and says how to correct it", () =
     ["mark_task", { task: 1, status: "finished" }, /^status has to be one of: done, cancelled, left, current\./],
     ["mark_task", { task: 1, status: "left" }, /what is missing/],
     ["write_tasks", { tasks: [{}] }, /needs a title/],
-    ["message_agent", { kind: "shout", line: "x" }, /ask, firm/],
+    ["message_agent", { kind: "shout", line: "x" }, /help, ask, firm/],
   ]) {
     const outcome = did(tool, args);
     assert.deepEqual([outcome.ok, outcome.ops, outcome.end], [false, [], null], tool);

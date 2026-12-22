@@ -17,7 +17,7 @@ test("an agent with six tasks is told them one at a time, and delivers when none
   assert.match(lastText(ownRequests(h)[1]), /^Your current task \(task 1 of 6\): One\. Do one and see that it works\.\nWhen it is complete, call task_done\.$/);
   const told = toolResults(ownRequests(h).at(-1)).slice(1).map((result) => result.text);
   for (const [index, title] of SIX.slice(1).entries()) assert.match(told[index], new RegExp(`^Done: ${SIX[index]}\\.\\nYour current task \\(task ${index + 2} of 6\\): ${title}\\.`));
-  assert.equal(told[5], "Done: Six.\nNo task is left. Write your final answer now: what you did, and what came out of it.");
+  assert.equal(told[5], "Done: Six.\nNo task is left. Your next message is your answer to the user, and the only one they read. Write it whole: what you did, and everything they need of what came out of it, also what you wrote before.");
   for (const text of told) assert.equal(text.match(/\(task \d of 6\)/g)?.length ?? 0, text === told[5] ? 0 : 1, "one task at a time, never the plan");
 
   const [first, delivery, ...more] = plannerRequests(h);
@@ -125,4 +125,23 @@ test("no permission mode asks the user about a task tool", async (t) => {
     assert.match((await h.send("Read it.")).text, /^Read\./);
     assert.deepEqual(h.eventsOf("interaction").map((event) => event.tool).filter((tool) => tool !== "read"), [], permissionMode);
   }
+});
+
+test("an agent whose findings were put in an outcome is told to answer with them, and its answer arrives whole", async (t) => {
+  covers(t, "smart-planner#outcome-is-a-line", "smart-planner#answer-arrives-whole");
+  const findings = `The five places:\n${Array.from({ length: 60 }, (_, index) => `- place ${index}`).join("\n")}`;
+  const h = await supervise(t, { lead: [work(), done(findings), say(findings)], planner: [plan(["Find the places"]), letThrough()] });
+  assert.equal((await h.send("Find five places.")).text, findings);
+  const told = toolResults(ownRequests(h).at(-1)).at(-1).text;
+  assert.match(told, /^Only a line of that outcome is kept, and the user will not see it\. What you found belongs in your final answer\.\nDone: Find the places\.\nNo task is left\. Your next message is your answer to the user, and the only one they read\./);
+  const [task] = records(h, "plan").filter((record) => record.change.op === "mark");
+  assert.ok(task.change.outcome.length <= 241 && !task.change.outcome.includes("\n"));
+});
+
+test("each review names the tools its agent works with, without the task tools", async (t) => {
+  covers(t, "smart-planner#knows-the-tools");
+  const h = await supervise(t, { lead: [work(), done("made"), say("Made.")], planner: [plan(["One"]), letThrough()] }, { agents: [{ tools: ["write", "read"] }] });
+  await h.send("Make it.");
+  assert.equal(plannerRequests(h).length, 2);
+  for (const review of plannerRequests(h)) assert.match(reviewIn(review), /(^|\n)# Its tools\n\n(read, write|write, read)\n\n# What it was asked\n/);
 });

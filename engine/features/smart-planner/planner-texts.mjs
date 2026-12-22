@@ -2,7 +2,7 @@
 // afresh each time from the plan tree and the agent's chat. A planner runs on the same small model as its agent, so
 // each review has one job, says what the role is, and is short. Pure functions and data; planner.mjs sends them.
 import { servants } from "./tree.mjs";
-import { minutesOf } from "./rules.mjs";
+import { minutesOf, oneLine } from "./rules.mjs";
 
 /** Who gave the agent its work, as its planner names it. */
 export function parentOf(node, tree) {
@@ -16,24 +16,27 @@ const ROLE = `You are the planner of one agent, {{name}}. The agent does the wor
 
 You read what it was asked, its chat, and its plan, and you act by calling your tools. The agent reads only what your tools send it.
 
-You believe what the agent says it did: checking the work belongs to the work, not to you.`;
+You believe what the agent says it did: checking the work belongs to the work, not to you. What you ask of it must be something its tools can do.`;
 
 /** The job of a review while the agent works. */
 const STEP = `# Your job now: keep the plan true to the work
 
-1. **Goal.** Write it with set_goal as soon as you can tell what is wanted, even roughly. Write it again when the agent finds out something that changes it or makes it clearer.
-2. **Tasks.** Once the goal is clear, write them with write_tasks: all that is left until the agent can deliver, in order. The first is what it is doing now. A task is one piece of work with a clear end, of about 5 to 30 tool calls; make several of a bigger one. Name in it the files, places, or things it is about.
+1. **Goal.** Write it with set_goal as soon as you can tell what is wanted. Keep each thing that was asked for, in the words it was asked in. Write it again when something new changes it.
+2. **Tasks.** Then write all the work left with write_tasks, in order. The first is what the agent is doing now.
+   - A task is work with a result one can see. What the agent has to tell whoever gave it the work, in its answer or as open questions, is no task: it does that by itself.
+   - A task takes 5 to 30 tool calls, or one launch of another agent. Make several of a bigger one.
+   - Work that changes something begins by looking at it as it is now.
+   - You know only what the chat shows. What nobody has seen yet is for the task to find out: write the question, not your guess.
 3. **Progress.** When the chat shows a task finished, or no longer needed, and the agent did not report it, use mark_task. When new work appears, use add_tasks.
-4. **Direction.** Compare its last actions with its current task. If they may be about something else, ask it with message_agent. If they clearly are, be firm. Something it found out can be a good reason to change the plan instead.
-5. End with finish_review, saying when you look again: soon while things are unclear, later when the work goes well.
-
-A plan that is still right needs no change: call finish_review alone.`;
+4. **Direction.** Compare its last actions with its current task, and use message_agent when it needs a word: help when it is on its task and stuck, ask when it may have left it, firm when it clearly has. What it found out can also be a reason to change the plan.
+5. End with finish_review, saying when you look again: soon while things are unclear, later when the work goes well. A plan that is still right needs nothing else.`;
 
 /** The job of the review of an agent that wants to deliver. */
 const DELIVERY = `# Your job now: may the agent deliver?
 
 The last message of its chat is its answer to {{parent}}. Compare it with what it was asked and with its plan.
 
+- {{Parent}} reads that message and nothing before it. When it points to another place ("see above", "in task_done") or lacks what was asked for, call send_back: the agent has to write its answer whole.
 - Work it can still do is left: call send_back and say what is missing and where to go on. Add work the plan lacks with add_tasks first.
 - A task is finished in the chat but still open in the plan: call mark_task.
 - A task cannot go on without {{parent}}: mark it left, with what is needed. It does not hold up the other tasks.
@@ -73,11 +76,7 @@ export function systemText(kind, { name, parent }) {
   return `${fill(ROLE, { name, parent })}\n\n${fill(JOBS[kind], { parent, Parent: parent.charAt(0).toUpperCase() + parent.slice(1) })}`;
 }
 
-/** Characters of a task's outcome a plan shows: a line. */
-const OUTCOME_CHARS = 240;
-
 const clip = (text, chars) => (text.length > chars ? `${text.slice(0, chars)}…` : text);
-const line = (text, chars) => clip(text.replace(/\s+/g, " ").trim(), chars);
 
 /** How an agent launched for a task ended, as its parent's plan shows it. */
 const ENDED = { delivered: "delivered", split: "stopped, its work has to be split", stopped: "stopped" };
@@ -86,7 +85,7 @@ const ENDED = { delivered: "delivered", split: "stopped, its work has to be spli
 function taskLine(task, { tree, node, calls, now }) {
   const about = { pending: "open", current: `current, ${calls} calls, ${minutesOf(now - (task.startedAt ?? now))} minutes`, done: "done", cancelled: "cancelled", left: "left" }[task.status];
   const ended = !["pending", "current"].includes(task.status);
-  const rest = ended ? task.outcome && ` -> ${line(task.outcome, OUTCOME_CHARS)}` : task.detail && `: ${task.detail}`;
+  const rest = ended ? task.outcome && ` -> ${oneLine(task.outcome)}` : task.detail && `: ${task.detail}`;
   const helpers = ended ? [] : servants(tree, node.agent, task.id).map((helper) => `${helper.name} ${ENDED[helper.closed] ?? "working"}`);
   return `${task.id}. [${about}] ${task.title}${rest || ""}${helpers.length ? `\n   Launched for it: ${helpers.join("; ")}` : ""}`;
 }
@@ -120,15 +119,16 @@ export function requestsText(requests, chars) {
 /**
  * What the planner reads around the agent's chat, as `{ before, after }`: what the work is part of and what was asked;
  * then the plan and what happened. The chat goes between, so that what the job needs most is read last.
- * @param {{ tree: object, node: import("./tree.mjs").PlanNode, calls: number, now: number, happened: string, requestChars: number }} input
- *   `calls`: the agent's calls on its current task
+ * @param {{ tree: object, node: import("./tree.mjs").PlanNode, calls: number, now: number, happened: string, requestChars: number, agentTools: string[] }} input
+ *   `calls`: the agent's calls on its current task; `agentTools`: the names of the tools it works with
  * @returns {{ before: string, after: string }}
  */
-export function reviewText({ tree, node, calls, now, happened, requestChars }) {
+export function reviewText({ tree, node, calls, now, happened, requestChars, agentTools }) {
   const before = [];
   const parent = node.serves ? tree.agents[node.serves.agent] : null;
   const served = parent?.tasks.find((task) => task.id === node.serves.task);
   if (parent?.goal) before.push(`# What its work is part of\n\nGoal of ${parent.name}: ${parent.goal}${served ? `\nThe task it helps with: ${served.title}` : ""}`);
+  before.push(`# Its tools\n\n${agentTools.join(", ") || "none"}`);
   before.push(`# What it was asked\n\n${requestsText(node.requests, requestChars)}`);
   return { before: before.join("\n\n"), after: `# Its plan\n\n${planText({ tree, node, calls, now })}\n\n# What happened\n\n${happened}` };
 }
@@ -190,11 +190,11 @@ const TASK_NUMBER = { type: "integer", description: "The task's number in the pl
 /** A planner's tools by name, each with the schema it is offered with. */
 export const TOOLS = {
   set_goal: {
-    description: "Write the goal: what has to be true when the whole work is finished, in one to three sentences. It replaces the goal there was.",
+    description: "Write the goal: what has to be true when the whole work is finished, with each thing that was asked for. It replaces the goal there was.",
     properties: { goal: string("The goal.") },
   },
   write_tasks: {
-    description: "Write all the tasks still to do, in order. They replace every open task; finished ones stay. The first becomes the agent's current task.",
+    description: "Write all the work still to do as tasks, in order. They replace every open task; finished ones stay. The first becomes the agent's current task.",
     properties: { tasks: TASKS("Every task still to do, the current one first.") },
   },
   add_tasks: {
@@ -211,10 +211,10 @@ export const TOOLS = {
     },
   },
   message_agent: {
-    description: "Write to the agent about its direction. Your line is put in a message that names its current task.",
+    description: "Write to the agent about its current task. Your line is put in a message that names the task and says what kind of message it is.",
     properties: {
-      kind: { type: "string", enum: ["ask", "firm"], description: "ask: you suspect that it left its current task. firm: you are sure." },
-      line: string("One sentence about what you saw it do."),
+      kind: { type: "string", enum: ["help", "ask", "firm"], description: "help: it is on its current task, and you see how it can get on. ask: you suspect that it left the task. firm: you are sure that it left it." },
+      line: string("In one or two sentences: for help, what to try; for the others, what you saw it do."),
     },
   },
   finish_review: {

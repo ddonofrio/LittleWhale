@@ -3,7 +3,9 @@
 // option is at its starting value, 4, but where a test says otherwise.
 import assert from "node:assert/strict";
 import { covers, test } from "../../../testing/index.mjs";
+import { testClock, withClock } from "../../date-time/e2e/clock.mjs";
 import { contextOptions, CORE, recordsOf, smallAgent } from "../../compaction-strategy/e2e/helpers.mjs";
+import smartPlanner from "../feature.mjs";
 import { call, calls, done, goOn, isPlanner, lastText, ownRequests, plan, plannerRequests, records, reviewIn, say, supervise, toolResults, work } from "./scripts.mjs";
 
 const FOURTH = { firstReviewStep: 4 };
@@ -55,7 +57,7 @@ test("an answer to the user after one call, with the work unfinished, is sent ba
   });
   assert.equal((await h.send("Write a.txt and b.txt.")).text, "Both are there.");
   assert.match(reviewIn(plannerRequests(h)[0]), /The agent wants to deliver\.$/);
-  assert.match(lastText(ownRequests(h)[2]), /^Your planner read your answer\. The work is not finished: b\.txt is missing\.\nYour current task \(task 1 of 1\): Write b\.txt\./);
+  assert.match(lastText(ownRequests(h)[2]), /^Your planner read your answer\. It is not finished: b\.txt is missing\.\nYour current task \(task 1 of 1\): Write b\.txt\./);
   assert.match(toolResults(ownRequests(h)[3]).at(-1).text, /^Done: Write b\.txt\./, "its task tools know the task before the fourth step too");
   assert.equal(order(h).slice(0, 4), "AAPA", "no review of a step before the fourth");
 });
@@ -65,7 +67,7 @@ test("a question to the user before any work is sent back, and a greeting is del
   const asks = await supervise(t, { options: FOURTH, lead: [say("Shall I start with a.txt?"), work("a"), say("Made.")], planner: [call("send_back", { message: "You decide. Start." })] });
   assert.equal((await asks.send("Write the files.")).text, "Made.");
   assert.equal(order(asks), "APAAP");
-  assert.match(lastText(ownRequests(asks)[1]), /You decide\. Start\.$/);
+  assert.match(lastText(ownRequests(asks)[1]), /You decide\. Start\./);
   const greets = await supervise(t, { options: FOURTH, lead: [say("Hello!")] });
   assert.equal((await greets.send("Hi.")).text, "Hello!");
   assert.equal(order(greets), "A");
@@ -87,6 +89,16 @@ test("with the option at 1 the planner looks after the first step and judges a s
   const never = await supervise(t, { options: { firstReviewStep: 1000 }, lead: [work("a"), work("b"), work("c"), say("Made.")] });
   assert.equal((await never.send("Make it.")).text, "Made.");
   assert.equal(order(never), "AAAAP", "but for the answer to the user");
+});
+
+test("an agent whose first step was long is reviewed before its second, and a quick one is not", async (t) => {
+  covers(t, "smart-planner#comes-in-by-time", "smart-planner.firstReviewMinutes:typical", "smart-planner.firstReviewMinutes:min", "smart-planner.firstReviewMinutes:max", "smart-planner.firstReviewMinutes:unlimited");
+  for (const [firstReviewMinutes, end, expected] of [[2, "10:06", "APAAP"], [2, "10:01", "AAAP"], [1, "10:01", "APAAP"], [1440, "10:06", "AAAP"], [null, "23:59", "AAAP"]]) {
+    const clock = await testClock(t, "2026-12-22T10:00:00Z");
+    const h = await supervise(t, { options: { ...FOURTH, firstReviewMinutes }, lead: [{ ...work("a"), until: () => clock.set(`2026-12-22T${end}:00Z`) }, done("made"), say("Made.")], planner: expected === "APAAP" ? [plan(["One"])] : [] }, { mount: withClock(smartPlanner, clock.path) });
+    await h.send("Make it.");
+    assert.equal(order(h), expected, `${firstReviewMinutes} minutes, a step until ${end}`);
+  }
 });
 
 test("what the user asks after an answer starts a new piece of work; what it asks before one does not", async (t) => {

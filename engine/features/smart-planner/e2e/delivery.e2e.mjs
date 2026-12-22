@@ -1,7 +1,7 @@
 // The gate every final answer passes: what goes through at once, what a rule sends back, what the planner judges, and
 // that it never keeps an agent that has stopped, was stopped, or can only answer.
 import assert from "node:assert/strict";
-import { covers, fail, hang, harness, test } from "../../../testing/index.mjs";
+import { covers, fail, hang, harness, systemText, test } from "../../../testing/index.mjs";
 import { call, calls, done, goOn, isPlanner, lastText, letThrough, ownRequests, plan, plannerRequests, records, reviewIn, say, supervise, toolNames, toolResults, work } from "./scripts.mjs";
 
 const back = (message) => call("send_back", { message });
@@ -15,8 +15,8 @@ test("an answer given with open tasks is refused by rule, then judged by the pla
   const answer = await h.send("Make three things.");
   assert.equal(answer.text, "All three are made.");
   const own = ownRequests(h);
-  assert.equal(lastText(own[3]), 'Not yet: 2 of your 3 tasks are open.\nYour current task (task 2 of 3): Two. Do two and see that it works.\nWhen it is complete, call task_done.\nIf it should be dropped or changed, ask with task_cancel_request or task_change_request. If it cannot go on without the user, use leave_pending and go on with the next one.');
-  assert.match(lastText(own[4]), /^Your planner read your answer\. The work is not finished: Two and three are not made yet\.\nYour current task \(task 2 of 3\): Two\./);
+  assert.equal(lastText(own[3]), 'Not yet: 2 of your 3 tasks are open.\nYour current task (task 2 of 3): Two. Do two and see that it works.\nWhen it is complete, call task_done.\nIf it should be dropped or changed, ask with task_cancel_request or task_change_request. If it cannot go on without the user, use leave_pending and go on with the next one.\nWhat you just wrote did not reach the user: when the work is done, write your answer again, whole.');
+  assert.match(lastText(own[4]), /^Your planner read your answer\. It is not finished: Two and three are not made yet\.\nYour current task \(task 2 of 3\): Two\./);
   assert.equal(plannerRequests(h).length, 3, "the first refusal asked no model");
   const review = plannerRequests(h)[1];
   assert.deepEqual(toolNames(review), ["mark_task", "add_tasks", "let_through", "send_back"]);
@@ -41,7 +41,7 @@ test("a question asked instead of working is sent back, and reaches the user wit
   assert.equal((await h.send("Make two things.")).text, "Both are made, in blue.\n\nWaiting for you:\n- Is blue right? I chose it.");
   const [first] = plannerRequests(h);
   assert.match(reviewIn(first), /The agent wrote an answer without calling any tool, before it did any work\.$/);
-  assert.match(lastText(ownRequests(h)[1]), /^Your planner read your answer\. The work is not finished: Choose the colour yourself, and start\.$/);
+  assert.match(lastText(ownRequests(h)[1]), /^Your planner read your answer\. It is not finished: Choose the colour yourself, and start\.\nWhat you just wrote did not reach the user: when the work is done, write your answer again, whole\.$/);
 });
 
 test("a greeting that asks something is let through and leaves no trace of work, with its planner away too", async (t) => {
@@ -140,6 +140,14 @@ test("with its planner away, an answer given with open tasks is still held, and 
   assert.deepEqual(records(h, "held").map((record) => record.by), ["rule", "rule"]);
   const stuck = await supervise(t, { options: { plannerRetries: 0 }, lead: [work(), say("Done."), say("Done."), say("Done."), say("Done.")], planner: [plan(["One"]), away, away, away] });
   assert.equal((await stuck.send("Make it.")).text, "Done.\n\nNot finished:\n- One");
+});
+
+test("an answer that points to an earlier message is sent back to be written whole", async (t) => {
+  covers(t, "smart-planner#answer-arrives-whole");
+  const h = await supervise(t, { lead: [work(), done("found"), say("Reported above."), say("It is in a.txt.")], planner: [plan(["Find it"]), back("Write the place itself in your answer."), letThrough()] });
+  assert.equal((await h.send("Where is it?")).text, "It is in a.txt.");
+  assert.match(systemText(plannerRequests(h)[1]), /The user reads that message and nothing before it\. When it points to another place/);
+  assert.match(lastText(ownRequests(h)[3]), /^Your planner read your answer\. It is not finished: Write the place itself in your answer\.\nWhat you just wrote did not reach the user: when the work is done, write your answer again, whole\.$/);
 });
 
 test("a planner that decides nothing is told once how to answer, then the answer goes unreviewed", async (t) => {

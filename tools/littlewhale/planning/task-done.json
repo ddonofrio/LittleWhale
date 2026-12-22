@@ -13,7 +13,7 @@
       "name": "outcome",
       "type": "string",
       "required": true,
-      "description": "What came out of the task, in one line: what you did or found, and where."
+      "description": "What came out of the task, in one line of at most 200 characters. Only your planner reads it: what you found out belongs in your final answer."
     }
   ]
 }

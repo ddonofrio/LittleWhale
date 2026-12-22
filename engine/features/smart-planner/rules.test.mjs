@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerJudged, asksIn, cadenceOf, FACTOR, factorOf, gateOf, minutesOf, newestThatFit, plannerComes, progressOf, promptRoom, reviewDue, startsWork } from "./rules.mjs";
+import { answerJudged, LINE_CHARS, oneLine, asksIn, cadenceOf, FACTOR, factorOf, gateOf, minutesOf, newestThatFit, plannerComes, progressOf, promptRoom, reviewDue, startsWork } from "./rules.mjs";
 import { applyOp, emptyTree } from "./tree.mjs";
 
 const OPTIONS = { everyStepUntilPlanned: true, reviewAfterCalls: 10, reviewAfterMinutes: 10, longestCalls: 30, longestMinutes: 30, callsBeforeSplit: 100, correctionsBeforeSplit: 3, ruleRefusals: 1, stuckAnswers: 3 };
@@ -56,9 +56,21 @@ test("after a failed review the next step tries again, then ever later ones", ()
 const gate = (input) => gateOf({ judged: true, worked: input.acted !== false, acted: true, open: 0, refusals: 0, held: 0, cut: false, asks: false, ...input }, OPTIONS);
 
 test("a planner comes in at the step the option says, and at the first with 1", () => {
-  const comes = (firstReviewStep) => [1, 2, 3, 4].map((step) => plannerComes(step, { firstReviewStep }));
+  const comes = (firstReviewStep) => [1, 2, 3, 4].map((step) => plannerComes({ step, worked: 0 }, { firstReviewStep, firstReviewMinutes: 2 }));
   assert.deepEqual(comes(4), [false, false, false, true]);
   assert.deepEqual(comes(1), [true, true, true, true]);
+});
+
+test("a planner comes in sooner once the agent has worked the minutes the option says, but never before its first step", () => {
+  const comes = (step, minutes, firstReviewMinutes = 2) => plannerComes({ step, worked: minutes * 60_000 }, { firstReviewStep: 4, firstReviewMinutes });
+  assert.deepEqual([comes(2, 1.99), comes(2, 2), comes(3, 6), comes(1, 6)], [false, true, true, false]);
+  assert.deepEqual([comes(3, 600, null), comes(4, 0, null)], [false, true], "with no limit only the steps count");
+});
+
+test("a text is kept as one line of a known length", () => {
+  assert.equal(oneLine(" a\n b "), "a b");
+  assert.equal(oneLine("x".repeat(LINE_CHARS)).length, LINE_CHARS);
+  assert.equal(oneLine("x".repeat(LINE_CHARS + 1)), `${"x".repeat(LINE_CHARS)}…`);
 });
 
 test("the first request, and the first after a delivery, starts a piece of work; one in between belongs to it", () => {

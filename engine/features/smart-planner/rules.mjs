@@ -23,14 +23,24 @@ export function cadenceOf(asked, options) {
   };
 }
 
+/** Characters of a text kept as a line, such as a task's outcome in the plan. */
+export const LINE_CHARS = 240;
+
+/** A text as one line: its whitespace joined, and what is past a line's length left out. */
+export function oneLine(text) {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > LINE_CHARS ? `${line.slice(0, LINE_CHARS)}…` : line;
+}
+
 /**
- * Whether an agent has come far enough in the work in hand for its planner to exist: a short piece of work never
- * starts one.
- * @param {number} step  the agent's step of this work, from 1: the one about to start, or the one that just answered
- * @param {{ firstReviewStep: number }} options
+ * Whether an agent has gone far enough in the work in hand for its planner to come in before a step: by the steps it
+ * took, or by the time it has worked, whichever comes first. Short work never starts a planner.
+ * @param {{ step: number, worked: number }} input  `step`: the step about to start, from 1 with the work; `worked`:
+ *   the time since the work was asked for, in milliseconds
+ * @param {{ firstReviewStep: number, firstReviewMinutes: number | null }} options
  * @returns {boolean}
  */
-export const plannerComes = (step, { firstReviewStep }) => step >= firstReviewStep;
+export const plannerComes = ({ step, worked }, { firstReviewStep, firstReviewMinutes }) => step >= firstReviewStep || (step > 1 && firstReviewMinutes !== null && worked >= firstReviewMinutes * MINUTE);
 
 /**
  * Whether an agent's final answer is judged. Who judges the answer of a short piece of work is the one who asked for

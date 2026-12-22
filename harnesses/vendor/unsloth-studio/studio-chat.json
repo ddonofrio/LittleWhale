@@ -503,6 +503,7 @@
     "smart-planner": {
       "smartPlanner": false,
       "firstReviewStep": 4,
+      "firstReviewMinutes": 2,
       "reviewEveryStepUntilPlanned": true,
       "reviewAfterCalls": 10,
       "reviewAfterMinutes": 10,

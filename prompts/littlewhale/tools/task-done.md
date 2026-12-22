@@ -9,4 +9,4 @@ Report your current task as complete, as soon as it is. The answer gives you you
 
 ## Parameters
 
-- outcome: What came out of the task, in one line: what you did or found, and where.
+- outcome: What came out of the task, in one line of at most 200 characters. Only your planner reads it: what you found out belongs in your final answer.
