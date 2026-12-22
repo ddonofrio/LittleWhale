@@ -128,6 +128,7 @@ const OWN_CHANGES = {
     "permission-rules.sensitivePaths",
     "browser-agent-policy.browserPermissions",
     "browser-agent-policy.browserHistory",
+    "shell-command-policy.blockedCommands",
     "smart-planner.smartPlanner",
     "task-chronometer.taskChronometer",
     "subagents.resumeChild",
