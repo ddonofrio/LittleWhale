@@ -157,8 +157,8 @@ test("shown as a chat, the newest message is last and in sight, and the game goe
   const last = chat.locator(".run-chat-thread > li").last();
   await last.getByText("You are welcome.").waitFor();
   assert.equal(await game.locator("#count").textContent(), "1", "the game did not start over");
-  const [log, answer] = [await chat.locator(".run-chat-log").boundingBox(), await last.boundingBox()];
-  assert.ok(answer.y + answer.height <= log.y + log.height + 1, "the answer is in sight");
+  const below = await chat.locator(".run-chat-log").evaluate((log) => log.querySelector(".run-chat-thread > li:last-child").getBoundingClientRect().bottom - log.getBoundingClientRect().bottom);
+  assert.ok(below <= 1, `the answer is in sight, not ${below} pixels below`);
 });
 
 test("its links open, download, and copy the real file", { skip }, async (t) => {

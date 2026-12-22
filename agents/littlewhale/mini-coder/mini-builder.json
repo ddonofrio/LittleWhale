@@ -1,0 +1,19 @@
+{
+  "id": "1e0a0112-0000-4000-8000-000000000003",
+  "name": "Mini Builder",
+  "description": "Writes or changes the files of one brief from Mini Coder, runs the check the brief names, and reports what it changed in at most ten lines.",
+  "toolDescription": "Mini Builder. Creates or changes files, and runs commands, from one brief. Give it: Goal, Files (paths), Must (each thing the result must do), and Keep (what must not change).",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/mini-coder/mini-builder.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/files/write.json",
+    "vendor/deepseek-harness/files/edit.json",
+    "vendor/deepseek-harness/shell/bash.json"
+  ]
+}

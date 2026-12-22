@@ -79,24 +79,13 @@ const BOARD_TEAM = [
 // whose git folder they may not change.
 const READS_ONLY = "os-sandbox.gitReadOnly";
 
-// What each of LittleWhale's own harnesses changes from the LittleWhale preset, and why (docs/agents.md, "Little
+// What each of LittleWhale's own harnesses changes from the LittleWhale preset, and why (docs/agents.md, "Mini
 // Coder"). A harness not listed here is not checked against the preset.
 const OWN_CHANGES = {
-  // Coding turns run longer than the preset's 30 tool rounds, and test suites longer than its 5 minutes. The swarm
-  // memory is off: it is kept by swarm id across runs, so it would carry one project's notes into another's.
-  "Little Coder": ["step-limit.maxSteps", "tool-call-timeout.toolTimeout", "memory.memoryMode", "swarm-shared-state.memoryNotices"],
-  // The same, and plan mode for the planner. Its review hands the plan to Little Coder along a plan arrow ("Start
-  // new session"), and plan mode advises rather than restricts, since `subagent` is not a read-only tool and the
-  // planner has no tool that changes files.
-  "Little Planner": [
-    "step-limit.maxSteps",
-    "tool-call-timeout.toolTimeout",
-    "memory.memoryMode",
-    "swarm-shared-state.memoryNotices",
-    "plan-mode.planMode",
-    "plan-mode.planModeEnforcement",
-    "plan-mode.planExitChoices",
-  ],
+  // A conversation's turns run longer than the preset's 30 tool rounds. A tool call may last an hour, long enough for a
+  // collaborator's whole turn, and a reply may hold a whole file. The swarm memory is off: it is kept by swarm id
+  // across runs, so it would carry one project's notes into another's.
+  "Mini Coder": ["step-limit.maxSteps", "tool-call-timeout.toolTimeout", "output-token-cap.maxOutputTokens", "memory.memoryMode", "swarm-shared-state.memoryNotices"],
   // The teams whose agents commit run git with LittleWhale as the committer (process-environment extraEnv): their
   // private home has no git identity, and the author is the one each call's first message names.
   ...Object.fromEntries(["Developer", "QA", "Documentation", "Merge"].map((name) => [name, [...BOARD_TEAM, "process-environment.extraEnv"]])),

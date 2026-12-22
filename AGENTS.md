@@ -40,7 +40,7 @@ Start at the [README](README.md); each folder's README lists the folders under i
 - [`web/`](web/README.md): the Web interface and its server; for the desktop, its views, and the HTTP API.
 - [`tools/`](tools/README.md): the tool library, one tool per job; for what a model is told about a tool.
 - [`prompts/`](prompts/README.md): the prompt library, LittleWhale's own and other projects' copies; for what an agent or a tool tells a model.
-- [`agents/`](agents/README.md): the predefined agents, such as the Workflow Wizard and Little Coder; to add or change one.
+- [`agents/`](agents/README.md): the predefined agents, such as the Workflow Wizard and Mini Coder; to add or change one.
 - [`swarms/`](swarms/README.md): the predefined swarms, which group agents; to add or change one.
 - [`harnesses/`](harnesses/README.md): the predefined harnesses, presets with changes; to add or change one.
 - [`workflows/`](workflows/README.md): the predefined workflows, harnesses on a canvas; to add or change one.

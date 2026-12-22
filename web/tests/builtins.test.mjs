@@ -16,8 +16,8 @@ const put = async (path, value) => {
 before(async () => {
   root = await mkdtemp(join(tmpdir(), "littlewhale-builtins-"));
   await put("agents/littlewhale/wizard.json", { id: id(1), name: "Wizard" });
-  await put("agents/littlewhale/little-coder/scout.json", { id: id(5), name: "Scout" });
-  await put("agents/littlewhale/little-coder/coder.json", { id: id(6), name: "Coder" });
+  await put("agents/littlewhale/mini-coder/scout.json", { id: id(5), name: "Scout" });
+  await put("agents/littlewhale/mini-coder/coder.json", { id: id(6), name: "Coder" });
   await put("agents/vendor/kilo/code.json", { id: id(2), name: "Code" });
   await put("agents/vendor/kilo/ask.json", { id: id(3), name: "Ask" });
   await put("agents/vendor/deepseek-harness/minimal.json", { id: id(4), name: "Minimal" });
@@ -34,8 +34,8 @@ test("LittleWhale's own come first, then those of its subfolders, then each proj
     items.map((item) => [item.name, item.folder]),
     [
       ["Wizard", ["LittleWhale"]],
-      ["Coder", ["LittleWhale", "Little Coder"]],
-      ["Scout", ["LittleWhale", "Little Coder"]],
+      ["Coder", ["LittleWhale", "Mini Coder"]],
+      ["Scout", ["LittleWhale", "Mini Coder"]],
       ["Minimal", ["Vendor", "DeepSeek Harness"]],
       ["Ask", ["Vendor", "Kilo"]],
       ["Code", ["Vendor", "Kilo"]],

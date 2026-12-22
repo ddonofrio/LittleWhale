@@ -7,6 +7,7 @@ Mini Coder is a lightweight coding assistant for models that run on your own com
 Click **Mini Coder**. Its chat opens at once. Write what you want and press Enter; Shift+Enter starts a new line, and the clip attaches images and text files.
 
 - While Mini Coder works, the chat shows what it is writing and how many of its subagents are at work. A message you send meanwhile waits its turn: **Steer** gives it to Mini Coder now, **Delete** drops it. The stop button, or Escape, interrupts the work.
+- What it finishes shows in the chat: a page or a game runs there at once, and links under it open or download the file and open its folder ([Runs](runs.md)).
 - When it needs your approval or has a question, the chat asks, with a button for each answer.
 - Closing the window stops nothing. Open Mini Coder again and you are back in the same chat.
 - **New chat** starts over. It stops the chat in progress, and asks first when Mini Coder is still working. The files of the earlier chat stay where they are.

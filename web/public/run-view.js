@@ -883,9 +883,13 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     drawnThread = key;
     // A chat's log is laid out from its end, where its scroll is 0 and goes negative upward.
     const atTop = Math.abs(log.scrollTop) < 40;
+    const height = log.scrollHeight;
     const inUse = drawThread();
     // What is happening now stays in sight, at the top or at a chat's end, unless the user is in something it shows.
-    if (atTop && !inUse) log.scrollTop = 0;
+    if (inUse) return;
+    if (atTop) log.scrollTop = 0;
+    // A chat grows at its end, from which its scroll is counted: what the user went back to read stays where it is.
+    else if (chat) log.scrollTop -= log.scrollHeight - height;
   }
 
   // The composer: on a user's turn it sends as that user; while harnesses work it queues, and its stop button

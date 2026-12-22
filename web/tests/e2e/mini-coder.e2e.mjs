@@ -1,5 +1,5 @@
 // Mini Coder in a real browser, on the real server and engine, against the engine's scripted model: from User View with
-// no provider to an answer, all in the chat's window; the provider, the model, and the run are the ones Advanced View
+// no provider to a game made by a subagent and played in the chat; the provider, the model, and the run are the ones Advanced View
 // shows; and with those in place nothing is asked again. The browser is a Chrome or Chromium of this machine, driven by
 // the Playwright of DeepSeek Harness: without either, the tests are skipped and say so.
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { importDshDependencyOf } from "../../../engine/runtime/dsh.mjs";
-import { say, startScriptedModel } from "../../../engine/testing/scripted-model/index.mjs";
+import { call, say, startScriptedModel, toolNames, toolResults } from "../../../engine/testing/scripted-model/index.mjs";
 import { chromePrograms, firstPresent, programFile } from "../../../engine/tools/browser/chrome.mjs";
 import { MINI_CODER_WORKFLOW } from "../../public/mini-coder-setup.js";
 import { startWebServer } from "../../server.mjs";
@@ -18,9 +18,18 @@ const playwright = await importDshDependencyOf("experimental/browser-use-playwri
 const skip = !CHROME ? "no Chrome or Chromium on this machine" : !playwright ? "DeepSeek Harness's Playwright is not installed" : false;
 const ANSWER_MS = 90_000; // a runtime starts slowly when the end-to-end tests run side by side
 
+const GAME = `<!doctype html><title>Blocks</title><button id="play" onclick="count.textContent = Number(count.textContent) + 1">Drop</button><output id="count">0</output>`;
+/** The team as the script plays it: the lead has the game made by a builder and presents it; anything else it answers. */
+function team(request) {
+  const done = toolResults(request).length;
+  const tools = toolNames(request);
+  if (tools.includes("write")) return done ? say("Changed: blocks.html, new") : call("write", { file_path: "blocks.html", content: GAME });
+  if (!tools.includes("subagent") || !JSON.stringify(request.body).includes("puzzle")) return say("Heard: another task.");
+  return [call("subagent", { description: "make the game", agent: "mini-builder", prompt: "Goal: a game in blocks.html." }), call("present", { files: [{ path: "blocks.html", description: "The game" }] })][done] ?? say("Heard: a puzzle game.");
+}
 const model = await startScriptedModel({
   models: { "qwen-small": { contextWindow: 32_000 }, "llama-small": { contextWindow: 32_000 } },
-  routes: [{ match: () => true, respond: (request) => say(`Heard: ${JSON.stringify(request.body).includes("puzzle") ? "a puzzle game" : "another task"}.`) }],
+  routes: [{ match: () => true, respond: team }],
 });
 const single = await startScriptedModel({ models: { "gemma-small": { contextWindow: 32_000 } }, routes: [{ match: () => true, respond: say("Hello.") }] });
 let home;
@@ -119,14 +128,23 @@ test("with no provider, the chat opens at once and a provider and model are set 
   assert.equal(await win.locator(".run-message.from-user").count(), 1);
   const [run] = await runs();
   assert.equal(run.messages[0].text, "Create a playable falling-block puzzle game.");
-  assert.equal(model.requestsFor("qwen-small").length > 0, true);
+
+  // A fresh subagent made the game, on the same model; it runs in the chat, with links to its file.
+  const builder = model.requestsFor("qwen-small").find((request) => toolNames(request).includes("write"));
+  assert.doesNotMatch(JSON.stringify(builder.body.messages), /puzzle/, "it sees its brief, not the conversation");
+  const game = win.frameLocator(".run-chat-thread iframe");
+  await game.locator("#play").click();
+  assert.equal(await game.locator("#count").textContent(), "1");
+  for (const name of ["blocks.html", "Download"]) await win.getByRole("link", { name }).waitFor();
+  await win.getByRole("button", { name: "Open folder" }).waitFor();
 
   // The answer is in the chat the user is in: no window opened by itself, and no desktop asks for them.
   assert.equal(await page.locator('[data-desktop-id="advanced"] .window').count(), 0);
   assert.equal(await page.locator(".desktop-switcher").getAttribute("data-attention"), null);
 
   // Advanced View has the same run, provider, and model.
-  await page.keyboard.press("Control+Alt+ArrowLeft");
+  await page.locator(".desktop-switcher-handle").hover();
+  await page.locator(".desktop-switcher-list").getByRole("button", { name: "Advanced View" }).click();
   const icon = page.locator(`[data-icon-id="run-${run.id}"]`);
   await icon.waitFor();
   await icon.click();

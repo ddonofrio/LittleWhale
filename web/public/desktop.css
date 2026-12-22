@@ -5183,6 +5183,7 @@ button.training-mark {
   display: flex;
   flex-direction: column-reverse;
   grid-row: 1;
+  overflow-anchor: none; /* run-view.js keeps the place itself */
 }
 .run-as-chat .run-chat-thread { padding-bottom: 14px; }
 .run-as-chat .run-chat-note { grid-row: 2; }
@@ -5314,3 +5315,4 @@ button.training-mark {
 }
 /* The composer's own border shows its focus. */
 #desktops .mini-coder .run-composer textarea:focus-visible { outline: none; }
+.run-as-chat .run-page-frame { box-sizing: border-box; }

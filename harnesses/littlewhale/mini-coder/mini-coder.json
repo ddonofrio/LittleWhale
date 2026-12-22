@@ -1,6 +1,6 @@
 {
   "id": "1e0a0130-0000-4000-8000-000000000001",
-  "name": "Little Coder",
+  "name": "Mini Coder",
   "swarmIds": [
     "1e0a0120-0000-4000-8000-000000000001"
   ],
@@ -42,7 +42,7 @@
       "oneCallPerStep": false
     },
     "tool-call-timeout": {
-      "toolTimeout": 600
+      "toolTimeout": 3600
     },
     "tool-presentation": {
       "toolPresentation": "native"
@@ -116,7 +116,7 @@
       "thoughtOpenedByTemplate": false
     },
     "output-token-cap": {
-      "maxOutputTokens": 8192
+      "maxOutputTokens": 16384
     },
     "output-cut-recovery": {
       "lengthContinuations": 2,
@@ -589,16 +589,28 @@
     "1e0a0111-0000-4000-8000-000000000002": {
       "agent-definition": {
         "agentMode": "subagent"
+      },
+      "step-limit": {
+        "maxSteps": 12,
+        "stepsLeftNotice": 3
       }
     },
     "1e0a0112-0000-4000-8000-000000000003": {
       "agent-definition": {
         "agentMode": "subagent"
+      },
+      "step-limit": {
+        "maxSteps": 30,
+        "stepsLeftNotice": 5
       }
     },
     "1e0a0113-0000-4000-8000-000000000004": {
       "agent-definition": {
         "agentMode": "subagent"
+      },
+      "step-limit": {
+        "maxSteps": 16,
+        "stepsLeftNotice": 3
       }
     }
   }

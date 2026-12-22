@@ -1,0 +1,17 @@
+{
+  "id": "1e0a0111-0000-4000-8000-000000000002",
+  "name": "Mini Scout",
+  "description": "Answers one question about existing code for Mini Coder, with places as path:line, in at most fifteen lines. It reads and searches; it changes nothing and runs no commands.",
+  "toolDescription": "Mini Scout. Finds things in existing code and answers one question about it, in at most fifteen lines with path:line references; changes nothing. Give it one clear question and, when you know them, the folders or files to look in.",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/mini-coder/mini-scout.md"
+    }
+  ],
+  "tools": [
+    "vendor/deepseek-harness/files/read.json",
+    "vendor/deepseek-harness/files/glob.json",
+    "vendor/deepseek-harness/files/grep.json"
+  ]
+}

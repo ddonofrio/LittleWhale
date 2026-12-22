@@ -1,0 +1,16 @@
+{
+  "id": "1e0a0110-0000-4000-8000-000000000001",
+  "name": "Mini Coder",
+  "description": "LittleWhale's lightweight coding assistant, for models that run on ordinary computers. It talks with you and coordinates: Mini Builder makes the changes, Mini Checker tries the result, and Mini Scout finds things in existing code, each starting with a fresh window. It hands you the finished file.",
+  "toolDescription": "",
+  "models": [],
+  "prompts": [
+    {
+      "path": "littlewhale/agents/mini-coder/mini-coder.md"
+    }
+  ],
+  "tools": [
+    "littlewhale/agents/subagent.json",
+    "vendor/deepseek-harness/other/present.json"
+  ]
+}

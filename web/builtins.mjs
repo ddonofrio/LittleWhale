@@ -1,6 +1,6 @@
 // The definitions that come with LittleWhale: the agents, swarms, harnesses, and workflows under the repository's
 // agents/, swarms/, harnesses/, and workflows/ folders, one JSON file each, with fixed ids. Each folder holds
-// LittleWhale's own under littlewhale/, grouped in subfolders such as littlewhale/little-coder/, and other projects'
+// LittleWhale's own under littlewhale/, grouped in subfolders such as littlewhale/mini-coder/, and other projects'
 // under vendor/<project>/, kept as those projects define them by default.
 // The server lists them before the user's own, marked `builtin` and with the folder they show in, and refuses to
 // change or delete them. See the README.md of each folder.
@@ -27,7 +27,7 @@ export const WIZARD = {
 /**
  * The predefined items of a kind ("agents", "swarms", "harnesses", "workflows"), as stored, each with `folder`: the
  * labels of the folders it shows in. LittleWhale's own come first: those directly in littlewhale/ (`["LittleWhale"]`),
- * then each of its subfolders in folder order (`["LittleWhale", "Little Coder"]`); then each project's under vendor/
+ * then each of its subfolders in folder order (`["LittleWhale", "Mini Coder"]`); then each project's under vendor/
  * in folder order (`["Vendor", "Kilo"]`). Within a folder, in file-name order. Files that are not JSON objects with
  * an id are left out.
  */
