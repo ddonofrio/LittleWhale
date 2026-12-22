@@ -47,15 +47,24 @@ test("an answer that comes before there is a plan is judged by what was asked, w
   assert.deepEqual(names(false), ["mark_task", "add_tasks", "let_through", "send_back"]);
   const text = systemText("delivery", { ...input, planless: true });
   assert.match(text, /Compare it with what it was asked\. It has no plan yet, and needs one only if work is left\./);
-  assert.match(text, /In the same answer write the goal with set_goal, and with write_tasks what is finished and what is left\./);
+  assert.match(text, /In the same answer write the goal with set_goal, and with write_tasks what is finished and what is left, one thing to a task\./);
   assert.doesNotMatch(text, /mark_task|add_tasks|its open tasks|\{\{/);
-  assert.match(systemText("delivery", input), /with its plan\.[\s\S]*add_tasks first\.[\s\S]*A task cannot go on without the user: mark it blocked[\s\S]*its open tasks stay open\.$/);
+  assert.match(systemText("delivery", input), /with its plan\.[\s\S]*add_tasks first, one thing to a task\.[\s\S]*A task cannot go on without the user: mark it blocked[\s\S]*its open tasks stay open\.$/);
 });
 
 test("a planner is told to send a message only when the agent needs it", () => {
   const text = systemText("step", { name: "lead", parent: "the user", tools: [], place: "" });
   assert.match(text, /Each message costs the agent a step, so use message_agent only for what it lacks and needs now/);
   assert.match(text, /Of a tool, say no more than its line above says\./);
+});
+
+test("a planner is told that a task is one thing, and gives each a title and a detail", () => {
+  const text = systemText("step", { name: "lead", parent: "the user", tools: [], place: "" });
+  assert.match(text, /\n   - A task is one thing to do, with a result one can see\. Work that names two things, "do this and that", is two tasks, however small they are\.\n/);
+  for (const name of ["write_tasks", "add_tasks"]) {
+    const { properties, required } = TOOLS[name].properties.tasks.items;
+    assert.deepEqual([Object.keys(properties), required], [["title", "detail"], ["title", "detail"]], name);
+  }
 });
 
 test("without a plan an agent's task tools say so, and what to do", () => {

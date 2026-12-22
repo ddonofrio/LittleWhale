@@ -88,7 +88,6 @@ export default {
     { id: "counts-only-work", text: "The time between a turn that was stopped and the next, and the time a provider was away, are not work.", on: "scripted" },
     { id: "plans-at-once", text: "A planner that would end its first review without a plan is told once to write it.", on: "scripted" },
     { id: "longer-when-idle", text: "Each review that changed nothing doubles the time to the next, up to the longest; one that told the agent something or changed the plan brings it back.", on: "scripted" },
-    { id: "answer-is-no-task", text: "A task whose only result is the agent's answer is not taken, and the planner is told why.", on: "scripted" },
     { id: "talk-passes", text: "An agent that only talked, and asks nothing, answers without a review.", on: "scripted" },
     { id: "question-sent-back", text: "An answer that asks its parent something while there is work the agent can do is judged by the planner, before any work too, and sent back; the question reaches the parent with the final answer.", on: "scripted" },
     { id: "early-answer-held", text: "An answer given with open tasks is sent back by rule the first time and judged by the planner the next; the work goes on, and its final answer is delivered.", on: "scripted" },

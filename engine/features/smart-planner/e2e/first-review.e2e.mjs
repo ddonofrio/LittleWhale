@@ -198,21 +198,15 @@ test("a planner that would end its first look without a plan is told once to wri
   assert.equal(order(stubborn), "APPAAP", "it is not asked for one at every step");
 });
 
-test("a task that is only the answer is not taken: with work beside it the review ends, and alone it is refused with the reason", async (t) => {
-  covers(t, "smart-planner#answer-is-no-task");
-  const report = task("Write the final report", { result: "answer" });
-  const write = (...tasks) => calls([{ name: "set_goal", args: { goal: "It is found." } }, { name: "write_tasks", args: { finished: [], tasks } }, { name: "finish_review", args: {} }]);
-  const h = await supervise(t, { lead: [work("a"), done("made"), say("Made.")], planner: [write(task("One"), report)] });
-  await h.send("Make it.");
-  assert.equal(order(h), "APAAP");
-  assert.match(lastText(ownRequests(h)[1]), /^Your current task \(task 1 of 1\): One\./);
+test("a plan is taken as its planner writes it, a report at its end too", async (t) => {
+  covers(t, "smart-planner#plans-at-once");
+  const h = await supervise(t, { lead: [work("a"), done("seen"), work("report"), done("written"), say("Made.")], planner: [plan(["Look at every page", "Write the report"])] });
+  assert.equal((await h.send("Look at every page and report.")).text, "Made.");
+  assert.equal(order(h), "APAAAAP");
+  assert.match(toolResults(ownRequests(h)[2]).at(-1).text, /Your current task \(task 2 of 2\): Write the report\./);
   const [review] = records(h, "review");
-  assert.match(review.decided.find((item) => item.tool === "write_tasks").answer, /Not taken, as the agent writes its answer by itself once no task is left: Write the final report\.$/);
-  assert.match(review.text, /wrote 1 task: One; not taken, as only the answer: Write the final report/);
-  const alone = await supervise(t, { lead: [work("a"), done("made"), say("Made.")], planner: [write(report), write({ ...report, result: "finding" }), plan(["One"])] });
-  await alone.send("Make it.");
-  assert.match(toolResults(plannerRequests(alone)[1])[1].text, /^Not taken, as the agent writes its answer by itself once no task is left: Write the final report\. Write the work that is left; when none is, write no task\.$/);
-  assert.match(lastText(ownRequests(alone)[1]), /^Your current task \(task 1 of 1\): One\./, "calling it something else does not bring it in");
+  assert.equal(review.decided.find((item) => item.tool === "write_tasks").answer, "Tasks written. Open now: 1. Look at every page; 2. Write the report.");
+  assert.match(review.text, /wrote 2 tasks: Look at every page; Write the report/);
 });
 
 test("an agent compacted before its planner starts goes on as one without a planner", async (t) => {

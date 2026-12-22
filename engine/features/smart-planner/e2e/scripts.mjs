@@ -48,7 +48,7 @@ export const lastText = (request) => {
 export const wholeText = (request) => request.body.messages.filter((message) => message.role !== "system").map((message) => (typeof message.content === "string" ? message.content : (message.content ?? []).map((part) => part.text ?? "").join(""))).join("\n");
 
 /** A task as a planner writes it. */
-export const task = (title, more = {}) => ({ title, detail: `Do ${title.toLowerCase()} and see that it works.`, result: "change", ...more });
+export const task = (title, more = {}) => ({ title, detail: `Do ${title.toLowerCase()} and see that it works.`, ...more });
 
 /** How a planner ends a review: naming when it looks again, or not. */
 const finish = (minutes) => ({ name: "finish_review", args: minutes ? { after_minutes: minutes } : {} });

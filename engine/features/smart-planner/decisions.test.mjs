@@ -7,52 +7,47 @@ import { applyOp, emptyTree } from "./tree.mjs";
 const ALL = [...new Set(["step", "delivery", "cancel", "change", "compaction", "return"].flatMap((kind) => toolsOf(kind, { child: true }).map((tool) => tool.name)))];
 const plan = (...ops) => [{ op: "open", name: "lead" }, ...ops].reduce((tree, op, index) => applyOp(tree, { agent: "a", at: index + 1, ...op }), emptyTree()).agents.a;
 const TWO = plan({ op: "tasks", tasks: [{ title: "One" }, { title: "Two" }] });
-const change = (title, detail = "") => ({ title, detail, result: "change" });
+const todo = (title, detail = "") => ({ title, detail });
 const did = (tool, args, { node = TWO, review = { acted: true }, offered = ALL, most = null } = {}) => decide({ node, tool, args, offered, most, review });
 
 test("a goal, tasks, and a mark become operations", () => {
   assert.deepEqual(did("set_goal", '{"goal":" Ship it. "}').ops, [{ op: "goal", goal: "Ship it." }]);
-  assert.deepEqual(did("write_tasks", { tasks: [{ ...change("A", "b"), extra: 1 }, { title: "C", result: "Finding" }, { detail: "only a detail", result: "change" }] }).ops, [{ op: "tasks", tasks: [{ title: "A", detail: "b" }, { title: "C", detail: "" }, { title: "only a detail", detail: "" }], finished: [] }]);
-  assert.deepEqual(did("write_tasks", { tasks: JSON.stringify([change("A")]) }).ops[0].tasks, [{ title: "A", detail: "" }], "a list given as its JSON");
-  assert.deepEqual(did("add_tasks", { tasks: [change("A")], before: "2" }).ops, [{ op: "add", tasks: [{ title: "A", detail: "" }], before: 2 }]);
+  assert.deepEqual(did("write_tasks", { tasks: [{ ...todo("A", "b"), extra: 1 }, { title: "C" }, { detail: "only a detail" }] }).ops, [{ op: "tasks", tasks: [{ title: "A", detail: "b" }, { title: "C", detail: "" }, { title: "only a detail", detail: "" }], finished: [] }]);
+  assert.deepEqual(did("write_tasks", { tasks: JSON.stringify([todo("A")]) }).ops[0].tasks, [{ title: "A", detail: "" }], "a list given as its JSON");
+  assert.deepEqual(did("add_tasks", { tasks: [todo("A")], before: "2" }).ops, [{ op: "add", tasks: [{ title: "A", detail: "" }], before: 2 }]);
   assert.deepEqual(did("mark_task", { task: 1, status: "Done", outcome: "x" }).ops, [{ op: "mark", task: 1, status: "done", outcome: "x" }]);
 });
 
 test("finished tasks written again are left out, and said so", () => {
   const node = applyOp({ agents: { a: TWO } }, { op: "mark", agent: "a", at: 9, task: 1, status: "done" }).agents.a;
-  const outcome = did("write_tasks", { tasks: ["one", "Two", "Three"].map((title) => change(title)) }, { node });
+  const outcome = did("write_tasks", { tasks: ["one", "Two", "Three"].map((title) => todo(title)) }, { node });
   assert.deepEqual(outcome.ops[0].tasks.map((task) => task.title), ["Two", "Three"]);
   assert.match(outcome.answer, /Left out, as they have ended: one\./);
-  assert.equal(did("write_tasks", { tasks: [change("One")] }, { node }).ok, false);
+  assert.equal(did("write_tasks", { tasks: [todo("One")] }, { node }).ok, false);
 });
 
 test("what the agent had finished goes into the plan with the tasks left, and takes nothing off it when it comes alone", () => {
   const finished = [{ title: "Dig", outcome: "dug" }, "Fence", {}];
-  assert.deepEqual(did("write_tasks", { finished, tasks: [change("dig"), change("Walls")] }).ops, [{ op: "tasks", tasks: [{ title: "Walls", detail: "" }], finished: [{ title: "Dig", outcome: "dug" }, { title: "Fence", outcome: "" }] }]);
+  assert.deepEqual(did("write_tasks", { finished, tasks: [todo("dig"), todo("Walls")] }).ops, [{ op: "tasks", tasks: [{ title: "Walls", detail: "" }], finished: [{ title: "Dig", outcome: "dug" }, { title: "Fence", outcome: "" }] }]);
   const alone = did("write_tasks", { finished: [{ title: "one", outcome: "made" }], tasks: [] });
   assert.deepEqual(alone.ops, [{ op: "tasks", tasks: [{ title: "Two", detail: "" }], finished: [{ title: "one", outcome: "made" }] }]);
   assert.equal(alone.answer, "Tasks written. Open now: 2. Two.");
 });
 
-test("a task whose only result is the answer is not taken, says why, and stays out when it is given another result", () => {
-  const review = { acted: true };
-  const answer = { title: "Write the report", detail: "All of it.", result: "answer" };
-  const some = did("write_tasks", { tasks: [change("Walls"), answer] }, { review });
-  assert.deepEqual([some.ok, some.whole, some.ops[0].tasks.map((task) => task.title)], [true, true, ["Walls"]], "nothing the planner has to correct");
-  assert.equal(some.answer, "Tasks written. Open now: 3. Walls. Not taken, as the agent writes its answer by itself once no task is left: Write the report.");
-  assert.deepEqual(some.args, { finished: [], tasks: [{ title: "Walls", detail: "" }], answers: ["Write the report"] });
-  for (const [tool, tasks] of [["write_tasks", [answer]], ["add_tasks", [answer]], ["add_tasks", [{ ...answer, title: "write the REPORT", result: "finding" }]]]) {
-    const outcome = did(tool, { tasks }, { review });
-    assert.deepEqual([outcome.ok, outcome.ops], [false, []]);
-    assert.match(outcome.answer, /^Not taken, as the agent writes its answer by itself once no task is left: write the report\. /i);
-  }
-  assert.equal(did("add_tasks", { tasks: [{ ...answer, title: "Report", result: "change" }] }).ok, true, "a report that is a file of the work is a change");
+test("tasks are taken as they are written: a report at the end, work that names two things, and a bare title", () => {
+  const outcome = did("write_tasks", { tasks: [todo("Inspect every page and write the defect report", "All of them."), "Write the report"] });
+  assert.deepEqual([outcome.ok, outcome.whole], [true, true]);
+  assert.deepEqual(outcome.args, { finished: [], tasks: [{ title: "Inspect every page and write the defect report", detail: "All of them." }, { title: "Write the report", detail: "" }] });
+  assert.equal(outcome.answer, "Tasks written. Open now: 3. Inspect every page and write the defect report; 4. Write the report.");
+  assert.equal(did("add_tasks", { tasks: [todo("Write the report")] }).answer, "Tasks added. Open now: 1. One; 2. Two; 3. Write the report.");
 });
 
-test("a task that does not say what its result is takes no effect, and names itself", () => {
-  const outcome = did("write_tasks", { tasks: [change("A"), "B", { title: "C", result: "report" }] });
-  assert.deepEqual([outcome.ok, outcome.ops], [false, []]);
-  assert.equal(outcome.answer, "Each task has to say what its result is, one of: change, finding, answer. Missing for: B; C. Call the tool again with all the tasks.");
+test("a result is no field of a task: the task is taken without it, and the planner reads so, as of any field there is not", () => {
+  for (const tool of ["write_tasks", "add_tasks"]) {
+    const outcome = did(tool, { tasks: [{ ...todo("Report"), result: "answer" }] });
+    assert.deepEqual([outcome.ok, outcome.whole, outcome.ops[0].tasks], [true, false, [{ title: "Report", detail: "" }]], tool);
+    assert.ok(outcome.answer.endsWith(" A task here has only a title and a detail: its result was not taken."), outcome.answer);
+  }
 });
 
 test("a review ends with when to look again, and with a note when one is given", () => {
@@ -110,19 +105,19 @@ test("a call that cannot be done has no effect and says how to correct it", () =
 });
 
 test("what a tool does not take is said, with the tool that does it, and has no effect", () => {
-  const outcome = did("write_tasks", { tasks: [{ ...change("One"), status: "left", outcome: "no network" }, change("Three"), {}] });
+  const outcome = did("write_tasks", { tasks: [{ ...todo("One"), status: "left", outcome: "no network" }, todo("Three"), {}] });
   assert.deepEqual([outcome.ok, outcome.whole], [true, false]);
   assert.deepEqual(outcome.ops, [{ op: "tasks", tasks: [{ title: "One", detail: "" }, { title: "Three", detail: "" }], finished: [] }]);
-  assert.equal(outcome.answer, "Tasks written. Open now: 1. One; 4. Three. A task here has only a title, a detail, and a result: its status and outcome were not taken. Set where a task stands with mark_task. 1 without a title was left out.");
+  assert.equal(outcome.answer, "Tasks written. Open now: 1. One; 4. Three. A task here has only a title and a detail: its status and outcome were not taken. Set where a task stands with mark_task. 1 without a title was left out.");
   assert.equal(notTaken("set_goal", { goal: "x", priority: "high" }), "set_goal takes no priority, so it was not taken.");
   assert.match(did("mark_task", { task: 2, status: "current", outcome: "not run yet" }).answer, /^Task 2 is current\. A current task has no outcome, so it was not taken\. What the agent has to know, tell it with message_agent\.$/);
-  for (const [tool, args] of [["write_tasks", { finished: [], tasks: ["A", { ...change("B", "b"), note: "" }] }], ["finish_review", { after_minutes: 5 }], ["mark_task", { task: 1, status: "done", outcome: "x" }], ["add_tasks", { tasks: [{ title: "A", before: 2 }] }]]) assert.equal(notTaken(tool, args), "", tool);
+  for (const [tool, args] of [["write_tasks", { finished: [], tasks: ["A", { ...todo("B", "b"), note: "" }] }], ["finish_review", { after_minutes: 5 }], ["mark_task", { task: 1, status: "done", outcome: "x" }], ["add_tasks", { tasks: [{ title: "A", before: 2 }] }]]) assert.equal(notTaken(tool, args), "", tool);
 });
 
 test("a place for new tasks is taken where a planner writes it, and one that is no open task is refused", () => {
-  assert.equal(did("add_tasks", { tasks: [{ ...change("A"), before: 2 }] }).ops[0].before, 2);
-  assert.match(did("add_tasks", { tasks: [change("A")], before: 2 }).answer, /^Tasks added\. Open now: 1\. One; 3\. A; 2\. Two\.$/);
-  const refused = did("add_tasks", { tasks: [change("A")], before: 9 });
+  assert.equal(did("add_tasks", { tasks: [{ ...todo("A"), before: 2 }] }).ops[0].before, 2);
+  assert.match(did("add_tasks", { tasks: [todo("A")], before: 2 }).answer, /^Tasks added\. Open now: 1\. One; 3\. A; 2\. Two\.$/);
+  const refused = did("add_tasks", { tasks: [todo("A")], before: 9 });
   assert.deepEqual([refused.ok, refused.ops], [false, []]);
   assert.match(refused.answer, /^before has to be the number of an open task, and 9 is none\. Open now: 1\. One; 2\. Two\./);
 });
@@ -130,7 +125,7 @@ test("a place for new tasks is taken where a planner writes it, and one that is 
 const BACK = "went back to whoever launched it, for fresh agents, and are no longer part of its plan";
 
 test("tasks beyond the most an agent has go back, whole, and the planner reads what was kept and what went back", () => {
-  const tasks = ["A", "B", "C", "D"].map((title) => change(title, `${title} it`));
+  const tasks = ["A", "B", "C", "D"].map((title) => todo(title, `${title} it`));
   const outcome = did("write_tasks", { tasks }, { most: 2 });
   assert.deepEqual(outcome.ops[1], { op: "return", tasks: [{ id: 5, title: "C", text: "C. C it" }, { id: 6, title: "D", text: "D. D it" }] });
   assert.equal(outcome.answer, `Tasks written. Open now: 3. A; 4. B. One agent has 2 open tasks at most, so these ${BACK}: C; D.`);
@@ -139,8 +134,8 @@ test("tasks beyond the most an agent has go back, whole, and the planner reads w
 });
 
 test("a full plan sends back the new tasks at its end, or those that new ones push past the number", () => {
-  assert.equal(did("add_tasks", { tasks: [change("A")] }, { most: 2 }).answer, `Tasks added. Open now: 1. One; 2. Two. One agent has 2 open tasks at most, so these ${BACK}: A.`);
-  assert.equal(did("add_tasks", { tasks: [change("A")], before: 1 }, { most: 2 }).answer, `Tasks added. Open now: 3. A; 1. One. One agent has 2 open tasks at most, so these ${BACK}: Two.`);
+  assert.equal(did("add_tasks", { tasks: [todo("A")] }, { most: 2 }).answer, `Tasks added. Open now: 1. One; 2. Two. One agent has 2 open tasks at most, so these ${BACK}: A.`);
+  assert.equal(did("add_tasks", { tasks: [todo("A")], before: 1 }, { most: 2 }).answer, `Tasks added. Open now: 3. A; 1. One. One agent has 2 open tasks at most, so these ${BACK}: Two.`);
   const node = plan({ op: "tasks", tasks: [{ title: "One" }, { title: "Two" }, { title: "Three" }] }, { op: "mark", task: 1, status: "done" });
   assert.deepEqual(did("mark_task", { task: 1, status: "current" }, { node, most: 2 }).args.returned, ["Three"], "an ended task taken up again counts");
 });
@@ -148,12 +143,12 @@ test("a full plan sends back the new tasks at its end, or those that new ones pu
 test("a task that went back stays gone when room opens, and new ones are taken", () => {
   const node = plan({ op: "tasks", tasks: [{ title: "One" }, { title: "Two" }, { title: "Three" }] }, { op: "return", tasks: [{ id: 3, title: "Three", text: "Three" }] }, { op: "mark", task: 1, status: "done" });
   const why = "Not taken, as they went back to whoever launched this agent, for fresh agents: three.";
-  const written = did("write_tasks", { tasks: ["Two", "three", "Four"].map((title) => change(title)) }, { node, most: 2 });
+  const written = did("write_tasks", { tasks: ["Two", "three", "Four"].map((title) => todo(title)) }, { node, most: 2 });
   assert.deepEqual(written.ops, [{ op: "tasks", tasks: [{ title: "Two", detail: "" }, { title: "Four", detail: "" }], finished: [] }]);
   assert.ok(written.answer.endsWith(` ${why}`), written.answer);
-  const added = did("add_tasks", { tasks: [change("three")] }, { node, most: 2 });
+  const added = did("add_tasks", { tasks: [todo("three")] }, { node, most: 2 });
   assert.deepEqual([added.ok, added.answer], [false, `${why} Open now: 2. Two.`]);
-  assert.equal(did("add_tasks", { tasks: [change("Four"), change("three")] }, { node, most: 2 }).ok, true);
+  assert.equal(did("add_tasks", { tasks: [todo("Four"), todo("three")] }, { node, most: 2 }).ok, true);
 });
 
 test("arguments are an object, or the text of one", () => {

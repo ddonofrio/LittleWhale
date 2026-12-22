@@ -88,7 +88,7 @@ A turn that is stopped, fails, or was ended by a tool (a rejected approval, a st
 
 ### What an agent is told about its answer
 
-Only an agent's last message reaches whoever gave it the work. So when its last task ends it reads that its next message is its answer, to whom it goes, and that it is the only one they read; when an answer was held it reads that what it wrote did not arrive and has to be written again, whole. The planner knows it too: it sends back an answer that points to another place, and [a task for giving the answer](#what-a-task-is) is not taken. `task_done` keeps one line of an outcome (240 characters); an agent that puts its findings there is told that they belong in its answer.
+Only an agent's last message reaches whoever gave it the work. So when its last task ends it reads that its next message is its answer, to whom it goes, and that it is the only one they read; when an answer was held it reads that what it wrote did not arrive and has to be written again, whole. The planner knows it too: it sends back an answer that points to another place. `task_done` keeps one line of an outcome (240 characters); an agent that puts its findings there is told that they belong in its answer.
 
 ### What the planner tells its agent
 
@@ -110,7 +110,7 @@ A planner reads the first `plannerResultChars` characters of a tool's result, an
 
 ### What a task is
 
-A task leaves something: each names its `result`, a `change`, a `finding`, or the `answer`. One that names the answer, such as "write the report", is not taken by `write_tasks` or `add_tasks`, and the planner is told why: the agent writes its answer by itself once no task is left. The planner says which it is, not a list of words, and a title given once as the answer stays out for the rest of that review whatever result it is given next. When other tasks were taken with it, the review need not go on for it. A report that is a file of the work is a `change`.
+A task is a title and a detail, and one thing to do: a planner is told that work that names two things is two tasks, however small they are. It is also told that what the agent has to say to whoever gave it the work is no task, as the agent does that by itself. Nothing enforces either: the plan takes the tasks as the planner writes them, up to [the most an agent has](#work-that-is-too-much-for-one-agent).
 
 ### How far a planner believes its agent
 

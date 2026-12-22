@@ -171,12 +171,12 @@ const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
 function decisionText({ tool, args }) {
   const short = (text) => (String(text ?? "").length > 160 ? `${String(text).slice(0, 160)}…` : String(text ?? ""));
   const titles = (tasks) => tasks.map((task) => task.title).join("; ");
-  const dropped = ({ answers, returned }) => `${answers ? `; not taken, as only the answer: ${short(answers.join("; "))}` : ""}${returned ? `; went back to whoever launched it: ${short(returned.join("; "))}` : ""}`;
+  const wentBack = ({ returned }) => (returned ? `; went back to whoever launched it: ${short(returned.join("; "))}` : "");
   switch (tool) {
     case "set_goal": return `goal: ${short(args.goal)}`;
-    case "write_tasks": return `wrote ${count(args.tasks.length, "task")}: ${short(titles(args.tasks))}${args.finished.length ? `; finished before: ${short(titles(args.finished))}` : ""}${dropped(args)}`;
-    case "add_tasks": return `added ${count(args.tasks.length, "task")}: ${short(titles(args.tasks))}${dropped(args)}`;
-    case "mark_task": return `task ${args.task} ${args.status}: ${short(args.outcome)}${dropped(args)}`;
+    case "write_tasks": return `wrote ${count(args.tasks.length, "task")}: ${short(titles(args.tasks))}${args.finished.length ? `; finished before: ${short(titles(args.finished))}` : ""}${wentBack(args)}`;
+    case "add_tasks": return `added ${count(args.tasks.length, "task")}: ${short(titles(args.tasks))}${wentBack(args)}`;
+    case "mark_task": return `task ${args.task} ${args.status}: ${short(args.outcome)}${wentBack(args)}`;
     case "message_agent": return `${{ help: "helped", ask: "asked", firm: "told" }[args.kind]} the agent: ${short(args.line)}`;
     case "finish_review": return `${args.after_minutes ? `looks again after ${count(Number(args.after_minutes), "minute")}` : "looks again when it is due"}${args.note ? `; note: ${short(args.note)}` : ""}`;
     case "split_work": return `stopped the agent, to be split into ${count(args.parts.length, "part")}: ${short(args.why)}${args.done ? `; done: ${short(args.done)}` : ""}`;

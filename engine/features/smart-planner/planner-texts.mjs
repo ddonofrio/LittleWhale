@@ -23,7 +23,8 @@ const STEP = `# Your job now: keep the plan true to the work
 
 1. **Goal.** Write it with set_goal as soon as you can tell what is wanted. Keep each thing that was asked for, in the words it was asked in. Write it again when something new changes it.
 2. **Tasks.** Then write all the work left with write_tasks, in order, from what the agent goes on with now. What its chat shows finished before you came goes in finished.
-   - A task changes something or finds something out, and one can see its result. What the agent has to tell whoever gave it the work, in its answer or as open questions, is no task: it does that by itself.
+   - A task is one thing to do, with a result one can see. Work that names two things, "do this and that", is two tasks, however small they are.
+   - What the agent has to tell whoever gave it the work, in its answer or as open questions, is no task: it does that by itself.
    - A task takes 5 to 30 tool calls, or one launch of another agent. Make several of a bigger one.
    - You know only what the chat shows. What nobody has seen yet is for the task to find out: write the question, not your guess.
 3. **Progress.** When the chat shows a task finished, or no longer needed, and the agent did not report it, use mark_task. When new work appears, use add_tasks.
@@ -45,7 +46,7 @@ The last message of its chat is its answer to {{parent}}. Compare it with {{agai
 /** What the job of a delivery says of the plan. */
 const PLAN = {
   against: "what it was asked and with its plan",
-  plan: `Add work the plan lacks with add_tasks first.
+  plan: `Add work the plan lacks with add_tasks first, one thing to a task.
 - A task is finished in the chat but still open in the plan: call mark_task.
 - A task cannot go on without {{parent}}: mark it blocked, with what is missing. It does not hold up the other tasks.`,
   open: "; its open tasks stay open",
@@ -54,7 +55,7 @@ const PLAN = {
 /** The same when the answer comes before there is a plan: one is written only for work that goes on. */
 const NO_PLAN = {
   against: "what it was asked. It has no plan yet, and needs one only if work is left",
-  plan: "In the same answer write the goal with set_goal, and with write_tasks what is finished and what is left.",
+  plan: "In the same answer write the goal with set_goal, and with write_tasks what is finished and what is left, one thing to a task.",
   open: "",
 };
 
@@ -253,16 +254,13 @@ export const returnHappened = (compactions) => `The agent's context was compacte
 
 const string = (description) => ({ type: "string", description });
 
-/** What a task leaves. One that leaves only the answer is not taken: a task that names it says so itself. */
-export const RESULTS = ["change", "finding", "answer"];
-
 const TASKS = (description) => ({
   type: "array",
   description,
   items: {
     type: "object",
-    properties: { title: string("The task in a few words, starting with a verb."), detail: string("What has to be done, on what, and what in the work itself shows that it is done."), result: { type: "string", enum: RESULTS, description: "change: something is made, changed, or started. finding: something is known that was not. answer: what was done or found is written up or told to whoever gave the agent the work." } },
-    required: ["title", "detail", "result"],
+    properties: { title: string("The task in a few words, starting with a verb."), detail: string("What has to be done, on what, and what in the work itself shows that it is done.") },
+    required: ["title", "detail"],
   },
 });
 const FINISHED = {

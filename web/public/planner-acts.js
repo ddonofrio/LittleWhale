@@ -31,9 +31,6 @@ function listOf(value) {
 }
 const titles = (tasks) => listOf(tasks).map((task) => (typeof task === "string" ? task : (task?.title ?? task?.detail ?? ""))).join("; ");
 
-/** The tasks that were not taken because they were only the agent's answer. */
-const onlyAnswers = ({ answers }) => (listOf(answers).length ? [`Not taken, as only the answer: ${titles(answers)}`] : []);
-
 /** The tasks beyond the most an agent has, which went back to the one that launched it. */
 const wentBack = ({ returned }) => (listOf(returned).length ? [`Went back to the agent that launched it, for others: ${titles(returned)}`] : []);
 
@@ -41,8 +38,8 @@ const wentBack = ({ returned }) => (listOf(returned).length ? [`Went back to the
 function linesOf({ tool, args }, told) {
   switch (tool) {
     case "set_goal": return [`Goal: ${args.goal}`];
-    case "write_tasks": return [`Wrote ${count(listOf(args.tasks).length, "task")}: ${titles(args.tasks)}`, ...(listOf(args.finished).length ? [`Finished before: ${titles(args.finished)}`] : []), ...onlyAnswers(args), ...wentBack(args)];
-    case "add_tasks": return [`Added ${count(listOf(args.tasks).length, "task")}: ${titles(args.tasks)}`, ...onlyAnswers(args), ...wentBack(args)];
+    case "write_tasks": return [`Wrote ${count(listOf(args.tasks).length, "task")}: ${titles(args.tasks)}`, ...(listOf(args.finished).length ? [`Finished before: ${titles(args.finished)}`] : []), ...wentBack(args)];
+    case "add_tasks": return [`Added ${count(listOf(args.tasks).length, "task")}: ${titles(args.tasks)}`, ...wentBack(args)];
     case "mark_task": return [`Task ${args.task} is ${args.status}${args.outcome ? `: ${args.outcome}` : ""}`, ...wentBack(args)];
     case "message_agent": return told ? [] : [`Message to the agent: ${args.line}`];
     case "finish_review": return [args.after_minutes ? `Looks again after ${count(Number(args.after_minutes), "minute")}` : "", args.note ? `Note to itself: ${args.note}` : ""].filter(Boolean);
