@@ -92,12 +92,15 @@ test("Mini Coder's lead only launches its team and presents: it has no tool that
     assert.match(description, new RegExp(`^- ${code}: `, "m"), `${code} can be launched`);
     assert.ok(systemText(request).includes(`\`${code}\``), `and the lead's prompt calls it ${code}`);
   }
+  const { prompt } = request.body.tools.find((tool) => tool.function.name === "subagent").function.parameters.properties;
+  assert.match(prompt.description, /^The brief of one need, /);
 });
 
 test("what Mini Builder is told about where it runs is true of Mini Coder's harness", { skip: hostBackend() === "macos-seatbelt" ? false : "it needs Seatbelt" }, async (t) => {
   const h = await open(t, { [LEAD]: [launch("mini-builder", "Goal: a note."), say("Done.")], [BUILDER]: [call("bash", { description: "Try", command: "touch /tmp/lw-mini-coder-$$" }), say("Changed: none")] });
   await h.send("Write a note.");
   const [first, second] = ownRequests(h, BUILDER);
+  assert.match(everything(ownRequests(h, LEAD)[0]), /The commands of the agents you launch run in a sandbox: they write only inside the environment folder, and their temporary files go in \$TMPDIR, not \/tmp\./, "and the lead, which writes the briefs, is told the same");
   assert.match(everything(first), /they write only inside the environment folder, and their temporary files go in \$TMPDIR, not \/tmp\.\\n\\nSome actions need approval before they run; the agent that launched you allows or refuses them\./, "its commands reach this computer and the internet, so nothing is said of the network");
   assert.doesNotMatch(systemText(first), /\bglob\b/, "a tool it does not have");
   assert.match(toolResults(second).at(-1).text, /it stays refused, so go on without it\]/);
@@ -137,7 +140,7 @@ test("a long job goes through its tasks: early answers and a question are sent b
         call("task_done", { outcome: "a.txt and b.txt are there" }),
         say("All done!"),
         say("Shall I check them as well?"),
-        launch("mini-checker", "Files: a.txt, b.txt"),
+        launch("mini-checker", "Open: cat a.txt b.txt\nMust: both notes read well"),
         call("leave_pending", { item: "Do you want a third note?", blocks_task: false }),
         call("task_done", { outcome: "both read well" }),
         say("Both notes are written and checked."),
@@ -151,7 +154,7 @@ test("a long job goes through its tasks: early answers and a question are sent b
         call("write", { file_path: "b.txt", content: "b" }),
         say("Changed: b.txt, new"),
       ],
-      [CHECKER]: [call("read", { file_path: "a.txt" }), call("read", { file_path: "b.txt" }), call("read", { file_path: "draft.txt" }), say("Result: PASS")],
+      [CHECKER]: [...["a.txt", "b.txt", "draft.txt"].map((file) => call("bash", { description: "Print the note", command: `cat ${file}` })), say("Result: PASS")],
     },
     {
       [LEAD]: [plan(["Write the notes", "Check the notes"], { goal: "Two notes that read well." }), call("send_back", { message: "Yes, checking them is your task." }), letThrough()],
@@ -195,7 +198,7 @@ test("Mini Coder builds a page and checks it by sight in a folder without git, e
     assert.doesNotMatch(everything(first), /teapot/, "a collaborator sees its brief, not the conversation");
     assert.match(everything(first), /counter\.html/);
   }
-  assert.ok(!toolNames(ownRequests(h, CHECKER)[0]).some((name) => ["write", "edit"].includes(name)), "the checker changes nothing");
+  assert.ok(!toolNames(ownRequests(h, CHECKER)[0]).some((name) => ["write", "edit", "read", "grep", "glob"].includes(name)), "the checker changes nothing, and has no tool for reading the source");
   const [opened, clicked, pressed, seen] = toolResults(ownRequests(h, CHECKER).at(-1)).map((result) => result.text);
   assert.match(opened, /Not started/);
   assert.match(clicked, /Count 0/);
@@ -212,9 +215,9 @@ test("a job that begins by looking launches the checker first, and what it saw a
   const how = "with the page's own button, as a visitor would";
   const h = await open(t, {
     [LEAD]: [
-      launch("mini-checker", `Open: counter.html\nFiles: none\nMust: the bar is drawn after Start, ${how}`),
+      launch("mini-checker", `Open: counter.html\nMust: the bar is drawn after Start, ${how}`),
       (request) => launch("mini-builder", `Goal: the bar is green, it should be red.\nFiles: counter.html\nMust: the bar is red after Start, tried ${how}\nSeen: ${/The bar is green\./.exec(toolResults(request).at(-1).text)[0]}`),
-      launch("mini-checker", `Open: counter.html\nFiles: counter.html\nMust: the bar is red after Start, tried ${how}`),
+      launch("mini-checker", `Open: counter.html\nMust: the bar is red after Start, tried ${how}`),
       say("The bar is red now!"),
     ],
     [CHECKER]: [
@@ -233,6 +236,7 @@ test("a job that begins by looking launches the checker first, and what it saw a
 
   const prompt = systemText(h.requests(LEAD)[0]);
   const steps = [...prompt.matchAll(/^\d\. \*\*(\w+)/gm)].map((match) => match[1]);
+  assert.match(prompt, /start at once\.\n\nWhen [^\n]* your first launch is `mini-checker`, before any question about the code/, "and the lead reads whom to launch first where it is told to start");
   assert.deepEqual(steps, ["Look", "Find", "Build", "Check", "Fix", "Hand"], "looking is a step of its own, and the first");
   const looked = ownRequests(h, CHECKER);
   assert.match(everything(looked[3]), /data:image\/png;base64,/, "the checker saw the page before anybody changed it");
@@ -244,7 +248,7 @@ test("a job that begins by looking launches the checker first, and what it saw a
 test("a picture a builder saved is looked at by a checker, the only one of the team that can see", { skip: hostBackend() ? false : "it needs an OS sandbox: without one Mini Coder's agents run no command" }, async (t) => {
   const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   const h = await open(t, {
-    [LEAD]: [launch("mini-builder", "Goal: save a picture of the chart.\nFiles: chart.png"), launch("mini-checker", "Open: chart.png\nFiles: chart.png\nMust: the chart is red"), say("The chart is red.")],
+    [LEAD]: [launch("mini-builder", "Goal: save a picture of the chart.\nFiles: chart.png"), launch("mini-checker", "Open: chart.png\nMust: the chart is red"), say("The chart is red.")],
     [BUILDER]: [call("bash", { description: "Save the picture", command: `printf %s '${PNG}' | base64 -d > chart.png` }), say("Changed: chart.png, new")],
     [CHECKER]: [call("read_image", { file_path: "chart.png" }), say("Result: PASS\nSaw: a red chart")],
   });

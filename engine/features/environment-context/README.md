@@ -4,7 +4,7 @@
 
 Tells an agent where it works:
 
-- **Environment facts.** The environment folder, as the only place to read and write files, what the agent's commands may write and reach when the operating system confines them, and who approves its actions: in DeepSeek Harness's runtime context (a message after the history, sent again only when a fact changes) or in Kilo Code's `<env>` block in the system prompt, with the model, whether the folder is a git repository, and the platform.
+- **Environment facts.** The environment folder, as the only place to read and write files, what the agent's commands, and those of the agents it may launch, may write and reach when the operating system confines them, and who approves its actions: in DeepSeek Harness's runtime context (a message after the history, sent again only when a fact changes) or in Kilo Code's `<env>` block in the system prompt, with the model, whether the folder is a git repository, and the platform.
 - **Reference folders.** Folders inside the environment the agents may read, listed in the system prompt.
 - **Per-message details.** Kilo Code's `<environment_details>` (the time a message was sent, the working directory, the environment folder) closing each user message.
 
@@ -40,7 +40,9 @@ The texts, from [`texts.mjs`](texts.mjs), by the agent's `promptStyle`:
 | `allowlist` | `On the network they reach only <hosts>.` |
 | `deny`, or no host listed | `They have no network.` |
 
-Under `allow` nothing is said of the network. An agent without a shell, or whose commands nothing confines, reads nothing of this.
+Under `allow` nothing is said of the network. An agent without a shell, or whose commands nothing confines, reads nothing of this about its own commands.
+
+An agent that is offered `subagent`, and may launch agents whose commands are confined, is told of theirs as well, since it says in a brief where a command writes: `The commands of the agents you launch run in a sandbox: they write only inside the environment folder, and their temporary files go in $TMPDIR, not /tmp.`, with the sentence on the network when it is the same for all of them; or `The commands of the agents you launch run in the same sandbox.` after its own, when they reach what its own do.
 
 A reference folder outside the environment stops the harness from opening, naming it. Under the `kilo` style references are listed in Kilo Code's `<available_references>` (those with a description, by name); otherwise as `Reference folders, to read when they help:` and one line each.
 

@@ -14,9 +14,26 @@ test("compile gives an agent a row with its block, style, folder, and the client
   assert.deepEqual(feature.compile(input({ environmentBlock: "runtime-context", perMessageDetails: false })).preset(definition.agents[0]), [{
     id: "littlewhale-environment-context",
     name: PLUGIN,
-    config: { asks: { "read-only": "no", ask: "no", auto: "no", rules: "no", off: "no", full: "no" }, flow: { approvalsDecidedBy: "user", noAnswererBehavior: "reject", subagentApprovals: "forward" }, shells: ["bash"], browser: false, network: "allowlist", hosts: ["example.com"], block: "runtime-context", details: false, references: [], style: "littlewhale", folder: "/env", approvals: true, platform: "linux", providers: { "lw-scripted": "scripted" } },
+    config: { asks: { "read-only": "no", ask: "no", auto: "no", rules: "no", off: "no", full: "no" }, flow: { approvalsDecidedBy: "user", noAnswererBehavior: "reject", subagentApprovals: "forward" }, shells: ["bash"], browser: false, network: "allowlist", hosts: ["example.com"], launches: [], block: "runtime-context", details: false, references: [], style: "littlewhale", folder: "/env", approvals: true, platform: "linux", providers: { "lw-scripted": "scripted" } },
   }]);
   assert.deepEqual(feature.compile(input({ environmentBlock: "off", perMessageDetails: false })).preset(definition.agents[0]), []);
+});
+
+test("compile names the agents with a shell that an agent may launch, each with its own network", () => {
+  const swarm = (subagents) => ({ agents: ["lead", "coder", "reader", "chief"].map((agentId) => ({ agentId })), subagents: { enabled: true, agentIds: ["coder", "reader", "chief"], ...subagents } });
+  const launchesOf = (tools, subagents) => {
+    const definition = {
+      agents: [{ id: "lead", tools }, { id: "coder", tools: ["bash"] }, { id: "reader", tools: ["read"] }, { id: "chief", tools: ["bash"] }],
+      swarms: [swarm(subagents)],
+      options: { "network-egress": { shellNetwork: "allow", allowedHosts: [] } },
+      agentOptions: { coder: { "network-egress": { shellNetwork: "deny" } }, chief: { "agent-definition": { agentMode: "primary" } } },
+    };
+    const compiled = feature.compile({ definition, declarations: (agent) => (agent.tools.includes("bash") ? { bash: { commands: ["command"] } } : {}), options: { references: [] }, optionsFor: () => ({ environmentBlock: "runtime-context" }), paths: { environment: "/env" } });
+    return compiled.preset(definition.agents[0])[0].config.launches;
+  };
+  assert.deepEqual(launchesOf(["subagent"]), [{ preset: "lw-coder", network: "deny", hosts: [] }], "not one without a shell, nor one of mode primary");
+  assert.deepEqual(launchesOf(["read"]), [], "an agent that launches nobody");
+  assert.deepEqual(launchesOf(["subagent"], { enabled: false }), []);
 });
 
 test("references resolve inside the folder, and one outside is refused by name", () => {
@@ -51,6 +68,22 @@ test("what an agent reads of its commands follows the sandbox and the network th
   assert.equal(text({ network: "allowlist", hosts: ["example.com", "localhost", "*.github.com"] }), `${SANDBOX} On the network they reach only example.com, *.github.com.`);
   assert.equal(text({ network: "allowlist" }), `${SANDBOX} They have no network.`);
   assert.equal(text({ network: "deny" }), `${SANDBOX} They have no network.`);
+});
+
+test("an agent that launches others is told where their commands write, with a shell of its own or without", () => {
+  const WRITES = "they write only inside the environment folder, and their temporary files go in $TMPDIR, not /tmp.";
+  const THEIRS = `The commands of the agents you launch run in a sandbox: ${WRITES}`;
+  const open = { backend: "macos-seatbelt", network: "allow", hosts: [] };
+  const closed = { ...open, network: "deny" };
+  const lead = (launched, own = {}) => commandsText({ ...NO_SHELL, launched, ...own });
+  assert.equal(lead([]), "");
+  assert.equal(lead([open, open]), THEIRS);
+  assert.equal(lead([closed]), `${THEIRS} They have no network.`);
+  assert.equal(lead([open, closed]), THEIRS, "a network that is not the same for all is not told");
+  const shell = { shell: true, ...open };
+  assert.equal(lead([open], shell), `Your commands run in a sandbox: ${WRITES} The commands of the agents you launch run in the same sandbox.`);
+  assert.equal(lead([closed], shell), `Your commands run in a sandbox: ${WRITES} ${THEIRS} They have no network.`);
+  assert.equal(lead([open], { ...shell, backend: null }), THEIRS, "its own commands are not confined");
 });
 
 test("Kilo Code's <env> block and references, and its per-message details", () => {

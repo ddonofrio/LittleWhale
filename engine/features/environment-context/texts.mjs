@@ -36,30 +36,50 @@ export const APPROVAL_TEXTS = { user: LITTLEWHALE_APPROVAL_ASK, parent: LITTLEWH
 /** This computer's own names, which a confined command cannot reach even when the harness lists them. */
 const OWN_NAMES = ["localhost", "127.0.0.1", "::1"];
 
+/** Where confined commands write, whoever runs them. */
+const WRITES = "they write only inside the environment folder, and their temporary files go in $TMPDIR, not /tmp.";
+
 /**
- * LittleWhale's runtime context about an agent's commands, when the operating system confines them: where they write,
- * where their temporary files go, and what they reach on the network when that is not everything. Empty for an agent
- * without a shell, and for commands nothing confines.
- * @param {{ shell: boolean, browser: boolean, backend: string | null, network: string, hosts: string[] }} input  browser:
- *   the agent has browser_navigate; backend: what confines its commands, or null; network, hosts: network-egress's
- *   `shellNetwork` and `allowedHosts`
+ * What confined commands reach on the network, as a sentence: empty when that is everything.
+ * @param {{ backend: string, network: string, hosts: string[] }} input
  * @returns {string}
  */
-export function commandsText({ shell, browser, backend, network, hosts }) {
-  if (!shell || !backend) return "";
+function reachText({ backend, network, hosts }) {
   // Only Seatbelt closes this computer's own addresses: under bubblewrap a command reaches them past the proxy.
   const closed = backend === "macos-seatbelt";
   const listed = hosts.filter((host) => !closed || !OWN_NAMES.includes(host));
-  const reach = {
+  return {
     "public-only": closed ? "They reach the internet, but no address of this computer (localhost, 127.0.0.1) or its network." : "",
     allowlist: listed.length ? `On the network they reach only ${listed.join(", ")}.` : "They have no network.",
     deny: "They have no network.",
   }[network] ?? "";
-  return [
-    "Your commands run in a sandbox: they write only inside the environment folder, and their temporary files go in $TMPDIR, not /tmp.",
-    reach,
-    reach && closed && browser && network !== "deny" ? "The project's own server opens with browser_navigate." : "",
-  ].filter(Boolean).join(" ");
+}
+
+/**
+ * LittleWhale's runtime context about the commands an agent runs, and those of the agents it launches, when the
+ * operating system confines them: where they write, where their temporary files go, and what they reach on the network
+ * when that is not everything. An agent that has no shell of its own still says in a brief where a command writes.
+ * Empty when neither has a shell, and for commands nothing confines.
+ * @param {{ shell: boolean, browser: boolean, backend: string | null, network: string, hosts: string[], launched?: { backend: string, network: string, hosts: string[] }[] }} input
+ *   browser: the agent has browser_navigate; backend: what confines its commands, or null; network, hosts:
+ *   network-egress's `shellNetwork` and `allowedHosts`; launched: the same of each agent it may launch whose commands
+ *   are confined
+ * @returns {string}
+ */
+export function commandsText({ shell, browser, backend, network, hosts, launched = [] }) {
+  const confined = shell && Boolean(backend);
+  const reach = confined ? reachText({ backend, network, hosts }) : "";
+  const own = confined
+    ? [`Your commands run in a sandbox: ${WRITES}`, reach, reach && backend === "macos-seatbelt" && browser && network !== "deny" ? "The project's own server opens with browser_navigate." : ""]
+    : [];
+  // What the launched agents' commands reach is said only when it is the same for all of them.
+  const reaches = [...new Set(launched.map(reachText))];
+  const theirs = !launched.length
+    ? []
+    : confined && reaches.length === 1 && reaches[0] === reach
+      ? ["The commands of the agents you launch run in the same sandbox."]
+      : [`The commands of the agents you launch run in a sandbox: ${WRITES}`, reaches.length === 1 ? reaches[0] : ""];
+  return [...own, ...theirs].filter(Boolean).join(" ");
 }
 
 /**

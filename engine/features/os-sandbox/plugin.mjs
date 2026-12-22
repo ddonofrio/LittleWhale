@@ -6,7 +6,7 @@
 // launch and the profile lets a confined one write: a short path for sockets, outside the scanned folder. Under the
 // `environment-and-system` read scope the profile also opens the tools the launch's PATH leads to and the folders the
 // user named (tool-folders.mjs; the tools are looked up at most once a minute). It also
-// provides `littlewhaleSandbox` (`isolated(exec)`, `planOf(exec)`), which the permission rules and the shell command
+// provides `littlewhaleSandbox` (`isolated(exec)`, `planOf(exec)`, `planOfPreset(preset)`), which the permission rules and the shell command
 // policy read, with `serverPorts()`, the ports the node's own sandboxed commands serve, which the browser reads. Before a shell call (`tools/pre-execute`) it refuses wider access the agent may not ask for, checks
 // the environment (scan.mjs, walked at most once a minute: host channels refuse the call; files hard-linked from
 // outside are ignored, noted once to the user, or refuse it, as `outsideHardLinks` says; a tree too large to walk
@@ -232,6 +232,8 @@ export async function apply(ctx, config) {
     planOf(exec) {
       return planOf(exec?.agent ? remember(exec.agent) : config.fallback);
     },
+    /** The launch plan of the calls of an agent that may not be running yet, by its preset id. */
+    planOfPreset: planOf,
     /** The loopback ports the node's sandboxed commands listen on now, as a set. */
     serverPorts: () => servers.ports(),
     environment,

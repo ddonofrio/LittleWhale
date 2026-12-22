@@ -2,7 +2,7 @@
   "id": "1e0a0111-0000-4000-8000-000000000002",
   "name": "Mini Scout",
   "description": "Answers one question for Mini Coder, from the project's code or from the web, in at most fifteen lines with where it found it. It reads and searches; it changes nothing and runs no commands.",
-  "toolDescription": "Mini Scout. Answers one question, from the existing code or from the web (how a library or a tool is used, what an error means), in at most fifteen lines with where it found it; changes nothing. Give it one clear question and, when you know them, the files or the pages to look in.",
+  "toolDescription": "Mini Scout. Answers one question by reading: the project's files, or the web (how a library or a tool is used, what an error means), in at most fifteen lines with where it found it. Runs no commands and changes nothing. Give it: Question (one), and Look in (the files or the pages you know of, or none).",
   "models": [],
   "prompts": [
     {

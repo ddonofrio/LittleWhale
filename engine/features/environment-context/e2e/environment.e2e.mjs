@@ -120,6 +120,24 @@ test("an agent whose commands are confined reads what they write and reach, by t
   assert.equal(line(await told("os-required", { shellNetwork: "public-only" }, ["read"])), undefined, "an agent without a shell");
 });
 
+test("an agent without a shell reads where the commands of the agents it launches write", { skip: process.platform !== "darwin" && "the OS sandbox is tested on macOS" }, async (t) => {
+  covers(t, "environment-context#commands-truth");
+  const told = async (sandbox) => {
+    const h = await harness(t, {
+      features: [ID, STYLE, "os-sandbox", "agent-definition", "subagents", "agent-messaging"],
+      options: { ...options(), "os-sandbox": { sandbox, escalation: "off" } },
+      agents: [{ tools: ["subagent"] }, { id: "helper", tools: ["bash"] }],
+      swarm: { subagents: { enabled: true, agentIds: ["helper"], parallel: 1, serial: null, stopOthers: false } },
+      script: [say("Hi.")],
+    });
+    await h.send("Hello.");
+    return runtimeContext(h.requests("lead")[0]);
+  };
+  const line = `The commands of the agents you launch run in a sandbox: ${SANDBOX.slice(SANDBOX.indexOf("they write"))}`;
+  assert.ok((await told("os-required")).includes(`\n\n${line}\n`));
+  assert.ok(!(await told("off")).includes("agents you launch"));
+});
+
 test("under system-env the system prompt holds Kilo Code's <env> block, with the git line true to the folder", async (t) => {
   covers(t, "environment-context.environmentBlock:system-env", "environment-context.environmentBlock:per-agent", "environment-context#git-line");
   const open = (files) => harness(t, { features: [ID, STYLE], options: options({ environmentBlock: "off" }), agentOptions: { lead: { [ID]: { environmentBlock: "system-env" } } }, files, script: [say("Hi.")] });

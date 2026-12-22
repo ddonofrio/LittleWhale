@@ -600,6 +600,15 @@
     "1e0a0110-0000-4000-8000-000000000001": {
       "agent-definition": {
         "agentMode": "primary"
+      },
+      "tool-texts": {
+        "toolTexts": [
+          {
+            "tool": "subagent",
+            "parameter": "prompt",
+            "text": "The brief of one need, in the shape your instructions give for that agent. It is all the agent will know."
+          }
+        ]
       }
     },
     "1e0a0111-0000-4000-8000-000000000002": {

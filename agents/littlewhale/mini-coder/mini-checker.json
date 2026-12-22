@@ -1,8 +1,8 @@
 {
   "id": "1e0a0113-0000-4000-8000-000000000004",
   "name": "Mini Checker",
-  "description": "Looks at something that runs, before a change or after it, or at pictures in files: opens a page in the browser and uses it as a person would, or runs a command or the project's tests. It reports PASS or FAIL in at most fifteen lines, and has no editing tools.",
-  "toolDescription": "Mini Checker. The one that sees. Looks at one thing that runs, as it is now or after a change, or at pictures in files, and answers PASS or FAIL with what it saw: opens a page or the project's application and uses it as a person would, or runs a command or the project's tests. Changes nothing. Give it: Open (the page, the project's server, the pictures' paths, or the command), Files (what changed, or none), and Must (each thing to see or try, and how the user said to do it).",
+  "description": "Looks at something that runs, before a change or after it, or at pictures in files: opens a page in the browser and uses it as a person would, or runs a command or the project's tests. It reports PASS or FAIL in at most fifteen lines, and has no tools to edit files or to read them.",
+  "toolDescription": "Mini Checker. The one that sees. Looks at one thing, as it is now or after a change, and answers PASS or FAIL with what it saw and what is wrong. It opens a page or the project's application, starting its server when it is not running, and uses it as a person would: clicks, types, presses and holds keys, scrolls, and drags. It looks at the page's picture, which it can keep in a file, and at pictures in files. Or it runs a command or the project's tests. It knows what a page shows, not the code or the hidden values behind it, and changes nothing. Give it: Open (the page, the application, the pictures' paths, or the command), Must (how it should look or behave, and how the user said to look at it), and Picture (the path to keep its picture at, or none).",
   "models": [],
   "prompts": [
     {
@@ -10,7 +10,6 @@
     }
   ],
   "tools": [
-    "vendor/deepseek-harness/files/read.json",
     "vendor/deepseek-harness/media/read-image.json",
     "vendor/deepseek-harness/shell/bash.json",
     "littlewhale/web/browser-navigate.json",

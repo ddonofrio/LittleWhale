@@ -28,9 +28,11 @@ const USER_SOURCE = "user";
  * @param {import("@deepseek-ai/cordis").Context} ctx  the agent preset's context
  * @param {{ block: string, details: boolean, references: object[], style: string, folder: string, approvals: boolean, platform: string,
  *   asks: Record<string, "no" | "unisolated" | "yes">, flow: object, shells: string[], browser: boolean, network: string, hosts: string[],
+ *   launches: { preset: string, network: string, hosts: string[] }[],
  *   providers: Record<string, string>, clockFile?: string }} config  asks: whether calls can ask for an approval, by
  *   permission mode; flow: the approval-flow feature's options; shells: the agent's tools that run commands;
- *   browser: it is given browser_navigate; network, hosts: network-egress's `shellNetwork` and `allowedHosts`
+ *   browser: it is given browser_navigate; network, hosts: network-egress's `shellNetwork` and `allowedHosts`;
+ *   launches: the agents it may launch that have a shell, each with its preset, network, and hosts
  */
 export async function apply(ctx, config) {
   if (config.block === "runtime-context") {
@@ -38,14 +40,22 @@ export async function apply(ctx, config) {
       // The agent's tools as they are registered now: a context is also asked for outside a step, with no tool set.
       const has = (tool) => Boolean(agent && ctx.tools.get(tool, agent));
       // Looked up when needed, not injected: the plugin runs whether or not these features are mounted.
-      const plan = agent ? ctx.get("littlewhaleSandbox")?.planOf({ agent }) : null;
+      const sandbox = ctx.get("littlewhaleSandbox");
+      const plan = agent ? sandbox?.planOf({ agent }) : null;
+      // An agent that is not offered the launch, as at the harness's delegation depth, reads nothing of others' commands.
+      const launched = !has("subagent")
+        ? []
+        : config.launches.flatMap(({ preset, network, hosts }) => {
+            const theirs = sandbox?.planOfPreset(preset);
+            return theirs?.isolated ? [{ backend: theirs.record.backend, network, hosts }] : [];
+          });
       const mode = (agent && ctx.get("littlewhalePermissionModes")?.modeOf(agent)) ?? "rules";
       return runtimeContexts({
         style: config.style,
         folder: config.folder,
         approvals: config.approvals || config.flow.approvalsDecidedBy === "agents",
         approver: approverOf({ asks: config.asks[mode], isolated: plan?.isolated === true, answered: config.approvals, subagent: Boolean(agent?.session?.header?.parentSession), flow: config.flow }),
-        commands: { shell: config.shells.some(has), browser: config.browser && has("browser_navigate"), backend: plan?.isolated ? plan.record.backend : null, network: config.network, hosts: config.hosts },
+        commands: { shell: config.shells.some(has), browser: config.browser && has("browser_navigate"), backend: plan?.isolated ? plan.record.backend : null, network: config.network, hosts: config.hosts, launched },
       });
     };
     for (const { name: context, order } of contextsFor()) {
