@@ -307,7 +307,7 @@ export function harnessDefinition({ harness, swarms, agents, providers, prompts,
       .filter(Boolean)
       .join("\n\n");
     const servers = mcpServers.filter((server) => server.agentIds === null || server.agentIds.includes(agent.id)).map((server) => server.name);
-    return { id: agent.id, name: agent.name, description: agent.description ?? "", toolDescription: agent.toolDescription ?? "", models, prompt, tools, ...(mcpServers.length ? { mcpServers: servers } : {}) };
+    return { id: agent.id, name: agent.name, description: agent.description ?? "", toolDescription: agent.toolDescription ?? "", models, prompt, tools, ...(mcpServers.length ? { mcpServers: servers } : {}), ...(agent.launches ? { launches: agent.launches.filter((id) => members.some((member) => member.id === id)) } : {}) };
   });
 
   const definitionProviders = [];

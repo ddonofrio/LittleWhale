@@ -16,5 +16,8 @@
     "vendor/deepseek-harness/web/web-search.json",
     "vendor/deepseek-harness/web/web-fetch.json",
     "littlewhale/agents/subagent.json"
+  ],
+  "launches": [
+    "1e0a0111-0000-4000-8000-000000000002"
   ]
 }

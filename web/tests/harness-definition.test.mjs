@@ -66,6 +66,14 @@ test("a swarm with no launch limit in all reaches the engine as null, and one wi
   assert.equal(build({}).definition.swarms[0].subagents.serial, SWARM.subagents.serial);
 });
 
+test("the agents an agent may launch reach the engine, but for those that are not in the harness; with none named the engine is told nothing", () => {
+  const launches = (value) => build({}, { agents: [{ ...CODER, ...value }, HELPER] }).definition;
+  const some = launches({ launches: [HELPER.id, "66666666-6666-4666-8666-666666666666"] });
+  assert.deepEqual(some.agents[0].launches, [HELPER.id]);
+  assert.deepEqual(checkDefinition(some, { features, families }).problems, []);
+  assert.ok(!Object.hasOwn(launches({}).agents[0], "launches"));
+});
+
 test("an agent's prompts are joined into its prompt, and its tools become tool ids", () => {
   const coder = build({}).definition.agents[0];
   assert.equal(coder.prompt, "You write code.\n\nKeep it short.");

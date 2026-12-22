@@ -65,6 +65,7 @@
  * @property {string} prompt  the system prompt
  * @property {string[]} tools  tool ids, each listed by some tool family
  * @property {string[]} [mcpServers]  the names of the definition's MCP servers whose tools the agent is given
+ * @property {string[]} [launches]  the agents it may launch, of those its swarm lets be launched; left out, any of them
  */
 
 /**

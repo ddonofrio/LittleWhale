@@ -20,6 +20,7 @@ Open **My Little Whale** → **Agents**. The view works like every [collection v
 | **Models** | One or more models, each with its reasoning effort |
 | **Prompts** | Library prompts and texts of your own, joined in order into its system prompt |
 | **Tools** | The tools it may call |
+| **Agents it may launch** | Which agents of its swarms it may launch as subagents |
 
 **Confirm** or the close button saves. **Delete** removes the agent.
 
@@ -60,6 +61,16 @@ Some tools come from the agent's swarm rather than from this list: launching sub
 
 If the tool library changes and a tool you saved is no longer kept, LittleWhale replaces it with the tools that do its job now, or drops it when no tool does. The form says once, under the tools, which were replaced or dropped and why; closing the form saves the agent with its new tools.
 
+### Agents it may launch
+
+An agent launches only agents its [swarm](swarms.md#subagents) lets be launched. Here you say which of those this agent may launch: every agent that one of its swarms lets be launched is listed, itself included.
+
+- **All ticked**, as a new agent has them: it may launch any of them, and any you add to the swarm later.
+- **Some ticked**: the launch tool shows it only those, and a launch of another is refused with the names of those it may launch.
+- **None ticked**: it launches nobody, and is not given the launch tool.
+
+This keeps an agent in its job when it hands work on: one that only reads, allowed to launch only agents that only read, changes nothing through another either. An agent in no swarm that lets its agents launch subagents has nothing to tick yet. A duplicated agent that could launch itself can launch its copy instead; the others it names stay the original ones, so when you duplicate a whole team, put the copies in their swarm and tick them here.
+
 ## Mini Coder
 
 **Mini Coder** is LittleWhale's lightweight coding assistant, for models that run on an ordinary computer. You chat with it, and it coordinates: it changes, reads, and runs nothing itself. It hands each piece of work to a collaborator that starts with an empty context window, knows only the brief it is given, and answers in a few lines, so the conversation stays small and your machine responsive.
@@ -73,7 +84,7 @@ If the tool library changes and a tool you saved is no longer kept, LittleWhale 
 
 Ask for something in your own words. How you want something done counts too: it passes your words on with the work. Mini Coder starts at once, chooses the details you left open, and works on its own until it is done. What only you can settle waits for you under its final answer, and it goes on with the rest meanwhile. When your request is about how something that already runs looks or behaves, it has it looked at first. It asks what it does not know, one question at a time, has the thing built, then tried; what fails goes back to a new builder, at most twice, and what still fails is left for you. At the end it shows you [the file](runs.md#what-agents-show-you). The folder does not have to be a git repository.
 
-A collaborator can give a piece of its own work to a new collaborator of any of the three kinds, which also starts empty and answers in a few lines, so that a long piece of work does not fill its window. What a Mini Scout or a Mini Checker cannot do itself, such as changing a file, a Mini Builder it launches can do. It goes two levels down: those Mini Coder launches can launch, and those they launch cannot. Whether to launch is each agent's choice.
+A collaborator can give a piece of its own work to a new one, which also starts empty and answers in a few lines, so that a long piece of work does not fill its window. Each launches only what does work of its own kind ([Agents it may launch](#agents-it-may-launch)): a Mini Builder another Mini Builder or a Mini Scout, a Mini Scout another Mini Scout, and a Mini Checker another Mini Checker. So nothing is changed in the name of one that changes nothing. It goes two levels down: those Mini Coder launches can launch, and those they launch cannot. Whether to launch is each agent's choice.
 
 Each of the four gets a [Smart Planner](harnesses.md#smart) once it has worked five minutes on what it was asked or made more than 20 tool calls, so that a small model keeps its way through a long job: the planner writes the goal and the tasks, the agent is told one task at a time, and an answer that comes with work still open is sent back. A collaborator that ends sooner has none and costs no planning time: Mini Coder reads its answer itself. Mini Coder's answer to you is always judged by its planner, however early it comes, but for plain talk. What a collaborator cannot resolve it leaves for the agent that launched it, Mini Coder or another collaborator, and so does a builder that something outside its files, such as a server that does not answer, stops twice in the same way. A planner's reviews run on the same model, so they take time of their own, and they come less often while the work goes well.
 
@@ -81,7 +92,7 @@ Mini Checker looks at a page with screenshots, and at pictures in files, when it
 
 They are in **LittleWhale** → **Mini Coder** in the Agents, Swarms, Harnesses, and Workflows views, and their prompts in the [prompt library](libraries.md#prompts) under **LittleWhale** → **agents** → **Mini Coder**. The items that run them are all named **Mini Coder**:
 
-- **Swarm**: every agent may launch the three collaborators, each agent one at a time and waiting for its answer, so that a computer runs one model call at a time and two builders never work at once, and as many in all as the work needs. It shares no memory: a swarm's episodic memory lasts across runs, so it would carry one project's notes into another.
+- **Swarm**: every agent may launch collaborators, each agent one at a time and waiting for its answer, so that a computer runs one model call at a time and two builders never work at once, and as many in all as the work needs. It shares no memory: a swarm's episodic memory lasts across runs, so it would carry one project's notes into another.
 - **Harness**: the **LittleWhale** preset (small window assumed, compaction by checkpoint, short tool results, read before edit, repairs of small models' mistakes) changed so that it can work for hours with nobody watching. Nothing ends, refuses, or cuts its work by a count or by the time it takes: tool rounds, tool calls, the length of a reply or of a thought, how long a collaborator works, compactions, and the tries after a failed or empty answer have no limit. When the window fills, the harness compacts and goes on; when the model's server is away, it waits for it. The way to end the work is the stop button. What remains only gives the turn back to the agent: a command that takes long goes on, and the agent [looks in on it](harnesses.md#turns) every two minutes, or later when it asks to, up to an hour, and waits again, stops it, or sends it to the background; and an answer that does not start, or falls silent, for an hour is asked for again. Every agent has a [Smart Planner and a Task Chronometer](harnesses.md#smart), and a collaborator that finished is not continued: every need gets a new one. The **Delegation depth** is 2, and the limit of one subagent at a time is counted for **Each agent that launches**. The swarm memory and its notices are off. The launch tool asks Mini Coder for the brief of one need, in a text of its own.
 - **Workflow**: a chat with the Mini Coder harness.
 

@@ -103,7 +103,7 @@ test("an agent whose mode is primary is not offered by the launch tool, and laun
   const tool = first.body.tools.find((item) => item.function.name === "subagent");
   assert.match(tool.function.description, /- coder: Coder/);
   assert.doesNotMatch(tool.function.description, /- boss:/);
-  assert.match(toolResults(second).at(-1).text, /This swarm does not let that agent be launched as a subagent\./);
+  assert.match(toolResults(second).at(-1).text, /You cannot launch boss\. You can launch: coder\./);
   assert.equal(h.requests("boss").length, 0);
 });
 

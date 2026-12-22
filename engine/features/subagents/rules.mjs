@@ -4,6 +4,7 @@
 // agent. The refusals are LittleWhale's (web/swarm-harness.mjs `admitLaunch`); the result wrapping and the resume
 // hint are Kilo Code's (packages/opencode/src/tool/task.ts `renderOutput`, kilocode/task-resume.ts `resumeHint`,
 // commit 7c44bcc, MIT); the agent list is Kilo's (tool/registry.ts `describeTask`).
+import { launchIds } from "../agent-definition/rules.mjs";
 
 /** The values of the `childContext` option. */
 export const CHILD_CONTEXTS = ["fresh", "fork", "model-chooses"];
@@ -23,13 +24,14 @@ export const CLOSEST_COUNT = 3;
 const count = (n) => `${n} subagent${n === 1 ? "" : "s"}`;
 
 /**
- * Refusals of a launch, each sent to the model as the tool's error. The first three are web/swarm-harness.mjs's.
+ * Refusals of a launch, each sent to the model as the tool's error. The first and the third are web/swarm-harness.mjs's.
+ * AGENT_NOT_LAUNCHABLE names the agent wanted, by its code or as the call named it, and the codes of those the caller may launch.
  * WAITS_ON_ITSELF is sent when the swarm is full and every subagent holding a place is the caller or an agent that
  * itself waits (for the caller, or for a launch of its own), so the launch could never start.
  */
 export const REFUSAL = {
   SUBAGENTS_DISABLED: () => "This swarm does not let agents launch subagents.",
-  AGENT_NOT_LAUNCHABLE: () => "This swarm does not let that agent be launched as a subagent.",
+  AGENT_NOT_LAUNCHABLE: (wanted, codes) => (codes.length ? `You cannot launch ${wanted}. You can launch: ${codes.join(", ")}.` : `You cannot launch ${wanted}, nor any other agent.`),
   SERIAL_LIMIT: (serial) => `This swarm has launched its ${count(serial)}; it launches no more. Finish the work with the agents that exist.`,
   WAITS_ON_ITSELF: (parallel) =>
     `This swarm runs ${count(parallel)} at a time, and ${parallel === 1 ? "its one place is" : "every place is"} held by you or by an agent that is itself waiting, so this subagent could not start now. Launch it again once a subagent you wait for has answered, or stop one you launched.`,
@@ -109,21 +111,21 @@ export function unknownModelText(model, closest) {
 
 /**
  * Whether the caller's swarm lets it launch an agent, and whether the launch starts now or waits its turn. The
- * refusals come first, in this order: the swarm allows subagents, the agent is launchable (in the swarm's list, and
- * not of mode primary), the depth, the swarm's launches in all, unless it sets no limit (a waiting launch counts
+ * refusals come first, in this order: the swarm allows subagents, the caller may launch the agent (one of
+ * `launchableOf`), the depth, the swarm's launches in all, unless it sets no limit (a waiting launch counts
  * among them). A launch that passes them waits when the limit at the same time is reached or others already wait,
  * since waiting launches start in the order they were made; it is refused only when its wait could never end
  * (`stuck`, see `waitIsStuck`).
- * @param {{ subagents: { enabled: boolean, agentIds: string[], serial: number | null } }} swarm
- * @param {{ agentId: string, mode: string, depth: number, maxDepth: number, launched: number, running: number, parallel: number, waiting?: number, stuck?: boolean }} run
- *   the caller's depth; launches the swarm made so far; subagents running in the limit's scope; that limit;
+ * @param {{ subagents: { enabled: boolean, serial: number | null } }} swarm
+ * @param {{ agentId: string, wanted?: string, launchable: { agentId: string, code: string }[], depth: number, maxDepth: number, launched: number, running: number, parallel: number, waiting?: number, stuck?: boolean }} run
+ *   the agent wanted, and its code; the agents the caller may launch; the caller's depth; launches the swarm made so far; subagents running in the limit's scope; that limit;
  *   launches already waiting in that scope; whether every running subagent of that scope waits on a waiting launch
  * @returns {{ ok: true, wait: boolean } | { ok: false, code: string, message: string }}
  */
-export function admitLaunch(swarm, { agentId, mode, depth, maxDepth, launched, running, parallel, waiting = 0, stuck = false }) {
-  const { enabled, agentIds, serial } = swarm.subagents;
+export function admitLaunch(swarm, { agentId, wanted = agentId, launchable, depth, maxDepth, launched, running, parallel, waiting = 0, stuck = false }) {
+  const { enabled, serial } = swarm.subagents;
   if (!enabled) return { ok: false, code: "SUBAGENTS_DISABLED", message: REFUSAL.SUBAGENTS_DISABLED() };
-  if (!agentIds.includes(agentId) || mode === "primary") return { ok: false, code: "AGENT_NOT_LAUNCHABLE", message: REFUSAL.AGENT_NOT_LAUNCHABLE() };
+  if (!launchable.some((entry) => entry.agentId === agentId)) return { ok: false, code: "AGENT_NOT_LAUNCHABLE", message: REFUSAL.AGENT_NOT_LAUNCHABLE(wanted, launchable.map((entry) => entry.code)) };
   if (depth >= maxDepth) return { ok: false, code: "DEPTH_EXCEEDED", message: depthText(depth, maxDepth) };
   if (serial !== null && launched >= serial) return { ok: false, code: "SERIAL_LIMIT", message: REFUSAL.SERIAL_LIMIT(serial) };
   return placeFor({ running, parallel, waiting, stuck });
@@ -162,15 +164,15 @@ export function waitIsStuck({ running, waitingCallers, parentOf }) {
 }
 
 /**
- * The agents an agent of a swarm may launch, in the swarm's order: the swarm's launchable agents whose mode is not
- * primary. Empty while the swarm does not allow subagents.
+ * The agents an agent of a swarm may launch, in the swarm's order: those its swarm and its own definition let it
+ * launch (`launchIds`) whose mode is not primary. The launch tool lists them, and a launch is admitted by them. Empty while the swarm does not allow subagents.
  * @param {{ subagents: { enabled: boolean, agentIds: string[] } }} swarm
  * @param {Record<string, { code: string, description: string, mode: string }>} agents
+ * @param {{ launches?: string[] } | null} [caller]
  * @returns {{ agentId: string, code: string, description: string }[]}
  */
-export function launchableOf(swarm, agents) {
-  if (!swarm.subagents.enabled) return [];
-  return swarm.subagents.agentIds
+export function launchableOf(swarm, agents, caller = null) {
+  return launchIds(swarm, caller)
     .filter((agentId) => agents[agentId] && agents[agentId].mode !== "primary")
     .map((agentId) => ({ agentId, code: agents[agentId].code, description: agents[agentId].description }));
 }

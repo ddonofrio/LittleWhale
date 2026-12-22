@@ -49,7 +49,7 @@ export default {
   id: "agents",
   title: "Agents",
   tools: [
-    { id: "subagent", when: "its swarm lets agents launch subagents and the delegation depth is above 0 (subagents maxDepth)", classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "refused", on: "scripted" }, { id: "background", on: "scripted" }, { id: "resume", on: "scripted" }, live] },
+    { id: "subagent", when: "its swarm lets agents launch subagents, it may launch one of them, and the delegation depth is above 0 (subagents maxDepth)", classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "refused", on: "scripted" }, { id: "background", on: "scripted" }, { id: "resume", on: "scripted" }, live] },
     { id: "subagent_fork", when: "its swarm lets agents launch subagents, the delegation depth is above 0, and a subagent may start from its caller's context (subagents childContext is not fresh)", classes: [{ id: "valid", on: "scripted" }, { id: "refused", on: "scripted" }, live] },
     { id: "list_subagent_models", when: "its swarm lets agents launch subagents and a caller may pick a subagent's model (subagents childModelChoice)", readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "unknown-model", on: "scripted" }, live] },
     { id: "send_message", when: "its swarm lets agents message each other", classes: [{ id: "valid", on: "scripted" }, { id: "invalid-arguments", on: "scripted" }, { id: "unknown-agent", on: "scripted" }, live] },
@@ -77,10 +77,10 @@ export default {
     }
     const modeOf = (item) => definition.agentOptions?.[item.id]?.["agent-definition"]?.agentMode ?? options["agent-definition"]?.agentMode ?? "all";
     const records = agentRecords(definition, routes, modeOf);
-    // The agents the launch tool lists: those any of the agent's swarms lets it launch.
+    // The agents the launch tool lists: those any of the agent's swarms, and its own definition, let it launch.
     const launchable = [];
     for (const swarm of swarmsOf(definition, agent.id)) {
-      for (const entry of launchableOf(swarm, records)) if (!launchable.some((item) => item.agentId === entry.agentId)) launchable.push(entry);
+      for (const entry of launchableOf(swarm, records, agent)) if (!launchable.some((item) => item.agentId === entry.agentId)) launchable.push(entry);
     }
     const registered = offered.filter((id) => id !== "structured_output");
     const preset = registered.length

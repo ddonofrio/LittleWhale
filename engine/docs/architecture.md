@@ -46,7 +46,7 @@ A definition is a plain JSON value that says everything about a harness; [concep
   name: "Review",
   preset: "littlewhale",                 // where missing options take their values: littlewhale | deepseek | kilo | unsloth
   providers: [{ id, kind, api, baseURL }],          // no keys: secrets are given to engine.open
-  agents:    [{ id, name, description, toolDescription, models: [{ providerId, modelId, effort, sampling }], prompt, tools: ["read", "bash"] }],
+  agents:    [{ id, name, description, toolDescription, models: [{ providerId, modelId, effort, sampling }], prompt, tools: ["read", "bash"], launches: ["<agent id>"] }],
   swarms:    [{ id, name, agents: [{ agentId, startOnLaunch, memory }], switchModel, switchEffort, subagents, messaging }],
   options:   { "<feature id>": { "<option id>": value } },
   agentOptions: { "<agent id>": { "<feature id>": { "<option id>": value } } },   // for options a feature lets differ per agent

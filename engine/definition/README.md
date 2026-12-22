@@ -120,6 +120,7 @@ The tools and options above are only accepted once a family lists `read`, `grep`
 | other model fields | A problem | |
 | `agents[].tools` | An array of tool ids, each listed by some tool family, each once | `[]` |
 | `agents[].mcpServers` | An array of names of the definition's `mcpServers`, each once: the servers whose tools the agent is given | Left out of the completed agent when not given |
+| `agents[].launches` | An array of ids of the definition's agents: those the agent may launch, of the ones its swarm lets be launched. Empty, it launches none | Left out of the completed agent when not given: any its swarm lets be launched. Repeats kept once |
 | other agent fields | A problem | |
 | `swarms` | An array of 1 to 16 swarms. Each id unique and shaped like a provider id | |
 | `swarms[].name` | A string of at most 80 characters | Trimmed; `New Swarm` when empty or left out |

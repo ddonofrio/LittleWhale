@@ -9,9 +9,12 @@ import {
   canSwitchModel,
   hasAccess,
   launchableAgents,
+  launchChoices,
+  launchIds,
   missingTools,
   normalizeSwarm,
   requiredTools,
+  withLaunch,
 } from "../public/swarm.js";
 
 const A = "11111111-1111-4111-8111-111111111111";
@@ -168,6 +171,27 @@ test("each capability names its one tool, and an agent that has it needs no othe
 test("missing tools skip agents the swarm does not hold", () => {
   const swarm = normalizeSwarm({ agents: [{ agentId: A }], switchEffort: false });
   assert.deepEqual(missingTools(swarm, [agent(B, "Other")]), []);
+});
+
+test("an agent that may launch none of its swarm's agents needs no launch tool", () => {
+  const swarm = normalizeSwarm({ agents: [{ agentId: A }, { agentId: B }], subagents: { enabled: true, agentIds: [B] } });
+  assert.ok(requiredTools(swarm, agent(A, "Any")).includes(TOOLS.subagent));
+  assert.ok(requiredTools(swarm, agent(A, "Some", { launches: [B] })).includes(TOOLS.subagent));
+  assert.ok(!requiredTools(swarm, agent(A, "Itself", { launches: [A] })).includes(TOOLS.subagent));
+  assert.deepEqual([launchIds(swarm, {}), launchIds(swarm, { launches: [A, B] }), launchIds(swarm, { launches: [] })], [[B], [B], []]);
+});
+
+test("an agent's form offers the agents its swarms let be launched, and all ticked is any", () => {
+  const swarms = [
+    normalizeSwarm({ agents: [{ agentId: A }, { agentId: B }], subagents: { enabled: true, agentIds: [A, B] } }),
+    normalizeSwarm({ agents: [{ agentId: A }, { agentId: C }], subagents: { enabled: true, agentIds: [C] } }),
+    normalizeSwarm({ agents: [{ agentId: B }, { agentId: C }], subagents: { enabled: false, agentIds: [C] } }),
+  ];
+  assert.deepEqual([launchChoices(A, swarms), launchChoices(B, swarms), launchChoices(C, swarms), launchChoices("d", swarms)], [[A, B, C], [A, B], [C], []]);
+  assert.deepEqual(withLaunch(null, [A, B], B, false), [A]);
+  assert.deepEqual(withLaunch([A], [A, B], A, false), []);
+  assert.equal(withLaunch([A], [A, B], B, true), null);
+  assert.deepEqual(withLaunch([C], [A, B], A, true), [C, A], "one that is not offered now stays named");
 });
 
 test("agents get a code from their name, unique among them", () => {

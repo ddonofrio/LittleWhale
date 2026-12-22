@@ -23,5 +23,8 @@
     "vendor/unsloth-studio/web/browser-move-mouse.json",
     "littlewhale/web/browser-screenshot.json",
     "littlewhale/agents/subagent.json"
+  ],
+  "launches": [
+    "1e0a0113-0000-4000-8000-000000000004"
   ]
 }

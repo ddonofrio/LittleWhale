@@ -201,6 +201,15 @@ test("an agent's texts are strings and default to empty, and its models and tool
   assert.deepEqual(result.definition.agents[1], { id: "helper", name: "Helper", description: "", toolDescription: "", models: [], prompt: "", tools: [] });
 });
 
+test("the agents an agent may launch are the definition's, each once, and are left out when not given", () => {
+  const set = (launches) => changed((definition) => { definition.agents[0].launches = launches; });
+  assert.deepEqual(check(set(["helper", "lead", "helper"])).definition.agents[0].launches, ["helper", "lead"]);
+  assert.deepEqual(check(set([])).definition.agents[0].launches, []);
+  assert.ok(!Object.hasOwn(check(set(undefined)).definition.agents[0], "launches"));
+  assert.deepEqual(paths(set(["helper", "gone"])), ["agents[0].launches[1]"]);
+  assert.deepEqual(paths(set("helper")), ["agents[0].launches"]);
+});
+
 test("a model names an existing provider and a model id", () => {
   const value = changed((definition) => {
     definition.agents[1].models.push({ providerId: "cloud", modelId: "" });

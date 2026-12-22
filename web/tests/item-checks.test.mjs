@@ -31,6 +31,11 @@ test("toAgentFields refuses an agent over its limits", () => {
   assert.equal(toAgentFields({ models: [{ ...MODEL, effort: "a lot" }] }), null, "an effort off the scale is refused");
   assert.equal(toAgentFields({ models: [{ ...MODEL, providerId: "local" }] }), null, "a provider that is not an id is refused");
   assert.equal(toAgentFields([]), null);
+  const [ONE, TWO] = [MODEL.providerId, "88888888-8888-4888-8888-888888888888"];
+  assert.deepEqual(toAgentFields({ launches: [ONE, TWO, ONE] }).launches, [ONE, TWO], "an agent it may launch is kept once");
+  assert.deepEqual(toAgentFields({ launches: [] }).launches, [], "none is not any");
+  for (const any of [{}, { launches: null }]) assert.ok(!Object.hasOwn(toAgentFields(any), "launches"), "any is not stored");
+  for (const wrong of ["all", ["coder"], [7]]) assert.equal(toAgentFields({ launches: wrong }), null, "what is no list of agents is refused");
   const fields = toAgentFields({ name: "  Coder ", models: [MODEL, MODEL], prompts: [{ path: "a.md" }, { path: "a.md" }, { text: "  " }] });
   assert.equal(fields.name, "Coder");
   assert.deepEqual(fields.models, [{ ...MODEL, name: MODEL.modelId, vendor: "", providerName: "", effort: null }], "a model that repeats is kept once");

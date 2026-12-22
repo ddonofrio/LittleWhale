@@ -1,6 +1,7 @@
 // The Agents view of My Little Whale: Add Agent first, then every saved agent as an icon, like the Inference
 // Providers view. An agent is one or more models, tried in order; one or more prompts, from the prompt library or
-// its own text, joined in order into its system prompt; and any number of tools from the tool library. Add Agent
+// its own text, joined in order into its system prompt; any number of tools from the tool library; and the agents of its
+// swarms it may launch, any of them unless some are unticked. Add Agent
 // and a saved agent open the agent's form, in its own window, where searchable selectors pick the models, the
 // prompts, and the tools. Confirm or the close button saves, whatever the form holds; Delete removes the agent. A
 // right click on an agent offers Duplicate and Delete, dragging reorders, and a right click on the empty view sorts
@@ -19,6 +20,7 @@ import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
 import { defaultLevel, effortChoices, effortLabel, hasLevels } from "/reasoning-effort.js";
 import { createSearchSelect } from "/search-select.js";
+import { launchChoices, withLaunch } from "/swarm.js";
 import { tileMark, trainedLine } from "/training-mark.js";
 import { trainedOf } from "/training-mark-rule.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
@@ -83,7 +85,7 @@ export function renderAgents(list, view) {
 
   async function duplicate(agent) {
     const { id, ...fields } = agent;
-    await request("POST", "/api/agents", { ...fields, name: `${agent.name} copy`.slice(0, 80) });
+    await request("POST", "/api/agents", { ...fields, name: `${agent.name} copy`.slice(0, 80), copyOf: id });
     refresh();
   }
 
@@ -182,6 +184,11 @@ function showForm(win, agent) {
     <fieldset class="agent-field" data-field="tools">
       <legend>Tools</legend>
       <p class="provider-form-note">Optional: without tools the agent answers in plain text, which ends its turn.</p>
+    </fieldset>
+    <fieldset class="agent-field" data-field="launches">
+      <legend>Agents it may launch</legend>
+      <ul class="swarm-launchable"></ul>
+      <p class="provider-form-note"></p>
     </fieldset>
     <div class="provider-form-buttons">
       <button type="button" class="form-button" data-action="delete">Delete</button>
@@ -289,6 +296,33 @@ function showForm(win, agent) {
   form.querySelector('[data-field="tools"] legend').after(tools.element);
   if (agent.toolChanges?.length) tools.element.after(toolChangesNote(agent.toolChanges));
 
+  // The agents it may launch: null for any, or the ids of those ticked. Its swarms say which can be launched at all.
+  let launches = agent.launches ?? null;
+  const launchField = form.querySelector('[data-field="launches"]');
+  function drawLaunches(offered, names) {
+    launchField.querySelector(".provider-form-note").textContent = offered.length
+      ? "The agents its swarms let be launched. All ticked: it may launch any of them, and any added to the swarm later. None ticked: it launches nobody."
+      : "It is in no swarm that lets its agents launch subagents. Once it is, the agents it may launch are ticked here.";
+    launchField.querySelector("ul").replaceChildren(
+      ...offered.map((id) => {
+        const li = document.createElement("li");
+        li.innerHTML = `<label class="swarm-check"><input type="checkbox"><span></span></label>`;
+        li.querySelector("span").textContent = names.get(id);
+        const box = li.querySelector("input");
+        box.dataset.launch = id;
+        box.checked = !launches || launches.includes(id);
+        box.addEventListener("change", () => (launches = withLaunch(launches, offered, id, box.checked)));
+        return li;
+      }),
+    );
+  }
+  Promise.all([request("GET", "/api/agents"), request("GET", "/api/swarms")])
+    .then(([{ agents }, { swarms }]) => {
+      const names = new Map(agents.map((each) => [each.id, each.name]));
+      drawLaunches(agent.id ? launchChoices(agent.id, swarms).filter((id) => names.has(id)) : [], names);
+    })
+    .catch((error) => console.warn("LittleWhale: could not load the agents it may launch.", error));
+
   // Texts of the agent's own, each in its own box with a Remove button.
   const ownTexts = form.querySelector(".agent-own-texts");
   const addOwnText = (value = "") => {
@@ -349,6 +383,7 @@ function showForm(win, agent) {
         ...[...ownTexts.querySelectorAll("textarea")].map((box) => ({ text: box.value })).filter((prompt) => prompt.text.trim()),
       ],
       tools: tools.value.map((option) => option.id),
+      launches,
     };
   }
   refreshPreview();

@@ -7,7 +7,7 @@
 // launched agent, and stops a caller's running and waiting subagents when the caller's turn is stopped.
 import { randomUUID } from "node:crypto";
 import { importDsh } from "../../runtime/dsh.mjs";
-import { admitLaunch, childModel, emptyResultText, noModelText, notStartedText, placeFor, startFailedText, stateOf, stoppedWaitingText, unknownTaskText, waitIsStuck } from "./rules.mjs";
+import { admitLaunch, childModel, emptyResultText, launchableOf, noModelText, notStartedText, placeFor, REFUSAL, startFailedText, stateOf, stoppedWaitingText, unknownTaskText, waitIsStuck } from "./rules.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-subagents";
@@ -262,11 +262,14 @@ export async function apply(ctx, config) {
     if (!callerInstance || !swarm) throw toolError("SUBAGENTS_DISABLED", "You run in no swarm, so you cannot launch subagents.");
     const target = fork ? callerInstance.agentId : agentId;
     const record = registry.agents[target];
-    if (!record) throw toolError("AGENT_NOT_LAUNCHABLE", "This swarm does not let that agent be launched as a subagent.");
+    // A fork is a copy of its caller, not one of the agents it chooses among.
+    const launchable = fork && record ? [{ agentId: target, code: record.code }] : launchableOf(swarm, registry.agents, registry.agents[callerInstance.agentId]);
+    if (!record) throw toolError("AGENT_NOT_LAUNCHABLE", REFUSAL.AGENT_NOT_LAUNCHABLE(target, launchable.map((entry) => entry.code)));
     const key = keyOf(callerInstance, String(caller.id));
-    const decision = admitLaunch(fork ? { subagents: { ...swarm.subagents, agentIds: [target] } } : swarm, {
+    const decision = admitLaunch(swarm, {
       agentId: target,
-      mode: fork ? "all" : record.mode,
+      wanted: record.code,
+      launchable,
       depth: depthOf(caller),
       maxDepth: config.maxDepth,
       launched: launchesOf(swarm.id),

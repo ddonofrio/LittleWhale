@@ -105,6 +105,8 @@ test("a swarm's capabilities decide the agents family's tools, as web/public/swa
   const two = agent("a", { models: [model("x"), model("y")] });
   const all = swarm("s", [["a", true]], { subagents: { enabled: true, agentIds: ["a"], parallel: 1, serial: 4, stopOthers: false } });
   assert.deepEqual(swarmTools(all, two), ["list_agents", "set_model", "set_reasoning_effort", "subagent", "subagent_fork", "list_subagent_models", "wait_agent", "interrupt_agent", "send_message", "structured_output"]);
+  assert.ok(swarmTools(all, { ...two, launches: ["a"] }).includes("subagent"));
+  assert.ok(!swarmTools(all, { ...two, launches: ["b"] }).includes("subagent"), "an agent that may launch none of the swarm's is not given the launch");
   const none = swarm("s", [["a", true]], { messaging: false, switchModel: false, switchEffort: false });
   assert.deepEqual(swarmTools(none, two), ["list_agents", "structured_output"]);
   assert.deepEqual(swarmTools(swarm("s", [["a", true]]), agent("a")), ["list_agents", "set_reasoning_effort", "wait_agent", "send_message", "structured_output"]);

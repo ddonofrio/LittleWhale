@@ -11,7 +11,8 @@ const UUID = /^[a-f0-9-]{36}$/;
  * Validate an agent's fields; null when they are not well formed. Models and tools that repeat are kept once.
  * `models[].name`, `vendor`, and `providerName` are labels kept for when the provider is offline; `models[].effort`
  * is the model's reasoning effort, a level or null for its own default. Tools the library no longer keeps move to
- * the tools that do their job now; with `stored`, for an agent as saved, the changes stay in `toolChanges`.
+ * the tools that do their job now. `launches`, the ids of the agents it may launch, is kept only when given: null, or
+ * left out, is any its swarm lets be launched. With `stored`, for an agent as saved, the changes stay in `toolChanges`.
  * @param {unknown} value
  * @param {{ stored?: boolean }} [options]
  */
@@ -24,6 +25,8 @@ export function toAgentFields(value, { stored = false } = {}) {
   if (!text(name, 80) || !text(description, 500) || !text(toolDescription, 1000)) return null;
   if (!Array.isArray(models) || models.length > 8 || !Array.isArray(tools) || tools.length > 300) return null;
   if (!Array.isArray(prompts) || prompts.length > 100) return null;
+  const launches = value.launches ?? null;
+  if (launches !== null && !(Array.isArray(launches) && launches.length <= 100 && launches.every((id) => typeof id === "string" && UUID.test(id)))) return null;
   const seenModels = new Set();
   const cleanModels = [];
   for (const model of models) {
@@ -72,6 +75,7 @@ export function toAgentFields(value, { stored = false } = {}) {
     models: cleanModels,
     prompts: cleanPrompts,
     tools: migrated.tools,
+    ...(launches ? { launches: [...new Set(launches)] } : {}),
     ...(stored && withToolChanges(value.toolChanges, migrated.changes)),
   };
 }

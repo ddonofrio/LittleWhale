@@ -141,6 +141,32 @@ export function canSetEffort(levelCounts) {
 }
 
 /**
+ * The agents an agent of the swarm may launch, by id: those the swarm lets be launched, of which only the ones the
+ * agent names, when it names any (as the engine's agent-definition/rules.mjs `launchIds`).
+ */
+export function launchIds(swarm, agent) {
+  if (!swarm.subagents.enabled) return [];
+  return agent.launches ? swarm.subagents.agentIds.filter((id) => agent.launches.includes(id)) : [...swarm.subagents.agentIds];
+}
+
+/** The agents an agent's form offers for it to launch, by id: those any of its swarms lets be launched. */
+export function launchChoices(agentId, swarms) {
+  return [...new Set(swarms.filter((swarm) => swarm.agents.some((member) => member.agentId === agentId)).flatMap((swarm) => launchIds(swarm, {})))];
+}
+
+/**
+ * An agent's `launches` after one of the agents offered is ticked or unticked: null, any agent, once all are ticked.
+ * One it names that is not offered now, such as an agent taken out of the swarm, stays named.
+ * @param {string[] | null} launches  @param {string[]} offered  @param {string} id  @param {boolean} ticked
+ */
+export function withLaunch(launches, offered, id, ticked) {
+  const next = new Set(launches ?? offered);
+  if (ticked) next.add(id);
+  else next.delete(id);
+  return offered.every((each) => next.has(each)) ? null : [...next];
+}
+
+/**
  * The tools an agent needs for what the swarm lets it do, in order, as library paths: one tool per capability.
  * @param {{ effortAgents?: Set<string> }} [options]  the agents whose models offer more than one effort level,
  *   when that is known; otherwise every agent is taken to.
@@ -154,7 +180,7 @@ export function requiredTools(swarm, agent, { effortAgents } = {}) {
     TOOLS.listAgents,
     swarm.switchModel && agent.models.length > 1 && TOOLS.setModel,
     swarm.switchEffort && (!effortAgents || effortAgents.has(agent.id)) && TOOLS.setEffort,
-    swarm.subagents.enabled && TOOLS.subagent,
+    launchIds(swarm, agent).length > 0 && TOOLS.subagent,
     (swarm.subagents.enabled || swarm.messaging) && TOOLS.waitAgent,
     swarm.subagents.enabled && TOOLS.interruptAgent,
     swarm.messaging && TOOLS.sendMessage,
@@ -218,7 +244,7 @@ export function agentCodes(agents) {
 }
 
 /**
- * The agents an agent of the swarm may launch, as the launch tool shows them: each by its code, with its
+ * The agents the swarm lets be launched, as the launch tool shows them to an agent that may launch any: each by its code, with its
  * description for tools, or its description when it has none. Empty while the swarm does not allow subagents.
  */
 export function launchableAgents(swarm, agents) {

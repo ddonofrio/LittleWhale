@@ -15,7 +15,7 @@ import { harnessDefinition } from "../harness-definition.mjs";
 import { promptSection } from "../public/agent.js";
 import { DEFAULT_ACTORS, DEFAULT_COLUMNS, DEFAULT_SETTINGS, normalizeBoard } from "../public/board.js";
 import { normalizeHarness } from "../public/harness.js";
-import { TOOLS, launchableAgents, normalizeSwarm, requiredTools } from "../public/swarm.js";
+import { TOOLS, launchableAgents, launchIds, normalizeSwarm, requiredTools } from "../public/swarm.js";
 import { normalizeWorkflow } from "../public/workflow.js";
 import { readPrompt } from "../prompt-library.mjs";
 import { migrateToolPaths } from "../tool-consolidation.mjs";
@@ -271,14 +271,26 @@ test("Mini Coder has no execution limit: its swarm launches as many subagents as
   assert.deepEqual(options["tool-call-caps"].toolCaps, []);
 });
 
-test("every agent of Mini Coder can launch any of its three collaborators, one at a time, down to two levels", () => {
+test("every agent of Mini Coder can launch, one at a time and down to two levels: the lead anyone, and a collaborator only what does no more than it may", () => {
   const swarm = swarms.find((item) => item.name === "Mini Coder");
   const { options } = harnesses.find((item) => item.name === "Mini Coder");
   const members = swarm.agents.map(({ agentId }) => agents.find((agent) => agent.id === agentId));
   for (const agent of members) assert.ok(agent.tools.includes("littlewhale/agents/subagent.json"), `${agent.name} has the launch tool`);
-  assert.deepEqual(swarm.subagents.agentIds.map((id) => members.find((agent) => agent.id === id).name).sort(), ["Mini Builder", "Mini Checker", "Mini Scout"]);
+  assert.deepEqual(Object.fromEntries(members.map((agent) => [agent.name, launchIds(swarm, agent).map((id) => members.find((each) => each.id === id).name)])), {
+    "Mini Coder": ["Mini Scout", "Mini Builder", "Mini Checker"],
+    "Mini Scout": ["Mini Scout"],
+    "Mini Builder": ["Mini Scout", "Mini Builder"],
+    "Mini Checker": ["Mini Checker"],
+  });
   const { maxDepth, parallelScope, childContext, subagentResult, resumeChild } = options.subagents;
   assert.deepEqual({ maxDepth, parallelScope, childContext, subagentResult, resumeChild }, { maxDepth: 2, parallelScope: "caller", childContext: "fresh", subagentResult: "foreground", resumeChild: false });
+});
+
+test("an agent that says whom it may launch names agents one of its swarms lets be launched", () => {
+  for (const agent of agents.filter((item) => item.launches)) {
+    const offered = swarms.filter((swarm) => swarm.agents.some((member) => member.agentId === agent.id)).flatMap((swarm) => launchIds(swarm, {}));
+    for (const id of agent.launches) assert.ok(offered.includes(id), `${agent.name}: ${id}`);
+  }
 });
 
 test("a workflow is kept as saved, and its harnesses exist", () => {

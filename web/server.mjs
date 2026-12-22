@@ -839,11 +839,13 @@ async function libraryApi(req, res, list, read, all) {
  * one or more prompts, from the prompt library or its own text, joined in order into its system prompt, any number
  * of tools from the tool library. Each model has its reasoning effort: a level, or null for the model's own default.
  * `description` is for people; `toolDescription` is what other agents read of it in the tool that launches agents.
+ * `launches`, when there, holds the ids of the agents it may launch, of those its swarms let be launched; without it,
+ * any of them. A copy (`copyOf`, the id of the agent copied) that names the original there names itself instead.
  * Tools are named by library path. A path of a tool the library no longer keeps (tools/consolidation.json) becomes
  * the paths of the tools that do its job now, or is dropped; a listed agent whose stored paths changed so has
  * `toolChanges` saying which and why, kept with it until it is saved again (web/tool-consolidation.mjs).
  *   GET    /api/agents           {agents: [...]}
- *   POST   /api/agents           add one from {name, description, toolDescription, models, prompts, tools}
+ *   POST   /api/agents           add one from {name, description, toolDescription, models, prompts, tools, launches, copyOf}
  *   PUT    /api/agents/<id>      replace one's fields
  *   DELETE /api/agents/<id>      remove one
  *   PUT    /api/agents/order     reorder from {ids: [...]}
@@ -854,12 +856,14 @@ async function agentsApi(req, res, path) {
     return;
   }
   if (path === "/api/agents" && req.method === "POST") {
-    const fields = toAgentFields(await readJson(req, MAX_AGENT_BODY));
+    const body = await readJson(req, MAX_AGENT_BODY);
+    const fields = toAgentFields(body);
     if (!fields) {
       json(res, 400, { error: AGENT_SHAPE });
       return;
     }
     const agent = { id: randomUUID(), ...fields };
+    if (agent.launches) agent.launches = agent.launches.map((id) => (id === body.copyOf ? agent.id : id));
     await updateAgents((agents) => [...agents, agent]);
     json(res, 201, agent);
     return;

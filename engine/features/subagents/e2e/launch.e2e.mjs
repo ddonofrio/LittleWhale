@@ -112,9 +112,33 @@ test("launching an agent the swarm does not list is refused, and no session star
     script: { lead: [launch({ agent: "spy" }), say("Refused.")], spy: [say("In.")] },
   });
   await h.send("Go.");
-  assert.match(resultAt(h, 1), /This swarm does not let that agent be launched as a subagent\./);
+  assert.match(resultAt(h, 1), /^Error: You cannot launch spy\. You can launch: coder\.$/);
   assert.equal(h.requests("spy").length, 0);
   assert.equal((await h.node.agents()).length, 1);
+});
+
+test("an agent launches only the agents its own definition names: the others are not listed to it, and a launch of one is refused", async (t) => {
+  covers(t, "subagents#launches-per-agent");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder", tools: ["subagent"], launches: ["scout"] }, { id: "scout" }, { id: "critic", tools: ["subagent"], launches: [] }],
+    swarm: { subagents: { ...SUBAGENTS, agentIds: ["coder", "scout", "critic"], parallel: 2, serial: null } },
+    options: { subagents: { maxDepth: 2 } },
+    script: {
+      lead: [launch(), launch({ agent: "critic" }), say("Done.")],
+      coder: [launch({ agent: "critic" }), launch({ agent: "scout" }), say("Fixed.")],
+      scout: [say("Found.")],
+      critic: [say("Fine.")],
+    },
+  });
+  await h.send("Go.");
+  const listed = (request) => [...request.body.tools.find((tool) => tool.function.name === "subagent").function.description.matchAll(/^- ([a-z]+): /gm)].map((match) => match[1]);
+  assert.deepEqual(listed(h.requests()[0]), ["coder", "scout", "critic"], "the lead's definition names none: any of the swarm's");
+  assert.deepEqual(listed(h.requests("coder")[0]), ["scout"]);
+  assert.equal(resultAt(h, 1, "coder"), "Error: You cannot launch critic. You can launch: scout.");
+  assert.match(resultAt(h, 2, "coder"), /^<task id="scout-1" state="completed">[\s\S]*Found\./);
+  assert.ok(!toolNames(h.requests("critic")[0]).includes("subagent"), "one that may launch nobody has no launch tool");
+  assert.ok(h.node.notes.includes("The tool subagent is not offered to Critic: it may launch none of the agents its swarm lets be launched."), h.node.notes.join("\n"));
 });
 
 test("a call without the task's prompt is refused by the tool's schema", async (t) => {

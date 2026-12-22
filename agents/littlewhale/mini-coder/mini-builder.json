@@ -16,5 +16,9 @@
     "vendor/deepseek-harness/files/edit.json",
     "vendor/deepseek-harness/shell/bash.json",
     "littlewhale/agents/subagent.json"
+  ],
+  "launches": [
+    "1e0a0112-0000-4000-8000-000000000003",
+    "1e0a0111-0000-4000-8000-000000000002"
   ]
 }

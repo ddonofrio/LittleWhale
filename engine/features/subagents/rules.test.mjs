@@ -33,7 +33,7 @@ import {
 import { problemsOfFeature } from "../../definition/options.mjs";
 
 const swarm = (subagents = {}) => ({ subagents: { enabled: true, agentIds: ["coder"], parallel: 2, serial: 3, stopOthers: false, ...subagents } });
-const run = (extra = {}) => ({ agentId: "coder", mode: "all", depth: 0, maxDepth: 1, launched: 0, running: 0, parallel: 2, ...extra });
+const run = (extra = {}) => ({ agentId: "coder", launchable: [{ agentId: "coder", code: "coder" }, { agentId: "scout", code: "code-scout" }], depth: 0, maxDepth: 1, launched: 0, running: 0, parallel: 2, ...extra });
 
 test("the feature declares valid options with every preset", () => {
   assert.deepEqual(problemsOfFeature(feature), []);
@@ -42,8 +42,8 @@ test("the feature declares valid options with every preset", () => {
 test("a launch is admitted, or refused in order: disabled, not launchable, depth, in all", () => {
   assert.deepEqual(admitLaunch(swarm(), run()), { ok: true, wait: false });
   assert.deepEqual(admitLaunch(swarm({ enabled: false }), run({ depth: 9 })), { ok: false, code: "SUBAGENTS_DISABLED", message: REFUSAL.SUBAGENTS_DISABLED() });
-  assert.equal(admitLaunch(swarm(), run({ agentId: "other" })).code, "AGENT_NOT_LAUNCHABLE");
-  assert.equal(admitLaunch(swarm(), run({ mode: "primary" })).code, "AGENT_NOT_LAUNCHABLE");
+  assert.deepEqual(admitLaunch(swarm(), run({ agentId: "x1", wanted: "mini-builder", depth: 9 })), { ok: false, code: "AGENT_NOT_LAUNCHABLE", message: "You cannot launch mini-builder. You can launch: coder, code-scout." });
+  assert.equal(admitLaunch(swarm(), run({ wanted: "coder", launchable: [] })).message, "You cannot launch coder, nor any other agent.");
   assert.deepEqual(admitLaunch(swarm(), run({ depth: 1, launched: 9 })), { ok: false, code: "DEPTH_EXCEEDED", message: depthText(1, 1) });
   assert.deepEqual(admitLaunch(swarm(), run({ launched: 3, running: 9 })), { ok: false, code: "SERIAL_LIMIT", message: REFUSAL.SERIAL_LIMIT(3) });
 });
@@ -128,6 +128,10 @@ test("the launchable agents are the swarm's, in its order, without primary agent
   const agents = { a: { code: "a", description: "A does a.", mode: "all" }, b: { code: "b", description: "", mode: "subagent" }, c: { code: "c", description: "C", mode: "primary" } };
   assert.deepEqual(launchableOf(swarm({ agentIds: ["b", "a", "c", "gone"] }), agents).map((item) => item.agentId), ["b", "a"]);
   assert.deepEqual(launchableOf(swarm({ enabled: false, agentIds: ["a"] }), agents), []);
+  const all = swarm({ agentIds: ["b", "a", "c"] });
+  assert.deepEqual(launchableOf(all, agents, { launches: ["a", "c", "gone"] }).map((item) => item.agentId), ["a"], "of those, the ones the caller names");
+  assert.deepEqual(launchableOf(all, agents, {}).map((item) => item.agentId), ["b", "a"], "any, when it names none");
+  assert.deepEqual(launchableOf(all, agents, { launches: [] }), []);
   assert.equal(
     launchableText(launchableOf(swarm({ agentIds: ["a", "b"] }), agents)),
     "Available agent types and the tools they have access to:\n- a: A does a.\n- b: This subagent should only be called manually by the user.",

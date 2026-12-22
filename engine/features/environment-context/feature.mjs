@@ -4,7 +4,7 @@
 // prompt; reference folders are listed in the system prompt; Kilo Code's per-message details may close each user
 // message. The texts are texts.mjs; plugin.mjs applies them in each agent's preset.
 import { promptStyleOf } from "../system-prompt-assembly/style.mjs";
-import { swarmsOf } from "../agent-definition/rules.mjs";
+import { launchIds, swarmsOf } from "../agent-definition/rules.mjs";
 import { presetIdOf } from "../provider-connections/agent-models.mjs";
 import { asksByMode } from "./approvals.mjs";
 import { BLOCKS, resolveReferences } from "./texts.mjs";
@@ -27,7 +27,7 @@ const egressOf = (definition, agent) => {
 /** The agents with a shell that an agent may launch, each with its preset and what its commands reach. */
 function launchesOf(definition, agent, declarations) {
   if (!agent.tools.includes("subagent")) return [];
-  const ids = new Set(swarmsOf(definition, agent.id).flatMap(({ subagents }) => (subagents.enabled ? subagents.agentIds : [])));
+  const ids = new Set(swarmsOf(definition, agent.id).flatMap((swarm) => launchIds(swarm, agent)));
   return definition.agents
     .filter((other) => ids.has(other.id) && optionsOf(definition, other, "agent-definition").agentMode !== "primary" && shellsOf(declarations(other)).length)
     .map((other) => ({ preset: presetIdOf(other.id), ...egressOf(definition, other) }));

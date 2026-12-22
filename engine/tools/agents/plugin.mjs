@@ -4,7 +4,7 @@
 // choice through the agent-definition feature's, so that continuing the session keeps it. `structured_output` is
 // not registered here: DeepSeek Harness registers it in a subagent launched with an output schema.
 import { importDsh } from "../../runtime/dsh.mjs";
-import { agentNeededText, backgroundText, backgroundWaitingText, closestNames, labelOf, taskText, unknownModelText } from "../../features/subagents/rules.mjs";
+import { agentNeededText, REFUSAL, backgroundText, backgroundWaitingText, closestNames, labelOf, taskText, unknownModelText } from "../../features/subagents/rules.mjs";
 import { agentListText, describeInstance } from "../../features/agent-messaging/rules.mjs";
 import { effortSetText, libraryTool, MODEL_UNKNOWN_TEXT, modelSetText, notALevelText, notYourModelText, parametersOf, replaceAppendix, withEfforts, withModels, withoutLaunchLimit } from "./texts.mjs";
 
@@ -157,7 +157,7 @@ export async function apply(ctx, config) {
       const agent = agentOfLaunch(args.agent, config.launchable);
       if (agent === undefined && config.launchable.length > 1) throw toolError("INVALID_ARGS", agentNeededText(config.launchable.map((entry) => entry.code), config.resumeChild));
       const target = config.launchable.find((entry) => entry.code === agent || entry.agentId === agent);
-      if (!target) throw toolError("AGENT_NOT_LAUNCHABLE", "This swarm does not let that agent be launched as a subagent.");
+      if (!target) throw toolError("AGENT_NOT_LAUNCHABLE", REFUSAL.AGENT_NOT_LAUNCHABLE(agent ?? "an agent", config.launchable.map((entry) => entry.code)));
       const fork = config.childContext === "fork";
       const outcome = await subagents.launch({
         caller: exec.agent,

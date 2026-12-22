@@ -42,7 +42,7 @@ A definition is one object. Every field below is checked by `engine.check` (`che
 
 ### Agents
 
-`agents` lists the agents: `id`, `name`, `description` (what the agent does, for the people and agents that choose it), `toolDescription` (what a caller reads when it may launch the agent as a subagent), `prompt` (its instructions), `models`, `tools`, and optionally `mcpServers`.
+`agents` lists the agents: `id`, `name`, `description` (what the agent does, for the people and agents that choose it), `toolDescription` (what a caller reads when it may launch the agent as a subagent), `prompt` (its instructions), `models`, `tools`, and optionally `mcpServers` and `launches` (the agents it may launch, of those its swarm lets be launched; any of them when left out).
 
 ### Models
 

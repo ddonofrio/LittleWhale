@@ -16,7 +16,7 @@ import { DEFAULT_PRESET, PRESETS, presetValues } from "./presets.mjs";
 /** The fields of a definition, in the order the completed definition holds them. */
 const FIELDS = ["version", "name", "preset", "providers", "agents", "swarms", "options", "agentOptions", "mcpServers", "services"];
 const PROVIDER_FIELDS = ["id", "kind", "api", "baseURL"];
-const AGENT_FIELDS = ["id", "name", "description", "toolDescription", "models", "prompt", "tools", "mcpServers"];
+const AGENT_FIELDS = ["id", "name", "description", "toolDescription", "models", "prompt", "tools", "mcpServers", "launches"];
 const MODEL_FIELDS = ["providerId", "modelId", "effort", "efforts", "sampling", "name", "contextWindow", "maxOutput", "input", "price"];
 
 /** The fields of a model's price, each US dollars per million tokens (the cost-accounting feature reads them). */
@@ -250,10 +250,24 @@ function checkAgents(value, { providerIds, toolIds, serverNames = [] }, report) 
       tools.push(tool);
     });
     const servers = checkAgentMcpServers(agent.mcpServers, path, name, serverNames, report);
+    const launches = checkLaunches(agent.launches, at(path, "launches"), name, list.map((item) => item?.id), report);
     unknownFields(agent, AGENT_FIELDS, path, report, (key) => `Unknown agent field ${shown(key)}. Use ${AGENT_FIELDS.join(", ")}.`);
-    if (known) agents.push({ id: agent.id, name: typeof agent.name === "string" ? agent.name : "", ...texts, models, prompt, tools, ...(servers ? { mcpServers: servers } : {}) });
+    if (known) agents.push({ id: agent.id, name: typeof agent.name === "string" ? agent.name : "", ...texts, models, prompt, tools, ...(servers ? { mcpServers: servers } : {}), ...(launches ? { launches } : {}) });
   });
   return agents;
+}
+
+/** The agents an agent may launch, each one of the definition's, once; undefined when it names none, which is any. */
+function checkLaunches(value, path, name, agentIds, report) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    report(path, `The launches of agent ${name} must be an array of agent ids. Leave it out to let it launch any agent its swarm lets be launched.`);
+    return undefined;
+  }
+  value.forEach((id, index) => {
+    if (typeof id !== "string" || !agentIds.includes(id)) report(at(path, index), `There is no agent ${shown(id)} for agent ${name} to launch. Name one of the definition's agents: ${agentIds.join(", ")}.`);
+  });
+  return [...new Set(value)];
 }
 
 function checkText(value, path, message, report) {

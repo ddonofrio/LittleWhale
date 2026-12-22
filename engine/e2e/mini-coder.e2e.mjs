@@ -35,12 +35,13 @@ const shipped = items("harnesses")["mini-coder"];
 const { "mini-coder": LEAD, "mini-builder": BUILDER, "mini-checker": CHECKER, "mini-scout": SCOUT } = Object.fromEntries(Object.entries(agents).map(([name, agent]) => [name, agent.id]));
 
 /** An agent of the catalog as an engine's definition has it: its prompts' text and its tools' ids. */
-const defined = ({ id, name, toolDescription, prompts, tools }) => ({
+const defined = ({ id, name, toolDescription, prompts, tools, launches }) => ({
   id,
   name,
   toolDescription,
   prompt: prompts.map(({ path }) => readFileSync(join(ROOT, "prompts", path), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "").trim()).join("\n\n"),
   tools: tools.map((path) => json("tools", path).id),
+  ...(launches ? { launches } : {}),
 });
 
 /**
@@ -166,8 +167,7 @@ test("a collaborator launches a fresh agent of its own and uses its answer, whil
 
   const [builder] = ownRequests(h, BUILDER);
   const { description, parameters } = builder.body.tools.find((tool) => tool.function.name === "subagent").function;
-  for (const code of ["mini-builder", "mini-checker", "mini-scout"]) assert.match(description, new RegExp(`^- ${code}: `, "m"), `a builder can launch ${code}`);
-  assert.doesNotMatch(description, /^- mini-coder: /m, "and not the lead");
+  assert.deepEqual([...description.matchAll(/^- (mini-\w+): /gm)].map((match) => match[1]), ["mini-scout", "mini-builder"]);
   assert.match(parameters.properties.prompt.description, /^The complete, self-contained task/, "the lead's own text for the brief is the lead's alone");
   const [inner, , lateScout] = ownRequests(h, SCOUT);
   assert.ok(!toolNames(inner).includes("subagent"), "an agent of the second level is not offered the launch");
@@ -181,6 +181,26 @@ test("a collaborator launches a fresh agent of its own and uses its answer, whil
   assert.doesNotMatch(results.join(), /plan\.txt:1/, "what the inner scout answered is its launcher's");
   assert.deepEqual(h.eventsOf("feature").filter((event) => event.name === "subagent-waiting").map((event) => [event.data.name, event.data.change]), [["mini-scout-1", "waiting"], ["mini-scout-1", "started"]], "one at a time, and the builder's own launch waited for nobody");
   assert.deepEqual(opened(h), [["lead", null, null], ["mini-builder-1", "lead", null], ["mini-scout-2", "mini-builder-1", null], ["mini-scout-1", "lead", null]], "without planners the tree still says who launched whom");
+});
+
+test("each agent of the team is offered only those it may launch, and a launch of another is refused with their names", async (t) => {
+  const h = await open(t, {
+    [LEAD]: [launch("mini-scout", "Question: is the build clean?"), launch("mini-checker", "Open: the page"), launch("mini-builder", "Goal: a clean build."), say("Clean.")],
+    [SCOUT]: [launch("mini-builder", "Goal: run the build."), say("It takes a command: run the build.")],
+    [CHECKER]: [launch("mini-scout", "Question: where is the page's code?"), say("Result: PASS")],
+    [BUILDER]: [launch("mini-checker", "Open: the page"), say("Changed: none")],
+  });
+  await h.send("Is the build clean?");
+  const tree = Object.fromEntries([LEAD, SCOUT, BUILDER, CHECKER].map((id) => {
+    const { description } = ownRequests(h, id)[0].body.tools.find((tool) => tool.function.name === "subagent").function;
+    return [id, [...description.matchAll(/^- (mini-\w+): /gm)].map((match) => match[1])];
+  }));
+  assert.deepEqual(tree, { [LEAD]: ["mini-scout", "mini-builder", "mini-checker"], [SCOUT]: ["mini-scout"], [BUILDER]: ["mini-scout", "mini-builder"], [CHECKER]: ["mini-checker"] });
+  const refusal = (id) => toolResults(ownRequests(h, id)[1]).at(-1).text;
+  assert.equal(refusal(SCOUT), "Error: You cannot launch mini-builder. You can launch: mini-scout.");
+  assert.equal(refusal(CHECKER), "Error: You cannot launch mini-scout. You can launch: mini-checker.");
+  assert.equal(refusal(BUILDER), "Error: You cannot launch mini-checker. You can launch: mini-scout, mini-builder.");
+  assert.doesNotMatch(everything(ownRequests(h, SCOUT)[0]), /The commands of the agents you launch/, "a scout launches nobody that runs commands");
 });
 
 test("at two levels each agent has its planner, its plan is under the task it was launched for, and what it leaves goes up one agent at a time to the user", async (t) => {
@@ -465,7 +485,7 @@ test("a builder deals with a command that hangs before it answers, and one it se
 });
 
 test("a file a collaborator presents reaches the client as the lead's does", async (t) => {
-  const presenting = { ...agents["mini-builder"], tools: [...agents["mini-builder"].tools, "vendor/deepseek-harness/other/present.json"] };
+  const presenting = { ...agents["mini-builder"], launches: [BUILDER], tools: [...agents["mini-builder"].tools, "vendor/deepseek-harness/other/present.json"] };
   const h = await harness(t, {
     features: "all",
     families: "all",

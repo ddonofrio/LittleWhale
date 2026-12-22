@@ -103,6 +103,17 @@ test("an agent keeps its description for tools", async () => {
   assert.equal(listed.body.agents[0].toolDescription, "Writes and fixes code.");
 });
 
+test("an agent keeps the agents it may launch, and a copy names itself where the original did", async () => {
+  const [one, two] = [(await call("POST", "/api/agents", { name: "One" })).body, (await call("POST", "/api/agents", { name: "Two" })).body];
+  const saved = await call("PUT", `/api/agents/${one.id}`, { ...one, launches: [one.id, two.id] });
+  assert.deepEqual(saved.body.launches, [one.id, two.id]);
+  const copy = (await call("POST", "/api/agents", { ...saved.body, name: "One copy", copyOf: one.id })).body;
+  assert.deepEqual([copy.launches, copy.copyOf], [[copy.id, two.id], undefined]);
+  assert.equal((await call("PUT", `/api/agents/${one.id}`, { ...saved.body, launches: null })).body.launches, undefined);
+  assert.equal((await call("PUT", `/api/agents/${one.id}`, { ...one, launches: ["Two"] })).status, 400);
+  for (const { id } of [one, two, copy]) await call("DELETE", `/api/agents/${id}`);
+});
+
 test("an agent keeps library prompts by path and section, each once", async () => {
   const path = "vendor/deepseek-harness/system-prompt/pair-of-coders-persona.md";
   const prompts = [{ path, section: "Lead (root agent)" }, { path, section: "Lead rules" }, { path, section: "Lead rules" }, { path }, { path: "bad", section: 7 }];

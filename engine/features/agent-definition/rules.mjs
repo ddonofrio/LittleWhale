@@ -130,12 +130,12 @@ export function modelChoices(agent, routes) {
 }
 
 /**
- * What the runtime knows of each agent: its preset, its code (unique among the definition's agents), name, the description other agents read, its mode, and
- * its models.
+ * What the runtime knows of each agent: its preset, its code (unique among the definition's agents), name, the description other agents read, its mode, its models,
+ * and, when its definition says, the agents it may launch.
  * @param {import("../../definition/types.mjs").Definition} definition
  * @param {Record<string, string>} routes
  * @param {(agent: import("../../definition/types.mjs").Agent) => string} modeOf  the agent's `agentMode`
- * @returns {Record<string, { preset: string, code: string, name: string, description: string, mode: string, models: ReturnType<typeof modelChoices> }>}
+ * @returns {Record<string, { preset: string, code: string, name: string, description: string, mode: string, models: ReturnType<typeof modelChoices>, launches?: string[] }>}
  */
 export function agentRecords(definition, routes, modeOf) {
   const codes = agentCodes(definition.agents);
@@ -149,6 +149,7 @@ export function agentRecords(definition, routes, modeOf) {
         description: agent.toolDescription || agent.description || agent.name,
         mode: modeOf(agent),
         models: modelChoices(agent, routes),
+        ...(agent.launches ? { launches: agent.launches } : {}),
       },
     ]),
   );
@@ -223,9 +224,25 @@ export function swarmsOf(definition, agentId) {
 }
 
 /**
+ * The agents an agent may launch in a swarm, in the swarm's order: those the swarm lets be launched, of which only
+ * the ones the agent's own definition names, when it names any (`launches`).
+ * @param {{ subagents: { enabled: boolean, agentIds: string[] } }} swarm
+ * @param {{ launches?: string[] } | null} [caller]  the agent's definition or record; none for any agent of the swarm
+ * @returns {string[]}
+ */
+export function launchIds({ subagents }, caller = null) {
+  if (!subagents.enabled) return [];
+  return caller?.launches ? subagents.agentIds.filter((id) => caller.launches.includes(id)) : [...subagents.agentIds];
+}
+
+/** Whether an agent's own definition keeps it from launching any agent its swarm lets be launched. */
+const launchesNone = (swarm, agent) => Boolean(swarm.subagents.enabled && agent.launches && !launchIds(swarm, agent).length);
+
+/**
  * The agents family's tools a swarm lets one of its agents have, in order: listing the swarm's agents always;
  * switching its model when the swarm allows it and the agent has more than one; setting its effort when the swarm
- * allows it; launching, waiting for, and stopping subagents when the swarm allows subagents; waiting when it
+ * allows it; launching, waiting for, and stopping subagents when the swarm allows subagents, the launch
+ * itself only when the agent may launch some agent; waiting when it
  * allows messaging; messaging when it allows messaging. `structured_output` is a launched agent's, whatever its
  * swarm. Ported from web/public/swarm.js (`requiredTools`).
  * @param {import("../../definition/types.mjs").Swarm} swarm
@@ -238,7 +255,7 @@ export function swarmTools(swarm, agent) {
     "list_agents",
     swarm.switchModel && agent.models.length > 1 && "set_model",
     swarm.switchEffort && "set_reasoning_effort",
-    enabled && "subagent",
+    enabled && !launchesNone(swarm, agent) && "subagent",
     enabled && "subagent_fork",
     enabled && "list_subagent_models",
     (enabled || swarm.messaging) && "wait_agent",
@@ -261,6 +278,7 @@ export function swarmRefusal(toolId, definition, agent) {
   const swarms = swarmsOf(definition, agent.id);
   if (!swarms.length) return toolId === "structured_output" ? null : "it is in no swarm";
   if (swarms.some((swarm) => swarmTools(swarm, agent).includes(toolId))) return null;
+  if (toolId === "subagent" && swarms.some((swarm) => launchesNone(swarm, agent))) return "it may launch none of the agents its swarm lets be launched";
   return REFUSALS[toolId] ?? "its swarm does not allow it";
 }
 
