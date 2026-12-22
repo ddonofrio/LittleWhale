@@ -51,7 +51,7 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 `;
 
 /** Starts a server as an agent is told to. */
-const start = (command) => call("bash", { description: "Start the server", command: `${command} > server.log 2>&1 &` });
+const start = (command) => call("bash", { description: "Start the server", command: `${command} > $TMPDIR/server.log 2>&1 &` });
 const serve = (port) => start(`/usr/bin/python3 -m http.server ${port} --bind 127.0.0.1`);
 
 /** Holds a step until something listens on a port: how long a server takes to start depends on the machine's load. */
@@ -172,7 +172,7 @@ test("once its server has ended, a page can be neither used nor opened, though a
   });
   await h.send("Try it.");
   const [, opened, , read, reloaded, again, , back] = answers(h, "checker");
-  const start = 'A project that needs its own server opens at its address once it runs: start it with bash, the command ending in "> server.log 2>&1 & sleep 5; cat server.log".';
+  const start = 'A project that needs its own server opens at its address once it runs: start it with bash, the command ending in "> $TMPDIR/server.log 2>&1 & sleep 5; cat $TMPDIR/server.log", which keeps its log out of the project.';
   assert.match(opened, /Own/);
   for (const text of [read, reloaded]) assert.equal(text, `Error: the server on 127.0.0.1:${port} is no longer running, so its page cannot be used. ${start}`);
   assert.equal(again, `Error: 127.0.0.1 is a local address, and the browser only opens public sites. A page in the workspace opens by its path, with no server, such as url "page.html". ${start}`);

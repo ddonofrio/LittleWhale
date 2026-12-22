@@ -139,7 +139,7 @@ test("Mini Coder tries a project that needs its own server: a checker starts it,
     [CHECKER]: [
       call("browser_navigate", { url }),
       // Python from the system: a sandboxed command cannot read a program installed in the user's home.
-      call("bash", { description: "Start the server", command: `/usr/bin/python3 -m http.server ${port} --bind 127.0.0.1 > server.log 2>&1 & sleep 5; cat server.log` }),
+      call("bash", { description: "Start the server", command: `/usr/bin/python3 -m http.server ${port} --bind 127.0.0.1 > $TMPDIR/server.log 2>&1 & sleep 5; cat $TMPDIR/server.log` }),
       call("browser_navigate", { url }),
       say("Result: PASS"),
       call("browser_navigate", { url: `http://localhost:${guessed}/` }),

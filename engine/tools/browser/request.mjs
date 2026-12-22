@@ -343,7 +343,7 @@ export function noServerHint(url) {
 
 /** Ends the refusal of an address of this computer when no server of the run is up: how a project that needs one is
  *  opened. The command shows the server's log, where it says its address or why it failed. LittleWhale's own. */
-export const SERVER_HINT = 'A project that needs its own server opens at its address once it runs: start it with bash, the command ending in "> server.log 2>&1 & sleep 5; cat server.log".';
+export const SERVER_HINT = 'A project that needs its own server opens at its address once it runs: start it with bash, the command ending in "> $TMPDIR/server.log 2>&1 & sleep 5; cat $TMPDIR/server.log", which keeps its log out of the project.';
 
 /**
  * Said in the refusal of an address of this computer when the run's own servers are up at other addresses, so that an
