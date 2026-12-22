@@ -29,18 +29,18 @@ function listOf(value) {
 }
 const titles = (tasks) => listOf(tasks).map((task) => (typeof task === "string" ? task : (task?.title ?? task?.detail ?? ""))).join("; ");
 
+/** The tasks that were not taken because they were only the agent's answer. */
+const onlyAnswers = ({ answers }) => (listOf(answers).length ? [`Not taken, as only the answer: ${titles(answers)}`] : []);
+
 /** The lines of one decision; `told` when the message it gave the agent is shown whole beside it. */
 function linesOf({ tool, args }, told) {
   switch (tool) {
     case "set_goal": return [`Goal: ${args.goal}`];
-    case "write_tasks": return [`Wrote ${count(listOf(args.tasks).length, "task")}: ${titles(args.tasks)}`];
-    case "add_tasks": return [`Added ${count(listOf(args.tasks).length, "task")}: ${titles(args.tasks)}`];
+    case "write_tasks": return [`Wrote ${count(listOf(args.tasks).length, "task")}: ${titles(args.tasks)}`, ...(listOf(args.finished).length ? [`Finished before: ${titles(args.finished)}`] : []), ...onlyAnswers(args)];
+    case "add_tasks": return [`Added ${count(listOf(args.tasks).length, "task")}: ${titles(args.tasks)}`, ...onlyAnswers(args)];
     case "mark_task": return [`Task ${args.task} is ${args.status}${args.outcome ? `: ${args.outcome}` : ""}`];
     case "message_agent": return told ? [] : [`Message to the agent: ${args.line}`];
-    case "finish_review": {
-      const when = [args.after_calls && count(Number(args.after_calls), "call"), args.after_minutes && count(Number(args.after_minutes), "minute")].filter(Boolean);
-      return [when.length ? `Looks again after ${when.join(" or ")}` : "", args.note ? `Note to itself: ${args.note}` : ""].filter(Boolean);
-    }
+    case "finish_review": return [args.after_minutes ? `Looks again after ${count(Number(args.after_minutes), "minute")}` : "", args.note ? `Note to itself: ${args.note}` : ""].filter(Boolean);
     case "split_work": {
       const parts = listOf(args.parts);
       return [`Stopped the agent, to be split into ${count(parts.length, "part")}: ${args.why}`, ...parts.map((part, index) => `Part ${index + 1}: ${typeof part === "string" ? part : JSON.stringify(part)}`)];

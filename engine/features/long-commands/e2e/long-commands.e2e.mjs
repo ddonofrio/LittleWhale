@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { call, calls, covers, hang, harness, say, systemText, test, toolNames, toolResults } from "../../../testing/index.mjs";
-import { testClock, withClock } from "../../date-time/e2e/clock.mjs";
-import { goOn, isPlanner, plan, routesOf } from "../../smart-planner/e2e/scripts.mjs";
+import { withClock } from "../../date-time/e2e/clock.mjs";
+import { isPlanner, onClock, plan, routesOf } from "../../smart-planner/e2e/scripts.mjs";
 import chronometer from "../../task-chronometer/feature.mjs";
 import feature from "../feature.mjs";
 
@@ -289,16 +289,18 @@ test("with as many commands in the background as the harness allows, one more is
 
 test("each look is a step: the planner reviews the agent between two, and the chronometer tells the time in one", POSIX, async (t) => {
   covers(t, "long-commands#each-look-a-step");
-  const clock = await testClock(t, "2040-01-01T00:00:00Z"); // the task starts by the real clock, long before
-  const agent = [bash("sleep 60", { timeoutMs: 10_000 }), wait({ timeout_ms: 10_000 }), wait({ timeout_ms: 10_000 }), stop(), call("task_done", { outcome: "It hangs." }), say("It hangs.")];
+  const clock = await onClock(t);
+  /** A step that depends on its request, answered at a time. */
+  const at = (time, step) => (request) => clock.at(time, step(request));
+  const agent = [bash("sleep 60", { timeoutMs: 10_000 }), at("10:10", wait({ timeout_ms: 10_000 })), at("10:30", wait({ timeout_ms: 10_000 })), stop(), call("task_done", { outcome: "It hangs." }), say("It hangs.")];
   const h = await open(t, [], {
-    features: ["smart-planner", withClock(chronometer, clock.path)],
-    more: { "smart-planner": { smartPlanner: true, firstReviewStep: 1, reviewAfterCalls: 1 }, "task-chronometer": { taskChronometer: true, chronometerMinutes: 5 } },
-    routes: routesOf({ agent: { lead: agent }, planner: { lead: [plan(["Run it"], { calls: 1 }), goOn(1), goOn(1), goOn(1), goOn(1)] } }),
+    features: [clock.mount, withClock(chronometer, clock.path)],
+    more: { "smart-planner": { smartPlanner: true, plannerStartsAfterMinutes: 0 }, "task-chronometer": { taskChronometer: true, chronometerMinutes: 5 } },
+    routes: routesOf({ agent: { lead: agent }, planner: { lead: [plan(["Run it"])] } }),
   });
   const answer = await h.send("Run it.");
   assert.equal(answer.text, "It hangs.", JSON.stringify(answer));
   const turns = h.requests().map((request) => (isPlanner(request) ? "planner" : "agent")).join(" ");
-  assert.match(turns, /^agent planner agent planner agent planner agent/, "its planner looks after every look");
+  assert.match(turns, /^agent planner agent planner agent planner agent/, "its planner looks between two looks when its minutes are due");
   assert.match(texts(h.requests().findLast((request) => !isPlanner(request))).join("\n"), /The command is still running[\s\S]*You have been working on your current task for \d+ minutes/);
 });

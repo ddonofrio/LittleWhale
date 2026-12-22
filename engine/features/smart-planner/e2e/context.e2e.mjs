@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { covers, fail, hang, overflow, test } from "../../../testing/index.mjs";
 import { contextOptions, CORE, recordsOf, smallAgent } from "../../compaction-strategy/e2e/helpers.mjs";
-import { call, done, goOn, lastText, letThrough, ownRequests, plan, plannerRequests, records, reviewIn, say, supervise, toolResults, wholeText, work } from "./scripts.mjs";
+import { call, done, goOn, lastText, letThrough, onClock, ownRequests, plan, plannerRequests, records, reviewIn, say, supervise, toolResults, wholeText, work } from "./scripts.mjs";
 
 const COMPACTING = [...CORE, "checkpoint-reset", "rolling-drop", "compaction-limits-and-refusals"];
 const compacting = (own = {}) => ({ features: COMPACTING, options: { ...contextOptions({ "compaction-strategy": { compactionStrategy: "checkpoint" } }, COMPACTING), ...own } });
@@ -92,11 +92,12 @@ test("a request the provider found too long is sent again with the agent told wh
 
 test("a chat longer than the planner's window reaches it without its oldest messages", async (t) => {
   covers(t, "smart-planner#planner-fits-window", "smart-planner.plannerWindowTokens:min", "smart-planner.plannerResultChars:max", "smart-planner.plannerReplyTokens:min");
+  const { mount, at } = await onClock(t);
   const h = await supervise(t, {
     options: { plannerWindowTokens: 8000, plannerReplyTokens: 1000, plannerResultChars: 100_000 },
-    lead: [work("a"), ...["one", "two", "three", "four", "five", "six"].map((name) => heavy(name, 8000)), done("made"), say("Made.")],
-    planner: [plan(["One"], { calls: 6 }), goOn()],
-  });
+    lead: [work("a"), ...["one", "two", "three", "four", "five"].map((name) => heavy(name, 8000)), at("10:10", heavy("six", 8000)), done("made"), say("Made.")],
+    planner: [plan(["One"]), goOn()],
+  }, { mount });
   await h.send("Make it all.");
   const review = plannerRequests(h)[1];
   const text = reviewIn(review);
@@ -111,11 +112,12 @@ test("a chat longer than the planner's window reaches it without its oldest mess
 
 test("a prompt the provider finds too long is sent again with half the chat", async (t) => {
   covers(t, "smart-planner#planner-fits-window");
-  const h = await supervise(t, { lead: [work("a"), heavy("one", 4000), heavy("two", 4000), done("made"), say("Made.")], planner: [plan(["One"], { calls: 2 }), overflow(), goOn()] });
+  const { mount, at } = await onClock(t);
+  const h = await supervise(t, { lead: [work("a"), heavy("one", 4000), at("10:10", heavy("two", 4000)), done("made"), say("Made.")], planner: [plan(["One"]), overflow(), goOn()] }, { mount });
   await h.send("Make it.");
   const [, long, short] = plannerRequests(h);
   assert.ok(reviewIn(short).length <= reviewIn(long).length);
-  assert.deepEqual(records(h, "review").map((record) => [record.why, record.error, record.requests]), [["planning", null, 1], ["calls", null, 2], ["delivery", null, 1]]);
+  assert.deepEqual(records(h, "review").map((record) => [record.why, record.error, record.requests]), [["start", null, 1], ["minutes", null, 2], ["delivery", null, 1]]);
 });
 
 test("a session continued in a new node finds its goal, its tasks, and the current one", async (t) => {

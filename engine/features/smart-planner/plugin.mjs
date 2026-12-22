@@ -1,5 +1,7 @@
 // The smart-planner feature's Cordis plugin, at the root of a node, so it sees the lead and every agent launched
-// under it. It keeps the plan tree (tree.mjs) and, beside each supervised agent, a planner (planner.mjs):
+// under it. It keeps the plan tree (tree.mjs) and, beside each supervised agent that has worked long enough for one, a
+// planner (planner.mjs). Until it starts, the agent works as one without a planner, and only its place in the tree and
+// what it leaves are kept. Once it has:
 // - before a step (`agent/pre-step`, after the rest of the chain) it calls the planner when a review is due, or gives
 //   the agent its orientation after a compaction; the agent waits, and what it is told enters last;
 // - after a tool call (`tools/post-execute`) it counts it, and, for a launch, gives the parent what the subagent left;
@@ -14,6 +16,7 @@
 import { importDsh } from "../../runtime/dsh.mjs";
 import { roleOf, textOf } from "../compaction-strategy/surface.mjs";
 import { createClock } from "../date-time/clock.mjs";
+import { placeIn } from "../environment-context/texts.mjs";
 import { resultText, withNotice } from "../nudges/notices.mjs";
 import { agentOptions } from "../token-budget/agents.mjs";
 import { askedText, entryText, isAsking } from "./chat.mjs";
@@ -21,7 +24,7 @@ import { decide } from "./decisions.mjs";
 import { TASK_TOOLS } from "./feature.mjs";
 import { createPlanner, tokensOf } from "./planner.mjs";
 import { COMPACTION_HAPPENED, deliveryHappened, HAPPENED, parentOf, requestHappened, requestsText, reviewText, SPLIT_ASKED, systemText, toolsOf } from "./planner-texts.mjs";
-import { answerJudged, asksIn, gateOf, minutesOf, oneLine, plannerComes, reviewDue, startsWork } from "./rules.mjs";
+import { asksIn, gateOf, minutesOf, nextLook, oneLine, plannerStarts, reviewDue, startsWork } from "./rules.mjs";
 import {
   askText, currentText, cutText, firmText, helpText, leftText, orientationText, reasonText, refusedText, reviewLine, sentBackText, SOURCE, splitText, taskLine, taskOf, TOOL_ANSWERS, withLeft,
 } from "./texts.mjs";
@@ -50,6 +53,9 @@ const REQUEST_CHARS = 12_000;
 
 /** The events that add a message to an agent's chat. */
 const MESSAGE_EVENTS = new Set(["user/message", "assistant/message", "tool/result"]);
+
+/** The type of the records that say how long a provider was away (offline-wait). */
+const OFFLINE = "plugin:littlewhale/offline-wait";
 
 /** Whether an event only replaces what is in the agent's context, as a compaction does. */
 const replaces = (event) => event?.surfaceOp && typeof event.surfaceOp === "object" && event.surfaceOp.op === "replace";
@@ -139,17 +145,21 @@ export async function apply(ctx, config) {
     memory = {
       key: keyOf(agent),
       turn: null,
-      /** Its step of the work in hand, from 1. Of a session continued with a plan, one its planner has come in by. */
+      /** Its step of the work in hand, from 1. */
       step: 0,
-      /** When the work in hand was asked for; of a session continued, when the node opened again. */
-      workSince: clock.now(),
       /**
-       * In the work in hand: whether it ran a tool; whether it has gone far enough for its steps to be reviewed; and
-       * whether it has a planner, which an answer judged before that starts too.
+       * When the work in hand was asked for, moved on by the time nobody worked on it: between a turn that was stopped
+       * and the next, and while the provider was away. Of a session continued, when the node opened again.
        */
+      workSince: clock.now(),
+      /** When its last turn ended, until the next one starts. */
+      stoppedAt: null,
+      /** In the work in hand: whether it ran a tool, whether its planner has started, and whether that has looked at it. */
       worked: false,
-      watched: isPlanned(nodeOf(agent)),
-      comes: isPlanned(nodeOf(agent)),
+      planned: isPlanned(nodeOf(agent)),
+      looked: isPlanned(nodeOf(agent)),
+      /** What it is told about where it works. */
+      place: "",
       /** Whether it ran a tool in this turn, and whether its last reply was cut by the output limit. */
       acted: false,
       cut: false,
@@ -182,7 +192,10 @@ export async function apply(ctx, config) {
       running: Promise.resolve(),
     };
     memories.set(id, memory);
-    for (const item of agent.session.deriveMessages()) remember(memory, item);
+    for (const item of agent.session.deriveMessages()) {
+      memory.place = placeIn(item) ?? memory.place;
+      remember(memory, item);
+    }
     memory.task = currentTask(nodeOf(agent))?.id ?? null;
     return memory;
   }
@@ -204,10 +217,33 @@ export async function apply(ctx, config) {
     }
   }
 
-  /** The names of the tools an agent works with, its task tools aside: those its latest request offered. */
-  const toolsOfAgent = (agent) => (agent.session.requestHeader()?.tools ?? []).map((tool) => tool.name).filter((tool) => !TASK_TOOLS.includes(tool));
+  /** The tools an agent works with, its task tools aside: those its latest request offered. */
+  const toolsOfAgent = (agent) => (agent.session.requestHeader()?.tools ?? []).filter((tool) => !TASK_TOOLS.includes(tool.name));
+
+  /** Time nobody worked: neither an agent's work nor the time since its last review has grown by it. */
+  function leaveOut(memory, ms) {
+    const now = clock.now();
+    memory.workSince = Math.min(now, memory.workSince + ms);
+    memory.since = Math.min(now, memory.since + ms);
+  }
+
+  /** The time a provider was away from an agent, which is not its work, nor that of the agents that wait for it. */
+  function leaveOutWait(session, ms) {
+    for (let id = session; id; ) {
+      const memory = memories.get(id);
+      if (memory) leaveOut(memory, ms);
+      const agent = inBackground.has(id) ? null : ctx.agents.get(id);
+      id = agent ? parentSession(agent) : null;
+    }
+  }
 
   const nodeOf = (agent) => treeOf(agent).tree.agents[keyOf(agent)] ?? null;
+
+  /** The task an agent's planner has it on. Before that has started, a plan there is belongs to earlier work. */
+  const taskNow = (agent) => (supervised(agent) && memories.get(String(agent.session.id))?.planned ? currentTask(nodeOf(agent)) : null);
+
+  /** Set when an agent's planner looks again. */
+  const lookAgain = (agent, { named = null, idle = false } = {}) => change(agent, [{ op: "review", minutes: nextLook({ named, idle, last: nodeOf(agent).review.minutes }, options) }]);
 
   /** Apply operations to an agent's plan, record them, and follow what they change for the agent. */
   function change(agent, ops) {
@@ -246,7 +282,7 @@ export async function apply(ctx, config) {
     if (known) return known;
     const parent = parentSession(agent) === null ? null : ctx.agents.get(parentSession(agent));
     const above = parent ? nodeOf(parent) : null;
-    const serving = currentTask(above);
+    const serving = above && taskNow(parent);
     const instance = ctx.get("littlewhaleAgents")?.instanceOf(agent);
     return change(agent, [{ op: "open", name: instance?.name ?? "the agent", parent: above?.agent ?? (parent ? keyOf(parent) : null), serves: serving ? { agent: above.agent, task: serving.id } : null }]);
   }
@@ -268,7 +304,6 @@ export async function apply(ctx, config) {
       const entry = treeOf(agent);
       const node = nodeOf(agent);
       memory.reviews += 1;
-      memory.comes = true;
       const number = memory.reviews;
       note(agent, { kind: "reviewing", review: kind, why, activity: `Planner reviewing ${node.name}` });
       const started = Date.now();
@@ -279,8 +314,8 @@ export async function apply(ctx, config) {
       const result = await ask({
         agent,
         name: node.name,
-        system: systemText(kind, { name: node.name, parent: parentOf(node, entry.tree) }),
-        text: reviewText({ tree: entry.tree, node, calls: memory.taskCalls, now: clock.now(), happened, requestChars: Math.min(REQUEST_CHARS, options.plannerWindowTokens), agentTools: toolsOfAgent(agent) }),
+        system: systemText(kind, { name: node.name, parent: parentOf(node, entry.tree), tools: toolsOfAgent(agent), place: memory.place }),
+        text: reviewText({ tree: entry.tree, node, calls: memory.taskCalls, now: clock.now(), happened, requestChars: Math.min(REQUEST_CHARS, options.plannerWindowTokens) }),
         chat: [...memory.chat, ...entering.map(entryOf).filter(Boolean)],
         forgotten: memory.forgotten,
         tools,
@@ -351,8 +386,10 @@ export async function apply(ctx, config) {
   async function beforeStep(agent, due, entering, signal) {
     const memory = memoryOf(agent);
     const node = nodeOf(agent);
-    const numbers = { calls: memory.calls, minutes: minutesOf(clock.now() - memory.since), taskCalls: memory.taskCalls, corrections: memory.corrections };
+    const numbers = { minutes: minutesOf(clock.now() - (due.why === "start" ? memory.workSince : memory.since)), taskCalls: memory.taskCalls, corrections: memory.corrections };
     const happened = `${HAPPENED[due.why](numbers)}${due.split ? ` ${node.parent === null ? SPLIT_ASKED.root : SPLIT_ASKED.child}` : ""}`;
+    const planOf = () => JSON.stringify([nodeOf(agent).goal, nodeOf(agent).tasks]);
+    const before = planOf();
     const result = await reviewOf(agent, { kind: "step", why: due.why, happened, entering, signal });
     const tell = () => {
       const text = tellingAfter(agent, result.says);
@@ -366,21 +403,19 @@ export async function apply(ctx, config) {
       // What it had said to the agent before it failed holds: nothing says it again.
       return result.says.length ? tell() : null;
     }
-    Object.assign(memory, { calls: 0, since: clock.now(), spoke: false, failures: 0, ...(due.split ? { splitCalls: 0, corrections: 0 } : {}) });
+    Object.assign(memory, { looked: true, calls: 0, since: clock.now(), spoke: false, failures: 0, ...(due.split ? { splitCalls: 0, corrections: 0 } : {}) });
     if (result.end?.how === "split") {
       split(agent, result.end);
       return null;
     }
-    // A planner that did not say when it looks again leaves it to the options, not to what it said the time before.
-    if (!result.end) change(agent, [{ op: "review", afterCalls: null, afterMinutes: null }]);
+    lookAgain(agent, { named: result.end?.minutes, idle: !result.says.length && planOf() === before });
     return tell();
   }
 
   /** What an agent whose context was cut is told, its planner's words in it unless the planner failed. */
   async function orient(agent, entering, signal) {
     const memory = memoryOf(agent);
-    const comes = memory.comes;
-    const result = !comes ? { end: null, error: "it has not come in yet" } : await reviewOf(agent, { kind: "compaction", why: "compaction", happened: COMPACTION_HAPPENED, entering, signal });
+    const result = await reviewOf(agent, { kind: "compaction", why: "compaction", happened: COMPACTION_HAPPENED, entering, signal });
     memory.compacted = false;
     const node = nodeOf(agent);
     // What it was asked is given again only when the compaction took it: the strategy may have kept it.
@@ -408,19 +443,21 @@ export async function apply(ctx, config) {
   async function onStep(agent, turn, entering, signal) {
     open(agent);
     const memory = memoryOf(agent);
-    if (memory.turn !== turn) Object.assign(memory, memory.goesOn ? { turn, goesOn: false } : { turn, acted: false, held: 0 });
-    const planned = isPlanned(nodeOf(agent));
+    if (memory.turn !== turn) {
+      if (memory.stoppedAt !== null) leaveOut(memory, clock.now() - memory.stoppedAt);
+      Object.assign(memory, { turn, stoppedAt: null }, memory.goesOn ? { goesOn: false } : { acted: false, held: 0 });
+    }
     const asked = entering.filter(isAsking).map(askedText).filter(Boolean);
     if (asked.length) {
-      if (startsWork(nodeOf(agent))) Object.assign(memory, { step: 0, workSince: clock.now(), worked: false, watched: false, comes: false });
+      if (startsWork(nodeOf(agent))) Object.assign(memory, { step: 0, workSince: clock.now(), worked: false, planned: false, looked: false, compacted: false });
       change(agent, asked.map((text) => ({ op: "request", text })));
-      if (planned) memory.spoke = true;
+      if (memory.looked) memory.spoke = true;
     }
     memory.step += 1;
-    if (plannerComes({ step: memory.step, worked: clock.now() - memory.workSince }, options)) Object.assign(memory, { watched: true, comes: true });
+    memory.planned ||= plannerStarts(clock.now() - memory.workSince, options);
+    if (!memory.planned) return null;
     if (memory.compacted) return orient(agent, entering, signal);
-    if (!memory.watched) return null;
-    const work = { calls: memory.calls, since: memory.since, taskCalls: memory.splitCalls, corrections: memory.corrections, spoke: memory.spoke, failures: memory.failures };
+    const work = { looked: memory.looked, calls: memory.calls, since: memory.since, taskCalls: memory.splitCalls, corrections: memory.corrections, spoke: memory.spoke, failures: memory.failures };
     const due = reviewDue({ node: nodeOf(agent), work, now: clock.now(), options });
     return due ? beforeStep(agent, due, entering, signal) : null;
   }
@@ -454,14 +491,19 @@ export async function apply(ctx, config) {
   );
 
   ctx.on("session/event", (session, event) => {
+    if (event?.type === OFFLINE && event.data?.waitedMs) leaveOutWait(String(session.id), event.data.waitedMs);
     const memory = memories.get(String(session.id));
     if (!memory) return;
-    if (event?.type === "plugin:littlewhale/compaction-strategy" && event.data?.changed) memory.compacted = true;
-    if (!MESSAGE_EVENTS.has(event?.type) || replaces(event)) return;
+    // An agent whose planner has not started goes on after a compaction as any other does.
+    if (event?.type === "plugin:littlewhale/compaction-strategy" && event.data?.changed) memory.compacted = memory.planned;
     try {
-      remember(memory, session.deriveEventMessage(event));
+      if (event?.type === "turn/end") memory.stoppedAt = clock.now();
+      if (!MESSAGE_EVENTS.has(event?.type) || replaces(event)) return;
+      const item = session.deriveEventMessage(event);
+      memory.place = placeIn(item) ?? memory.place;
+      remember(memory, item);
     } catch (error) {
-      warn("could not read a message", error);
+      warn(`could not follow ${event.type}`, error);
     }
   });
 
@@ -573,7 +615,7 @@ export async function apply(ctx, config) {
     if (!memory.cut && last?.content.some((block) => block.type === "tool-call")) return;
     const text = last ? textOf(last) : "";
     const count = openTasks(node).length;
-    const gate = gateOf({ judged: answerJudged({ comes: memory.comes, parent: node.parent }), worked: memory.worked, acted: memory.acted, open: count, refusals: memory.refusals, held: memory.held, cut: memory.cut, asks: asksIn(text) }, options);
+    const gate = gateOf({ planned: memory.planned, worked: memory.worked, acted: memory.acted, open: count, refusals: memory.refusals, held: memory.held, cut: memory.cut, asks: asksIn(text) }, options);
     // An answer nobody judges. Of an agent that only talked nothing is recorded but that this piece of work has ended.
     const asIs = () => {
       if (memory.acted || leftText(node)) deliver(agent, { how: "as-is", text });
@@ -595,6 +637,7 @@ export async function apply(ctx, config) {
     if (result.end.how === "split") return split(agent, result.end, { answering: true });
     if (result.end.how === "back") {
       memory.corrections += 1;
+      lookAgain(agent);
       const back = nodeOf(agent);
       notice("info", `The planner of ${node.name} sent it back (review ${memory.reviews}, ${openTasks(back).length} tasks open): ${result.end.message}`);
       return hold(agent, "planner", sentBackText(result.end.message, back));
@@ -629,7 +672,7 @@ export async function apply(ctx, config) {
     const memory = memoryOf(agent);
     const node = nodeOf(agent);
     const task = currentTask(node);
-    if (!task || !memory.comes) return TOOL_ANSWERS.none;
+    if (!task || !memory.planned) return TOOL_ANSWERS.nothingToAsk;
     const result = await reviewOf(agent, { kind, why: kind, happened: requestHappened[kind](given), signal });
     const told = (text) => {
       memory.told = tellingOf(nodeOf(agent));
@@ -638,6 +681,7 @@ export async function apply(ctx, config) {
     if (result.error) return told(TOOL_ANSWERS.unanswered(nodeOf(agent)));
     if (result.end.how === "refused") {
       memory.corrections += 1;
+      lookAgain(agent);
       return told(TOOL_ANSWERS.refused(result.end.why, nodeOf(agent)));
     }
     if (kind === "change") return told(TOOL_ANSWERS.changed(nodeOf(agent)));
@@ -649,8 +693,8 @@ export async function apply(ctx, config) {
     const memory = memoryOf(agent);
     const node = nodeOf(agent);
     const task = currentTask(node);
-    if (!memory.comes) return TOOL_ANSWERS.none;
-    if (!task) return node?.tasks.length ? TOOL_ANSWERS.finished(node) : TOOL_ANSWERS.none;
+    if (!memory.planned || !node.tasks.length) return TOOL_ANSWERS.nothingToReport(node);
+    if (!task) return TOOL_ANSWERS.finished(node);
     const line = oneLine(outcome);
     const after = change(agent, [{ op: "mark", task: task.id, status, outcome: line }]);
     memory.told = tellingOf(after);
@@ -660,12 +704,12 @@ export async function apply(ctx, config) {
 
   ctx.provide("littlewhaleSmartPlanner", {
     /**
-     * The task an agent is on, or null when it has none or no planner.
+     * The task an agent is on, or null when it has none, or no planner at work.
      * @param {object} agent
      * @returns {{ id: number, title: string, startedAt: number } | null}
      */
     currentTask(agent) {
-      const task = supervised(agent) && memoryOf(agent).comes ? currentTask(nodeOf(agent)) : null;
+      const task = taskNow(agent);
       return task && { id: task.id, title: task.title, startedAt: task.startedAt };
     },
     /** The agent's own tools, each resolving with what the agent reads (tools-plugin.mjs). */
@@ -676,7 +720,8 @@ export async function apply(ctx, config) {
       async leave_pending(agent, { item, blocks_task: blocks }) {
         const node = change(agent, [{ op: "leave", text: item }]);
         note(agent, { kind: "left", item, blocks, text: `${node.name} leaves for ${node.parent === null ? "the user" : "its parent"}: ${item}` });
-        return blocks && currentTask(node) && memoryOf(agent).comes ? end(agent, "blocked", item, "Left") : TOOL_ANSWERS.noted(node);
+        const task = taskNow(agent);
+        return blocks && task ? end(agent, "blocked", item, "Left") : TOOL_ANSWERS.noted(node, task);
       },
     },
   });

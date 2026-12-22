@@ -7,17 +7,17 @@
 | Proposed for Plan Keeper | Smart Planner |
 |---|---|
 | A plan ledger outside the conversation, with a step's criteria and evidence | One plan tree for the run, a node for each agent under the task it was launched for; a task has a status and an outcome, and no criteria: the agent is believed |
-| A Planner that writes the plan once a turn passes a number of steps, from the user's messages | A planner for each agent, the subagents included, called from its first steps on, that reads the agent's whole chat and rewrites the goal and tasks as the work shows them |
+| A Planner that writes the plan once a turn passes a number of steps, from the user's messages | A planner for each agent, the subagents included, that starts once the agent has worked some minutes, reads the agent's whole chat, and rewrites the goal and tasks as the work shows them |
 | The current step recited in every request | The current task told when it changes, after a compaction, and when an answer is held |
 | A pinned block that every compaction keeps | An orientation written after each compaction: the goal, what is done, the current task, and what the planner adds |
 | A turn-end gate with a cap | A gate on every final answer, the subagents' too: by rule first, then by the planner. Its cap counts only answers with no work between them |
-| A drift check every so many calls, with a Plan Watcher | The planner's own reviews, at the cadence it chooses within bounds, with a question or a firm message to the agent |
+| A drift check every so many calls, with a Plan Watcher | The planner's own reviews, by time, ever later while they find nothing to change, with a question or a firm message to the agent |
 | Revisions the user may approve | The agent asks, the planner judges, and the user is not asked |
 | A step marked blocked at the cap | `leave_pending`: what an agent cannot resolve goes to its parent, and it works on |
 
 Beside it, the [Task Chronometer](../engine/features/task-chronometer/README.md) tells an agent how long it has been on its current task, which this proposal did not foresee.
 
-It settles [open points](#open-points) 6 to 8 and 10 for planning: a plan of its own rather than a larger `todo_write`, a planner from the first steps, drift judged by the planner, and a node of the tree for each subagent.
+It settles [open points](#open-points) 6 to 8 and 10 for planning: a plan of its own rather than a larger `todo_write`, a planner once the work has taken some minutes, drift judged by the planner, and a node of the tree for each subagent.
 
 ## Summary
 

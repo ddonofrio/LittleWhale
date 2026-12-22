@@ -32,6 +32,15 @@ test("tasks written again keep the ended ones, their numbers, and the time of th
   assert.equal(currentTask(tree.agents.a).startedAt, 3);
 });
 
+test("what was finished before there was a plan is in it as done, and the first task left is the current one", () => {
+  const finished = [{ title: "Dig", outcome: "dug" }];
+  const tree = after(open, { ...tasks("Walls", "Roof"), finished });
+  assert.deepEqual(shown(tree), ["1 Dig done", "2 Walls current", "3 Roof pending"]);
+  assert.equal(tree.agents.a.tasks[0].outcome, "dug");
+  assert.deepEqual(shown(applyOp(tree, { ...tasks("Roof"), finished: [{ title: "walls", outcome: "four" }, ...finished], agent: "a", at: 9 })), ["1 Dig done", "2 Walls done", "3 Roof current"]);
+  assert.deepEqual(shown(after(open, { op: "tasks", tasks: [], finished })), ["1 Dig done"]);
+});
+
 test("tasks written again with another first make that one current", () => {
   const tree = after(open, tasks("One", "Two"), tasks("Zero", "One"));
   assert.deepEqual(shown(tree), ["3 Zero current", "1 One pending"]);

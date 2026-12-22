@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { problemsOfFeature } from "../../definition/options.mjs";
 import feature, { PLUGIN } from "./feature.mjs";
-import { commandsText, DSH_APPROVAL_ASK, DSH_APPROVAL_NONE, environmentDetails, kiloEnvironmentText, LITTLEWHALE_APPROVAL_ASK, LITTLEWHALE_APPROVAL_NONE, LITTLEWHALE_NOTHING_ASKS, referencesText, resolveReferences, runtimeContexts } from "./texts.mjs";
+import { commandsText, DSH_APPROVAL_ASK, DSH_APPROVAL_NONE, environmentDetails, kiloEnvironmentText, LITTLEWHALE_APPROVAL_ASK, LITTLEWHALE_APPROVAL_NONE, LITTLEWHALE_NOTHING_ASKS, placeIn, referencesText, resolveReferences, runtimeContexts } from "./texts.mjs";
 
 test("the environment-context feature is a sound declaration", () => {
   assert.deepEqual(problemsOfFeature(feature), []);
@@ -52,6 +52,14 @@ test("runtime contexts are DeepSeek Harness's under its style and LittleWhale's 
   assert.equal(texts({ style: "littlewhale", approver: "nobody", approvals: false })[2], LITTLEWHALE_APPROVAL_NONE);
   assert.equal(texts({ style: "littlewhale", approver: "nothing-asks", approvals: true })[2], LITTLEWHALE_NOTHING_ASKS);
   assert.deepEqual(runtimeContexts({ style: "unsloth", folder: "/env", approver: "user", approvals: true, commands: NO_SHELL }).map((context) => context.order), [110, 112, 115]);
+});
+
+test("what an agent was told of its place is read back from the runtime context's own parts", () => {
+  const sections = [{ name: "working-directory", text: "Current working directory: /env." }, ...runtimeContexts({ style: "unsloth", folder: "/env", approver: "nobody", approvals: false, commands: NO_SHELL }).filter((context) => context.text)];
+  assert.equal(placeIn({ source: { kind: "runtime-context", form: "snapshot", sections } }), `Environment folder: "/env". Read and write files only inside it.\n${LITTLEWHALE_APPROVAL_NONE}`);
+  assert.equal(placeIn({ source: { kind: "runtime-context" } }), "");
+  assert.equal(placeIn({ source: { kind: "user" } }), null);
+  assert.equal(placeIn(undefined), null);
 });
 
 test("what an agent reads of its commands follows the sandbox and the network they have", () => {

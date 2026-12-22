@@ -1,13 +1,13 @@
 // An agent and its planner through a whole job: the plan written as the work starts, the tasks told one at a time,
 // and the agent's own tools for ending, dropping, changing, and leaving a task.
 import assert from "node:assert/strict";
-import { covers, test } from "../../../testing/index.mjs";
-import { call, done, isPlanner, lastText, letThrough, ownRequests, plan, plannerRequests, records, reviewIn, say, supervise, toolNames, toolResults, work } from "./scripts.mjs";
+import { covers, systemText, test } from "../../../testing/index.mjs";
+import { call, done, goOn, isPlanner, lastText, letThrough, onClock, ownRequests, plan, plannerRequests, records, reviewIn, say, supervise, toolNames, toolResults, work } from "./scripts.mjs";
 
 const SIX = ["One", "Two", "Three", "Four", "Five", "Six"];
 
 test("an agent with six tasks is told them one at a time, and delivers when none is left", async (t) => {
-  covers(t, "smart-planner.smartPlanner:on", "smart-planner#task-by-task", "smart-planner#nothing-planned-first", "smart-planner#recorded", "tool.task_done:valid", "smart-planner.reviewEveryStepUntilPlanned:on");
+  covers(t, "smart-planner.smartPlanner:on", "smart-planner#task-by-task", "smart-planner#nothing-planned-first", "smart-planner#recorded", "tool.task_done:valid");
   const h = await supervise(t, { lead: [work("first"), ...SIX.map((title) => done(`${title} is made`)), say("All six are made.")], planner: [plan(SIX), letThrough()] });
   const answer = await h.send("Make six things.");
   assert.deepEqual([answer.reason, answer.text], ["completed", "All six are made."]);
@@ -31,8 +31,8 @@ test("an agent with six tasks is told them one at a time, and delivers when none
   assert.match(records(h, "task")[0].text, /^lead: task 1 done, "One": One is made \(0 calls\)\. Now on task 2, "Two"\.$/);
   assert.deepEqual([...new Set(records(h).filter((record) => !record.text).map((record) => record.kind))].sort(), ["plan", "reviewing"], "the lines of the log are all that hold a text");
   const reviews = records(h, "review");
-  assert.deepEqual(reviews.map((record) => [record.review, record.why, record.error]), [["step", "planning", null], ["delivery", "delivery", null]]);
-  assert.match(reviews[0].text, /^Planner of lead, review 1 \(every step until there is a plan\): goal: The work is done\. \| wrote 6 tasks: One; Two; Three; Four; Five; Six \| looks again after 30 calls or 30 minutes\. Read 3 messages, about \d+ of \d+ tokens; 1 request, \d+ in, \d+ out, [\d.]+ s\.$/);
+  assert.deepEqual(reviews.map((record) => [record.review, record.why, record.error]), [["step", "start", null], ["delivery", "delivery", null]]);
+  assert.match(reviews[0].text, /^Planner of lead, review 1 \(the work has grown long enough to plan\): goal: The work is done\. \| wrote 6 tasks: One; Two; Three; Four; Five; Six \| looks again when it is due\. Read 3 messages, about \d+ of \d+ tokens; 1 request, \d+ in, \d+ out, [\d.]+ s\.$/);
   assert.equal(reviews[1].overhead.reviews, 2);
   assert.deepEqual(records(h, "delivery").map((record) => record.how), ["reviewed"]);
   assert.deepEqual(h.sessionEvents().findLast((event) => event.type === "todo/write").data.todos.map((todo) => todo.status), SIX.map(() => "completed"), "the trace's plan shows it");
@@ -91,16 +91,15 @@ test("what the lead leaves reaches the user after its answer, and a task it bloc
 });
 
 test("before there is a task, the task tools say to go on with the work", async (t) => {
-  covers(t, "tool.task_done:no-task", "tool.task_cancel_request:no-task", "tool.task_change_request:no-task", "tool.leave_pending:no-task", "smart-planner.reviewEveryStepUntilPlanned:off");
-  const none = "There is no task list yet. Go on with the work you were given.";
+  covers(t, "tool.task_done:no-task", "tool.task_cancel_request:no-task", "tool.task_change_request:no-task", "tool.leave_pending:no-task");
+  const ask = "There is no task list yet: how you do the work you were given is yours to decide. Go on with it.";
   const h = await supervise(t, {
-    options: { reviewEveryStepUntilPlanned: false },
+    options: { plannerStartsAfterMinutes: 5 },
     lead: [done("x"), call("task_cancel_request", { reason: "x" }), call("task_change_request", { change: "x", reason: "y" }), call("leave_pending", { item: "a key", blocks_task: true }), say("Done.")],
-    planner: [letThrough()],
   });
   assert.equal((await h.send("Go.")).text, "Done.\n\nWaiting for you:\n- a key");
-  assert.deepEqual(toolResults(ownRequests(h).at(-1)).map((result) => result.text), [none, none, none, "Noted; the user will read it with your answer. Go on with the rest."]);
-  assert.equal(plannerRequests(h).length, 1, "off, the planner does not look at every step");
+  assert.deepEqual(toolResults(ownRequests(h).at(-1)).map((result) => result.text), ["There is no task list yet, so there is nothing to report. Go on with the work you were given, and when it is done, write your answer to the user.", ask, ask, "Noted; the user will read it with your answer. Go on with the rest."]);
+  assert.equal(plannerRequests(h).length, 0);
 });
 
 test("a task tool called without its arguments says which is missing", async (t) => {
@@ -138,10 +137,27 @@ test("an agent whose findings were put in an outcome is told to answer with them
   assert.ok(task.change.outcome.length <= 241 && !task.change.outcome.includes("\n"));
 });
 
-test("each review names the tools its agent works with, without the task tools", async (t) => {
+test("each review says what its agent's tools do and what the agent is told about where it works, the same each time", async (t) => {
   covers(t, "smart-planner#knows-the-tools");
-  const h = await supervise(t, { lead: [work(), done("made"), say("Made.")], planner: [plan(["One"]), letThrough()] }, { agents: [{ tools: ["write", "read"] }] });
+  const { mount, at } = await onClock(t);
+  const h = await supervise(t, { lead: [work(), at("10:10", work("b")), done("made"), say("Made.")], planner: [plan(["One"]), goOn(), letThrough()] }, { mount, features: ["environment-context"], agents: [{ tools: ["write", "read"] }] });
   await h.send("Make it.");
-  assert.equal(plannerRequests(h).length, 2);
-  for (const review of plannerRequests(h)) assert.match(reviewIn(review), /(^|\n)# Its tools\n\n(read, write|write, read)\n\n# What it was asked\n/);
+  const [first, second, delivery] = plannerRequests(h).map(systemText);
+  assert.match(first, /\n\n# Its tools\n\n(- (read|write): [^\n]+\n){2}\n# Where it works, as the agent is told\n\n/);
+  assert.match(first, /\n- write: Create or fully replace a UTF-8 text file\.\n/);
+  assert.doesNotMatch(first, /- (task_|leave_pending)/, "its task tools aside");
+  assert.ok(first.includes(`Environment folder: ${JSON.stringify(h.folder)}. Read and write files only inside it.`));
+  assert.equal(second, first, "so that the provider's cache holds it");
+  assert.equal(delivery.split("\n\n# Your job now: ")[0], first.split("\n\n# Your job now: ")[0]);
+});
+
+test("the planner of an agent that launches others reads whom it may launch and what each does", async (t) => {
+  covers(t, "smart-planner#knows-the-tools");
+  const h = await supervise(t, { lead: [work(), say("Made.")] }, {
+    features: ["subagents", "agent-messaging"],
+    agents: [{ tools: ["write", "subagent"] }, { id: "scout", tools: ["write"], toolDescription: "Scout. Answers one question." }],
+    swarm: { subagents: { enabled: true, agentIds: ["scout"], parallel: 1, serial: null, stopOthers: false } },
+  });
+  await h.send("Make it.");
+  assert.match(systemText(plannerRequests(h)[0]), /\n- subagent: Launch another agent [^\n]+\n  - scout: Scout\. Answers one question\.\n/);
 });

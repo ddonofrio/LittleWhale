@@ -11,7 +11,7 @@ export function parentOf(node, tree) {
   return name ? `${name}, the agent that launched it` : "the agent that launched it";
 }
 
-/** The start of every planner's system prompt: who it is, and what it trusts. Sent with every review. */
+/** The start of every planner's system prompt: who it is, and what it trusts. What its agent can do comes after it. */
 const ROLE = `You are the planner of one agent, {{name}}. The agent does the work and thinks only about the task in front of it. You hold the rest: what the work is for, its tasks, and how far it is. Its work comes from {{parent}}.
 
 You read what it was asked, its chat, and its plan, and you act by calling your tools. The agent reads only what your tools send it.
@@ -22,14 +22,13 @@ You believe what the agent says it did: checking the work belongs to the work, n
 const STEP = `# Your job now: keep the plan true to the work
 
 1. **Goal.** Write it with set_goal as soon as you can tell what is wanted. Keep each thing that was asked for, in the words it was asked in. Write it again when something new changes it.
-2. **Tasks.** Then write all the work left with write_tasks, in order. The first is what the agent is doing now.
-   - A task is work with a result one can see. What the agent has to tell whoever gave it the work, in its answer or as open questions, is no task: it does that by itself.
+2. **Tasks.** Then write all the work left with write_tasks, in order, from what the agent goes on with now. What its chat shows finished before you came goes in finished.
+   - A task changes something or finds something out, and one can see its result. What the agent has to tell whoever gave it the work, in its answer or as open questions, is no task: it does that by itself.
    - A task takes 5 to 30 tool calls, or one launch of another agent. Make several of a bigger one.
-   - Work that changes something begins by looking at it as it is now.
    - You know only what the chat shows. What nobody has seen yet is for the task to find out: write the question, not your guess.
 3. **Progress.** When the chat shows a task finished, or no longer needed, and the agent did not report it, use mark_task. When new work appears, use add_tasks.
-4. **Direction.** Compare its last actions with its current task, and use message_agent when it needs a word: help when it is on its task and stuck, ask when it may have left it, firm when it clearly has. What it found out can also be a reason to change the plan.
-5. End with finish_review, saying when you look again: soon while things are unclear, later when the work goes well. A plan that is still right needs nothing else.`;
+4. **Direction.** Compare its last actions with its current task. Each message costs the agent a step, so use message_agent only for what it lacks and needs now: help when it is on its task and stuck, ask when it may have left it, firm when it clearly has. Of a tool, say no more than its line above says. What the agent found out can also be a reason to change the plan.
+5. End with finish_review. A plan that is still right needs nothing else, and that is a good review.`;
 
 /** The job of the review of an agent that wants to deliver. */
 const DELIVERY = `# Your job now: may the agent deliver?
@@ -67,17 +66,57 @@ export const REVIEWS = Object.keys(JOBS);
 
 const fill = (text, values) => text.replace(/\{\{(\w+)\}\}/g, (_match, key) => values[key]);
 
-/**
- * A planner's system prompt for a kind of review.
- * @param {keyof typeof JOBS} kind
- * @param {{ name: string, parent: string }} names  the agent's, and who gave it the work
- * @returns {string}
- */
-export function systemText(kind, { name, parent }) {
-  return `${fill(ROLE, { name, parent })}\n\n${fill(JOBS[kind], { parent, Parent: parent.charAt(0).toUpperCase() + parent.slice(1) })}`;
+const clip = (text, chars) => (text.length > chars ? `${text.slice(0, chars)}…` : text);
+
+/** Characters of what a tool does that a planner reads: the first sentences say it, the rest is how to call it. */
+const TOOL_CHARS = 240;
+
+/** The tool that launches agents, whose description lists them. */
+const LAUNCH = "subagent";
+
+/** The first sentences of a text that fit a tool's line, at least one. */
+function firstSentences(text) {
+  const [first, ...rest] = text.replace(/\s+/g, " ").trim().split(/(?<=[.!?]) (?=\S)/);
+  let line = first;
+  for (const sentence of rest) {
+    if (line.length + 1 + sentence.length > TOOL_CHARS) break;
+    line += ` ${sentence}`;
+  }
+  return clip(line, TOOL_CHARS);
 }
 
-const clip = (text, chars) => (text.length > chars ? `${text.slice(0, chars)}…` : text);
+/**
+ * What an agent can do, a line for each tool from the tool's own description, and under the one that launches agents a
+ * line for each agent it launches.
+ * @param {{ name: string, description?: string }[]} tools
+ * @returns {string}
+ */
+export function toolLines(tools) {
+  return tools
+    .flatMap(({ name, description = "" }) => {
+      const paragraphs = description.trim().split(/\n\s*\n/);
+      const agents = name === LAUNCH ? description.split("\n").filter((line) => /^- [^:]+: /.test(line)).map((line) => `  - ${firstSentences(line.slice(2))}`) : [];
+      return [`- ${name}: ${firstSentences(paragraphs[0])}`, ...agents];
+    })
+    .join("\n");
+}
+
+/**
+ * A planner's system prompt for a kind of review. All of it but the job stays the same while the agent lives, so that
+ * the provider's cache keeps it.
+ * @param {keyof typeof JOBS} kind
+ * @param {{ name: string, parent: string, tools: { name: string, description?: string }[], place: string }} input
+ *   the agent's name, who gave it the work, the tools it works with, and what it is told about where it works
+ * @returns {string}
+ */
+export function systemText(kind, { name, parent, tools, place }) {
+  return [
+    fill(ROLE, { name, parent }),
+    `# Its tools\n\n${toolLines(tools) || "none"}`,
+    ...(place ? [`# Where it works, as the agent is told\n\n${place}`] : []),
+    fill(JOBS[kind], { parent, Parent: parent.charAt(0).toUpperCase() + parent.slice(1) }),
+  ].join("\n\n");
+}
 
 /** How an agent launched for a task ended, as its parent's plan shows it. */
 const ENDED = { delivered: "delivered", split: "stopped, its work has to be split", stopped: "stopped" };
@@ -120,16 +159,15 @@ export function requestsText(requests, chars) {
 /**
  * What the planner reads around the agent's chat, as `{ before, after }`: what the work is part of and what was asked;
  * then the plan and what happened. The chat goes between, so that what the job needs most is read last.
- * @param {{ tree: object, node: import("./tree.mjs").PlanNode, calls: number, now: number, happened: string, requestChars: number, agentTools: string[] }} input
- *   `calls`: the agent's calls on its current task; `agentTools`: the names of the tools it works with
+ * @param {{ tree: object, node: import("./tree.mjs").PlanNode, calls: number, now: number, happened: string, requestChars: number }} input
+ *   `calls`: the agent's calls on its current task
  * @returns {{ before: string, after: string }}
  */
-export function reviewText({ tree, node, calls, now, happened, requestChars, agentTools }) {
+export function reviewText({ tree, node, calls, now, happened, requestChars }) {
   const before = [];
   const parent = node.serves ? tree.agents[node.serves.agent] : null;
   const served = parent?.tasks.find((task) => task.id === node.serves.task);
   if (parent?.goal) before.push(`# What its work is part of\n\nGoal of ${parent.name}: ${parent.goal}${served ? `\nThe task it helps with: ${served.title}` : ""}`);
-  before.push(`# Its tools\n\n${agentTools.join(", ") || "none"}`);
   before.push(`# What it was asked\n\n${requestsText(node.requests, requestChars)}`);
   return { before: before.join("\n\n"), after: `# Its plan\n\n${planText({ tree, node, calls, now })}\n\n# What happened\n\n${happened}` };
 }
@@ -147,8 +185,7 @@ export function chatText(texts, dropped) {
 
 /** What happened, for a review of a step: why the planner is called now. */
 export const HAPPENED = {
-  planning: () => "The agent took another step. Its plan is not complete yet: it needs a goal and tasks.",
-  calls: ({ calls }) => `The agent made ${calls} more tool calls since you last looked.`,
+  start: ({ minutes }) => `The agent has worked ${minutes} minutes on this without you, and there is no plan for it yet. Write the goal, what it has finished, and the work left.`,
   minutes: ({ minutes }) => `${minutes} minutes passed since you last looked.`,
   message: () => "The user wrote to the agent. See whether the goal or the tasks change.",
   large: ({ taskCalls }) => `The agent has made ${taskCalls} tool calls on its current task. That is a lot for one task.`,
@@ -177,15 +214,24 @@ export const requestHappened = {
 export const COMPACTION_HAPPENED = "The agent's context was cleared. It goes on as soon as you called orient.";
 
 const string = (description) => ({ type: "string", description });
+
+/** What a task leaves. One that leaves only the answer is not taken: a task that names it says so itself. */
+export const RESULTS = ["change", "finding", "answer"];
+
 const TASKS = (description) => ({
   type: "array",
   description,
   items: {
     type: "object",
-    properties: { title: string("The task in a few words, starting with a verb."), detail: string("What has to be done, on what, and what in the work itself shows that it is done.") },
-    required: ["title", "detail"],
+    properties: { title: string("The task in a few words, starting with a verb."), detail: string("What has to be done, on what, and what in the work itself shows that it is done."), result: { type: "string", enum: RESULTS, description: "change: something is made, changed, or started. finding: something is known that was not. answer: what was done or found is written up or told to whoever gave the agent the work." } },
+    required: ["title", "detail", "result"],
   },
 });
+const FINISHED = {
+  type: "array",
+  description: "What the agent has finished that its plan does not show yet. An empty list when there is nothing.",
+  items: { type: "object", properties: { title: string("What was done, in a few words, starting with a verb."), outcome: string("In one line, what came out of it.") }, required: ["title", "outcome"] },
+};
 const TASK_NUMBER = { type: "integer", description: "The task's number in the plan." };
 
 /** A planner's tools by name, each with the schema it is offered with. */
@@ -196,7 +242,7 @@ export const TOOLS = {
   },
   write_tasks: {
     description: "Write all the work still to do as tasks, in order. They replace every open task; finished ones stay. The first becomes the agent's current task.",
-    properties: { tasks: TASKS("Every task still to do, the current one first.") },
+    properties: { finished: FINISHED, tasks: TASKS("Every task still to do, the current one first.") },
   },
   add_tasks: {
     description: "Add tasks to the plan and leave the rest as it is.",
@@ -219,13 +265,12 @@ export const TOOLS = {
     },
   },
   finish_review: {
-    description: "End this review and say when you look again.",
+    description: "End this review. You look again by yourself, and later each time you find nothing to change.",
     properties: {
-      after_calls: { type: "integer", description: "After how many more tool calls of the agent." },
-      after_minutes: { type: "integer", description: "After how many minutes, if that comes first." },
+      after_minutes: { type: "integer", description: "After how many minutes to look again. Leave it out unless you know of something that will need you at that time." },
       note: string("What you want to remember at your next review, in one line. You remember nothing else. Leave it out when the plan says it all."),
     },
-    required: ["after_calls", "after_minutes"],
+    required: [],
   },
   split_work: {
     description: "Stop this agent because its work is too much for one agent. Whoever launched it is told to launch the parts to fresh agents.",

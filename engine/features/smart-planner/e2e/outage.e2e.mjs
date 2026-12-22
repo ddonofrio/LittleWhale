@@ -3,9 +3,9 @@
 // scripted provider answers 503 to a planner as many times as its script says, and serves again.
 import assert from "node:assert/strict";
 import { covers, fail, hang, test } from "../../../testing/index.mjs";
-import { testClock, withClock } from "../../date-time/e2e/clock.mjs";
+import { withClock } from "../../date-time/e2e/clock.mjs";
 import smartPlanner from "../feature.mjs";
-import { call, done, goOn, letThrough, ownRequests, plan, plannerRequests, records, say, supervise, toolResults, wholeText, work } from "./scripts.mjs";
+import { call, done, goOn, letThrough, onClock, ownRequests, plan, plannerRequests, records, say, supervise, toolResults, wholeText, work } from "./scripts.mjs";
 
 /** What a local server answers while its engine comes back. */
 const away = () => fail(503, { code: "engine_recovering", message: "engine is recovering; retry shortly (last failure: out of memory)" });
@@ -18,10 +18,11 @@ const notices = (h, feature) => h.eventsOf("notice").filter((event) => event.fea
 
 test("a provider away in the middle of a step's review is waited for, and what the planner had said holds once", async (t) => {
   covers(t, "smart-planner#outage-waited", "offline-wait#side-request-waits");
+  const { mount, at } = await onClock(t);
   const h = await supervise(t, {
-    lead: [work("a"), work("b"), done("made"), say("Made.")],
-    planner: [plan(["One"], { calls: 1 }), call("message_agent", { kind: "help", line: "Read the log first." }), away(), away(), goOn()],
-  }, WAITS);
+    lead: [work("a"), at("10:10", work("b")), done("made"), say("Made.")],
+    planner: [plan(["One"]), call("message_agent", { kind: "help", line: "Read the log first." }), away(), away(), goOn()],
+  }, { ...WAITS, mount });
   const answer = await h.send("Make it.");
   assert.deepEqual([answer.reason, answer.text], ["completed", "Made."]);
 
@@ -66,7 +67,7 @@ test("a tool call that asks the planner outlives its time limit only by the time
 
 test("the time a provider is away is not the review's", async (t) => {
   covers(t, "smart-planner#outage-waited");
-  const clock = await testClock(t, "2026-12-22T10:00:00Z");
+  const clock = await onClock(t);
   // A minute of the limit is two seconds here; the first resend comes after three.
   const h = await supervise(t, { options: { plannerTimeoutMinutes: 1 }, lead: [work("a"), done("x"), say("Made.")], planner: [away(), plan(["One"])] }, { ...WAITS, mount: withClock(smartPlanner, clock.path, { minuteMs: 2000 }) });
   assert.equal((await h.send("Make it.")).text, "Made.");

@@ -34,8 +34,10 @@ const heldText = (node) => `What you just wrote did not reach ${giver(node)}: wh
 
 /** The answers of the agent's own task tools. None is an error: each says what to do now. */
 export const TOOL_ANSWERS = {
-  /** No task has been written yet. */
-  none: "There is no task list yet. Go on with the work you were given.",
+  /** Nothing to report: the planner has not started, or wrote no task. */
+  nothingToReport: (node) => `There is no task list yet, so there is nothing to report. Go on with the work you were given, and when it is done, write your answer to ${giver(node)}.`,
+  /** Nothing to ask a planner about, for the same reason. */
+  nothingToAsk: "There is no task list yet: how you do the work you were given is yours to decide. Go on with it.",
   /** Every task had ended before. */
   finished: finishedText,
   /** The task ended (`what`: done, dropped, or left); the next one, or the way to deliver. */
@@ -48,8 +50,8 @@ export const TOOL_ANSWERS = {
   refused: (why, node) => `Your planner keeps this task: ${why}\n${currentText(node)}`,
   /** The planner failed, in a way that waiting does not cure. */
   unanswered: (node) => `Your planner could not decide on it, so your task stays as it is. Go on with it.\n${currentText(node)}`,
-  /** Something was left for the parent, and the task goes on. */
-  noted: (node) => `Noted; ${giver(node)} will read it with your answer. Go on${currentTask(node) ? ` with your current task: ${currentTask(node).title}` : " with the rest"}.`,
+  /** Something was left for the parent, and the agent goes on: with its task, or without a planner with its work. */
+  noted: (node, task) => `Noted; ${giver(node)} will read it with your answer. Go on${task ? ` with your current task: ${task.title}` : " with the rest"}.`,
 };
 
 /** Sent to an agent that answered with tasks open, the first time, by rule. */
@@ -92,7 +94,7 @@ const ORIENTATION_DONE = 10;
  * What an agent reads first after its context was cut.
  * @param {import("./tree.mjs").PlanNode} node
  * @param {{ needed: string, keep: string, asked: string | null }} input  `needed`, `keep`: the planner's words, empty
- *   when it failed or has not come in; `asked`: what the agent was asked, when its context no longer holds it
+ *   when it failed; `asked`: what the agent was asked, when its context no longer holds it
  * @returns {string}
  */
 export function orientationText(node, { needed, keep, asked }) {
@@ -147,13 +149,15 @@ const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
 /** One decision of a planner, in a few words, for a run's log. */
 function decisionText({ tool, args }) {
   const short = (text) => (String(text ?? "").length > 160 ? `${String(text).slice(0, 160)}…` : String(text ?? ""));
+  const titles = (tasks) => tasks.map((task) => task.title).join("; ");
+  const dropped = ({ answers }) => (answers ? `; not taken, as only the answer: ${short(answers.join("; "))}` : "");
   switch (tool) {
     case "set_goal": return `goal: ${short(args.goal)}`;
-    case "write_tasks": return `wrote ${count(args.tasks.length, "task")}: ${short(args.tasks.map((task) => task.title).join("; "))}`;
-    case "add_tasks": return `added ${count(args.tasks.length, "task")}: ${short(args.tasks.map((task) => task.title).join("; "))}`;
+    case "write_tasks": return `wrote ${count(args.tasks.length, "task")}: ${short(titles(args.tasks))}${args.finished.length ? `; finished before: ${short(titles(args.finished))}` : ""}${dropped(args)}`;
+    case "add_tasks": return `added ${count(args.tasks.length, "task")}: ${short(titles(args.tasks))}${dropped(args)}`;
     case "mark_task": return `task ${args.task} ${args.status}: ${short(args.outcome)}`;
     case "message_agent": return `${{ help: "helped", ask: "asked", firm: "told" }[args.kind]} the agent: ${short(args.line)}`;
-    case "finish_review": return `looks again after ${count(args.after_calls, "call")} or ${count(args.after_minutes, "minute")}${args.note ? `; note: ${short(args.note)}` : ""}`;
+    case "finish_review": return `${args.after_minutes ? `looks again after ${count(Number(args.after_minutes), "minute")}` : "looks again when it is due"}${args.note ? `; note: ${short(args.note)}` : ""}`;
     case "split_work": return `stopped the agent, to be split into ${count(args.parts.length, "part")}: ${short(args.why)}`;
     case "let_through": return "let the answer through";
     case "send_back": return `sent the agent back: ${short(args.message)}`;
@@ -167,7 +171,7 @@ function decisionText({ tool, args }) {
 
 /** Why a review ran, for a run's log. */
 const WHY = {
-  planning: "every step until there is a plan", calls: "its calls were due", minutes: "its time was due", message: "the user wrote", large: "the task is long",
+  start: "the work has grown long enough to plan", minutes: "its time was due", message: "the user wrote", large: "the task is long",
   corrected: "corrected often", delivery: "the agent wants to deliver", cancel: "asked to drop its task", change: "asked to change its task", compaction: "the agent's context was cut",
 };
 

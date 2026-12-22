@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatText, ENDS, parentOf, requestsText, REVIEWS, reviewText, systemText, TOOLS, toolsOf } from "./planner-texts.mjs";
+import { chatText, ENDS, parentOf, requestsText, REVIEWS, reviewText, systemText, toolLines, TOOLS, toolsOf } from "./planner-texts.mjs";
 import { answerText, askText, currentText, finishedText, firmText, helpText, leftText, orientationText, refusedText, reviewLine, sentBackText, TOOL_ANSWERS } from "./texts.mjs";
 import { applyOp, emptyTree } from "./tree.mjs";
 
@@ -10,13 +10,47 @@ const EMPTY = treeOf({ op: "open", name: "lead" }, { op: "request", text: "Go." 
 
 test("a planner is told who its agent is, whose work it does, and one job", () => {
   for (const kind of REVIEWS) {
-    const text = systemText(kind, { name: "coder-1", parent: "lead, the agent that launched it" });
+    const text = systemText(kind, { name: "coder-1", parent: "lead, the agent that launched it", tools: [], place: "" });
     assert.match(text, /^You are the planner of one agent, coder-1\. [^\n]* Its work comes from lead, the agent that launched it\.\n/);
     assert.equal(text.match(/^# Your job now: /gm).length, 1);
     assert.doesNotMatch(text, /\{\{/);
     assert.ok(text.length < 2800, `${kind} is ${text.length} characters`);
   }
   assert.equal(parentOf(EMPTY.agents.a, EMPTY), "the user");
+});
+
+test("what an agent can do is a line for each tool, from its description's first sentences, and one for each agent it launches", () => {
+  const text = toolLines([
+    { name: "read", description: "Read a file and\nreturn its lines." },
+    { name: "bash", description: `Run a command. ${"It says how to call it. ".repeat(20)}\n\nMore of it.` },
+    { name: "subagent", description: "Launch another agent.\n\nThe agents:\n- scout: Scout. Answers one question.\n- checker: Checker. The one that sees." },
+    { name: "bare" },
+  ]).split("\n");
+  assert.equal(text[0], "- read: Read a file and return its lines.");
+  assert.match(text[1], /^- bash: Run a command\.( It says how to call it\.)+$/);
+  assert.ok(text[1].length <= 250);
+  assert.deepEqual(text.slice(2), ["- subagent: Launch another agent.", "  - scout: Scout. Answers one question.", "  - checker: Checker. The one that sees.", "- bare: "]);
+});
+
+test("a planner reads its agent's tools and place before its job, the same in every kind of review", () => {
+  const input = { name: "coder-1", parent: "the user", tools: [{ name: "read", description: "Read a file." }], place: "Your commands write only inside {{here}}." };
+  const starts = REVIEWS.map((kind) => systemText(kind, input).split("\n\n# Your job now: ")[0]);
+  assert.equal(new Set(starts).size, 1);
+  assert.ok(starts[0].endsWith("\n\n# Its tools\n\n- read: Read a file.\n\n# Where it works, as the agent is told\n\nYour commands write only inside {{here}}."));
+  assert.doesNotMatch(systemText("step", { ...input, place: "" }), /Where it works/);
+});
+
+test("a planner is told to send a message only when the agent needs it", () => {
+  const text = systemText("step", { name: "lead", parent: "the user", tools: [], place: "" });
+  assert.match(text, /Each message costs the agent a step, so use message_agent only for what it lacks and needs now/);
+  assert.match(text, /Of a tool, say no more than its line above says\./);
+});
+
+test("without a plan an agent's task tools say so, and what to do", () => {
+  const { a } = EMPTY.agents;
+  assert.equal(TOOL_ANSWERS.nothingToReport(a), "There is no task list yet, so there is nothing to report. Go on with the work you were given, and when it is done, write your answer to the user.");
+  assert.equal(TOOL_ANSWERS.nothingToAsk, "There is no task list yet: how you do the work you were given is yours to decide. Go on with it.");
+  assert.equal(TOOL_ANSWERS.noted(a, null), "Noted; the user will read it with your answer. Go on with the rest.");
 });
 
 test("each review offers only its own tools, one of which ends it, and only a launched agent can be split", () => {
@@ -30,14 +64,14 @@ test("each review offers only its own tools, one of which ends it, and only a la
   assert.deepEqual([...offered].sort(), Object.keys(TOOLS).sort());
   // A small model leaves out what is not required: only what a call can do without is left so.
   const optional = Object.entries(TOOLS).flatMap(([name, tool]) => Object.keys(tool.properties).filter((key) => tool.required && !tool.required.includes(key)).map((key) => `${name}.${key}`));
-  assert.deepEqual(optional.sort(), ["add_tasks.before", "finish_review.note", "orient.keep"]);
+  assert.deepEqual(optional.sort(), ["add_tasks.before", "finish_review.after_minutes", "finish_review.note", "orient.keep"]);
 });
 
 test("a review holds what was asked, the plan, what is left, the notes, and last what happened", () => {
   const tree = treeOf({ op: "open", name: "lead" }, { op: "request", text: "Go." }, { op: "goal", goal: "All of it." }, TASKS, { op: "mark", task: 1, status: "done", outcome: "made\nwell" }, { op: "leave", text: "a key" }, { op: "note", text: "blue" });
   const helped = applyOp(tree, { op: "open", agent: "b", name: "coder-1", parent: "a", serves: { agent: "a", task: 2 }, at: 20 });
-  const { before, after } = reviewText({ tree: helped, node: helped.agents.a, calls: 3, now: 5 + 120_000, happened: "It wants to deliver.", requestChars: 1000, agentTools: ["read", "bash"] });
-  assert.equal(before, "# Its tools\n\nread, bash\n\n# What it was asked\n\nGo.");
+  const { before, after } = reviewText({ tree: helped, node: helped.agents.a, calls: 3, now: 5 + 120_000, happened: "It wants to deliver.", requestChars: 1000 });
+  assert.equal(before, "# What it was asked\n\nGo.");
   assert.equal(after, [
     "# Its plan", "", "Goal: All of it.", "Tasks:", "1. [done] One -> made well", "2. [current, 3 calls, 2 minutes] Two", "   Launched for it: coder-1 working",
     "Left for whoever gave it the work:", "- a key", "Your notes:", "- blue", "", "# What happened", "", "It wants to deliver.",
@@ -98,8 +132,8 @@ test("what an agent leaves is empty when it leaves nothing", () => {
 
 test("a review's line says why it ran, what it decided, what it read, and what it cost", () => {
   const line = reviewLine({
-    name: "lead", number: 3, why: "calls", decided: [{ ok: false, tool: "set_goal", args: {} }, { ok: true, tool: "mark_task", args: { task: 1, status: "done", outcome: "made" } }],
+    name: "lead", number: 3, why: "minutes", decided: [{ ok: false, tool: "set_goal", args: {} }, { ok: true, tool: "mark_task", args: { task: 1, status: "done", outcome: "made" } }],
     shown: { messages: 5, dropped: 2, tokens: 900, window: 100_000 }, usage: { input: 1000, output: 20 }, requests: 1, ms: 1234, error: null,
   });
-  assert.equal(line, "Planner of lead, review 3 (its calls were due): task 1 done: made. Read 5 messages (2 older left out), about 900 of 100000 tokens; 1 request, 1000 in, 20 out, 1.2 s.");
+  assert.equal(line, "Planner of lead, review 3 (its time was due): task 1 done: made. Read 5 messages (2 older left out), about 900 of 100000 tokens; 1 request, 1000 in, 20 out, 1.2 s.");
 });

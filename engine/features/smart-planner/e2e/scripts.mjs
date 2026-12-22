@@ -2,12 +2,25 @@
 // answers for the agent and for its planner. Both run on the agent's model, so a script is a function of the request:
 // a planner's request is known by its system prompt, and each side answers from a queue of its own. Not a test file.
 import { call, calls, harness, say, systemText, toolNames, toolResults } from "../../../testing/index.mjs";
+import { testClock, withClock } from "../../date-time/e2e/clock.mjs";
+import smartPlanner from "../feature.mjs";
 
 /**
- * The planner looks from the agent's first step on: what these tests ask of a planner needs no steps before it comes in.
- * When it comes in is first-review.e2e.mjs's to test.
+ * The agent has its planner from the start: what these tests ask of a planner needs no work before it starts. When it
+ * starts is first-review.e2e.mjs's to test.
  */
-export const FROM_THE_START = { firstReviewStep: 1 };
+export const FROM_THE_START = { plannerStartsAfterMinutes: 0 };
+
+/**
+ * The feature on a clock the test moves, from ten o'clock: `mount` is the feature, for `supervise`, `at("10:05", step)`
+ * the step answered once the clock says that time, and `set("10:05")` moves it at once.
+ * @param {import("node:test").TestContext} t
+ */
+export async function onClock(t) {
+  const clock = await testClock(t, "2026-12-22T10:00:00Z");
+  const set = (time) => clock.set(`2026-12-22T${time}:00Z`);
+  return { path: clock.path, mount: withClock(smartPlanner, clock.path), set, at: (time, step) => ({ ...step, until: () => set(time) }) };
+}
 
 /** Whether a request is a planner's. */
 export const isPlanner = (request) => /^You are the planner of one agent/.test(systemText(request));
@@ -33,16 +46,21 @@ export const lastText = (request) => {
 /** The text of every message of a request but the system prompt. */
 export const wholeText = (request) => request.body.messages.filter((message) => message.role !== "system").map((message) => (typeof message.content === "string" ? message.content : (message.content ?? []).map((part) => part.text ?? "").join(""))).join("\n");
 
-/** A planner's answer that writes the goal and the tasks, and looks again after so many calls. */
-export const plan = (titles, { goal = "The work is done.", calls: after = 30, minutes = 30 } = {}) =>
-  calls([
-    { name: "set_goal", args: { goal } },
-    { name: "write_tasks", args: { tasks: titles.map((title) => ({ title, detail: `Do ${title.toLowerCase()} and see that it works.` })) } },
-    { name: "finish_review", args: { after_calls: after, after_minutes: minutes } },
-  ]);
+/** A task as a planner writes it. */
+export const task = (title, more = {}) => ({ title, detail: `Do ${title.toLowerCase()} and see that it works.`, result: "change", ...more });
+
+/** How a planner ends a review: naming when it looks again, or not. */
+const finish = (minutes) => ({ name: "finish_review", args: minutes ? { after_minutes: minutes } : {} });
+
+/** A planner's answer that writes the goal and the tasks. `finished`: what was done before; `minutes`: when it looks again. */
+export const plan = (titles, { goal = "The work is done.", finished = [], minutes } = {}) =>
+  calls([{ name: "set_goal", args: { goal } }, { name: "write_tasks", args: { finished, tasks: titles.map((title) => task(title)) } }, finish(minutes)]);
 
 /** A planner's answer that changes nothing. */
-export const goOn = (after = 30, minutes = 30) => call("finish_review", { after_calls: after, after_minutes: minutes });
+export const goOn = (minutes) => calls([finish(minutes)]);
+
+/** A planner's message to its agent. */
+export const tell = (kind, line, minutes) => calls([{ name: "message_agent", args: { kind, line } }, finish(minutes)]);
 export const letThrough = () => call("let_through", {});
 export const done = (outcome) => call("task_done", { outcome });
 /** A step of work. */

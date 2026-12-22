@@ -438,12 +438,8 @@
     },
     "smart-planner": {
       "smartPlanner": false,
-      "firstReviewStep": 4,
-      "firstReviewMinutes": 2,
-      "reviewEveryStepUntilPlanned": true,
-      "reviewAfterCalls": 10,
+      "plannerStartsAfterMinutes": 5,
       "reviewAfterMinutes": 10,
-      "longestUnreviewedCalls": 30,
       "longestUnreviewedMinutes": 30,
       "answersRefusedByRule": 1,
       "answersWithoutWork": 3,

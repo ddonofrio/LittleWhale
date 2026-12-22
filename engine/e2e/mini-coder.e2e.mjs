@@ -1,6 +1,6 @@
 // The predefined Mini Coder as it ships (agents/, swarms/, harnesses/, and prompts/, each under its mini-coder/
 // folder), on the whole engine and the scripted model: the lead only launches its team and hands over the finished
-// file, each agent has a planner that gives it its tasks and holds an answer that comes too early, what nobody but the
+// file, an agent that has worked five minutes has a planner that gives it its tasks and holds an answer that comes too early, what nobody but the
 // user can settle waits for the final answer, every collaborator starts from its brief alone, a job about something that already runs is looked at before it is built, the scout
 // answers from the web too, the checker sees and works the page in the engine's browser in a folder that is not a git repository, a file a collaborator presents reaches the client too, and a turn goes on
 // past any number of launches, with no limit on a reply or a thought, and a call that needs approval is decided by the
@@ -13,8 +13,10 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { call, calls, harness, say, systemText, test, toolNames, toolResults } from "../testing/index.mjs";
 import { chromePrograms, firstPresent, programFile } from "../tools/browser/chrome.mjs";
+import { withClock } from "../features/date-time/e2e/clock.mjs";
+import { features } from "../features/index.mjs";
 import { hostBackend } from "../features/os-sandbox/plugin.mjs";
-import { goOn, isPlanner, jobOf, lastText, letThrough, ownRequests, plan, plannerOf, plannerRequests, records, reviewIn } from "../features/smart-planner/e2e/scripts.mjs";
+import { goOn, isPlanner, jobOf, lastText, letThrough, onClock, ownRequests, plan, plannerOf, plannerRequests, records, reviewIn } from "../features/smart-planner/e2e/scripts.mjs";
 import { closedPort, refIn } from "../tools/browser/e2e/site.mjs";
 import { startSite } from "../tools/web/e2e/site.mjs";
 
@@ -66,6 +68,9 @@ const open = (t, script, plannerScript, spec = {}) =>
     ...spec,
   });
 
+/** Every feature, the planner and the chronometer on a test's clock. */
+const timed = ({ path }) => ({ features: features.map((feature) => (["smart-planner", "task-chronometer"].includes(feature.id) ? withClock(feature, path) : feature)) });
+
 /** A small page a person works with a button and a key, whose picture is on a canvas. */
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Counter</title></head><body>
 <button id="start">Start</button><p id="out">Not started</p><canvas id="view" width="200" height="100"></canvas>
@@ -107,12 +112,25 @@ test("what Mini Builder is told about where it runs is true of Mini Coder's harn
   assert.doesNotMatch(everything(second), /escalation available/);
 });
 
+test("a job of a few minutes costs no planner request: nobody's work is planned, and every answer goes as it is", async (t) => {
+  const clock = await onClock(t);
+  const h = await open(t, {
+    [LEAD]: [launch("mini-scout", "Question: is there a note?"), launch("mini-builder", "Goal: a note."), clock.at("10:04", launch("mini-scout", "Question: what does it say?")), say("There is a note now.")],
+    [SCOUT]: [say("No."), call("read", { file_path: "note.txt" }), say("Hello.")],
+    [BUILDER]: [...Array.from({ length: 15 }, (_, index) => call("write", { file_path: `draft-${index}.txt`, content: "x" })), call("write", { file_path: "note.txt", content: "Hello." }), say("Changed: note.txt, new")],
+  }, {}, timed(clock));
+  assert.equal((await h.send("Write a note.")).text, "There is a note now.");
+  assert.deepEqual([LEAD, BUILDER, SCOUT].flatMap((id) => plannerRequests(h, id)), []);
+  assert.deepEqual(records(h, "delivery").map((record) => record.how), ["as-is"]);
+});
+
 test("Mini Coder's lead launches a fresh collaborator 120 times in one turn, its context compacted on the way, and no request carries a limit on the reply or the thought", async (t) => {
   const launches = 120;
+  const clock = await onClock(t);
   const h = await open(t, {
-    [LEAD]: [...Array.from({ length: launches }, (_, index) => launch("mini-scout", `Question ${index + 1}. ${"detail ".repeat(400)}`)), call("task_done", { outcome: "All looked into." }), say("All done.")],
+    [LEAD]: [...Array.from({ length: launches }, (_, index) => launch("mini-scout", `Question ${index + 1}. ${"detail ".repeat(400)}`)).map((step, index) => (index ? step : clock.at("10:05", step))), call("task_done", { outcome: "All looked into." }), say("All done.")],
     [SCOUT]: Array.from({ length: launches }, (_, index) => say(`Answer ${index + 1}.`)),
-  }, { [LEAD]: [plan(["Look into everything"])] });
+  }, { [LEAD]: [plan(["Look into everything"])] }, timed(clock));
   const answer = await h.send("Look into everything.");
   assert.deepEqual([answer.reason, answer.text], ["completed", "All done."]);
   assert.equal(h.requests(SCOUT).length, launches);
@@ -130,6 +148,7 @@ test("Mini Coder's lead launches a fresh collaborator 120 times in one turn, its
 });
 
 test("a long job goes through its tasks: early answers and a question are sent back, a collaborator's work is split, and the user reads at the end what waits", async (t) => {
+  const clock = await onClock(t);
   const h = await open(
     t,
     {
@@ -148,18 +167,19 @@ test("a long job goes through its tasks: early answers and a question are sent b
       [BUILDER]: [
         call("write", { file_path: "draft.txt", content: "x" }),
         call("write", { file_path: "draft-2.txt", content: "x" }),
-        call("write", { file_path: "draft-3.txt", content: "x" }),
+        clock.at("10:05", call("write", { file_path: "draft-3.txt", content: "x" })),
         calls([{ name: "write", args: { file_path: "a.txt", content: "a" } }, { name: "leave_pending", args: { item: "The brief names no title.", blocks_task: false } }]),
         say("Changed: a.txt, new"),
         call("write", { file_path: "b.txt", content: "b" }),
         say("Changed: b.txt, new"),
       ],
-      [CHECKER]: [...["a.txt", "b.txt", "draft.txt"].map((file) => call("bash", { description: "Print the note", command: `cat ${file}` })), say("Result: PASS")],
+      [CHECKER]: [...["a.txt", "b.txt"].map((file) => call("bash", { description: "Print the note", command: `cat ${file}` })), clock.at("10:10", call("bash", { description: "Print the draft", command: "cat draft.txt" })), say("Result: PASS")],
     },
     {
       [LEAD]: [plan(["Write the notes", "Check the notes"], { goal: "Two notes that read well." }), call("send_back", { message: "Yes, checking them is your task." }), letThrough()],
       [BUILDER]: [call("split_work", { why: "Two files are two jobs.", parts: ["Write a.txt", "Write b.txt"] })],
     },
+    timed(clock),
   );
   const answer = await h.send("Write two notes and check them.");
   assert.deepEqual([answer.reason, answer.text], ["completed", "Both notes are written and checked.\n\nWaiting for you:\n- Do you want a third note?"]);
@@ -172,8 +192,8 @@ test("a long job goes through its tasks: early answers and a question are sent b
   assert.match(lastText(own[5]), /^Not yet: 1 of your 2 tasks are open\.\nYour current task \(task 2 of 2\): Check the notes\./);
   assert.match(lastText(own[6]), /^Your planner read your answer\. It is not finished: Yes, checking them is your task\./);
   assert.deepEqual(records(h, "held").map((record) => record.by), ["rule", "planner"]);
-  assert.deepEqual([...new Set([BUILDER, CHECKER].flatMap((id) => plannerRequests(h, id).map(plannerOf)))], ["mini-builder-1", "mini-checker-1"], "a collaborator has a planner of its own once it took three steps of tool calls, and none when it answers sooner");
-  assert.equal(isPlanner(h.requests(LEAD)[3]), true, "and so has the lead");
+  assert.deepEqual([...new Set([BUILDER, CHECKER].flatMap((id) => plannerRequests(h, id).map(plannerOf)))], ["mini-builder-1", "mini-checker-1"], "a collaborator has a planner of its own once it has worked five minutes, and none when it answers sooner");
+  assert.equal(isPlanner(h.requests(LEAD)[1]), true, "and so has the lead");
   assert.match(reviewIn(plannerRequests(h, CHECKER)[0]), /Goal of lead: Two notes that read well\.\nThe task it helps with: Check the notes/);
 });
 

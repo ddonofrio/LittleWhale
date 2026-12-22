@@ -99,7 +99,7 @@ test("a review's record keeps why it ran and what the planner thought at each re
   });
   assert.equal((await h.send("Make it.")).text, "Made.");
   assert.deepEqual(records(h, "review").map((record) => [record.reason, record.thought]), [
-    ["every step until there is a plan", ["One file is all there is to do.", "The list was empty."]],
+    ["the work has grown long enough to plan", ["One file is all there is to do.", "The list was empty."]],
     ["the agent wants to deliver", []],
   ]);
   assert.ok(ownRequests(h).every((request) => !JSON.stringify(request.body).includes("One file is all there is to do.")));
@@ -126,15 +126,15 @@ test("a planner that writes a status inside a task reads that it was not taken b
   const h = await supervise(t, {
     lead: [work("a"), work("b"), say("Two is made.")],
     planner: [
-      calls([{ name: "set_goal", args: { goal: "g" } }, { name: "finish_review", args: { after_calls: 9, after_minutes: 9 } }, { name: "write_tasks", args: { tasks: [{ title: "One", detail: "d", status: "blocked", outcome: "no network" }, { title: "Two", detail: "d" }] } }]),
-      calls([{ name: "mark_task", args: { task: 1, status: "blocked", outcome: "no network" } }, { name: "finish_review", args: { after_calls: 9, after_minutes: 9 } }]),
+      calls([{ name: "set_goal", args: { goal: "g" } }, { name: "finish_review", args: { after_minutes: 9 } }, { name: "write_tasks", args: { tasks: [{ title: "One", detail: "d", result: "change", status: "blocked", outcome: "no network" }, { title: "Two", detail: "d", result: "change" }] } }]),
+      calls([{ name: "mark_task", args: { task: 1, status: "blocked", outcome: "no network" } }, { name: "finish_review", args: { after_minutes: 9 } }]),
       calls([{ name: "mark_task", args: { task: 2, status: "done", outcome: "made" } }, { name: "let_through", args: {} }]),
     ],
     options: { answersRefusedByRule: 0 },
   });
   assert.equal((await h.send("Make two.")).text, "Two is made.\n\nNot finished:\n- One: no network");
   const answers = toolResults(plannerRequests(h)[1]).map((result) => result.text);
-  assert.match(answers[1], /^Tasks written\. Open now: 1\. One; 2\. Two\. A task here has only a title and a detail: its status and outcome were not taken\. Set where a task stands with mark_task\.$/);
+  assert.match(answers[1], /^Tasks written\. Open now: 1\. One; 2\. Two\. A task here has only a title, a detail, and a result: its status and outcome were not taken\. Set where a task stands with mark_task\.$/);
   assert.equal(answers[2], "Not done yet. Something you called before had no effect, or not all of it: read its answer. Then call finish_review again.");
   assert.match(lastText(ownRequests(h)[1]), /^Your current task \(task 2 of 2\): Two\./, "the agent is on the task that can go on");
   assert.equal(records(h, "review")[0].requests, 2);
@@ -142,7 +142,7 @@ test("a planner that writes a status inside a task reads that it was not taken b
 
 test("a review is kept open once at most, whatever its planner writes again", async (t) => {
   covers(t, "smart-planner#says-what-was-not-taken");
-  const again = calls([{ name: "write_tasks", args: { tasks: [{ title: "One", status: "open" }] } }, { name: "finish_review", args: { after_calls: 9, after_minutes: 9 } }]);
+  const again = calls([{ name: "set_goal", args: { goal: "g" } }, { name: "write_tasks", args: { tasks: [{ title: "One", detail: "d", result: "change", status: "open" }] } }, { name: "finish_review", args: { after_minutes: 9 } }]);
   const h = await supervise(t, { lead: [work("a"), done("made"), say("Made.")], planner: [again, again, call("let_through", { message: "Good." }), call("let_through", {})] });
   assert.equal((await h.send("Make it.")).text, "Made.");
   assert.match(toolResults(plannerRequests(h)[3]).at(-1).text, /^Not done yet\. let_through takes no message, so it was not taken\. Then call let_through again\.$/);
@@ -152,11 +152,12 @@ test("a review is kept open once at most, whatever its planner writes again", as
 test("every option takes its largest value, and no limit where it has none", async (t) => {
   covers(
     t,
-    "smart-planner.reviewAfterCalls:max", "smart-planner.reviewAfterMinutes:max", "smart-planner.longestUnreviewedCalls:max", "smart-planner.longestUnreviewedMinutes:max", "smart-planner.answersRefusedByRule:max",
+    "smart-planner.reviewAfterMinutes:max", "smart-planner.longestUnreviewedMinutes:max", "smart-planner.answersRefusedByRule:max",
     "smart-planner.answersWithoutWork:max", "smart-planner.callsBeforeSplit:max", "smart-planner.correctionsBeforeSplit:max", "smart-planner.plannerWindowTokens:max", "smart-planner.plannerReplyTokens:max",
     "smart-planner.plannerRetries:max", "smart-planner.plannerRetries:unlimited", "smart-planner.plannerTimeoutMinutes:max", "smart-planner.plannerTimeoutMinutes:unlimited",
   );
   const largest = Object.fromEntries(smartPlanner.options.filter((option) => option.kind === "number").map((option) => [option.id, option.max]));
+  largest.plannerStartsAfterMinutes = 0; // its largest is first-review.e2e.mjs's to test
   for (const options of [largest, { ...largest, plannerRetries: null, plannerTimeoutMinutes: null }]) {
     const h = await supervise(t, { options, lead: [work("a"), done("x"), say("Made.")], planner: [plan(["One"]), goOn()] });
     h.model.requests.length = 0;

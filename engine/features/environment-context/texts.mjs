@@ -101,6 +101,20 @@ export const DSH_APPROVAL_ASK = "Approval prompts are enabled in this session: o
  */
 export const DSH_APPROVAL_NONE = "Approval prompts are disabled in this session: actions that require approval are rejected automatically — do not request sandbox escalation (do not set `sandbox_permissions`).";
 
+/** What an agent's runtime context calls this feature's parts. */
+const CONTEXT_NAMES = ["littlewhale:sandbox-policy", "littlewhale:environment-folder", "littlewhale:commands", "littlewhale:approval-policy"];
+
+/**
+ * What a message tells an agent of this feature's runtime contexts, for a part of the engine that has to know what the
+ * agent was told of where it works. Null for a message that is no runtime context.
+ * @param {{ source?: { kind: string, sections?: { name: string, text: string }[] } } | null} message
+ * @returns {string | null}
+ */
+export function placeIn(message) {
+  if (message?.source?.kind !== "runtime-context") return null;
+  return (message.source.sections ?? []).filter((section) => CONTEXT_NAMES.includes(section.name)).map((section) => section.text).join("\n");
+}
+
 /**
  * The runtime contexts of an agent, by name and DeepSeek Harness context order: the file policy, what its commands
  * reach, and the approvals, in DeepSeek Harness's words for the `deepseek` style (which says nothing of the commands)

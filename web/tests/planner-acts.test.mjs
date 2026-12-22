@@ -8,8 +8,8 @@ import { foldLooks, plannerActs } from "../public/planner-acts.js";
 let at = 0;
 const record = (kind, data = {}, sessionId = "s1") => ({ sessionId, type: "plugin:littlewhale/smart-planner", seq: (at += 1), time: at, data: { kind, ...data } });
 const ok = (tool, args = {}) => ({ tool, args, ok: true });
-const finish = ok("finish_review", { after_calls: 8, after_minutes: 1 });
-const review = (decided, data = {}) => record("review", { review: "step", why: "calls", reason: "its calls were due", number: 1, decided, thought: [], said: "", error: null, ...data });
+const finish = ok("finish_review", { after_minutes: 1 });
+const review = (decided, data = {}) => record("review", { review: "step", why: "minutes", reason: "its time was due", number: 1, decided, thought: [], said: "", error: null, ...data });
 
 test("a review says why it ran, what the planner thought, what it decided, and what the agent was told", () => {
   const [act, ...rest] = plannerActs([
@@ -19,14 +19,16 @@ test("a review says why it ran, what the planner thought, what it decided, and w
     record("told", { what: "help", message: "Hi, this is your planner. Use brick.", text: "lead was told by its planner: …" }),
   ]);
   assert.deepEqual(rest, [], "the task it marked is one of its decisions, and the message is its own");
-  assert.deepEqual([act.kind, act.session, act.reason, act.thought, act.idle], ["review", "s1", "its calls were due", "It needs\n\na plan.", false]);
-  assert.deepEqual(act.decided, ["Goal: A shop.", "Wrote 2 tasks: Walls; Roof", "Task 1 is done: Built.", "Looks again after 8 calls or 1 minute"]);
+  assert.deepEqual([act.kind, act.session, act.reason, act.thought, act.idle], ["review", "s1", "its time was due", "It needs\n\na plan.", false]);
+  assert.deepEqual(act.decided, ["Goal: A shop.", "Wrote 2 tasks: Walls; Roof", "Task 1 is done: Built.", "Looks again after 1 minute"]);
   assert.deepEqual(act.told, { word: "Help", text: "Hi, this is your planner. Use brick." });
 });
 
 test("every decision has its line, whatever a small model wrote in it", () => {
   const lines = (...decided) => plannerActs([review(decided, { review: "delivery" })])[0].decided;
   assert.deepEqual(lines(ok("add_tasks", { tasks: '[{"title":"Door"}]' }), ok("split_work", { why: "Too long.", parts: ["North", "South"] })), ["Added 1 task: Door", "Stopped the agent, to be split into 2 parts: Too long.", "Part 1: North", "Part 2: South"]);
+  assert.deepEqual(lines(ok("write_tasks", { finished: [{ title: "Dig", outcome: "Dug." }], tasks: [{ title: "Walls" }], answers: ["Write the report"] })), ["Wrote 1 task: Walls", "Finished before: Dig", "Not taken, as only the answer: Write the report"]);
+  assert.deepEqual(lines(ok("add_tasks", { tasks: [{ title: "Door" }], answers: ["Report"] })), ["Added 1 task: Door", "Not taken, as only the answer: Report"]);
   assert.deepEqual(lines(ok("let_through")), ["Let the answer through"]);
   assert.deepEqual(lines(ok("accept")), ["Agreed to drop the task"]);
   assert.deepEqual(lines(ok("accept_change", { title: "Paint it red" })), ["Changed the task to: Paint it red"]);

@@ -34,7 +34,7 @@ export const MAX_NOTES = 12;
  * @property {Task[]} tasks
  * @property {{ id: number, text: string }[]} pending  what it leaves for its parent and has not given yet
  * @property {string[]} notes
- * @property {{ afterCalls: number | null, afterMinutes: number | null }} review  when its planner asked to look again
+ * @property {{ minutes: number | null }} review  after how many minutes its planner looks again, null before it has looked
  * @property {number} plannedAt  when its open tasks were last written, 0 before
  * @property {number} deliveredAt  when it last delivered, 0 before
  * @property {"delivered" | "split" | "stopped" | null} closed
@@ -45,7 +45,7 @@ export const emptyTree = () => ({ agents: {} });
 
 /** An agent's node before anything happened to it. */
 const emptyNode = ({ agent, name, parent = null, serves = null }) => ({
-  agent, name, parent, serves, requests: [], goal: "", tasks: [], pending: [], notes: [], review: { afterCalls: null, afterMinutes: null }, plannedAt: 0, deliveredAt: 0, closed: null,
+  agent, name, parent, serves, requests: [], goal: "", tasks: [], pending: [], notes: [], review: { minutes: null }, plannedAt: 0, deliveredAt: 0, closed: null,
 });
 
 /** The tasks an agent can still work on. */
@@ -82,12 +82,19 @@ const OPS = {
   goal: (node, op) => ({ ...node, goal: op.goal.trim() }),
   /**
    * The open tasks, all of them, in order; the first is the current one. Ended tasks stay as they are. A task given
-   * again under its title keeps its number and, when it is still the current one, its time.
+   * again under its title keeps its number and, when it is still the current one, its time. `finished`: what the agent
+   * had finished that the plan did not show, each with its outcome.
    */
   tasks(node, op) {
-    const ended = node.tasks.filter((task) => !OPEN.has(task.status));
-    const open = openTasks(node);
-    const fresh = numbered(op.tasks, node.tasks);
+    const finished = op.finished ?? [];
+    const unknown = finished.filter((item) => !node.tasks.some((task) => sameTitle(task.title, item.title)));
+    const all = [...node.tasks, ...numbered(unknown, node.tasks)].map((task) => {
+      const item = OPEN.has(task.status) && finished.find((one) => sameTitle(one.title, task.title));
+      return item ? { ...task, status: "done", outcome: (item.outcome ?? "").trim() } : task;
+    });
+    const ended = all.filter((task) => !OPEN.has(task.status));
+    const open = all.filter((task) => OPEN.has(task.status));
+    const fresh = numbered(op.tasks, all);
     const next = op.tasks.map((item, index) => {
       const known = open.find((task) => sameTitle(task.title, item.title));
       if (!known) return { ...fresh[index], status: "pending" };
@@ -121,7 +128,7 @@ const OPS = {
   change: (node, op) => ({ ...node, tasks: node.tasks.map((task) => (task.id === op.task ? { ...task, title: op.title.trim(), detail: (op.detail ?? "").trim() } : task)) }),
   leave: (node, op) => ({ ...node, pending: [...node.pending, { id: Math.max(0, ...node.pending.map((item) => item.id)) + 1, text: op.text.trim() }] }),
   note: (node, op) => ({ ...node, notes: [...node.notes, op.text.trim()].slice(-MAX_NOTES) }),
-  review: (node, op) => ({ ...node, review: { afterCalls: op.afterCalls ?? null, afterMinutes: op.afterMinutes ?? null } }),
+  review: (node, op) => ({ ...node, review: { minutes: op.minutes } }),
   /** The agent delivered: what it left has been given to its parent. */
   delivered: (node, op) => ({ ...node, deliveredAt: op.at, closed: "delivered", pending: [], tasks: node.tasks.map((task) => (task.status === "blocked" ? { ...task, given: true } : task)) }),
   /** The agent ended without delivering: `split`, its work is to be launched again in parts, or `stopped`. */

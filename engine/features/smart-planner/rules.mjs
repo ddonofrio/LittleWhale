@@ -1,7 +1,7 @@
 // The smart-planner feature's rules: when an agent's planner is called, what happens to an agent's final answer, and
 // which part of its chat fits a planner's window. Plain functions of values; the options' names are feature.mjs's.
 // They call no model and change no plan.
-import { currentTask, isPlanned, openTasks } from "./tree.mjs";
+import { currentTask, openTasks } from "./tree.mjs";
 
 const MINUTE = 60_000;
 
@@ -9,19 +9,21 @@ const MINUTE = 60_000;
 const least = (a, b) => (a === null ? b : b === null ? a : Math.min(a, b));
 
 /**
- * After how many of the agent's calls, and how many minutes, its planner looks again: what the planner asked, or the
- * options' own when it asked nothing, never more than the longest the options allow.
- * @param {{ afterCalls: number | null, afterMinutes: number | null }} asked
- * @param {{ reviewAfterCalls: number, reviewAfterMinutes: number, longestCalls: number | null, longestMinutes: number | null }} options
- * @returns {{ calls: number | null, minutes: number | null }}
+ * After how many minutes an agent's planner looks again: what it named, else the options' base after a review that
+ * corrected something, and twice the time before after one that changed nothing. Never more than the longest.
+ * @param {{ named: number | null, idle: boolean, last: number | null }} input  `named`: the minutes the planner named;
+ *   `idle`: whether the review told the agent nothing and left the plan as it was; `last`: the minutes the review
+ *   before it had set, null when there was none
+ * @param {{ reviewAfterMinutes: number, longestMinutes: number | null }} options
+ * @returns {number}
  */
-export function cadenceOf(asked, options) {
-  const named = asked.afterCalls !== null || asked.afterMinutes !== null;
-  return {
-    calls: least(named ? asked.afterCalls : options.reviewAfterCalls, options.longestCalls),
-    minutes: least(named ? asked.afterMinutes : options.reviewAfterMinutes, options.longestMinutes),
-  };
+export function nextLook({ named, idle, last }, { reviewAfterMinutes, longestMinutes }) {
+  const own = idle ? Math.max(reviewAfterMinutes, 2 * (last ?? reviewAfterMinutes)) : reviewAfterMinutes;
+  return least(named ?? own, longestMinutes);
 }
+
+/** The most tool calls between two tries of a review that failed, after 1, 2, 4… */
+const CALLS_BETWEEN_TRIES = 10;
 
 /** Characters of a text kept as a line, such as a task's outcome in the plan. */
 export const LINE_CHARS = 240;
@@ -33,24 +35,13 @@ export function oneLine(text) {
 }
 
 /**
- * Whether an agent has gone far enough in the work in hand for its planner to come in before a step: by the steps it
- * took, or by the time it has worked, whichever comes first. Short work never starts a planner.
- * @param {{ step: number, worked: number }} input  `step`: the step about to start, from 1 with the work; `worked`:
- *   the time since the work was asked for, in milliseconds
- * @param {{ firstReviewStep: number, firstReviewMinutes: number | null }} options
+ * Whether an agent has worked long enough on the work in hand for its planner to start. Until then it works as an
+ * agent without one. Only time counts: a quick agent makes many calls in work that needs no plan.
+ * @param {number} worked  the time it has worked on it, in milliseconds
+ * @param {{ startsAfterMinutes: number }} options
  * @returns {boolean}
  */
-export const plannerComes = ({ step, worked }, { firstReviewStep, firstReviewMinutes }) => step >= firstReviewStep || (step > 1 && firstReviewMinutes !== null && worked >= firstReviewMinutes * MINUTE);
-
-/**
- * Whether an agent's final answer is judged. Who judges the answer of a short piece of work is the one who asked for
- * it, when they are there to read it: the agent that launched a subagent reads its answer and may launch again. The
- * user reads nothing while the work goes on, so an agent the user asked is judged by its planner from the start.
- * @param {{ comes: boolean, parent: string | null }} input  `comes`: whether its planner has come in; `parent`: the
- *   agent that asked for the work, null for the user
- * @returns {boolean}
- */
-export const answerJudged = ({ comes, parent }) => comes || parent === null;
+export const plannerStarts = (worked, { startsAfterMinutes }) => worked >= startsAfterMinutes * MINUTE;
 
 /**
  * Whether what an agent is asked starts a new piece of work: the first thing it is asked, or the first after its last
@@ -65,35 +56,32 @@ export const startsWork = (node) => !node.requests.length || node.closed !== nul
  * agent has done nothing since the last review.
  * @param {object} input
  * @param {import("./tree.mjs").PlanNode} input.node
- * @param {{ calls: number, since: number, taskCalls: number, corrections: number, spoke: boolean, failures: number }} input.work
- *   the agent's calls and the time since the last review; its calls on the current task since the planner was last
- *   asked whether to split it; the corrections since then; whether the user wrote to it since; the reviews in a row
- *   that failed
+ * @param {{ looked: boolean, calls: number, since: number, taskCalls: number, corrections: number, spoke: boolean, failures: number }} input.work
+ *   whether its planner has looked at this work; the agent's calls and the time since the last review; its calls on
+ *   the current task since the planner was last asked whether to split it; the corrections since then; whether the
+ *   user wrote to it since; the reviews in a row that failed
  * @param {number} input.now
  * @param {object} input.options
- * @returns {{ why: "planning" | "calls" | "minutes" | "message" | "large" | "corrected", split: boolean } | null}
+ * @returns {{ why: "start" | "minutes" | "message" | "large" | "corrected", split: boolean } | null}
  *   `split`: the planner is asked whether the work has to be split
  */
 export function reviewDue({ node, work, now, options }) {
   if (!work.calls) return null;
   // After reviews that failed it is tried again at the next step, then ever later, so a planner that is away does not
   // hold up every step of the work.
-  if (work.failures > 0 && work.calls < Math.min(2 ** (work.failures - 1), options.reviewAfterCalls)) return null;
+  if (work.failures > 0 && work.calls < Math.min(2 ** (work.failures - 1), CALLS_BETWEEN_TRIES)) return null;
+  if (!work.looked) return { why: "start", split: false };
   if (options.callsBeforeSplit !== null && currentTask(node) && work.taskCalls >= options.callsBeforeSplit) return { why: "large", split: true };
   if (options.correctionsBeforeSplit !== null && work.corrections >= options.correctionsBeforeSplit) return { why: "corrected", split: true };
   if (work.spoke) return { why: "message", split: false };
-  if (options.everyStepUntilPlanned && !isPlanned(node)) return { why: "planning", split: false };
-  const cadence = cadenceOf(node.review, options);
-  if (cadence.calls !== null && work.calls >= cadence.calls) return { why: "calls", split: false };
-  if (cadence.minutes !== null && now - work.since >= cadence.minutes * MINUTE) return { why: "minutes", split: false };
-  return null;
+  return now - work.since >= (node.review.minutes ?? options.reviewAfterMinutes) * MINUTE ? { why: "minutes", split: false } : null;
 }
 
 /**
  * What happens to an agent's final answer before it reaches its parent.
  *
- * - `pass`: it goes as it is. It is not judged (`answerJudged`), or the agent only talked: it ran nothing in this
- *   piece of work, has nothing open, and asks nothing.
+ * - `pass`: it goes as it is. Its planner has not started, or the agent only talked: it ran nothing in this piece of
+ *   work, has nothing open, and asks nothing.
  * - `refuse`: the harness sends it back by rule, without asking a model.
  * - `review`: its planner decides.
  * - `stuck`: it answered this many times in a row without doing anything between; the answer goes through as it is.
@@ -101,16 +89,16 @@ export function reviewDue({ node, work, now, options }) {
  * An answer the output limit cut is no delivery: the agent is told to go on. An agent that ran nothing in this turn
  * but has open tasks may only have answered a question, so its planner reads what it was. One that asks something
  * before it did anything may be putting off work it could start on, so its planner reads that too.
- * @param {{ judged: boolean, worked: boolean, acted: boolean, open: number, refusals: number, held: number, cut: boolean, asks: boolean }} input
- *   `worked`: whether it ran a tool in this piece of work, `acted`: in this turn; `refusals`: answers
+ * @param {{ planned: boolean, worked: boolean, acted: boolean, open: number, refusals: number, held: number, cut: boolean, asks: boolean }} input
+ *   `planned`: whether its planner has started; `worked`: whether it ran a tool in this piece of work, `acted`: in this turn; `refusals`: answers
  *   refused by rule since a task last ended or the planner last judged one; `held`: answers in a row sent back with no
  *   tool call between them
  * @param {{ ruleRefusals: number, stuckAnswers: number }} options
  * @returns {"pass" | "refuse" | "review" | "stuck"}
  */
-export function gateOf({ judged, worked, acted, open, refusals, held, cut, asks }, { ruleRefusals, stuckAnswers }) {
-  if (!judged && !cut) return "pass";
-  if (!worked && !open) return judged && asks && !cut && held < stuckAnswers ? "review" : "pass";
+export function gateOf({ planned, worked, acted, open, refusals, held, cut, asks }, { ruleRefusals, stuckAnswers }) {
+  if (!planned) return "pass";
+  if (!worked && !open) return asks && !cut && held < stuckAnswers ? "review" : "pass";
   if (held >= stuckAnswers) return "stuck";
   if (cut) return "refuse";
   if (open && acted && refusals < ruleRefusals) return "refuse";

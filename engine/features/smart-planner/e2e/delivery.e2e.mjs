@@ -160,7 +160,7 @@ test("an answer that reports what the agent's tools could not show is sent back,
   const review = plannerRequests(h)[1];
   assert.match(systemText(review), /it can only have seen or done what its tools allow, or what an agent it launched told it/);
   assert.match(systemText(review), /It reports something its tools could not have shown it: call send_back\./);
-  assert.match(reviewIn(review), /^# Its tools\n\nwrite\n/);
+  assert.match(systemText(review), /\n\n# Its tools\n\n- write: [^\n]+\n\n# Your job now: /);
 });
 
 test("a planner that decides nothing is told how to answer as often as the option says, then the answer goes unreviewed", async (t) => {

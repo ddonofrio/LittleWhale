@@ -1,0 +1,11 @@
+# A planner after five minutes of work
+
+In the third trial of Mini Coder on a local model, 47 minutes, planners took a quarter of the time. The six short subagents, alive 1.5 to 4.1 minutes each, took 18 of the 25 reviews. Of eight messages of help at least three were false, and seven of eight plans ended with "write the report". The maintainer's rule: the planner enters less rather than runs all the time, and not before the agent has worked five minutes. Changed in [Smart Planner](../../engine/features/smart-planner/README.md):
+
+- **It starts by time only.** `plannerStartsAfterMinutes`, 5 in every preset and in Mini Coder, replaces `firstReviewStep`, `firstReviewMinutes`, and `reviewEveryStepUntilPlanned`. Before it an agent runs as one without a planner, and its answer goes as it is: the rule that an answer to the user is always judged is gone. The time between a stop and the next message, and the time a provider was away, do not count. The first review writes what the agent had finished as done (`finished` of `write_tasks`), and is asked once for a plan when it would end without one.
+- **It looks again by time only.** `reviewAfterCalls`, `longestUnreviewedCalls`, and the calls of `finish_review` are gone. A review that changed nothing doubles the time to the next, up to `longestUnreviewedMinutes`. The calls on one task are still counted for `callsBeforeSplit`, which stays as it was.
+- **It knows what its agent can do.** Its instructions hold a line for each tool, for each agent that may be launched, and what [environment-context](../../engine/features/environment-context/README.md) tells the agent. It is told that a message costs the agent a step.
+- **The answer is no task.** Each task names its result, and one whose result is the answer is not taken.
+- **It is not told an order of work.** "Work that changes something begins by looking at it as it is now" came out of its instructions: a text that decides the order of the work for the model is not wanted, and how a job is gone about is the user's to say.
+
+The tests were written and not run. Left to see in the next trial: whether the model names the result of a task truly, and whether it leaves `after_minutes` out as it is asked to.

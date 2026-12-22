@@ -4,13 +4,16 @@
 // changes and show it again after a reload. The journal also shows what the planner thought, decided, and told its
 // agent, and a look that changed nothing; and a run whose agents have no planner shows none of it. The browser is a
 // Chrome or Chromium of this machine, driven by the Playwright of DeepSeek Harness: without either, it is skipped.
-// LITTLEWHALE_SHOTS=<folder> saves pictures of the two.
+// LITTLEWHALE_SHOTS=<folder> saves pictures of the two. A planner starts after five minutes of work, so the planner and
+// the chronometer read the test's clock: the server's engine runs in this process and mounts the registry changed here.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { call, calls, done, isPlanner, letThrough, goOn, jobOf, plan, plannerOf } from "../../../engine/features/smart-planner/e2e/scripts.mjs";
+import { withClock } from "../../../engine/features/date-time/e2e/clock.mjs";
+import { features } from "../../../engine/features/index.mjs";
+import { call, calls, done, isPlanner, letThrough, goOn, jobOf, plan, plannerOf, task } from "../../../engine/features/smart-planner/e2e/scripts.mjs";
 import { importDshDependencyOf } from "../../../engine/runtime/dsh.mjs";
 import { say, startScriptedModel, systemText, toolNames } from "../../../engine/testing/scripted-model/index.mjs";
 import { chromePrograms, firstPresent, programFile } from "../../../engine/tools/browser/chrome.mjs";
@@ -26,19 +29,23 @@ const SHOTS = process.env.LITTLEWHALE_SHOTS;
 /** Gates the test opens, so that it looks at the plan while an agent waits there. */
 const gate = () => Promise.withResolvers();
 const gates = { builder: gate(), lead: gate(), end: gate() };
-const file = (name) => call("write", { file_path: name, content: name });
+const file = (name, more) => call("write", { file_path: name, content: name }, more);
+
+/** The time the planners read, a file in the test's home. */
+let clockFile;
+const clockAt = (time) => writeFile(clockFile, `2026-12-22T${time}:00Z`);
 
 /** What each agent answers, in order, and what its planner does; a planner with nothing scripted goes on. */
 const agents = {
   lead: [
-    ...["look around", "look again", "look once more"].map((description) => call("subagent", { description, agent: "mini-scout", prompt: "Look at the folder." })),
+    ...["look around", "look again", "look once more"].map((description, index) => call("subagent", { description, agent: "mini-scout", prompt: "Look at the folder." }, index === 2 ? { until: () => clockAt("10:05") } : {})),
     call("subagent", { description: "build the walls", agent: "mini-builder", prompt: "Build four walls." }),
     call("task_done", { outcome: "Four walls stand." }, { until: () => gates.lead.promise }),
     call("leave_pending", { item: "Which colour should the roof be?", blocks_task: true }),
     call("task_done", { outcome: "The door opens." }, { until: () => gates.end.promise }),
     say("The house stands."),
   ],
-  builder: [file("north.txt"), file("south.txt"), file("east.txt"), call("task_done", { outcome: "Three walls written." }, { until: () => gates.builder.promise }), file("west.txt"), done("The last wall is there."), say("Four walls, in four files.")],
+  builder: [file("north.txt"), file("south.txt"), file("east.txt", { until: () => clockAt("10:10") }), call("task_done", { outcome: "Three walls written." }, { until: () => gates.builder.promise }), file("west.txt"), done("The last wall is there."), say("Four walls, in four files.")],
   scout: Array.from({ length: 3 }, () => say("The folder is empty.")),
 };
 const planners = {
@@ -46,9 +53,9 @@ const planners = {
     {
       ...calls([
         { name: "set_goal", args: { goal: "A small house with walls, a roof, and a door." } },
-        { name: "write_tasks", args: { tasks: ["Build the walls", "Paint the roof", "Hang the door"].map((title) => ({ title, detail: `${title} and see that it holds.` })) } },
+        { name: "write_tasks", args: { finished: [], tasks: ["Build the walls", "Paint the roof", "Hang the door"].map((title) => task(title)) } },
         { name: "message_agent", args: { kind: "help", line: "One builder can make all four walls." } },
-        { name: "finish_review", args: { after_calls: 1, after_minutes: 30 } },
+        { name: "finish_review", args: { after_minutes: 1 } },
       ]),
       reasoning: "The folder is empty, so the walls come first.",
     },
@@ -77,6 +84,9 @@ const api = async (method, path, body) => {
 before(async () => {
   if (skip) return;
   home = await mkdtemp(join(tmpdir(), "littlewhale-plan-"));
+  clockFile = join(home, "clock.txt");
+  await clockAt("10:00");
+  for (const [index, feature] of features.entries()) if (["smart-planner", "task-chronometer"].includes(feature.id)) features[index] = withClock(feature, clockFile);
   model = await startScriptedModel({ models: { small: { contextWindow: 64_000 }, plain: { contextWindow: 32_000, script: [say("Hello.")] } }, routes: [{ match: (request) => request.model === "small", respond: team }, { match: (request) => /title/.test(systemText(request).slice(0, 60)), respond: say("Hello") }] });
   server = await startWebServer({ home, port: 0 });
   browser = await (playwright.chromium ?? playwright.default.chromium).launch({ executablePath: programFile(CHROME) });
@@ -176,16 +186,16 @@ test("the plan of the lead and its subagents is above the journal's messages and
   }
   // What the planner did is in the journal, in its place, and not in the chat.
   const planner = journal.locator(".run-chat-thread > li.run-planner");
-  const planning = planner.filter({ hasText: "Planner of Mini Coder · every step until there is a plan" });
+  const planning = planner.filter({ hasText: "Planner of Mini Coder · the work has grown long enough to plan" });
   await planning.getByText("Wrote 3 tasks: Build the walls; Paint the roof; Hang the door").waitFor();
-  await planning.getByText("Looks again after 1 call or 30 minutes").waitFor();
+  await planning.getByText("Looks again after 1 minute").waitFor();
   await planning.getByText("Told the agent · Help").waitFor();
   await planning.locator(".run-planner-told").getByText("One builder can make all four walls.").waitFor();
   const thought = planning.locator(".run-planner-thought");
   assert.equal(await thought.locator(".run-planner-whole").isVisible(), false);
   await thought.locator("summary").click();
   await thought.locator(".run-planner-whole").getByText("The folder is empty, so the walls come first.").waitFor();
-  await planner.filter({ hasText: "Planner of Mini Coder looked, nothing to change · its calls were due" }).waitFor();
+  await planner.filter({ hasText: "Planner of Mini Coder looked, nothing to change · its time was due" }).waitFor();
   await planner.filter({ hasText: "leaves for the user: Which colour should the roof be?" }).waitFor();
   await planner.filter({ hasText: "Planner of mini-builder-1" }).first().waitFor();
   assert.equal(await chat.locator(".run-planner").count(), 0);

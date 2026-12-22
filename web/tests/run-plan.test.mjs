@@ -32,6 +32,11 @@ test("the plan of a node is the goal, the tasks, and the agents launched for the
   ]);
 });
 
+test("what an agent had finished before it had a plan is in it as done", async (t) => {
+  const { file, plans } = await trace(t, ...started().slice(0, 3), change("root", "tasks", { ...tasks("Roof"), finished: [{ title: "Walls", outcome: "Four of them." }] }));
+  assert.deepEqual((await plans.read(file)).agents[0].tasks, [{ id: 1, title: "Walls", status: "done", outcome: "Four of them." }, { id: 2, title: "Roof", status: "current", outcome: "" }]);
+});
+
 test("a page that says what it has seen is given only the agents that changed", async (t) => {
   const { file, plans } = await trace(t, ...started(), change("s2", "open", { name: "coder-1", parent: "root", serves: null }));
   const first = await plans.read(file);
@@ -85,11 +90,11 @@ test("a restarted run's plan is read from its start though its trace is as long 
 });
 
 test("the records of what the planners did go with the plan, each once, without what only the planner read", async (t) => {
-  const review = line({ kind: "review", review: "step", why: "calls", reason: "its calls were due", number: 1, decided: [{ tool: "finish_review", args: { after_calls: 8 }, ok: true, answer: "Done." }], thought: ["On task."], said: "", error: null, shown: { messages: 4 }, usage: { input: 9, output: 1 }, text: "Planner of lead" });
+  const review = line({ kind: "review", review: "step", why: "minutes", reason: "its time was due", number: 1, decided: [{ tool: "finish_review", args: { after_minutes: 8 }, ok: true, answer: "Done." }], thought: ["On task."], said: "", error: null, shown: { messages: 4 }, usage: { input: 9, output: 1 }, text: "Planner of lead" });
   const { file, plans } = await trace(t, ...started(), review);
   const first = await plans.read(file);
   assert.equal(first.seen, 1);
-  assert.deepEqual(first.records.map((record) => [record.sessionId, record.data]), [["s1", { kind: "review", review: "step", reason: "its calls were due", thought: ["On task."], said: "", error: null, decided: [{ tool: "finish_review", args: { after_calls: 8 }, ok: true }] }]]);
+  assert.deepEqual(first.records.map((record) => [record.sessionId, record.data]), [["s1", { kind: "review", review: "step", reason: "its time was due", thought: ["On task."], said: "", error: null, decided: [{ tool: "finish_review", args: { after_minutes: 8 }, ok: true }] }]]);
   const seen = `${first.id}:${first.changes}:${first.seen}`;
   assert.deepEqual((await plans.read(file, seen)).records, []);
   await appendFile(file, line({ kind: "left", text: "lead leaves for the user: a key" }));

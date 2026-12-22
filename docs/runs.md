@@ -55,13 +55,13 @@ When an agent has a [Smart Planner](harnesses.md#smart), its plan is above the m
 - Under each task, **the agents launched for it**, each with its own goal, tasks, and agents. One at work is open; one that has finished is a line, which opens with a click. When more than three work on one task at once they stay folded. Those launched when there was no task come last, under **Launched for no task**.
 - **Waiting for you**: what the agent left for you. It stays after the answer, until you write again. What a subagent left says for whom: *Left for lead*.
 
-Of a task with many agents only the newest three are listed: **Show 50 of 120 earlier agents** lists more. What you open stays open while the window is. With nothing selected the plan is that of the agent you gave the work to (of each harness, when several have one); with a harness selected, that harness's; with an agent selected, that agent's own. A run whose agents have no planner, or that only talked, shows no plan.
+Of a task with many agents only the newest three are listed: **Show 50 of 120 earlier agents** lists more. What you open stays open while the window is. With nothing selected the plan is that of the agent you gave the work to (of each harness, when several have one); with a harness selected, that harness's; with an agent selected, that agent's own. A run whose agents have no planner, or whose work ended before one [started](harnesses.md#smart), shows no plan.
 
 #### What the planner does
 
 A [Smart Planner](harnesses.md#smart) is no agent of the canvas, so the journal says what it does, in its place among the messages and under the name of the agent it plans for:
 
-- **Each time it looks**: why it looked, such as *its calls were due* or *the agent wants to deliver*; what it thought, folded to two lines that open with a click; what it decided, a line for each thing: the goal, the tasks it wrote or marked, the answer it let through or sent back, the work it split, and when it looks again; and what it told the agent, in full, as help, a question, a firm message, its current task, or, after its context was cut, where it is.
+- **Each time it looks**: why it looked, such as *its time was due* or *the agent wants to deliver*; what it thought, folded to two lines that open with a click; what it decided, a line for each thing: the goal, the tasks it wrote or marked, what was finished before it came, a task it was refused because it was only the answer, the answer it let through or sent back, the work it split, and when it looks again; and what it told the agent, in full, as help, a question, a firm message, its current task, or, after its context was cut, where it is.
 - **A look that changed nothing** is one line. Several in a row about one agent are one line with their number, which opens to show each.
 - **What the harness does by its own rules**: an answer held because tasks are open, a task that ended and the one that follows, and an item an agent left.
 
