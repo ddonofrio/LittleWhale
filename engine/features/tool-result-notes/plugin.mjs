@@ -14,8 +14,8 @@ import { countResult, identicalResultNote, isStarved, noRoomNote, onlyReads, res
 /** Cordis plugin name. */
 export const name = "littlewhale-tool-result-notes";
 
-/** The tool pipeline's hooks. */
-export const inject = ["tools"];
+/** The tool pipeline's hooks, and the presets that say which agent a call is of. */
+export const inject = ["tools", "agentPresets"];
 
 /** The `info.name` DeepSeek Harness gives a call refused at approval, which never ran. */
 const APPROVAL_ERROR_NAME = "ApprovalError";
