@@ -16,6 +16,7 @@ Each line is taken from the module's first comment, or from its code where it ha
 | [`desktop.css`](desktop.css) | The palette ([Palette](../README.md#palette)) and the look of the desktops and their switcher, icons, windows, and views |
 | [`boards.css`](boards.css) | The look of the Kanban view, a board's window, a ticket's window, and a board's settings |
 | [`training.css`](training.css) | The look of the Agent training view and a training's window |
+| [`run-plan.css`](run-plan.css) | The look of a run's plan, in the journal and in a chat |
 | [`wallpaper.js`](wallpaper.js) | The desktop wallpaper: `assets/LittleWhale.svg` as animated ASCII on a canvas |
 | `assets/` | The LittleWhale artwork: the mascot and the logos ([Brand assets](../README.md#brand-assets)) |
 
@@ -79,6 +80,8 @@ Each line is taken from the module's first comment, or from its code where it ha
 | [`runs.js`](runs.js) | The Runs view and a workflow's run window: Launch, Pause, Restart, View, and Stop |
 | [`run-view.js`](run-view.js) | A run's canvas: the journal, the workflow with each harness's tree of agents, and the properties of what is selected |
 | [`run-chat.js`](run-chat.js) | The chat a run and the wizard share: messages, approvals and questions, the queue, and the composer |
+| [`run-plan.js`](run-plan.js) | The plan section of a run, above the messages of the journal and in a line above a chat's: it loads the plan tree, draws it, and keeps what the user opened |
+| [`plan-outline.js`](plan-outline.js) | What that section shows of a plan tree: what is in sight, what is folded, and the agents under each task, with no DOM |
 | [`run-controls.js`](run-controls.js) | What a user does to a live harness from its properties, and what each of its turns changed |
 | [`run-trace.js`](run-trace.js) | A harness node's trace, laid out like DeepSeek Harness's, and the window that shows one file of a run's environment |
 | [`agent-tree.js`](agent-tree.js) | How a run's canvas lays out the agents of its harnesses in its empty space, with no DOM |

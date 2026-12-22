@@ -114,7 +114,7 @@ Every record is of type `plugin:littlewhale/smart-planner`, in the session's log
 | `delivery` | An answer let through: `how` is `reviewed`, `unreviewed`, `stuck`, or `as-is`, and the line names the step |
 | `split` | An agent stopped, with the parts |
 | `reviewing` | A review starts (`activity`, which the run's live line shows) |
-| `plan` | A change of the plan tree, in the root's session (`change`), which a restart reads back |
+| `plan` | A change of the plan tree, in the root's session (`change`), which a restart reads back, and from which the Web interface draws [the plan of a run](../../../docs/runs.md#the-plan) |
 
 ```sh
 grep '"plugin:littlewhale/smart-planner"' <node>.trace.jsonl | jq -r '.data.text // empty'

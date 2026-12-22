@@ -1,8 +1,8 @@
 // A run's canvas: the journal on the left, the workflow as it was launched in the middle, with the agents of each
 // harness as a tree of boxes beside it, and on the right the properties of what is selected, its statistics first.
 // Both side panels resize by dragging their inner edge and fold to a thin bar; only the journal is open at first.
-// The journal shows what is happening now at the top: what the models are writing as they write it, then the
-// messages, the newest first. With nothing selected it is the run's; with harnesses or agents selected, theirs. A
+// The journal shows the plan at the top, when an agent has a planner (run-plan.js), then what is happening now: what
+// the models are writing as they write it, then the messages, the newest first. With nothing selected it is the run's; with harnesses or agents selected, theirs. A
 // click selects a node or an agent, Cmd or Ctrl and a click adds it to the selection or takes it out; a harness
 // stands for all its agents. Writing goes to one selected agent, or to the run with nothing selected. A right click
 // on a node, an agent, or the canvas offers what can be done to it now. The agents fill the empty space of the canvas
@@ -21,7 +21,9 @@ import { renderMarkdown } from "/markdown.js";
 import { costText, liveControls as liveOf } from "/harness-options.js";
 import { composerHtml, composerMode, interactionItem, messageBody, messageItem, queueItems, typingItem, wireComposer } from "/run-chat.js";
 import { changesElement, controlsElement, nodeCommand } from "/run-controls.js";
+import { LEAD } from "/plan-outline.js";
 import { runPictures } from "/run-pictures.js";
+import { runPlan } from "/run-plan.js";
 import { runShown } from "/run-shown.js";
 import { openFileWindow, traceElement } from "/run-trace.js";
 import { openRun, runStatus, watchRuns } from "/runs.js";
@@ -281,7 +283,7 @@ export const chatOf = (runId) => chats.get(runId) ?? null;
 
 /**
  * Draw a run in `body` and keep it current; returns what stops that. `onRun` hears the run at each change. With
- * `chat`, only the conversation shows, as a chat: the newest message last, the composer under it, and of the agents
+ * `chat`, only the conversation shows, as a chat: the plan in a line above it, the newest message last, the composer under it, and of the agents
  * only the ones that talk with the user, with how many subagents are at work beside what each is doing.
  */
 export function mountRun(body, runId, { initial = null, chat = false, onRun = () => {} } = {}) {
@@ -326,6 +328,8 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
   const shown = runShown(runId);
   const pictures = runPictures(runId);
   const note = body.querySelector(".run-chat-note");
+  const plan = runPlan(runId);
+  note.after(plan.element);
   const composer = body.querySelector(".run-composer");
   const textarea = composer.elements.text;
   const nodeElements = new Map();
@@ -1226,7 +1230,17 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
 
   // ---- Keeping up with the run ----
 
+  /** Whose plan is above the messages: the selected agent's, or, with nothing selected, each harness's own agent's. */
+  function planTargets() {
+    const selected = traceNodes();
+    if (!selected.length) return run.workflow.nodes.filter((node) => node.kind === "harness").map((node) => ({ node: node.id, agent: LEAD }));
+    if (selection.length > 1) return [];
+    const [item] = selection;
+    return [{ node: selected[0], agent: item.kind === "node" || agentOf(item.node, item.session)?.root ? LEAD : item.session }];
+  }
+
   function redraw() {
+    plan.show(run, planTargets());
     redrawThread();
     showComposer();
     drawPanel();
@@ -1277,6 +1291,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
       refreshDetails();
       refreshInsight();
       refreshPictures();
+      plan.refresh();
     }
   }
 
@@ -1337,6 +1352,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     stopWatching();
     clearInterval(liveTimer);
     clearInterval(detailTimer);
+    plan.stop();
     observer.disconnect();
     mapObserver.disconnect();
     document.removeEventListener("run-places-changed", reloadPlaces);

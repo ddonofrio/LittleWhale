@@ -1,0 +1,185 @@
+/* The plan section of a run (run-plan.js): in the journal, between the composer and the messages; in a chat, a line
+   above them. It never takes more than its share of the height: past that it scrolls, under the goal, which stays. */
+.run-view > .run-chat { grid-template-rows: auto auto auto fit-content(55%) minmax(0, 1fr); }
+.run-chat > .run-plan { grid-row: 4; }
+.run-chat > .run-chat-log { grid-row: 5; }
+
+.run-plan {
+  box-sizing: border-box;
+  width: min(720px, 100%);
+  min-height: 0;
+  margin: 10px auto 4px;
+  overflow: auto;
+  overflow-anchor: none; /* run-plan.js keeps the place itself */
+  border: 1px solid rgb(189 170 241 / 0.25);
+  border-radius: 10px;
+  background: var(--lw-panel);
+  font: 13px/1.45 var(--lw-font);
+}
+.run-plan[hidden], .run-plan [hidden] { display: none; }
+.run-plan-view + .run-plan-view { border-top: 1px solid var(--lw-line); }
+
+.run-plan button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.run-plan button:focus-visible {
+  outline: 2px solid var(--lw-lilac);
+  outline-offset: -2px;
+}
+.run-plan-head, .run-plan-agent-head {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  box-sizing: border-box;
+  width: 100%;
+}
+.run-plan .run-plan-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 9px 12px;
+  background: var(--lw-panel);
+}
+.run-plan-head:hover .run-plan-arrow, .run-plan-agent-head:hover .run-plan-arrow, .run-plan-more:hover { color: var(--lw-lilac); }
+.run-plan-arrow {
+  flex: none;
+  width: 12px;
+  color: var(--lw-muted);
+  font-size: 16px;
+  line-height: 1.2;
+  text-align: center;
+}
+[aria-expanded="true"] > .run-plan-arrow { transform: rotate(90deg); }
+.run-plan-lines {
+  display: grid;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.run-plan-head .run-plan-goal { font-weight: 600; }
+.run-plan-name, .run-plan-now, .run-plan-count, .run-plan-outcome { color: var(--lw-muted); }
+.run-plan-count { font-size: 12px; }
+/* The goal in sight is cut to two lines, and whole at the top of the list; of a folded agent, one line. */
+.run-plan-head .run-plan-goal, [aria-expanded="false"] .run-plan-goal {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+[aria-expanded="false"] .run-plan-now {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Open, the list says which task is the current one. */
+[aria-expanded="true"] .run-plan-now { display: none; }
+
+.run-plan-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.run-plan-view > .run-plan-list { padding: 4px 12px 12px; }
+.run-plan-task {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 6px 8px;
+}
+.run-plan-task > .run-plan-list { grid-column: 2; }
+.run-plan-mark {
+  color: var(--lw-muted);
+  text-align: center;
+}
+.run-plan-text { overflow-wrap: anywhere; }
+.run-plan-outcome {
+  margin: 1px 0 0;
+  font-size: 12px;
+}
+/* The mark says it to the eye; the word is for a screen reader, except where the mark alone is not clear. */
+.run-plan-word {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.run-plan-task:is([data-state="blocked"], [data-state="cancelled"], [data-state="unfinished"]) > .run-plan-text > .run-plan-word {
+  position: static;
+  clip-path: none;
+  margin-right: 2px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.run-plan-task[data-state="done"] > .run-plan-mark { color: #3ddc84; }
+.run-plan-task[data-state="current"] > .run-plan-mark { color: var(--lw-lilac); }
+.run-plan-task[data-state="current"] > .run-plan-text > .run-plan-title { font-weight: 600; }
+.run-plan-task[data-state="blocked"] > .run-plan-mark, .run-plan-task[data-state="blocked"] > .run-plan-text > .run-plan-word { color: #f2c14e; }
+.run-plan-task:is([data-state="cancelled"], [data-state="pending"], [data-state="unfinished"]) > .run-plan-text { color: var(--lw-muted); }
+.run-plan-task[data-state="cancelled"] > .run-plan-text > .run-plan-title { text-decoration: line-through; }
+
+.run-plan-agent {
+  border-left: 2px solid var(--lw-line);
+  padding-left: 8px;
+}
+.run-plan-agent[data-state="working"] { border-color: var(--lw-lilac); }
+.run-plan-agent-head { padding: 2px 0; }
+.run-plan-agent-head .run-plan-name { font-size: 12px; }
+.run-plan-agent-head[aria-expanded="false"] .run-plan-goal { -webkit-line-clamp: 1; }
+.run-plan-agent > .run-plan-list { padding: 6px 0 4px 2px; }
+.run-plan-label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--lw-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+li.run-plan-left {
+  padding-top: 8px;
+  border-top: 1px solid var(--lw-line);
+}
+ul.run-plan-left {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.run-plan .run-plan-more {
+  min-height: 24px;
+  padding: 2px 0;
+  color: var(--lw-muted);
+  font-size: 12px;
+  text-decoration: underline;
+}
+
+/* In a chat, folded, it is one line: the goal, cut to fit, and the count. */
+.run-view.run-as-chat > .run-chat { grid-template-rows: fit-content(60%) minmax(0, 1fr) auto auto; }
+.run-as-chat .run-chat > .run-plan { grid-row: 1; }
+.run-as-chat .run-chat > .run-chat-log { grid-row: 2; }
+.run-as-chat .run-chat > .run-chat-note { grid-row: 3; }
+.run-as-chat .run-chat > .run-composer { grid-row: 4; }
+.run-as-chat .run-plan-head[aria-expanded="false"] > .run-plan-lines {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}
+.run-as-chat .run-plan-head[aria-expanded="false"] .run-plan-goal {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-as-chat .run-plan-head[aria-expanded="false"] .run-plan-now { display: none; }
+.run-as-chat .run-plan-head[aria-expanded="false"] .run-plan-count { flex: none; }

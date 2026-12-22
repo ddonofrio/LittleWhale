@@ -42,10 +42,20 @@ A run in progress has an **icon on [Advanced View](desktop.md#the-desktops)** wi
 
 ### Left: the journal
 
-The journal is the conversation, newest first. It keeps the run's newest 1000 messages: in a run that goes on and on, such as a [loop](workflows.md#an-arrow-from-a-harness-to-itself), the oldest give way to new ones.
+The journal is the conversation, newest first, with [the plan](#the-plan) above it when there is one. It keeps the run's newest 1000 messages: in a run that goes on and on, such as a [loop](workflows.md#an-arrow-from-a-harness-to-itself), the oldest give way to new ones.
 
-- **At the top, what is happening now**: what each model is writing as it writes it (its thinking, its text, and the tool calls it is writing), or what a harness at work is doing.
+- **At the top of the messages, what is happening now**: what each model is writing as it writes it (its thinking, its text, and the tool calls it is writing), or what a harness at work is doing.
 - **Then the queue and the messages**: yours in bubbles on the right, the harnesses' answers on the left, rendered as Markdown. An answer that says why a harness could not work shows in red.
+
+#### The plan
+
+When an agent has a [Smart Planner](harnesses.md#smart), its plan is above the messages and changes as the work goes on. Always in sight are its goal, the task it is on, and a count, such as *3 of 9 done · 1 blocked · 2 waiting for you*. Click it, or press Enter on it, to open the rest, and again to fold it:
+
+- **The tasks**, in order: done, with what came out of each; the current one; those to do; **Blocked**, with what is missing; **Cancelled**; and **Not finished**, for what an agent left undone.
+- Under each task, **the agents launched for it**, each with its own goal, tasks, and agents. One at work is open; one that has finished is a line, which opens with a click. When more than three work on one task at once they stay folded. Those launched when there was no task come last, under **Launched for no task**.
+- **Waiting for you**: what the agent left for you. It stays after the answer, until you write again. What a subagent left says for whom: *Left for lead*.
+
+Of a task with many agents only the newest three are listed: **Show 50 of 120 earlier agents** lists more. What you open stays open while the window is. With nothing selected the plan is that of the agent you gave the work to (of each harness, when several have one); with a harness selected, that harness's; with an agent selected, that agent's own. A run whose agents have no planner, or that only talked, shows no plan.
 
 #### The composer
 

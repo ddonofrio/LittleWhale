@@ -47,6 +47,9 @@
 //                                          statistics of the run's model calls and what fills its agents' context
 //                                          windows, of each harness node's, and of each of its agents, the
 //                                          node's own and its subagents, each agent with its parent and state
+//   GET    /api/runs/<id>/plan?seen=<n>:<plan>:<changes>  {nodes: {<node>: {id, changes, agents}}}: the plan tree of
+//                                          each harness node whose agents have a Smart Planner (run-plan.mjs); of a
+//                                          plan the page has seen (`seen`, once per node), the agents changed since
 //   GET    /api/runs/<id>/live            {nodes: {<node>: {<session>: {reasoning, text, tools, ...}}}}: what the
 //                                          models of working nodes are writing now
 //   POST   /api/runs/<id>/nodes/<n>/message  {text, sessionId?}: steer one agent of a working harness node, its own
@@ -114,13 +117,14 @@ import { askedFromThisComputer, fromLittleWhalesPage, showInFileManager as openI
 import { runGit } from "./board-workspaces.mjs";
 import { runIdentity } from "./git-identity.mjs";
 import { createRunNodes, engineNodeId } from "./run-nodes.mjs";
+import { createRunPlans } from "./run-plan.mjs";
 import { reachesNetwork } from "../engine/tools/render/html.mjs";
 import { plainRmAskText } from "../engine/features/shell-command-policy/rule.mjs";
 import { PICTURES, keepPictures, pictureIndex, readPicture, readPictures } from "./picture-log.mjs";
 import { readTrace, traceFile } from "./trace-log.mjs";
 import { agentTree, contextTotals, emptyStats, sumContexts, traceStats } from "./public/trace-stats.js";
 
-const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|interrupt|messages|trace|files|file|insight|live|interactions|attachment|page|folder|pictures|picture))?$/;
+const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|interrupt|messages|trace|files|file|insight|plan|live|interactions|attachment|page|folder|pictures|picture))?$/;
 const NODE_COMMAND_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})\/nodes\/([\w-]{1,64})\/(command|import)$/;
 const SCHEDULE_ROUTE = /^\/api\/schedules\/([\w.:-]{1,120})$/;
 /** The commands a user may run on a harness node from its properties (engine/docs/api.md, `node.command`). */
@@ -359,6 +363,19 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
     res.writeHead(200, { "content-type": picture.type, "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff" });
     res.end(picture.data);
+  }
+
+  /** The plan tree of each harness node of a run that has one; `seen` is what the page has: `<node>:<plan>:<changes>`. */
+  const plans = createRunPlans();
+  async function plansOf(run, seen) {
+    const folder = await logFolder(run);
+    const has = new Map(seen.map((item) => [item.slice(0, item.indexOf(":")), item.slice(item.indexOf(":") + 1)]));
+    const answer = {};
+    for (const node of run.workflow.nodes.filter((item) => item.kind === "harness")) {
+      const plan = await plans.read(traceFile(folder, node.id), has.get(node.id));
+      if (plan) answer[node.id] = plan;
+    }
+    return answer;
   }
 
   /** The statistics of a run's model calls: the run's, each harness node's, and each of its agents'. */
@@ -1150,6 +1167,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       await nodes.close(run.id);
       await nodes.clearTraces(run);
       await rm(join(await logFolder(run), PICTURES), { recursive: true, force: true });
+      plans.forget(await logFolder(run));
       // A restart takes the workflow as it is now, and makes sure the environment's folder is still there.
       const workflow = (await readWorkflows()).find((item) => item.id === run.workflowId);
       if (!workflow?.startId) return { error: "The workflow is gone or has no start." };
@@ -1582,7 +1600,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       json(res, result.status, result.run ? { ...result.run, activity: nodes.activityOf(result.run.id) } : { error: result.error });
       return true;
     }
-    if (route && req.method === "GET" && ["trace", "files", "file", "insight", "live", "interactions", "attachment", "page", "pictures", "picture"].includes(route[2])) {
+    if (route && req.method === "GET" && ["trace", "files", "file", "insight", "plan", "live", "interactions", "attachment", "page", "pictures", "picture"].includes(route[2])) {
       const run = await findRun(route[1]);
       if (!run) {
         json(res, 404, { error: "No such run." });
@@ -1591,6 +1609,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       const query = new URL(req.url, "http://x").searchParams;
       if (route[2] === "trace") json(res, 200, { events: /^[\w-]+$/.test(query.get("node") ?? "") ? (await cachedTrace(await logFolder(run), query.get("node"))).events : [] });
       else if (route[2] === "insight") json(res, 200, await insight(run));
+      else if (route[2] === "plan") json(res, 200, { nodes: await plansOf(run, query.getAll("seen")) });
       else if (route[2] === "interactions") json(res, 200, { interactions: openInteractions(run) });
       else if (route[2] === "live") {
         const live = {};
