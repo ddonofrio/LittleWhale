@@ -74,4 +74,4 @@ Some tools need more than being listed in an agent:
 
 A tool that cannot be offered in a run is left out, and the run's journal says which and why.
 
-What LittleWhale keeps inside an agent's folder, the `.littlewhale` folder (the home and temporary folder of the commands the agent runs, LittleWhale's own records), is not your project's: `glob` never lists it, so its list and its limit of 100 paths cover your project's files only.
+What LittleWhale keeps inside an agent's folder, the `.littlewhale` folder (the home and temporary folder of the commands the agent runs, LittleWhale's own records), is not your project's ([what it holds](data.md#in-the-folder-agents-work-in)): `glob` never lists it, so its list and its limit of 100 paths cover your project's files only.

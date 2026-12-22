@@ -4,8 +4,9 @@
 // (`generated-image-<8 characters>.png`, generate_image_tool.py `_save_to_workdir`). The pure parts are the names,
 // the media types, and the limits; reading and writing are the two small functions at the end.
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { makeOwnFolder } from "../../own-folder.mjs";
 
 /** Where the media tools save what they make, relative to the environment. */
 export const MEDIA_FOLDER = ".littlewhale/media";
@@ -128,9 +129,7 @@ export async function readInput(environment, path, maxBytes) {
  */
 export async function saveMedia(environment, name, bytes) {
   const root = await realpath(environment).catch(() => environment);
-  const folder = join(root, ...MEDIA_FOLDER.split("/"));
-  await mkdir(folder, { recursive: true });
-  const full = join(folder, name);
+  const full = join(makeOwnFolder(root, MEDIA_FOLDER), name);
   await writeFile(full, bytes);
   return { path: relative(root, full).split(sep).join("/"), full };
 }

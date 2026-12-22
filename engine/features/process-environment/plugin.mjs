@@ -3,9 +3,10 @@
 // get (rule.mjs), and makes the allowlist's home folder (`.littlewhale/home`, mode 0700) before each launch that needs
 // it. After a shell call (`tools/post-execute`) it adds a note when a process was stopped by a limit. It
 // keeps no state beyond its configuration.
-import { mkdirSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
-import { childEnvironment, limitNote, limitPrelude, needsPrivateHome, privateHomeOf } from "./rule.mjs";
+import { makeOwnFolder } from "../../own-folder.mjs";
+import { childEnvironment, limitNote, limitPrelude, needsPrivateHome, PRIVATE_HOME } from "./rule.mjs";
 import { PRIVATE_TMP } from "../os-sandbox/rule.mjs";
 import { presetOf } from "../provider-connections/agent-models.mjs";
 
@@ -43,8 +44,8 @@ export function apply(ctx, config) {
      */
     launch(preset, { facts = {}, network = {}, runtime = null } = {}) {
       const entry = entryOf(preset);
-      // Made at each launch that needs it, as a command may have removed it; mkdir changes nothing when it is there.
-      if (needsPrivateHome(entry.childEnvironment)) mkdirSync(privateHomeOf(environment), { recursive: true, mode: 0o700 });
+      // Made at each launch that needs it, as a command may have removed it; making it changes nothing when it is there.
+      if (needsPrivateHome(entry.childEnvironment)) makeOwnFolder(environment, PRIVATE_HOME, { mode: 0o700 });
       return {
         env: childEnvironment({ mode: entry.childEnvironment, parent: process.env, environment, tmp, runtime, extraEnv: entry.extraEnv, facts, network }),
         prelude: limitPrelude(entry.limits),

@@ -14,10 +14,11 @@
 // grants nothing and tells the user once); after it
 // (`tools/post-execute`) it adds the fallback note and records the launch in the agent's log. State is per session.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { presetOf } from "../provider-connections/agent-models.mjs";
 import { importDsh } from "../../runtime/dsh.mjs";
+import { makeOwnFolder } from "../../own-folder.mjs";
 import { launchArgv } from "./launch.mjs";
 import { bwrapArgs, SANDBOX_EXEC, seatbeltProfile } from "./profile.mjs";
 import { backendOf, ESCALATION_OFF, FALLBACK_NOTE, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, mutatesGit, PRIVATE_TMP, roughCommands, SCAN_INCOMPLETE } from "./rule.mjs";
@@ -105,8 +106,7 @@ export async function apply(ctx, config) {
   const [{ appendPluginRecord }, { SandboxUnavailableError }] = await Promise.all([importDsh("core/session/lib/index.js"), importDsh("sandbox/sandbox/lib/index.js")]);
   const platform = process.platform;
   const environment = realpathSync(config.environment);
-  const tmp = join(environment, PRIVATE_TMP);
-  mkdirSync(tmp, { recursive: true, mode: 0o700 });
+  const tmp = makeOwnFolder(environment, PRIVATE_TMP, { mode: 0o700 });
   const backend = hostBackend(platform);
   const shellTools = new Set(Object.entries(config.tools ?? {}).filter(([, declaration]) => declaration.commands?.length).map(([id]) => id));
 

@@ -5,7 +5,7 @@
 // home is a `.littlewhale` folder too. It runs no process and renders no text: plugin.mjs hands the listing without
 // those paths back to the tool, whose own output contract orders, caps and words it.
 import { isAbsolute } from "node:path";
-import { ENGINE_FOLDER } from "../pull-requests/operations.mjs";
+import { OWN_FOLDER } from "../../own-folder.mjs";
 
 /** The separators a listed path may use. */
 const SEPARATORS = /[\\/]/;
@@ -36,7 +36,7 @@ function belowRoot(path, root) {
  */
 export function inEngineFolder(path, root = ".") {
   const below = belowRoot(path, root);
-  return below !== undefined && below.split(SEPARATORS).slice(0, -1).includes(ENGINE_FOLDER);
+  return below !== undefined && below.split(SEPARATORS).slice(0, -1).includes(OWN_FOLDER);
 }
 
 /**

@@ -5,8 +5,9 @@
 // alias's call as the call of its target it makes) it applies the website policy (rule.mjs) to the addresses the tool
 // declares; it states the policy once in the system prompt of an agent with any web tool, `web_search` included, and
 // it hides the web tools, and the aliases of them, from an agent whose network is denied.
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { makeOwnFolder } from "../../own-folder.mjs";
 import { presetOf } from "../provider-connections/agent-models.mjs";
 import { callAsDeclared, urlsOfCall } from "../../definition/arguments.mjs";
 import { PRIVATE_TMP } from "../os-sandbox/rule.mjs";
@@ -42,8 +43,7 @@ export function apply(ctx, config) {
   const proxyOf = (preset, entry) => {
     if (!proxies.has(preset)) {
       proxies.set(preset, (async () => {
-        const rcFolder = join(environment, PRIVATE_TMP, "egress", preset);
-        mkdirSync(rcFolder, { recursive: true, mode: 0o700 });
+        const rcFolder = makeOwnFolder(environment, `${PRIVATE_TMP}/egress/${preset}`, { mode: 0o700 });
         for (const [file, text] of Object.entries(RC_FILES)) writeFileSync(join(rcFolder, file), text);
         const mode = entry.shellNetwork === "deny" ? "deny" : entry.shellNetwork;
         const proxy = await startProxy({ mode, allowedHosts: mode === "deny" ? [] : entry.allowedHosts });

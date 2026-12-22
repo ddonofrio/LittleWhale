@@ -3,8 +3,9 @@
 // most SPILL_MAX_BYTES. It also moves the files DeepSeek Harness's bash saves a long stream to, which lie in the
 // system's temporary folder, into the same folder. File access only; what to save and what the model reads is
 // rules.mjs's.
-import { copyFile, mkdir, writeFile } from "node:fs/promises";
-import { join, relative, isAbsolute, resolve, sep } from "node:path";
+import { copyFile, writeFile } from "node:fs/promises";
+import { join, posix, relative, isAbsolute, resolve, sep } from "node:path";
+import { makeOwnFolder } from "../../own-folder.mjs";
 import { SPILL_MAX_BYTES, bytesOf, replaceShellSpillPaths, shellSpillPaths, spillPathOf } from "./rules.mjs";
 
 /** How many names a file tries before it gives up, when earlier files of the same call took the first ones. */
@@ -22,7 +23,7 @@ async function writeFree(environment, agentId, callId, write) {
   for (let n = 1; n <= MAX_NAMES; n += 1) {
     const path = spillPathOf(agentId, callId, n === 1 ? "" : `-${n}`);
     const target = join(environment, path);
-    await mkdir(join(target, ".."), { recursive: true });
+    makeOwnFolder(environment, posix.dirname(path));
     try {
       await write(target);
       return path;

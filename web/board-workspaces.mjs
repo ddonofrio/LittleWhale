@@ -22,6 +22,7 @@
 import { execFile, spawn } from "node:child_process";
 import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
+import { makeOwnFolder, OWN_FOLDER } from "../engine/own-folder.mjs";
 import { slugOf } from "../engine/tools/pull-requests/naming.mjs";
 
 /** LittleWhale's identity, the author of what a team had the idea of and the committer of every board commit. */
@@ -60,7 +61,7 @@ const noCommit = (dir) => `${dir} holds files that are in no commit. Make its fi
 /** The order of the names a person is shown: as a person reads them, whatever order the file system gives. */
 const BY_NAME = new Intl.Collator("en", { numeric: true });
 /** The engine's own folder in every folder a run works in (its tmp, its private home): never part of the project. */
-const ENGINE_FOLDER = ".littlewhale/";
+const ENGINE_FOLDER = `${OWN_FOLDER}/`;
 /** What a git folder holds while an operation is stopped half-way, and its name. */
 const OPERATIONS = [
   ["MERGE_HEAD", "a merge"],
@@ -83,7 +84,7 @@ export const ABORTS = { "a merge": ["merge", "--abort"], "a cherry-pick": ["cher
 /** How long a board's setup command may run in a work folder before it is stopped: an install can take minutes. */
 export const SETUP_TIMEOUT = 15 * 60 * 1000;
 /** Where a work folder keeps the setup command that ran there, inside the engine's folder, which git does not list. */
-const SETUP_MARK = join(".littlewhale", "board-setup.json");
+const SETUP_MARK = join(OWN_FOLDER, "board-setup.json");
 /** The most of a setup command's output kept for the log, its end; and how many of its last lines a failure names. */
 const SETUP_OUTPUT = 256 * 1024;
 const SETUP_LINES = 5;
@@ -854,7 +855,7 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
         const named = left.length ? left : after.files;
         return { ran: true, ...ended, error: `The setup command ${JSON.stringify(given)} left changes that git lists in the work folder: ${named.join(", ")}. Make it change no file of the project, or list what it makes in the project's .gitignore; the board commits none of it.` };
       }
-      await mkdir(dirname(mark), { recursive: true });
+      makeOwnFolder(path);
       await writeFile(mark, `${JSON.stringify({ command: given })}\n`);
       return { ran: true, output: result.output };
     }

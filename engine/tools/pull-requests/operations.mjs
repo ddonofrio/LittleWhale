@@ -5,6 +5,7 @@
 // are the pure modules': arguments.mjs, naming.mjs, numstat.mjs, status.mjs, texts.mjs.
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { OWN_FOLDER } from "../../own-folder.mjs";
 import { createArguments, listArguments, readArguments } from "./arguments.mjs";
 import { parseNumstat } from "./numstat.mjs";
 import { storedDiff } from "./record.mjs";
@@ -14,14 +15,11 @@ import {
   tooManyOpenText, unstashableText, upstreamNoBaseText, upstreamUnavailableText,
 } from "./texts.mjs";
 
-/** The engine's own folder in an environment, which is never part of a change. */
-export const ENGINE_FOLDER = ".littlewhale";
-
 /**
  * The pathspec of a change: every file of the working folder but the engine's folder. The tools name it on each
  * command rather than write `.git/info/exclude`, so they write nothing in `.git` outside git itself.
  */
-export const CHANGE_PATHSPEC = ["--", ".", `:(exclude)${ENGINE_FOLDER}`];
+export const CHANGE_PATHSPEC = ["--", ".", `:(exclude)${OWN_FOLDER}`];
 
 /** The pathspec of a change in a repository whose own ignore rules already leave the engine's folder out. */
 export const WHOLE_FOLDER_PATHSPEC = ["--", "."];
@@ -36,7 +34,7 @@ export const WHOLE_FOLDER_PATHSPEC = ["--", "."];
  */
 export async function changePathspec(io) {
   // Without --quiet, which takes one path only: git exits 0 when it ignores either spelling.
-  const ignored = await io.git(["check-ignore", "--", ENGINE_FOLDER, `${ENGINE_FOLDER}/`]);
+  const ignored = await io.git(["check-ignore", "--", OWN_FOLDER, `${OWN_FOLDER}/`]);
   return ignored.exitCode === 0 ? WHOLE_FOLDER_PATHSPEC : CHANGE_PATHSPEC;
 }
 
@@ -249,7 +247,7 @@ export async function createPullRequest(io, args) {
   }
   await must(["add", "-A", ...(await changePathspec(io))]);
   // A change to the engine's folder that git tracks stays out of the commit too.
-  await must(["reset", "--quiet", "--", ENGINE_FOLDER]);
+  await must(["reset", "--quiet", "--", OWN_FOLDER]);
   // Nothing new on a commit that is already a pull request: a second call would publish the same change again.
   if ((await run(["diff", "--cached", "--quiet", "HEAD"])).exitCode === 0) {
     const head = (await must(["rev-parse", "HEAD"])).trim();

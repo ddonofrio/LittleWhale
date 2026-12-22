@@ -5,9 +5,10 @@
 // family's compile passed one. `repo_overview` reads a folder (cache.mjs, overview.mjs) and asks git, unconfined and
 // offline, for the branch and HEAD of a checkout.
 import { execFile } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { importDsh } from "../../runtime/dsh.mjs";
+import { makeOwnFolder } from "../../own-folder.mjs";
 import { hostnameAllowed, isMetadataHost, normalizeList } from "../../features/network-egress/rule.mjs";
 import { findProgram } from "../code/python-plugin.mjs";
 import { CacheError, cloneText, createLocks, ensureRepository } from "./cache.mjs";
@@ -90,7 +91,7 @@ export async function apply(ctx, config) {
             if (args.branch) validateBranch(args.branch);
             const refusal = policy ? hostRefusal(reference, policy) : null;
             if (refusal) throw new HarnessError(refusal, "BLOCKED");
-            mkdirSync(cacheRoot, { recursive: true });
+            makeOwnFolder(environment, REPOS_FOLDER);
             const session = exec.agent?.session;
             const sandboxPolicy = ctx.get("sandboxPolicy")?.resolve(session ? { session } : {}) ?? { mode: "workspace-write", workspaceRoot: environment };
             const run = async (gitArgs, { cwd }) => {

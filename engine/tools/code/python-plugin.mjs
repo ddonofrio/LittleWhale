@@ -10,9 +10,10 @@
 // then passes the features that bound tool results, like any other.
 import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { importDsh } from "../../runtime/dsh.mjs";
+import { makeOwnFolder } from "../../own-folder.mjs";
 import { fileShow } from "../../runtime/shown-files.mjs";
 import { FALLBACK_NOTE } from "../../features/os-sandbox/rule.mjs";
 import { SCREEN_FAILED, screenCode, unsafeCodeText } from "../../features/shell-command-policy/screen.mjs";
@@ -81,9 +82,10 @@ export async function apply(ctx, config) {
 
         const session = exec.agent?.session;
         const cwd = (exec.agent && (await ctx.get("workingDirectory")?.ensure(exec.agent, exec.signal))) || environment;
-        const packages = join(environment, PACKAGES_FOLDER, String(session?.id ?? "default"));
+        const packagesFolder = `${PACKAGES_FOLDER}/${session?.id ?? "default"}`;
+        const packages = join(environment, packagesFolder);
         const hadPackages = existsSync(packages);
-        mkdirSync(packages, { recursive: true, mode: 0o700 });
+        makeOwnFolder(environment, packagesFolder, { mode: 0o700 });
         const scratch = join(cwd, `${SCRATCH_PREFIX}${randomBytes(6).toString("hex")}.py`);
         const before = snapshotFiles(cwd);
         writeFileSync(scratch, code, { mode: 0o600 });

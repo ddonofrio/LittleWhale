@@ -4,9 +4,10 @@
 // guidance where `planReminder` says (a system prompt section, or a message at the start of each turn), refuses
 // under `restrict` what rules.mjs refuses (a tool alias's call as the call of its target it makes), and provides `littlewhalePlanMode`, through which the planning family's
 // exit_plan_mode reads the state, saves the plan, and leaves plan mode.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { importDsh } from "../../runtime/dsh.mjs";
+import { makeOwnFolder } from "../../own-folder.mjs";
 import { callAsDeclared } from "../../definition/arguments.mjs";
 import { presetOf } from "../provider-connections/agent-models.mjs";
 import { agentOptions } from "../token-budget/agents.mjs";
@@ -152,7 +153,7 @@ export async function apply(ctx, config) {
         file = `${config.planFolder}/${planFileName(Date.now(), plan)}`;
         appendPluginRecord(agent.session, RECORD, { kind: "file", file });
       }
-      mkdirSync(join(config.folder, config.planFolder), { recursive: true });
+      makeOwnFolder(config.folder, config.planFolder);
       writeFileSync(join(config.folder, file), plan.endsWith("\n") ? plan : `${plan}\n`);
       return file;
     },

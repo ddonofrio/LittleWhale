@@ -8,9 +8,10 @@
 // transcript is) and to knowledge_search (its conversation scope). Archiving happens after the log changed, never
 // inside the listener; recalls are recorded as `plugin:littlewhale/conversation-archive`.
 import { randomBytes } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { importDsh } from "../../runtime/dsh.mjs";
+import { makeOwnFolder, OWN_FOLDER } from "../../own-folder.mjs";
 import { CONVERSATION_HEADER, NO_ARCHIVE, NO_ROOM, NO_TURNS, renderConversationChunks } from "../../tools/knowledge/texts.mjs";
 import { conversationMatchQueries, focusedRanking } from "../../tools/knowledge/retrieval.mjs";
 import { groupTurns, isDropMarker, isSummary, isTurnStart, roleOf, textOf } from "../compaction-strategy/surface.mjs";
@@ -32,7 +33,7 @@ export const inject = ["littlewhale", "littlewhaleKnowledge", "agentPresets", "a
 export const RECORD = "plugin:littlewhale/conversation-archive";
 
 /** The folder of the environment the transcripts are written in. */
-export const TRANSCRIPT_FOLDER = ".littlewhale";
+export const TRANSCRIPT_FOLDER = OWN_FOLDER;
 
 /** The scope of a session's archive in the knowledge index. */
 export const scopeOf = (session) => `conversation:${session}`;
@@ -129,7 +130,7 @@ export async function apply(ctx, config) {
     const folder = join(config.folder, TRANSCRIPT_FOLDER);
     const temp = join(folder, `.${randomBytes(6).toString("hex")}.tmp`);
     try {
-      await mkdir(folder, { recursive: true });
+      makeOwnFolder(config.folder, TRANSCRIPT_FOLDER);
       await writeFile(temp, transcriptText(agentName(agent), messages));
       // A rename replaces a link planted at the path instead of following it.
       await rename(temp, path);

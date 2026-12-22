@@ -33,6 +33,21 @@ LittleWhale keeps everything you create in its home folder, `~/.littlewhale`. Se
 
 Predefined agents, swarms, harnesses, workflows, boards, trainings, problem sets, and references are not in the home folder: they are in the repository's `agents/`, `swarms/`, `harnesses/`, `workflows/`, `boards/`, `trainings/`, `problem-sets/`, and `references/` folders. The prompt and tool libraries are the repository's `prompts/` and `tools/` folders.
 
+### In the folder agents work in
+
+LittleWhale also keeps a folder of its own, `.littlewhale/`, in each folder agents work in, your projects included. It holds only what the runs needed there, and nothing in it is part of your project:
+
+| Path | Contents |
+|---|---|
+| `.littlewhale/home/`, `.littlewhale/tmp/` | The home and temporary folder of the commands agents run ([Safety](harnesses.md#safety)) |
+| `.littlewhale/tool-output/` | The whole of each tool result that was cut for the model |
+| `.littlewhale/skills/`, `.littlewhale/repos/`, `.littlewhale/python-packages/` | Copies of the skills agents loaded, repositories they cloned, and packages their Python installed |
+| `.littlewhale/media/`, `.littlewhale/plans/` | Images, audio, and video agents made, and plans they wrote in plan mode |
+| `.littlewhale/transcript-<agent>.md` | An agent's whole conversation, once its context was compacted |
+| `.littlewhale/.gitignore`, `.littlewhale/.ignore` | What keeps the folder out of your project: git ignores everything in it, so it never shows in `git status` and you need not add it to a file of yours; the second lets agents still search in it |
+
+You may delete the folder when no run is working there; LittleWhale makes it again when it needs it. A `.gitignore` of yours in it is left as it is.
+
 ## Backing up
 
 Copy the home folder while the server is stopped. Because `providers.json` and `mcp-secrets.json` hold secrets in plain text, treat the copy as you would a password file.

@@ -60,7 +60,7 @@ Kilo Code (MIT, commit 7c44bcc): `packages/opencode/src/tool/repo_clone.ts` (par
 
 ## Limits
 
-- The cache is inside the environment: a clone is part of the folder the agents work in (an environment that is a git repository sees `.littlewhale/repos` as untracked unless it is ignored). Kilo keeps one cache for all its projects.
+- The cache is inside the environment: a clone is part of the folder the agents work in (git does not list it: [LittleWhale's own folder](../../own-folder.mjs) ignores itself). Kilo keeps one cache for all its projects.
 - `Local path:` names the folder the clone is in; Kilo's text names the branchless folder even for a branch's clone.
 - As in Kilo, `repo_overview`'s `repository` finds only the branchless clone; a branch's clone is reached with `path`.
 - A refresh of a checkout with local changes to files the remote changed fails at the checkout, in git's words, as in Kilo.

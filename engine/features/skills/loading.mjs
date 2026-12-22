@@ -8,8 +8,9 @@
 // studio/backend/core/inference/skills.py (`_normalize_resource_path`, `_list_skill_files`, `read_skill_resource`),
 // commit 2453070, AGPL-3.0, with `read_skill` named `skill`. The `<skill_content>` block is DeepSeek Harness's
 // (packages/skill/skill/src/index.ts `renderSkillContent`, MIT).
-import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { copyFileSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { makeOwnFolder } from "../../own-folder.mjs";
 import { splitSkillMarkdown } from "./discovery.mjs";
 
 /** The largest skill file read, in bytes. Unsloth Studio's `MAX_SKILL_FILE_BYTES`. */
@@ -287,9 +288,9 @@ export function baseFolderFor(skill, environment) {
   if (!plan || !plan.length) return null;
   const target = join(environment, ...COPY_FOLDER.split("/"), skill.name);
   for (const { rel } of plan) {
-    const to = join(target, ...rel.split("/"));
-    mkdirSync(dirname(to), { recursive: true });
-    copyFileSync(join(skill.folder, ...rel.split("/")), to);
+    const parts = rel.split("/");
+    const folder = makeOwnFolder(environment, [COPY_FOLDER, skill.name, ...parts.slice(0, -1)].join("/"));
+    copyFileSync(join(skill.folder, ...parts), join(folder, parts.at(-1)));
   }
   return target;
 }

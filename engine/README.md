@@ -107,6 +107,8 @@ State under `home`: `dsh/` (DeepSeek Harness's home, shared by the nodes: sessio
 
 The registries [`features/index.mjs`](features/index.mjs) and [`tools/index.mjs`](tools/index.mjs) each hold one ordered list of ids and load the module of every id whose folder exists.
 
+The engine keeps a folder of its own in the folder agents work in, `.littlewhale/`. Every feature and tool that writes there makes it through [`own-folder.mjs`](own-folder.mjs), which has the folder ignore itself for git and stay searchable for the agents' `grep`.
+
 ## What it took from which project
 
 The engine runs on [DeepSeek Harness](../vendor/deepseek/README.md) (MIT): its agent loop, sessions, sandbox, SDK protocol, and many of its tools, run unchanged. Behaviors and tools of [Kilo Code](../vendor/kilo/VENDORED.md) (MIT) and [Unsloth Studio](../vendor/unsloth/VENDORED.md) (AGPL-3.0) are ported onto the same hooks, each file with a header naming its source. The lead preset and the live stream are ported from LittleWhale's own `web/runtime/cordis/`. [docs/provenance.md](docs/provenance.md) records where each tool came from, and each module's README what it took.

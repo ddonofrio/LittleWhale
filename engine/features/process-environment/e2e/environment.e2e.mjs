@@ -65,7 +65,7 @@ test("under allowlist, HOME is a folder of the engine's in the environment, TMPD
   assert.deepEqual(await readdir(folder), [".littlewhale"]);
 });
 
-test("under allowlist and OS isolation, git works in the environment and sees nothing new but the engine's folder", { skip: process.platform !== "darwin" && "the OS sandbox is tested on macOS" }, async (t) => {
+test("under allowlist and OS isolation, git works in the environment and sees nothing new", { skip: process.platform !== "darwin" && "the OS sandbox is tested on macOS" }, async (t) => {
   covers(t, "process-environment#allowlist-home");
   const h = await run(t, [
     "git init -q . && git -c user.email=a@b -c user.name=a commit -q --allow-empty -m one && echo committed",
@@ -76,8 +76,8 @@ test("under allowlist and OS isolation, git works in the environment and sees no
   await h.send("Make a repository.");
   const [committed, status] = resultsOf(h);
   assert.match(committed, /^committed$/m);
-  // git read and wrote its global configuration in HOME, and the project's status shows only the engine's folder.
-  assert.equal(status, "wrote\n?? .littlewhale/\n");
+  // git read and wrote its global configuration in HOME, and the project's status shows nothing: the engine's folder ignores itself.
+  assert.equal(status, "wrote\n");
   assert.match((await h.files())[".littlewhale/home/.gitconfig"], /pager = cat/);
 });
 
