@@ -2,9 +2,11 @@
 // tool calls the model wrote as text become tool calls before the runtime reads the answer, so the session log
 // holds native calls and they run through the normal pipeline. The text streams to the client as it comes, except
 // what could still be a call (stream.mjs); the markup of a call is removed from the answer, and the notice quotes
-// it. Requests that offer no tools, that turn tools off (`tool_choice: "none"`, unless the plugin asks for the
+// it. In an answer that carries a call, a text that is nothing but leftover closing markup of one is dropped, with a
+// notice (leftover.mjs). Requests that offer no tools, that turn tools off (`tool_choice: "none"`, unless the plugin asks for the
 // text to be read after a parse rejection), or that constrain the answer's format are left alone.
 import { isChatCompletions } from "../../gateway/request-fields.mjs";
+import { createLeftoverHold, isLeftover, leftoverNote } from "./leftover.mjs";
 import { argumentsText, constrainingFormat, markerlessNames, promotedNote, textCallId } from "./rules.mjs";
 import { createHolder } from "./stream.mjs";
 
@@ -29,6 +31,13 @@ function toolCalls(calls, tools) {
   return calls.map((found, index) => ({ index, id: textCallId(), type: "function", function: { name: found.name, arguments: argumentsText(found.args, tools.get(found.name)) } }));
 }
 
+/** The text of an answer that carries a call: none, with a note, when it is only leftover markup. */
+function textBesideCall(text, context) {
+  if (!isLeftover(text)) return text;
+  context.note(leftoverNote(text));
+  return "";
+}
+
 /**
  * The transform.
  * @returns {import("../../gateway/types.mjs").Transform}
@@ -46,12 +55,17 @@ export function textCallsTransform() {
     response(body, context) {
       const state = context[TRANSFORM];
       const message = body?.choices?.[0]?.message;
-      if (!state?.on || !message || typeof message.content !== "string" || message.tool_calls?.length || body.choices[0].finish_reason === "length") return body;
+      if (!state?.on || !message || typeof message.content !== "string") return body;
+      if (message.tool_calls?.length) {
+        if (isLeftover(message.content)) message.content = textBesideCall(message.content, context) || null;
+        return body;
+      }
+      if (body.choices[0].finish_reason === "length") return body;
       const holder = createHolder({ offered: new Set(state.tools.keys()), markerless: markerlessNames(state.tools.keys()) });
       holder.feed(message.content);
       const { calls, rest, text } = holder.finish();
       if (!calls.length) return body;
-      message.content = rest || null;
+      message.content = textBesideCall(rest, context) || null;
       message.tool_calls = toolCalls(calls, state.tools).map(({ index: _index, ...item }) => item);
       body.choices[0].finish_reason = "tool_calls";
       context.note(promotedNote(calls.map((found) => found.name), calls.map((found) => text.slice(found.start, found.end)).join("\n")));
@@ -61,7 +75,10 @@ export function textCallsTransform() {
       const state = context[TRANSFORM];
       if (!state?.on) return null;
       const holder = createHolder({ offered: new Set(state.tools.keys()), markerless: markerlessNames(state.tools.keys()) });
+      const leftover = createLeftoverHold();
       let native = false;
+      /** Whether some of the answer's text has gone to the client. */
+      let sent = false;
       let done = false;
       let last = null;
       const piece = (base, delta, finish = null) => ({ id: base?.id, object: base?.object ?? "chat.completion.chunk", created: base?.created, model: base?.model, choices: [{ index: 0, delta, finish_reason: finish }] });
@@ -70,13 +87,16 @@ export function textCallsTransform() {
       function settle(finishing, reason) {
         done = true;
         const out = [];
+        const held = leftover.finish();
         if (native || reason === "length") {
-          const rest = holder.flush();
+          const rest = holder.flush() + (native ? textBesideCall(held, context) : held);
           if (rest) out.push(piece(last, { content: rest }));
           if (finishing) out.push(finishing);
           return out;
         }
-        const { calls, rest, text } = holder.finish();
+        const { calls, rest: left, text } = holder.finish();
+        // While the start of the text is held the holder has none of it, so one of the two is empty.
+        const rest = held + (calls.length && !sent ? textBesideCall(left, context) : left);
         if (rest) out.push(piece(last, { content: rest }));
         if (calls.length) {
           out.push(piece(last, { tool_calls: toolCalls(calls, state.tools) }));
@@ -94,14 +114,18 @@ export function textCallsTransform() {
           if (!choice || done) return payload;
           last = payload;
           const delta = choice.delta ?? {};
-          if (Array.isArray(delta.tool_calls) && delta.tool_calls.length && !native) {
-            native = true;
-            const held = holder.flush();
-            if (held) delta.content = held + (typeof delta.content === "string" ? delta.content : "");
-          } else if (typeof delta.content === "string" && delta.content) {
-            const out = native ? delta.content : holder.feed(delta.content);
-            if (out) delta.content = out;
-            else delete delta.content;
+          const given = typeof delta.content === "string" ? delta.content : "";
+          const callArrives = Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0 && !native;
+          if (given || callArrives) {
+            let out = leftover.take(given);
+            if (callArrives) {
+              native = true;
+              out = holder.flush() + out + leftover.release();
+            } else if (out && !native) out = holder.feed(out);
+            if (out) {
+              delta.content = out;
+              sent = true;
+            } else if (given) delete delta.content;
           }
           if (choice.finish_reason) return settle(payload, choice.finish_reason);
           const empty = Object.keys(delta).length === 0 && !payload.usage;

@@ -1,0 +1,5 @@
+# Leftover closing markup of a tool call is dropped
+
+In a long run of Mini Coder a small model called a tool without arguments and its answer also held, as text, `</function>\n</tool_call>`. By our reading it closed the call twice: the model's server read the call with its first close and passed the second on as text. LittleWhale kept that text in the conversation and sent it back to the model at every later step.
+
+The [text-tool-calls](../../engine/features/text-tool-calls/README.md) feature now drops it at the gateway, before the runtime reads the answer, so it is not shown, logged, or sent back ([`leftover.mjs`](../../engine/features/text-tool-calls/leftover.mjs)). The rule cannot take real text: the answer must carry a call, native or read from its text, and the whole of its text must be closing tags of the formats the feature reads, and whitespace. A notice quotes what was dropped. How calls are found and parsed did not change. The rule goes with the option **Run tool calls written as text**, so a harness with that option off keeps the text.

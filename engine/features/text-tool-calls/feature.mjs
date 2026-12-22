@@ -1,7 +1,7 @@
 // The text-tool-calls feature: tool calls a model writes as text, in the dialects small models emit, become real
 // tool calls of its answer before the runtime reads it, so they run through the normal pipeline and their results
 // come back as ordinary tool results. The parser is parse.mjs, the rules rules.mjs, the stream holder stream.mjs,
-// the gateway transform transforms.mjs, and plugin.mjs applies the per-step limit and the parse-rejection retry.
+// the leftover markup of a call leftover.mjs, the gateway transform transforms.mjs, and plugin.mjs applies the per-step limit and the parse-rejection retry.
 import { textCallsTransform } from "./transforms.mjs";
 
 /** The plugin's file URL, as the patch names it. */
@@ -16,7 +16,7 @@ export default {
       id: "textToolCalls",
       kind: "toggle",
       label: "Run tool calls written as text",
-      help: "When the model writes a tool call in its answer's text (<tool_call>, <function=…>, [TOOL_CALLS], and the other dialects small models emit) instead of calling the tool, the call runs as if it had been made properly, and its markup is removed from the answer. Forms without a marker, such as a bare JSON object, are run only for tools that cannot run code or change files. Calls inside a thought or inline code never run.",
+      help: "When the model writes a tool call in its answer's text (<tool_call>, <function=…>, [TOOL_CALLS], and the other dialects small models emit) instead of calling the tool, the call runs as if it had been made properly, and its markup is removed from the answer. Forms without a marker, such as a bare JSON object, are run only for tools that cannot run code or change files. Calls inside a thought or inline code never run. In an answer that calls a tool, a text that is nothing but the closing markup of a call is dropped.",
       presets: { littlewhale: true, deepseek: false, kilo: false, unsloth: true },
       from: { deepseek: "none: text stays text", kilo: "none: text stays text", unsloth: "auto_heal_tool_calls (tool-call parsing and passthrough healing)" },
     },
@@ -38,6 +38,7 @@ export default {
     { id: "promoted-call-runs", text: "An answer <tool_call>{\"name\":\"read\",…}</tool_call> ending with stop: the logged assistant message holds a call of read, the tool runs, and the next request carries its result as a tool message.", on: "scripted" },
     { id: "dialects", text: "A call of read written in each dialect (Hermes, Qwen3-Coder XML, GLM, Gemma 4, Llama 3, Mistral, DeepSeek, Kimi K2, MiniMax, LFM2, bare JSON, Gemma without its wrapper, NAME[ARGS]) runs.", on: "scripted" },
     { id: "markup-removed", text: "The answer the client gets no longer holds the markup of a call that ran; the prose around it stays.", on: "scripted" },
+    { id: "leftover-dropped", text: "An answer with a call whose text is nothing but closing markup of a call: the client and the next request get the call without that text, and a notice quotes it. Without a call, the text stays the answer.", on: "scripted" },
     { id: "prose-streams", text: "An answer with no call streams to the client while the model writes it.", on: "scripted" },
     { id: "unknown-tool-stays-text", text: "A call naming a tool the agent does not have is not run; the text stays the answer.", on: "scripted" },
     { id: "markerless-execution-class", text: "Bare JSON naming bash is not run and stays text; bare JSON naming read runs.", on: "scripted" },

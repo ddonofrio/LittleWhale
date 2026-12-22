@@ -1,7 +1,8 @@
 // The text-tool-calls feature through the public API, on the scripted model: calls written as text in each dialect
 // run as tool calls, their markup leaves the answer, prose streams, and what must stay text stays text.
 import assert from "node:assert/strict";
-import { covers, fail, harness, say, test, toolResults } from "../../../testing/index.mjs";
+import { call, covers, fail, harness, say, test, toolResults } from "../../../testing/index.mjs";
+import { leftoverNote } from "../leftover.mjs";
 import { overLimitText, REJECTION_NOTICE, TEXT_CALL_PREFIX } from "../rules.mjs";
 
 /** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
@@ -75,6 +76,30 @@ test("the markup of a call that ran leaves the answer, and the prose around it s
   const streamed = h.eventsOf("stream").filter((event) => event.kind === "text").map((event) => event.text).join("");
   assert.ok(!streamed.includes("<tool_call"), streamed);
   assert.ok(streamed.includes("Let me look at the file."), streamed);
+});
+
+/** What a model that closes a call twice leaves in its answer's text. */
+const LEFTOVER = "\n</function>\n</tool_call>";
+
+test("closing markup left over beside a call reaches neither the client nor the model again, and a notice quotes it", async (t) => {
+  covers(t, "text-tool-calls#leftover-dropped");
+  const h = await reading(t, [call("read", { file_path: "a.txt" }, { text: LEFTOVER, chunkSize: 6 }), say("It says alpha.")]);
+  const answer = await h.send("Read a.txt.");
+  assert.equal(answer.text, "It says alpha.");
+  assert.deepEqual(loggedCalls(h).map((block) => block.name), ["read"]);
+  assert.equal(loggedTexts(h)[0], "");
+  const streamed = h.eventsOf("stream").filter((event) => event.kind === "text").map((event) => event.text).join("");
+  assert.equal(streamed, "It says alpha.");
+  const next = h.requests()[1];
+  assert.match(toolResults(next).at(-1).text, /alpha/);
+  assert.ok(!JSON.stringify(next.body.messages).includes("</function>"), JSON.stringify(next.body.messages));
+  assert.ok(h.eventsOf("notice").some((event) => event.text === leftoverNote(LEFTOVER)));
+});
+
+test("closing markup in an answer without a call stays the answer", async (t) => {
+  covers(t, "text-tool-calls#leftover-dropped");
+  const h = await reading(t, [say("</tool_call>")]);
+  assert.equal((await h.send("What closes a tool call?")).text, "</tool_call>");
 });
 
 test("an answer with no call streams to the client while the model writes it", async (t) => {

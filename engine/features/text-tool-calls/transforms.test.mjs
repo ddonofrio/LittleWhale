@@ -1,6 +1,7 @@
 // The text-tool-calls transform on Chat Completions bodies and streams.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { leftoverNote } from "./leftover.mjs";
 import { RETRY_FIELD, textCallsTransform } from "./transforms.mjs";
 
 const READ = { type: "function", function: { name: "read", parameters: { type: "object", properties: { file_path: { type: "string" }, limit: { type: "integer" } } } } };
@@ -80,4 +81,61 @@ test("the transform applies only to Chat Completions", () => {
   const transform = textCallsTransform();
   assert.equal(transform.applies({ api: "openai", path: "/v1/chat/completions" }), true);
   assert.equal(transform.applies({ api: "anthropic", path: "/v1/messages" }), false);
+});
+
+/** The chunk of a native call of read. */
+const nativeCall = () => chunk({ tool_calls: [{ index: 0, id: "x", type: "function", function: { name: "read", arguments: "{}" } }] });
+
+/** Runs an answer's chunks, a string being a piece of text, then a finish; returns its text, its calls, its last finish, and the notes. */
+function answered(parts, finish = "tool_calls") {
+  const { transform, context, notes } = exchange({ tools: [READ] });
+  const s = transform.stream(context);
+  const out = [...parts.map((part) => (typeof part === "string" ? chunk({ content: part }) : part)), chunk({}, finish)].flatMap((part) => [s.chunk(part)].flat()).filter(Boolean);
+  out.push(...s.end());
+  return { text: out.map((c) => c.choices[0].delta.content ?? "").join(""), calls: out.flatMap((c) => c.choices[0].delta.tool_calls ?? []).length, finish: out.at(-1).choices[0].finish_reason, notes };
+}
+
+test("leftover closing markup beside a native call is dropped with a note, before the call or after it", () => {
+  const pieces = ["\n</function", ">", "\n", "</tool_call>"];
+  for (const parts of [[...pieces, nativeCall()], [nativeCall(), ...pieces], ["\n</function>", nativeCall(), "\n</tool_call>"]]) {
+    assert.deepEqual(answered(parts), { text: "", calls: 1, finish: "tool_calls", notes: [leftoverNote("</function>\n</tool_call>")] });
+  }
+});
+
+test("closing markup with any other text beside a native call stays whole", () => {
+  for (const pieces of [["</tool_call>", " is the closing tag."], ["The closing tag is ", "</tool_call>"], ["</tool_c"]]) {
+    for (const parts of [[...pieces, nativeCall()], [nativeCall(), ...pieces]]) {
+      assert.deepEqual(answered(parts), { text: pieces.join(""), calls: 1, finish: "tool_calls", notes: [] });
+    }
+  }
+  assert.equal(answered(["</tool_call>", nativeCall(), " is the closing tag."]).text, "</tool_call> is the closing tag.");
+});
+
+test("whitespace before a native call goes out before it", () => {
+  const { transform, context } = exchange({ tools: [READ] });
+  const s = transform.stream(context);
+  assert.equal(s.chunk(chunk({ content: "\n\n" })), null);
+  assert.equal(s.chunk(nativeCall()).choices[0].delta.content, "\n\n");
+});
+
+test("closing markup in an answer without a call stays its text", () => {
+  for (const finish of ["stop", "length"]) assert.deepEqual(answered(["</function>\n", "</tool_call>"], finish), { text: "</function>\n</tool_call>", calls: 0, finish, notes: [] });
+});
+
+test("closing markup left over after a call written as text is dropped, and stays when prose was sent before it", () => {
+  const only = answered([CALL, "\n</tool_call>"], "stop");
+  assert.deepEqual([only.text, only.calls, only.notes.includes(leftoverNote("</tool_call>"))], ["", 1, true]);
+  const prose = answered(["Ok. ", CALL, "\n</tool_call>"], "stop");
+  assert.deepEqual([prose.text, prose.calls, prose.notes.length], ["Ok. \n</tool_call>", 1, 1]);
+});
+
+test("a non-streamed answer's leftover markup beside a native call is dropped, and other text stays", () => {
+  for (const [content, kept] of [["\n</function>\n</tool_call>", null], ["Reading. </tool_call>", "Reading. </tool_call>"]]) {
+    const { transform, context, notes } = exchange({ tools: [READ] });
+    const body = { choices: [{ index: 0, message: { role: "assistant", content, tool_calls: [{ id: "x", type: "function", function: { name: "read", arguments: "{}" } }] }, finish_reason: "tool_calls" }] };
+    transform.response(body, context);
+    assert.equal(body.choices[0].message.content, kept);
+    assert.equal(body.choices[0].message.tool_calls.length, 1);
+    assert.equal(notes.length, kept === null ? 1 : 0);
+  }
 });
