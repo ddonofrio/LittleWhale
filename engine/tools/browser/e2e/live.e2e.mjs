@@ -65,6 +65,15 @@ liveTest("a live small model fills in a form: types, chooses an option, and pres
   ranAll(h, ["browser_type", "browser_select", "browser_press_key"]);
 });
 
+liveTest("a live small model holds a key where the page moves while it is down", async (t, live) => {
+  covers(t, "tool.browser_hold_key:live");
+  const site = await startSite(t);
+  const h = await liveBrowser(t, live, site, { tools: ["browser_navigate", "browser_hold_key"] });
+  const answer = await h.send(`Open ${site.main}/drive. Its marker moves right for as long as the D key is down. Move it for about two seconds and tell me the value of x the page shows then.`);
+  assert.equal(answer.error, false, answer.text);
+  ranAll(h, ["browser_hold_key"]);
+});
+
 liveTest("a live small model hovers the mouse over a menu", async (t, live) => {
   covers(t, "tool.browser_move_mouse:live");
   const site = await startSite(t);

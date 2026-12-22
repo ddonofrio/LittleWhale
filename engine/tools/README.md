@@ -28,7 +28,7 @@ The list below is written by `npm run docs` from what each family declares (its 
 |---|---|---|
 | [`agents/`](agents/README.md) | Agents | `subagent`, `subagent_fork`, `list_subagent_models`, `send_message`, `list_agents`, `wait_agent`, `interrupt_agent`, `structured_output`, `set_model`, `set_reasoning_effort` |
 | [`ask-user/`](ask-user/README.md) | Ask the user | `ask_user_question` |
-| [`browser/`](browser/README.md) | Browser | `browser_navigate`, `browser_snapshot`, `browser_find`, `browser_click`, `browser_move_mouse`, `browser_drag`, `browser_type`, `browser_select`, `browser_scroll`, `browser_press_key`, `browser_evaluate`, `browser_screenshot`, `browser_history`, `browser_tabs` |
+| [`browser/`](browser/README.md) | Browser | `browser_navigate`, `browser_snapshot`, `browser_find`, `browser_click`, `browser_move_mouse`, `browser_drag`, `browser_type`, `browser_select`, `browser_scroll`, `browser_press_key`, `browser_hold_key`, `browser_evaluate`, `browser_screenshot`, `browser_history`, `browser_tabs` |
 | [`code/`](code/README.md) | Code | `run_code`, `python` |
 | [`computer/`](computer/README.md) | Computer | `computer` |
 | [`context/`](context/README.md) | Context | `get_context_info`, `compact` |

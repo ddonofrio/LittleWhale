@@ -1,7 +1,8 @@
 // The browser tools' model-facing descriptions and parameters, read from the tool library: most are kept as Unsloth
 // Studio defines them (tools/vendor/unsloth-studio/web/browser-*.json, prompts/vendor/unsloth-studio/tools/
 // browser-*.md); the three whose Studio text speaks of its browser panel beside the chat, and of file tools the engine
-// does not offer, are LittleWhale's adaptations (tools/littlewhale/web, prompts/littlewhale/tools). A parameter whose
+// does not offer, and browser_scroll, which turns a real wheel, are LittleWhale's adaptations, and browser_hold_key is its own
+// (tools/littlewhale/web, prompts/littlewhale/tools). A parameter whose
 // library type lists its values (`"Enter" | "Escape"`) becomes a string with an enum.
 import { readFileSync } from "node:fs";
 import { descriptionOf } from "../agents/texts.mjs";
@@ -12,11 +13,11 @@ const ROOT = new URL("../../../", import.meta.url);
 /** The family's tools, by id, in the order Studio offers them. */
 export const TOOL_IDS = [
   "browser_navigate", "browser_snapshot", "browser_find", "browser_click", "browser_move_mouse", "browser_drag", "browser_type",
-  "browser_select", "browser_scroll", "browser_press_key", "browser_evaluate", "browser_screenshot", "browser_history", "browser_tabs",
+  "browser_select", "browser_scroll", "browser_press_key", "browser_hold_key", "browser_evaluate", "browser_screenshot", "browser_history", "browser_tabs",
 ];
 
-/** The tools whose descriptions are LittleWhale's adaptations of Studio's. */
-export const ADAPTED = ["browser_navigate", "browser_history", "browser_tabs"];
+/** The tools whose descriptions are LittleWhale's: its adaptations of Studio's, and browser_hold_key, its own. */
+export const OWN_TEXTS = ["browser_navigate", "browser_scroll", "browser_hold_key", "browser_history", "browser_tabs"];
 
 /**
  * A tool's library file and prompt file, relative to the repository's root and to prompts/.
@@ -25,7 +26,7 @@ export const ADAPTED = ["browser_navigate", "browser_history", "browser_tabs"];
  */
 export function libraryFiles(id) {
   const slug = id.replace(/_/g, "-");
-  if (ADAPTED.includes(id)) return { file: `tools/littlewhale/web/${slug}.json`, prompt: `littlewhale/tools/${slug}.md` };
+  if (OWN_TEXTS.includes(id)) return { file: `tools/littlewhale/web/${slug}.json`, prompt: `littlewhale/tools/${slug}.md` };
   return { file: `tools/vendor/unsloth-studio/web/${slug}.json`, prompt: `vendor/unsloth-studio/tools/${slug}.md` };
 }
 

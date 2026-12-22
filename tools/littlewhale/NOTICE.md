@@ -5,6 +5,6 @@ Some of LittleWhale's tools adapt another project's tool: the engine runs that t
 | Tools | Adapted from | License |
 |---|---|---|
 | `notebook_read`, `notebook_edit`, `notebook_execute` (`code/`), `repo_clone` (`knowledge/`) | Kilo Code, commit 7c44bcc13dec1b7e04470da33e66284eaa30c6f9 | MIT, copyright Kilo Code and opencode: [LICENSE.kilo](LICENSE.kilo) |
-| `generate_audio`, `transcribe`, `analyze_audio` (`media/`), `browser_navigate`, `browser_history`, `browser_tabs` (`web/`) | Unsloth Studio, commit 2453070ae4802f4e14ecffd10e593c613a1f70f8 | AGPL-3.0, copyright the Unsloth AI Inc. team, as LittleWhale's own code ([LICENSE](../../LICENSE)) |
+| `generate_audio`, `transcribe`, `analyze_audio` (`media/`), `browser_navigate`, `browser_scroll`, `browser_history`, `browser_tabs` (`web/`) | Unsloth Studio, commit 2453070ae4802f4e14ecffd10e593c613a1f70f8 | AGPL-3.0, copyright the Unsloth AI Inc. team, as LittleWhale's own code ([LICENSE](../../LICENSE)) |
 
 The parameter descriptions these files keep from those projects remain under those projects' licenses.

@@ -87,6 +87,7 @@ A tool kept as a project defines it stays under `tools/vendor/<project>`; a merg
 | `repo_clone` | Kilo Code | The cache is inside the working folder (`.littlewhale/repos`), not under Kilo's data directory |
 | `generate_audio` | Unsloth Studio | Its speak and clone workflows only, on the definition's speech service: the parameters for Studio's other workflows, models, galleries, and ids are gone, and `reference` is a file of the agent's folder |
 | `transcribe`, `analyze_audio` | Unsloth Studio | `audio` is a file of the agent's folder, not one of Studio's ids or a path on its computer; Studio's translation, speaker labels, model choice, and Audio history are gone |
+| `browser_scroll` | Unsloth Studio | It turns the mouse wheel, where Studio moves the page, so a page that listens to the wheel gets it; `notches`, `x` and `y` say how far and where |
 | `browser_navigate`, `browser_history`, `browser_tabs` | Unsloth Studio | The browser panel beside the chat becomes the browser; the history is the pages this browser opened, not the user's; `browser_tabs` no longer names `browser_read_file` and `browser_edit_file`, which no family runs |
 
 Two kept tools changed in their library files only, to show what the engine sends: `ask_user_question` lists no `timeout`, which DeepSeek Harness adds only in its timed mode and the engine does not use, and `structured_output` names DeepSeek Harness's description, which its file had left out.

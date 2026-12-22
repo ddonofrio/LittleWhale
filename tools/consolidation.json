@@ -548,7 +548,7 @@
         "vendor/unsloth-studio/web/browser-click.json",
         "vendor/unsloth-studio/web/browser-type.json",
         "vendor/unsloth-studio/web/browser-select.json",
-        "vendor/unsloth-studio/web/browser-scroll.json",
+        "littlewhale/web/browser-scroll.json",
         "vendor/unsloth-studio/web/browser-press-key.json"
       ],
       "note": "Stagehand needs a second model with its own key"
@@ -1410,6 +1410,11 @@
       "decision": "kept"
     },
     {
+      "path": "littlewhale/web/browser-hold-key.json",
+      "id": "browser_hold_key",
+      "decision": "kept"
+    },
+    {
       "path": "vendor/unsloth-studio/web/browser-press-key.json",
       "id": "browser_press_key",
       "decision": "kept"
@@ -1421,6 +1426,12 @@
     },
     {
       "path": "vendor/unsloth-studio/web/browser-scroll.json",
+      "id": "browser_scroll",
+      "decision": "moved",
+      "to": "littlewhale/web/browser-scroll.json"
+    },
+    {
+      "path": "littlewhale/web/browser-scroll.json",
       "id": "browser_scroll",
       "decision": "kept"
     },

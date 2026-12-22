@@ -68,7 +68,7 @@ If the tool library changes and a tool you saved is no longer kept, LittleWhale 
 |---|---|---|
 | **Mini Coder** | Talks with you, writes each brief, and shows you the finished file | subagents, present |
 | **Mini Builder** | Creates or changes the files of one brief, runs the check the brief names, and reports what it changed in at most ten lines | read, grep, write, edit, bash |
-| **Mini Checker** | Tries the result as you would: opens a page in the browser, looks at it, clicks, types, and presses keys; or runs the project's tests. It reports **PASS** or **FAIL** in at most fifteen lines, and has no editing tools | read, bash, and the browser's navigate, snapshot, click, type, press key, and screenshot |
+| **Mini Checker** | Tries the result as you would: opens a page in the browser, looks at it, clicks, types, presses and holds keys, scrolls, and drags; or runs the project's tests. It reports **PASS** or **FAIL** in at most fifteen lines, and has no editing tools | read, bash, and the browser's navigate, snapshot, click, type, press key, and screenshot |
 | **Mini Scout** | Answers one question about existing code, with places as `path:line`, in at most fifteen lines. It changes nothing and runs no commands | read, glob, grep |
 
 Ask for something in your own words. Mini Coder starts at once and chooses the details you left open; it asks you, in its answer, only when it cannot start without you. It has the thing built, then tried; what fails goes back to a new builder, at most twice, and what still fails it tells you. At the end it shows you [the file](runs.md#what-agents-show-you). The folder does not have to be a git repository.

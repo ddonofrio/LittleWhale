@@ -5,8 +5,9 @@
 // the plugin asks the policy before every action that could matter.
 //
 // Ported from Unsloth Studio (AGPL-3.0, commit 2453070ae4802f4e14ecffd10e593c613a1f70f8):
-// studio/frontend/src/features/browser/agent/page-agent.ts, with its TypeScript types removed and nothing else
-// changed, so the snapshot's text format, the refs, the limits, and the errors are Studio's. The command protocol
+// studio/frontend/src/features/browser/agent/page-agent.ts, with its TypeScript types removed: the snapshot's text
+// format, the refs, the limits, and the errors are Studio's. Studio's keys, wheel, and mouse at a point are events this
+// script makes up; here they are the browser's own input (input.mjs), and this script only checks what they will meet. The command protocol
 // (`AgentCommand`, `AgentAnswer`, `ElementInfo`) is described in that file.
 
 /** Returns the agent it built, so the proxied frame keeps its own reference rather than trusting
@@ -47,10 +48,7 @@ export function installPageAgent() {
   const DATE_FORMATS = {
     date: "2026-03-14", time: "09:30", "datetime-local": "2026-03-14T09:30", month: "2026-03", week: "2026-W11",
   };
-  const BUTTON_INPUTS = new Set(["button", "submit", "reset", "image"]);
-  const NOT_TEXT = new Set([...BUTTON_INPUTS, "checkbox", "radio", "range", "file", "color", "hidden"]);
-  const EDITABLE_TAGS = new Set(["input", "textarea"]);
-  const CARET_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
+  const NOT_TEXT = new Set(["button", "submit", "reset", "image", "checkbox", "radio", "range", "file", "color", "hidden"]);
   class AgentError extends Error {
   }
   const refs = new WeakMap();
@@ -802,8 +800,15 @@ export function installPageAgent() {
     }
     return el;
   };
+  /** What has the keyboard, through shadow roots: a field inside one takes the keys, not its host. */
+  const focused = () => {
+    let el = document.activeElement ?? document.body;
+    while (el.shadowRoot?.activeElement)
+      el = el.shadowRoot.activeElement;
+    return el;
+  };
   const describe = (ref, value, point) => {
-    const found = point ? elementAt(point) : ref ? lookup(ref) : (document.activeElement ?? document.body);
+    const found = point ? elementAt(point) : ref ? lookup(ref) : focused();
     // A click on text inside a button or label reaches that control (a label being its field or
     // button), which may submit; a point or a ref can land on text inside one, so gate the control.
     const control = point || ref ? (lineage(found).find((node) => roleOf(node) !== null) ?? found) : found;
@@ -913,42 +918,7 @@ export function installPageAgent() {
       chain.push(node);
     return chain;
   };
-  let hovered = null;
-  const hoverTo = (el, at, buttons = 0) => {
-    if (hovered !== el) {
-      const old = hovered?.isConnected ? hovered : null;
-      const before = lineage(old);
-      const after = lineage(el);
-      if (old) {
-        mouse(old, "pointerout", at, buttons, el);
-        mouse(old, "mouseout", at, buttons, el);
-        for (const node of before.filter((node) => !after.includes(node))) {
-          mouse(node, "pointerleave", at, buttons, el);
-          mouse(node, "mouseleave", at, buttons, el);
-        }
-      }
-      mouse(el, "pointerover", at, buttons, old);
-      mouse(el, "mouseover", at, buttons, old);
-      for (const node of after.filter((node) => !before.includes(node)).reverse()) {
-        mouse(node, "pointerenter", at, buttons, old);
-        mouse(node, "mouseenter", at, buttons, old);
-      }
-      hovered = el;
-    }
-    mouse(el, "pointermove", at, buttons);
-    mouse(el, "mousemove", at, buttons);
-  };
-  const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]";
-  const pressAt = (el, at, expect, sig) => {
-    hoverTo(el, at);
-    // A hover handler can open an overlay or rewire the target: the press waits for a fresh check.
-    if (expect && stillAt(at, expect, sig) !== el) {
-      throw new AgentError("the page changed under that point; take a screenshot to see it again.");
-    }
-    mouse(el, "pointerdown", at, 1);
-    if (mouse(el, "mousedown", at, 1))
-      el.closest(FOCUSABLE)?.focus?.({ preventScroll: true });
-  };
+  // LittleWhale's: a click at a point is real input (input.mjs), sent once this has checked what is there.
   const clickAt = (at, directLinks, expect, sig) => {
     const el = stillAt(at, expect, sig);
     // As a real click: a disabled control takes none, and a dispatched one would still reach its listeners.
@@ -957,10 +927,6 @@ export function installPageAgent() {
     const navigate = linkOut(el, directLinks);
     if (navigate)
       return { ok: true, navigate };
-    pressAt(el, at, expect, sig);
-    mouse(el, "pointerup", at);
-    mouse(el, "mouseup", at);
-    mouse(el, "click", at);
     return { ok: true };
   };
   const locate = (ref, scroll) => {
@@ -980,78 +946,14 @@ export function installPageAgent() {
     }
     return { ok: true, ...at };
   };
-  // `html`: the source is draggable, so a browser would send drag events, not mouse moves.
-  let drag = null;
-  const dragEvent = (el, type, at, data) => el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: at.x, clientY: at.y, dataTransfer: data, view: window }));
+  // LittleWhale's: the mouse's moves, presses and releases are real input (input.mjs). The press and the release are
+  // held here to the elements the user was asked about, right before they are sent; a move only shows the cursor.
   const pointer = (phase, at, expect, sig) => {
-    // The press and the release are held to the elements the user was asked about; moves are not.
-    const el = phase === "down" || phase === "up" ? stillAt(at, expect, sig) : elementAt(at);
-    if (phase === "down") {
-      if (el.closest(":disabled"))
-        return { ok: false, error: `${refOf(el)} is disabled or read-only.` };
-      pressAt(el, at, expect, sig);
-      drag = { html: null };
-      const source = lineage(el).find((node) => node.getAttribute("draggable") === "true");
-      if (source && typeof DataTransfer === "function" && typeof DragEvent === "function") {
-        const data = new DataTransfer();
-        if (dragEvent(source, "dragstart", at, data))
-          drag.html = { source, data, over: null, accepted: false };
-      }
+    if (phase === "move")
       return { ok: true };
-    }
-    if (phase === "move") {
-      const html = drag?.html;
-      if (!html) {
-        hoverTo(el, at, drag ? 1 : 0);
-        return { ok: true };
-      }
-      dragEvent(html.source, "drag", at, html.data);
-      if (html.over !== el) {
-        if (html.over)
-          dragEvent(html.over, "dragleave", at, html.data);
-        dragEvent(el, "dragenter", at, html.data);
-        html.over = el;
-      }
-      html.accepted = !dragEvent(el, "dragover", at, html.data);
-      return { ok: true };
-    }
-    const html = drag?.html;
-    drag = null;
-    if (phase === "cancel") {
-      key(document.activeElement ?? document.body, "Escape");
-      if (html)
-        dragEvent(html.source, "dragend", at, html.data);
-      else {
-        hoverTo(el, at, 1);
-        mouse(el, "pointerup", at);
-        mouse(el, "mouseup", at);
-      }
-      return { ok: true };
-    }
-    if (html) {
-      if (html.over !== el) {
-        if (html.over)
-          dragEvent(html.over, "dragleave", at, html.data);
-        dragEvent(el, "dragenter", at, html.data);
-        html.over = el;
-      }
-      html.accepted = !dragEvent(el, "dragover", at, html.data);
-      // Drop zone handlers can rewire the target: the drop waits for a fresh check, as the press does.
-      if (expect && stillAt(at, expect, sig) !== el) {
-        dragEvent(html.source, "dragend", at, html.data);
-        throw new AgentError("the page changed under that point; take a screenshot to see it again.");
-      }
-      if (html.accepted)
-        dragEvent(el, "drop", at, html.data);
-      dragEvent(html.source, "dragend", at, html.data);
-      return html.accepted ? { ok: true } : { ok: true, note: "Nothing at the end point took the drop." };
-    }
-    hoverTo(el, at, 1);
-    if (expect && stillAt(at, expect, sig) !== el) {
-      throw new AgentError("the page changed under that point; take a screenshot to see it again.");
-    }
-    mouse(el, "pointerup", at);
-    mouse(el, "mouseup", at);
+    const el = stillAt(at, expect, sig);
+    if (phase === "down" && el.closest(":disabled"))
+      return { ok: false, error: `${refOf(el)} is disabled or read-only.` };
     return { ok: true };
   };
   const SCRIPT_CHARS = 20000;
@@ -1153,12 +1055,10 @@ export function installPageAgent() {
     el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: value }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
   };
-  const key = (target, name) => {
-    const codes = { " ": "Space", Space: "Space" };
-    const keyName = name === "Space" ? " " : name;
-    const init = { key: keyName, code: codes[name] ?? name, bubbles: true, cancelable: true, composed: true };
+  const enter = (target) => {
+    const init = { key: "Enter", code: "Enter", bubbles: true, cancelable: true, composed: true };
     const down = target.dispatchEvent(new KeyboardEvent("keydown", init));
-    if (down && keyName === "Enter")
+    if (down)
       target.dispatchEvent(new KeyboardEvent("keypress", { ...init, charCode: 13, keyCode: 13 }));
     target.dispatchEvent(new KeyboardEvent("keyup", init));
     return down;
@@ -1195,9 +1095,30 @@ export function installPageAgent() {
         setTimeout(() => restore.forEach((undo) => undo()));
     }
   };
-  const press = (name, on) => {
-    const active = on ?? (document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
-    const target = active ?? document.body ?? document.documentElement;
+  /** The next forms and links real input acts on stay in the agent's tab, for `ms`. LittleWhale's. */
+  const keepOwnTab = (ms) => {
+    const point = (el, name) => {
+      if (!(el instanceof Element) || !el.hasAttribute(name))
+        return;
+      const old = el.getAttribute(name) ?? "";
+      el.setAttribute(name, "_self");
+      setTimeout(() => el.setAttribute(name, old));
+    };
+    const onSubmit = (event) => {
+      point(event.submitter, "formtarget");
+      point(event.target, "target");
+    };
+    const onClick = (event) => point(event.composedPath().find((node) => node instanceof Element && node.matches("a[href], area[href]")), "target");
+    window.addEventListener("submit", onSubmit, true);
+    window.addEventListener("click", onClick, true);
+    setTimeout(() => {
+      window.removeEventListener("submit", onSubmit, true);
+      window.removeEventListener("click", onClick, true);
+    }, ms);
+    return { ok: true };
+  };
+  /** Enter in the field just typed into. */
+  const submitFrom = (target) => {
     // WebKit acts on a synthetic keypress (implicit submit, a button's click), and so may the page's
     // own key handler: acting again would send the form or click the button twice.
     let acted = false;
@@ -1211,7 +1132,7 @@ export function installPageAgent() {
     window.addEventListener("click", mark, true);
     let proceed;
     try {
-      proceed = key(target, name);
+      proceed = enter(target);
     }
     finally {
       window.removeEventListener("submit", mark, true);
@@ -1219,84 +1140,24 @@ export function installPageAgent() {
     }
     if (!proceed || acted)
       return submitted ? { ok: true, note: "Submitted the form." } : { ok: true };
-    const tag = target.tagName.toLowerCase();
-    if (name === "Enter") {
-      const field = target;
-      const inputType = tag === "input" ? (field.type || "text").toLowerCase() : "";
-      // Only a text field sends its form on Enter, the case the panel gates as a submit.
-      if (tag === "input" && field.form && !NOT_TEXT.has(inputType)) {
-        // With the button describe() gated, so its formaction and formmethod apply here too.
-        field.form.requestSubmit(defaultButton(field.form) ?? null);
-        return { ok: true, note: "Submitted the form." };
-      }
-      if (tag === "button" || tag === "a" || BUTTON_INPUTS.has(inputType))
-        target.click();
-      // A synthetic Enter inserts no line break.
-      else if (tag === "textarea") {
-        const area = target;
-        if (area.readOnly || area.matches(":disabled"))
-          return { ok: false, error: "that key does nothing in this field; click or type instead." };
-        const end = area.selectionEnd ?? area.value.length;
-        const start = area.selectionStart ?? end;
-        setValue(area, `${area.value.slice(0, start)}\n${area.value.slice(end)}`);
-        area.setSelectionRange?.(start + 1, start + 1);
-      }
-      else if (target.isContentEditable) {
-        if (!document.execCommand("insertParagraph"))
-          document.execCommand("insertText", false, "\n");
-      }
+    const field = target;
+    const tag = field.tagName.toLowerCase();
+    // Only a text field sends its form on Enter, the case the panel gates as a submit.
+    if (tag === "input" && field.form && !NOT_TEXT.has((field.type || "text").toLowerCase())) {
+      // With the button describe() gated, so its formaction and formmethod apply here too.
+      field.form.requestSubmit(defaultButton(field.form) ?? null);
+      return { ok: true, note: "Submitted the form." };
     }
-    else if (name === "Space" && (tag === "button" || (tag === "input" && ["checkbox", "radio"].includes(target.type)))) {
-      target.click();
-    }
-    else if ((name === "Backspace" || name === "Delete") && (tag === "input" || tag === "textarea")) {
-      const field = target;
+    // A synthetic Enter inserts no line break.
+    if (tag === "textarea") {
       const end = field.selectionEnd ?? field.value.length;
       const start = field.selectionStart ?? end;
-      // A selection goes either way; otherwise one character before (Backspace) or after (Delete).
-      const [from, to] = start !== end ? [start, end] : name === "Backspace" ? [Math.max(0, start - 1), end] : [start, Math.min(field.value.length, end + 1)];
-      setValue(field, field.value.slice(0, from) + field.value.slice(to));
-      field.setSelectionRange?.(from, from);
+      setValue(field, `${field.value.slice(0, start)}\n${field.value.slice(end)}`);
+      field.setSelectionRange?.(start + 1, start + 1);
     }
-    else if ((name === "Backspace" || name === "Delete") && target.isContentEditable) {
-      document.execCommand(name === "Backspace" ? "delete" : "forwardDelete");
-    }
-    else if (CARET_KEYS.has(name) && (tag === "input" || tag === "textarea")) {
-      // A synthetic key doesn't move the caret, so move it as the key would on one line.
-      const field = target;
-      const at = field.selectionStart ?? 0;
-      const to = name === "Home" ? 0 : name === "End" ? field.value.length : Math.max(0, Math.min(field.value.length, at + (name === "ArrowLeft" ? -1 : 1)));
-      try {
-        field.setSelectionRange(to, to);
-      }
-      catch {
-        return { ok: false, error: "that key does nothing in this field; click or type instead." };
-      }
-    }
-    else if (active && (EDITABLE_TAGS.has(tag) || target.isContentEditable) && name !== "Escape" && name !== "Tab") {
-      // Not a field key we can act out: say so rather than report a change that didn't happen.
-      return { ok: false, error: "that key does nothing in this field; click or type instead." };
-    }
-    else if (name === "Tab") {
-      const focusable = Array.from(document.querySelectorAll("a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])")).filter((el) => !el.disabled && el.getClientRects().length > 0);
-      const next = focusable[(focusable.indexOf(target) + 1) % Math.max(1, focusable.length)];
-      next?.focus();
-    }
-    else if (!active) {
-      const page = scroller();
-      const step = window.innerHeight * 0.85;
-      if (name === "PageDown" || name === "Space")
-        page.scrollBy(0, step);
-      else if (name === "PageUp")
-        page.scrollBy(0, -step);
-      else if (name === "Home")
-        page.scrollTo(0, 0);
-      else if (name === "End")
-        page.scrollTo(0, page.scrollHeight);
-      else if (name === "ArrowDown")
-        page.scrollBy(0, 80);
-      else if (name === "ArrowUp")
-        page.scrollBy(0, -80);
+    else if (field.isContentEditable) {
+      if (!document.execCommand("insertParagraph"))
+        document.execCommand("insertText", false, "\n");
     }
     return { ok: true };
   };
@@ -1336,7 +1197,7 @@ export function installPageAgent() {
     else {
       return { ok: false, error: `${ref} is not a text field.` };
     }
-    return submit ? press("Enter", el) : { ok: true };
+    return submit ? submitFrom(el) : { ok: true };
   };
   const findOption = (select, value) => {
     const wanted = value.trim().toLowerCase();
@@ -1384,27 +1245,8 @@ export function installPageAgent() {
     }
     return { ok: false, error: `${ref} is not a dropdown or checkbox; click it, then click the option.` };
   };
-  const scrollPage = (direction, ref) => {
-    if (ref) {
-      lookup(ref).scrollIntoView({ block: "center" });
-      return { ok: true };
-    }
-    const sign = direction === "up" ? -1 : 1;
-    let target = scroller();
-    if (target.scrollHeight <= target.clientHeight + 1) {
-      // The page itself doesn't scroll; an app usually scrolls a panel under the middle of the screen.
-      for (let node = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2); node; node = node.parentElement) {
-        const overflow = getComputedStyle(node).overflowY;
-        if ((overflow === "auto" || overflow === "scroll") && node.scrollHeight > node.clientHeight + 1) {
-          target = node;
-          break;
-        }
-      }
-    }
-    const before = target.scrollTop;
-    target.scrollBy(0, sign * Math.max(200, target.clientHeight * 0.85));
-    if (target.scrollTop === before)
-      return { ok: true, note: `Already at the ${direction === "up" ? "top" : "bottom"}.` };
+  const scrollTo = (ref) => {
+    lookup(ref).scrollIntoView({ block: "center" });
     return { ok: true };
   };
   const dispatch = (command) => {
@@ -1457,9 +1299,9 @@ export function installPageAgent() {
         case "select":
           return inOwnTab(() => choose(ref, String(command.value ?? "")));
         case "scroll":
-          return scrollPage(String(command.direction ?? "down"), ref || undefined);
-        case "press":
-          return inOwnTab(() => press(String(command.key ?? "")));
+          return scrollTo(ref);
+        case "own_tab":
+          return keepOwnTab(Number(command.ms) || 0);
         case "mask":
           return mask(command.on === true);
         default:

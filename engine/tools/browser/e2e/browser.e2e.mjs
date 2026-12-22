@@ -395,7 +395,90 @@ test("browser_press_key Enter in a field sends its form; a key it does not know 
   await h.send(`Open ${site.main}/form`);
   const [, , unknown, entered] = results(h);
   assert.match(unknown, /key/);
-  assert.match(entered, /Submitted the form\.\nResults for orca/);
+  assert.match(entered, /Page: Results <[^>]+>\nResults for orca/);
+});
+
+/** What the drive page says after the last call: the marker's place, the wheel's turns, the picture's place, and events. */
+const driven = (text) => JSON.parse(/State: (\{.*\})/.exec(text)[1]);
+
+test("a page that acts while a key is down, on the wheel, and on a drag is driven as a person drives it", async (t) => {
+  covers(t, "tool.browser_hold_key:valid", "tool.browser_hold_key:together", "tool.browser_scroll:wheel");
+  const site = await startSite(t);
+  const h = await browserHarness(t, site, {
+    policy: { browserPermissions: [everySite("allow")] },
+    tools: ["browser_navigate", "browser_hold_key", "browser_press_key", "browser_scroll", "browser_drag", "browser_move_mouse", "browser_click"],
+    script: [
+      call("browser_navigate", { url: `${site.main}/drive` }),
+      call("browser_hold_key", { key: "d", seconds: 1 }),
+      call("browser_hold_key", { key: "Shift+d", seconds: 1 }),
+      call("browser_hold_key", { key: "h" }),
+      call("browser_scroll", { direction: "up", notches: 3, x: 300, y: 200 }),
+      call("browser_drag", { x: 300, y: 200, to_x: 360, to_y: 170 }),
+      call("browser_move_mouse", { x: 100, y: 100 }),
+      call("browser_click", { x: 200, y: 200 }),
+      say("Done."),
+    ],
+  });
+  await h.send(`Open ${site.main}/drive`);
+  const [start, held, fast, tapped, turned, dragged, moved, clicked] = results(h).map(driven);
+  assert.deepEqual([start.x, start.wheel, start.pan], [0, 0, [0, 0]]);
+  // The page moves its marker 100 pixels a second while D is down, four times that with Shift.
+  assert.ok(held.x > 80 && held.x < 200, `one second moved it ${held.x}`);
+  assert.ok(fast.x - held.x > 320 && fast.x - held.x < 800, `one second with Shift moved it ${fast.x - held.x}`);
+  assert.equal(tapped.hidden, true, "a tapped letter is the page's shortcut");
+  assert.equal(tapped.x, fast.x, "and nothing stays down");
+  assert.equal(turned.wheel, -300);
+  assert.deepEqual(dragged.pan, [60, -30]);
+  assert.deepEqual(moved.pan, [60, -30], "the button was let go");
+  assert.equal(clicked.clicks - dragged.clicks, 1);
+  assert.equal(clicked.untrusted, 0, "all of it is real input");
+});
+
+test("a letter outside a field asks once on a site, as an unlabelled click does; in a password field it is refused", async (t) => {
+  covers(t, "tool.browser_hold_key:boundary", "tool.browser_hold_key:invalid-arguments");
+  const site = await startSite(t);
+  const asked = [];
+  let color;
+  const h = await browserHarness(t, site, {
+    tools: ["browser_navigate", "browser_hold_key", "browser_press_key", "browser_click"],
+    client: { approvals: true },
+    answer: (request) => {
+      asked.push(request.reason);
+      return { choice: "once" };
+    },
+    script: [
+      call("browser_navigate", { url: `${site.main}/drive` }),
+      call("browser_hold_key", { key: "h" }),
+      call("browser_hold_key", { key: "h" }),
+      call("browser_hold_key", { key: "wasd" }),
+      call("browser_navigate", { url: `${site.main}/form` }),
+      (request) => {
+        color = refIn(request, /combobox "color"/);
+        return call("browser_click", { ref: refIn(request, /password "New password"/) });
+      },
+      call("browser_hold_key", { key: "a" }),
+      () => call("browser_click", { ref: color }),
+      call("browser_press_key", { key: "ArrowDown" }),
+      say("Done."),
+    ],
+  });
+  await h.send(`Open ${site.main}/drive`);
+  const texts = results(h);
+  assert.deepEqual(asked, [`Click unlabelled parts of ${new URL(site.main).host}?\nkey h`]);
+  assert.equal(driven(texts[2]).hidden, false, "pressed twice");
+  assert.match(texts[3], /^Error: key must be a letter/);
+  assert.equal(texts[6], "Error: Not done: that is a password or payment field; ask the user to fill it in themselves in the browser.");
+  assert.equal(texts[8], "Error: that key does nothing in this field; use browser_select to choose an option.");
+});
+
+test("browser_scroll up at the top says so", async (t) => {
+  const site = await startSite(t);
+  const h = await browserHarness(t, site, {
+    tools: ["browser_navigate", "browser_scroll"],
+    script: [call("browser_navigate", { url: `${site.main}/long` }), call("browser_scroll", { direction: "up" }), say("Done.")],
+  });
+  await h.send(`Open ${site.main}/long`);
+  assert.match(results(h)[1], /Already at the top\./);
 });
 
 test("browser_evaluate runs a script a site's rule allows and returns its value", async (t) => {

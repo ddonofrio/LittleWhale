@@ -95,11 +95,35 @@ test("each tool's arguments become one action, checked as Studio checks them", (
   assert.deepEqual(validatedRequest("browser_select", { ref: "r2", value: true }, RULES), { op: "select", ref: "r2", value: "true" });
   refused(() => validatedRequest("browser_select", { ref: "r2", value: " " }, RULES), 'value is empty. Give the option text, or "true"/"false" for a checkbox.');
   refused(() => validatedRequest("browser_scroll", { direction: "left" }, RULES), 'direction must be "down" or "up".');
-  assert.deepEqual(validatedRequest("browser_press_key", { key: "enter" }, RULES), { op: "press", key: "Enter" });
+  assert.deepEqual(validatedRequest("browser_press_key", { key: "enter" }, RULES), { op: "press", keys: ["Enter"], seconds: 0 });
   refused(() => validatedRequest("browser_press_key", { key: "F5" }, RULES), "key must be one of: Enter, Escape, Tab, Backspace, Delete, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, PageDown, PageUp, Home, End, Space.");
   assert.deepEqual(validatedRequest("browser_history", { limit: 500 }, RULES), { op: "history", query: "", limit: 50 });
   refused(() => validatedRequest("browser_tabs", { tab: 0 }, RULES), "tab must be the number of a tab in the list.");
   refused(() => validatedRequest("browser_tabs", { tab: 1.5 }, RULES), "tab must be a whole number.");
+});
+
+test("held keys are letters by their key, named keys by any case or common name, and several joined by +", () => {
+  const keys = (key) => validatedRequest("browser_hold_key", { key }, RULES).keys;
+  assert.deepEqual(["w", "W", "KeyW", " w ", "7", "+", "?", "up", "esc", "space"].map(keys), [["w"], ["w"], ["w"], ["w"], ["7"], ["+"], ["?"], ["ArrowUp"], ["Escape"], ["Space"]]);
+  assert.deepEqual(keys("Shift+W"), ["Shift", "w"]);
+  assert.deepEqual(keys("shift++"), ["Shift", "+"]);
+  assert.deepEqual(keys("w + ArrowLeft + w"), ["w", "ArrowLeft"]);
+  assert.deepEqual(validatedRequest("browser_hold_key", { key: "w", seconds: "1.5" }, RULES), { op: "press", keys: ["w"], seconds: 1.5 });
+});
+
+test("a key that is none, too many, too long a hold, and the clipboard's keys are refused", () => {
+  for (const key of ["", "F5", "wasd", "Shift+", "ñ"]) assert.throws(() => validatedRequest("browser_hold_key", { key }, RULES), /key must be a letter, a digit, a sign, or one of: Enter, /, key);
+  refused(() => validatedRequest("browser_hold_key", { key: "a+b+d+e+f" }, RULES), "key holds at most 4 keys together.");
+  for (const seconds of [-1, 11, "long", true]) refused(() => validatedRequest("browser_hold_key", { key: "w", seconds }, RULES), "seconds must be a number from 0 to 10.");
+  for (const key of ["Control+v", "cmd+C", "Meta+Shift+x"]) refused(() => validatedRequest("browser_hold_key", { key }, RULES), "the browser agent does not use the clipboard; write text with browser_type.");
+});
+
+test("a scroll takes a ref, or the wheel's notches and a point", () => {
+  assert.deepEqual(validatedRequest("browser_scroll", {}, RULES), { op: "scroll", direction: "down" });
+  assert.deepEqual(validatedRequest("browser_scroll", { direction: "up", notches: 2, x: 5, y: 6 }, RULES), { op: "scroll", direction: "up", notches: 2, x: 5, y: 6 });
+  assert.deepEqual(validatedRequest("browser_scroll", { ref: "r3", notches: 2 }, RULES), { op: "scroll", direction: "down", ref: "r3" });
+  refused(() => validatedRequest("browser_scroll", { notches: 0 }, RULES), "notches must be a whole number from 1 to 50.");
+  refused(() => validatedRequest("browser_scroll", { x: 5 }, RULES), "give ref from the latest snapshot, or both x and y.");
 });
 
 test("a script that could hide what runs from the approval is refused", () => {

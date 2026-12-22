@@ -1,5 +1,5 @@
 // A small website on the loopback interface for the browser's end-to-end tests: links, forms (a search, a post, a
-// sign-in, a password field, an upload), a dialog, a canvas, a hover menu, a drag and drop, a long page, a page that
+// sign-in, a password field, an upload), a dialog, a canvas, a hover menu, a drag and drop, a long page, a page driven by held keys, the wheel and drags, a page that
 // writes the fence's name, a popup, redirects, a download, a text any origin may read, and a WebSocket handshake. Two origins: the main one and an `other` one, so a
 // test can name one and not the other. Both close when the test ends. And the step helpers the tests share.
 import { createHash } from "node:crypto";
@@ -60,6 +60,24 @@ function pages(other) {
         "Drag",
         `<div id="item" draggable="true" style="width:80px;height:40px">Item</div><div id="zone" style="width:200px;height:80px;margin-top:40px">Drop zone</div><div id="out">Not dropped</div>`,
         "const zone = document.getElementById('zone'); zone.addEventListener('dragover', (e) => e.preventDefault()); zone.addEventListener('drop', (e) => { e.preventDefault(); document.getElementById('out').textContent = 'Dropped'; });",
+      ),
+    }),
+    "/drive": () => ({
+      html: page(
+        "Drive",
+        `<canvas id="view" width="600" height="400" style="position:fixed;left:0;top:0"></canvas><p id="out" style="margin-top:420px"></p>`,
+        `const state = { x: 0, wheel: 0, pan: [0, 0], clicks: 0, hidden: false, untrusted: 0 };
+const keys = new Set(); const view = document.getElementById("view"); let last = performance.now(); let from = null;
+const seen = (e) => { if (!e.isTrusted) state.untrusted += 1; };
+addEventListener("keydown", (e) => { seen(e); if (e.repeat) return; keys.add(e.code); if (e.code === "KeyH") state.hidden = !state.hidden; });
+addEventListener("keyup", (e) => keys.delete(e.code));
+view.addEventListener("wheel", (e) => { seen(e); e.preventDefault(); state.wheel += e.deltaY; }, { passive: false });
+view.addEventListener("pointerdown", (e) => { seen(e); view.setPointerCapture(e.pointerId); from = [e.clientX, e.clientY]; });
+view.addEventListener("pointermove", (e) => { seen(e); if (from) { state.pan[0] += e.clientX - from[0]; state.pan[1] += e.clientY - from[1]; from = [e.clientX, e.clientY]; } });
+view.addEventListener("lostpointercapture", () => { from = null; });
+view.addEventListener("click", (e) => { seen(e); state.clicks += 1; });
+const frame = (now) => { if (keys.has("KeyD")) state.x += ((now - last) / 1000) * (keys.has("ShiftLeft") ? 400 : 100); last = now; const text = "State: " + JSON.stringify(state); const out = document.getElementById("out"); if (out.textContent !== text) out.textContent = text; requestAnimationFrame(frame); };
+requestAnimationFrame(frame);`,
       ),
     }),
     "/long": () => ({ html: page("Long", `<p>${"Krill swarm. ".repeat(Math.ceil(LONG_CHARS / 13)).slice(0, LONG_CHARS)}</p><p id="end">The end of the long page.</p>`) }),

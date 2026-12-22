@@ -38,8 +38,23 @@ export const MAX_POINT = 100_000;
 /** The most page text the model reads from one call (`_MAX_MODEL_CHARS`). */
 export const MAX_MODEL_CHARS = 24_000;
 
-/** The keys browser_press_key presses (`_KEYS`). */
+/** The named keys browser_press_key presses (`_KEYS`). */
 export const KEYS = ["Enter", "Escape", "Tab", "Backspace", "Delete", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "PageDown", "PageUp", "Home", "End", "Space"];
+
+/** The keys that change what another does while they are held. LittleWhale's own, as the three below. */
+export const MODIFIERS = ["Shift", "Control", "Alt", "Meta"];
+
+/** Other names models give a key. */
+const KEY_ALIASES = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", esc: "Escape", return: "Enter", del: "Delete", ctrl: "Control", cmd: "Meta", command: "Meta", option: "Alt", spacebar: "Space" };
+
+/** The most keys held together: what a hand holds in a game, a modifier and two directions among them. */
+export const MAX_KEYS = 4;
+
+/** The longest a key is held, in seconds. */
+export const MAX_HOLD_SECONDS = 10;
+
+/** The most notches of the wheel one call turns. */
+export const MAX_NOTCHES = 50;
 
 /** A ref as the model may write it: `r12`, `12`, `[r12]` (`_REF_RE`). */
 const REF_RE = /^\[?r?(\d{1,9})\]?$/i;
@@ -93,6 +108,32 @@ export function coordinateOf(args, key) {
   if (!Number.isFinite(value)) fail(`${key} must be a number of pixels.`);
   if (!(value >= 0 && value <= MAX_POINT)) fail(`${key} must be a number of pixels from 0 to ${MAX_POINT}.`);
   return Math.round(value * 10) / 10;
+}
+
+/**
+ * The keys a call names, as Playwright's keyboard takes them: one, or several joined by "+" and held together. A
+ * letter is its key, whatever its case: Shift is asked for by name. LittleWhale's own.
+ * @param {unknown} raw
+ * @returns {string[]}
+ */
+export function keysOf(raw) {
+  const text = String(raw ?? "").trim();
+  // "+" is a key too: "+" alone, and "Shift++".
+  const names = text === "+" ? ["+"] : text.endsWith("++") ? [...text.slice(0, -2).split("+"), "+"] : text.split("+");
+  const keys = names.map((name) => {
+    const wanted = name.trim();
+    const lower = wanted.toLowerCase();
+    const code = /^(?:key|digit)([a-z0-9])$/.exec(lower)?.[1];
+    if (code) return code;
+    if (/^[!-~]$/.test(wanted)) return lower;
+    return KEY_ALIASES[lower] ?? [...KEYS, ...MODIFIERS].find((item) => item.toLowerCase() === lower);
+  });
+  if (keys.some((key) => key === undefined)) fail(`key must be a letter, a digit, a sign, or one of: ${KEYS.join(", ")}; or up to ${MAX_KEYS} of them held together, such as "Shift+w".`);
+  const distinct = [...new Set(keys)];
+  if (distinct.length > MAX_KEYS) fail(`key holds at most ${MAX_KEYS} keys together.`);
+  // The clipboard is the user's: the agent neither reads it into a page nor writes it.
+  if ((distinct.includes("Control") || distinct.includes("Meta")) && ["c", "v", "x"].some((key) => distinct.includes(key))) fail("the browser agent does not use the clipboard; write text with browser_type.");
+  return distinct;
 }
 
 /**
@@ -460,13 +501,24 @@ export function validatedRequest(name, args, rules) {
       const direction = String(args.direction ?? "down").toLowerCase() || "down";
       if (direction !== "down" && direction !== "up") fail('direction must be "down" or "up".');
       const ref = refOf(args);
-      return { op, direction, ...(ref ? { ref } : {}) };
+      if (ref) return { op, direction, ref };
+      const notches = wholeNumber(args, "notches");
+      if (notches !== null && !(notches >= 1 && notches <= MAX_NOTCHES)) fail(`notches must be a whole number from 1 to ${MAX_NOTCHES}.`);
+      const placed = coordinateOf(args, "x") !== null || coordinateOf(args, "y") !== null;
+      return { op, direction, ...(notches !== null ? { notches } : {}), ...(placed ? targetOf({ x: args.x, y: args.y }) : {}) };
     }
     case "browser_press_key": {
       const wanted = String(args.key ?? "").trim().toLowerCase();
       const key = KEYS.find((item) => item.toLowerCase() === wanted);
       if (!key) fail(`key must be one of: ${KEYS.join(", ")}.`);
-      return { op: "press", key };
+      return { op: "press", keys: [key], seconds: 0 };
+    }
+    case "browser_hold_key": {
+      const keys = keysOf(args.key);
+      const raw = args.seconds;
+      const seconds = raw === undefined || raw === null || raw === "" ? 0 : typeof raw === "boolean" ? Number.NaN : Number(raw);
+      if (!(seconds >= 0 && seconds <= MAX_HOLD_SECONDS)) fail(`seconds must be a number from 0 to ${MAX_HOLD_SECONDS}.`);
+      return { op: "press", keys, seconds };
     }
     case "browser_screenshot":
       return { op: "screenshot" };

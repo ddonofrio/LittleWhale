@@ -13,8 +13,8 @@ test("every browser tool's description and parameters come from its library file
   assert.match(libraryTool("browser_navigate").description, /^Open a web page/);
 });
 
-test("the tools whose Studio text speaks of its browser panel are LittleWhale's adaptations, without the panel", () => {
-  for (const id of ["browser_navigate", "browser_history", "browser_tabs"]) {
+test("the tools whose texts are LittleWhale's are in its own part of the library, and speak of no browser panel", () => {
+  for (const id of ["browser_navigate", "browser_scroll", "browser_hold_key", "browser_history", "browser_tabs"]) {
     assert.equal(libraryFiles(id).file, `tools/littlewhale/web/${id.replace(/_/g, "-")}.json`);
     assert.doesNotMatch(libraryTool(id).description, /panel|chat|browser_read_file|browser_edit_file/, id);
   }

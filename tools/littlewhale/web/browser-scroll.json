@@ -1,0 +1,43 @@
+{
+  "id": "browser_scroll",
+  "name": "Browser Scroll",
+  "summary": "Turns the mouse wheel about a screen or by notches, at the middle of the page or a point, or brings an element into view.",
+  "category": "web",
+  "source": "engine/tools/browser/plugin.mjs; adapts Unsloth Studio's browser_scroll (studio/backend/core/inference/browser_agent.py:222, AGPL-3.0)",
+  "availability": "Offered by the engine's browser family, in a Chrome or Chromium of this machine that the engine drives with real input, where Unsloth Studio's page script makes up the events.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/browser-scroll.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "direction",
+      "type": "\"down\" | \"up\"",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "ref",
+      "type": "string",
+      "required": false,
+      "description": ""
+    },
+    {
+      "name": "notches",
+      "type": "integer",
+      "required": false,
+      "description": "How far the wheel turns, instead of a screen. 1 is the smallest turn."
+    },
+    {
+      "name": "x",
+      "type": "number",
+      "required": false,
+      "description": "Where the mouse is, as in browser_click. Left out, the middle of the page."
+    },
+    {
+      "name": "y",
+      "type": "number",
+      "required": false,
+      "description": ""
+    }
+  ]
+}

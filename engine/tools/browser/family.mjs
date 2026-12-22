@@ -53,8 +53,11 @@ const CLASSES = {
   // `checkbox`: a checkbox set by true or false.
   browser_select: [VALID, { id: "checkbox", on: "scripted" }, INVALID, FAILURE, LIVE],
   // `ref`: an element brought into view.
-  browser_scroll: [VALID, { id: "ref", on: "scripted" }, INVALID, LIVE],
+  // `wheel`: notches over a point, which the page takes.
+  browser_scroll: [VALID, { id: "ref", on: "scripted" }, { id: "wheel", on: "scripted" }, INVALID, LIVE],
   browser_press_key: [VALID, INVALID, LIVE],
+  // `together`: several keys held at once; `boundary`: a letter outside a field asks as an unlabelled click does.
+  browser_hold_key: [VALID, { id: "together", on: "scripted" }, INVALID, BOUNDARY, LIVE],
   // `boundary`: every script asks; `limits`: a long return value is cut.
   browser_evaluate: [VALID, INVALID, BOUNDARY, { id: "limits", on: "scripted" }, LIVE],
   // `failure`: a model that takes no images.

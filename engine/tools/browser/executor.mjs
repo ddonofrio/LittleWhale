@@ -10,7 +10,7 @@
 // `stillAllowed`, `observeLoaded`, `settle`, `untilFilled`, `pass`, `admit`, `record`, `pagePoint`, `onScreen`,
 // `moveTo`, `dragBetween`, `runScript`, `screenshot`, `readHistory`, `listTabs`, their limits and texts). Studio's
 // tabs live in its browser panel; here a tab is a Playwright page of the agent's own browser context, a navigation's
-// state comes from Playwright's events, and the requests a page has open are counted here rather than by Studio's
+// state comes from Playwright's events, keys, the wheel and the mouse at a point are real input (input.mjs), and the requests a page has open are counted here rather than by Studio's
 // proxied frame. Studio's file tabs are the environment's files, served to the agent's browser under WORKSPACE_ORIGIN.
 import { randomUUID } from "node:crypto";
 import {
@@ -18,9 +18,10 @@ import {
   unansweredText,
 } from "../../features/browser-agent-policy/rules.mjs";
 import { checkedAnswer } from "./answers.mjs";
+import { holdKeys, NOTCH_PX, TAP_MS, turnWheel } from "./input.mjs";
 import { pageAgentSource } from "./page-agent.js";
 import { waitForPage } from "./page-wait.mjs";
-import { pngSize, redirectChain, serverGoneText, withheld } from "./request.mjs";
+import { MODIFIERS, pngSize, redirectChain, serverGoneText, withheld } from "./request.mjs";
 
 /** The host the environment's files are served under to the agent's browser; `.invalid` never resolves. */
 export const WORKSPACE_HOST = "workspace.littlewhale.invalid";
@@ -50,6 +51,8 @@ export const MAX_SHOT_EDGE = 1024;
 /** How long a link's press shows before the page goes, when the cursor is drawn (`LINK_PRESS_MS`). */
 const LINK_PRESS_MS = 350;
 /** A drag moves in steps of about this many pixels, one per frame (`DRAG_STEP_PX`, `DRAG_FRAME_MS`). */
+/** How long after its input a form or a link may still act, in milliseconds, and stays in the agent's tab. */
+const OWN_TAB_MS = 1_000;
 const DRAG_STEP_PX = 20;
 const DRAG_FRAME_MS = 16;
 /** The resource types whose open requests keep a page unsettled: what Studio's proxied frame counts. */
@@ -61,6 +64,9 @@ const TEXT_ROLES = new Set(["textbox", "searchbox", "password", "combobox", "spi
 export const STOPPED = "The user stopped the browser agent. Do not use browser tools again unless they ask.";
 const CLOSED = "the browser tab closed.";
 const CHANGED_UNDER_POINT = "the page changed under that point; take a screenshot to see it again.";
+const KEYBOARD_IN_FRAME = "the keyboard is in an embedded frame, which the browser tools can't reach; click the page outside it first.";
+const KEY_ON_SELECT = "that key does nothing in this field; use browser_select to choose an option.";
+const LINK_DRAG = "click the link instead of pressing the mouse on it.";
 const STALE_SHOT = "the page changed since the screenshot those x and y come from; take a new one.";
 const NO_PAGE = "No page is open yet. Call browser_navigate first, or browser_tabs to work in a tab already open.";
 
@@ -167,6 +173,8 @@ export function adopt(session, page) {
   page.on("load", () => {
     tab.loading = false;
   });
+  // With a listener, the browser opens no file dialog on the user's screen when a page asks for a file.
+  page.on("filechooser", () => {});
   page.on("download", (download) => {
     tab.download = download.suggestedFilename();
     tab.loading = false;
@@ -311,6 +319,17 @@ const RUN = (command) => {
   if (fresh) Object.defineProperty(window, seen, { value: true, enumerable: false });
   return { installed: true, fresh, result: agent.run(command) };
 };
+
+/** Notes, in the page, whether a turn of the wheel was left to the browser to scroll with: a page that takes it, as a
+ *  map does, prevents that, and a frame's never comes here. */
+const WATCH_WHEEL = () => {
+  const key = Symbol.for("littlewhale.browser.wheel");
+  if (!window[key]) window.addEventListener("wheel", (event) => (window[key].untaken = !event.defaultPrevented), { passive: true });
+  window[key] = { untaken: false };
+};
+
+/** Whether the last turn of the wheel was left to the browser. */
+const UNTAKEN_WHEEL = () => window[Symbol.for("littlewhale.browser.wheel")]?.untaken === true;
 
 /**
  * One command in a tab's page, the page agent installed first if this document lacks it (executor.ts `pageCall`).
@@ -666,9 +685,9 @@ async function moveTo(session, tab, action, run, before) {
   const at = await onScreen(session, tab, action.ref, action.x, action.y);
   if (typeof at === "string") return { ok: false, error: at };
   const since = Date.now();
-  const moved = await pageCall(session, tab, { op: "pointer", phase: "move", ...at });
-  if (!moved.ok) return { ok: false, error: moved.error };
-  return afterward(session, tab, before, action.op, run, since, moved.note);
+  await pageCall(session, tab, { op: "pointer", phase: "move", ...at });
+  await tab.page.mouse.move(at.x, at.y);
+  return afterward(session, tab, before, action.op, run, since);
 }
 
 /** The gates both ends of a drag pass, as clicks: a drop can delete, send, or buy too. */
@@ -686,6 +705,49 @@ async function passPointGates(session, info, before, run) {
   return { refused: null, asked };
 }
 
+/** A click at a point the gates let through: the mouse goes there, what is there is checked once more, and it is pressed. */
+async function clickPoint(session, tab, point, hit, sig) {
+  await tab.page.mouse.move(point.x, point.y);
+  const checked = await pageCall(session, tab, { op: "click", ref: "", ...point, expect: hit, sig, directLinks: true });
+  if (!checked.ok || checked.navigate) return checked;
+  await pageCall(session, tab, { op: "own_tab", ms: OWN_TAB_MS });
+  await tab.page.mouse.down();
+  await sleep(TAP_MS);
+  await tab.page.mouse.up();
+  return checked;
+}
+
+/**
+ * browser_scroll without a ref (`scrollPage`): the wheel turned over a point, the middle of the page unless one is
+ * given, about a screen or the notches asked for. What is under the mouse decides what it does, as for a person: the
+ * page or a panel scrolls, a map zooms.
+ */
+async function scrollBy(session, tab, action, run, before) {
+  const status = await pageCall(session, tab, { op: "status" });
+  const at = action.x === undefined ? { x: Math.round((status.width ?? 0) / 2), y: Math.round((status.height ?? 0) / 2) } : await pagePoint(session, tab, action.x, action.y);
+  if (typeof at === "string") return { ok: false, error: at };
+  const down = action.direction !== "up";
+  const distance = action.notches ? action.notches * NOTCH_PX : Math.max(200, (status.height ?? 0) * 0.85);
+  await tab.page.evaluate(WATCH_WHEEL).catch(() => null);
+  const since = Date.now();
+  await turnWheel(tab.page, at, down ? distance : -distance, () => Boolean(run.signal?.aborted) || tab.closed || tab.loading);
+  const after = await settle(session, tab, before, since, run.signal);
+  if (!after) return { ok: false, error: CLOSED };
+  const untaken = await tab.page.evaluate(UNTAKEN_WHEEL).catch(() => false);
+  const still = (await pageCall(session, tab, { op: "status" }).catch(() => null))?.scrolls === status.scrolls;
+  return afterward(session, tab, before, action.op, run, since, untaken && still ? `Already at the ${down ? "bottom" : "top"}.` : undefined);
+}
+
+/** browser_press_key and browser_hold_key: the keys tapped, or held for the seconds asked for. */
+async function pressKeys(session, tab, action, run, before) {
+  const ms = action.seconds ? action.seconds * 1000 : TAP_MS;
+  await pageCall(session, tab, { op: "own_tab", ms: ms + OWN_TAB_MS });
+  const since = Date.now();
+  await holdKeys(tab.page, action.keys, ms, () => Boolean(run.signal?.aborted) || tab.closed || tab.loading);
+  if (run.signal?.aborted) return { ok: false, error: STOPPED };
+  return afterward(session, tab, before, action.op, run, since);
+}
+
 /** browser_drag: pressed on one point, moved a frame at a time, released on the other (`dragBetween`). */
 async function dragBetween(session, tab, action, run, before) {
   const { signal } = run;
@@ -700,6 +762,7 @@ async function dragBetween(session, tab, action, run, before) {
   const sigs = [];
   const infos = [];
   const docs = [];
+  const links = [];
   let asked = false;
   for (const point of [from, end]) {
     const described = await pageCall(session, tab, { op: "describe", ref: "", ...point });
@@ -711,15 +774,21 @@ async function dragBetween(session, tab, action, run, before) {
     sigs.push(described.sig ?? "");
     infos.push(JSON.stringify(described.info));
     docs.push(described.doc ?? "");
+    links.push(described.info.href);
   }
+  // Pressed and released on one link, a real mouse follows it, which only a click is gated for.
+  if (links[0] && links[0] === links[1]) return { ok: false, error: LINK_DRAG };
   if (signal?.aborted) return { ok: false, error: STOPPED };
   if (asked && !(await unchanged(session, tab, from, hits[0], infos[0]))) return { ok: false, error: CHANGED_UNDER_POINT };
   // A handler can navigate mid-drag: the rest must not act on a page nobody gated.
   const doc = docs[0];
   const sameTab = () => !tab.closed && !tab.loading && tabUrl(tab) === before;
+  const { mouse } = tab.page;
   const since = Date.now();
+  await mouse.move(from.x, from.y);
   const down = await pageCall(session, tab, { op: "pointer", phase: "down", ...from, expect: hits[0], sig: sigs[0] });
   if (!down.ok) return { ok: false, error: down.error };
+  await mouse.down();
   // Paced like a hand: pages often take one move per frame, or wait for a distance before a drag starts.
   const steps = Math.min(25, Math.max(5, Math.round(Math.hypot(end.x - from.x, end.y - from.y) / DRAG_STEP_PX)));
   let at = from;
@@ -730,19 +799,25 @@ async function dragBetween(session, tab, action, run, before) {
     sent = performance.now();
     // The last step lands on `end` exactly: interpolated floats can miss it by an ulp.
     const next = step === steps ? end : { x: from.x + ((end.x - from.x) * step) / steps, y: from.y + ((end.y - from.y) * step) / steps };
-    const moved = await pageCall(session, tab, { op: "pointer", phase: "move", ...next }).catch(() => null);
-    if (!moved?.ok) break;
+    if (session.settings.cursor) await pageCall(session, tab, { op: "pointer", phase: "move", ...next }).catch(() => null);
+    await mouse.move(next.x, next.y);
     at = next;
   }
+  // Escape ends a drag that listens for it; the button is let go where it was pressed.
   const cancel = async (error) => {
-    await pageCall(session, tab, { op: "pointer", phase: "cancel", ...from }).catch(() => null);
+    await tab.page.keyboard.press("Escape").catch(() => {});
+    await mouse.move(from.x, from.y).catch(() => {});
+    await mouse.up().catch(() => {});
     return { ok: false, error };
   };
-  // A new document gets nothing; the same one (a hash or pushState move) has its drag cancelled.
+  // A new document only has the button let go, which presses nothing there; the same one (a hash or pushState move)
+  // has its drag cancelled.
   const left = async (current) => {
     const error = "the page changed during the drag, so it was not finished; take a snapshot.";
     const now = current ?? (await pageCall(session, tab, { op: "status" }).catch(() => null))?.doc;
-    return doc && now === doc ? cancel(error) : { ok: false, error };
+    if (doc && now === doc) return cancel(error);
+    await mouse.up().catch(() => {});
+    return { ok: false, error };
   };
   if (signal?.aborted) return cancel(STOPPED);
   if (!doc || !sameTab()) return left();
@@ -761,7 +836,9 @@ async function dragBetween(session, tab, action, run, before) {
   if (signal?.aborted) return cancel(STOPPED);
   const up = await pageCall(session, tab, { op: "pointer", phase: "up", ...end, expect: target.hit ?? "", sig: target.sig ?? "" });
   if (!up.ok) return cancel(up.error ?? CHANGED_UNDER_POINT);
-  return afterward(session, tab, before, action.op, run, since, up.note);
+  await pageCall(session, tab, { op: "own_tab", ms: OWN_TAB_MS });
+  await mouse.up();
+  return afterward(session, tab, before, action.op, run, since);
 }
 
 /**
@@ -974,8 +1051,9 @@ export async function perform(session, action, run) {
     case "find":
       return observe(session, ready, run, undefined, { op: "find", query: action.query ?? "" });
     case "scroll": {
+      if (!action.ref) return scrollBy(session, ready, action, run, here);
       const since = Date.now();
-      const scrolled = await pageCall(session, ready, { op: "scroll", direction: action.direction, ...(action.ref ? { ref: action.ref } : {}) });
+      const scrolled = await pageCall(session, ready, { op: "scroll", ref: action.ref });
       if (!scrolled.ok) return { ok: false, error: scrolled.error };
       return afterward(session, ready, here, action.op, run, since, scrolled.note);
     }
@@ -1013,18 +1091,28 @@ export async function perform(session, action, run) {
     if (info.tag === "select" || info.role === "combobox") gates.push(gateElement("type", gated, here, policy, permissions));
     gates.push(gateElement("select", chosen, here, policy, permissions));
   }
+  const pressed = action.op === "press" ? action.keys : [];
+  if (pressed.length && /^i?frame$/.test(info.tag)) return { ok: false, error: KEYBOARD_IN_FRAME };
+  // Which option a key would choose is not known before it does, so it could not be gated.
+  if (pressed.length && info.tag === "select" && pressed.some((key) => key !== "Tab" && key !== "Escape" && !MODIFIERS.includes(key))) return { ok: false, error: KEY_ON_SELECT };
   // Enter or Space on a focused button or link is a click on it, so it asks what a click would.
-  const activates = action.op === "press" && (action.key === "Enter" || action.key === "Space");
+  const activates = pressed.includes("Enter") || pressed.includes("Space");
   if (inFile && activates && info.role === "link") return { ok: false, error: "click the link instead of pressing a key on it." };
   if (activates && !TEXT_ROLES.has(info.role)) gates.push(gateElement("click", gated, here, policy, permissions));
   // Deleting is editing: a password or card field the agent can't type into it can't empty either.
-  if (action.op === "press" && (action.key === "Backspace" || action.key === "Delete")) {
+  // A letter, a digit or a sign writes in a field, and elsewhere it is an app's shortcut that nothing names, as a
+  // point of a canvas is.
+  const writes = pressed.some((key) => key.length === 1 || key === "Space");
+  if (writes) gates.push(gateElement("type", gated, here, policy, permissions));
+  const shortcut = pressed.some((key) => key.length === 1) && !TEXT_ROLES.has(info.role) ? gateUnlabelled({ role: "element", name: "", href: "", tag: `key ${pressed.join("+")}` }, here, permissions, session.opaqueHosts) : null;
+  if (shortcut) gates.push(shortcut);
+  if (pressed.includes("Backspace") || pressed.includes("Delete")) {
     gates.push(gateElement("type", gated, here, policy, permissions));
     // Outside a text field it is an app's delete shortcut, asked like a Delete button.
     if (!TEXT_ROLES.has(info.role)) gates.push(gateElement("click", { ...gated, name: `delete key on ${info.name || info.role}` }, here, policy, permissions));
   }
   // Enter in a field sends its form, so it is held to what a submit button would be.
-  const submits = (action.op === "type" && action.submit) || (action.op === "press" && action.key === "Enter" && TEXT_ROLES.has(info.role)) || ((action.op === "click" || activates) && info.submits);
+  const submits = (action.op === "type" && action.submit) || (pressed.includes("Enter") && TEXT_ROLES.has(info.role)) || ((action.op === "click" || activates) && info.submits);
   // A link Enter follows is gated before it loads; a click's link comes back as `navigate` and is gated below.
   const followsLink = !inFile && /^https?:/i.test(info.href) && info.href.split("#")[0] !== here.split("#")[0] && activates && info.role === "link";
   const linkEnd = followsLink ? redirectChain(info.href).at(-1) : "";
@@ -1046,7 +1134,7 @@ export async function perform(session, action, run) {
     if (refused) return { ok: false, error: refused };
   }
   if (signal?.aborted) return { ok: false, error: STOPPED };
-  if (opaque) session.opaqueHosts.add(opaque.host);
+  for (const gate of [opaque, shortcut]) if (gate) session.opaqueHosts.add(gate.host);
   // A point's control can be relabelled or rewired around the same leaf while the user decides.
   if (point && gates.some((gate) => gate.kind === "ask")) {
     if (!(await unchanged(session, ready, point, described.hit ?? "", JSON.stringify(info)))) return { ok: false, error: CHANGED_UNDER_POINT };
@@ -1060,7 +1148,7 @@ export async function perform(session, action, run) {
   const since = Date.now();
   let note;
   if (action.op === "click") {
-    const clicked = await pageCall(session, ready, { op: "click", ref, ...(point ? { ...point, expect: described.hit ?? "", sig: described.sig ?? "" } : {}), directLinks: true });
+    const clicked = point ? await clickPoint(session, ready, point, described.hit ?? "", described.sig ?? "") : await pageCall(session, ready, { op: "click", ref, directLinks: true });
     if (!clicked.ok) return { ok: false, error: clicked.error };
     if (clicked.navigate) {
       const pressedAt = Date.now();
@@ -1090,9 +1178,7 @@ export async function perform(session, action, run) {
     if (!chosen.ok) return { ok: false, error: chosen.error };
     note = chosen.note;
   } else if (action.op === "press") {
-    const pressed = await pageCall(session, ready, { op: "press", key: action.key ?? "" });
-    if (!pressed.ok) return { ok: false, error: pressed.error };
-    note = pressed.note;
+    return pressKeys(session, ready, action, run, here);
   } else {
     return { ok: false, error: `unknown browser action ${action.op}.` };
   }

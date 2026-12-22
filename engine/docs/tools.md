@@ -2,7 +2,7 @@
 
 # Tools
 
-The engine runs 116 tools in 31 tool families. A family is a set of tools that share an implementation; an agent is given tools by naming their ids in its `tools` ([concepts.md](concepts.md#tools)). This page lists them as `engine.tools()` gives them, with each tool's file in the [tool library](../../tools/README.md).
+The engine runs 117 tools in 31 tool families. A family is a set of tools that share an implementation; an agent is given tools by naming their ids in its `tools` ([concepts.md](concepts.md#tools)). This page lists them as `engine.tools()` gives them, with each tool's file in the [tool library](../../tools/README.md).
 
 | Column | Meaning |
 |---|---|
@@ -20,7 +20,7 @@ The engine runs 116 tools in 31 tool families. A family is a set of tools that s
 - [Code](#code-code): `run_code`, `python`
 - [Notebooks](#notebooks-notebooks): `notebook_read`, `notebook_edit`, `notebook_execute`
 - [Web](#web-web): `web_fetch`, `web_search`
-- [Browser](#browser-browser): `browser_navigate`, `browser_snapshot`, `browser_find`, `browser_click`, `browser_move_mouse`, `browser_drag`, `browser_type`, `browser_select`, `browser_scroll`, `browser_press_key`, `browser_evaluate`, `browser_screenshot`, `browser_history`, `browser_tabs`
+- [Browser](#browser-browser): `browser_navigate`, `browser_snapshot`, `browser_find`, `browser_click`, `browser_move_mouse`, `browser_drag`, `browser_type`, `browser_select`, `browser_scroll`, `browser_press_key`, `browser_hold_key`, `browser_evaluate`, `browser_screenshot`, `browser_history`, `browser_tabs`
 - [Computer](#computer-computer): `computer`
 - [Agents](#agents-agents): `subagent`, `subagent_fork`, `list_subagent_models`, `send_message`, `list_agents`, `wait_agent`, `interrupt_agent`, `structured_output`, `set_model`, `set_reasoning_effort`
 - [Team task board](#team-task-board-team): `team_task_create`, `team_task_get`, `team_task_list`, `team_task_update`
@@ -121,7 +121,7 @@ The engine runs 116 tools in 31 tool families. A family is a set of tools that s
 
 ## Browser (`browser`)
 
-14 tools. [README](../tools/browser/README.md)
+15 tools. [README](../tools/browser/README.md)
 
 | Tool | From | Replaces | Needs | Only reads |
 |---|---|---|---|---|
@@ -133,8 +133,9 @@ The engine runs 116 tools in 31 tool families. A family is a set of tools that s
 | [`browser_drag`](../../tools/vendor/unsloth-studio/web/browser-drag.json) | Unsloth Studio |  | one of the programs Google Chrome, Chromium, Google Chrome Canary, Microsoft Edge, `google-chrome`, `chromium` |  |
 | [`browser_type`](../../tools/vendor/unsloth-studio/web/browser-type.json) | Unsloth Studio | DeepSeek Harness `stagehand_act` | one of the programs Google Chrome, Chromium, Google Chrome Canary, Microsoft Edge, `google-chrome`, `chromium` |  |
 | [`browser_select`](../../tools/vendor/unsloth-studio/web/browser-select.json) | Unsloth Studio | DeepSeek Harness `stagehand_act` | one of the programs Google Chrome, Chromium, Google Chrome Canary, Microsoft Edge, `google-chrome`, `chromium` |  |
-| [`browser_scroll`](../../tools/vendor/unsloth-studio/web/browser-scroll.json) | Unsloth Studio | DeepSeek Harness `stagehand_act` | one of the programs Google Chrome, Chromium, Google Chrome Canary, Microsoft Edge, `google-chrome`, `chromium` |  |
+| [`browser_scroll`](../../tools/littlewhale/web/browser-scroll.json) | LittleWhale | DeepSeek Harness `stagehand_act` | one of the programs Google Chrome, Chromium, Google Chrome Canary, Microsoft Edge, `google-chrome`, `chromium` |  |
 | [`browser_press_key`](../../tools/vendor/unsloth-studio/web/browser-press-key.json) | Unsloth Studio | DeepSeek Harness `stagehand_act` | one of the programs Google Chrome, Chromium, Google Chrome Canary, Microsoft Edge, `google-chrome`, `chromium` |  |
+| [`browser_hold_key`](../../tools/littlewhale/web/browser-hold-key.json) | LittleWhale |  | one of the programs Google Chrome, Chromium, Google Chrome Canary, Microsoft Edge, `google-chrome`, `chromium` |  |
 | [`browser_evaluate`](../../tools/vendor/unsloth-studio/web/browser-evaluate.json) | Unsloth Studio |  | one of the programs Google Chrome, Chromium, Google Chrome Canary, Microsoft Edge, `google-chrome`, `chromium` |  |
 | [`browser_screenshot`](../../tools/vendor/unsloth-studio/web/browser-screenshot.json) | Unsloth Studio | DeepSeek Harness `stagehand_screenshot` | one of the programs Google Chrome, Chromium, Google Chrome Canary, Microsoft Edge, `google-chrome`, `chromium` | yes |
 | [`browser_history`](../../tools/littlewhale/web/browser-history.json) | LittleWhale |  | one of the programs Google Chrome, Chromium, Google Chrome Canary, Microsoft Edge, `google-chrome`, `chromium` | yes |
