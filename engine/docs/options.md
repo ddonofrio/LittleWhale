@@ -2,7 +2,7 @@
 
 # Options
 
-The harness has 90 features with 311 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
+The harness has 90 features with 312 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
 
 | Preset | What it is |
 |---|---|
@@ -920,6 +920,7 @@ A planner beside each agent that holds its goal and its tasks, tells it one task
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
 | Smart Planner | `smartPlanner` | toggle: on or off | yes | off | off | off | off |
+| First review before step | `firstReviewStep` | number: 1 to 1000 |  | 4 | 4 | 4 | 4 |
 | Review every step until there is a plan | `reviewEveryStepUntilPlanned` | toggle: on or off |  | on | on | on | on |
 | Review after (tool calls) | `reviewAfterCalls` | number: 1 to 1000 |  | 10 | 10 | 10 | 10 |
 | Review after (minutes) | `reviewAfterMinutes` | number: 1 to 1440 |  | 10 | 10 | 10 | 10 |

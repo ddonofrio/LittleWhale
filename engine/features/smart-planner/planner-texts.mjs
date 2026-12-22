@@ -161,8 +161,8 @@ export const SPLIT_ASKED = {
 };
 
 /** What happened, for a review of a delivery. `again`: how often it tried since a task last ended. */
-export function deliveryHappened({ open, acted, again }) {
-  if (!acted) return `The agent wrote an answer without calling any tool, ${open ? `with ${open} tasks open` : "before it did any work"}.`;
+export function deliveryHappened({ open, worked, acted, again }) {
+  if (!acted && (open || !worked)) return `The agent wrote an answer without calling any tool, ${open ? `with ${open} tasks open` : "before it did any work"}.`;
   return `The agent wants to deliver${open ? ` with ${open} tasks open` : ""}.${again > 1 ? ` It is its try number ${again} since a task last ended.` : ""}`;
 }
 

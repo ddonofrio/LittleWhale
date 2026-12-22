@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { covers, harness, test } from "../../../testing/index.mjs";
 import { testClock, withClock } from "../../date-time/e2e/clock.mjs";
 import smartPlanner from "../../smart-planner/feature.mjs";
-import { call, calls, done, ownRequests, plan, routesOf, say, toolResults, work } from "../../smart-planner/e2e/scripts.mjs";
+import { call, calls, done, FROM_THE_START, ownRequests, plan, routesOf, say, toolResults, work } from "../../smart-planner/e2e/scripts.mjs";
 import chronometer from "../feature.mjs";
 
 const TOLD = /You have been working on your current task for (\d+) minutes?\.$/;
@@ -19,7 +19,7 @@ async function timed(t, { lead, planner, others = {}, plannersOf = {} }, spec = 
   return harness(t, {
     features: ["agent-definition", ...features, withClock(smartPlanner, clock.path), withClock(chronometer, clock.path)],
     agents: [{ tools: ["write"] }],
-    options: { "smart-planner": { smartPlanner: true, reviewAfterMinutes: 1000, longestUnreviewedMinutes: null }, "task-chronometer": { taskChronometer: true }, ...options },
+    options: { "smart-planner": { smartPlanner: true, ...FROM_THE_START, reviewAfterMinutes: 1000, longestUnreviewedMinutes: null }, "task-chronometer": { taskChronometer: true }, ...options },
     routes: routesOf({ agent: { lead: scripts(lead), ...Object.fromEntries(Object.entries(others).map(([id, steps]) => [id, scripts(steps)])) }, planner: { lead: planner, ...plannersOf } }),
     ...rest,
   });

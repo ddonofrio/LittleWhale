@@ -21,7 +21,7 @@ import { decide } from "./decisions.mjs";
 import { TASK_TOOLS } from "./feature.mjs";
 import { createPlanner, tokensOf } from "./planner.mjs";
 import { COMPACTION_HAPPENED, deliveryHappened, HAPPENED, parentOf, requestHappened, requestsText, reviewText, SPLIT_ASKED, systemText, toolsOf } from "./planner-texts.mjs";
-import { asksIn, gateOf, minutesOf, reviewDue } from "./rules.mjs";
+import { answerJudged, asksIn, gateOf, minutesOf, plannerComes, reviewDue, startsWork } from "./rules.mjs";
 import {
   askText, currentText, cutText, firmText, leftText, orientationText, refusedText, reviewLine, sentBackText, SOURCE, splitText, taskLine, taskOf, TOOL_ANSWERS, withLeft,
 } from "./texts.mjs";
@@ -139,6 +139,11 @@ export async function apply(ctx, config) {
     memory = {
       key: keyOf(agent),
       turn: null,
+      /** Its step of the work in hand, from 1. Of a session continued with a plan, one its planner has come in by. */
+      step: isPlanned(nodeOf(agent)) ? options.firstReviewStep : 0,
+      /** In the work in hand: whether it ran a tool, and whether its planner was called. */
+      worked: false,
+      called: false,
       /** Whether it ran a tool in this turn, and whether its last reply was cut by the output limit. */
       acted: false,
       cut: false,
@@ -175,6 +180,9 @@ export async function apply(ctx, config) {
     memory.task = currentTask(nodeOf(agent))?.id ?? null;
     return memory;
   }
+
+  /** Whether an agent has a planner in the work in hand: it came far enough, or its answer was judged before that. */
+  const hasPlanner = (memory) => memory.called || plannerComes(memory.step, options);
 
   const entryOf = (item) => {
     const text = entryText(item, options.plannerResultChars);
@@ -254,6 +262,7 @@ export async function apply(ctx, config) {
       const entry = treeOf(agent);
       const node = nodeOf(agent);
       memory.reviews += 1;
+      memory.called = true;
       const number = memory.reviews;
       note(agent, { kind: "reviewing", review: kind, why, activity: `Planner reviewing ${node.name}` });
       const started = Date.now();
@@ -357,7 +366,8 @@ export async function apply(ctx, config) {
   /** What an agent whose context was cut is told, its planner's words in it when it can be reached. */
   async function orient(agent, entering, signal) {
     const memory = memoryOf(agent);
-    const result = await reviewOf(agent, { kind: "compaction", why: "compaction", happened: COMPACTION_HAPPENED, entering, signal });
+    const comes = hasPlanner(memory);
+    const result = !comes ? { end: null, error: "it has not come in yet" } : await reviewOf(agent, { kind: "compaction", why: "compaction", happened: COMPACTION_HAPPENED, entering, signal });
     memory.compacted = false;
     const node = nodeOf(agent);
     // What it was asked is given again only when the compaction took it: the strategy may have kept it.
@@ -389,10 +399,13 @@ export async function apply(ctx, config) {
     const planned = isPlanned(nodeOf(agent));
     const asked = entering.filter(isAsking).map(askedText).filter(Boolean);
     if (asked.length) {
+      if (startsWork(nodeOf(agent))) Object.assign(memory, { step: 0, worked: false, called: false });
       change(agent, asked.map((text) => ({ op: "request", text })));
       if (planned) memory.spoke = true;
     }
+    memory.step += 1;
     if (memory.compacted) return orient(agent, entering, signal);
+    if (!plannerComes(memory.step, options)) return null;
     const work = { calls: memory.calls, since: memory.since, taskCalls: memory.splitCalls, corrections: memory.corrections, spoke: memory.spoke, failures: memory.failures };
     const due = reviewDue({ node: nodeOf(agent), work, now: clock.now(), options });
     return due ? beforeStep(agent, due, entering, signal) : null;
@@ -490,6 +503,7 @@ export async function apply(ctx, config) {
     if (!supervised(agent)) return exec.name === LAUNCH ? afterLaunch(agent, decision, result) : decision;
     const memory = memoryOf(agent);
     memory.acted = true;
+    memory.worked = true;
     memory.held = 0;
     // Its own task tools are no work on the task.
     if (!TASK_TOOLS.includes(exec.name)) {
@@ -519,14 +533,15 @@ export async function apply(ctx, config) {
   function deliver(agent, { how, text, error }) {
     const memory = memoryOf(agent);
     const node = nodeOf(agent);
-    const left = leftText(node, { reviewed: how !== "unreviewed", open: openTasks(node) });
+    // One that goes as it is says nothing of tasks: they are those of earlier work, already given.
+    const left = leftText(node, { reviewed: how !== "unreviewed", open: how === "as-is" ? [] : openTasks(node) });
     const tasks = Object.fromEntries(["done", "cancelled", "left"].map((status) => [status, node.tasks.filter((task) => task.status === status).length]));
-    const line = `The answer of ${node.name} was delivered (${how}): ${tasks.done} tasks done, ${tasks.cancelled} dropped, ${tasks.left} left, ${openTasks(node).length} open, ${node.pending.length} items waiting.`;
+    const line = `The answer of ${node.name} was delivered (${how}, step ${memory.step}): ${tasks.done} tasks done, ${tasks.cancelled} dropped, ${tasks.left} left, ${openTasks(node).length} open, ${node.pending.length} items waiting.`;
     // The answer to the user is the turn's text as this record gives it: with what waits for them after it.
     const turnEnd = node.parent === null && left ? { turnEnd: { reason: memory.cut ? "max-tokens" : "completed", text: withLeft(text, left) } } : {};
     note(agent, { kind: "delivery", how, tasks: { ...tasks, open: openTasks(node).length }, left, text: line, ...turnEnd });
-    if (how !== "reviewed") notice("warn", `${line}${how === "stuck" ? " It answered again and again without working, so its answer goes as it is." : ` Its planner failed: ${error}.`}`);
-    else if (node.parent === null && node.tasks.length) notice("info", line);
+    if (how === "stuck" || how === "unreviewed") notice("warn", `${line}${how === "stuck" ? " It answered again and again without working, so its answer goes as it is." : ` Its planner failed: ${error}.`}`);
+    else if (how === "reviewed" && node.parent === null && node.tasks.length) notice("info", line);
     change(agent, [{ op: "delivered" }]);
     if (node.parent !== null) handOver(agent, { left });
     Object.assign(memory, { refusals: 0, tries: 0, held: 0 });
@@ -544,20 +559,21 @@ export async function apply(ctx, config) {
     if (!memory.cut && last?.content.some((block) => block.type === "tool-call")) return;
     const text = last ? textOf(last) : "";
     const count = openTasks(node).length;
-    const gate = gateOf({ acted: memory.acted, open: count, refusals: memory.refusals, held: memory.held, cut: memory.cut, asks: asksIn(text) }, options);
-    // An agent that only talked delivers no work: nothing of it is recorded but that a subagent has ended.
-    const talked = () => {
-      if (node.parent !== null) change(agent, [{ op: "delivered" }]);
+    const gate = gateOf({ judged: answerJudged({ comes: hasPlanner(memory), parent: node.parent }), worked: memory.worked, acted: memory.acted, open: count, refusals: memory.refusals, held: memory.held, cut: memory.cut, asks: asksIn(text) }, options);
+    // An answer nobody judges. Of an agent that only talked nothing is recorded but that this piece of work has ended.
+    const asIs = () => {
+      if (memory.acted || leftText(node)) deliver(agent, { how: "as-is", text });
+      else change(agent, [{ op: "delivered" }]);
     };
-    if (gate === "pass") return talked();
+    if (gate === "pass") return asIs();
     memory.tries += 1;
     if (gate === "stuck") return deliver(agent, { how: "stuck", text });
     if (gate === "refuse") {
       if (!memory.cut) memory.refusals += 1;
       return hold(agent, "rule", memory.cut ? cutText(node) : refusedText(node));
     }
-    const result = await reviewOf(agent, { kind: "delivery", why: "delivery", happened: deliveryHappened({ open: count, acted: memory.acted, again: memory.tries }), signal });
-    if (result.error && !count && !memory.acted) return talked();
+    const result = await reviewOf(agent, { kind: "delivery", why: "delivery", happened: deliveryHappened({ open: count, worked: memory.worked, acted: memory.acted, again: memory.tries }), signal });
+    if (result.error && !count && !memory.acted) return asIs();
     // Without its planner, work known to be open is held by the rule, up to the answers in a row that let any through.
     if (result.error && count && memory.acted) return hold(agent, "rule", refusedText(nodeOf(agent)));
     if (result.error) return deliver(agent, { how: "unreviewed", text, error: result.error });
@@ -570,8 +586,9 @@ export async function apply(ctx, config) {
       return hold(agent, "planner", sentBackText(result.end.message, back));
     }
     // Talk with the user goes to the user, and the plan stays as it is, with the work still to do.
+    const still = openTasks(nodeOf(agent)).length;
+    if (!memory.acted && !still) return asIs();
     if (!memory.acted && node.parent === null) return undefined;
-    if (!memory.acted && !count) return talked();
     return deliver(agent, { how: "reviewed", text });
   }
 
@@ -598,7 +615,7 @@ export async function apply(ctx, config) {
     const memory = memoryOf(agent);
     const node = nodeOf(agent);
     const task = currentTask(node);
-    if (!task) return TOOL_ANSWERS.none;
+    if (!task || !hasPlanner(memory)) return TOOL_ANSWERS.none;
     const result = await reviewOf(agent, { kind, why: kind, happened: requestHappened[kind](given), signal });
     const told = (text) => {
       memory.told = tellingOf(nodeOf(agent));
@@ -618,6 +635,7 @@ export async function apply(ctx, config) {
     const memory = memoryOf(agent);
     const node = nodeOf(agent);
     const task = currentTask(node);
+    if (!hasPlanner(memory)) return TOOL_ANSWERS.none;
     if (!task) return node?.tasks.length ? TOOL_ANSWERS.finished : TOOL_ANSWERS.none;
     const after = change(agent, [{ op: "mark", task: task.id, status, outcome }]);
     memory.told = tellingOf(after);
@@ -631,7 +649,7 @@ export async function apply(ctx, config) {
      * @returns {{ id: number, title: string, startedAt: number } | null}
      */
     currentTask(agent) {
-      const task = supervised(agent) ? currentTask(nodeOf(agent)) : null;
+      const task = supervised(agent) && hasPlanner(memoryOf(agent)) ? currentTask(nodeOf(agent)) : null;
       return task && { id: task.id, title: task.title, startedAt: task.startedAt };
     },
     /** The agent's own tools, each resolving with what the agent reads (tools-plugin.mjs). */
@@ -642,7 +660,7 @@ export async function apply(ctx, config) {
       async leave_pending(agent, { item, blocks_task: blocks }) {
         const node = change(agent, [{ op: "leave", text: item }]);
         note(agent, { kind: "left", item, blocks, text: `${node.name} leaves for ${node.parent === null ? "the user" : "its parent"}: ${item}` });
-        return blocks && currentTask(node) ? end(agent, "left", item, "Left") : TOOL_ANSWERS.noted(node);
+        return blocks && currentTask(node) && hasPlanner(memoryOf(agent)) ? end(agent, "left", item, "Left") : TOOL_ANSWERS.noted(node);
       },
     },
   });

@@ -509,6 +509,7 @@
     },
     "smart-planner": {
       "smartPlanner": false,
+      "firstReviewStep": 4,
       "reviewEveryStepUntilPlanned": true,
       "reviewAfterCalls": 10,
       "reviewAfterMinutes": 10,

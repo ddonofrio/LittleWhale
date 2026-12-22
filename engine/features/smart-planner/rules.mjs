@@ -24,6 +24,33 @@ export function cadenceOf(asked, options) {
 }
 
 /**
+ * Whether an agent has come far enough in the work in hand for its planner to exist: a short piece of work never
+ * starts one.
+ * @param {number} step  the agent's step of this work, from 1: the one about to start, or the one that just answered
+ * @param {{ firstReviewStep: number }} options
+ * @returns {boolean}
+ */
+export const plannerComes = (step, { firstReviewStep }) => step >= firstReviewStep;
+
+/**
+ * Whether an agent's final answer is judged. Who judges the answer of a short piece of work is the one who asked for
+ * it, when they are there to read it: the agent that launched a subagent reads its answer and may launch again. The
+ * user reads nothing while the work goes on, so an agent the user asked is judged by its planner from the start.
+ * @param {{ comes: boolean, parent: string | null }} input  `comes`: whether its planner has come in; `parent`: the
+ *   agent that asked for the work, null for the user
+ * @returns {boolean}
+ */
+export const answerJudged = ({ comes, parent }) => comes || parent === null;
+
+/**
+ * Whether what an agent is asked starts a new piece of work: the first thing it is asked, or the first after its last
+ * answer was delivered. Whatever it is asked before that belongs to the work in hand.
+ * @param {import("./tree.mjs").PlanNode} node  before the request
+ * @returns {boolean}
+ */
+export const startsWork = (node) => !node.requests.length || node.closed !== null;
+
+/**
  * Why an agent's planner is called before its next step, or null when it is not yet time. Nothing is due while the
  * agent has done nothing since the last review.
  * @param {object} input
@@ -55,8 +82,8 @@ export function reviewDue({ node, work, now, options }) {
 /**
  * What happens to an agent's final answer before it reaches its parent.
  *
- * - `pass`: the agent only talked: it ran nothing in this turn, has nothing open, and asks nothing. Nothing is
- *   recorded.
+ * - `pass`: it goes as it is. It is not judged (`answerJudged`), or the agent only talked: it ran nothing in this
+ *   piece of work, has nothing open, and asks nothing.
  * - `refuse`: the harness sends it back by rule, without asking a model.
  * - `review`: its planner decides.
  * - `stuck`: it answered this many times in a row without doing anything between; the answer goes through as it is.
@@ -64,14 +91,16 @@ export function reviewDue({ node, work, now, options }) {
  * An answer the output limit cut is no delivery: the agent is told to go on. An agent that ran nothing in this turn
  * but has open tasks may only have answered a question, so its planner reads what it was. One that asks something
  * before it did anything may be putting off work it could start on, so its planner reads that too.
- * @param {{ acted: boolean, open: number, refusals: number, held: number, cut: boolean, asks: boolean }} input  `refusals`: answers
+ * @param {{ judged: boolean, worked: boolean, acted: boolean, open: number, refusals: number, held: number, cut: boolean, asks: boolean }} input
+ *   `worked`: whether it ran a tool in this piece of work, `acted`: in this turn; `refusals`: answers
  *   refused by rule since a task last ended or the planner last judged one; `held`: answers in a row sent back with no
  *   tool call between them
  * @param {{ ruleRefusals: number, stuckAnswers: number }} options
  * @returns {"pass" | "refuse" | "review" | "stuck"}
  */
-export function gateOf({ acted, open, refusals, held, cut, asks }, { ruleRefusals, stuckAnswers }) {
-  if (!acted && !open) return asks && !cut && held < stuckAnswers ? "review" : "pass";
+export function gateOf({ judged, worked, acted, open, refusals, held, cut, asks }, { ruleRefusals, stuckAnswers }) {
+  if (!judged && !cut) return "pass";
+  if (!worked && !open) return judged && asks && !cut && held < stuckAnswers ? "review" : "pass";
   if (held >= stuckAnswers) return "stuck";
   if (cut) return "refuse";
   if (open && acted && refusals < ruleRefusals) return "refuse";

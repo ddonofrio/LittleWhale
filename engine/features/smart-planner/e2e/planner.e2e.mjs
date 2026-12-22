@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { covers, fail, hang, harness, test } from "../../../testing/index.mjs";
 import { withClock, testClock } from "../../date-time/e2e/clock.mjs";
 import smartPlanner from "../feature.mjs";
-import { call, done, goOn, isPlanner, jobOf, ownRequests, plan, plannerRequests, records, reviewIn, routesOf, say, supervise, toolNames, toolResults, work } from "./scripts.mjs";
+import { call, done, FROM_THE_START, goOn, isPlanner, jobOf, ownRequests, plan, plannerRequests, records, reviewIn, routesOf, say, supervise, toolNames, toolResults, work } from "./scripts.mjs";
 
 const bodies = (h) => plannerRequests(h).map((request) => request.body);
 
@@ -38,7 +38,7 @@ test("a harness with an auxiliary model plans with it", async (t) => {
   const h = await harness(t, {
     features: ["agent-definition", "smart-planner", "auxiliary-model"],
     agents: [{ tools: ["write"] }, { id: "small" }],
-    options: { "smart-planner": { smartPlanner: true }, "auxiliary-model": { auxiliaryModel: "scripted/small" } },
+    options: { "smart-planner": { smartPlanner: true, ...FROM_THE_START }, "auxiliary-model": { auxiliaryModel: "scripted/small" } },
     routes: routesOf({ agent: { lead: [work("a"), done("x"), say("Made.")] }, planner: { small: [plan(["One"])] } }),
   });
   assert.equal((await h.send("Make it.")).text, "Made.");
@@ -52,7 +52,7 @@ test("only the agents with a planner have one", async (t) => {
     features: ["agent-definition", "subagents", "agent-messaging", "smart-planner"],
     agents: [{ tools: ["subagent"] }, { id: "coder", tools: ["write"] }],
     swarm: { subagents: { enabled: true, agentIds: ["coder"], parallel: 1, serial: null, stopOthers: false } },
-    options: { "smart-planner": { smartPlanner: true } },
+    options: { "smart-planner": { smartPlanner: true, ...FROM_THE_START } },
     agentOptions: { lead: { "smart-planner": { smartPlanner: false } } },
     routes: routesOf({ agent: { lead: [call("subagent", { description: "x", agent: "coder", prompt: "Build it." }), say("Built.")], coder: [work("a"), call("leave_pending", { item: "a key", blocks_task: false }), done("built"), say("It stands.")] }, planner: { coder: [plan(["One"])] } }),
   });

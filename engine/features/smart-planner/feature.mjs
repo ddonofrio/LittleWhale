@@ -28,6 +28,7 @@ const option = (declaration, value) => ({ ...declaration, when: WHEN, presets: s
 
 /** The plugin's names for the options whose own say more to a person than the rules need. */
 const pluginOptions = (options) => ({
+  firstReviewStep: options.firstReviewStep,
   everyStepUntilPlanned: options.reviewEveryStepUntilPlanned,
   reviewAfterCalls: options.reviewAfterCalls,
   reviewAfterMinutes: options.reviewAfterMinutes,
@@ -58,7 +59,8 @@ export default {
       help: "Whether the agent has a planner of its own. The planner writes the goal and the tasks as the work shows them, the agent is told one task at a time and reports it, its answer is held while there is work it can still do, and after its context is compacted it is told where it is. For long work with small models. Each review is a model request more.",
       presets: same(false),
     },
-    option({ id: "reviewEveryStepUntilPlanned", kind: "toggle", label: "Review every step until there is a plan", help: "Whether the planner looks after every step of the agent until it has written a goal and tasks. Off, it looks as often as it does later." }, true),
+    option({ id: "firstReviewStep", kind: "number", min: 1, max: 1000, label: "First review before step", help: "Before which step of a piece of work the planner looks for the first time. A step is one reply of the agent's model: tool calls, or its final answer. At 4, an agent that answers after one or two steps of tool calls has no planner, and the agent that launched it reads its answer as it is. An answer to you is judged by the planner however short the work was, as nobody reads it while the work goes on. 1 has the planner look from the start." }, 4),
+    option({ id: "reviewEveryStepUntilPlanned", kind: "toggle", label: "Review every step until there is a plan", help: "Whether the planner, once it has come in, looks after every step of the agent until it has written a goal and tasks. Off, it looks as often as it does later." }, true),
     option({ id: "reviewAfterCalls", kind: "number", min: 1, max: 1000, label: "Review after (tool calls)", help: "After how many tool calls of the agent the planner looks again, when it did not say so itself." }, 10),
     option({ id: "reviewAfterMinutes", kind: "number", min: 1, max: 1440, label: "Review after (minutes)", help: "After how many minutes the planner looks again, when it did not say so itself. It looks between two steps, never during one." }, 10),
     option({ id: "longestUnreviewedCalls", kind: "number", min: 1, max: 10_000, unlimited: true, label: "Longest without a review (tool calls)", help: "The planner looks after this many tool calls at the latest, whatever it asked for." }, 30),
@@ -77,6 +79,10 @@ export default {
   behaviors: [
     { id: "task-by-task", text: "The agent is told its tasks one at a time: when it reports one done it reads the next, until none is left and it is told to answer.", on: "scripted" },
     { id: "nothing-planned-first", text: "The agent's first request goes out before its planner is called.", on: "scripted" },
+    { id: "short-work-unplanned", text: "A subagent that ends before the step its planner comes in makes no planner request, and its answer reaches the agent that launched it as it is, with what it left.", on: "scripted" },
+    { id: "user-answer-judged", text: "An answer to the user is judged by the planner however few steps the work took, when the agent ran a tool or asks something.", on: "scripted" },
+    { id: "comes-in-later", text: "An agent that goes on is reviewed for the first time before that step, then at every step until it has tasks.", on: "scripted" },
+    { id: "counts-each-work", text: "Steps count from the start of each piece of work: what is asked after a delivery starts one, and what is asked before it belongs to the work in hand.", on: "scripted" },
     { id: "talk-passes", text: "An agent that only talked, and asks nothing, answers without a review.", on: "scripted" },
     { id: "question-sent-back", text: "An answer that asks its parent something while there is work the agent can do is judged by the planner, before any work too, and sent back; the question reaches the parent with the final answer.", on: "scripted" },
     { id: "early-answer-held", text: "An answer given with open tasks is sent back by rule the first time and judged by the planner the next; the work goes on, and its final answer is delivered.", on: "scripted" },

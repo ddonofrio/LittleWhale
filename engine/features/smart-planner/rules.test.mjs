@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asksIn, cadenceOf, FACTOR, factorOf, gateOf, minutesOf, newestThatFit, progressOf, promptRoom, reviewDue } from "./rules.mjs";
+import { answerJudged, asksIn, cadenceOf, FACTOR, factorOf, gateOf, minutesOf, newestThatFit, plannerComes, progressOf, promptRoom, reviewDue, startsWork } from "./rules.mjs";
 import { applyOp, emptyTree } from "./tree.mjs";
 
 const OPTIONS = { everyStepUntilPlanned: true, reviewAfterCalls: 10, reviewAfterMinutes: 10, longestCalls: 30, longestMinutes: 30, callsBeforeSplit: 100, correctionsBeforeSplit: 3, ruleRefusals: 1, stuckAnswers: 3 };
@@ -53,7 +53,37 @@ test("after a failed review the next step tries again, then ever later ones", ()
   assert.equal(why(node(), { failures: 30, calls: 10 }), "planning");
 });
 
-const gate = (input) => gateOf({ acted: true, open: 0, refusals: 0, held: 0, cut: false, asks: false, ...input }, OPTIONS);
+const gate = (input) => gateOf({ judged: true, worked: input.acted !== false, acted: true, open: 0, refusals: 0, held: 0, cut: false, asks: false, ...input }, OPTIONS);
+
+test("a planner comes in at the step the option says, and at the first with 1", () => {
+  const comes = (firstReviewStep) => [1, 2, 3, 4].map((step) => plannerComes(step, { firstReviewStep }));
+  assert.deepEqual(comes(4), [false, false, false, true]);
+  assert.deepEqual(comes(1), [true, true, true, true]);
+});
+
+test("the first request, and the first after a delivery, starts a piece of work; one in between belongs to it", () => {
+  const asked = { op: "request", text: "Go." };
+  assert.equal(startsWork(node()), true);
+  assert.equal(startsWork(node(asked)), false);
+  assert.equal(startsWork(node(asked, { op: "delivered" })), true);
+  assert.equal(startsWork(node(asked, { op: "delivered" }, asked)), false);
+});
+
+test("before its planner comes in, an answer to the user is judged, and one to the agent that asked for it is that agent's to judge", () => {
+  assert.equal(answerJudged({ comes: false, parent: null }), true);
+  assert.equal(answerJudged({ comes: false, parent: "root" }), false);
+  assert.equal(answerJudged({ comes: true, parent: "root" }), true);
+});
+
+test("work done in an earlier turn of the same piece of work is not talk", () => {
+  assert.equal(gate({ acted: false, worked: true }), "review");
+});
+
+test("an answer that is not judged goes as it is, whatever it says, but a reply that was cut is no answer", () => {
+  for (const input of [{}, { acted: false }, { acted: false, asks: true }, { open: 2 }, { asks: true }]) assert.equal(gate({ judged: false, ...input }), "pass");
+  assert.equal(gate({ judged: false, cut: true }), "refuse");
+  assert.equal(gate({ judged: false, cut: true, acted: false }), "pass");
+});
 
 test("an agent that only talked answers freely", () => {
   assert.equal(gate({ acted: false }), "pass");
@@ -70,7 +100,7 @@ test("a question asked before any work is judged by the planner, until it was se
 test("an answer with open tasks is refused by rule first, then judged by the planner", () => {
   assert.equal(gate({ open: 2 }), "refuse");
   assert.equal(gate({ open: 2, refusals: 1 }), "review");
-  assert.equal(gateOf({ acted: true, open: 2, refusals: 0, held: 0, cut: false, asks: false }, { ...OPTIONS, ruleRefusals: 0 }), "review");
+  assert.equal(gateOf({ judged: true, worked: true, acted: true, open: 2, refusals: 0, held: 0, cut: false, asks: false }, { ...OPTIONS, ruleRefusals: 0 }), "review");
 });
 
 test("work with nothing open, and an answer without work while tasks are open, are judged by the planner", () => {

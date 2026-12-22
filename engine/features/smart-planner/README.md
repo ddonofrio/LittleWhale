@@ -17,7 +17,8 @@ Turn `smartPlanner` on for a harness, or for some of its agents in `agentOptions
 | Option | Kind | Effect | Starts at |
 |---|---|---|---|
 | `smartPlanner` | toggle, per agent | The agent has a planner | off |
-| `reviewEveryStepUntilPlanned` | toggle | The planner looks after every step until there are a goal and tasks for the work in hand | on |
+| `firstReviewStep` | 1–1000 | The step of a piece of work before which the planner first looks; a subagent that answers sooner has none | 4 |
+| `reviewEveryStepUntilPlanned` | toggle | Once it has come in, the planner looks after every step until there are a goal and tasks for the work in hand | on |
 | `reviewAfterCalls` | 1–1000 | Tool calls after which it looks again, when it did not say | 10 |
 | `reviewAfterMinutes` | 1–1440 | Minutes after which it looks again, when it did not say | 10 |
 | `longestUnreviewedCalls` | 1–10 000, or no limit | It looks after so many calls at the latest, whatever it asked | 30 |
@@ -39,22 +40,37 @@ None of these ends work that is going on: they say when a planner is called, and
 
 | Moment | Its job | Its tools |
 |---|---|---|
-| Before a step, when a review is due: every step until there is a plan; after the calls or minutes it asked for; after a message of the user; when a task has grown long or the agent was corrected often | Keep the plan true to the work | `set_goal`, `write_tasks`, `add_tasks`, `mark_task`, `message_agent`, `split_work` (a launched agent only), `finish_review` |
+| Before a step, from `firstReviewStep` on, when a review is due: every step until there is a plan; after the calls or minutes it asked for; after a message of the user; when a task has grown long or the agent was corrected often | Keep the plan true to the work | `set_goal`, `write_tasks`, `add_tasks`, `mark_task`, `message_agent`, `split_work` (a launched agent only), `finish_review` |
 | The agent's final answer, once the rules let it get that far | May it deliver? | `mark_task`, `add_tasks`, `let_through`, `send_back`, `split_work` |
 | `task_cancel_request`, `task_change_request` | May the task be dropped, or changed? | `accept` or `accept_change`, `refuse` |
 | After every compaction of the agent | What it needs to go on | `orient` |
 
-It is never called before the agent's first step, nor when `task_done` or `leave_pending` is.
+It is not called when `task_done` or `leave_pending` is.
+
+### When the planner comes in
+
+Work of a question or two needs no plan, so the planner looks at no step before `firstReviewStep` of the piece of work in hand. With the starting value, 4, an agent that answers after one or two steps of tool calls has no planner; after a third, the planner looks before the agent's next request.
+
+- **A step** is one request of the agent's model that ends in tool calls or in an answer. Several tool calls in one reply are one step, the final answer is a step too, and a request sent again after a failure is the same step.
+- **A piece of work** is what the agent was asked, from the request that starts it until the answer to it is delivered. An agent's first request starts one, and so does the first after a delivery. A message that comes in between, or after a turn that was stopped, belongs to the work in hand.
+
+**Who judges the answer of short work is the one who asked for it, if they are there to read it.**
+
+- A subagent's answer is read by the agent that launched it, which can judge it and launch again. So before its planner comes in it goes as it is, whatever it says, with what the subagent left. No planner is called, its task tools answer that there is no task list, and after a compaction it is told where it is without a planner's words. Its node of the plan says that it delivered, so its parent's planner sees it under the task it served, and the log has a `delivery` record with `how: "as-is"` when it ran a tool or left something.
+- An answer to the user is read by nobody while the work goes on, so the planner stands in: it judges the answer however short the work was, when the agent ran a tool in this piece of work or asks something. Plain talk goes through without it. Once the planner has judged one, the agent has the tasks it wrote, and its steps are still reviewed from `firstReviewStep` on.
+
+With 1, the planner looks from the end of the first step on, for every agent.
 
 ### The final answer
 
 An answer is held while the agent waits, so its parent, or the user, does not receive it. In order:
 
-1. The agent ran nothing in this turn, has nothing open, and asks nothing: it only talked, and the answer goes through. When it asks something, a question mark ending a word, its planner judges: an agent that could start is sent back to decide what it can and leave the rest with `leave_pending`.
-2. `answersWithoutWork` answers were sent back in a row with nothing done between: it goes through, its open tasks named.
-3. The output limit cut the reply: that is no answer. The agent is told to go on, in a new turn, since DeepSeek Harness counts a turn with a cut reply as cut to its end; the message is still answered by the turn the work ends in (`turnContinues`, [host](../../host/README.md)).
-4. Tasks are open: the first `answersRefusedByRule` are sent back by rule with the current task.
-5. The planner judges. Letting an answer through with tasks open, it is told once to settle them; if it insists they are given as not finished. When the agent ran nothing in this turn, it may only have answered a question, and the tasks stay open.
+1. It is a subagent's, whose planner has not come in: it goes through as it is, unless the output limit cut it after work (4).
+2. The agent ran nothing in this piece of work, has nothing open, and asks nothing: it only talked, and the answer goes through. When it asks something, a question mark ending a word, its planner judges: an agent that could start is sent back to decide what it can and leave the rest with `leave_pending`.
+3. `answersWithoutWork` answers were sent back in a row with nothing done between: it goes through, its open tasks named.
+4. The output limit cut the reply: that is no answer. The agent is told to go on, in a new turn, since DeepSeek Harness counts a turn with a cut reply as cut to its end; the message is still answered by the turn the work ends in (`turnContinues`, [host](../../host/README.md)).
+5. Tasks are open: the first `answersRefusedByRule` are sent back by rule with the current task.
+6. The planner judges. Letting an answer through with tasks open, it is told once to settle them; if it insists they are given as not finished. When the agent ran nothing in this turn, it may only have answered a question, and the tasks stay open.
 
 What goes through carries what is left: `Waiting for you:` with the items of `leave_pending`, and `Not finished:` with the tasks left. A subagent's comes after its answer in its parent's tool result; the lead's after its answer to the user. An answer the planner could not judge goes through marked `(This answer was not reviewed: the planner could not be reached.)`.
 
@@ -75,7 +91,7 @@ Every record is of type `plugin:littlewhale/smart-planner`, in the session's log
 | `told` | A message to the agent: its `task`, an `ask`, a `firm` one, or an `orientation` |
 | `task` | A task that ended, or was made current |
 | `left` | An item left for the parent |
-| `delivery` | An answer let through: `how` is `reviewed`, `unreviewed`, or `stuck` |
+| `delivery` | An answer let through: `how` is `reviewed`, `unreviewed`, `stuck`, or `as-is`, and the line names the step |
 | `split` | An agent stopped, with the parts |
 | `reviewing` | A review starts (`activity`, which the run's live line shows) |
 | `plan` | A change of the plan tree, in the root's session (`change`), which a restart reads back |
@@ -125,9 +141,10 @@ Nothing was ported. The design is LittleWhale's, from issue 32; the [Smart Harne
 
 ## Limits
 
+- A subagent that says it is done within its first three steps is believed by the harness: whether it is true is for the agent that launched it to see.
 - A planner acts between steps: an agent inside one long tool call is reviewed when the call returns.
 - An agent that was held has already streamed its answer: a client that shows text as it is written shows it.
-- Counts since the last review, corrections, and a planner's chat are kept in memory. After a restart they start again, and the chat from what the agent's context still holds.
+- The steps before the planner comes in, counts since the last review, corrections, and a planner's chat are kept in memory. After a restart they start again, and the chat from what the agent's context still holds.
 - A task's time runs on while the node is closed.
 - The launch is followed for the `subagent` tool; agents that `workflow` or `ralph` start have planners, but what they leave reaches nobody by itself.
 - A subagent launched in the background that ends in an error gives nothing of what it left.

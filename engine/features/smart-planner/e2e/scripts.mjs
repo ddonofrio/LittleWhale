@@ -3,6 +3,12 @@
 // a planner's request is known by its system prompt, and each side answers from a queue of its own. Not a test file.
 import { call, calls, harness, say, systemText, toolNames, toolResults } from "../../../testing/index.mjs";
 
+/**
+ * The planner looks from the agent's first step on: what these tests ask of a planner needs no steps before it comes in.
+ * When it comes in is first-review.e2e.mjs's to test.
+ */
+export const FROM_THE_START = { firstReviewStep: 1 };
+
 /** Whether a request is a planner's. */
 export const isPlanner = (request) => /^You are the planner of one agent/.test(systemText(request));
 
@@ -75,7 +81,7 @@ export function supervise(t, { lead = [], planner = [], options = {}, others = {
   return harness(t, {
     features: ["agent-definition", ...features, mount],
     agents: [{ tools: ["write"] }],
-    options: { "smart-planner": { smartPlanner: true, ...options }, ...more },
+    options: { "smart-planner": { smartPlanner: true, ...FROM_THE_START, ...options }, ...more },
     routes: routesOf({ agent: { lead, ...others }, planner: { lead: planner, ...plannersOf } }),
     ...rest,
   });

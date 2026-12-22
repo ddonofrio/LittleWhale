@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { call, harness, say, systemText, test, toolNames, toolResults } from "../testing/index.mjs";
+import { call, calls, harness, say, systemText, test, toolNames, toolResults } from "../testing/index.mjs";
 import { chromePrograms, firstPresent, programFile } from "../tools/browser/chrome.mjs";
 import { hostBackend } from "../features/os-sandbox/plugin.mjs";
 import { goOn, isPlanner, jobOf, lastText, letThrough, ownRequests, plan, plannerOf, plannerRequests, records, reviewIn } from "../features/smart-planner/e2e/scripts.mjs";
@@ -131,13 +131,14 @@ test("a long job goes through its tasks: early answers and a question are sent b
       ],
       [BUILDER]: [
         call("write", { file_path: "draft.txt", content: "x" }),
-        call("write", { file_path: "a.txt", content: "a" }),
-        call("leave_pending", { item: "The brief names no title.", blocks_task: false }),
+        call("write", { file_path: "draft-2.txt", content: "x" }),
+        call("write", { file_path: "draft-3.txt", content: "x" }),
+        calls([{ name: "write", args: { file_path: "a.txt", content: "a" } }, { name: "leave_pending", args: { item: "The brief names no title.", blocks_task: false } }]),
         say("Changed: a.txt, new"),
         call("write", { file_path: "b.txt", content: "b" }),
         say("Changed: b.txt, new"),
       ],
-      [CHECKER]: [call("read", { file_path: "a.txt" }), say("Result: PASS")],
+      [CHECKER]: [call("read", { file_path: "a.txt" }), call("read", { file_path: "b.txt" }), call("read", { file_path: "draft.txt" }), say("Result: PASS")],
     },
     {
       [LEAD]: [plan(["Write the notes", "Check the notes"], { goal: "Two notes that read well." }), call("send_back", { message: "Yes, checking them is your task." }), letThrough()],
@@ -155,7 +156,8 @@ test("a long job goes through its tasks: early answers and a question are sent b
   assert.match(lastText(own[5]), /^Not yet: 1 of your 2 tasks are open\.\nYour current task \(task 2 of 2\): Check the notes\./);
   assert.match(lastText(own[6]), /^Your planner read your answer\. The work is not finished: Yes, checking them is your task\./);
   assert.deepEqual(records(h, "held").map((record) => record.by), ["rule", "planner"]);
-  assert.deepEqual([...new Set([BUILDER, CHECKER].flatMap((id) => plannerRequests(h, id).map(plannerOf)))], ["mini-builder-1", "mini-builder-2", "mini-builder-3", "mini-checker-1"], "each collaborator has a planner of its own");
+  assert.deepEqual([...new Set([BUILDER, CHECKER].flatMap((id) => plannerRequests(h, id).map(plannerOf)))], ["mini-builder-1", "mini-checker-1"], "a collaborator has a planner of its own once it took three steps of tool calls, and none when it answers sooner");
+  assert.equal(isPlanner(h.requests(LEAD)[3]), true, "and so has the lead");
   assert.match(reviewIn(plannerRequests(h, CHECKER)[0]), /Goal of lead: Two notes that read well\.\nThe task it helps with: Check the notes/);
 });
 
