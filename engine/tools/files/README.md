@@ -20,7 +20,7 @@ agents: [{ id: "writer", tools: ["read", "write", "edit", "glob", "grep"], … }
 | `edit` | `file_path`, `old_string`, `new_string`, `replace_all` | `valid` |
 | `apply_patch` | `input`: a patch with `*** Add File:`, `*** Update File:`, `*** Delete File:`, `*** Move to:` | `valid` |
 | `glob` | `pattern`, `path` | `valid`, `empty`, `engine-folder` |
-| `grep` | `pattern`, `path`, `include` | `valid`, `empty`, `failure` |
+| `grep` | `pattern`, `path`, `include` | `valid`, `long-line`, `empty`, `failure` |
 
 `engine-folder` is a listing in a folder that holds a `.littlewhale` folder, at its top or deeper, or kept under one. `boundary` is tested for one reading and one writing tool; the environment feature's tests cover the rule for each value of `outside`. `invalid-arguments` and `limits` are DeepSeek Harness's own behavior and get classes when a feature changes them.
 
@@ -39,12 +39,22 @@ A search that ran over no file has succeeded. `tool-fs-search` answers it as rip
 
 A listing that finds a file leaves the result as the tool gave it (`No matches found`, or the failure with ripgrep's reason), and so does one that cannot list, such as a `path` that does not exist. A pattern ripgrep cannot compile fails as `SEARCH_INVALID_PATTERN` and is not looked at. `glob` needs none of this: `rg --files` exits 1 when no file matches, in an empty folder as well, and the tool answers `No files found`.
 
+A match in a very long line, such as a data file written on one line, is shown where it is. `tool-fs-search` keeps the first 2,000 bytes of a matched line, where the match may not be. The same root plugin takes the lines past that, asks ripgrep for the positions of the pattern in them (one run for all, on its standard input, since ripgrep's patterns are not JavaScript's), and hands the tool, from `tools/execute`, an excerpt in place of each ([`long-lines.mjs`](long-lines.mjs)): the text around as many matches as fit in the same 2,000 bytes, from the first, at least 80 bytes on each side, with `[...]` where text was left out:
+
+```
+data.json
+Line 1: [a line of 812345 characters, cut to the text around its 2 matches] [...] {"id":17,"name":"Elm"} [...] {"id":901,"name":"Elm"} [...]
+```
+
+When they do not all fit it says so: `cut to the text around the first 9 of its 40 matches; a narrower pattern shows others`. Shorter lines stay as they are, and a call a program makes ([code](../code/README.md)) gets its lines whole.
+
 ## What it took from which project
 
 The tools are DeepSeek Harness's (MIT), mounted as LittleWhale's `web/runtime/dsh-patch.mjs` mounts them.
 
 ## Limits
 
+- `read` counts by lines, and keeps the first 2,000 characters of each (`... (line truncated to 2000 chars)`), so what is further into a longer line is reached with `grep`, not with `offset`.
 - Only `write` has a live test.
 - The listing that tells a search with no file from a failed one costs one more ripgrep run, only for a grep call that found nothing; it stops at the first file listed.
 - `glob` still walks the `.littlewhale` folder and drops its paths afterwards, so they share the tool's 20 MB raw-output budget and its time-out with the project's; a folder whose plumbing alone passed them would fail the call. Leaving it out costs no extra ripgrep run.

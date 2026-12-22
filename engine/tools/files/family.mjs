@@ -3,7 +3,7 @@
 // them. The plugins register each tool under its library id, so the surface maps each id to itself. Where an
 // agent may read and write is the sandbox's (compile/baseline.mjs) and the environment feature's. A root plugin
 // (plugin.mjs) keeps a glob listing to the project's files, leaving out the `.littlewhale` folder, and answers a grep
-// call that had no file to search.
+// call that had no file to search, and shows the text around the matches of a very long line.
 
 /** The root plugin's file URL: it keeps a glob listing out of `.littlewhale` and answers a grep call that had no file to search. */
 export const PLUGIN = new URL("./plugin.mjs", import.meta.url).href;
@@ -28,7 +28,8 @@ export default {
     { id: "glob", paths: ["path", { arg: "pattern", as: "glob" }], readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "empty", on: "scripted" }, { id: "engine-folder", on: "scripted" }] },
     // empty: no match, or no file to search (a filter no file matches, an empty folder), answers as a result that
     // says which; failure: a pattern ripgrep cannot compile or a path that does not exist stays an error with its reason.
-    { id: "grep", paths: ["path"], readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "empty", on: "scripted" }, { id: "failure", on: "scripted" }] },
+    // long-line: of a line longer than the tool shows, the text around its matches, not its start (long-lines.mjs).
+    { id: "grep", paths: ["path"], readOnly: true, classes: [{ id: "valid", on: "scripted" }, { id: "long-line", on: "scripted" }, { id: "empty", on: "scripted" }, { id: "failure", on: "scripted" }] },
   ],
   /**
    * The rows of one agent's preset for the file tools it has.

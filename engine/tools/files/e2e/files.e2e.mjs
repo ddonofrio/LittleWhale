@@ -173,6 +173,21 @@ test("grep in a path that does not exist is a failure that names it", async (t) 
   assert.match(result.text, /grep search failed \(exit 2\): rg: missing: .*No such file or directory/);
 });
 
+test("grep in a file of one very long line shows the text around each match, and leaves short lines as they are", async (t) => {
+  covers(t, "tool.grep:long-line");
+  const records = Array.from({ length: 5000 }, (_, id) => ({ id, name: [40, 2500, 4900].includes(id) ? `Elm (${id})` : "Oak" }));
+  const files = { "data.json": JSON.stringify(records), "notes.txt": "An Elm (short) line" };
+  const { text, error } = await grepIn(t, files, { pattern: "Elm \\((?P<id>\\w+)\\)" });
+  assert.equal(error, false);
+  assert.match(text, /^Found 2 matches\n/);
+  const line = /^Line 1: (\[a line .*)$/m.exec(text)[1];
+  assert.ok(line.startsWith(`[a line of ${files["data.json"].length} characters, cut to the text around its 3 matches] [...] `), line.slice(0, 200));
+  for (const id of [40, 2500, 4900]) assert.ok(line.includes(`{"id":${id},"name":"Elm (${id})"},{"id":${id + 1},"name":"Oak"}`), `the match in record ${id}, with what is around it`);
+  assert.ok(Buffer.byteLength(line) <= 2000, "within what the tool shows of a line");
+  assert.doesNotMatch(text, /line truncated/);
+  assert.match(text, /^Line 1: An Elm \(short\) line$/m);
+});
+
 test("grep finds the files containing a pattern", async (t) => {
   covers(t, "tool.grep:valid");
   const h = await harness(t, { agents: [{ tools: ["grep"] }], files: { "a.txt": "needle here", "b.txt": "nothing" }, script: [call("grep", { pattern: "needle" }), say("Found.")] });
