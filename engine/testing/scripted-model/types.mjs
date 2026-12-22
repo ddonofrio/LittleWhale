@@ -103,6 +103,7 @@
  * @typedef {object} ModelScript
  * @property {number} [contextWindow]
  * @property {number} [maxOutput]
+ * @property {string[]} [input]  what the model takes, such as text and image
  * @property {Step[]} [script]
  */
 

@@ -24,7 +24,7 @@ const shown = (value) => (typeof value === "string" ? JSON.stringify(value) : St
  *   choose: (request: RecordedRequest) => {step: Step | null, error: string | null},
  *   pending: (id: string) => number,
  *   leftovers: () => {model: string, steps: number}[],
- *   models: () => {id: string, contextWindow: number | null, maxOutput: number | null}[],
+ *   models: () => {id: string, contextWindow: number | null, maxOutput: number | null, input?: string[]}[],
  *   contextWindow: (id: string) => number | null,
  * }}
  */
@@ -33,12 +33,12 @@ export function createScript({ models, routes = [], onExhausted = "error" }) {
   routes.forEach((route, index) => {
     if (typeof route?.match !== "function" || route.respond === undefined) throw new TypeError(`Route ${index} needs a match function and a respond step.`);
   });
-  /** Model id -> {queue, last, contextWindow, maxOutput}. */
+  /** Model id -> {queue, last, contextWindow, maxOutput, input}. */
   const entries = new Map();
   for (const [id, model] of Object.entries(models ?? {})) {
     const script = model?.script ?? [];
     if (!Array.isArray(script)) throw new TypeError(`The script of model "${id}" must be an array of steps.`);
-    entries.set(id, { queue: [...script], last: undefined, contextWindow: model?.contextWindow ?? null, maxOutput: model?.maxOutput ?? null });
+    entries.set(id, { queue: [...script], last: undefined, contextWindow: model?.contextWindow ?? null, maxOutput: model?.maxOutput ?? null, input: model?.input });
   }
 
   /** A step with its functions called, or the error that says why it is not a step. */
@@ -67,7 +67,7 @@ export function createScript({ models, routes = [], onExhausted = "error" }) {
     choose,
     pending: (id) => entries.get(id)?.queue.length ?? 0,
     leftovers: () => [...entries].filter(([, entry]) => entry.queue.length).map(([model, entry]) => ({ model, steps: entry.queue.length })),
-    models: () => [...entries].map(([id, entry]) => ({ id, contextWindow: entry.contextWindow, maxOutput: entry.maxOutput })),
+    models: () => [...entries].map(([id, entry]) => ({ id, contextWindow: entry.contextWindow, maxOutput: entry.maxOutput, ...(entry.input ? { input: entry.input } : {}) })),
     contextWindow: (id) => entries.get(id)?.contextWindow ?? null,
   };
 }

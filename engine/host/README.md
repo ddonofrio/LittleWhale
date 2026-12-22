@@ -15,6 +15,7 @@ Clients use it through [`engine/index.mjs`](../index.mjs); nothing here is a pub
 | [`node.mjs`](node.mjs) | The node: handshake, health, sends, steering, stopping, interactions, events |
 | [`approvals.mjs`](approvals.mjs) | The approval interaction's fields, the answers it accepts, and when it expires: `approvalFields`, `approvalAnswerProblem`, `expiresAt`. The SDK's approvals offer `once` and `reject`; the approval-flow feature's (bridge request `approval`, closed early by the notification `approval-close`) offer what it chose and expire after the seconds it gives |
 | [`attachments.mjs`](attachments.mjs) | The files of a message (`send({ files })`), checked and turned into one `<attachment name=…>` text block each |
+| [`images.mjs`](images.mjs) | A picture the runtime kept, read by its id from DeepSeek Harness's attachment store (`engine.image`) |
 | [`answer.mjs`](answer.mjs) | The answer of one send, from the lead's session events; error sentences |
 | [`events.mjs`](events.mjs) | Event listeners and iterators |
 | [`exchanges.mjs`](exchanges.mjs) | The gateway's reports of a node's requests, by the id the `usageId` request field gave each (the cost-accounting feature sets it); answers the runtime's bridge request `usage`, waiting up to `USAGE_WAIT_MS` for a report not yet in |

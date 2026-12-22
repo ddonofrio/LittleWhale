@@ -21,6 +21,7 @@ import { renderMarkdown } from "/markdown.js";
 import { costText, liveControls as liveOf } from "/harness-options.js";
 import { composerHtml, composerMode, interactionItem, messageBody, messageItem, queueItems, typingItem, wireComposer } from "/run-chat.js";
 import { changesElement, controlsElement, nodeCommand } from "/run-controls.js";
+import { runPictures } from "/run-pictures.js";
 import { runShown } from "/run-shown.js";
 import { openFileWindow, traceElement } from "/run-trace.js";
 import { openRun, runStatus, watchRuns } from "/runs.js";
@@ -323,6 +324,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
   const log = body.querySelector(".run-chat-log");
   const thread = body.querySelector(".run-chat-thread");
   const shown = runShown(runId);
+  const pictures = runPictures(runId);
   const note = body.querySelector(".run-chat-note");
   const composer = body.querySelector(".run-composer");
   const textarea = composer.elements.text;
@@ -758,6 +760,11 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     redraw();
   }
 
+  /** Load the pictures the agents were shown since the last time. */
+  async function refreshPictures() {
+    if (run && (await pictures.refresh(run))) redrawThread();
+  }
+
   async function refreshInsight() {
     const next = await request("GET", `/api/runs/${runId}/insight`).catch(() => null);
     if (!next || !run) return;
@@ -856,7 +863,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     for (const { session, node } of sessions) {
       const label = agentLabel(node, session);
       const lead = agentOf(node, session)?.root ?? session === run.sessions?.[node];
-      for (const entry of harnessChat(traces[node] ?? [], session)) entries.push({ ...entry, label, lead, node });
+      for (const entry of harnessChat(traces[node] ?? [], session)) entries.push({ ...entry, label, lead, node, session });
     }
     // The approvals and questions of the selected agents show where they happened.
     const asked = new Set(sessions.map((each) => each.session));
@@ -867,7 +874,10 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     const several = sessions.length > 1;
     const items = entries.map((entry) => {
       if (entry.role === "ask") return interactionItem({ asked: entry.asked, runId, label: entry.label, avatar: harnessSvg(), act });
-      if (entry.role === "tool") return element("li", `run-message run-chat-tool${entry.error ? " failed" : ""}`, `${entry.error ? "✕" : "⚙"} ${several ? `${entry.label} used` : "Used"} ${entry.text} · ${clock(entry.time)}`);
+      if (entry.role === "tool") {
+        const line = element(entry.pictures ? "span" : "li", `run-message run-chat-tool${entry.error ? " failed" : ""}`, `${entry.error ? "✕" : "⚙"} ${several ? `${entry.label} used` : "Used"} ${entry.text} · ${clock(entry.time)}`);
+        return entry.pictures ? pictures.step(line, { key: `step ${entry.session} ${entry.call} ${several}`, label: entry.label, entry }) : line;
+      }
       const fromUser = entry.role === "user";
       // A message another agent sent shows who sent it.
       const sender = entry.from ? agentLabel(entry.node, entry.from) : null;
@@ -922,11 +932,15 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
         attachments: message.attachments ?? [],
         attachmentUrl,
       });
-      return { at: message.at, el: shown.entry(run, message, make) };
+      return { id: message.id, at: message.at, el: shown.entry(run, message, make) };
     });
     // Each approval or question shows where it happened, among the messages.
-    for (const asked of run.interactions ?? []) entries.push({ at: asked.at, el: interactionItem({ asked, runId, label: labelOf(run, asked.node), avatar: harnessSvg(), act }) });
-    const messages = entries.sort((a, b) => a.at.localeCompare(b.at)).map((entry) => entry.el);
+    for (const asked of run.interactions ?? []) entries.push({ id: asked.id, at: asked.at, el: interactionItem({ asked, runId, label: labelOf(run, asked.node), avatar: harnessSvg(), act }) });
+    const byTime = (a, b) => a.at.localeCompare(b.at);
+    entries.sort(byTime);
+    // The pictures the agents were shown stand where they saw them.
+    entries.push(...pictures.strips(run, entries, (picture) => (picture.agent ? `${labelOf(run, picture.node)} › ${picture.agent}` : labelOf(run, picture.node))));
+    const messages = entries.sort(byTime).map((entry) => entry.el);
     const now = liveItems(leads);
     // A harness at work that is not writing right now shows what it is doing.
     const writingNodes = new Set(Object.entries(live).filter(([, sessions]) => Object.keys(sessions).some((id) => !leads || leads.has(id))).map(([id]) => id));
@@ -947,7 +961,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     const sessions = selectedSessions();
     const traced = Object.fromEntries(Object.entries(traces).map(([id, events]) => [id, events.length]));
     const active = sessions.map(({ node, session }) => agentOf(node, session)?.active ?? null);
-    const key = JSON.stringify([run.status, run.waitingOn, run.messages.at(-1)?.id ?? null, run.queue ?? [], run.interactions ?? [], run.activity ?? {}, selection, traced, live, active, chat ? run.waitingOn.map(helpersAtWork) : null]);
+    const key = JSON.stringify([run.status, run.waitingOn, run.messages.at(-1)?.id ?? null, run.queue ?? [], run.interactions ?? [], run.activity ?? {}, selection, traced, live, active, pictures.count(), chat ? run.waitingOn.map(helpersAtWork) : null]);
     if (key === drawnThread) return;
     drawnThread = key;
     // A chat's log is laid out from its end, where its scroll is 0 and goes negative upward.
@@ -1262,6 +1276,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     if (before !== run) {
       refreshDetails();
       refreshInsight();
+      refreshPictures();
     }
   }
 
@@ -1295,6 +1310,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
   const detailTimer = setInterval(() => {
     if (run && run.status === "running" && run.waitingOn.length) {
       refreshInsight();
+      refreshPictures();
       if (traceNodes().length) refreshDetails();
     }
   }, POLL_MS);

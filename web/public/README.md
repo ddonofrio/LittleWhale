@@ -49,6 +49,8 @@ Each line is taken from the module's first comment, or from its code where it ha
 | [`chart-svg.js`](chart-svg.js) | A chart drawn as SVG from a Chart.js configuration, which runs nothing |
 | [`show-page.js`](show-page.js) | A page a harness showed, drawn only in a sandboxed iframe |
 | [`live-thread.js`](live-thread.js) | A chat's thread drawn again without taking out of the page what is live in it, such as a game's frame |
+| [`run-pictures.js`](run-pictures.js) | The pictures a run's agents were shown, as thumbnails in its journal, and the window that opens one |
+| [`pictures.js`](pictures.js) | Which pictures a tool's result holds, and how the journal groups them; no DOM, shared with the server |
 | [`run-shown.js`](run-shown.js) | What a harness shows in a run's chat: files with their links, charts, and pages, shared by every chat of a run |
 | [`arrows.js`](arrows.js) | The path of an arrow between two boxes, shared by the workflow's canvas and the run's |
 

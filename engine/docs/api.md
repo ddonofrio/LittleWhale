@@ -34,6 +34,7 @@ Returns an engine. It throws when DeepSeek Harness is not built, with the comman
 | `engine.services()` | The services a definition may name (`embeddings`, `image`, `video`, `speech`, `transcription`), each `{ id, title, summary }`; which tools need each is in their `needs` |
 | `engine.schedules()`, `engine.cancelSchedule(id)`, `engine.on(type, listener)` | The engine's [schedules](#schedules) and its own events |
 | `engine.sessions(options)`, `engine.session(id)`, `engine.removeSession(id)`, `engine.sweepSessions(options)`, `engine.importSession(request)` | The [sessions](#sessions) kept in the engine's home |
+| `engine.image(id)` | The bytes of a picture a session event names (an `image` block's `attachment.attachmentId`, such as the screenshot in a `tool/result`), or `null` when none is kept by it |
 | `engine.close()` | Close every node and the gateway |
 
 ## `engine.open(request)`

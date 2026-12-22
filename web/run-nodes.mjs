@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { appendFile, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { compactionOf, harnessDefinition, leadAgentId } from "./harness-definition.mjs";
+import { picturesIn } from "./public/pictures.js";
 import { planTargetsOf } from "./public/run.js";
 import { boardHarness } from "./runs-api.mjs";
 import { applyTrainings, refusalNote, runsOn, subagentModelOf, toolLibrary } from "./trained-versions.mjs";
@@ -105,6 +106,9 @@ const CLOSED_WHILE_OPENING = "The run's harnesses were closed while this one ope
  * @param {(runId: string, nodeId: string, notice: {level: string, text: string}) => Promise<void>} [options.onNotice]
  * @param {(runId: string, nodeId: string, show: object) => Promise<void>} [options.onShow]  a tool asks to show something:
  *   the engine's `show` event (`what` file, chart, or html)
+ * @param {(folder: string, seen: { time: number, node: string, session: string, agent: string | null, tool: string, images: object[] }) => Promise<void>} [options.onPictures]
+ *   a tool showed an agent pictures (picture-log.mjs `keepPictures`), told before the trace says so; `folder` is the
+ *   run's log folder
  * @param {(runId: string, nodeId: string, start: {schedule: {id: string, title: string} | null, text: string}) => Promise<void>} [options.onUnaskedStart]
  *   the node's own agent started a turn nobody in the run asked for, a scheduled task's when `schedule` is given
  * @param {(runId: string, nodeId: string, answer: {text: string, error: boolean, schedule: object | null}) => Promise<void>} [options.onUnaskedAnswer]
@@ -135,6 +139,7 @@ export function createRunNodes({
   onInteractionClosed = async () => {},
   onNotice = async () => {},
   onShow = async () => {},
+  onPictures = async () => {},
   onUnaskedStart = async () => {},
   onUnaskedAnswer = async () => {},
   onResearch = async () => {},
@@ -285,8 +290,24 @@ export function createRunNodes({
       entry.seen.add(text);
       report(onNotice(run.id, workflowNode.id, { level, text }));
     };
+    /** Each subagent's name by its session, and each call at work by its session and id, with its tool's name. */
+    const subagents = new Map();
+    const calls = new Map();
+    /** Tell of the pictures a call shows its agent: in its first result, as compaction may write a result again. */
+    const followPictures = (session, { type, time, data }) => {
+      const call = `${session} ${type === "tool/call" ? data?.callId : data?.message?.toolCallId}`;
+      if (type === "tool/call") calls.set(call, data?.name ?? "a tool");
+      if (type !== "tool/result" || !calls.has(call)) return;
+      const seen = { time, node: workflowNode.id, session, agent: subagents.get(session) ?? null, tool: calls.get(call), images: picturesIn(data.message.content) };
+      calls.delete(call);
+      if (!seen.images.length) return;
+      entry.writing = entry.writing
+        .then(async () => onPictures(await entry.folder, seen))
+        .catch((error) => console.error("LittleWhale: could not keep a picture an agent was shown.", error));
+    };
     node.on("session", ({ session, event }) => {
       if (!event || UNTRACED.has(event.type)) return;
+      followPictures(session, event);
       if (session === node.session) followLead(event);
       const detail = activityOfEvent(event);
       if (detail) doing(detail);
@@ -340,6 +361,7 @@ export function createRunNodes({
     node.on("agent", (agent) => {
       if (agent.change !== "started") return;
       const agentId = agent.agentId ?? (agent.session === node.session ? lead : null);
+      if (agent.session !== node.session) subagents.set(agent.session, agent.name ?? names.get(agentId) ?? null);
       write(agentLine(agent.session, { agentId, name: agent.name ?? names.get(agentId) ?? null, parent: agent.parent ?? null, compaction: agentId ? compactionOf(definition, agentId) : null }));
     });
     node.on("stream", ({ session, turn, step, kind, text, tool }) => {

@@ -26,7 +26,7 @@ await model.close();
 
 | Option | Default | Meaning |
 |---|---|---|
-| `models` | required | One entry per model id: `contextWindow`, `maxOutput`, and `script`, the queue of steps. Each chat request, on `POST /v1/chat/completions` or `POST /v1/responses`, consumes the next step of its model's queue. |
+| `models` | required | One entry per model id: `contextWindow`, `maxOutput`, `input` (what it takes, such as `["text", "image"]`), and `script`, the queue of steps. Each chat request, on `POST /v1/chat/completions` or `POST /v1/responses`, consumes the next step of its model's queue. |
 | `routes` | `[]` | `{match(request), respond}` pairs, checked first and in order. A matching route answers with its step and consumes no queue. |
 | `onExhausted` | `"error"` | What a request gets when its model's queue is empty. `"error"`: HTTP 500 with a message naming the model, and the request counts as unscripted. `"repeat-last"`: the queue's last step again. |
 | `apiKey` | none | When set, every request without `Authorization: Bearer <apiKey>` gets OpenAI's 401 `invalid_api_key`, and consumes nothing. |
@@ -80,7 +80,7 @@ The usage is `usageOf`'s under the Responses names: `prompt_tokens` is `input_to
 
 | Path | Default answer |
 |---|---|
-| `GET /v1/models` | The scripted model ids, each with `context_length` and `max_output` when the script gives them. |
+| `GET /v1/models` | The scripted model ids, each with `context_length`, `max_output`, and `input_modalities` when the script gives them. |
 | `POST /v1/embeddings` | One unit vector per input text, derived from the text (the same text always gives the same vector), at the request's `dimensions` or 16. |
 | `POST /v1/images/generations` | `n` (default 1) transparent PNGs of one pixel, as `b64_json`. |
 | `POST /v1/audio/speech` | A tenth of a second of silence as a WAV file, `audio/wav`. |

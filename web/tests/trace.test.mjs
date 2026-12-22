@@ -63,3 +63,16 @@ test("a call the agents decided among themselves is a note where it happened, an
   ];
   assert.deepEqual(traceTree(events, "child")[0].turns[0].steps[0].entries, [{ kind: "note", text: "lead allowed a call of coder-1." }]);
 });
+
+test("the harness's own chat holds the pictures each tool call showed the agent, also once compaction pruned the result", () => {
+  const image = { type: "image", attachment: { attachmentId: `sha256:${"a".repeat(64)}`, mediaType: "image/png", width: 40, height: 30 } };
+  const result = (content) => event("child", "tool/result", { message: { toolCallId: "c1", content } }, 2000);
+  const events = [
+    event("child", "tool/call", { callId: "c1", name: "browser_screenshot", arguments: "{}" }),
+    result([{ type: "text", text: "Page" }, image]),
+    result([{ type: "text", text: "(pruned)" }]),
+  ];
+  assert.deepEqual(harnessChat(events, "child"), [
+    { role: "tool", text: "browser_screenshot", time: 1000, error: false, call: "c1", pictures: [{ id: image.attachment.attachmentId, file: `${"a".repeat(64)}.png`, width: 40, height: 30 }] },
+  ]);
+});

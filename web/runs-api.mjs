@@ -61,6 +61,9 @@
 //   GET    /api/runs/<id>/page?message=<m>&file=<n>  the n-th file a message presents, an HTML page of the
 //                                          environment as it is now, sandboxed, and without network unless its code
 //                                          reaches it, which `x-littlewhale-network` says
+//   GET    /api/runs/<id>/pictures?after=<n>  {pictures: [{at, node, session, agent, tool, file, width, height}]}: each
+//                                          time an agent was shown a picture, oldest first, but the first n
+//   GET    /api/runs/<id>/picture?file=<f> one of those pictures, by its file, as is
 //   POST   /api/runs/<id>/folder          {message, file}: show that presented file in this computer's file manager;
 //                                          {folder}, or 501 {error, folder} when it cannot be opened here. Only
 //                                          LittleWhale's own page may ask (403)
@@ -72,7 +75,7 @@
 //                                          where its name put it follows the new name
 //   GET    /api/folders?path=<p>           {path, parent, folders}: the folders in one, for choosing an environment
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import {
@@ -113,10 +116,11 @@ import { runIdentity } from "./git-identity.mjs";
 import { createRunNodes, engineNodeId } from "./run-nodes.mjs";
 import { reachesNetwork } from "../engine/tools/render/html.mjs";
 import { plainRmAskText } from "../engine/features/shell-command-policy/rule.mjs";
+import { PICTURES, keepPictures, pictureIndex, readPicture, readPictures } from "./picture-log.mjs";
 import { readTrace, traceFile } from "./trace-log.mjs";
 import { agentTree, contextTotals, emptyStats, sumContexts, traceStats } from "./public/trace-stats.js";
 
-const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|interrupt|messages|trace|files|file|insight|live|interactions|attachment|page|folder))?$/;
+const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|interrupt|messages|trace|files|file|insight|live|interactions|attachment|page|folder|pictures|picture))?$/;
 const NODE_COMMAND_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})\/nodes\/([\w-]{1,64})\/(command|import)$/;
 const SCHEDULE_ROUTE = /^\/api\/schedules\/([\w.:-]{1,120})$/;
 /** The commands a user may run on a harness node from its properties (engine/docs/api.md, `node.command`). */
@@ -331,6 +335,30 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     const fresh = { size: info.size, mtime: info.mtimeMs, events: await readTrace(folder, nodeId), insight: null };
     traces.set(path, fresh);
     return fresh;
+  }
+
+  /** What a run's pictures' index says, read again only when it has changed. */
+  const pictures = new Map(); // index file -> {size, mtime, list}
+  async function cachedPictures(folder) {
+    const path = pictureIndex(folder);
+    const info = await stat(path).catch(() => null);
+    if (!info) return [];
+    const kept = pictures.get(path);
+    if (kept && kept.size === info.size && kept.mtime === info.mtimeMs) return kept.list;
+    const list = await readPictures(folder);
+    pictures.set(path, { size: info.size, mtime: info.mtimeMs, list });
+    return list;
+  }
+
+  /** Send one picture a run keeps. Its name comes from what it holds, so a browser may keep it for good. */
+  async function sendPicture(res, run, file) {
+    const picture = await readPicture(await logFolder(run), file);
+    if (!picture) {
+      json(res, 404, { error: "No such picture." });
+      return;
+    }
+    res.writeHead(200, { "content-type": picture.type, "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff" });
+    res.end(picture.data);
   }
 
   /** The statistics of a run's model calls: the run's, each harness node's, and each of its agents'. */
@@ -636,6 +664,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       const show = await keptShow(run, event);
       if (show) await changeRun(runId, `${show.kind} shown by ${nodeId}`, (latest) => harnessShow(latest, nodeId, show));
     },
+    onPictures: async (folder, seen) => keepPictures(folder, seen, (await engine()).image),
     onUnaskedStart: (runId, nodeId, { schedule, text }) => changeRun(runId, `scheduled task for ${nodeId}`, (run) => scheduledMessage(run, nodeId, { schedule, text })),
     onUnaskedAnswer: async (runId, nodeId, answer) => {
       const result = await changeRun(runId, `answer from ${nodeId}, unasked${answer.error ? " (error)" : ""}`, (run) => unaskedAnswer(run, nodeId, answer.text, new Date().toISOString(), { error: answer.error, scheduled: answer.schedule }));
@@ -1120,6 +1149,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       // The agents start over: their nodes close, and the restarted run opens new sessions.
       await nodes.close(run.id);
       await nodes.clearTraces(run);
+      await rm(join(await logFolder(run), PICTURES), { recursive: true, force: true });
       // A restart takes the workflow as it is now, and makes sure the environment's folder is still there.
       const workflow = (await readWorkflows()).find((item) => item.id === run.workflowId);
       if (!workflow?.startId) return { error: "The workflow is gone or has no start." };
@@ -1552,7 +1582,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       json(res, result.status, result.run ? { ...result.run, activity: nodes.activityOf(result.run.id) } : { error: result.error });
       return true;
     }
-    if (route && req.method === "GET" && ["trace", "files", "file", "insight", "live", "interactions", "attachment", "page"].includes(route[2])) {
+    if (route && req.method === "GET" && ["trace", "files", "file", "insight", "live", "interactions", "attachment", "page", "pictures", "picture"].includes(route[2])) {
       const run = await findRun(route[1]);
       if (!run) {
         json(res, 404, { error: "No such run." });
@@ -1568,6 +1598,8 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
         json(res, 200, { nodes: live });
       }
       else if (route[2] === "files") json(res, 200, await runFiles(run));
+      else if (route[2] === "pictures") json(res, 200, { pictures: (await cachedPictures(await logFolder(run))).slice(Math.max(0, Number.parseInt(query.get("after") ?? "", 10) || 0)) });
+      else if (route[2] === "picture") await sendPicture(res, run, query.get("file"));
       else if (route[2] === "attachment") await sendAttachment(res, run, query.get("id"));
       else if (route[2] === "page" && query.has("message")) await sendPresentedPage(res, run, query.get("message"), Number.parseInt(query.get("file") ?? "", 10));
       else if (route[2] === "page") await sendPage(res, run, query.get("id") ?? "");

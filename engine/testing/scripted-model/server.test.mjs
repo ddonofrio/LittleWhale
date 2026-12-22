@@ -300,12 +300,12 @@ test("every request is recorded with its method, path, model, body, and step", a
 });
 
 test("GET /v1/models lists the scripted models with their limits", async () => {
-  await withModel({ models: { lead: { contextWindow: 32000, maxOutput: 4096 }, helper: {} } }, async (model) => {
+  await withModel({ models: { lead: { contextWindow: 32000, maxOutput: 4096, input: ["text", "image"] }, helper: {} } }, async (model) => {
     const body = await (await fetch(`${model.baseURL}/models`)).json();
     assert.equal(body.object, "list");
-    assert.deepEqual(body.data.map(({ id, object, context_length, max_output }) => ({ id, object, context_length, max_output })), [
-      { id: "lead", object: "model", context_length: 32000, max_output: 4096 },
-      { id: "helper", object: "model", context_length: undefined, max_output: undefined },
+    assert.deepEqual(body.data.map(({ id, object, context_length, max_output, input_modalities }) => ({ id, object, context_length, max_output, input_modalities })), [
+      { id: "lead", object: "model", context_length: 32000, max_output: 4096, input_modalities: ["text", "image"] },
+      { id: "helper", object: "model", context_length: undefined, max_output: undefined, input_modalities: undefined },
     ]);
     assert.equal(model.requests[0].path, "/v1/models");
   });

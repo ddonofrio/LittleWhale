@@ -1,6 +1,8 @@
 // A harness node's trace as a tree, with no DOM: DeepSeek Harness's session events grouped into sessions, turns,
 // and steps, each step's events turned into the entries run-trace.js shows. Shared by the browser and the tests.
 
+import { picturesIn } from "./pictures.js";
+
 /** Message sources that a person or another agent wrote; any other user-role message is context the harness added. */
 const SAID = new Set(["user", "agent-message", "littlewhale-user"]);
 
@@ -103,12 +105,19 @@ function entryOf(event, results) {
 /**
  * A harness's own chat, from its trace: what its agent was told and what it answered, in order, with each tool it
  * used named. Only the harness's own agent, not its subagents.
- * @returns {{role: "user" | "agent" | "tool", text: string, time: number, error?: boolean, from?: string}[]}  `from` is
- *   the session of the agent that sent a message, when another agent sent it
+ * @returns {{role: "user" | "agent" | "tool", text: string, time: number, error?: boolean, from?: string, call?: string, pictures?: object[]}[]}
+ *   `from` is the session of the agent that sent a message, when another agent sent it; `pictures`, with the call's id,
+ *   what a tool showed the agent (pictures.js)
  */
 export function harnessChat(events, rootId = null) {
   const root = rootId ?? events[0]?.sessionId;
   const failed = new Set(events.filter((event) => event.type === "tool/result" && event.data?.message?.isError).map((event) => event.data.message.toolCallId));
+  // Compaction writes a result again without its pictures: what the agent was shown is in the first.
+  const shown = new Map();
+  for (const event of events) {
+    if (event.sessionId !== root || event.type !== "tool/result" || shown.has(event.data?.message?.toolCallId)) continue;
+    shown.set(event.data?.message?.toolCallId, picturesIn(event.data?.message?.content));
+  }
   const chat = [];
   for (const event of events) {
     if (event.sessionId !== root) continue;
@@ -119,7 +128,7 @@ export function harnessChat(events, rootId = null) {
       const text = textOf(event.data?.message?.content);
       if (text.trim()) chat.push({ role: "agent", text, time: event.time });
     } else if (event.type === "tool/call") {
-      chat.push({ role: "tool", text: event.data?.name ?? "a tool", time: event.time, error: failed.has(event.data?.callId) });
+      chat.push({ role: "tool", text: event.data?.name ?? "a tool", time: event.time, error: failed.has(event.data?.callId), ...(shown.get(event.data?.callId)?.length ? { call: event.data.callId, pictures: shown.get(event.data.callId) } : {}) });
     }
   }
   return chat;

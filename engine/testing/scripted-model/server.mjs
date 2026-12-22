@@ -214,10 +214,11 @@ export async function startScriptedModel({ models, routes = [], onExhausted = "e
       if (route === "GET /v1/models") {
         return sendJson(response, 200, {
           object: "list",
-          data: script.models().map(({ id, contextWindow, maxOutput }) => ({
+          data: script.models().map(({ id, contextWindow, maxOutput, input }) => ({
             id, object: "model", created: 0, owned_by: "scripted-model",
             ...(contextWindow !== null ? { context_length: contextWindow } : {}),
             ...(maxOutput !== null ? { max_output: maxOutput } : {}),
+            ...(input ? { input_modalities: input } : {}),
           })),
         });
       }

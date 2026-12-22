@@ -16,6 +16,7 @@ import { startGateway } from "./gateway/index.mjs";
 import { startBridgeServer } from "./host/bridge-server.mjs";
 import { createEventHub } from "./host/events.mjs";
 import { createExchangeLedger } from "./host/exchanges.mjs";
+import { readImage } from "./host/images.mjs";
 import { createSessionStore } from "./host/sessions.mjs";
 import { sessionApi } from "./host/session-api.mjs";
 import { wireNode } from "./host/node.mjs";
@@ -239,6 +240,7 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
     removeSession: (id) => sessions.remove(id),
     sweepSessions: (options) => sessions.sweep(options),
     importSession: (request) => sessions.importTranscript(request),
+    image: (id) => readImage(join(root, "dsh"), id),
     options: () => features.map((feature) => ({ id: feature.id, group: groupOf(feature.id), title: feature.title, summary: feature.summary, options: feature.options, behaviors: feature.behaviors ?? [] })),
     presets: () => PRESETS.map((preset) => ({ ...preset, values: presetValues(features, preset.id) })),
     tools: () => families.map((family) => ({ id: family.id, title: family.title, tools: family.tools.map((tool) => ({ id: tool.id, needs: tool.needs ?? {}, ...(tool.when ? { when: tool.when } : {}) })) })),

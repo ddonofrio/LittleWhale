@@ -65,8 +65,8 @@ A message you write while harnesses work waits in a queue (up to 20):
 
 #### Whose journal
 
-- With **nothing selected**, the journal is the run's: every message.
-- With **harnesses or agents selected**, it is theirs: what each was told and answered, by whom, with each tool it used, in order.
+- With **nothing selected**, the journal is the run's: every message, and the [pictures the agents saw](#what-agents-see).
+- With **harnesses or agents selected**, it is theirs: what each was told and answered, by whom, with each tool it used, in order, and under a tool that showed the agent a picture, the picture.
 - With **one harness or one agent selected**, the composer talks to that agent alone: your message reaches it at its next step, and the stop button stops only it.
 - With **several selected**, there is no composer, so a message never goes to the wrong agent.
 
@@ -185,6 +185,15 @@ Tools can show things in the journal, and they stay there when you open the run 
 - **Charts**, drawn by LittleWhale itself: bar, line, pie, doughnut, polar area, scatter, and bubble. Under **Data**, every chart shows its numbers as a table.
 - **Pages** (HTML) in a sandboxed frame with no access to LittleWhale. A page whose code would reach the network is shown only after you click **Show the page**.
 - **Research**: a research run says when it starts and when its plan is approved, and shows its report whole when done. Approving its plan is a question like any other.
+
+### What agents see
+
+When an agent takes a screenshot of a page in its browser, or reads a picture file, the journal shows you the same picture as a thumbnail. **Click it** to open it in a window, as large as fits; **Open raw** there gives it at its own size in a tab.
+
+- In the **whole run's journal**, the pictures an agent saw between two messages are one strip, with the agent's name and how many it saw. The newest is the first, each with the time it was seen, and a strip grows as the agent goes on. It shows 24; the button at its end brings the earlier ones. An agent launched several times in between, one subagent after another, has one strip for them all.
+- With **an agent selected**, each picture is under the step that showed it.
+
+They are there for every agent, subagents included, and again when you open the run later. A model that takes no images takes no pictures: its call is refused, and there is nothing to show.
 
 ### A finished page
 

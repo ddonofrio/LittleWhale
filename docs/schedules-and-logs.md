@@ -37,5 +37,6 @@ On disk, each run writes to its log group's folder, `~/.littlewhale/logs/<log gr
 | `conversations/<node>/<n>.trace.jsonl` | The traces of a harness node's earlier conversations, numbered from 1, set aside each time an arrow [started a new conversation](workflows.md#arrows-that-start-a-new-conversation). The run's views no longer read them |
 | `attachments/` | Files attached to messages |
 | `shows/` | HTML pages agents showed |
+| `pictures/` | The [pictures agents saw](runs.md#what-agents-see), such as screenshots of their browser, each once, and `index.jsonl`, one line for each time an agent saw one |
 
-Renaming a log group renames its folder (while the folder is still where its name put it), and moving a run to another log group takes its logs along. A restart of the run clears its traces, those of earlier conversations included. Deleting a run removes the traces of its earlier conversations (`conversations/`); its other logs stay.
+Renaming a log group renames its folder (while the folder is still where its name put it), and moving a run to another log group takes its logs along. A restart of the run clears its traces, those of earlier conversations included, and its pictures. Deleting a run removes the traces of its earlier conversations (`conversations/`); its other logs stay.

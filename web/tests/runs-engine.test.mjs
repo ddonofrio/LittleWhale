@@ -244,6 +244,42 @@ test("the engine's session events go to the node's trace, with a line naming the
   assert.equal(insight.nodes.h.agents[0].agentName, "Coder");
 });
 
+test("the pictures the agents are shown are kept in the run's logs, listed with who saw them, and served; a restart clears them", async (t) => {
+  const engine = standInEngine();
+  const id = `sha256:${"a".repeat(64)}`;
+  const file = `${"a".repeat(64)}.png`;
+  engine.image = async (asked) => (asked === id ? Buffer.from("the picture") : null);
+  const s = await setUp(t, { engine });
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Look." });
+  const node = await s.nodeOpened();
+  const event = (session, type, data, time) => node.emit("session", { session, event: { type, seq: time, time, data } });
+  const shown = (callId, time) => event("child", "tool/result", { message: { toolCallId: callId, content: [{ type: "text", text: "Page" }, { type: "image", attachment: { attachmentId: id, mediaType: "image/png", width: 4, height: 3 } }] } }, time);
+  node.emit("agent", { session: node.session, parent: null, name: "Coder", agentId: AGENT.id, change: "started" });
+  node.emit("agent", { session: "child", parent: node.session, name: "Checker", agentId: null, change: "started" });
+  event("child", "tool/call", { callId: "c1", name: "browser_screenshot", arguments: "{}" }, 1000);
+  shown("c1", 2000);
+  // Compaction writes a result again, shortened: the agent is shown nothing new.
+  shown("c1", 3000);
+  event(node.session, "tool/call", { callId: "c1", name: "read_image", arguments: "{}" }, 4000);
+  event(node.session, "tool/result", { message: { toolCallId: "c1", content: [{ type: "image", attachment: { attachmentId: id, mediaType: "image/png", width: 4, height: 3 } }] } }, 5000);
+  node.finish({ text: "Seen." });
+  await s.until((run) => run.turn === "u");
+  const list = async (after = "") => (await s.call("GET", `/api/runs/${s.runId}/pictures${after}`)).value.pictures;
+  assert.deepEqual(await list(), [
+    { at: "1970-01-01T00:00:02.000Z", node: "h", session: "child", agent: "Checker", tool: "browser_screenshot", file, width: 4, height: 3 },
+    { at: "1970-01-01T00:00:05.000Z", node: "h", session: node.session, agent: null, tool: "read_image", file, width: 4, height: 3 },
+  ]);
+  assert.deepEqual((await list("?after=1")).map((item) => item.tool), ["read_image"]);
+  assert.deepEqual(await readdir(join(s.home, "environments", "Chat")), [], "nothing is written where the agents work");
+  const sent = { writeHead: (status, headers) => Object.assign(sent, { status, headers }), end: (data) => (sent.data = data) };
+  const path = `/api/runs/${s.runId}/picture`;
+  await s.api({ method: "GET", url: `${path}?file=${file}` }, sent, path);
+  assert.deepEqual([sent.status, sent.headers["content-type"], String(sent.data)], [200, "image/png", "the picture"]);
+  for (const other of ["index.jsonl", "../run.json", `${"b".repeat(64)}.png`, ""]) assert.equal((await s.call("GET", `${path}?file=${encodeURIComponent(other)}`)).status, 404, other);
+  await s.call("POST", `/api/runs/${s.runId}/restart`);
+  assert.deepEqual(await list(), []);
+});
+
 test("a steered message reaches the working harness's own agent", async (t) => {
   const s = await setUp(t);
   await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Go." });
