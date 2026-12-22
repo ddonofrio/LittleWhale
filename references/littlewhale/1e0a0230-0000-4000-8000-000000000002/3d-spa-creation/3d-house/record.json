@@ -16,7 +16,7 @@
     "column": "refinement",
     "type": "story"
   },
-  "reading": "0ab15713b4456035d564bab9b5844c983915074cf25e1c68908ae58d5df06173",
+  "reading": "131c1b1b792deb08099d6f4a2e423da9d5c244573a5cd30d84942afba77346fc",
   "madeBy": {
     "key": "Anthropic\nclaude-opus-5-5",
     "modelId": "claude-opus-5-5",

@@ -15,6 +15,8 @@
 | Revisions the user may approve | The agent asks, the planner judges, and the user is not asked |
 | A step marked blocked at the cap | `leave_pending`: what an agent cannot resolve goes to its parent, and it works on |
 
+Beside it, the [Task Chronometer](../engine/features/task-chronometer/README.md) tells an agent how long it has been on its current task, which this proposal did not foresee.
+
 It settles [open points](#open-points) 6 to 8 and 10 for planning: a plan of its own rather than a larger `todo_write`, a planner from the first steps, drift judged by the planner, and a node of the tree for each subagent.
 
 ## Summary

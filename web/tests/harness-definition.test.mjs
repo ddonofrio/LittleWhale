@@ -146,7 +146,8 @@ test("providers go without keys; keys go in secrets, from the saved key or the p
   assert.deepEqual(saved.secrets, { [OPENROUTER.id]: "sk-or" });
   const fromEnv = build({}, { providers: [{ ...OPENROUTER, apiKey: "" }, LOCAL], env: { OPENROUTER_API_KEY: "sk-env" } });
   assert.deepEqual(fromEnv.secrets, { [OPENROUTER.id]: "sk-env" });
-  assert.equal(JSON.stringify(fromEnv.definition).includes("sk-"), false);
+  // A key starts a word; the feature "task-chronometer" only holds the same letters.
+  assert.doesNotMatch(JSON.stringify(fromEnv.definition), /\bsk-/);
 });
 
 test("each old run option goes to the engine option that does its job now", () => {

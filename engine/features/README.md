@@ -152,6 +152,7 @@ The list below is written by `npm run docs` from what each feature declares (its
 | Folder | Feature | What it does |
 |---|---|---|
 | [`smart-planner/`](smart-planner/README.md) | Smart Planner | A planner beside each agent that holds its goal and its tasks, tells it one task at a time, and reads its answer before it is delivered. |
+| [`task-chronometer/`](task-chronometer/README.md) | Task Chronometer | An agent is told, every so many minutes, how long it has been working on its current task. |
 
 ### Integrations
 

@@ -115,6 +115,8 @@ Notices tell the client of the few moments a person should see: a planner that s
 
 **A planner that fails** stops nothing. A review of a step is skipped and tried at the next one, then after 2, 4, 8 calls, up to `reviewAfterCalls`; a request keeps the task as it is; an orientation is given without the planner's words; an answer with tasks open is held by the rule, up to `answersWithoutWork`, and one with none open goes through, marked.
 
+**Its service**, `littlewhaleSmartPlanner`, tells another feature which task an agent is on and since when: `currentTask(agent)` gives `{ id, title, startedAt }`, or null. The [task-chronometer](../task-chronometer/README.md) feature reads it.
+
 **The plan survives** compactions and restarts: it is folded from the root session's log by a session projection (`littlewhaleSmartPlanner`). The root agent's node has the key `root`, so a branch of a conversation keeps the plan. Each agent's tasks are also written as `todo/write` events of its session, which the trace draws as its plan.
 
 ## What it took from which project

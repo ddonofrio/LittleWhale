@@ -2,7 +2,7 @@
 
 # Options
 
-The harness has 89 features with 309 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
+The harness has 90 features with 311 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
 
 | Preset | What it is |
 |---|---|
@@ -22,7 +22,7 @@ The harness has 89 features with 309 options. Each feature is one behavior of th
 - [Safety](#safety): [OS sandbox](#os-sandbox-os-sandbox), [Shell command policy](#shell-command-policy-shell-command-policy), [Process environment](#process-environment-process-environment), [Network egress](#network-egress-network-egress), [Secret redaction](#secret-redaction-secret-redaction), [Read before edit](#read-before-edit-read-before-edit)
 - [Files](#files): [File history and revert](#file-history-and-revert-file-history-revert), [Edit feedback](#edit-feedback-edit-feedback), [Lifecycle hooks](#lifecycle-hooks-lifecycle-hooks), [Project folder](#project-folder-project-workspace)
 - [Agents](#agents): [Agents](#agents-agent-definition), [Subagents](#subagents-subagents), [Messages between agents](#messages-between-agents-agent-messaging), [Shared memory](#shared-memory-swarm-shared-state), [Questions to the user](#questions-to-the-user-user-questions), [Todo list](#todo-list-todo-list), [Plan mode](#plan-mode-plan-mode), [Goals](#goals-goal-mode)
-- [Smart](#smart): [Smart Planner](#smart-planner-smart-planner)
+- [Smart](#smart): [Smart Planner](#smart-planner-smart-planner), [Task Chronometer](#task-chronometer-task-chronometer)
 - [Integrations](#integrations): [MCP servers](#mcp-servers-mcp), [Client tools](#client-tools-client-tools), [Scheduled tasks](#scheduled-tasks-scheduling), [Background jobs](#background-jobs-background-jobs), [Web search](#web-search-web-search), [Pull requests](#pull-requests-pull-requests), [Computer use](#computer-use-computer-use-policy), [Browser agent](#browser-agent-browser-agent-policy), [Deep research](#deep-research-deep-research-mode)
 - [Sessions](#sessions): [Session store](#session-store-session-store), [Session titles](#session-titles-session-titles), [Cost accounting](#cost-accounting-cost-accounting)
 
@@ -935,6 +935,15 @@ A planner beside each agent that holds its goal and its tasks, tells it one task
 | The planner thinks | `plannerThinking` | toggle: on or off |  | on | on | on | on |
 | Planner request retries | `plannerRetries` | number: 0 to 100 |  | 3 | 3 | 3 | 3 |
 | Longest review (minutes) | `plannerTimeoutMinutes` | number: 1 to 1440, or no limit |  | 30 | 30 | 30 | 30 |
+
+### Task Chronometer (`task-chronometer`)
+
+An agent is told, every so many minutes, how long it has been working on its current task. [README](../features/task-chronometer/README.md)
+
+| Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
+|---|---|---|---|---|---|---|---|
+| Task Chronometer | `taskChronometer` | toggle: on or off | yes | off | off | off | off |
+| Every (minutes) | `chronometerMinutes` | number: 1 to 1440 |  | 5 | 5 | 5 | 5 |
 
 ## Integrations
 

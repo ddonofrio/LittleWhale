@@ -443,6 +443,10 @@
       "plannerRetries": 3,
       "plannerTimeoutMinutes": 30
     },
+    "task-chronometer": {
+      "taskChronometer": false,
+      "chronometerMinutes": 5
+    },
     "mcp": {
       "mcpToolLoading": "eager",
       "mcpSearchSharePercent": 10,
