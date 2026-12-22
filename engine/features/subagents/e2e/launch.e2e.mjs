@@ -729,6 +729,20 @@ test("an empty name for a copy is read as left out", async (t) => {
   assert.match(resultAt(h, 2), /^<task id="lead-1" state="completed">\n<task_result>\nFork answer\./);
 });
 
+test("without resumeChild, a failed subagent is reported with no offer to resume it", async (t) => {
+  covers(t, "subagents.resumeChild:off");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder" }],
+    swarm: { subagents: SUBAGENTS },
+    options: { subagents: { resumeChild: false } },
+    script: { lead: [launch(), say("Ok.")], coder: [fail(400, { message: "broken" })] },
+  });
+  await h.send("Fix it.");
+  assert.match(resultAt(h, 1), /^<task id="coder-1" state="error">/);
+  assert.doesNotMatch(resultAt(h, 1), /resumed/);
+});
+
 test("without resumeChild, the launch tool takes no task_id", async (t) => {
   covers(t, "subagents.resumeChild:off");
   const h = await harness(t, { features: FEATURES, agents: [{ tools: ["subagent"] }, { id: "coder" }], swarm: { subagents: SUBAGENTS }, options: { subagents: { resumeChild: false } }, script: [say("Ok.")] });

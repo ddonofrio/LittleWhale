@@ -1,0 +1,131 @@
+# smart-planner
+
+## What it does
+
+A small model left alone on a long job loses its place in the plan after a compaction, declares the work done with most of it open, drops everything when one part is blocked, or goes on into work nobody gave it. This feature takes the plan out of the agent that does the work. Beside each supervised agent, called the **Doer** here, a **planner** holds the goal and the tasks; the harness moves the Doer from one task to the next by rule and holds its final answer until the work it can do is done.
+
+- **The Doer** starts on its request at once and is told one task at a time. It has four tools: `task_done`, `task_cancel_request`, `task_change_request`, and `leave_pending`, which leaves something for whoever gave it the work. It has none that writes the plan.
+- **The planner** is a side model request at chosen moments, with instructions and tools of its own. It reads what the Doer was asked, its chat, and its plan, and writes the goal and the tasks, asks or tells the Doer to keep to its task, judges a request to drop or change a task, judges the final answer, and says when it looks again. It trusts what the Doer says it did.
+- **The harness** keeps one plan tree for the run, applies the rules, and calls the planner.
+
+It is off in every preset.
+
+## How to use it
+
+Turn `smartPlanner` on for a harness, or for some of its agents in `agentOptions`. The task tools come with it; an agent need not list them.
+
+| Option | Kind | Effect | Starts at |
+|---|---|---|---|
+| `smartPlanner` | toggle, per agent | The agent has a planner | off |
+| `reviewEveryStepUntilPlanned` | toggle | The planner looks after every step until there are a goal and tasks for the work in hand | on |
+| `reviewAfterCalls` | 1–1000 | Tool calls after which it looks again, when it did not say | 10 |
+| `reviewAfterMinutes` | 1–1440 | Minutes after which it looks again, when it did not say | 10 |
+| `longestUnreviewedCalls` | 1–10 000, or no limit | It looks after so many calls at the latest, whatever it asked | 30 |
+| `longestUnreviewedMinutes` | 1–1440, or no limit | It looks after so many minutes at the latest | 30 |
+| `answersRefusedByRule` | 0–100 | Final answers with open tasks sent back without asking the planner, since a task last ended | 1 |
+| `answersWithoutWork` | 1–100 | Answers sent back in a row, with no tool call between them, before the next one goes through as it is | 3 |
+| `callsBeforeSplit` | 1–100 000, or no limit | Calls on one task before the planner is asked whether the work is too much for one agent | 100 |
+| `correctionsBeforeSplit` | 1–1000, or no limit | Corrections on one task (a question, a firm message, a refused request, an answer sent back) before it is asked the same | 3 |
+| `plannerWindowTokens` | 8000–2 000 000 | The most tokens of one review, or the model's own window when smaller | 100 000 |
+| `plannerReplyTokens` | 1000–200 000, advanced | What of it is kept for the reply, at most a quarter | 16 000 |
+| `plannerResultChars` | 100–100 000, advanced | Characters of each tool result, and of each call's arguments, that it reads | 800 |
+| `plannerThinking` | toggle, advanced | Whether it thinks before it answers | on |
+| `plannerRetries` | 0–100, advanced | Times a failed request of it is sent again, after 1, 2, 4… seconds | 3 |
+| `plannerTimeoutMinutes` | 1–1440, or no limit, advanced | The longest review | 30 |
+
+None of these ends work that is going on: they say when a planner is called, and when an agent that only repeats its answer is let go.
+
+### When the planner is called
+
+| Moment | Its job | Its tools |
+|---|---|---|
+| Before a step, when a review is due: every step until there is a plan; after the calls or minutes it asked for; after a message of the user; when a task has grown long or the agent was corrected often | Keep the plan true to the work | `set_goal`, `write_tasks`, `add_tasks`, `mark_task`, `message_agent`, `split_work` (a launched agent only), `finish_review` |
+| The agent's final answer, once the rules let it get that far | May it deliver? | `mark_task`, `add_tasks`, `let_through`, `send_back`, `split_work` |
+| `task_cancel_request`, `task_change_request` | May the task be dropped, or changed? | `accept` or `accept_change`, `refuse` |
+| After every compaction of the agent | What it needs to go on | `orient` |
+
+It is never called before the agent's first step, nor when `task_done` or `leave_pending` is.
+
+### The final answer
+
+An answer is held while the agent waits, so its parent, or the user, does not receive it. In order:
+
+1. The agent ran nothing in this turn and has nothing open: it only talked, and the answer goes through.
+2. `answersWithoutWork` answers were sent back in a row with nothing done between: it goes through, its open tasks named.
+3. The output limit cut the reply: that is no answer. The agent is told to go on, in a new turn, since DeepSeek Harness counts a turn with a cut reply as cut to its end; the message is still answered by the turn the work ends in (`turnContinues`, [host](../../host/README.md)).
+4. Tasks are open: the first `answersRefusedByRule` are sent back by rule with the current task.
+5. The planner judges. Letting an answer through with tasks open, it is told once to settle them; if it insists they are given as not finished. When the agent ran nothing in this turn, it may only have answered a question, and the tasks stay open.
+
+What goes through carries what is left: `Waiting for you:` with the items of `leave_pending`, and `Not finished:` with the tasks left. A subagent's comes after its answer in its parent's tool result; the lead's after its answer to the user. An answer the planner could not judge goes through marked `(This answer was not reviewed: the planner could not be reached.)`.
+
+A turn that is stopped, fails, or was ended by a tool (a rejected approval, a structured answer) passes no gate.
+
+### Work that is too much for one agent
+
+A subagent whose planner calls `split_work` is stopped, and its parent reads, in place of an answer, what was finished and the parts to launch again to fresh subagents. The lead has nobody above it, so its planner writes the task as several smaller ones instead.
+
+### Reading what the planner did
+
+Every record is of type `plugin:littlewhale/smart-planner`, in the session's log and, in the Web interface, in the run's `<node>.trace.jsonl`. Those about an agent are in that agent's session and hold a `text` that says it in a line, which the trace view shows:
+
+| `kind` | What it records |
+|---|---|
+| `review` | One review: `why`, what was `shown` (messages, messages left out, tokens, window), each tool call `decided`, `said`, `usage`, `requests`, `ms`, `error`, and the run's `overhead` so far |
+| `held` | An answer sent back, `by` a `rule` or the `planner`, with the `message` |
+| `told` | A message to the agent: its `task`, an `ask`, a `firm` one, or an `orientation` |
+| `task` | A task that ended, or was made current |
+| `left` | An item left for the parent |
+| `delivery` | An answer let through: `how` is `reviewed`, `unreviewed`, or `stuck` |
+| `split` | An agent stopped, with the parts |
+| `reviewing` | A review starts (`activity`, which the run's live line shows) |
+| `plan` | A change of the plan tree, in the root's session (`op`), which a restart reads back |
+
+```sh
+grep '"plugin:littlewhale/smart-planner"' <node>.trace.jsonl | jq -r '.data.text // empty'
+```
+
+Notices tell the client of the few moments a person should see: a planner that starts failing, an answer sent back by a planner, an agent stopped to be split, an answer delivered unjudged, and the lead's delivery.
+
+## How it works
+
+| File | What it holds |
+|---|---|
+| [`tree.mjs`](tree.mjs) | The plan tree and its operations |
+| [`rules.mjs`](rules.mjs) | When a review is due, the gate, what of a chat fits |
+| [`decisions.mjs`](decisions.mjs) | What each tool call of a planner does |
+| [`planner-texts.mjs`](planner-texts.mjs) | What a planner reads: its instructions, its tools, a review |
+| [`texts.mjs`](texts.mjs) | What the agents, their parents, the user, and the log read |
+| [`chat.mjs`](chat.mjs) | An agent's chat as its planner reads it, rendered by [conversation-archive](../conversation-archive/README.md)'s `renderTurn` |
+| [`planner.mjs`](planner.mjs) | One review: the side request and its loop over tool calls |
+| [`plugin.mjs`](plugin.mjs) | The hooks, the state, and the service `littlewhaleSmartPlanner` |
+| [`tools-plugin.mjs`](tools-plugin.mjs) | The agent's four tools, with the texts of the [tool library](../../../tools/README.md) |
+
+| Hook | What it does |
+|---|---|
+| `agent/pre-step`, after the rest of the chain | Opens the agent's plan at its first step, tied to its parent's current task; notes what it was asked; runs the review or the orientation that is due, and adds what the agent is told as the last message |
+| `agent/request` | Gives the orientation when a compaction came in the middle of a step, after the provider refused the prompt as too long |
+| `tools/post-execute` | Counts calls; on a launch's result, adds what the subagent left, or puts the split in its place |
+| `agent/turn-stopping`, registered at the first step so that it runs after the other features' | The gate; `agent.steer` sends the agent on |
+| `session/event` | Follows the chat and the compaction-strategy records |
+| `llm/stream` | On a planner's own requests, after the other features have set theirs: tools offered and free to be called, no reply limit on a server no catalog describes, thinking off when the option says so |
+
+**A planner is not an agent.** It has no session, so nothing draws, compacts, or supervises it. Each review is built afresh from the plan, its notes, and the chat, on the harness's [auxiliary model](../auxiliary-model/README.md) or else the agent's own. The chat is given whole while it fits; beyond that its oldest messages are left out and the plan stands for them. It is kept apart from the agent's context, so what a compaction takes from the agent its planner still reads. The size is estimated on the high side and corrected by what the provider counts; a prompt the provider still finds too long is sent again with half the chat.
+
+**The agent waits** during a review, so a planner's request never runs beside one of the agent's, whose request fields share its session id.
+
+**A planner that fails** stops nothing. A review of a step is skipped and tried at the next one, then after 2, 4, 8 calls, up to `reviewAfterCalls`; a request keeps the task as it is; an orientation is given without the planner's words; an answer with tasks open is held by the rule, up to `answersWithoutWork`, and one with none open goes through, marked.
+
+**The plan survives** compactions and restarts: it is folded from the root session's log by a session projection (`littlewhaleSmartPlanner`). The root agent's node has the key `root`, so a branch of a conversation keeps the plan. Each agent's tasks are also written as `todo/write` events of its session, which the trace draws as its plan.
+
+## What it took from which project
+
+Nothing was ported. The design is LittleWhale's, from issue 32; the [Smart Harness proposal](../../../docs/smart-harness-proposal.md) holds the research it grew from.
+
+## Limits
+
+- A planner acts between steps: an agent inside one long tool call is reviewed when the call returns.
+- An agent that was held has already streamed its answer: a client that shows text as it is written shows it.
+- Counts since the last review, corrections, and a planner's chat are kept in memory. After a restart they start again, and the chat from what the agent's context still holds.
+- A task's time runs on while the node is closed.
+- The launch is followed for the `subagent` tool; agents that `workflow` or `ralph` start have planners, but what they leave reaches nobody by itself.
+- A subagent launched in the background that ends in an error gives nothing of what it left.

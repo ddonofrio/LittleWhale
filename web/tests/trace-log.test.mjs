@@ -33,6 +33,12 @@ test("a session event says in a few words what its agent is doing", () => {
   assert.equal(activityOfEvent({ type: "user/message", data: {} }), null);
 });
 
+test("while its planner reviews an agent, that is what the agent's line says", () => {
+  const type = "plugin:littlewhale/smart-planner";
+  assert.equal(activityOfEvent({ type, data: { kind: "reviewing", activity: "Planner reviewing lead" } }), "Planner reviewing lead");
+  assert.equal(activityOfEvent({ type, data: { kind: "review", text: "…" } }), null);
+});
+
 test("a node's trace is set aside, numbered, when it starts a new conversation", async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "littlewhale-trace-"));
   t.after(() => rm(folder, { recursive: true, force: true }));

@@ -3,8 +3,11 @@
 // a plan may have several steps in progress is the todo-list feature's `todoParallelInProgress`, which may differ
 // per agent; a swarm's access table decides who may write and read plans (features/swarm-shared-state/access.mjs),
 // and a tool it withholds is left out with a note. `exit_plan_mode` (exit-plan-mode.mjs) presents a plan made in
-// plan mode for the user's review; it is offered only to an agent the plan-mode feature gives plan mode.
+// plan mode for the user's review; it is offered only to an agent the plan-mode feature gives plan mode. The four
+// task tools of an agent with a Smart Planner are listed here, as every library tool is by its family; the feature
+// gives them to each agent that has a planner, whether or not it lists them (features/smart-planner/feature.mjs).
 import { planModeOf } from "../../features/plan-mode/feature.mjs";
+import { plannerOf, TASK_TOOLS } from "../../features/smart-planner/feature.mjs";
 import { accessRefusal } from "../../features/swarm-shared-state/access.mjs";
 
 /** The family's plugin's file URL, as the patch names it. */
@@ -15,6 +18,9 @@ export const EXIT_PLUGIN = new URL("./exit-plan-mode.mjs", import.meta.url).href
 
 /** Why exit_plan_mode is withheld from an agent without plan mode, as a note gives it after "it needs". */
 export const NO_PLAN_MODE = "the harness does not give it plan mode (planMode is off)";
+
+/** Why a task tool is withheld from an agent without a planner, as a note gives it after "it needs". */
+export const NO_PLANNER = "the harness does not give it a planner (smartPlanner is off)";
 
 const VALID = { id: "valid", on: "scripted" };
 const LIVE = { id: "live", on: "live" };
@@ -52,6 +58,13 @@ export default {
         LIVE,
       ],
     },
+    ...TASK_TOOLS.map((id) => ({
+      id,
+      when: "the harness gives it a planner (smart-planner smartPlanner), which gives it the tool without its listing it",
+      readOnly: true,
+      // Before the planner wrote a task; how a small model uses them is seen in Mini Coder's own runs.
+      classes: [VALID, { id: "invalid-arguments", on: "scripted" }, { id: "no-task", on: "scripted" }],
+    })),
   ],
   /**
    * The rows of one agent's preset for the planning tools it has, and a note for each its swarm withholds.
@@ -61,6 +74,10 @@ export default {
     const notes = [];
     const offered = [];
     for (const id of tools) {
+      if (TASK_TOOLS.includes(id)) {
+        if (!plannerOf(definition, agent, options)) notes.push(`The tool ${id} is not offered to ${agent.name}: ${NO_PLANNER}.`);
+        continue;
+      }
       const reason = id === "exit_plan_mode" ? (planModeOf(definition, agent, options) ? null : NO_PLAN_MODE) : accessRefusal(definition, agent, id);
       if (reason) notes.push(`The tool ${id} is not offered to ${agent.name}: ${reason}.`);
       else offered.push(id);

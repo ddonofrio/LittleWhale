@@ -1,0 +1,25 @@
+{
+  "id": "leave_pending",
+  "name": "Leave Pending",
+  "summary": "Leaves something the agent cannot resolve for whoever gave it the work, and goes on with the rest.",
+  "category": "planning",
+  "source": "engine/features/smart-planner/feature.mjs",
+  "availability": "Given by the harness to an agent with a Smart Planner.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/leave-pending.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "item",
+      "type": "string",
+      "required": true,
+      "description": "What they have to decide, give, or do, in one or two sentences that can be understood without your chat."
+    },
+    {
+      "name": "blocks_task",
+      "type": "boolean",
+      "required": true,
+      "description": "true when your current task cannot be finished without it: the task is left with it, and you get your next one. false when you can go on with the task."
+    }
+  ]
+}

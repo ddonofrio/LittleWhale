@@ -2,7 +2,7 @@
 
 # Options
 
-The harness has 88 features with 293 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
+The harness has 89 features with 309 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
 
 | Preset | What it is |
 |---|---|
@@ -22,6 +22,7 @@ The harness has 88 features with 293 options. Each feature is one behavior of th
 - [Safety](#safety): [OS sandbox](#os-sandbox-os-sandbox), [Shell command policy](#shell-command-policy-shell-command-policy), [Process environment](#process-environment-process-environment), [Network egress](#network-egress-network-egress), [Secret redaction](#secret-redaction-secret-redaction), [Read before edit](#read-before-edit-read-before-edit)
 - [Files](#files): [File history and revert](#file-history-and-revert-file-history-revert), [Edit feedback](#edit-feedback-edit-feedback), [Lifecycle hooks](#lifecycle-hooks-lifecycle-hooks), [Project folder](#project-folder-project-workspace)
 - [Agents](#agents): [Agents](#agents-agent-definition), [Subagents](#subagents-subagents), [Messages between agents](#messages-between-agents-agent-messaging), [Shared memory](#shared-memory-swarm-shared-state), [Questions to the user](#questions-to-the-user-user-questions), [Todo list](#todo-list-todo-list), [Plan mode](#plan-mode-plan-mode), [Goals](#goals-goal-mode)
+- [Smart](#smart): [Smart Planner](#smart-planner-smart-planner)
 - [Integrations](#integrations): [MCP servers](#mcp-servers-mcp), [Client tools](#client-tools-client-tools), [Scheduled tasks](#scheduled-tasks-scheduling), [Background jobs](#background-jobs-background-jobs), [Web search](#web-search-web-search), [Pull requests](#pull-requests-pull-requests), [Computer use](#computer-use-computer-use-policy), [Browser agent](#browser-agent-browser-agent-policy), [Deep research](#deep-research-deep-research-mode)
 - [Sessions](#sessions): [Session store](#session-store-session-store), [Session titles](#session-titles-session-titles), [Cost accounting](#cost-accounting-cost-accounting)
 
@@ -909,6 +910,31 @@ One goal per session that the agent keeps working toward in automatic rounds unt
 | Rounds without progress | `goalStallRounds` | number: 1 to 20, or no limit |  | 2 | no limit | 1 | no limit |
 | Pause between rounds (seconds) | `goalRoundDelaySeconds` | number: 0 to 600 |  | 5 | 0 | 5 | 0 |
 | Waits suspend the goal | `goalWaits` | toggle: on or off |  | on | off | on | off |
+
+## Smart
+
+### Smart Planner (`smart-planner`)
+
+A planner beside each agent that holds its goal and its tasks, tells it one task at a time, and reads its answer before it is delivered. [README](../features/smart-planner/README.md)
+
+| Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
+|---|---|---|---|---|---|---|---|
+| Smart Planner | `smartPlanner` | toggle: on or off | yes | off | off | off | off |
+| Review every step until there is a plan | `reviewEveryStepUntilPlanned` | toggle: on or off |  | on | on | on | on |
+| Review after (tool calls) | `reviewAfterCalls` | number: 1 to 1000 |  | 10 | 10 | 10 | 10 |
+| Review after (minutes) | `reviewAfterMinutes` | number: 1 to 1440 |  | 10 | 10 | 10 | 10 |
+| Longest without a review (tool calls) | `longestUnreviewedCalls` | number: 1 to 10000, or no limit |  | 30 | 30 | 30 | 30 |
+| Longest without a review (minutes) | `longestUnreviewedMinutes` | number: 1 to 1440, or no limit |  | 30 | 30 | 30 | 30 |
+| Answers refused by rule | `answersRefusedByRule` | number: 0 to 100 |  | 1 | 1 | 1 | 1 |
+| Answers in a row before one goes through | `answersWithoutWork` | number: 1 to 100 |  | 3 | 3 | 3 | 3 |
+| Tool calls on one task before asking to split | `callsBeforeSplit` | number: 1 to 100000, or no limit |  | 100 | 100 | 100 | 100 |
+| Corrections before asking to split | `correctionsBeforeSplit` | number: 1 to 1000, or no limit |  | 3 | 3 | 3 | 3 |
+| Planner's window (tokens) | `plannerWindowTokens` | number: 8000 to 2000000 |  | 100000 | 100000 | 100000 | 100000 |
+| Kept for the planner's reply (tokens) | `plannerReplyTokens` | number: 1000 to 200000 |  | 16000 | 16000 | 16000 | 16000 |
+| Tool results the planner reads (characters) | `plannerResultChars` | number: 100 to 100000 |  | 800 | 800 | 800 | 800 |
+| The planner thinks | `plannerThinking` | toggle: on or off |  | on | on | on | on |
+| Planner request retries | `plannerRetries` | number: 0 to 100 |  | 3 | 3 | 3 | 3 |
+| Longest review (minutes) | `plannerTimeoutMinutes` | number: 1 to 1440, or no limit |  | 30 | 30 | 30 | 30 |
 
 ## Integrations
 

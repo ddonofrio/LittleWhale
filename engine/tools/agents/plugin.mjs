@@ -142,7 +142,7 @@ export async function apply(ctx, config) {
 
   const launchResult = (outcome) => {
     if (outcome.state === "waiting") return backgroundWaitingText(outcome.taskId, outcome.parallel);
-    return outcome.state === "running" ? backgroundText(outcome.taskId) : taskText(outcome);
+    return outcome.state === "running" ? backgroundText(outcome.taskId) : taskText({ ...outcome, resumable: config.resumeChild });
   };
 
   const run = {

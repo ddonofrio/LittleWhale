@@ -197,29 +197,31 @@ export function archivable(message) {
 /**
  * One turn group's text: `role: text` lines, a tool call as `assistant called NAME: ARGUMENTS` (arguments past 1000
  * characters cut), a result as `tool result: TEXT` (past 4000 cut), a user's text without a recall block it started
- * with (`_render_turn`).
+ * with (`_render_turn`). Another reader of a chat, such as an agent's planner, may cut shorter and name who speaks.
  * @param {object[]} group
+ * @param {{ argsChars?: number, resultChars?: number, nameOf?: (message: object) => string }} [as]
  * @returns {string}
  */
-export function renderTurn(group) {
+export function renderTurn(group, { argsChars = MAX_TOOL_ARGS_CHARS, resultChars = MAX_TOOL_RESULT_CHARS, nameOf = (message) => roleOf(message) ?? "message" } = {}) {
   const lines = [];
   for (const message of group) {
     const role = roleOf(message) ?? "message";
+    const speaker = nameOf(message);
     if (!archivable(message)) continue;
     let text = textOf(message).trim();
     if (role === "user") text = ownText(text).trim();
     if (callsTools(message)) {
       for (const block of message.content.filter((item) => item?.type === "tool-call")) {
         let args = String(block.arguments ?? "").trim();
-        if (args.length > MAX_TOOL_ARGS_CHARS) args = args.slice(0, MAX_TOOL_ARGS_CHARS) + TRUNCATION_MARKER;
-        lines.push(args ? `assistant called ${block.name || "tool"}: ${args}` : `assistant called ${block.name || "tool"}`);
+        if (args.length > argsChars) args = args.slice(0, argsChars) + TRUNCATION_MARKER;
+        lines.push(args ? `${speaker} called ${block.name || "tool"}: ${args}` : `${speaker} called ${block.name || "tool"}`);
       }
-      if (text) lines.push(`${role}: ${text}`);
+      if (text) lines.push(`${speaker}: ${text}`);
       continue;
     }
     if (!text) continue;
-    if (role === "tool") lines.push(`tool result: ${text.length > MAX_TOOL_RESULT_CHARS ? text.slice(0, MAX_TOOL_RESULT_CHARS) + TRUNCATION_MARKER : text}`);
-    else lines.push(`${role}: ${text}`);
+    if (role === "tool") lines.push(`tool result: ${text.length > resultChars ? text.slice(0, resultChars) + TRUNCATION_MARKER : text}`);
+    else lines.push(`${speaker}: ${text}`);
   }
   return lines.join("\n").trim();
 }

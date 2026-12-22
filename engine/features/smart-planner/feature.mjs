@@ -1,0 +1,119 @@
+// The smart-planner feature: an agent's goal, tasks, and progress are kept outside it, by a planner beside it and by
+// rules of the harness, so that the agent spends itself on its current task. It mounts the root plugin (plugin.mjs)
+// and gives each supervised agent its four task tools (tools-plugin.mjs). It is off in every preset.
+import { declaredModels } from "../output-token-cap/feature.mjs";
+import { optionTable } from "../token-budget/agents.mjs";
+
+/** The plugins' file URLs, as the patch names them. */
+export const PLUGIN = new URL("./plugin.mjs", import.meta.url).href;
+export const TOOLS_PLUGIN = new URL("./tools-plugin.mjs", import.meta.url).href;
+
+/** The tools a supervised agent is given. */
+export const TASK_TOOLS = ["task_done", "task_cancel_request", "task_change_request", "leave_pending"];
+
+/**
+ * Whether an agent has a planner: its `smartPlanner`, else the harness's.
+ * @param {import("../../definition/types.mjs").Definition} definition
+ * @param {{ id: string }} agent
+ * @param {Record<string, Record<string, unknown>>} options  every feature's options, as a family's compile gets them
+ * @returns {boolean}
+ */
+export function plannerOf(definition, agent, options) {
+  return Boolean({ smartPlanner: false, ...options?.["smart-planner"], ...definition.agentOptions?.[agent.id]?.["smart-planner"] }.smartPlanner);
+}
+
+const WHEN = { option: "smartPlanner", is: [true] };
+const same = (value) => ({ littlewhale: value, deepseek: value, kilo: value, unsloth: value });
+const option = (declaration, value) => ({ ...declaration, when: WHEN, presets: same(value) });
+
+/** The plugin's names for the options whose own say more to a person than the rules need. */
+const pluginOptions = (options) => ({
+  everyStepUntilPlanned: options.reviewEveryStepUntilPlanned,
+  reviewAfterCalls: options.reviewAfterCalls,
+  reviewAfterMinutes: options.reviewAfterMinutes,
+  longestCalls: options.longestUnreviewedCalls,
+  longestMinutes: options.longestUnreviewedMinutes,
+  ruleRefusals: options.answersRefusedByRule,
+  stuckAnswers: options.answersWithoutWork,
+  callsBeforeSplit: options.callsBeforeSplit,
+  correctionsBeforeSplit: options.correctionsBeforeSplit,
+  plannerWindowTokens: options.plannerWindowTokens,
+  plannerReplyTokens: options.plannerReplyTokens,
+  plannerResultChars: options.plannerResultChars,
+  plannerThinking: options.plannerThinking,
+  plannerRetries: options.plannerRetries,
+  plannerTimeoutMinutes: options.plannerTimeoutMinutes,
+});
+
+export default {
+  id: "smart-planner",
+  title: "Smart Planner",
+  summary: "A planner beside each agent that holds its goal and its tasks, tells it one task at a time, and reads its answer before it is delivered.",
+  options: [
+    {
+      id: "smartPlanner",
+      kind: "toggle",
+      perAgent: true,
+      label: "Smart Planner",
+      help: "Whether the agent has a planner of its own. The planner writes the goal and the tasks as the work shows them, the agent is told one task at a time and reports it, its answer is held while there is work it can still do, and after its context is compacted it is told where it is. For long work with small models. Each review is a model request more.",
+      presets: same(false),
+    },
+    option({ id: "reviewEveryStepUntilPlanned", kind: "toggle", label: "Review every step until there is a plan", help: "Whether the planner looks after every step of the agent until it has written a goal and tasks. Off, it looks as often as it does later." }, true),
+    option({ id: "reviewAfterCalls", kind: "number", min: 1, max: 1000, label: "Review after (tool calls)", help: "After how many tool calls of the agent the planner looks again, when it did not say so itself." }, 10),
+    option({ id: "reviewAfterMinutes", kind: "number", min: 1, max: 1440, label: "Review after (minutes)", help: "After how many minutes the planner looks again, when it did not say so itself. It looks between two steps, never during one." }, 10),
+    option({ id: "longestUnreviewedCalls", kind: "number", min: 1, max: 10_000, unlimited: true, label: "Longest without a review (tool calls)", help: "The planner looks after this many tool calls at the latest, whatever it asked for." }, 30),
+    option({ id: "longestUnreviewedMinutes", kind: "number", min: 1, max: 1440, unlimited: true, label: "Longest without a review (minutes)", help: "The planner looks after this many minutes at the latest, whatever it asked for." }, 30),
+    option({ id: "answersRefusedByRule", kind: "number", min: 0, max: 100, label: "Answers refused by rule", help: "How many answers given with open tasks are sent back at once, naming the current task, before the planner is asked. The count starts again when a task ends." }, 1),
+    option({ id: "answersWithoutWork", kind: "number", min: 1, max: 100, label: "Answers in a row before one goes through", help: "After this many answers sent back in a row, with no tool call between them, the next one is delivered as it is, with the open tasks named as not finished. It keeps an agent that can only answer from going round forever." }, 3),
+    option({ id: "callsBeforeSplit", kind: "number", min: 1, max: 100_000, unlimited: true, label: "Tool calls on one task before asking to split", help: "After this many tool calls on one task the planner is asked whether the work is too much for the agent. A subagent whose planner says so is stopped, and whoever launched it is told to launch the work again in parts." }, 100),
+    option({ id: "correctionsBeforeSplit", kind: "number", min: 1, max: 1000, unlimited: true, label: "Corrections before asking to split", help: "After this many corrections of the agent on one task (a question or a firm message, a refused request, an answer sent back) the planner is asked the same." }, 3),
+    option({ id: "plannerWindowTokens", kind: "number", min: 8000, max: 2_000_000, label: "Planner's window (tokens)", help: "The most tokens one review takes, its reply included; the model's own window when that is smaller. The agent's chat is given whole while it fits; past that its oldest messages are left out. A planner is never compacted." }, 100_000),
+    option({ id: "plannerReplyTokens", kind: "number", min: 1000, max: 200_000, advanced: true, label: "Kept for the planner's reply (tokens)", help: "How much of the planner's window is kept free for its thinking and its answer, at most a quarter of the window." }, 16_000),
+    option({ id: "plannerResultChars", kind: "number", min: 100, max: 100_000, advanced: true, label: "Tool results the planner reads (characters)", help: "How much of each tool result, and of each call's arguments, the planner reads. What the agent and the user write is given whole." }, 800),
+    option({ id: "plannerThinking", kind: "toggle", advanced: true, label: "The planner thinks", help: "Whether the planner thinks before it answers, as the agent does. Off, a model that can answer without thinking does, which is faster." }, true),
+    option({ id: "plannerRetries", kind: "number", min: 0, max: 100, advanced: true, label: "Planner request retries", help: "How often a planner's request that failed is sent again, after a second, then two, then four, before the agent goes on without it." }, 3),
+    option({ id: "plannerTimeoutMinutes", kind: "number", min: 1, max: 1440, unlimited: true, advanced: true, label: "Longest review (minutes)", help: "After this long a review is given up, and the agent goes on without it." }, 30),
+  ],
+  behaviors: [
+    { id: "task-by-task", text: "The agent is told its tasks one at a time: when it reports one done it reads the next, until none is left and it is told to answer.", on: "scripted" },
+    { id: "nothing-planned-first", text: "The agent's first request goes out before its planner is called.", on: "scripted" },
+    { id: "talk-passes", text: "An agent that only talked answers without a review.", on: "scripted" },
+    { id: "early-answer-held", text: "An answer given with open tasks is sent back by rule the first time and judged by the planner the next; the work goes on, and its final answer is delivered.", on: "scripted" },
+    { id: "question-answered", text: "With tasks open, an answer to the user's question that ran no tool goes to the user when the planner lets it, and the tasks stay open.", on: "scripted" },
+    { id: "open-tasks-settled", text: "A planner that lets an answer through with tasks open is told to settle them first.", on: "scripted" },
+    { id: "pending-to-parent", text: "What a subagent leaves reaches the agent that launched it, after the subagent's answer.", on: "scripted" },
+    { id: "pending-to-user", text: "What the lead leaves reaches the user, after its answer.", on: "scripted" },
+    { id: "cancel-accepted", text: "A task the planner agrees to drop is dropped, and the agent reads its next one.", on: "scripted" },
+    { id: "cancel-refused", text: "A task the planner does not agree to drop stands, and the agent reads why.", on: "scripted" },
+    { id: "change-accepted", text: "A task the planner agrees to change reads as the planner wrote it.", on: "scripted" },
+    { id: "oriented-after-compaction", text: "The request after each compaction ends with the goal, what is done, the current task, and what the planner adds; what the agent was asked is in it when the compaction took it.", on: "scripted" },
+    { id: "oriented-in-the-same-step", text: "After a compaction the provider forced in the middle of a step, the request sent again already says where the agent is.", on: "scripted" },
+    { id: "own-cadence", text: "The planner is called again when it asked to be, and not before.", on: "scripted" },
+    { id: "called-out-of-turn", text: "A delivery, a compaction, and a message of the user call the planner whatever it asked.", on: "scripted" },
+    { id: "asks-about-scope", text: "A planner that suspects the agent left its task asks it, in a message that names the task.", on: "scripted" },
+    { id: "firm-about-scope", text: "A planner that is sure sends a firm message that sends the agent back to its task.", on: "scripted" },
+    { id: "splits-work", text: "A subagent whose planner says its work is too much is stopped, and its parent reads the parts to launch, with no offer to resume it.", on: "scripted" },
+    { id: "planner-away", text: "With a planner that fails, the agent goes on with its work, its requests are answered, and its answer is delivered, marked as not reviewed.", on: "scripted" },
+    { id: "nested-plan", text: "A subagent's subagent has a planner of its own, under the task it was launched for.", on: "scripted" },
+    { id: "planner-fits-window", text: "A chat longer than the planner's window reaches it without its oldest messages, and nothing of it is compacted.", on: "scripted" },
+    { id: "found-after-restart", text: "A session continued in a new node finds its goal, its tasks, and the current one.", on: "scripted" },
+    { id: "stop-is-a-stop", text: "The user's stop ends the turn, also while a planner is at work.", on: "scripted" },
+    { id: "cut-answer-goes-on", text: "A reply the output limit cut is not taken for the answer: the agent goes on, and the answer it ends with counts as whole.", on: "scripted" },
+    { id: "recorded", text: "Each review, held answer, message, task that ended, and delivery is a record in the agent's log with a line that says what happened.", on: "scripted" },
+  ],
+  /**
+   * The root plugin when some agent has a planner, and each such agent's task tools.
+   * @param {{ definition: import("../../definition/types.mjs").Definition, options: Record<string, any>, optionsFor: (agent: object) => Record<string, any>, routes?: Record<string, string> }} input
+   */
+  compile({ definition, options, optionsFor, routes = {} }) {
+    const on = (agent) => Boolean(optionsFor(agent).smartPlanner);
+    if (!definition.agents.some(on)) return {};
+    return {
+      root: [{ id: "littlewhale-smart-planner", name: PLUGIN, config: { table: optionTable({ definition, options, optionsFor }), options: pluginOptions(options), models: declaredModels(definition, routes) } }],
+      preset: (agent) => (on(agent) ? [{ id: "littlewhale-task-tools", name: TOOLS_PLUGIN, config: { tools: TASK_TOOLS } }] : []),
+      tools: (agent) => (on(agent) ? Object.fromEntries(TASK_TOOLS.map((id) => [id, { from: id }])) : {}),
+    };
+  },
+  /** The task tools change nothing but the plan. An agent that lists them has the family's declaration of them. */
+  declareTools: ({ agent, optionsFor }) => (optionsFor(agent).smartPlanner ? Object.fromEntries(TASK_TOOLS.filter((id) => !agent.tools.includes(id)).map((id) => [id, { readOnly: true }])) : {}),
+};

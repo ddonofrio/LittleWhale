@@ -117,5 +117,6 @@ export function activityOfEvent(event) {
   if (type.startsWith("subagent")) return "Working with subagents";
   if (type.includes("compact")) return "Compacting its context";
   if (type === "step/start") return "Thinking";
+  if (type === "plugin:littlewhale/smart-planner") return event.data?.activity ?? null;
   return null;
 }

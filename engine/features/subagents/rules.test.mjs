@@ -149,11 +149,12 @@ test("the closest model names come first by containment, then by edit distance",
   assert.equal(unknownModelText("x", []), "x is not a model you can choose. Call list_subagent_models for the list.");
 });
 
-test("a finished launch is wrapped as Kilo Code's task tool wraps it, with a resume hint on error", () => {
-  assert.equal(taskText({ taskId: "c-1", state: "completed", text: "Done." }), '<task id="c-1" state="completed">\n<task_result>\nDone.\n</task_result>\n</task>');
-  const failed = taskText({ taskId: "c-1", state: "error", text: "Broke." });
+test("a finished launch is wrapped as Kilo Code's task tool wraps it, with a resume hint on error where it can be resumed", () => {
+  assert.equal(taskText({ taskId: "c-1", state: "completed", text: "Done.", resumable: true }), '<task id="c-1" state="completed">\n<task_result>\nDone.\n</task_result>\n</task>');
+  const failed = taskText({ taskId: "c-1", state: "error", text: "Broke.", resumable: true });
   assert.ok(failed.startsWith('<task id="c-1" state="error">\n<task_error>\nBroke.\n'));
   assert.ok(failed.includes(resumeHint("c-1")));
+  assert.equal(taskText({ taskId: "c-1", state: "error", text: "Broke.", resumable: false }), '<task id="c-1" state="error">\n<task_error>\nBroke.\n</task_error>\n</task>');
   assert.match(resumeHint("c-1"), /task_id="c-1"/);
   assert.match(backgroundText("c-1"), /^<task id="c-1" state="running">\nThe task is working in the background/);
 });

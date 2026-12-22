@@ -125,7 +125,7 @@ With **one agent** selected, it is that agent's window: the share used, tokens u
 | **An agent** | Its task, who launched it, its model and state, its conversation title, **While it runs** for its own session, and its own trace |
 | **Several things** | What each is |
 
-The **trace** shows, newest first, each agent and subagent, each turn (the latest open), each step, and in it what the agent was told, what it thought and said, and each tool call with its arguments and result. **Open in a window** shows a trace in its own window that keeps up with the run.
+The **trace** shows, newest first, each agent and subagent, each turn (the latest open), each step, and in it what the agent was told, what it thought and said, and each tool call with its arguments and result. Of an agent with a [Smart Planner](harnesses.md#smart), it also shows each review of its planner (why it was called, what it read, what it decided, and what it cost), each answer that was held, and each task that ended. **Open in a window** shows a trace in its own window that keeps up with the run.
 
 A **file** opens in its own window: text, images, and PDFs show there, and **Open raw** gives the file as it is.
 

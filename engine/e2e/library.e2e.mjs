@@ -43,6 +43,7 @@ const FULL_OPTIONS = {
   "computer-use-policy": { computerUse: true },
   "plan-mode": { planMode: true },
   "goal-mode": { goals: true },
+  "smart-planner": { smartPlanner: true },
   scheduling: { agentWakeups: true },
   skills: { skillCreate: true },
   "deep-research-mode": { deepResearch: true },

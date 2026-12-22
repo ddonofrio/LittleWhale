@@ -1,0 +1,171 @@
+// What the agents, their parents, the user, and a run's log read from the smart-planner feature. The messages to an
+// agent name its current task and what to do now, and nothing else of the plan. Pure functions; plugin.mjs sends them.
+import { currentTask, leftTasks, openTasks } from "./tree.mjs";
+import { progressOf } from "./rules.mjs";
+
+/** The source kind of every message this feature sends an agent. */
+export const SOURCE = "littlewhale-smart-planner";
+
+/** A task as an agent reads it. */
+export const taskOf = (task) => (task.detail ? `${task.title}. ${task.detail}` : task.title);
+
+/** Where the current task stands, such as "task 2 of 6". */
+const place = (node) => {
+  const { place: at, total } = progressOf(node);
+  return `task ${at} of ${total}`;
+};
+
+const giver = (node) => (node.parent === null ? "the user" : "whoever launched you");
+
+/** Told to an agent when its planner gave it another current task, or changed how it reads. */
+export function currentText(node) {
+  const task = currentTask(node);
+  return `Your current task (${place(node)}): ${taskOf(task)}\nWhen it is complete, call task_done.`;
+}
+
+/** Told to an agent whose last task ended. */
+export const FINISHED = "No task is left. Write your final answer now: what you did, and what came out of it.";
+
+/** The answers of the agent's own task tools. None is an error: each says what to do now. */
+export const TOOL_ANSWERS = {
+  /** No task has been written yet. */
+  none: "There is no task list yet. Go on with the work you were given.",
+  /** Every task had ended before. */
+  finished: FINISHED,
+  /** The task ended (`what`: done, dropped, or left); the next one, or the way to deliver. */
+  ended: (what, task, node) => `${what}: ${task.title}.\n${currentTask(node) ? currentText(node) : FINISHED}`,
+  /** A change was accepted. */
+  changed: (node) => `Your planner changed your task.\n${currentText(node)}`,
+  /** A request was refused. */
+  refused: (why, node) => `Your planner keeps this task: ${why}\n${currentText(node)}`,
+  /** The planner could not be reached. */
+  unreached: (node) => `Your planner could not be reached, so your task stays as it is. Go on with it.\n${currentText(node)}`,
+  /** Something was left for the parent, and the task goes on. */
+  noted: (node) => `Noted; ${giver(node)} will read it with your answer. Go on${currentTask(node) ? ` with your current task: ${currentTask(node).title}` : " with the rest"}.`,
+};
+
+/** Sent to an agent that answered with tasks open, the first time, by rule. */
+export function refusedText(node) {
+  return `Not yet: ${openTasks(node).length} of your ${node.tasks.length} tasks are open.\n${currentText(node)}\nIf it should be dropped or changed, ask with task_cancel_request or task_change_request. If it cannot go on without ${giver(node)}, use leave_pending and go on with the next one.`;
+}
+
+/** Sent to an agent whose answer the output limit cut. */
+export const cutText = (node) => `Your last reply was cut off before its end. Go on in smaller steps.${currentTask(node) ? `\n${currentText(node)}` : ""}`;
+
+/** Sent to an agent its planner sends back. */
+export const sentBackText = (message, node) => `Your planner read your answer. The work is not finished: ${message}${currentTask(node) ? `\n${currentText(node)}` : ""}`;
+
+/** The planner asks whether the agent is still on its task. */
+export function askText(line, node) {
+  const task = currentTask(node);
+  return task
+    ? `Hi, this is your planner. ${line} Just to confirm: are you still working on your current task, "${task.title}"? That task is all you have to do now. If it is complete, call task_done.`
+    : `Hi, this is your planner. ${line} Just to confirm: is this part of what you were asked? Do that and nothing beyond it.`;
+}
+
+/** The planner is sure that the agent left its task: back to it, or deliver when nothing is open. */
+export function firmText(line, node) {
+  const task = currentTask(node);
+  return task
+    ? `This is your planner. ${line} That is not part of your task. Stop it here and go back to your current task, "${task.title}". If that is complete, call task_done.`
+    : `This is your planner. ${line} That goes past what you were asked. Stop here, and write your final answer: what you did, and what came out of it.`;
+}
+
+/** Ended tasks an orientation names; the ones before them are counted. */
+const ORIENTATION_DONE = 10;
+
+/**
+ * What an agent reads first after its context was cut.
+ * @param {import("./tree.mjs").PlanNode} node
+ * @param {{ needed: string, keep: string, asked: string | null }} input  `needed`, `keep`: the planner's words, empty
+ *   when it could not be reached; `asked`: what the agent was asked, when its context no longer holds it
+ * @returns {string}
+ */
+export function orientationText(node, { needed, keep, asked }) {
+  const lines = ["Part of your earlier conversation was cleared to make room. This is where you are."];
+  if (asked) lines.push(`\nWhat you were asked:\n${asked}`);
+  if (node.goal) lines.push(`\nThe goal: ${node.goal}`);
+  const ended = node.tasks.filter((task) => ["done", "cancelled", "left"].includes(task.status));
+  if (ended.length) {
+    const shown = ended.slice(-ORIENTATION_DONE);
+    const word = { done: "", cancelled: "dropped: ", left: "left for later: " };
+    lines.push("\nAlready finished:", ...(ended.length > shown.length ? [`- ${ended.length - shown.length} earlier tasks`] : []), ...shown.map((task) => `- ${word[task.status]}${task.title}${task.outcome ? ` (${task.outcome})` : ""}`));
+  }
+  if (needed) lines.push(`\nWhat you need to go on: ${needed}`);
+  if (keep) lines.push(`\nKeep to this: ${keep}`);
+  lines.push(`\n${currentTask(node) ? currentText(node) : node.tasks.length ? FINISHED : "Go on with the work you were given."}`);
+  return lines.join("\n");
+}
+
+/** What an agent leaves, as lines for its parent; empty when it leaves nothing. `open`: tasks it delivered open. */
+export function leftText(node, { reviewed = true, open = [] } = {}) {
+  const parts = [];
+  const items = node.pending.map((item) => `- ${item.text}`);
+  if (items.length) parts.push(`Waiting for you:\n${items.join("\n")}`);
+  // A task left with an item of the list says no more than its title: the item is above it.
+  const said = new Set(node.pending.map((item) => item.text));
+  const undone = [...leftTasks(node).map((task) => `- ${task.title}${task.outcome && !said.has(task.outcome) ? `: ${task.outcome}` : ""}`), ...open.map((task) => `- ${task.title}`)];
+  if (undone.length) parts.push(`Not finished:\n${undone.join("\n")}`);
+  if (!reviewed) parts.push("(This answer was not reviewed: the planner could not be reached.)");
+  return parts.join("\n\n");
+}
+
+/** An answer with what is left after it. */
+export const withLeft = (text, left) => (left ? `${text.trimEnd()}\n\n${left}` : text);
+
+/** The result a parent reads in place of the answer of a subagent its planner stopped because its work is too much. */
+export function splitText(node, { why, parts }) {
+  const done = node.tasks.filter((task) => task.status === "done").map((task) => `- ${task.title}${task.outcome ? ` (${task.outcome})` : ""}`);
+  return [
+    `<task id="${node.name}" state="stopped">`,
+    `This work was too much for one subagent, so its planner stopped it. ${why}`,
+    ...(done.length ? ["Finished before that:", ...done] : ["Nothing of it was reported finished; some may be there already."]),
+    "Launch what is left again, split: a fresh subagent for each part.",
+    ...parts.map((part) => `- ${part}`),
+    ...(leftText({ ...node, tasks: [] }) ? [leftText({ ...node, tasks: [] })] : []),
+    "</task>",
+  ].join("\n");
+}
+
+const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
+
+/** One decision of a planner, in a few words, for a run's log. */
+function decisionText({ tool, args }) {
+  const short = (text) => (String(text ?? "").length > 160 ? `${String(text).slice(0, 160)}…` : String(text ?? ""));
+  switch (tool) {
+    case "set_goal": return `goal: ${short(args.goal)}`;
+    case "write_tasks": return `wrote ${count(args.tasks.length, "task")}: ${short(args.tasks.map((task) => task.title).join("; "))}`;
+    case "add_tasks": return `added ${count(args.tasks.length, "task")}: ${short(args.tasks.map((task) => task.title).join("; "))}`;
+    case "mark_task": return `task ${args.task} ${args.status}: ${short(args.outcome)}`;
+    case "message_agent": return `${args.kind === "firm" ? "told" : "asked"} the agent: ${short(args.line)}`;
+    case "finish_review": return `looks again after ${count(args.after_calls, "call")} or ${count(args.after_minutes, "minute")}${args.note ? `; note: ${short(args.note)}` : ""}`;
+    case "split_work": return `stopped the agent, to be split into ${count(args.parts.length, "part")}: ${short(args.why)}`;
+    case "let_through": return "let the answer through";
+    case "send_back": return `sent the agent back: ${short(args.message)}`;
+    case "accept": return "dropped the task";
+    case "accept_change": return `changed the task to: ${short(args.title)}`;
+    case "refuse": return `refused: ${short(args.why)}`;
+    case "orient": return `oriented the agent: ${short(args.needed)}`;
+    default: return tool;
+  }
+}
+
+/** Why a review ran, for a run's log. */
+const WHY = {
+  planning: "every step until there is a plan", calls: "its calls were due", minutes: "its time was due", message: "the user wrote", large: "the task is long",
+  corrected: "corrected often", delivery: "the agent wants to deliver", cancel: "asked to drop its task", change: "asked to change its task", compaction: "the agent's context was cut",
+};
+
+/** One review in a line, for a run's log. */
+export function reviewLine({ name, number, why, decided, shown, usage, requests, ms, error }) {
+  const what = decided.filter((item) => item.ok).map(decisionText).join(" | ") || "decided nothing";
+  const seen = `${shown.messages} messages${shown.dropped ? ` (${shown.dropped} older left out)` : ""}, about ${shown.tokens} of ${shown.window} tokens`;
+  return `Planner of ${name}, review ${number} (${WHY[why]}): ${error ? `failed: ${error}` : what}. Read ${seen}; ${count(requests, "request")}, ${usage.input} in, ${usage.output} out, ${seconds(ms)}.`;
+}
+
+/** What became of a task, in a line, for a run's log. */
+export function taskLine(name, task, node) {
+  const now = currentTask(node);
+  return `${name}: task ${task.id} ${task.status}, "${task.title}"${task.outcome ? `: ${task.outcome}` : ""} (${count(task.calls, "call")}). ${now ? `Now on task ${now.id}, "${now.title}".` : "No task is left."}`;
+}

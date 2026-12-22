@@ -147,6 +147,12 @@ The list below is written by `npm run docs` from what each feature declares (its
 | [`plan-mode/`](plan-mode/README.md) | Plan mode | A session that explores and writes a plan, and presents it for the user to review before anything is changed. |
 | [`goal-mode/`](goal-mode/README.md) | Goals | One goal per session that the agent keeps working toward in automatic rounds until it is done, blocked, or paused. |
 
+### Smart
+
+| Folder | Feature | What it does |
+|---|---|---|
+| [`smart-planner/`](smart-planner/README.md) | Smart Planner | A planner beside each agent that holds its goal and its tasks, tells it one task at a time, and reads its answer before it is delivered. |
+
 ### Integrations
 
 | Folder | Feature | What it does |

@@ -51,6 +51,7 @@ export const FEATURE_GROUPS = [
     title: "Agents",
     features: ["agent-definition", "subagents", "agent-messaging", "swarm-shared-state", "user-questions", "todo-list", "plan-mode", "goal-mode"],
   },
+  { id: "smart", title: "Smart", features: ["smart-planner"] },
   {
     id: "integrations",
     title: "Integrations",

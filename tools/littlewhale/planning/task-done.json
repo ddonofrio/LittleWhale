@@ -1,0 +1,19 @@
+{
+  "id": "task_done",
+  "name": "Task Done",
+  "summary": "Reports the agent's current task as complete, and answers with the next one.",
+  "category": "planning",
+  "source": "engine/features/smart-planner/feature.mjs",
+  "availability": "Given by the harness to an agent with a Smart Planner.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/task-done.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "outcome",
+      "type": "string",
+      "required": true,
+      "description": "What came out of the task, in one line: what you did or found, and where."
+    }
+  ]
+}

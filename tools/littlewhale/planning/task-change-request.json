@@ -1,0 +1,25 @@
+{
+  "id": "task_change_request",
+  "name": "Task Change Request",
+  "summary": "Asks the agent's planner to change its current task.",
+  "category": "planning",
+  "source": "engine/features/smart-planner/feature.mjs",
+  "availability": "Given by the harness to an agent with a Smart Planner.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/task-change-request.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "change",
+      "type": "string",
+      "required": true,
+      "description": "What the task should be instead."
+    },
+    {
+      "name": "reason",
+      "type": "string",
+      "required": true,
+      "description": "What you found that shows it."
+    }
+  ]
+}

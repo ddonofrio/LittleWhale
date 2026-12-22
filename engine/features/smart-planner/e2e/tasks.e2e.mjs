@@ -1,0 +1,111 @@
+// An agent and its planner through a whole job: the plan written as the work starts, the tasks told one at a time,
+// and the agent's own tools for ending, dropping, changing, and leaving a task.
+import assert from "node:assert/strict";
+import { covers, test } from "../../../testing/index.mjs";
+import { call, done, isPlanner, lastText, letThrough, ownRequests, plan, plannerRequests, records, reviewIn, say, supervise, toolNames, toolResults, work } from "./scripts.mjs";
+
+const SIX = ["One", "Two", "Three", "Four", "Five", "Six"];
+
+test("an agent with six tasks is told them one at a time, and delivers when none is left", async (t) => {
+  covers(t, "smart-planner.smartPlanner:on", "smart-planner#task-by-task", "smart-planner#nothing-planned-first", "smart-planner#recorded", "tool.task_done:valid", "smart-planner.reviewEveryStepUntilPlanned:on");
+  const h = await supervise(t, { lead: [work("first"), ...SIX.map((title) => done(`${title} is made`)), say("All six are made.")], planner: [plan(SIX), letThrough()] });
+  const answer = await h.send("Make six things.");
+  assert.deepEqual([answer.reason, answer.text], ["completed", "All six are made."]);
+
+  assert.equal(isPlanner(h.requests()[0]), false, "the agent starts before its planner is called");
+  assert.deepEqual(toolNames(h.requests()[0]).sort(), ["leave_pending", "task_cancel_request", "task_change_request", "task_done", "write"]);
+  assert.match(lastText(ownRequests(h)[1]), /^Your current task \(task 1 of 6\): One\. Do one and see that it works\.\nWhen it is complete, call task_done\.$/);
+  const told = toolResults(ownRequests(h).at(-1)).slice(1).map((result) => result.text);
+  for (const [index, title] of SIX.slice(1).entries()) assert.match(told[index], new RegExp(`^Done: ${SIX[index]}\\.\\nYour current task \\(task ${index + 2} of 6\\): ${title}\\.`));
+  assert.equal(told[5], "Done: Six.\nNo task is left. Write your final answer now: what you did, and what came out of it.");
+  for (const text of told) assert.equal(text.match(/\(task \d of 6\)/g)?.length ?? 0, text === told[5] ? 0 : 1, "one task at a time, never the plan");
+
+  const [first, delivery, ...more] = plannerRequests(h);
+  assert.deepEqual(more, [], "two planner calls for the whole job: the plan, and the delivery");
+  assert.match(reviewIn(first), /# What it was asked\n\nMake six things\./);
+  assert.match(reviewIn(first), /agent called write: .*first\.txt/);
+  assert.match(reviewIn(delivery), /agent: All six are made\./);
+  assert.match(reviewIn(delivery), /6\. \[done\] Six -> Six is made/);
+
+  assert.deepEqual(records(h, "task").map((record) => [record.task, record.status]), SIX.map((_title, index) => [index + 1, "done"]));
+  assert.match(records(h, "task")[0].text, /^lead: task 1 done, "One": One is made \(0 calls\)\. Now on task 2, "Two"\.$/);
+  const reviews = records(h, "review");
+  assert.deepEqual(reviews.map((record) => [record.review, record.why, record.error]), [["step", "planning", null], ["delivery", "delivery", null]]);
+  assert.match(reviews[0].text, /^Planner of lead, review 1 \(every step until there is a plan\): goal: The work is done\. \| wrote 6 tasks: One; Two; Three; Four; Five; Six \| looks again after 30 calls or 30 minutes\. Read 3 messages, about \d+ of \d+ tokens; 1 request, \d+ in, \d+ out, [\d.]+ s\.$/);
+  assert.equal(reviews[1].overhead.reviews, 2);
+  assert.deepEqual(records(h, "delivery").map((record) => record.how), ["reviewed"]);
+  assert.deepEqual(h.sessionEvents().findLast((event) => event.type === "todo/write").data.todos.map((todo) => todo.status), SIX.map(() => "completed"), "the trace's plan shows it");
+});
+
+test("a task the planner agrees to drop is dropped, and the agent reads its next one", async (t) => {
+  covers(t, "smart-planner#cancel-accepted", "tool.task_cancel_request:valid");
+  const h = await supervise(t, {
+    lead: [work(), call("task_cancel_request", { reason: "One was there already." }), done("made"), say("Two is made.")],
+    planner: [plan(["One", "Two"]), call("accept", {}), letThrough()],
+  });
+  assert.equal((await h.send("Make two things.")).text, "Two is made.");
+  const review = plannerRequests(h)[1];
+  assert.deepEqual(toolNames(review), ["accept", "refuse"]);
+  assert.match(reviewIn(review), /# What happened\n\nThe agent asks to drop its current task\. Its reason: One was there already\.$/);
+  assert.match(toolResults(ownRequests(h)[2]).at(-1).text, /^Dropped: One\.\nYour current task \(task 2 of 2\): Two\./);
+  assert.deepEqual(records(h, "task").map((record) => record.status), ["cancelled", "done"]);
+});
+
+test("a task the planner does not agree to drop stands, and the agent reads why", async (t) => {
+  covers(t, "smart-planner#cancel-refused");
+  const h = await supervise(t, {
+    lead: [work(), call("task_cancel_request", { reason: "I would rather finish." }), done("made"), say("Made.")],
+    planner: [plan(["One"]), call("refuse", { why: "It is what you were asked for. Write the file first." }), letThrough()],
+  });
+  await h.send("Make a thing.");
+  assert.equal(toolResults(ownRequests(h)[2]).at(-1).text, "Your planner keeps this task: It is what you were asked for. Write the file first.\nYour current task (task 1 of 1): One. Do one and see that it works.\nWhen it is complete, call task_done.");
+  assert.deepEqual(records(h, "task").map((record) => record.status), ["done"]);
+});
+
+test("a task the planner agrees to change reads as the planner wrote it", async (t) => {
+  covers(t, "smart-planner#change-accepted", "tool.task_change_request:valid");
+  const h = await supervise(t, {
+    lead: [work(), call("task_change_request", { change: "Make a blue one", reason: "The red one is there." }), done("made"), say("Made.")],
+    planner: [plan(["Make a red one"]), call("accept_change", { title: "Make a blue one", detail: "Beside the red one." }), letThrough()],
+  });
+  await h.send("Make a thing.");
+  assert.match(reviewIn(plannerRequests(h)[1]), /The agent asks to change its current task to: Make a blue one\nIts reason: The red one is there\.$/);
+  assert.equal(toolResults(ownRequests(h)[2]).at(-1).text, "Your planner changed your task.\nYour current task (task 1 of 1): Make a blue one. Beside the red one.\nWhen it is complete, call task_done.");
+  assert.match(records(h, "task")[0].text, /"Make a blue one": made/);
+});
+
+test("what the lead leaves reaches the user after its answer, and a task it blocks makes room for the next", async (t) => {
+  covers(t, "smart-planner#pending-to-user", "tool.leave_pending:valid");
+  const h = await supervise(t, {
+    lead: [work(), call("leave_pending", { item: "Which colour do you want?", blocks_task: false }), call("leave_pending", { item: "I need the key of the shop.", blocks_task: true }), done("made"), say("Two is made.")],
+    planner: [plan(["One", "Two"]), letThrough()],
+  });
+  const answer = await h.send("Make two things.");
+  assert.equal(answer.text, "Two is made.\n\nWaiting for you:\n- Which colour do you want?\n- I need the key of the shop.\n\nNot finished:\n- One");
+  assert.equal(answer.reason, "completed");
+  const [, noted, left] = toolResults(ownRequests(h).at(-1)).map((result) => result.text);
+  assert.equal(noted, "Noted; the user will read it with your answer. Go on with your current task: One.");
+  assert.match(left, /^Left: One\.\nYour current task \(task 2 of 2\): Two\./);
+  assert.match(reviewIn(plannerRequests(h)[1]), /1\. \[left\] One -> I need the key of the shop\.[\s\S]*Left for whoever gave it the work:\n- Which colour do you want\?/);
+});
+
+test("before there is a task, the task tools say to go on with the work", async (t) => {
+  covers(t, "tool.task_done:no-task", "tool.task_cancel_request:no-task", "tool.task_change_request:no-task", "tool.leave_pending:no-task", "smart-planner.reviewEveryStepUntilPlanned:off");
+  const none = "There is no task list yet. Go on with the work you were given.";
+  const h = await supervise(t, {
+    options: { reviewEveryStepUntilPlanned: false },
+    lead: [done("x"), call("task_cancel_request", { reason: "x" }), call("task_change_request", { change: "x", reason: "y" }), call("leave_pending", { item: "a key", blocks_task: true }), say("Done.")],
+    planner: [letThrough()],
+  });
+  assert.equal((await h.send("Go.")).text, "Done.\n\nWaiting for you:\n- a key");
+  assert.deepEqual(toolResults(ownRequests(h).at(-1)).map((result) => result.text), [none, none, none, "Noted; the user will read it with your answer. Go on with the rest."]);
+  assert.equal(plannerRequests(h).length, 1, "off, the planner does not look at every step");
+});
+
+test("a task tool called without its arguments says which is missing", async (t) => {
+  covers(t, "tool.task_done:invalid-arguments", "tool.task_cancel_request:invalid-arguments", "tool.task_change_request:invalid-arguments", "tool.leave_pending:invalid-arguments");
+  const h = await supervise(t, { lead: [call("task_done", {}), call("task_cancel_request", {}), call("task_change_request", { change: "x" }), call("leave_pending", { item: "x" }), say("Done.")] });
+  await h.send("Go.");
+  const results = toolResults(ownRequests(h).at(-1)).map((result) => result.text);
+  for (const [index, missing] of ["outcome", "reason", "reason", "blocks_task"].entries()) assert.match(results[index], new RegExp(missing));
+});

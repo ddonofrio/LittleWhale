@@ -143,6 +143,26 @@
       "decision": "kept"
     },
     {
+      "path": "littlewhale/planning/leave-pending.json",
+      "id": "leave_pending",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/planning/task-cancel-request.json",
+      "id": "task_cancel_request",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/planning/task-change-request.json",
+      "id": "task_change_request",
+      "decision": "kept"
+    },
+    {
+      "path": "littlewhale/planning/task-done.json",
+      "id": "task_done",
+      "decision": "kept"
+    },
+    {
       "path": "vendor/deepseek-harness/agents/interrupt-agent.json",
       "id": "interrupt_agent",
       "decision": "merged",

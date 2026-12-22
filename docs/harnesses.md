@@ -244,6 +244,18 @@ When **Environment variables** is **A short list, with a home of its own**, a co
 | Plan mode | A session that explores and writes a plan for you to review before anything changes |
 | Goals | One goal per session that the agent works toward in automatic rounds until done, blocked, or paused |
 
+### Smart
+
+| Feature | Controls |
+|---|---|
+| Smart Planner | Whether an agent has a planner beside it that holds its goal and its tasks, when that planner looks at the work, and how early answers are held |
+
+**Smart Planner** is for long work with small models. It is off in every preset, and **Smart Planner** may be set per agent. With it, the agent starts on what you ask at once, and its planner writes the goal and the tasks as the work shows them. The agent is told one task at a time and reports each with a tool of its own; it can ask its planner to drop or change a task, and leave for you what only you can resolve while it goes on with the rest. An answer it gives with work still open is not delivered: it is sent back. The answer you receive ends with what waits for you and what was not finished, if anything. After its context is compacted, it is told the goal, what is done, and what it was doing.
+
+Each agent has its own planner, the subagents too, and what a subagent leaves goes to the agent that launched it. A planner that finds a subagent's work too much for one agent stops it and has it launched again in parts.
+
+A planner runs on the harness's auxiliary model, or else on the agent's own, and the agent waits while it reads. **Review after**, in tool calls and minutes, is used when the planner does not say itself when it looks again, and **Longest without a review** holds whatever it says. None of the numbers ends work that is going on. What each planner decided, and why it was called, is in the agent's [trace](runs.md#right-the-properties).
+
 ### Integrations
 
 | Feature | Controls |

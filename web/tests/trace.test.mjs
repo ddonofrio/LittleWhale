@@ -40,3 +40,15 @@ test("events group into sessions, turns, and steps, with tool results on their c
     { role: "agent", text: "Fixed.", time: 5000 },
   ]);
 });
+
+test("what an agent's planner did is a note where it happened, and its bookkeeping shows nothing", () => {
+  const type = "plugin:littlewhale/smart-planner";
+  const events = [
+    event("root", "turn/start", { turn: 1 }),
+    event("root", "step/start", { turn: 1, step: 1 }),
+    event("root", type, { kind: "plan", op: "goal", goal: "g" }),
+    event("root", type, { kind: "reviewing", activity: "Planner reviewing lead" }),
+    event("root", type, { kind: "review", text: "Planner of lead, review 1: goal: g." }),
+  ];
+  assert.deepEqual(traceTree(events, "root")[0].turns[0].steps[0].entries, [{ kind: "note", text: "Planner of lead, review 1: goal: g." }]);
+});

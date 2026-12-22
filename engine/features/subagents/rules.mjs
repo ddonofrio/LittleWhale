@@ -242,14 +242,15 @@ export function resumeHint(taskId) {
 }
 
 /**
- * A finished launch as the model reads it, wrapped as Kilo Code's task tool wraps it.
- * @param {{ taskId: string, state: "completed" | "error" | "running", text: string }} input
+ * A finished launch as the model reads it, wrapped as Kilo Code's task tool wraps it. A failed one says how to resume
+ * it where the harness lets a finished subagent be continued (`resumable`).
+ * @param {{ taskId: string, state: "completed" | "error" | "running", text: string, resumable: boolean }} input
  * @returns {string}
  */
-export function taskText({ taskId, state, text }) {
+export function taskText({ taskId, state, text, resumable }) {
   const tag = state === "error" ? "task_error" : "task_result";
   const hint = resumeHint(taskId);
-  const body = state === "error" && !text.includes(hint) ? `${text}\n${hint}` : text;
+  const body = state === "error" && resumable && !text.includes(hint) ? `${text}\n${hint}` : text;
   return [`<task id="${taskId}" state="${state}">`, `<${tag}>`, body, `</${tag}>`, "</task>"].join("\n");
 }
 

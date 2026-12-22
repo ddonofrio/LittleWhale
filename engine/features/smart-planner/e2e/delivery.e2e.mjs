@@ -1,0 +1,145 @@
+// The gate every final answer passes: what goes through at once, what a rule sends back, what the planner judges, and
+// that it never keeps an agent that has stopped, was stopped, or can only answer.
+import assert from "node:assert/strict";
+import { covers, fail, hang, harness, test } from "../../../testing/index.mjs";
+import { call, calls, done, goOn, isPlanner, lastText, letThrough, ownRequests, plan, plannerRequests, records, reviewIn, say, supervise, toolNames, toolResults, work } from "./scripts.mjs";
+
+const back = (message) => call("send_back", { message });
+
+test("an answer given with open tasks is refused by rule, then judged by the planner, and the work goes on to the end", async (t) => {
+  covers(t, "smart-planner#early-answer-held", "smart-planner.answersRefusedByRule:typical");
+  const h = await supervise(t, {
+    lead: [work(), done("made"), say("Everything is done!"), say("It really is done."), work("two"), done("made"), done("made"), say("All three are made.")],
+    planner: [plan(["One", "Two", "Three"]), back("Two and three are not made yet."), letThrough()],
+  });
+  const answer = await h.send("Make three things.");
+  assert.equal(answer.text, "All three are made.");
+  const own = ownRequests(h);
+  assert.equal(lastText(own[3]), 'Not yet: 2 of your 3 tasks are open.\nYour current task (task 2 of 3): Two. Do two and see that it works.\nWhen it is complete, call task_done.\nIf it should be dropped or changed, ask with task_cancel_request or task_change_request. If it cannot go on without the user, use leave_pending and go on with the next one.');
+  assert.match(lastText(own[4]), /^Your planner read your answer\. The work is not finished: Two and three are not made yet\.\nYour current task \(task 2 of 3\): Two\./);
+  assert.equal(plannerRequests(h).length, 3, "the first refusal asked no model");
+  const review = plannerRequests(h)[1];
+  assert.deepEqual(toolNames(review), ["mark_task", "add_tasks", "let_through", "send_back"]);
+  assert.match(reviewIn(review), /The agent wants to deliver with 2 tasks open\. It is its try number 2 since a task last ended\.$/);
+  assert.deepEqual(records(h, "held").map((record) => record.by), ["rule", "planner"]);
+});
+
+test("with no refusal by rule, the planner judges the first early answer", async (t) => {
+  covers(t, "smart-planner.answersRefusedByRule:min");
+  const h = await supervise(t, { options: { answersRefusedByRule: 0 }, lead: [work(), say("Done!"), done("made"), say("Made.")], planner: [plan(["One"]), back("It is not made."), letThrough()] });
+  assert.equal((await h.send("Make it.")).text, "Made.");
+  assert.deepEqual(records(h, "held").map((record) => record.by), ["planner"]);
+});
+
+test("a planner that lets an answer through with open tasks settles them first", async (t) => {
+  covers(t, "smart-planner#open-tasks-settled");
+  const h = await supervise(t, {
+    options: { answersRefusedByRule: 0 },
+    lead: [work(), say("Both are made.")],
+    planner: [plan(["One", "Two"]), letThrough(), calls([{ name: "mark_task", args: { task: 1, status: "done", outcome: "made" } }, { name: "mark_task", args: { task: 2, status: "left", outcome: "the shop is closed" } }, { name: "let_through", args: {} }])],
+  });
+  assert.equal((await h.send("Make two.")).text, "Both are made.\n\nNot finished:\n- Two: the shop is closed");
+  assert.match(toolResults(plannerRequests(h)[2]).at(-1).text, /^Still open: 1\. One; 2\. Two\. Set each with mark_task/);
+});
+
+test("a planner that insists gives the open tasks as not finished", async (t) => {
+  const h = await supervise(t, { options: { answersRefusedByRule: 0 }, lead: [work(), say("Enough.")], planner: [plan(["One"]), letThrough(), letThrough()] });
+  assert.equal((await h.send("Make it.")).text, "Enough.\n\nNot finished:\n- One");
+});
+
+test("an agent that only talks answers without a review", async (t) => {
+  covers(t, "smart-planner#talk-passes");
+  const h = await supervise(t, { lead: [say("Hello!")] });
+  assert.equal((await h.send("Hi.")).text, "Hello!");
+  assert.equal(plannerRequests(h).length, 0);
+});
+
+test("with tasks open, an answer to the user's question reaches the user, and the tasks stay open", async (t) => {
+  covers(t, "smart-planner#question-answered", "smart-planner#stop-is-a-stop");
+  const h = await supervise(t, {
+    lead: [work(), hang(), say("I made one of two."), work("two"), done("made"), done("made"), say("Both are made.")],
+    planner: [plan(["One", "Two"]), letThrough(), goOn(), letThrough()],
+  });
+  const first = h.send("Make two.");
+  await h.requested(3);
+  await h.node.stop();
+  assert.equal((await first).reason, "stopped", "the user's stop is not held");
+  assert.equal(records(h, "held").length, 0);
+  assert.equal((await h.send("How far are you?")).text, "I made one of two.");
+  assert.match(reviewIn(plannerRequests(h)[1]), /The agent wrote an answer without calling any tool, with 2 tasks open\.$/);
+  assert.equal((await h.send("Go on.")).text, "Both are made.");
+});
+
+test("the user's stop ends a turn while its planner is at work", async (t) => {
+  covers(t, "smart-planner#stop-is-a-stop");
+  const h = await supervise(t, { lead: [work(), say("Hello.")], planner: [hang()] });
+  const sent = h.send("Make it.");
+  await h.requested(2);
+  await h.node.stop();
+  assert.equal((await sent).reason, "stopped");
+  assert.equal((await h.send("Hi.")).text, "Hello.", "and the agent answers the next message");
+});
+
+test("an answer given again and again with nothing done between goes through, its open tasks named", async (t) => {
+  covers(t, "smart-planner.answersWithoutWork:typical");
+  const h = await supervise(t, { lead: [work(), say("Done."), say("Done."), say("Done."), say("Done.")], planner: [plan(["One"]), back("Make it."), back("Make it.")] });
+  assert.equal((await h.send("Make it.")).text, "Done.\n\nNot finished:\n- One");
+  assert.deepEqual([records(h, "held").length, records(h, "delivery")[0].how], [3, "stuck"]);
+  assert.ok(h.eventsOf("notice").some((event) => /answered again and again without working/.test(event.text)));
+});
+
+test("with one answer allowed in a row, the second goes through", async (t) => {
+  covers(t, "smart-planner.answersWithoutWork:min");
+  const h = await supervise(t, { options: { answersWithoutWork: 1 }, lead: [work(), say("Done."), say("Done.")], planner: [plan(["One"])] });
+  assert.equal((await h.send("Make it.")).text, "Done.\n\nNot finished:\n- One");
+});
+
+test("a planner that fails stops nothing: the work goes on, requests are answered, and the answer is marked", async (t) => {
+  covers(t, "smart-planner#planner-away", "smart-planner.plannerRetries:min");
+  const away = fail(400, { message: "no such model" });
+  const h = await supervise(t, {
+    options: { plannerRetries: 0 },
+    lead: [work(), work("b"), call("task_cancel_request", { reason: "x" }), done("made"), say("Made.")],
+    planner: [away, plan(["One"]), away, away],
+  });
+  const answer = await h.send("Make it.");
+  assert.deepEqual([answer.reason, answer.text], ["completed", "Made.\n\n(This answer was not reviewed: the planner could not be reached.)"]);
+  assert.match(toolResults(ownRequests(h)[3]).at(-1).text, /^Your planner could not be reached, so your task stays as it is\. Go on with it\.\nYour current task/);
+  const reviews = records(h, "review");
+  assert.deepEqual(reviews.map((record) => Boolean(record.error)), [true, false, true, true]);
+  assert.match(reviews[0].text, /failed: .*no such model/);
+  assert.ok(h.eventsOf("notice").some((event) => /The planner of lead failed at review 1/.test(event.text)));
+});
+
+test("with its planner away, an answer given with open tasks is still held, and an agent that only repeats it is let go", async (t) => {
+  covers(t, "smart-planner#planner-away");
+  const away = fail(400, { message: "away" });
+  const h = await supervise(t, { options: { plannerRetries: 0 }, lead: [work(), say("Done."), say("Done."), done("made"), say("Made.")], planner: [plan(["One"]), away, letThrough()] });
+  assert.equal((await h.send("Make it.")).text, "Made.");
+  assert.deepEqual(records(h, "held").map((record) => record.by), ["rule", "rule"]);
+  const stuck = await supervise(t, { options: { plannerRetries: 0 }, lead: [work(), say("Done."), say("Done."), say("Done."), say("Done.")], planner: [plan(["One"]), away, away, away] });
+  assert.equal((await stuck.send("Make it.")).text, "Done.\n\nNot finished:\n- One");
+});
+
+test("a planner that decides nothing is told once how to answer, then the answer goes unreviewed", async (t) => {
+  const h = await supervise(t, { options: { answersRefusedByRule: 0 }, lead: [work(), say("Made.")], planner: [say("Looks fine."), say("Still fine."), say("It may go."), say("Yes.")] });
+  assert.match((await h.send("Make it.")).text, /^Made\.\n\n\(This answer was not reviewed/);
+  assert.match(lastText(plannerRequests(h)[3]), /^Only your tools have an effect\. Answer by calling them: mark_task, add_tasks, let_through, send_back\.$/);
+  assert.equal(records(h, "review")[1].said, "It may go.\nYes.");
+});
+
+test("a reply the output limit cut is not the answer: the agent goes on, and what it ends with counts as whole", async (t) => {
+  covers(t, "smart-planner#cut-answer-goes-on");
+  const h = await supervise(t, { lead: [work(), say("I will now wri", { finish: "length" }), done("made"), say("Made.")], planner: [plan(["One"]), letThrough()] });
+  const answer = await h.send("Make it.");
+  assert.deepEqual([answer.reason, answer.text], ["completed", "Made."]);
+  assert.match(lastText(ownRequests(h)[2]), /^Your last reply was cut off before its end\. Go on in smaller steps\.\nYour current task \(task 1 of 1\): One\./);
+});
+
+test("without a planner, an agent has no task tools and answers as it is", async (t) => {
+  covers(t, "smart-planner.smartPlanner:off", "smart-planner.smartPlanner:per-agent");
+  const h = await harness(t, { features: ["agent-definition", "smart-planner"], agents: [{ tools: ["write"] }], script: [work(), say("Done.")] });
+  assert.equal((await h.send("Go.")).text, "Done.");
+  assert.deepEqual(toolNames(h.requests()[0]), ["write"]);
+  assert.ok(!h.requests().some(isPlanner));
+});

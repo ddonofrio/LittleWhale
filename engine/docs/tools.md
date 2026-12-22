@@ -2,7 +2,7 @@
 
 # Tools
 
-The engine runs 117 tools in 31 tool families. A family is a set of tools that share an implementation; an agent is given tools by naming their ids in its `tools` ([concepts.md](concepts.md#tools)). This page lists them as `engine.tools()` gives them, with each tool's file in the [tool library](../../tools/README.md).
+The engine runs 121 tools in 31 tool families. A family is a set of tools that share an implementation; an agent is given tools by naming their ids in its `tools` ([concepts.md](concepts.md#tools)). This page lists them as `engine.tools()` gives them, with each tool's file in the [tool library](../../tools/README.md).
 
 | Column | Meaning |
 |---|---|
@@ -26,7 +26,7 @@ The engine runs 117 tools in 31 tool families. A family is a set of tools that s
 - [Team task board](#team-task-board-team): `team_task_create`, `team_task_get`, `team_task_list`, `team_task_update`
 - [Workflows](#workflows-workflow): `workflow`, `ralph`
 - [Research](#research-research): `deep_research`
-- [Planning](#planning-planning): `todo_write`, `read_plans`, `exit_plan_mode`
+- [Planning](#planning-planning): `todo_write`, `read_plans`, `exit_plan_mode`, `task_done`, `task_cancel_request`, `task_change_request`, `leave_pending`
 - [Goals](#goals-goals): `create_goal`, `get_goal`, `update_goal`
 - [Ask the user](#ask-the-user-ask-user): `ask_user_question`
 - [Shared memory](#shared-memory-memory): `memory_read`, `memory_write`, `memory_delete`, `read_context`, `write_context`, `read_compacted_context`, `write_compacted_context`, `reset_context`, `read_dialogue`
@@ -196,13 +196,17 @@ The engine runs 117 tools in 31 tool families. A family is a set of tools that s
 
 ## Planning (`planning`)
 
-3 tools. [README](../tools/planning/README.md)
+7 tools. [README](../tools/planning/README.md)
 
 | Tool | From | Replaces | Needs | Only reads |
 |---|---|---|---|---|
 | [`todo_write`](../../tools/vendor/deepseek-harness/planning/todo-write.json) | DeepSeek Harness | Kilo Code `todowrite` |  |  |
 | [`read_plans`](../../tools/littlewhale/planning/read-plans.json) | LittleWhale |  |  | yes |
 | [`exit_plan_mode`](../../tools/vendor/deepseek-harness/planning/exit-plan-mode.json) | DeepSeek Harness | Kilo Code `open_plan`, Kilo Code `plan_exit` | a client that answers questions | yes |
+| [`task_done`](../../tools/littlewhale/planning/task-done.json) | LittleWhale |  |  | yes |
+| [`task_cancel_request`](../../tools/littlewhale/planning/task-cancel-request.json) | LittleWhale |  |  | yes |
+| [`task_change_request`](../../tools/littlewhale/planning/task-change-request.json) | LittleWhale |  |  | yes |
+| [`leave_pending`](../../tools/littlewhale/planning/leave-pending.json) | LittleWhale |  |  | yes |
 
 ## Goals (`goals`)
 

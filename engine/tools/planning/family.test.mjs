@@ -11,7 +11,7 @@ const lead = { id: "lead", name: "Lead" };
 
 test("the planning family is a sound declaration", () => {
   assert.deepEqual(problemsOfFamily(family), []);
-  assert.deepEqual(family.tools.map((tool) => tool.id), ["todo_write", "read_plans", "exit_plan_mode"]);
+  assert.deepEqual(family.tools.map((tool) => tool.id), ["todo_write", "read_plans", "exit_plan_mode", "task_done", "task_cancel_request", "task_change_request", "leave_pending"]);
 });
 
 test("exit_plan_mode is mounted on its plugin for an agent with plan mode", () => {
@@ -65,4 +65,11 @@ test("read_plans takes its description from its prompt and its parameters from i
   assert.match(description, /^Read the plans and goals/);
   assert.deepEqual(Object.keys(parameters), ["agent"]);
   assert.equal(parameters.agent.required, undefined);
+});
+
+test("the task tools come with a planner: listed without one they are withheld with a note, and with one the feature gives them", () => {
+  const without = family.compile({ definition: definition(FULL), agent: lead, tools: ["task_done"], options: {} });
+  assert.deepEqual([without.surface, without.notes], [{}, ["The tool task_done is not offered to Lead: the harness does not give it a planner (smartPlanner is off)."]]);
+  const own = family.compile({ definition: definition(FULL, { lead: { "smart-planner": { smartPlanner: true } } }), agent: lead, tools: ["task_done"], options: {} });
+  assert.deepEqual([own.surface, own.notes], [{}, []]);
 });

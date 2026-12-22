@@ -21,6 +21,15 @@ export function applySplice(list, splice) {
 }
 
 /**
+ * Whether a turn's work goes on in the next one: a feature that starts it says so with a `plugin:littlewhale/…` record
+ * whose data holds `turnContinues: true`, written before the turn's `turn/end`. The next turn then answers what this
+ * one was sent. (A turn one of whose replies was cut by the token limit counts as cut to its end, whatever follows.)
+ * @param {{ type: string, data: any }[]} events  the turn's
+ * @returns {boolean}
+ */
+export const continues = (events) => events.some((event) => String(event.type).startsWith("plugin:littlewhale/") && event.data?.turnContinues === true);
+
+/**
  * A new ledger for one lead session.
  * @returns {{
  *   add: (send: Send) => void,
@@ -43,6 +52,8 @@ export function createSendLedger() {
   let open = null;
   /** Claims made while no turn was open, given to the next turn that starts. */
   let unplaced = [];
+  /** The events of the turns whose work goes on in the next one, which has not started yet, and what they were sent. */
+  let carried = null;
   /** Ended turns' events, by number, kept for sends acknowledged late. */
   const ended = new Map();
   /** @type {Send[]} */
@@ -87,9 +98,10 @@ export function createSendLedger() {
         return;
       }
       if (event?.type === "turn/start") {
-        open = { turn: data.turn, events: [event] };
-        for (const id of unplaced) claims.set(id, data.turn);
+        open = { turn: data.turn, events: [...(carried?.events ?? []), event] };
+        for (const id of [...unplaced, ...(carried?.ids ?? [])]) claims.set(id, data.turn);
         unplaced = [];
+        carried = null;
         return;
       }
       if (!open) return;
@@ -97,11 +109,22 @@ export function createSendLedger() {
       if (event.type !== "turn/end") return;
       const { turn, events } = open;
       open = null;
+      if (continues(events.slice(events.findLastIndex((item) => item.type === "turn/start")))) {
+        carried = { turn, events, ids: [...claims].filter(([, by]) => by === turn).map(([id]) => id) };
+        return;
+      }
       ended.set(turn, events);
       for (const old of [...ended.keys()].slice(0, Math.max(0, ended.size - KEPT_TURNS))) ended.delete(old);
       settleTurn(turn, events);
     },
     idle() {
+      // The turn that was to go on with the work never started, as when the user stopped it just then.
+      if (carried) {
+        const { turn, events } = carried;
+        carried = null;
+        ended.set(turn, events);
+        settleTurn(turn, events);
+      }
       // A message the lead received and no longer holds, which no turn claimed, was taken out of its queue.
       for (const send of [...sends]) {
         const id = send.messageId;

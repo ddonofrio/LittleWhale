@@ -90,6 +90,9 @@ function entryOf(event, results) {
       return { kind: "note", text: "Context compacted into a summary" };
     case "compaction/prune":
       return { kind: "note", text: "Old tool results pruned" };
+    case "plugin:littlewhale/smart-planner":
+      // What an agent's planner and the harness's rules did about it, in the words the engine wrote (Smart Planner).
+      return data.text ? { kind: "note", text: data.text } : null;
     default:
       return null;
   }

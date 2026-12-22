@@ -128,3 +128,35 @@ test("only the last turns are kept for late acknowledgements", () => {
   ledger.acknowledge(last, `m${KEPT_TURNS + 2}`);
   assert.equal(last.outcomes.length, 1);
 });
+
+const goesOn = { type: "plugin:littlewhale/a-feature", data: { turnContinues: true } };
+
+test("a turn whose work goes on in the next one is answered by that one, with the events of both", () => {
+  const ledger = createSendLedger();
+  const one = send();
+  ledger.add(one);
+  ledger.acknowledge(one, "m1");
+  ledger.event(spliced("next-turn", 0, 0, ["m1"]));
+  ledger.event(turnStart(1));
+  ledger.event(spliced("next-turn", 0, 1));
+  for (const event of [said("I will wri"), goesOn, turnEnd(1, "max-tokens")]) ledger.event(event);
+  assert.deepEqual(one.outcomes, []);
+  for (const event of [turnStart(2), said("Written."), turnEnd(2)]) ledger.event(event);
+  assert.equal(one.outcomes.length, 1);
+  assert.deepEqual(one.outcomes[0].events.filter((event) => event.type === "turn/end").map((event) => event.data.turn), [1, 2]);
+  ledger.idle();
+  assert.equal(one.outcomes.length, 1);
+});
+
+test("a turn whose work was to go on, but whose next turn never starts, answers once the lead is idle", () => {
+  const ledger = createSendLedger();
+  const one = send();
+  ledger.add(one);
+  ledger.acknowledge(one, "m1");
+  ledger.event(spliced("next-turn", 0, 0, ["m1"]));
+  ledger.event(turnStart(1));
+  ledger.event(spliced("next-turn", 0, 1));
+  for (const event of [goesOn, turnEnd(1, "max-tokens")]) ledger.event(event);
+  ledger.idle();
+  assert.equal(one.outcomes[0].kind, "turn");
+});

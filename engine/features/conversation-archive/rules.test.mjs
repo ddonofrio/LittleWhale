@@ -104,3 +104,12 @@ test("the transcript holds every message but prompts, with thoughts, calls, and 
   ]);
   assert.equal(text, '# Chat transcript (lead)\n\n## user\n\nHello.\n\n## assistant (thinking)\n\nthinking\n\n## assistant\n\nHi.\n\n## assistant called read\n\n{"path":"a"}\n\n## tool result (c1)\n\nfile text\n');
 });
+
+test("a turn can be cut shorter and name who speaks", () => {
+  const group = [assistant("Reading.", [["c1", "read", "a".repeat(50)]]), result("c1", "b".repeat(50))];
+  const text = renderTurn(group, { argsChars: 5, resultChars: 6, nameOf: (message) => (message.role === "assistant" ? "agent" : message.role) });
+  const [called, said, answered] = text.split("\n").filter((line) => /^(agent|tool)/.test(line));
+  assert.match(called, /^agent called read: a{5}(?!a)/);
+  assert.equal(said, "agent: Reading.");
+  assert.match(answered, /^tool result: b{6}(?!b)/);
+});

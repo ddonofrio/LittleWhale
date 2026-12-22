@@ -1,0 +1,19 @@
+{
+  "id": "task_cancel_request",
+  "name": "Task Cancel Request",
+  "summary": "Asks the agent's planner to drop its current task.",
+  "category": "planning",
+  "source": "engine/features/smart-planner/feature.mjs",
+  "availability": "Given by the harness to an agent with a Smart Planner.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/task-cancel-request.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "reason",
+      "type": "string",
+      "required": true,
+      "description": "What you found that shows it."
+    }
+  ]
+}

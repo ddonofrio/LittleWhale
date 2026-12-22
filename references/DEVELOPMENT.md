@@ -8,6 +8,8 @@ An entry LittleWhale carries always matches its workflow and its problem as the 
 
 So a change to a workflow's texts (its nodes or arrows, a harness's swarms, services, MCP servers or per-agent options, a swarm, an agent, a prompt text) or to a problem (its text, its starting files, how its set says it arrives, and for a moment of a board what happened on the board, the files of its commits included) that an entry depends on refreshes the entry or removes it, in the same change. A change to a harness's own options, such as a value an engine change adds, keeps it.
 
+A new per-agent option changes the print of what the model reads (`reading` in `record.json`) even where it is off and the model reads the same. Then the print alone is written again, once it is shown that without the new option it is still the recorded one.
+
 ## Refreshing an entry
 
 An entry is written by a training, scrubbed, in the home of the one who runs it; carrying it is a copy.

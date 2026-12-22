@@ -42,7 +42,7 @@ The list below is written by `npm run docs` from what each family declares (its 
 | [`memory/`](memory/README.md) | Shared memory | `memory_read`, `memory_write`, `memory_delete`, `read_context`, `write_context`, `read_compacted_context`, `write_compacted_context`, `reset_context`, `read_dialogue` |
 | [`notebooks/`](notebooks/README.md) | Notebooks | `notebook_read`, `notebook_edit`, `notebook_execute` |
 | [`office/`](office/README.md) | Office documents | `office_render`, `office_convert`, `office_recalculate` |
-| [`planning/`](planning/README.md) | Planning | `todo_write`, `read_plans`, `exit_plan_mode` |
+| [`planning/`](planning/README.md) | Planning | `todo_write`, `read_plans`, `exit_plan_mode`, `task_done`, `task_cancel_request`, `task_change_request`, `leave_pending` |
 | [`pull-requests/`](pull-requests/README.md) | Pull requests | `pull_request_start`, `pull_request_list`, `pull_request_read`, `pull_request_create` |
 | [`render/`](render/README.md) | Render | `present`, `chart`, `render_html` |
 | [`repos/`](repos/README.md) | Repositories | `repo_clone`, `repo_overview` |

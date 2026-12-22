@@ -870,6 +870,24 @@
       "goalRoundDelaySeconds": 5,
       "goalWaits": true
     },
+    "smart-planner": {
+      "smartPlanner": false,
+      "reviewEveryStepUntilPlanned": true,
+      "reviewAfterCalls": 10,
+      "reviewAfterMinutes": 10,
+      "longestUnreviewedCalls": 30,
+      "longestUnreviewedMinutes": 30,
+      "answersRefusedByRule": 1,
+      "answersWithoutWork": 3,
+      "callsBeforeSplit": 100,
+      "correctionsBeforeSplit": 3,
+      "plannerWindowTokens": 100000,
+      "plannerReplyTokens": 16000,
+      "plannerResultChars": 800,
+      "plannerThinking": true,
+      "plannerRetries": 3,
+      "plannerTimeoutMinutes": 30
+    },
     "mcp": {
       "mcpToolLoading": "eager",
       "mcpSearchSharePercent": 10,

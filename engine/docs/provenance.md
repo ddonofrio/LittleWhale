@@ -55,6 +55,7 @@ A tool kept as a project defines it stays under `tools/vendor/<project>`; a merg
 | **Planning** | `todo_write`, `ask_user_question`, `exit_plan_mode` | DeepSeek Harness | its plugins |
 | | `create_goal`, `get_goal`, `update_goal` | DeepSeek Harness | its goals |
 | | `read_plans` | LittleWhale | the engine |
+| | `task_done`, `task_cancel_request`, `task_change_request`, `leave_pending` | LittleWhale | the engine: the smart-planner feature gives them to an agent with a planner |
 | **Memory** | `memory_read`, `memory_write`, `memory_delete` | LittleWhale | the engine: the swarm's memory |
 | | `read_context`, `write_context`, `read_compacted_context`, `write_compacted_context`, `reset_context`, `read_dialogue` | LittleWhale | the engine |
 | **Schedule** | `schedule_create`, `schedule_edit`, `schedule_list`, `schedule_view` | DeepSeek Harness | its scheduler |
