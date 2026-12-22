@@ -1,7 +1,9 @@
-// What a `grep` result shows of a very long line, as plain functions: the text around its matches, within the budget
-// one line has, instead of the line's start, where the match may not be. A data file written on one line is the usual
-// case. The positions come from ripgrep itself (`positionArgs`, `positionsOf`), since a JavaScript regular expression
-// does not read every pattern as ripgrep does. It runs no process: plugin.mjs does, and gives the tool the lines.
+// What a `grep` or a `read` result shows of a very long line, as plain functions. A data file written on one line is
+// the usual case. Of a line `grep` matched: the text around its matches, within the budget one line has, instead of the
+// line's start, where the match may not be. The positions come from ripgrep itself (`positionArgs`, `positionsOf`),
+// since a JavaScript regular expression does not read every pattern as ripgrep does. Of a line `read` cut: its
+// beginning, how long the line is, and that `grep` shows the rest. It runs no process and opens no file: plugin.mjs
+// does, and gives the tool the lines.
 
 /**
  * The bytes a line may take in a grep result: `tool-fs-search`'s default `grepMaxLineBytes`, past which it keeps the
@@ -105,4 +107,69 @@ export function excerptOf(line, matches) {
     : `the text around its ${count === 1 ? "match" : `${count} matches`}`;
   const text = pieces.map(({ from, to }) => bytes.toString("utf8", from, to)).join(` ${CUT} `);
   return `[a line of ${line.length} characters, cut to ${around}] ${pieces[0].from > 0 ? `${CUT} ` : ""}${text}${pieces.at(-1).to < bytes.length ? ` ${CUT}` : ""}`;
+}
+
+/** The characters `read` returns of one line: `tool-fs`'s default `readMaxLineLength`. */
+export const READ_LINE_CHARS = 2000;
+
+/** What `tool-fs` puts after the beginning of a line it cut. */
+const READ_CUT = `... (line truncated to ${READ_LINE_CHARS} chars)`;
+
+/**
+ * Whether a line of a read result is one the tool cut. A line of the file that ends with the same words is not taken
+ * for one: at this length the tool would have cut it too.
+ * @param {string} text
+ * @returns {boolean}
+ */
+export const isCutByRead = (text) => text.length === READ_LINE_CHARS + READ_CUT.length && text.endsWith(READ_CUT);
+
+/**
+ * How long some lines of a text are, in characters, without their line ends. It stops at the last of them.
+ * @param {AsyncIterable<string> | Iterable<string>} chunks  the text, in order
+ * @param {number[]} numbers  the lines, from 1; one at least
+ * @returns {Promise<Map<number, number>>}  by line number; a line the text does not have is left out
+ */
+export async function lengthsOf(chunks, numbers) {
+  const wanted = new Set(numbers);
+  const last = Math.max(...numbers);
+  const lengths = new Map();
+  let number = 1;
+  let length = 0;
+  let final = "";
+  const add = (chunk, from, to) => {
+    if (to <= from) return;
+    length += to - from;
+    final = chunk[to - 1];
+  };
+  const close = () => {
+    if (wanted.has(number)) lengths.set(number, final === "\r" ? length - 1 : length);
+    number += 1;
+    length = 0;
+    final = "";
+  };
+  for await (const chunk of chunks) {
+    let from = 0;
+    for (let at = chunk.indexOf("\n"); at !== -1; at = chunk.indexOf("\n", from)) {
+      add(chunk, from, at);
+      close();
+      if (number > last) return lengths;
+      from = at + 1;
+    }
+    add(chunk, from, chunk.length);
+  }
+  if (length) close();
+  return lengths;
+}
+
+/**
+ * What a read result shows of a line the tool cut: its beginning, then how long the line is and, for an agent that
+ * has `grep`, how to see the rest of it.
+ * @param {string} text  the line as the tool gave it (`isCutByRead`)
+ * @param {number} length  the whole line's length in characters
+ * @param {boolean} grep  whether the agent has `grep`
+ * @returns {string}
+ */
+export function beginningOf(text, length, grep) {
+  const how = grep ? "; grep with a pattern shows the text around each match in it" : "";
+  return `${text.slice(0, READ_LINE_CHARS)} ${CUT} [the first ${READ_LINE_CHARS} of this line's ${length} characters${how}]`;
 }

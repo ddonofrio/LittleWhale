@@ -4,26 +4,35 @@ import { problemsOfFamily } from "../../definition/options.mjs";
 import files, { PLUGIN } from "./family.mjs";
 import askUser from "../ask-user/family.mjs";
 
+/** The family's rows for an agent with these tools, alone in its harness. */
+const compile = (tools) => files.compile({ definition: { agents: [{ id: "lead", tools }] }, tools });
+
 test("the files and ask-user families are sound declarations", () => {
   assert.deepEqual(problemsOfFamily(files), []);
   assert.deepEqual(problemsOfFamily(askUser), []);
 });
 
 test("an agent's file tools mount tool-fs with only those tools on", () => {
-  const out = files.compile({ tools: ["read", "write"] });
+  const out = compile(["read", "write"]);
   assert.deepEqual(out.preset, [{ id: "tool-fs", name: "@deepseek-ai/dsh-tool-fs", config: { read: true, readImage: false, write: true, edit: false, applyPatch: false } }]);
   assert.deepEqual(out.surface, { read: { from: "read" }, write: { from: "write" } });
 });
 
 test("glob or grep mounts tool-fs-search, and no tool-fs when no fs tool is asked for", () => {
-  const out = files.compile({ tools: ["grep"] });
+  const out = compile(["grep"]);
   assert.deepEqual(out.preset, [{ id: "tool-fs-search", name: "@deepseek-ai/dsh-tool-fs-search", config: { sampleOverCapGlobResults: false } }]);
 });
 
-test("glob or grep mounts the root plugin that keeps a listing to the project and answers a search with no file to search", () => {
-  assert.deepEqual(files.compile({ tools: ["grep"] }).root, [{ id: "littlewhale-files", name: PLUGIN }]);
-  assert.deepEqual(files.compile({ tools: ["glob"] }).root, [{ id: "littlewhale-files", name: PLUGIN }]);
-  assert.equal(files.compile({ tools: ["read", "write"] }).root, undefined);
+test("read, glob, or grep mounts the root plugin, and the other file tools do not", () => {
+  for (const tool of ["read", "glob", "grep"]) assert.deepEqual(compile([tool]).root?.map((row) => [row.id, row.name]), [["littlewhale-files", PLUGIN]]);
+  assert.equal(compile(["write", "edit"]).root, undefined);
+});
+
+test("the root plugin's row names every agent that has grep, and is the same whichever agent gives it", () => {
+  const definition = { agents: [{ id: "scout", tools: ["read", "grep"] }, { id: "writer", tools: ["read", "write"] }] };
+  const rows = definition.agents.map(({ tools }) => files.compile({ definition, tools }).root);
+  assert.deepEqual(rows[0], [{ id: "littlewhale-files", name: PLUGIN, config: { withGrep: ["lw-scout"] } }]);
+  assert.deepEqual(rows[1], rows[0]);
 });
 
 test("ask_user_question needs a client that answers questions", () => {

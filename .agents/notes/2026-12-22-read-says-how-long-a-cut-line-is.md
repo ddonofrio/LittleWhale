@@ -1,0 +1,7 @@
+# `read` says how long a line it cut is, and how to see the rest
+
+DeepSeek Harness's `read` keeps the first 2,000 characters of a line and ended a longer one with `... (line truncated to 2000 chars)`. In three long runs of Mini Coder this was the largest single waste: the agents went round data files written on one line, since nothing told them how much was missing or that `offset`, which counts lines, could not reach it.
+
+The [files family](../../engine/tools/files/README.md)'s root plugin now puts in the place of that note how long the line is, that what is shown is its beginning, and that `grep` with a pattern shows the text around each match in it, which `grep` does [since the same day](2026-12-22-grep-shows-the-match-in-a-long-line.md). An agent without `grep` is told only the length. The plugin changes the value the tool returned, so the vendored tool is untouched and every harness has it with no option. The length comes from reading the file once more through the same file service, only when a line was cut.
+
+`read` was not given a way to return a later part of a line. `offset` and `limit` count lines, and giving them a second meaning on some files would mislead. A new parameter would have to be added to a vendored tool's schema, its validation, and its description, for every agent and every request, to serve a rare file; and a place counted in characters is seldom what a model knows, while a pattern is.

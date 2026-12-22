@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { excerptOf, isLong, MAX_LINE_BYTES, positionArgs, positionsOf } from "./long-lines.mjs";
+import { beginningOf, excerptOf, isCutByRead, isLong, lengthsOf, MAX_LINE_BYTES, positionArgs, positionsOf, READ_LINE_CHARS } from "./long-lines.mjs";
 
 /** A long line with words at places, and those places as matches. */
 function lineWith(length, words, filler = ".") {
@@ -65,4 +65,41 @@ test("positions are read from ripgrep's records, by line", () => {
   const record = (line_number, submatches) => JSON.stringify({ type: "match", data: { line_number, submatches } });
   const output = `${JSON.stringify({ type: "begin", data: {} })}\n${record(2, [{ match: { text: "a" }, start: 3, end: 4 }])}\n${JSON.stringify({ type: "summary", data: {} })}\n`;
   assert.deepEqual([...positionsOf(output)], [[2, [{ start: 3, end: 4 }]]]);
+});
+
+/** A line as `read` gives it when it cut it. */
+const cutLine = (start) => `${start}... (line truncated to 2000 chars)`;
+
+test("a line read cut is known by its length and its ending, and a line of the file with the same ending is not", () => {
+  assert.equal(isCutByRead(cutLine("x".repeat(READ_LINE_CHARS))), true);
+  assert.equal(isCutByRead("x".repeat(READ_LINE_CHARS)), false);
+  assert.equal(isCutByRead(cutLine("a log that says")), false);
+});
+
+test("a cut line shows its beginning, how long it is, and that grep shows the text around a match in it", () => {
+  const start = "x".repeat(READ_LINE_CHARS);
+  assert.equal(beginningOf(cutLine(start), 812_345, true), `${start} [...] [the first 2000 of this line's 812345 characters; grep with a pattern shows the text around each match in it]`);
+});
+
+test("a cut line does not name grep to an agent that lacks it", () => {
+  const start = "x".repeat(READ_LINE_CHARS);
+  assert.equal(beginningOf(cutLine(start), 812_345, false), `${start} [...] [the first 2000 of this line's 812345 characters]`);
+});
+
+test("the lengths of lines are counted across chunks, without their line ends", async () => {
+  const chunks = ["ab", "c\r", "\n", "\nlong", "er\nlast"];
+  assert.deepEqual([...(await lengthsOf(chunks, [1, 2, 3, 4]))], [[1, 3], [2, 0], [3, 6], [4, 4]]);
+});
+
+test("counting stops at the last line asked for, and a line the text does not have is left out", async () => {
+  let taken = 0;
+  function* chunks() {
+    for (const chunk of ["one\n", "two\n", "three\n"]) {
+      taken += 1;
+      yield chunk;
+    }
+  }
+  assert.deepEqual([...(await lengthsOf(chunks(), [1]))], [[1, 3]]);
+  assert.equal(taken, 1);
+  assert.deepEqual([...(await lengthsOf(["one\n"], [1, 2]))], [[1, 3]]);
 });

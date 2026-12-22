@@ -1,4 +1,4 @@
-// The files family's Cordis plugin, at the root of a node, mounted when an agent has `glob` or `grep`. When a glob
+// The files family's Cordis plugin, at the root of a node, mounted when an agent has `read`, `glob` or `grep`. When a glob
 // call listed paths in a `.littlewhale` folder (listing.mjs), it hands the tool its listing without them
 // (`tools/execute`), and the tool orders, caps and words that listing as its own. When a grep call found
 // nothing (search.mjs `foundNothing`), it asks DeepSeek Harness's packaged ripgrep, by its exit status, whether the
@@ -7,24 +7,30 @@
 // was there to search (`tools/post-execute`). A failure whose listing finds files, or cannot list (a path that does
 // not exist), stays as the tool gave it. When a grep call matched a line longer than the tool shows (long-lines.mjs), it
 // asks that ripgrep where in the line the matches are, and hands the tool the text around them in place of the line.
+// When a read call cut such a line, it asks the file service how long the line is, and hands the tool the line's
+// beginning with that length and, for an agent that has it, the way on with `grep`.
 // It does not touch the tools themselves or any other tool.
 import { spawn } from "node:child_process";
 import { importDsh } from "../../runtime/dsh.mjs";
+import { presetOf } from "../../features/provider-connections/agent-models.mjs";
 import { withoutEngineFolder } from "./listing.mjs";
-import { excerptOf, isLong, positionArgs, positionsOf } from "./long-lines.mjs";
+import { beginningOf, excerptOf, isCutByRead, isLong, lengthsOf, positionArgs, positionsOf, READ_LINE_CHARS } from "./long-lines.mjs";
 import { foundNothing, listingArgs, NO_FILE_STATUS, noFileText } from "./search.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-files";
 
-/** The tool pipeline's hooks. */
-export const inject = ["tools"];
+/** The tool pipeline's hooks, and the presets, to know whose call it is. */
+export const inject = ["tools", "agentPresets"];
 
 /** The tool whose search with no file to search this plugin answers for. */
 const TOOL = "grep";
 
 /** The tool whose listing this plugin keeps to the project's files. */
 const LISTING = "glob";
+
+/** The tool whose cut lines this plugin explains. */
+const READ = "read";
 
 /**
  * Whether ripgrep lists no file for these arguments: true when it exits with NO_FILE_STATUS. It stops at the first
@@ -70,8 +76,9 @@ function matchesIn(rg, pattern, lines, signal) {
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
+ * @param {{ withGrep: string[] }} config  the presets of the agents that have `grep`
  */
-export async function apply(ctx) {
+export async function apply(ctx, config) {
   const { resolveRgPath } = await importDsh("util/ripgrep/lib/index.js");
   /** The calls whose result is the no-file sentence, from `tools/execute` to `tools/post-execute`. */
   const noFile = new WeakSet();
@@ -108,6 +115,28 @@ export async function apply(ctx) {
     const excerpts = new Map(long.flatMap((match, index) => (found.get(index + 1)?.length ? [[match, excerptOf(match.line, found.get(index + 1))]] : [])));
     if (!excerpts.size) return result;
     const value = { ...result.value, matches: matches.map((match) => (excerpts.has(match) ? { ...match, line: excerpts.get(match) } : match)) };
+    return { isError: false, value, content: [], ...(result.additionalContexts ? { additionalContexts: result.additionalContexts } : {}) };
+  });
+
+  // A line `read` cut says how long it is and how to see the rest of it. The length is the file's, looked up once more
+  // through the same file service; when it cannot be told (the file is gone or changed), the line stays as the tool
+  // gave it, and so does the result of a call a program makes.
+  ctx.on("tools/execute", async (exec, next) => {
+    const result = await next();
+    const lines = exec.name === READ && !result.isError && exec.parent === undefined ? result.value?.lines : undefined;
+    if (!Array.isArray(lines) || exec.signal.aborted) return result;
+    const cut = lines.filter((line) => isCutByRead(line.text)).map((line) => line.number);
+    const fs = cut.length ? ctx.get("fs") : undefined;
+    if (!fs) return result;
+    let lengths;
+    try {
+      lengths = await lengthsOf(await fs.streamText(await fs.resolve(result.value.path, { signal: exec.signal }), exec.signal), cut);
+    } catch {
+      return result;
+    }
+    const grep = exec.agent !== undefined && config.withGrep.includes(presetOf(ctx, exec.agent));
+    const explained = (line) => (isCutByRead(line.text) && lengths.get(line.number) > READ_LINE_CHARS ? { ...line, text: beginningOf(line.text, lengths.get(line.number), grep) } : line);
+    const value = { ...result.value, lines: lines.map(explained) };
     return { isError: false, value, content: [], ...(result.additionalContexts ? { additionalContexts: result.additionalContexts } : {}) };
   });
 

@@ -39,6 +39,35 @@ test("a read returns the file's lines", async (t) => {
   assert.match(result.text, /second line/);
 });
 
+/**
+ * Read a file of one line of 50,000 characters, between two short ones, and return the result's text.
+ * @param {import("node:test").TestContext} t
+ * @param {string[]} tools  the agent's
+ */
+async function readLongLine(t, tools) {
+  const long = "0123456789".repeat(5000);
+  const h = await harness(t, { agents: [{ tools }], files: { "data.json": `first\n${long}\nlast\n` }, script: [call("read", { file_path: "data.json" }), say("Read.")] });
+  await h.send("Read the data.");
+  const result = h.lastToolResult();
+  assert.equal(result.error, false, result.text);
+  assert.match(result.text, /^1: first$/m);
+  assert.match(result.text, /^3: last$/m);
+  assert.doesNotMatch(result.text, /line truncated/);
+  return { line: /^2: (.*)$/m.exec(result.text)[1], start: long.slice(0, 2000) };
+}
+
+test("a read of a very long line shows its beginning, how long it is, and that grep shows the text around a match", async (t) => {
+  covers(t, "tool.read:long-line");
+  const { line, start } = await readLongLine(t, ["read", "grep"]);
+  assert.equal(line, `${start} [...] [the first 2000 of this line's 50000 characters; grep with a pattern shows the text around each match in it]`);
+});
+
+test("a read of a very long line does not name grep to an agent that lacks it", async (t) => {
+  covers(t, "tool.read:long-line");
+  const { line, start } = await readLongLine(t, ["read", "glob"]);
+  assert.equal(line, `${start} [...] [the first 2000 of this line's 50000 characters]`);
+});
+
 test("a read of a missing file is reported as an error", async (t) => {
   covers(t, "tool.read:failure");
   const h = await harness(t, { agents: [{ tools: ["read"] }], script: [call("read", { file_path: "missing.txt" }), say("It is missing.")] });
