@@ -82,7 +82,8 @@ test("letting an answer through asks once to settle the open tasks, unless the a
 
 test("what ends a review carries what it says", () => {
   assert.deepEqual(did("send_back", { message: "Two is missing." }).end, { how: "back", message: "Two is missing." });
-  assert.deepEqual(did("split_work", { why: "large", parts: ["a", " ", "b"] }).end, { how: "split", why: "large", parts: ["a", "b"] });
+  assert.deepEqual(did("split_work", { why: "large", parts: ["a", " ", "b"] }).end, { how: "split", why: "large", done: "", parts: ["a", "b"] });
+  assert.equal(did("split_work", { why: "large", done: ["Dug.", "Walls in a.txt."], parts: ["b"] }).end.done, "Dug.\nWalls in a.txt.", "a list of what is done is lines");
   assert.deepEqual(did("give_back", { done: " Half. ", parts: ["a", "b"] }).end, { how: "returned", parts: ["a", "b"], done: "Half." });
   assert.equal(did("give_back", { done: "" }).ok, false, "work that goes back needs its parts");
   assert.deepEqual(did("refuse", { why: "no" }).end, { how: "refused", why: "no" });

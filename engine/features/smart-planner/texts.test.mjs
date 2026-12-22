@@ -171,11 +171,11 @@ test("a planner reads how often its agent's context was compacted, and at how ma
 
 test("the parent of an agent stopped for its compactions reads why, what was finished, and what is left", () => {
   const node = compactedTimes(3, TASKS, { op: "mark", task: 1, status: "done", outcome: "made" }).agents.a;
-  assert.equal(splitText(node, { parts: ["North", "South"], done: "Half of two\nis in two.txt.", compacted: true }), [
+  assert.equal(splitText(node, { parts: ["North", "South"], done: "- One is in one.txt.\n2. Half of two is in two.txt.\n", compacted: true }), [
     '<task id="coder-1" state="stopped">',
     "This work was too much for one subagent: its context was compacted 3 times and it could not finish, so it was stopped.",
     "Finished before that:",
-    "- One (made)",
+    "- One is in one.txt.",
     "- Half of two is in two.txt.",
     "Launch what is left again, split: a fresh subagent for each part.",
     "- North",
@@ -183,6 +183,23 @@ test("the parent of an agent stopped for its compactions reads why, what was fin
     "</task>",
   ].join("\n"));
   assert.match(splitText(node, { parts: ["Two"], compacted: true }), /\nWhat is left is still one piece\. Launch it again divided into smaller ones, a fresh subagent for each:\n- Two\n<\/task>$/);
+  assert.match(splitText(node, { parts: ["Two"], compacted: true }), /\nFinished before that:\n- One \(made\)\n/, "the plan's, when the planner says nothing");
+});
+
+test("what is left that no planner divided says where it is from, that it may be out of date, and that it is to be divided", () => {
+  const node = compactedTimes(3, TASKS).agents.a;
+  const text = (undivided, parts) => splitText(node, { parts, undivided, compacted: true });
+  assert.match(text("plan", ["One", "Two"]), /\nWhat is left was not divided\. This is its plan as it was last written, which may be out of date: some of it may be done already\. Launch what is really left again divided into small pieces, a fresh subagent for each:\n- One\n- Two\n<\/task>$/);
+  assert.match(text("request", ["Go."]), /This is what it was asked, which may be out of date: [^\n]*:\n- Go\.\n<\/task>$/);
+});
+
+test("a planner that gives work back is told that the plan is older than the chat, and what a part has to say alone", () => {
+  const job = systemText("return", { name: "coder-1", parent: "the lead", tools: [], place: "" });
+  assert.match(job, /The plan, when there is one, was written at an earlier look, and the agent has worked since\./);
+  assert.match(job, /What the chat shows done is done, whatever the plan says of it\./);
+  assert.match(job, /A part is all that a fresh agent knows of this work\./);
+  assert.deepEqual(TOOLS.split_work.properties.parts, TOOLS.give_back.properties.parts);
+  assert.deepEqual(TOOLS.split_work.properties.done, TOOLS.give_back.properties.done);
 });
 
 test("a review's line says why it ran, what it decided, what it read, and what it cost", () => {

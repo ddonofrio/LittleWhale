@@ -44,7 +44,7 @@ Only `compactionsBeforeReturn` ends an agent that is at work, and never the lead
 | The agent's final answer, once the rules let it get that far | May it deliver? | `mark_task`, `add_tasks`, `let_through`, `send_back`, `split_work` |
 | `task_cancel_request`, `task_change_request` | May the task be dropped, or changed? | `accept` or `accept_change`, `refuse` |
 | After every compaction of an agent whose planner has started | What it needs to go on | `orient`, `split_work` (an agent whose compactions are counted only) |
-| The compaction at which an agent's work goes back, when its plan has fewer than two open tasks | What is done, and what is left, divided | `give_back` |
+| The compaction at which an agent's work goes back | What is done by now, and what is left, divided | `give_back` |
 
 It is not called when `task_done` or `leave_pending` is.
 
@@ -126,12 +126,12 @@ An agent keeps its context small, so work that turns out larger than one agent g
 - **The agent's planner** reads in the tool's answer what stayed and what went back, and sees the latter in the plan at every later review as no longer this agent's. A task that went back stays gone, also when room opens: written again under its title it is not taken. Other new tasks are, up to the number.
 - **The parent's planner** reads what came back in the parent's chat, whole, as it does [the answer](#what-it-reads-of-a-launched-agent) before it.
 
-**`split_work`.** A subagent whose planner calls it is stopped, and its parent reads, in place of an answer, what was finished and the parts to launch again to fresh subagents.
+**`split_work`.** A subagent whose planner calls it is stopped, and its parent reads, in place of an answer, what was finished and the parts to launch again to fresh subagents. The planner writes both in the call, from the chat as it stands: what it says is done is given in place of the plan's finished tasks, which are given only when it says nothing. Each part is all that a fresh agent knows of the work, so it names the place, the files, and its result.
 
 **Too many compactions.** Only an agent that is lost or has too much on its hands fills its context again and again. The compactions of each launched agent are counted over its whole life, whatever it delivers meanwhile, in the plan tree, so a restart keeps the count. Several before one step of the agent count as one.
 
 - **Before the number of `compactionsBeforeReturn`**, the agent reads after each one how many there were, that the work is very big for one agent, and that it may give it back: answer with what it did, ask for the rest to be split, and leave that with `leave_pending`. It comes after its planner's orientation, or alone when its planner has not started. The planner reads the count, and the number, at every review from then on, and right after a compaction it may call `split_work` in place of `orient`.
-- **At that number** the agent is stopped as by `split_work`, and its parent reads why, what was finished, and what is left. With two open tasks or more in the plan, those are the parts, and no model is asked. With fewer, nothing is divided yet, so the planner is asked with `give_back`, in the one request that the orientation would have taken: it says what is done and divides the rest. When that fails, the parent reads the one task, or the agent's brief, and that it has to be divided.
+- **At that number** the agent is stopped as by `split_work`, and its parent reads why, what was finished, and what is left. The plan is as old as its last review, and the agent has worked since, so its planner is always asked, with `give_back`, in the one request that the orientation would have taken: from the plan and the chat it says what is done by now and divides the rest, as `split_work` does. When that fails, the parent reads the plan's finished and open tasks, or without a plan the agent's brief, and that they may be out of date and still have to be divided.
 
 A command the agent left running goes on in both cases, and its parent is told of it ([long-commands](../long-commands/README.md)).
 

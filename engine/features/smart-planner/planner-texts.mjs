@@ -76,7 +76,12 @@ The agent's context was just cleared to make room: it no longer remembers its ch
 /** The job of the review of an agent whose context was compacted so often that its work goes back. */
 const RETURN = `# Your job now: divide what is left
 
-The work was too much for one agent's context. The agent stops here, and its work goes back to {{parent}}, to be given to several fresh agents. Call give_back with what is done and with what is left, divided. Take it from the chat below; add nothing that is not there.`;
+The work was too much for one agent's context. The agent stops here, and its work goes back to {{parent}}, to be given to several fresh agents. Call give_back with what is done and with what is left, divided.
+
+- **How things stand now.** The plan, when there is one, was written at an earlier look, and the agent has worked since. Its open tasks are what you start from; the chat says how much of them is done. What the chat shows done is done, whatever the plan says of it.
+- **Parts that stand alone.** A part is all that a fresh agent knows of this work. It starts from nothing, and "you" in a part is that new agent. So the part names the place, the files, and what was found out that it needs, and says what its result is.
+
+Take it from the chat below; add nothing that is not there.`;
 
 const JOBS = { step: STEP, delivery: DELIVERY, cancel: CANCEL, change: CHANGE, compaction: COMPACTION, return: RETURN };
 
@@ -265,6 +270,13 @@ const FINISHED = {
   description: "What the agent has finished that its plan does not show yet. An empty list when there is nothing.",
   items: { type: "object", properties: { title: string("What was done, in a few words, starting with a verb."), outcome: string("In one line, what came out of it.") }, required: ["title", "outcome"] },
 };
+/** What work that goes back holds. Whoever launched the agent reads it in place of the plan's finished tasks. */
+const DONE = string("Everything the agent has finished, changed, and found out by now, and where it is, a line for each: what its plan shows as done, and what its chat shows since. Leave it empty when there is nothing.");
+const PARTS = {
+  type: "array",
+  items: { type: "string" },
+  description: "What is left now, as small pieces of work, each one for a separate agent that knows nothing of this chat. A part says where the work is, which files it is about, what is known that it needs, and what its result is.",
+};
 const TASK_NUMBER = { type: "integer", description: "The task's number in the plan." };
 
 /** A planner's tools by name, each with the schema it is offered with. */
@@ -307,11 +319,11 @@ export const TOOLS = {
   },
   split_work: {
     description: "Stop this agent because its work is too much for one agent. Whoever launched it is told to launch the parts to fresh agents.",
-    properties: { why: string("In one sentence, what made it too much."), parts: { type: "array", items: { type: "string" }, description: "What is left, as small pieces of work, each one for a separate agent that knows nothing of this chat." } },
+    properties: { why: string("In one sentence, what made it too much."), done: DONE, parts: PARTS },
   },
   give_back: {
     description: "Give the agent's work back to whoever launched it, who launches the parts to fresh agents.",
-    properties: { done: string("What the agent finished, changed, and found out, and where it is. Leave it empty when there is nothing."), parts: { type: "array", items: { type: "string" }, description: "What is left, as small pieces of work, each one for a separate agent that knows nothing of this chat." } },
+    properties: { done: DONE, parts: PARTS },
   },
   let_through: { description: "Let the agent's answer go to whoever gave it the work.", properties: {} },
   send_back: {

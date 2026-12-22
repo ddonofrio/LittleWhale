@@ -135,24 +135,29 @@ export function leftText(node, { reviewed = true, open = [] } = {}) {
 /** An answer with what is left after it. */
 export const withLeft = (text, left) => (left ? `${text.trimEnd()}\n\n${left}` : text);
 
+/** Before what is left of an agent whose planner could not say it: the open tasks of its plan, or what it was asked. */
+const UNDIVIDED = Object.fromEntries(Object.entries({ plan: "its plan as it was last written", request: "what it was asked" }).map(([from, what]) => [from, `What is left was not divided. This is ${what}, which may be out of date: some of it may be done already. Launch what is really left again divided into small pieces, a fresh subagent for each:`]));
+
 /**
  * The result a parent reads in place of the answer of a subagent whose work is too much for one: its planner stopped
  * it, or its context was compacted too often.
  * @param {import("./tree.mjs").PlanNode} node
- * @param {{ why?: string, parts: string[], done?: string, compacted?: boolean }} input  `why`: its planner's reason;
- *   `done`: what is there beyond the plan's done tasks; `compacted`: that the compactions ended it
+ * @param {{ why?: string, parts: string[], done?: string, compacted?: boolean, undivided?: "plan" | "request" | null }} input
+ *   `why`: its planner's reason; `done`: all that is done, as its planner says it at this moment, a line for each, in
+ *   place of the plan's done tasks, which are given when it says nothing; `compacted`: that the compactions ended it;
+ *   `undivided`: that its planner failed, so `parts` are the open tasks of its plan, or what it was asked
  */
-export function splitText(node, { why, parts, done: more = "", compacted = false }) {
+export function splitText(node, { why, parts, done: said = "", compacted = false, undivided = null }) {
   // What went back before is part of what is left, and is given with it.
   const own = leftText({ ...node, tasks: [], pending: leftItems(node) });
-  const done = node.tasks.filter((task) => task.status === "done").map((task) => `- ${task.title}${task.outcome ? ` (${task.outcome})` : ""}`);
-  if (more) done.push(`- ${more.replace(/\s+/g, " ").trim()}`);
+  const now = said.split("\n").map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim()).filter(Boolean);
+  const done = (now.length ? now : node.tasks.filter((task) => task.status === "done").map((task) => `${task.title}${task.outcome ? ` (${task.outcome})` : ""}`)).map((line) => `- ${line}`);
   const left = [...parts, ...returnedTasks(node).map((item) => item.text)];
   return [
     `<task id="${node.name}" state="stopped">`,
     compacted ? `This work was too much for one subagent: its context was compacted ${timesText(node.compactions)} and it could not finish, so it was stopped.` : `This work was too much for one subagent, so its planner stopped it. ${why}`,
     ...(done.length ? ["Finished before that:", ...done] : ["Nothing of it was reported finished; some may be there already."]),
-    left.length > 1 || !compacted ? "Launch what is left again, split: a fresh subagent for each part." : "What is left is still one piece. Launch it again divided into smaller ones, a fresh subagent for each:",
+    undivided ? UNDIVIDED[undivided] : left.length > 1 || !compacted ? "Launch what is left again, split: a fresh subagent for each part." : "What is left is still one piece. Launch it again divided into smaller ones, a fresh subagent for each:",
     ...left.map((part) => `- ${part}`),
     ...(own ? [own] : []),
     "</task>",
@@ -174,7 +179,7 @@ function decisionText({ tool, args }) {
     case "mark_task": return `task ${args.task} ${args.status}: ${short(args.outcome)}${dropped(args)}`;
     case "message_agent": return `${{ help: "helped", ask: "asked", firm: "told" }[args.kind]} the agent: ${short(args.line)}`;
     case "finish_review": return `${args.after_minutes ? `looks again after ${count(Number(args.after_minutes), "minute")}` : "looks again when it is due"}${args.note ? `; note: ${short(args.note)}` : ""}`;
-    case "split_work": return `stopped the agent, to be split into ${count(args.parts.length, "part")}: ${short(args.why)}`;
+    case "split_work": return `stopped the agent, to be split into ${count(args.parts.length, "part")}: ${short(args.why)}${args.done ? `; done: ${short(args.done)}` : ""}`;
     case "give_back": return `gave its work back in ${count(args.parts.length, "part")}${args.done ? `; done: ${short(args.done)}` : ""}`;
     case "let_through": return "let the answer through";
     case "send_back": return `sent the agent back: ${short(args.message)}`;

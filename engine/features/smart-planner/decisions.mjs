@@ -40,6 +40,9 @@ const listArg = (args, name) => {
 /** The parts work is divided into. */
 const partsArg = (args) => listArg(args, "parts").map((part) => (typeof part === "string" ? part.trim() : JSON.stringify(part))).filter(Boolean);
 
+/** What is done, a line for each thing: a text, or a list of them. */
+const doneArg = (args) => (asList(args?.done)?.map((item) => (typeof item === "string" ? item.trim() : JSON.stringify(item))).join("\n") ?? optionalText(args, "done"));
+
 /** Tasks as the plan takes them: a bare text is a task's title. */
 const tasksArg = (args) => {
   const tasks = listArg(args, "tasks")
@@ -205,11 +208,12 @@ const ACT = {
     return { ops: note ? [{ op: "note", text: note }] : [], end: { how: "finished", minutes: wholeArg(args, "after_minutes") }, answer: "Done." };
   },
   split_work(_node, args) {
-    return { end: { how: "split", why: textArg(args, "why"), parts: partsArg(args) }, answer: "Done." };
+    const [why, done, parts] = [textArg(args, "why"), doneArg(args), partsArg(args)];
+    return { end: { how: "split", why, done, parts }, args: { why, done, parts }, answer: "Done." };
   },
   give_back(_node, args) {
     const parts = partsArg(args);
-    const done = optionalText(args, "done");
+    const done = doneArg(args);
     return { end: { how: "returned", parts, done }, args: { done, parts }, answer: "Done." };
   },
   let_through(node, _args, review) {

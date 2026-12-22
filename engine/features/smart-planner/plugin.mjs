@@ -469,19 +469,20 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * End an agent whose context was compacted too often: its parent reads what is done, and what is left as parts. Those
-   * are the open tasks of its plan. When it has fewer than two, that divides nothing, so its planner is asked, in the
-   * request the orientation would have taken; when that fails they are what there is: the one task, or its brief.
+   * End an agent whose context was compacted too often: its parent reads what is done, and what is left as parts. Its
+   * planner says both from the chat as it stands, in the request the orientation would have taken: the plan is as old as
+   * its last review. When that fails they are what there is: the open tasks of the plan, or without one its brief.
    */
   async function giveBack(agent, entering, signal) {
     const memory = memoryOf(agent);
     const node = nodeOf(agent);
     // Before its planner has started, tasks still open are of earlier work.
     const open = memory.planned ? openTasks(node).map(taskOf) : [];
-    const { end } = open.length > 1 ? { end: null } : await reviewOf(agent, { kind: "return", why: "return", happened: returnHappened(node.compactions), entering, signal });
+    const { end } = await reviewOf(agent, { kind: "return", why: "return", happened: returnHappened(node.compactions), entering, signal });
     Object.assign(memory, { compacted: false, unwarned: false });
-    const left = open.length ? open : [requestsText(node.requests, REQUEST_CHARS)];
-    split(agent, { parts: end?.parts.length ? end.parts : left, done: end?.done ?? "", compacted: true });
+    if (end?.parts.length) split(agent, { parts: end.parts, done: end.done, compacted: true });
+    else if (open.length) split(agent, { parts: open, undivided: "plan", compacted: true });
+    else split(agent, { parts: [requestsText(node.requests, REQUEST_CHARS)], undivided: "request", compacted: true });
   }
 
   /** What an agent is told before it goes on, with the warning of a compaction after it. */

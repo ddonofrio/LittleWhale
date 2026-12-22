@@ -48,7 +48,7 @@ function linesOf({ tool, args }, told) {
     case "finish_review": return [args.after_minutes ? `Looks again after ${count(Number(args.after_minutes), "minute")}` : "", args.note ? `Note to itself: ${args.note}` : ""].filter(Boolean);
     case "split_work": {
       const parts = listOf(args.parts);
-      return [`Stopped the agent, to be split into ${count(parts.length, "part")}: ${args.why}`, ...parts.map((part, index) => `Part ${index + 1}: ${typeof part === "string" ? part : JSON.stringify(part)}`)];
+      return [`Stopped the agent, to be split into ${count(parts.length, "part")}: ${args.why}`, ...(args.done ? [`Done: ${args.done}`] : []), ...parts.map((part, index) => `Part ${index + 1}: ${typeof part === "string" ? part : JSON.stringify(part)}`)];
     }
     case "give_back": {
       const parts = listOf(args.parts);
