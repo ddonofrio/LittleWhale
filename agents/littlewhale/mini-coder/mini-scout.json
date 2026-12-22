@@ -1,8 +1,8 @@
 {
   "id": "1e0a0111-0000-4000-8000-000000000002",
   "name": "Mini Scout",
-  "description": "Answers one question about existing code for Mini Coder, with places as path:line, in at most fifteen lines. It reads and searches; it changes nothing and runs no commands.",
-  "toolDescription": "Mini Scout. Finds things in existing code and answers one question about it, in at most fifteen lines with path:line references; changes nothing. Give it one clear question and, when you know them, the folders or files to look in.",
+  "description": "Answers one question for Mini Coder, from the project's code or from the web, in at most fifteen lines with where it found it. It reads and searches; it changes nothing and runs no commands.",
+  "toolDescription": "Mini Scout. Answers one question, from the existing code or from the web (how a library or a tool is used, what an error means), in at most fifteen lines with where it found it; changes nothing. Give it one clear question and, when you know them, the files or the pages to look in.",
   "models": [],
   "prompts": [
     {
@@ -12,6 +12,8 @@
   "tools": [
     "vendor/deepseek-harness/files/read.json",
     "vendor/deepseek-harness/files/glob.json",
-    "vendor/deepseek-harness/files/grep.json"
+    "vendor/deepseek-harness/files/grep.json",
+    "vendor/deepseek-harness/web/web-search.json",
+    "vendor/deepseek-harness/web/web-fetch.json"
   ]
 }

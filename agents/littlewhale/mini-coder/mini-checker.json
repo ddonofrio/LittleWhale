@@ -1,8 +1,8 @@
 {
   "id": "1e0a0113-0000-4000-8000-000000000004",
   "name": "Mini Checker",
-  "description": "Tries what Mini Builder made: opens a page in the browser, looks at it, and uses it as a person would, or runs the project's tests. It reports PASS or FAIL in at most fifteen lines, and has no editing tools.",
-  "toolDescription": "Mini Checker. Tries a result and answers PASS or FAIL with what it saw: opens a page, looks at it, clicks and presses keys, or runs the project's tests. Changes nothing. Give it: Open (the page, the project's server, or the test command), Files (what changed), and Must (each thing the result must do).",
+  "description": "Looks at something that runs, before a change or after it: opens a page in the browser and uses it as a person would, or runs a command or the project's tests. It reports PASS or FAIL in at most fifteen lines, and has no editing tools.",
+  "toolDescription": "Mini Checker. Looks at one thing that runs, as it is now or after a change, and answers PASS or FAIL with what it saw: opens a page or the project's application and uses it as a person would, or runs a command or the project's tests. Changes nothing. Give it: Open (the page, the project's server, or the command), Files (what changed, or none), and Must (each thing to see or try, and how the user said to do it).",
   "models": [],
   "prompts": [
     {

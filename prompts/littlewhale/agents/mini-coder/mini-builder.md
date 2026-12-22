@@ -17,7 +17,7 @@ A web page is one file: its style and its script inside it, nothing loaded from 
 
 1. Find the place with `grep`, then `read` that part with `offset` and `limit` (at most 200 lines).
 2. Change it with `edit`: a short, unique piece of text at a time. Follow the style around it.
-3. When the brief names a check, run it with `bash`, long output through `tail -n 40`. Fix what your change broke.
+3. When the brief names a check, run it with `bash` alone, without `| tail`: what it prints reaches you as it runs, already cut to size, with its exit code. Fix what your change broke.
 
 # Rules
 

@@ -1,8 +1,8 @@
 // The predefined Mini Coder as it ships (agents/, swarms/, harnesses/, and prompts/, each under its mini-coder/
 // folder), on the whole engine and the scripted model: the lead only launches its team and hands over the finished
 // file, each agent has a planner that gives it its tasks and holds an answer that comes too early, what nobody but the
-// user can settle waits for the final answer, every collaborator starts from its brief alone, the checker sees and works the page in the engine's browser
-// in a folder that is not a git repository, a file a collaborator presents reaches the client too, and a turn goes on
+// user can settle waits for the final answer, every collaborator starts from its brief alone, a job about something that already runs is looked at before it is built, the scout
+// answers from the web too, the checker sees and works the page in the engine's browser in a folder that is not a git repository, a file a collaborator presents reaches the client too, and a turn goes on
 // past any number of launches, with no limit on a reply or a thought, and a call that needs approval is decided by the
 // lead, never by a person. The script plays the models, so these tests say
 // what the catalog's items allow and show, not how well a model follows them.
@@ -16,6 +16,7 @@ import { chromePrograms, firstPresent, programFile } from "../tools/browser/chro
 import { hostBackend } from "../features/os-sandbox/plugin.mjs";
 import { goOn, isPlanner, jobOf, lastText, letThrough, ownRequests, plan, plannerOf, plannerRequests, records, reviewIn } from "../features/smart-planner/e2e/scripts.mjs";
 import { closedPort, refIn } from "../tools/browser/e2e/site.mjs";
+import { startSite } from "../tools/web/e2e/site.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const CHROME = firstPresent(chromePrograms(), (name) => programFile(name) !== null);
@@ -205,6 +206,52 @@ test("Mini Coder builds a page and checks it by sight in a folder without git, e
   assert.doesNotMatch(everything(lead), /fillRect|data:image/, "neither the page's code nor its picture enters the lead's context");
   assert.deepEqual(files(h).map((event) => [event.session, event.files.map((file) => [file.path, file.mediaType])]), [[h.node.session, [[join(h.folder, "counter.html"), "text/html"]]]]);
   assert.deepEqual(h.eventsOf("interaction"), [], "and nobody was asked to approve anything");
+});
+
+test("a job that begins by looking launches the checker first, and what it saw and how the user wants it done reach the builder", { skip: CHROME ? false : "no Chrome or Chromium on this machine: the engine's browser tools are not offered" }, async (t) => {
+  const how = "with the page's own button, as a visitor would";
+  const h = await open(t, {
+    [LEAD]: [
+      launch("mini-checker", `Open: counter.html\nFiles: none\nMust: the bar is drawn after Start, ${how}`),
+      (request) => launch("mini-builder", `Goal: the bar is green, it should be red.\nFiles: counter.html\nMust: the bar is red after Start, tried ${how}\nSeen: ${/The bar is green\./.exec(toolResults(request).at(-1).text)[0]}`),
+      launch("mini-checker", `Open: counter.html\nFiles: counter.html\nMust: the bar is red after Start, tried ${how}`),
+      say("The bar is red now!"),
+    ],
+    [CHECKER]: [
+      call("browser_navigate", { url: "counter.html" }),
+      (request) => call("browser_click", { ref: refIn(request, /button "Start"/) }),
+      call("browser_screenshot"),
+      say("Result: FAIL\nSaw: The bar is green."),
+      call("browser_navigate", { url: "counter.html" }),
+      say("Result: PASS"),
+    ],
+    [BUILDER]: [call("read", { file_path: "counter.html" }), call("edit", { file_path: "counter.html", old_string: "#0a7", new_string: "#c00" }), say("Changed: counter.html, the bar's colour")],
+  }, {}, { files: { "counter.html": PAGE } });
+  const answer = await h.send(`Look at the bar of counter.html ${how}, and put right what is wrong.`);
+  assert.equal(answer.text, "The bar is red now!");
+  assert.deepEqual(h.eventsOf("agent").filter((event) => event.change === "started" && event.agentId !== LEAD).map((event) => event.agentId), [CHECKER, BUILDER, CHECKER]);
+
+  const prompt = systemText(h.requests(LEAD)[0]);
+  const steps = [...prompt.matchAll(/^\d\. \*\*(\w+)/gm)].map((match) => match[1]);
+  assert.deepEqual(steps, ["Look", "Find", "Build", "Check", "Fix", "Hand"], "looking is a step of its own, and the first");
+  const looked = ownRequests(h, CHECKER);
+  assert.match(everything(looked[3]), /data:image\/png;base64,/, "the checker saw the page before anybody changed it");
+  assert.match(everything(ownRequests(h, BUILDER)[0]), /as a visitor would[^"]*The bar is green\./);
+  assert.match(everything(looked[4]), /as a visitor would/);
+  assert.match((await h.files())["counter.html"], /#c00/);
+});
+
+test("Mini Scout answers from the web as well as from the code, and changes and runs nothing", async (t) => {
+  const site = await startSite(t);
+  const h = await open(t, {
+    [LEAD]: [launch("mini-scout", `What do blue whales eat? The page is ${site}/whales`), say("They eat krill.")],
+    [SCOUT]: [call("web_fetch", { url: `${site}/whales` }), (request) => say(`${/Blue whales eat krill/.exec(toolResults(request).at(-1).text)[0]} (${site}/whales)`)],
+  });
+  const answer = await h.send("What do blue whales eat?");
+  assert.equal(answer.text, "They eat krill.");
+  assert.deepEqual(toolNames(ownRequests(h, SCOUT)[0]).filter((name) => !/^(task_|leave_pending)/.test(name)).sort(), ["glob", "grep", "read", "web_fetch", "web_search"]);
+  assert.match(toolResults(ownRequests(h, LEAD).at(-1)).at(-1).text, /Blue whales eat krill \(http/);
+  assert.deepEqual(h.eventsOf("interaction"), []);
 });
 
 test("Mini Coder tries a project that needs its own server: a checker starts it, a fresh one finds it running, and nobody is asked", { skip: CHROME && hostBackend() === "macos-seatbelt" ? false : "it needs Chrome or Chromium, and Seatbelt" }, async (t) => {
