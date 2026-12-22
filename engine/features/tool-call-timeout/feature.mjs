@@ -1,6 +1,7 @@
 // The tool-call-timeout feature: how long one tool call may run before it is stopped and the model told so. The
 // limit is the smaller of the harness's `toolTimeout` and the tool's own declared `timeoutMs`. The rule is rule.mjs;
-// plugin.mjs applies it around every tool call.
+// plugin.mjs applies it around every tool call, but those that end at a wait of their own (the long-commands feature).
+import { waitingTools } from "../long-commands/rules.mjs";
 
 /** The plugin's file URL, as the patch names it. */
 export const PLUGIN = new URL("./plugin.mjs", import.meta.url).href;
@@ -17,7 +18,7 @@ export default {
       max: 86400,
       unlimited: true,
       label: "Tool call time limit",
-      help: "Seconds a tool call may run before it is stopped; the model reads that it timed out and the turn goes on. A tool with a shorter limit of its own keeps it. A subagent launch has no time limit: it lasts as long as the subagent works. No limit lets a call that never returns, such as a server started in the foreground, hold the turn forever.",
+      help: "Seconds a tool call may run before it is stopped; the model reads that it timed out and the turn goes on. A tool with a shorter limit of its own keeps it. A subagent launch has no time limit: it lasts as long as the subagent works. Neither has a shell command while Long commands is on: its call gives the turn back by itself. No limit lets a call that never returns, such as a server started in the foreground, hold the turn forever.",
       presets: { littlewhale: 300, deepseek: null, kilo: null, unsloth: 300 },
       from: {
         deepseek: "timeout-policy: only tools that declare timeoutMs",
@@ -34,10 +35,10 @@ export default {
     { id: "cancel-is-aborted", text: "A call the user cancels before its limit ends as aborted, not as timed out.", on: "scripted" },
   ],
   /**
-   * The root row of the plugin, with the limit in seconds.
-   * @param {{ options: { toolTimeout: number | null } }} input
+   * The root row of the plugin, with the limit in seconds and the tools it does not hold for.
+   * @param {{ definition: { options: Record<string, any> }, options: { toolTimeout: number | null } }} input
    */
-  compile({ options }) {
-    return { root: [{ id: "littlewhale-tool-call-timeout", name: PLUGIN, config: { toolTimeout: options.toolTimeout ?? null } }] };
+  compile({ definition, options }) {
+    return { root: [{ id: "littlewhale-tool-call-timeout", name: PLUGIN, config: { toolTimeout: options.toolTimeout ?? null, unlimited: waitingTools(definition.options) } }] };
   },
 };

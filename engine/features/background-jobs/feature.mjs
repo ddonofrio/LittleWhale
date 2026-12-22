@@ -5,6 +5,8 @@
 // It changes the configuration of the platform's `jobs` row, the jobs family reads `jobCompletionWakes`, and its
 // plugin (plugin.mjs) withholds the terminal tools from an agent without `terminals`.
 import { TERMINAL_TOOLS } from "../../tools/terminals/family.mjs";
+import { longCommandsOn } from "../long-commands/rules.mjs";
+import { MAX_PARALLEL } from "../../runtime/tool-surface.mjs";
 import { optionTable } from "../token-budget/agents.mjs";
 
 /** The plugin's file URL, as the patch names it. */
@@ -12,6 +14,20 @@ export const PLUGIN = new URL("./plugin.mjs", import.meta.url).href;
 
 /** The job limit DeepSeek Harness's registry takes for "no limit": its largest accepted value. */
 export const UNLIMITED_JOBS = Number.MAX_SAFE_INTEGER;
+
+/**
+ * The registry's own limit. While the long-commands feature is on, every command is a job from its start, so those of
+ * one step need places of their own beside the jobs left running, which that feature counts and refuses itself.
+ * @param {Record<string, any>} options  this feature's
+ * @param {import("../../definition/types.mjs").Definition} definition
+ * @returns {number}
+ */
+export function registryLimit(options, definition) {
+  if (options.maxJobsPerAgent === null) return UNLIMITED_JOBS;
+  if (!longCommandsOn(definition.options)) return options.maxJobsPerAgent;
+  const parallel = [definition.options, ...Object.values(definition.agentOptions ?? {})].map((all) => all["tool-call-parallelism"]?.maxParallelToolCalls).filter(Number.isInteger);
+  return options.maxJobsPerAgent + (parallel.length ? Math.max(...parallel) : MAX_PARALLEL);
+}
 
 /** Why a terminal tool is withheld from an agent without terminals, as a note gives it. */
 export const NO_TERMINALS = "the harness does not give it persistent terminals (terminals is off)";
@@ -67,7 +83,7 @@ export default {
     const notes = definition.agents.flatMap((agent) =>
       optionsFor(agent).terminals ? [] : agent.tools.filter((tool) => TERMINAL_TOOLS.includes(tool)).map((tool) => `The tool ${tool} is not offered to ${agent.name}: ${NO_TERMINALS}.`));
     return {
-      patch: [{ id: "jobs", config: { maxConcurrentJobsPerOwner: options.maxJobsPerAgent ?? UNLIMITED_JOBS } }],
+      patch: [{ id: "jobs", config: { maxConcurrentJobsPerOwner: registryLimit(options, definition) } }],
       root: notes.length ? [{ id: "littlewhale-background-jobs", name: PLUGIN, config: { table: optionTable({ definition, options, optionsFor }), tools: TERMINAL_TOOLS } }] : [],
       notes,
     };

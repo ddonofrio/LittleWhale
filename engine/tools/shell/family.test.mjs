@@ -19,6 +19,7 @@ test("background runs, and promotion of a command that times out, are on only fo
   assert.equal(hasJobTools({ tools: ["bash"] }), false);
   assert.deepEqual(shellConfig({ tools: ["bash", "job_list"] }), { enableRunInBackground: true, promoteOnTimeout: true });
   assert.deepEqual(shellConfig({ tools: ["bash"] }), { enableRunInBackground: false, promoteOnTimeout: false });
+  assert.deepEqual(shellConfig({ tools: ["bash"] }, { "long-commands": { longCommands: true } }), { enableRunInBackground: true, promoteOnTimeout: true }, "or whom the long-commands feature gives them");
 });
 
 test("an agent's shell mounts tool-bash with its configuration, under its library id", () => {

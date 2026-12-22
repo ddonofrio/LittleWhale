@@ -15,13 +15,14 @@ export const inject = ["tools"];
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
- * @param {{ toolTimeout: number | null }} config  seconds; null for no limit
+ * @param {{ toolTimeout: number | null, unlimited: string[] }} config  seconds, null for no limit; the tools without one
  */
 export async function apply(ctx, config) {
   const { TimeoutReason, timeoutOf } = await importDsh("util/timeout/lib/index.js");
   /** The clock of each call in progress, by its execution (the object the tool's body also receives). */
   const clocks = new WeakMap();
   ctx.on("tools/execute", async (exec, next) => {
+    if (config.unlimited.includes(exec.name)) return next();
     const timeoutMs = budgetMs(config.toolTimeout, ctx.tools.get(exec.name, exec.agent)?.timeoutMs);
     if (timeoutMs === null) return next();
     const clock = callClock({ upstream: exec.signal, timeoutMs, reason: () => new TimeoutReason(TOOL_TIMEOUT, timeoutMs) });

@@ -246,6 +246,25 @@ test("a deletion a collaborator needs is decided by Mini Coder from the brief it
   assert.deepEqual(told.map((text) => /^\S+ (allowed|refused) a call of mini-builder-1 that needs approval: bash /.exec(text)?.[1]), ["allowed", "refused"], "and the journal says what was decided");
 });
 
+test("a builder whose command hangs gets the turn back, stops it, and leaves nothing running when it answers", { skip: process.platform === "win32" }, async (t) => {
+  const hung = (seconds) => call("bash", { description: "Take the pictures", command: `(sleep ${seconds}) 2>&1 | tail -n 30`, timeoutMs: 10_000 });
+  const h = await open(t, {
+    [LEAD]: [launch("mini-builder", "Goal: take the pictures."), say("Done.")],
+    [BUILDER]: [hung(7001), (request) => call("job_kill", { job_id: /"job_id": "([^"]+)"/.exec(toolResults(request).at(-1).text)[1] }), hung(7002), say("Changed: nothing"), say("Problems: the capture hangs")],
+  });
+  await h.send("Take the pictures.");
+  const requests = ownRequests(h, BUILDER);
+  assert.deepEqual(toolNames(requests[0]).filter((name) => name.startsWith("job_")), ["job_kill", "job_output"]);
+  const { properties } = requests[0].body.tools.find((tool) => tool.function.name === "bash").function.parameters;
+  assert.match(properties.timeoutMs.description, /keeps running, and you decide\. Default 120000, at most 3600000\.$/);
+  assert.doesNotMatch(systemText(requests[0]), /background job/);
+  const [first, stopped] = toolResults(requests[2]).map((result) => result.text);
+  assert.match(first, /The command is still running, after 1\d seconds\. No output yet\./);
+  assert.match(stopped, /The command is stopped, after 1\d seconds\./);
+  assert.ok(requests.some((request) => /You answered while a command you started was still running, so it was stopped/.test(lastText(request))));
+  assert.match(toolResults(ownRequests(h, LEAD).at(-1)).at(-1).text, /Problems: the capture hangs/, "the lead reads the answer given after that");
+});
+
 test("a file a collaborator presents reaches the client as the lead's does", async (t) => {
   const presenting = { ...agents["mini-builder"], tools: [...agents["mini-builder"].tools, "vendor/deepseek-harness/other/present.json"] };
   const h = await harness(t, {

@@ -38,6 +38,7 @@ Unsloth Studio (AGPL-3.0, commit `2453070`): `starved_result_message` and `repea
 
 ## Limits
 
+- The result of a job that is still running, such as a `job_output` with no new output, is not counted as a repeat: it will change.
 - Unsloth knows the room before the call from its own per-result budget. Here it is estimated from the last answer's usage, until the context features give each result its budget; a model whose window the definition does not give gets no no-room note.
 - The window-notice markers are Unsloth's; the engine's own cut notices do not hold them yet.
 - With repeated-calls skipping repeats (`earlier-success`, `skip`), identical calls rarely run three times in a row; the note matters most with other repeat settings and for results that come back the same for different reasons.

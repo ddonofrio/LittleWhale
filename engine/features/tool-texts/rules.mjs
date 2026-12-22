@@ -52,6 +52,28 @@ function propertyAt(schema, path) {
 }
 
 /**
+ * A request body whose tool `tool` is offered without one of its own parameters. The body given is not changed.
+ * @param {Record<string, unknown>} body
+ * @param {string} tool
+ * @param {string} parameter
+ * @returns {Record<string, unknown>}
+ */
+export function withoutParameter(body, tool, parameter) {
+  if (!Array.isArray(body?.tools)) return body;
+  const tools = body.tools.map((entry) => {
+    if (!isObject(entry)) return entry;
+    const copy = structuredClone(entry);
+    const schemas = declarationsOf(copy).filter(({ declaration }) => declaration.name === tool).map(({ declaration, schemaKey }) => declaration[schemaKey]).filter((schema) => isObject(schema?.properties) && Object.hasOwn(schema.properties, parameter));
+    for (const schema of schemas) {
+      delete schema.properties[parameter];
+      if (Array.isArray(schema.required)) schema.required = schema.required.filter((name) => name !== parameter);
+    }
+    return schemas.length ? copy : entry;
+  });
+  return { ...body, tools };
+}
+
+/**
  * A request body whose tools carry the rules' texts. Rules apply in order, so a later rule for the same text wins;
  * a rule whose tool or parameter the request does not offer changes nothing. The body given is not changed.
  * @param {Record<string, unknown>} body

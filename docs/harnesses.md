@@ -100,8 +100,11 @@ What each group controls, feature by feature. The [option reference](../engine/d
 | Step limit | How many steps a turn may take, whether the model is warned a few steps before they run out (LittleWhale warns at 5 left), and how it is brought to answer when they do. The number of steps and the warning may differ per agent, so a coordinator can stop after ten while a coder takes a hundred; each agent, a subagent too, counts its own |
 | Tool call caps | How many times a tool may run in one turn, and how many steps in a row whose calls were all refused bring the model to answer without tools (**Refused steps before an answer**; LittleWhale: 3, so two such steps end nothing and the third does) |
 | Parallel tool calls | How many of a step's tool calls run at once |
-| Tool call time limit | How long one tool call may run. A subagent launch has no time limit: it lasts as long as the subagent works |
+| Tool call time limit | How long one tool call may run. A subagent launch has no time limit: it lasts as long as the subagent works. Neither has a shell command while **Look in on long commands** is on |
+| Long commands | Whether a shell command that takes long gives the turn back to its agent and keeps running, how long it runs before the agent is told, and the longest wait a call may ask for. Off in every preset, on in Mini Coder |
 | Tool presentation | Whether the model calls tools directly or writes programs that call them |
+
+**Long commands** keeps an agent from sitting blind in front of a command. With **Look in on long commands** on, a command still running after two minutes (**Tell the agent after**) gives the turn back: the agent reads how long the command has run and what it printed, or that it printed nothing yet, and waits again, reads it, or stops it. The command itself has no time limit. An agent that knows a command takes long may ask to be told later, up to an hour (**Longest wait a call may ask for**). Every agent with a shell gets the two tools this takes, `job_output` and `job_kill`, without your adding them. A command still running when its agent gives its answer is stopped, and the agent is told and answers again; a server an agent starts on purpose, its command ending in `&`, goes on until the run's node closes.
 
 ### Tool calls
 

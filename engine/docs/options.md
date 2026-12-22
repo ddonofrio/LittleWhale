@@ -2,7 +2,7 @@
 
 # Options
 
-The harness has 90 features with 313 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
+The harness has 91 features with 317 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
 
 | Preset | What it is |
 |---|---|
@@ -13,7 +13,7 @@ The harness has 90 features with 313 options. Each feature is one behavior of th
 
 ## Contents
 
-- [Turns](#turns): [Turns](#turns-turn-lifecycle), [Step limit](#step-limit-step-limit), [Tool call caps](#tool-call-caps-tool-call-caps), [Parallel tool calls](#parallel-tool-calls-tool-call-parallelism), [Tool call time limit](#tool-call-time-limit-tool-call-timeout), [Tool presentation](#tool-presentation-tool-presentation)
+- [Turns](#turns): [Turns](#turns-turn-lifecycle), [Step limit](#step-limit-step-limit), [Tool call caps](#tool-call-caps-tool-call-caps), [Parallel tool calls](#parallel-tool-calls-tool-call-parallelism), [Tool call time limit](#tool-call-time-limit-tool-call-timeout), [Long commands](#long-commands-long-commands), [Tool presentation](#tool-presentation-tool-presentation)
 - [Tool calls](#tool-calls): [Tool aliases](#tool-aliases-tool-aliases), [Tool calls written as text](#tool-calls-written-as-text-text-tool-calls), [Tool call repair](#tool-call-repair-tool-call-repair), [Output sanitizer](#output-sanitizer-output-sanitizer), [Malformed call breaker](#malformed-call-breaker-malformed-call-breaker), [Repeated tool calls](#repeated-tool-calls-repeated-calls), [Tool result notes](#tool-result-notes-tool-result-notes), [Nudges](#nudges-nudges)
 - [Model](#model): [Sampling](#sampling-sampling), [Reasoning](#reasoning-reasoning), [Reply length](#reply-length-output-token-cap), [Cut replies](#cut-replies-output-cut-recovery), [Empty and blocked replies](#empty-and-blocked-replies-abnormal-finish), [Structured output](#structured-output-structured-output), [Model request retries](#model-request-retries-model-request-retry), [Answer time-outs](#answer-time-outs-stream-timeouts), [Offline wait](#offline-wait-offline-wait), [Provider connections](#provider-connections-provider-connections), [Auxiliary model](#auxiliary-model-auxiliary-model)
 - [Context](#context): [Token budget](#token-budget-token-budget), [Compaction triggers](#compaction-triggers-compaction-triggers), [Compaction strategy](#compaction-strategy-compaction-strategy), [Summary compaction](#summary-compaction-summary-compaction), [Rolling drop](#rolling-drop-rolling-drop), [Checkpoint reset](#checkpoint-reset-checkpoint-reset), [Verbatim tail](#verbatim-tail-verbatim-tail), [Instruction pins](#instruction-pins-instruction-pins), [Tool result limits](#tool-result-limits-tool-result-limits), [Tool result pruning](#tool-result-pruning-tool-result-pruning), [Tool argument receipts](#tool-argument-receipts-tool-argument-elision), [Compaction limits and refusals](#compaction-limits-and-refusals-compaction-limits-and-refusals), [Continue after compaction](#continue-after-compaction-continue-after-compaction), [Conversation archive](#conversation-archive-conversation-archive), [Images in context](#images-in-context-media-in-context), [Attachments in context](#attachments-in-context-attachments-in-context), [Knowledge injection](#knowledge-injection-knowledge-injection)
@@ -87,6 +87,16 @@ How long one tool call may run before it is stopped and the model reads that it 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
 | Tool call time limit | `toolTimeout` | number: 1 to 86400, or no limit |  | 300 | no limit | no limit | 300 |
+
+### Long commands (`long-commands`)
+
+A shell command that takes long gives the turn back to its agent with what it printed so far, and keeps running until it ends or the agent stops it. [README](../features/long-commands/README.md)
+
+| Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
+|---|---|---|---|---|---|---|---|
+| Look in on long commands | `longCommands` | toggle: on or off |  | off | off | off | off |
+| Tell the agent after (seconds) | `commandWaitSeconds` | number: 10 to 3600 |  | 120 | 120 | 120 | 120 |
+| Longest wait a call may ask for (seconds) | `longestCommandWaitSeconds` | number: 10 to 86400 |  | 3600 | 3600 | 3600 | 3600 |
 
 ### Tool presentation (`tool-presentation`)
 

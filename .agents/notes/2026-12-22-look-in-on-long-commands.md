@@ -1,0 +1,11 @@
+# A long command gives the turn back and keeps running
+
+In the first real run of Mini Coder, on a 35B local model, a builder ran a capture script through `tail -n 30` with a `timeoutMs` of 420000. It hung, and for seven minutes nobody was consulted: not the agent, nor its planner, nor the chronometer, which act only between steps.
+
+The new feature [long-commands](../../engine/features/long-commands/README.md) gives the turn back after 120 seconds, or after the wait the call asks for, up to an hour, while the command keeps running. The result says how long the command has run in all, what it printed or that it printed nothing yet, and the calls that wait for it, read it, and stop it. Nothing ends a command by time; the harness's tool call limit no longer holds for one. A command still running when its agent answers is stopped, and the agent is told and answers again. The feature is off in every preset and on in [Mini Coder](../../harnesses/littlewhale/mini-coder/mini-coder.json).
+
+It is built on what DeepSeek Harness already does for an agent with job tools: a command is a job, and one whose wait ends is left running. So no tool was added. The feature gives `job_output` and `job_kill` to every agent with a shell from its first request, without offering `run_in_background`, whose jobs end with the subagent that started them. `timeoutMs` kept its name and got a new description through the [tool-texts](../../engine/features/tool-texts/README.md) rules, and the vendored definition stayed as it was. The shortest wait is 10 seconds, since each look reads the whole context again; a look without waiting that follows another at once is held for the rest of them.
+
+Two rules changed for it. [tool-result-notes](../../engine/features/tool-result-notes/README.md) told an agent that a job's unchanged output "will not change", which is wrong of a job still running; it no longer counts those. The job registry keeps places for the commands of one step beside those left running, since otherwise a refused place meant a command killed at its limit.
+
+Left for later: an agent that waits for a subagent is not woken. Its child has a planner of its own, and a look every two minutes would fill the lead's context.

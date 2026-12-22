@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 /** The features, by folder name, under the group a client shows them in, both in the order shown. */
 export const FEATURE_GROUPS = [
-  { id: "turns", title: "Turns", features: ["turn-lifecycle", "step-limit", "tool-call-caps", "tool-call-parallelism", "tool-call-timeout", "tool-presentation"] },
+  { id: "turns", title: "Turns", features: ["turn-lifecycle", "step-limit", "tool-call-caps", "tool-call-parallelism", "tool-call-timeout", "long-commands", "tool-presentation"] },
   { id: "tool-calls", title: "Tool calls", features: ["tool-aliases", "text-tool-calls", "tool-call-repair", "output-sanitizer", "malformed-call-breaker", "repeated-calls", "tool-result-notes", "nudges"] },
   {
     id: "model",

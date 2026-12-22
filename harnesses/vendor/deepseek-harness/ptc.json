@@ -29,6 +29,11 @@
     "tool-call-timeout": {
       "toolTimeout": null
     },
+    "long-commands": {
+      "longCommands": false,
+      "commandWaitSeconds": 120,
+      "longestCommandWaitSeconds": 3600
+    },
     "tool-presentation": {
       "toolPresentation": "ptc"
     },

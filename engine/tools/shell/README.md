@@ -19,7 +19,7 @@ agents: [{ id: "builder", tools: ["bash", "job_output", "job_kill"], … }]
 
 ## How it works
 
-`compile` mounts DeepSeek Harness's `@deepseek-ai/dsh-tool-bash` (row `tool-bash`) or `@deepseek-ai/dsh-tool-pwsh` (row `tool-pwsh`) in the agent's preset. Both get `enableRunInBackground` and `promoteOnTimeout` from `shellConfig`: on only when the agent has a job tool, since a background command is read with `job_output` and nothing else. Commands run in the node's sandbox, in `workspace-write` mode: the environment folder and the temporary folders are writable, everything else is read-only, and an escalation asks the client for approval.
+`compile` mounts DeepSeek Harness's `@deepseek-ai/dsh-tool-bash` (row `tool-bash`) or `@deepseek-ai/dsh-tool-pwsh` (row `tool-pwsh`) in the agent's preset. Both get `enableRunInBackground` and `promoteOnTimeout` from `shellConfig`: on only when the agent has a job tool, since a background command is read with `job_output` and nothing else, or when the [long-commands](../../features/long-commands/README.md) feature, which gives it the job tools, is on. Commands run in the node's sandbox, in `workspace-write` mode: the environment folder and the temporary folders are writable, everything else is read-only, and an escalation asks the client for approval.
 
 ## What it took from which project
 

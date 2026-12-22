@@ -2,7 +2,9 @@
 // the agent's preset. The job registry it controls is the platform's `jobs` row (`dsh-jobs-local`); the jobs come
 // from the tools that start them in the background: `bash` (the shell family), `terminal_send` (terminals), and
 // `workflow` (the workflow family). Those families switch their background modes on only when the agent has
-// these tools, through `hasJobTools`.
+// these tools, through `hasJobTools`. The long-commands feature gives `job_output` and `job_kill` to every agent with
+// a shell that lacks them.
+import { longCommandsOn } from "../../features/long-commands/rules.mjs";
 
 /** The tools `tool-jobs` registers, by library id. */
 export const JOB_TOOLS = ["job_output", "job_list", "job_kill"];
@@ -17,8 +19,27 @@ export function hasJobTools(agent) {
   return JOB_TOOLS.some((id) => agent.tools.includes(id));
 }
 
+/** The longest wait of `job_output` in DeepSeek Harness, in milliseconds. */
+const LONGEST_WAIT_MS = 600_000;
+
 /** The row of an agent's preset that mounts the job tools, with DeepSeek Harness's defaults. */
 export const JOBS_ROW = { id: "tool-jobs", name: "@deepseek-ai/dsh-tool-jobs" };
+
+/**
+ * The row that mounts the job tools under a harness's options: whether a settled job wakes its idle owner is the
+ * background-jobs feature's `jobCompletionWakes`, and how long one wait may last the long-commands feature's; without
+ * them DeepSeek Harness's defaults hold.
+ * @param {Record<string, any>} [options]  every feature's options
+ * @returns {object}
+ */
+export function jobsRow(options = {}) {
+  const wakes = options["background-jobs"]?.jobCompletionWakes;
+  const config = {
+    ...(typeof wakes === "boolean" ? { completionDelivery: wakes ? "wakeup" : "quiet" } : {}),
+    ...(longCommandsOn(options) ? { maxWaitTimeoutMs: Math.max(LONGEST_WAIT_MS, options["long-commands"].longestCommandWaitSeconds * 1000) } : {}),
+  };
+  return Object.keys(config).length ? { ...JOBS_ROW, config } : JOBS_ROW;
+}
 
 export default {
   id: "jobs",
@@ -39,13 +60,10 @@ export default {
     { id: "job_kill", classes: [{ id: "valid", on: "scripted" }, { id: "failure", on: "scripted" }, { id: "live", on: "live" }] },
   ],
   /**
-   * The row of one agent's preset for the job tools it has. The background-jobs feature's `jobCompletionWakes`,
-   * when it is set, chooses whether a settled job wakes its idle owner; otherwise DeepSeek Harness's default holds.
+   * The row of one agent's preset for the job tools it has.
    * @param {{ tools: string[], options?: Record<string, any> }} input
    */
   compile({ tools, options = {} }) {
-    const wakes = options["background-jobs"]?.jobCompletionWakes;
-    const row = typeof wakes === "boolean" ? { ...JOBS_ROW, config: { completionDelivery: wakes ? "wakeup" : "quiet" } } : JOBS_ROW;
-    return { preset: [row], surface: Object.fromEntries(tools.map((id) => [id, { from: id }])) };
+    return { preset: [jobsRow(options)], surface: Object.fromEntries(tools.map((id) => [id, { from: id }])) };
   },
 };

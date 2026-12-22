@@ -119,6 +119,8 @@ const OWN_CHANGES = {
     "repeated-calls.repeatIgnore",
     "tool-argument-elision.elideToolArguments",
     "tool-call-timeout.toolTimeout",
+    // A command has no time limit: the agent looks in on one that takes long.
+    "long-commands.longCommands",
     "stream-timeouts.firstTokenTimeout",
     "stream-timeouts.stallTimeout",
     "memory.memoryMode",

@@ -3,7 +3,7 @@
 // change" note to the result a tool returned the same `identicalResultLimit` times in a row (rules.mjs). The room is
 // the agent's model's context window less the request that asked for the call and the answer that made it, read
 // from the session log (`assistant/message` usage) and the model of the agent's last request (`llm/stream`). Calls
-// that never ran, harness notices, and calls made by a program are left alone. State is per agent.
+// that never ran, harness notices, and calls made by a program are left alone, and a job still running is not counted. State is per agent.
 import { modelEntry } from "../provider-connections/agent-models.mjs";
 import { importDsh } from "../../runtime/dsh.mjs";
 import { isNoticeResult, resultText, withNotice } from "../nudges/notices.mjs";
@@ -60,6 +60,8 @@ export async function apply(ctx, config) {
     let out = decision;
     const starved = config.noRoomNote && isStarved({ room: roomOf(entry), text });
     if (starved) out = withNotice({ decision: out, result, text: noRoomNote(exec.name), placement: config.placement, message });
+    // Of a job still running the result will change, however often it reads the same.
+    if (["running", "stopping"].includes(result?.value?.job?.status)) return out;
     const times = countResult(entry.counter, resultKey({ tool: exec.name, text, args: exec.arguments, starved }), config.identicalResultLimit);
     if (times !== null) out = withNotice({ decision: out, result, text: identicalResultNote(exec.name, times), placement: config.placement, message });
     return out;

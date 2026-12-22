@@ -29,6 +29,11 @@
     "tool-call-timeout": {
       "toolTimeout": 3600
     },
+    "long-commands": {
+      "longCommands": true,
+      "commandWaitSeconds": 120,
+      "longestCommandWaitSeconds": 3600
+    },
     "tool-presentation": {
       "toolPresentation": "native"
     },
