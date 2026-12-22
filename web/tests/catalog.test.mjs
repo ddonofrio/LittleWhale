@@ -122,6 +122,11 @@ const OWN_CHANGES = {
     "stream-timeouts.stallTimeout",
     "memory.memoryMode",
     "swarm-shared-state.memoryNotices",
+    // Nothing asks a person during the work: it runs unattended for hours, under the OS sandbox.
+    "permission-modes.permissionMode",
+    "permission-rules.sensitivePaths",
+    "browser-agent-policy.browserPermissions",
+    "browser-agent-policy.browserHistory",
   ],
   // The teams whose agents commit run git with LittleWhale as the committer (process-environment extraEnv): their
   // private home has no git identity, and the author is the one each call's first message names.

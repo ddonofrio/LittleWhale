@@ -301,23 +301,12 @@
       "neutralizeControlMarkup": true
     },
     "permission-modes": {
-      "permissionMode": "auto",
+      "permissionMode": "off",
       "sessionModeOverride": true
     },
     "permission-rules": {
       "permissionRules": [],
-      "sensitivePaths": [
-        ".env",
-        ".env.*",
-        "!.env.example",
-        "*.pem",
-        "*.key",
-        "id_*",
-        ".npmrc",
-        ".pypirc",
-        ".netrc",
-        ".git-credentials"
-      ],
+      "sensitivePaths": [],
       "protectedPaths": [
         ".littlewhale/*",
         "AGENTS.md",
@@ -533,8 +522,18 @@
     },
     "browser-agent-policy": {
       "browserAgent": "headless",
-      "browserPermissions": [],
-      "browserHistory": "ask",
+      "browserPermissions": [
+        {
+          "site": "*",
+          "open": "allow",
+          "signIn": "allow",
+          "submit": "allow",
+          "click": "allow",
+          "unlabelled": "allow",
+          "script": "allow"
+        }
+      ],
+      "browserHistory": "allow",
       "browserLocalOrigins": [],
       "browserFileScripts": "block"
     },
