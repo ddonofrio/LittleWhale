@@ -305,7 +305,7 @@ test("by default a script in a page opened from a file of the workspace is refus
   });
   await h.send("Check the board page I made.");
   assert.ok(!evaluateText(h.requests()[0]).includes(FILE_SCRIPTS_NOTE));
-  assert.equal(results(h)[1], "Error: Not done: scripts don't run in a page opened from a file of the workspace in this harness; read it with browser_snapshot or browser_find, act on it with browser_click or browser_type, or put the script in the file itself and open the file again.");
+  assert.equal(results(h)[1], "Error: Not done: scripts don't run in the workspace's own pages in this harness; read it with browser_snapshot or browser_find, act on it with browser_click or browser_type, or put the script in the file itself and open the file again.");
 });
 
 test("with browserFileScripts at allow, a script in a file's page runs without asking and returns its value, though every site's rule blocks scripts", async (t) => {

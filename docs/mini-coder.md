@@ -12,6 +12,8 @@ Click **Mini Coder**. Its chat opens at once. Write what you want and press Ente
 - Closing the window stops nothing. Open Mini Coder again and you are back in the same chat.
 - **New chat** starts over. It stops the chat in progress, and asks first when Mini Coder is still working. The files of the earlier chat stay where they are.
 
+It can also try a project that needs a server of its own, such as a Vite application: its team starts the server in the chat's folder, opens the page, and works it, without asking you. The server runs until the chat stops (on Linux it stops with the command that started it, so there this does not work yet). Your other local pages, LittleWhale's included, stay closed to it.
+
 Each chat works in one folder, the only one its agents may write in: a new one of its own, `~/.littlewhale/environments/<name>`, or [the one you choose](#the-folder). The commands they run can read that folder, the system's folders, and the tools on your `PATH` wherever they are installed, such as `node` and `npm`, and nothing else of your home ([Harnesses](harnesses.md#safety)). In a folder that is a git repository, their commits have you as the author and LittleWhale as the committer ([Runs](runs.md#launching-a-run)).
 
 ## The provider and the model

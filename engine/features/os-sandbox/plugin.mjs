@@ -7,7 +7,7 @@
 // `environment-and-system` read scope the profile also opens the tools the launch's PATH leads to and the folders the
 // user named (tool-folders.mjs; the tools are looked up at most once a minute). It also
 // provides `littlewhaleSandbox` (`isolated(exec)`, `planOf(exec)`), which the permission rules and the shell command
-// policy read. Before a shell call (`tools/pre-execute`) it refuses wider access the agent may not ask for, checks
+// policy read, with `serverPorts()`, the ports the node's own sandboxed commands serve, which the browser reads. Before a shell call (`tools/pre-execute`) it refuses wider access the agent may not ask for, checks
 // the environment (scan.mjs, walked at most once a minute: host channels refuse the call; files hard-linked from
 // outside are ignored, noted once to the user, or refuse it, as `outsideHardLinks` says; a tree too large to walk
 // is noted once and recorded), and asks before a git command changes a read-only `.git`. Under `gitWorktreeCommits`,
@@ -26,6 +26,7 @@ import { launchArgv } from "./launch.mjs";
 import { bwrapArgs, closedToCommands, SANDBOX_EXEC, seatbeltProfile } from "./profile.mjs";
 import { backendOf, ESCALATION_OFF, FALLBACK_NOTE, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, missingFoldersNotice, mutatesGit, PRIVATE_TMP, roughCommands, SCAN_INCOMPLETE, TOOLS_REUSE_MS } from "./rule.mjs";
 import { ensureRuntimeFolder } from "./runtime-folder.mjs";
+import { createServers } from "./servers.mjs";
 import { chosenFolders, commandTools, dataPlaces, mergeGrants } from "./tool-folders.mjs";
 import { linkedWorktree, WORKTREE_BWRAP_LIMITATION, WORKTREE_BWRAP_NOTICE, worktreeGrant } from "./worktree.mjs";
 import { createScanner, SCAN_MAX_ENTRIES, SCAN_SECONDS } from "./scan.mjs";
@@ -133,6 +134,9 @@ export async function apply(ctx, config) {
    * `gitWorktreeCommits` and kept for the node: its branch is the one checked out before any command of the node ran.
    */
   let worktree;
+  /** The loopback ports the node's sandboxed commands serve (servers.mjs). */
+  const servers = createServers({ environment });
+  ctx.on("dispose", () => servers.close());
   const entryOf = (preset) => config.agents[preset] ?? config.agents[config.fallback];
   const remember = (agent, exec) => {
     if (!agent?.session) return undefined;
@@ -185,6 +189,8 @@ export async function apply(ctx, config) {
     planOf(exec) {
       return planOf(exec?.agent ? remember(exec.agent) : config.fallback);
     },
+    /** The loopback ports the node's sandboxed commands listen on now, as a set. */
+    serverPorts: () => servers.ports(),
     environment,
     tmp,
   });
@@ -232,7 +238,7 @@ export async function apply(ctx, config) {
           : { program: "bwrap", args: [...bwrapArgs(confinement, existsSync), "--"] };
       }
       return {
-        argv: launchArgv({ argv, env: shaped.env, prelude: shaped.prelude, runner }),
+        argv: launchArgv({ argv, env: shaped.env, prelude: shaped.prelude, runner, mark: runner ? servers.mark() : null }),
         enforcement: plan.isolated ? "full" : "partial",
         denialSignatures: plan.isolated ? DENIALS[backend] : [],
         runnerFailureRules: plan.isolated ? RUNNER_FAILURES[backend] : [],

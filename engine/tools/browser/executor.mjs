@@ -14,13 +14,13 @@
 // proxied frame. Studio's file tabs are the environment's files, served to the agent's browser under WORKSPACE_ORIGIN.
 import { randomUUID } from "node:crypto";
 import {
-  blockedText, declinedText, gateElement, gateFileScript, gateHistory, gateNavigation, gateScript, gateUnlabelled, HISTORY_DECLINED, hostOfUrl, navigationBlocks, siteOfUrl,
+  blockedText, declinedText, gateElement, gateFileScript, gateHistory, gateNavigation, gateScript, gateUnlabelled, HISTORY_DECLINED, hostOfUrl, namedOrigin, navigationBlocks, siteOfUrl,
   unansweredText,
 } from "../../features/browser-agent-policy/rules.mjs";
 import { checkedAnswer } from "./answers.mjs";
 import { pageAgentSource } from "./page-agent.js";
 import { waitForPage } from "./page-wait.mjs";
-import { pngSize, redirectChain, withheld } from "./request.mjs";
+import { pngSize, redirectChain, serverGoneText, withheld } from "./request.mjs";
 
 /** The host the environment's files are served under to the agent's browser; `.invalid` never resolves. */
 export const WORKSPACE_HOST = "workspace.littlewhale.invalid";
@@ -80,6 +80,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * @typedef {object} Settings
  * @property {{ allowedDomains: string[], blockedDomains: string[] }} policy  the website policy
  * @property {string[]} localOrigins  the origins `browserLocalOrigins` names
+ * @property {import("./project-servers.mjs").ProjectServers} [servers]  the run's own servers
  * @property {import("../../features/browser-agent-policy/rules.mjs").Permissions} permissions
  * @property {string} history  `browserHistory`: allow, ask, or block
  * @property {boolean} cursor  draw the agent's pointer (a window the user watches)
@@ -109,6 +110,8 @@ export function createSession(context, settings) {
     reachedHosts: new Set([WORKSPACE_HOST]),
     opaqueHosts: new Set(),
     pageLinks: new Set(),
+    // The origins of the run's own servers whose pages the agent opened.
+    serverOrigins: new Set(),
     // Where the agent's own moves landed, so Back and Forward are checked before they load.
     trail: [],
     at: -1,
@@ -191,8 +194,8 @@ export function navigationRefusal(url, settings) {
 
 /**
  * The route every request of the agent's browser passes: the environment's files are served under
- * WORKSPACE_ORIGIN; a main-frame navigation that may not go out is aborted and recorded on its tab. Other requests
- * go on, through the egress proxy the plugin started the browser with.
+ * WORKSPACE_ORIGIN; a main-frame navigation that may not go out is aborted and recorded on its tab, and so is a
+ * request of another site's page to one of the run's own servers. Other requests go on, through the egress proxy the plugin started the browser with.
  * @param {object} session
  * @param {(route: any, request: any) => Promise<void>} serveWorkspace
  * @returns {(route: any, request: any) => Promise<void>}
@@ -212,16 +215,20 @@ export function router(session, serveWorkspace) {
     } catch {
       main = false;
     }
+    const { servers } = session.settings;
     if (main) {
+      await servers?.check(request.url());
       const error = navigationRefusal(request.url(), session.settings);
       if (error) {
         const tab = session.tabs.find((item) => item.page === request.frame().page());
         if (tab) tab.refused = { url: request.url(), error };
         return route.abort("blockedbyclient");
       }
-    } else if (fromFilePage(session, request) && withheld(request.url(), session.settings)) {
-      // A file's page is the agent's own work, its scripts maybe the agent's: what it sends goes only where the
+    } else if (fromOwnPage(session, request)) {
+      // The project's page is the agent's own work, its scripts maybe the agent's: what it sends goes only where the
       // browser may open a page, the website access policy included, which the proxy does not know.
+      if (withheld(request.url(), session.settings) && !(await servers?.check(request.url()))) return route.abort("blockedbyclient");
+    } else if (servers && !namedOrigin(request.url(), session.settings.localOrigins) && (await servers.check(request.url()))) {
       return route.abort("blockedbyclient");
     }
     return route.continue();
@@ -229,21 +236,21 @@ export function router(session, serveWorkspace) {
 }
 
 /**
- * Whether a request comes from a page opened from a file of the workspace: its frame's page shows one. A request
- * whose frame is not known, such as a worker's, counts as one when any page of the agent's browser shows a file.
+ * Whether a request comes from a page of the project's own: its frame's page shows one. A request whose frame is not
+ * known, such as a worker's, counts as one when any page of the agent's browser shows one.
  * @param {object} session
  * @param {any} request
  * @returns {boolean}
  */
-export function fromFilePage(session, request) {
+export function fromOwnPage(session, request) {
   let page = null;
   try {
     page = request.frame()?.page() ?? null;
   } catch {
     page = null;
   }
-  if (page) return isWorkspaceUrl(page.mainFrame().url());
-  return session.context.pages().some((item) => isWorkspaceUrl(item.mainFrame().url()));
+  if (page) return isOwnUrl(session, page.mainFrame().url());
+  return session.context.pages().some((item) => isOwnUrl(session, item.mainFrame().url()));
 }
 
 /**
@@ -268,6 +275,17 @@ export function isWorkspaceUrl(url) {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether a URL is a page of the project's own: a file of the environment, or what one of the run's own servers
+ * serves, by the last reading. What the agent does there is its own work: no site's rule applies, and nobody is asked.
+ * @param {object} session
+ * @param {string} url
+ * @returns {boolean}
+ */
+export function isOwnUrl(session, url) {
+  return isWorkspaceUrl(url) || Boolean(session.settings.servers?.has(url));
 }
 
 /**
@@ -387,7 +405,7 @@ async function pass(gate, run, remember = true) {
 
 function admit(session, url, gate) {
   const host = siteOfUrl(url);
-  if (!host) return;
+  if (!host || isOwnUrl(session, url)) return;
   session.reachedHosts.add(host);
   if (!(gate.kind === "allow" && gate.linked)) session.knownHosts.add(host);
 }
@@ -408,10 +426,10 @@ function moveRun(session, tab) {
   session.at = -1;
 }
 
-/** The site rules for a page: in a file of the environment, actions and unlabelled clicks are the agent's own work. */
+/** The site rules for a page: in a page of the project's own, actions and unlabelled clicks are the agent's own work. */
 function permissionsFor(session, url) {
   const { permissions } = session.settings;
-  if (!isWorkspaceUrl(url)) return permissions;
+  if (!isOwnUrl(session, url)) return permissions;
   const own = { ...permissions.defaults, signIn: "allow", submit: "allow", click: "allow", unlabelled: "allow" };
   return { defaults: own, sites: {} };
 }
@@ -426,6 +444,23 @@ function navigationContext(session, run) {
     pageLinks: session.pageLinks,
     userText: run.userText,
   };
+}
+
+/** The gate before opening an address: a page of the project's own opens, another site by the policy. */
+function gateAddress(session, url, run, over = {}) {
+  return isOwnUrl(session, url) ? { kind: "allow" } : gateNavigation(url, { ...navigationContext(session, run), ...over });
+}
+
+/** An element as the gates see it: a form of the project's own page that sends to the project is not a site's. */
+function gatedInfo(session, info, here) {
+  return isOwnUrl(session, here) && (isWorkspaceUrl(here) || isOwnUrl(session, info.formAction)) ? { ...info, formAction: "" } : info;
+}
+
+/** Why the page of a server of the run that has ended is not used, or null. */
+async function serverGone(session, url) {
+  const { servers } = session.settings;
+  if (!servers || (await servers.check(url)) || !withheld(url, session.settings)) return null;
+  return session.serverOrigins.has(new URL(url).origin) ? serverGoneText(new URL(url).host, servers.startable) : null;
 }
 
 /** A page's links, with each search-result redirect's landing page too (`linkedPages`). */
@@ -464,8 +499,8 @@ async function observe(session, tab, run, note, op = { op: "snapshot" }, rereads
     return { ok: false, error: "the page changed while it was being read; take a snapshot again." };
   }
   const workspace = isWorkspaceUrl(url);
-  // The agent can write a file of the environment, so its links are not the user's.
-  if (op.op === "snapshot" || op.op === "find") session.pageLinks = new Set(workspace ? [] : linkedPages(answer.links ?? []));
+  // The agent can write the project's pages, so their links are not the user's.
+  if (op.op === "snapshot" || op.op === "find") session.pageLinks = new Set(isOwnUrl(session, url) ? [] : linkedPages(answer.links ?? []));
   const joined = [note, answer.note].filter(Boolean).join(" ") || undefined;
   if (workspace) return { ok: true, file: workspacePathOfUrl(url), text: answer.text, note: joined };
   return { ok: true, url, title: await title(tab), text: answer.text, note: joined };
@@ -476,12 +511,15 @@ async function stillAllowed(session, tab, run) {
   const url = tabUrl(tab);
   const host = siteOfUrl(url);
   if (!host || isWorkspaceUrl(url)) return null;
+  const gone = await serverGone(session, url);
+  if (gone) return gone;
+  if (isOwnUrl(session, url)) return null;
   const away = withheld(url, session.settings);
   if (away) return away;
   const blocked = navigationBlocks(url, session.settings.policy, session.settings.permissions);
   if (blocked) return `The page is on ${host}, but ${blocked}. Use browser_navigate to go elsewhere.`;
   if (session.reachedHosts.has(host)) return null;
-  const gate = gateNavigation(url, { ...navigationContext(session, run), currentUrl: "" });
+  const gate = gateAddress(session, url, run, { currentUrl: "" });
   const refused = await pass(gate, run);
   if (refused) return `The page is on ${host}. ${refused}`;
   admit(session, url, gate);
@@ -501,13 +539,14 @@ async function arrive(session, tab, requested, op, run, since, note) {
   }
   const url = tabUrl(tab);
   const host = siteOfUrl(url);
-  if (url && !isWorkspaceUrl(url)) {
+  if (session.settings.servers?.has(url)) session.serverOrigins.add(new URL(url).origin);
+  if (url && !isOwnUrl(session, url)) {
     const away = withheld(url, session.settings);
     if (away) return { ok: false, error: away };
     const blocked = navigationBlocks(url, session.settings.policy, session.settings.permissions);
     if (blocked) return { ok: false, error: `The page went to ${host}, but ${blocked}. Go back.` };
     if (host && host !== siteOfUrl(requested) && !session.reachedHosts.has(host)) {
-      const gate = gateNavigation(url, { ...navigationContext(session, run), currentUrl: requested });
+      const gate = gateAddress(session, url, run, { currentUrl: requested });
       const refused = await pass(gate, run);
       if (refused) return { ok: false, error: `The page went to ${host}. ${refused}` };
       admit(session, url, gate);
@@ -524,7 +563,7 @@ async function arrive(session, tab, requested, op, run, since, note) {
 /** The page the tab shows once loaded, before the model reads it (`observeLoaded`). */
 async function observeLoaded(session, tab, run, since, note) {
   const url = tabUrl(tab);
-  if (url && !isWorkspaceUrl(url) && tab.documentType && !/html/i.test(tab.documentType)) {
+  if (url && !isOwnUrl(session, url) && tab.documentType && !/html/i.test(tab.documentType)) {
     return { ok: true, url, title: await title(tab), note: `${note ? `${note} ` : ""}This address is a file (${tab.documentType}), shown to the user; the browser tools can't read it. web_search with this url can.` };
   }
   if (url && !tab.pageError && !tab.refused && (await untilFilled(session, tab, since, run.signal))) {
@@ -571,7 +610,7 @@ async function open(session, url, signal) {
 /** browser_navigate to an address (`navigateTo`): the gate, then the tab opens it. */
 async function navigateTo(session, address, op, run) {
   const url = redirectChain(address).at(-1);
-  const gate = gateNavigation(url, navigationContext(session, run));
+  const gate = gateAddress(session, url, run);
   const refused = await pass(gate, run);
   if (refused) return { ok: false, error: refused };
   admit(session, url, gate);
@@ -635,7 +674,7 @@ async function moveTo(session, tab, action, run, before) {
 /** The gates both ends of a drag pass, as clicks: a drop can delete, send, or buy too. */
 async function passPointGates(session, info, before, run) {
   const permissions = permissionsFor(session, before);
-  const gated = isWorkspaceUrl(before) ? { ...info, formAction: "" } : info;
+  const gated = gatedInfo(session, info, before);
   let asked = false;
   for (const gate of [gateElement("click", gated, before, session.settings.policy, permissions), gateUnlabelled(info, before, permissions, session.opaqueHosts)]) {
     if (!gate) continue;
@@ -752,15 +791,14 @@ export function scriptChangedText(asked, unclear = false) {
 
 /**
  * browser_evaluate (`runScript`): on a site's page, shown to the user verbatim and asked about unless the site's rule
- * allows scripts; in a page opened from a file of the workspace, the agent's own work, run without asking when
- * `browserFileScripts` allows it and refused otherwise.
+ * allows scripts; in a page of the project's own, the agent's work, run without asking when `browserFileScripts`
+ * allows it and refused otherwise.
  */
 async function runScript(session, tab, action, run, before) {
   const { signal } = run;
   const script = action.script ?? "";
   if (!script.trim()) return { ok: false, error: "the script is empty." };
-  const inFile = isWorkspaceUrl(before);
-  const gate = inFile ? gateFileScript(session.settings.fileScripts) : gateScript(before, session.settings.permissions, script);
+  const gate = isOwnUrl(session, before) ? gateFileScript(session.settings.fileScripts) : gateScript(before, session.settings.permissions, script);
   if (gate.kind === "block") return { ok: false, error: gate.reason };
   // The document the user sees as they approve: a reload or a page at the same address is another one.
   const doc = (await pageCall(session, tab, { op: "status" })).doc;
@@ -876,12 +914,15 @@ async function moveInHistory(session, tab, action, run, before) {
   }
   const destination = op === "reload" ? before : (session.trail[session.at] === before && session.trail[session.at + step]) || "";
   if (destination) {
-    const blocked = navigationBlocks(destination, session.settings.policy, session.settings.permissions);
+    const gone = await serverGone(session, destination);
+    if (gone) return { ok: false, error: gone };
+    const own = isOwnUrl(session, destination);
+    const blocked = own ? null : navigationBlocks(destination, session.settings.policy, session.settings.permissions);
     const gate = blocked
       ? { kind: "block", reason: blocked }
       : siteOfUrl(destination) === siteOfUrl(before) && session.reachedHosts.has(siteOfUrl(before))
         ? { kind: "allow" }
-        : gateNavigation(destination, navigationContext(session, run));
+        : gateAddress(session, destination, run);
     const refused = await pass(gate, run);
     if (refused) return { ok: false, error: refused };
     admit(session, destination, gate);
@@ -955,8 +996,10 @@ export async function perform(session, action, run) {
   const described = await pageCall(session, ready, { op: "describe", ref, ...point, ...(action.op === "select" ? { value: action.value ?? "" } : {}) });
   if (!described.ok || !described.info) return { ok: false, error: described.error ?? (point ? "nothing is at that point." : `${ref} could not be found.`) };
   const { info } = described;
+  // Where a link or a form leads may be another of the run's servers, which the gates below ask about.
+  for (const url of [info.href, info.formAction]) await session.settings.servers?.check(url);
   const inFile = isWorkspaceUrl(here);
-  const gated = inFile ? { ...info, formAction: "" } : info;
+  const gated = gatedInfo(session, info, here);
   const { policy } = session.settings;
   const permissions = permissionsFor(session, here);
   const gates = [];
@@ -985,14 +1028,14 @@ export async function perform(session, action, run) {
   // A link Enter follows is gated before it loads; a click's link comes back as `navigate` and is gated below.
   const followsLink = !inFile && /^https?:/i.test(info.href) && info.href.split("#")[0] !== here.split("#")[0] && activates && info.role === "link";
   const linkEnd = followsLink ? redirectChain(info.href).at(-1) : "";
-  const linkGate = followsLink ? gateNavigation(linkEnd, navigationContext(session, run)) : null;
+  const linkGate = followsLink ? gateAddress(session, linkEnd, run) : null;
   if (linkGate) gates.push(linkGate);
   const wrappers = followsLink ? redirectChain(info.href).slice(0, -1) : [];
-  const wrapperGates = wrappers.map((url) => gateNavigation(url, navigationContext(session, run)));
+  const wrapperGates = wrappers.map((url) => gateAddress(session, url, run));
   gates.push(...wrapperGates);
   // A form sending to another site carries what was typed there: a new site asks, as a navigation would.
   const formAction = submits && gated.formAction ? gated.formAction : "";
-  const formGate = formAction && siteOfUrl(formAction) !== siteOfUrl(here) ? gateNavigation(formAction, navigationContext(session, run)) : null;
+  const formGate = formAction && siteOfUrl(formAction) !== siteOfUrl(here) ? gateAddress(session, formAction, run) : null;
   if (formAction) {
     // A submit button's own click gate already asks what a submit would.
     if (!info.submits) gates.push(gateElement("submit", info, here, policy, permissions));
@@ -1024,7 +1067,8 @@ export async function perform(session, action, run) {
       // A link: opened in this tab, under the same rules as any other address. Its href is read now, so it may
       // not be one the last snapshot listed.
       const end = redirectChain(clicked.navigate).at(-1);
-      const gate = isWorkspaceUrl(end) ? { kind: "allow" } : gateNavigation(end, navigationContext(session, run));
+      await session.settings.servers?.check(end);
+      const gate = gateAddress(session, end, run);
       const refused = await pass(gate, run);
       if (refused) return { ok: false, error: refused };
       admit(session, end, gate);

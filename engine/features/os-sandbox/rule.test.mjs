@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { escalationTransform, withoutEscalation } from "./gateway.mjs";
-import { launchArgv } from "./launch.mjs";
+import { launchArgv, MARK } from "./launch.mjs";
 import { bwrapArgs, closedToCommands, seatbeltProfile } from "./profile.mjs";
 import { backendOf, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, missingFoldersNotice, mutatesGit, roughCommands, RUNTIME_FOLDER_PREFIX, runtimeFolderPath, runtimeFolderRefusal } from "./rule.mjs";
 import { ensureRuntimeFolder } from "./runtime-folder.mjs";
@@ -139,6 +139,8 @@ test("a launch's argv: env, the runner, the prelude, then the command", () => {
     launchArgv({ argv: ["bash", "-c", "ls"], env: { clear: true, set: { A: "1" }, unset: [] }, prelude: 'exec "$@"', runner: { program: "/usr/bin/sandbox-exec", args: ["-p", "P"] } }),
     ["/usr/bin/env", "-i", "A=1", "/usr/bin/sandbox-exec", "-p", "P", "/bin/bash", "-c", 'exec "$@"', "littlewhale-launch", "bash", "-c", "ls"],
   );
+  assert.deepEqual(launchArgv({ argv: ["x"], env: null, prelude: null, runner: { program: "R", args: ["-p"] }, mark: "/marks" }), ["/bin/sh", "-c", MARK, "/marks", "R", "-p", "x"]);
+  assert.deepEqual(launchArgv({ argv: ["x"], env: null, prelude: null, runner: null, mark: "/marks" }), ["x"], "an unconfined launch leaves no mark");
   assert.deepEqual(launchArgv({ argv: ["x"], env: { clear: false, set: {}, unset: ["T"] }, prelude: null, runner: null }), ["/usr/bin/env", "-u", "T", "x"]);
 });
 

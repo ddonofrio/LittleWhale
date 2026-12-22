@@ -1,5 +1,6 @@
 // The proxy the agent's browser sends all its traffic to: a request for one of the local origins the user named
-// (`browserLocalOrigins`) goes straight to it; every other request is handed, byte for byte, to network-egress's
+// (`browserLocalOrigins`), or for a loopback port one of the run's own servers listens on at that moment, goes straight
+// to it; every other request is handed, byte for byte, to network-egress's
 // egress proxy in `public-only` mode, which resolves the host itself and refuses loopback, private, link-local, and
 // metadata addresses. Chrome cannot bypass its proxy for one port of a host, and its PAC scripts never see loopback
 // addresses, so the named origins are told apart here. Redirects, subresources, and a page's own requests all pass
@@ -22,10 +23,11 @@ export function directKeys(origins) {
 
 /**
  * Start the browser's proxy and the egress proxy behind it.
- * @param {{ origins: string[], onRefused?: (host: string, reason: string) => void }} input
+ * @param {{ origins: string[], serves?: (url: string) => Promise<boolean>, onRefused?: (host: string, reason: string) => void }} input
+ *   serves: whether one of the run's own servers serves an address now, asked for each connection
  * @returns {Promise<{ url: string, port: number, close: () => Promise<void> }>}
  */
-export async function startBrowserProxy({ origins, onRefused }) {
+export async function startBrowserProxy({ origins, serves = async () => false, onRefused }) {
   const egress = await startProxy({ mode: "public-only", allowedHosts: [], ...(onRefused ? { onRefused } : {}) });
   const direct = directKeys(origins);
   const sockets = new Set();
@@ -39,7 +41,7 @@ export async function startBrowserProxy({ origins, onRefused }) {
     track(client);
     client.setTimeout(HEAD_TIMEOUT_MS, () => client.destroy());
     let buffer = Buffer.alloc(0);
-    const onData = (chunk) => {
+    const onData = async (chunk) => {
       buffer = Buffer.concat([buffer, chunk]);
       const end = buffer.indexOf("\r\n\r\n");
       if (end < 0) {
@@ -56,7 +58,9 @@ export async function startBrowserProxy({ origins, onRefused }) {
         client.end(replyText("400 Bad Request", error.message));
         return;
       }
-      const named = direct.has(`${request.host.toLowerCase()}:${request.port}`);
+      const host = request.host.includes(":") ? `[${request.host}]` : request.host;
+      const named = direct.has(`${request.host.toLowerCase()}:${request.port}`) || (await serves(`http://${host}:${request.port}/`));
+      if (client.destroyed) return;
       const upstream = track(named ? connect({ host: request.host, port: request.port }) : connect({ host: "127.0.0.1", port: egress.port }));
       upstream.on("error", () => client.destroy());
       upstream.on("close", () => client.destroy());

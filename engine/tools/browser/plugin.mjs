@@ -2,7 +2,7 @@
 // Studio's descriptions and parameters (texts.mjs) and runs them in a browser of the engine's own, started with
 // Playwright the first time one is called: a Chrome or Chromium of this machine, without a window unless the agent's
 // `browserAgent` shows it, its traffic through an egress proxy that refuses private and loopback addresses but the
-// local origins the user named. Each agent gets its own browser context (executor.mjs), closed when the agent goes.
+// local origins the user named and the run's own servers (project-servers.mjs). Each agent gets its own browser context (executor.mjs), closed when the agent goes.
 // A question a gate asks goes through DeepSeek Harness's approval service, so the approval-flow feature, when
 // mounted, decides how it is shown and how long an "always" lasts.
 import { lookup } from "node:dns/promises";
@@ -10,10 +10,12 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { namedOrigin, permissionsOf } from "../../features/browser-agent-policy/rules.mjs";
+import { hostBackend } from "../../features/os-sandbox/plugin.mjs";
 import { importDsh, importDshDependencyOf } from "../../runtime/dsh.mjs";
 import { programFile } from "./chrome.mjs";
 import { createSession, MAX_SHOT_EDGE, router, runAction, WORKSPACE_ORIGIN } from "./executor.mjs";
 import { pageAgentSource } from "./page-agent.js";
+import { projectServers } from "./project-servers.mjs";
 import { startBrowserProxy } from "./proxy.mjs";
 import { BrowserArgumentError, formatResult, isGlobalAddress, pictureSizeText, validatedRequest } from "./request.mjs";
 import { toolText } from "./texts.mjs";
@@ -85,13 +87,22 @@ async function resolveProblem(hostname) {
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
- * @param {{ tools: string[], executable: string, headless: boolean, rules: object[], history: string, localOrigins: string[], fileScripts: string,
+ * @param {{ tools: string[], executable: string, headless: boolean, rules: object[], history: string, localOrigins: string[], fileScripts: string, servers: boolean,
  *   policy: { allowedDomains: string[], blockedDomains: string[] } }} config
  */
 export async function apply(ctx, config) {
   const [{ defineTool }, { HarnessError }] = await Promise.all([importDsh("core/tools/lib/index.js"), importDsh("llm/llm/lib/index.js")]);
   const environment = realpathSync(ctx.littlewhale.paths.environment);
   const settings = { policy: config.policy, localOrigins: config.localOrigins, permissions: permissionsOf(config.rules), history: config.history, fileScripts: config.fileScripts, cursor: !config.headless };
+  const backend = config.servers ? hostBackend() : null;
+  if (backend) {
+    settings.servers = projectServers({
+      ports: async () => (await ctx.get("littlewhaleSandbox")?.serverPorts()) ?? new Set(),
+      // Bubblewrap ends what a command left behind when the command ends (profile.mjs).
+      startable: backend === "macos-seatbelt",
+      blockedDomains: config.policy.blockedDomains,
+    });
+  }
   /** The browser and its proxy, started with the first call. */
   let started = null;
   /** Each agent's session, by session id, as a promise. */
@@ -104,8 +115,8 @@ export async function apply(ctx, config) {
       const executablePath = programFile(config.executable);
       if (!executablePath) throw new Error(`the browser could not start: ${config.executable} is not on this machine.`);
       // Every request goes through the proxy, loopback included (Playwright adds Chrome's `<-loopback>`); the proxy
-      // lets the named local origins through and holds the rest to public addresses.
-      const proxy = await startBrowserProxy({ origins: settings.localOrigins });
+      // lets the named local origins and the run's own servers through and holds the rest to public addresses.
+      const proxy = await startBrowserProxy({ origins: settings.localOrigins, serves: settings.servers?.check });
       try {
         const browser = await chromium.launch({
           executablePath,
@@ -228,8 +239,9 @@ export async function apply(ctx, config) {
         async execute(args, exec) {
           let action;
           try {
+            if (id === "browser_navigate") await settings.servers?.look();
             action = validatedRequest(id, args ?? {}, { ...settings, isFile });
-            if (action.op === "navigate" && !namedOrigin(action.url, settings.localOrigins)) {
+            if (action.op === "navigate" && !namedOrigin(action.url, settings.localOrigins) && !settings.servers?.has(action.url)) {
               const problem = await resolveProblem(new URL(action.url).hostname);
               if (problem) throw new BrowserArgumentError(problem);
             }

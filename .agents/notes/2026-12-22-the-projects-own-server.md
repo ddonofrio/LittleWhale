@@ -1,0 +1,11 @@
+# A page of the project's own server opens as a file of the project does
+
+Mini Coder could only look at a page that is a file of its folder. A real project has a server of its own (a Vite application with 73 MB of textures, for one), and the browser refused it: a loopback address opened only when an option named its origin, and even then asked about opening and clicking. Nobody answers at night, and a user cannot change an option of a predefined harness.
+
+- A page served by a server that the run's own sandboxed commands started is now the project's own page: any agent of the run opens it, clicks, types, and takes screenshots without asking, in any harness. The launcher marks each launch before its sandbox starts, where no command can write, and [`servers.mjs`](../../engine/features/os-sandbox/servers.mjs) tells from the system's process and socket tables which ports only those processes listen on, when a page is asked for and at each connection. The [browser](../../engine/tools/browser/project-servers.mjs) reads it. LittleWhale's own server, a model's, and another project's stay closed.
+- The kernel's process group was used rather than a variable in the environment: macOS hides the environment of its own programs, and some servers overwrite theirs.
+- Found by running it under Seatbelt: a sandboxed command can listen on a loopback port and the browser reaches it; the command cannot connect to one. A server left behind with `&` outlives its call and its subagent, and ends with the node. So no new tool was needed: the browser's refusal names the servers that are up, or says how to start one, and [Mini Checker](../../prompts/littlewhale/agents/mini-coder/mini-checker.md) starts it when it is not running.
+- A script in such a page follows `browserFileScripts`, whose refusal now speaks of the workspace's own pages.
+- The Vite project above, copied into a run with a copy of Node, opened in 1.3 seconds, and its WebGL map showed in the screenshot, which reached the model as 1024×768. The browser used the graphics card with no flag.
+
+Left for later: on Linux, bubblewrap should end a left-behind server with its command (`--die-with-parent`), so a team cannot keep one there; that, and the Linux reader, were not run. The browser's route does not see WebSockets ([limits](../../engine/features/browser-agent-policy/README.md#limits)).

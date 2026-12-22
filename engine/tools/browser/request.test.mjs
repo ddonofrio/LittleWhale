@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   BrowserArgumentError, coordinateOf, fenced, formatResult, hostProblem, isGlobalAddress, isLoopback, MAX_MODEL_CHARS, navigationUrl, pictureSizeText, pngSize, redirectChain,
-  redirectTarget, refOf, targetOf, UNTRUSTED_NOTE, validatedRequest, whatwgPath, withheld, workspaceFileNamed, workspacePathOf,
+  redirectTarget, refOf, SERVER_HINT, targetOf, UNTRUSTED_NOTE, validatedRequest, whatwgPath, withheld, workspaceFileNamed, workspacePathOf,
 } from "./request.mjs";
 
 const RULES = { policy: { allowedDomains: [], blockedDomains: [] }, localOrigins: ["http://127.0.0.1:5000"], isFile: () => false };
 const NO_SERVER = "A page in the workspace opens by its path, with no server";
+const LOCAL = "is a local address, and the browser only opens public sites.";
 const refused = (fn, message) => assert.throws(fn, (error) => error instanceof BrowserArgumentError && error.message === message);
 
 test("refs are read loosely as r<n>, and anything else is refused with a hint", () => {
@@ -65,7 +66,6 @@ test("an address is opened only over http(s), public or a named local origin, an
 });
 
 test("a refused address of this computer says that a page of the workspace opens by its path, with no server", () => {
-  const LOCAL = "is a local address, and the browser only opens public sites.";
   refused(() => navigationUrl("http://localhost:8888/index.html", RULES), `localhost ${LOCAL} ${NO_SERVER}: url "index.html".`);
   refused(() => navigationUrl("http://127.0.0.1:8080/out/page.html?x=1#top", RULES), `127.0.0.1 ${LOCAL} ${NO_SERVER}: url "out/page.html".`);
   refused(() => navigationUrl("http://localhost:9999/My%20Page.html", RULES), `localhost ${LOCAL} ${NO_SERVER}: url "My Page.html".`);
@@ -136,4 +136,22 @@ test("a screenshot's size comes from its PNG header, and its note says x and y a
   assert.deepEqual(pngSize(png), [1024, 768]);
   assert.equal(pngSize(new Uint8Array(4)), null);
   assert.equal(pictureSizeText(1024, 768), "The picture is 1024x768 pixels; browser_click, browser_move_mouse and browser_drag take x and y in these pixels.");
+});
+
+/** The run's own servers as the rules read them, one up on port 5173. */
+const servers = (running = ["http://127.0.0.1:5173"], startable = true) => ({ startable, has: (url) => running.includes(new URL(url).origin.replace("localhost", "127.0.0.1")), running: () => running });
+
+test("an address one of the run's own servers serves opens as the project's page, whatever sites the policy allows", () => {
+  const rules = { ...RULES, servers: servers(), policy: { allowedDomains: ["docs.python.org"], blockedDomains: [] } };
+  assert.equal(navigationUrl("http://127.0.0.1:5173/a?b#c", rules), "http://127.0.0.1:5173/a?b#c");
+  assert.equal(navigationUrl("localhost:5173", rules), "http://localhost:5173");
+  assert.equal(withheld("http://127.0.0.1:5173/a", rules), null);
+});
+
+test("another address of this computer is refused, naming the servers that run, or how to start one", () => {
+  refused(() => navigationUrl("http://127.0.0.1:8123/", { ...RULES, servers: servers() }), `127.0.0.1 ${LOCAL} This project's servers running now: http://127.0.0.1:5173. ${NO_SERVER}, such as url "page.html".`);
+  refused(() => navigationUrl("http://127.0.0.1:8123/", { ...RULES, servers: servers([]) }), `127.0.0.1 ${LOCAL} ${NO_SERVER}, such as url "page.html". ${SERVER_HINT}`);
+  refused(() => navigationUrl("http://127.0.0.1:8123/", { ...RULES, servers: servers([], false) }), `127.0.0.1 ${LOCAL} ${NO_SERVER}, such as url "page.html".`);
+  refused(() => navigationUrl("http://192.168.1.1/", { ...RULES, servers: servers([]) }), "192.168.1.1 is not a public address, and the browser only opens public sites.");
+  assert.match(withheld("http://127.0.0.1:8123/", { ...RULES, servers: servers() }), /is not a public address/);
 });

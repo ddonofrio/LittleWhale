@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { problemsOfFamily } from "../../definition/options.mjs";
 import { chromePrograms, firstPresent, programFile } from "./chrome.mjs";
-import family, { PLUGIN } from "./family.mjs";
+import family, { hasServers, PLUGIN } from "./family.mjs";
 import { TOOL_IDS } from "./texts.mjs";
 
 const lead = { id: "lead", name: "Lead" };
@@ -26,7 +26,7 @@ test("compile mounts the plugin with the first browser present and the agent's b
     preset: [{
       id: "littlewhale-browser",
       name: PLUGIN,
-      config: { tools: ["browser_navigate"], executable: "google-chrome-stable", headless: false, rules: [], history: "allow", localOrigins: ["http://localhost:3000"], fileScripts: "block", policy: { allowedDomains: ["docs.python.org"], blockedDomains: [] } },
+      config: { tools: ["browser_navigate"], executable: "google-chrome-stable", headless: false, rules: [], history: "allow", localOrigins: ["http://localhost:3000"], fileScripts: "block", servers: false, policy: { allowedDomains: ["docs.python.org"], blockedDomains: [] } },
     }],
     surface: { browser_navigate: { from: "browser_navigate" } },
   });
@@ -48,6 +48,17 @@ test("compile leaves the tools out with a note when the browser is off, the netw
   const denied = { "network-egress": { shellNetwork: "deny" } };
   assert.match(family.compile({ definition: {}, agent: lead, tools: ["browser_find"], options: denied, binaries: present, platform: "linux" }).notes[0], /its network is denied/);
   assert.match(family.compile({ definition: {}, agent: lead, tools: ["browser_find"], options: {}, binaries: () => false, platform: "linux" }).notes[0], /needs Chrome or Chromium/);
+});
+
+test("the run has servers of its own only where some agent runs shell commands under the OS sandbox", () => {
+  const at = (sandbox, tools, over = {}, platform = "linux") => hasServers({ agents: [{ id: "lead", tools: [] }, { id: "builder", tools }], agentOptions: over }, { "os-sandbox": { sandbox } }, platform);
+  assert.equal(at("os-required", ["bash"]), true);
+  assert.equal(at("os-preferred", ["bash"]), true);
+  assert.equal(at("off", ["bash"]), false);
+  assert.equal(at("os-required", ["read"]), false);
+  assert.equal(at("off", ["bash"], { builder: { "os-sandbox": { sandbox: "os-required" } } }), true);
+  assert.equal(at("os-preferred", ["bash"], {}, "win32"), false);
+  assert.equal(hasServers({ agents: [{ id: "lead", tools: ["bash"] }] }, {}, "linux"), false);
 });
 
 test("the browser programs are looked for by platform, the first present wins, and a name is found on the PATH", () => {

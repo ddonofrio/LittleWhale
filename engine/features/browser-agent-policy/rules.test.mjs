@@ -126,7 +126,7 @@ test("a script in a page opened from a file of the workspace is refused unless b
   assert.deepEqual(gateFileScript("block"), { kind: "block", reason: FILE_SCRIPTS_OFF });
   assert.deepEqual(gateFileScript(undefined), { kind: "block", reason: FILE_SCRIPTS_OFF });
   assert.deepEqual(gateFileScript("allow"), { kind: "allow" });
-  assert.equal(FILE_SCRIPTS_OFF, "Not done: scripts don't run in a page opened from a file of the workspace in this harness; read it with browser_snapshot or browser_find, act on it with browser_click or browser_type, or put the script in the file itself and open the file again.");
+  assert.equal(FILE_SCRIPTS_OFF, "Not done: scripts don't run in the workspace's own pages in this harness; read it with browser_snapshot or browser_find, act on it with browser_click or browser_type, or put the script in the file itself and open the file again.");
 });
 
 test("browserFileScripts is block where the feature is not mounted, and an agent's own value wins", () => {

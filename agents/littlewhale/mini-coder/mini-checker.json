@@ -2,7 +2,7 @@
   "id": "1e0a0113-0000-4000-8000-000000000004",
   "name": "Mini Checker",
   "description": "Tries what Mini Builder made: opens a page in the browser, looks at it, and uses it as a person would, or runs the project's tests. It reports PASS or FAIL in at most fifteen lines, and has no editing tools.",
-  "toolDescription": "Mini Checker. Tries a result and answers PASS or FAIL with what it saw: opens a page, looks at it, clicks and presses keys, or runs the project's tests. Changes nothing. Give it: Open (the page or the test command), Files (what changed), and Must (each thing the result must do).",
+  "toolDescription": "Mini Checker. Tries a result and answers PASS or FAIL with what it saw: opens a page, looks at it, clicks and presses keys, or runs the project's tests. Changes nothing. Give it: Open (the page, the project's server, or the test command), Files (what changed), and Must (each thing the result must do).",
   "models": [],
   "prompts": [
     {

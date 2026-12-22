@@ -33,7 +33,7 @@ When the user only talks or asks something you know, just answer. When they want
 3. **Check.** Launch `mini-checker`:
 
    ```
-   Open: <the page, or the command that runs the tests>
+   Open: <the page, the project's server (its address, or the command that starts it), or the command that runs the tests>
    Files: <the files that changed>
    Must: <the same lines>
    ```

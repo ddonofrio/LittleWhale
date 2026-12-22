@@ -8,7 +8,8 @@
 // `_whatwg_path`, `_redirect_target`, `workspace_path_of`, `normalize_navigation_url`, `_validated_request`,
 // `_whole_number`, `_fenced`, `format_result`, `_with_screenshot`, their limits and texts). Studio opens a loopback
 // address only off its own ports and leaves the rest to its desktop panel, which opens one only where the user typed
-// it; here a loopback or private address opens only when `browserLocalOrigins` names its origin.
+// it; here a loopback or private address opens only when `browserLocalOrigins` names its origin or one of the run's own
+// servers serves it (project-servers.mjs).
 import { isIP } from "node:net";
 import { urlRefusal } from "../../features/network-egress/rule.mjs";
 import { namedOrigin } from "../../features/browser-agent-policy/rules.mjs";
@@ -299,9 +300,43 @@ export function noServerHint(url) {
   return `${lead}: url "${workspacePathOf(path) === path ? path : `./${path}`}".`;
 }
 
+/** Ends the refusal of an address of this computer when no server of the run is up: how a project that needs one is
+ *  opened. The command shows the server's log, where it says its address or why it failed. LittleWhale's own. */
+export const SERVER_HINT = 'A project that needs its own server opens at its address once it runs: start it with bash, the command ending in "> server.log 2>&1 & sleep 5; cat server.log".';
+
 /**
- * @typedef {{ policy: { allowedDomains: string[], blockedDomains: string[] }, localOrigins: string[] }} AddressRules
+ * Said in the refusal of an address of this computer when the run's own servers are up at other addresses, so that an
+ * agent that starts fresh finds them. LittleWhale's own.
+ * @param {string[]} running  their addresses
+ * @returns {string}
  */
+export function runningServersText(running) {
+  return `This project's servers running now: ${running.join(", ")}.`;
+}
+
+/**
+ * Sent when the page of one of the run's servers is read or acted on after the server ended. LittleWhale's own.
+ * @param {string} host
+ * @param {boolean} startable  whether a command can leave a server running
+ * @returns {string}
+ */
+export function serverGoneText(host, startable) {
+  return `the server on ${host} is no longer running, so its page cannot be used.${startable ? ` ${SERVER_HINT}` : ""}`;
+}
+
+/**
+ * @typedef {{ policy: { allowedDomains: string[], blockedDomains: string[] }, localOrigins: string[],
+ *   servers?: import("./project-servers.mjs").ProjectServers }} AddressRules  servers: the run's own, where the OS
+ *   sandbox can tell them; their addresses, by the last reading, open as the project's own pages
+ */
+
+/** What opens instead of a refused address of this computer: a file by its path, and the run's own servers. */
+function localHint(url, { servers }) {
+  if (!servers) return noServerHint(url);
+  const running = servers.running();
+  if (running.length) return `${runningServersText(running)} ${noServerHint(url)}`;
+  return servers.startable ? `${noServerHint(url)} ${SERVER_HINT}` : noServerHint(url);
+}
 
 /**
  * The http(s) URL to open, or a BrowserArgumentError saying why it may not be opened (`normalize_navigation_url`
@@ -325,13 +360,13 @@ export function navigationUrl(raw, rules, redirected = false) {
     }
     url = (isLoopback(host) ? "http://" : "https://") + url;
   }
+  if (rules.servers?.has(url)) return url;
   const refusal = urlRefusal(url, { allowed: rules.policy.allowedDomains, blocked: rules.policy.blockedDomains });
   if (refusal) fail(refusal.replace(/^Blocked: /, ""));
   const { hostname } = new URL(url);
   if (!namedOrigin(url, rules.localOrigins)) {
     const problem = isLoopback(hostname) ? `${hostname.replace(/^\[|\]$/g, "")} is a local address` : hostProblem(hostname);
-    // A server the model started on this computer serves the workspace's files, which the tool opens by their path.
-    const hint = !redirected && isThisComputer(hostname) ? ` ${noServerHint(url)}` : "";
+    const hint = !redirected && isThisComputer(hostname) ? ` ${localHint(url, rules)}` : "";
     if (problem) fail(`${problem}, and the browser only opens public sites.${hint}`);
   }
   // The tab opens a redirect link's target, so the target has to pass the same checks.
@@ -471,7 +506,7 @@ export function fenced(text) {
  * @returns {string | null}  the error text, `Error: ` left out
  */
 export function withheld(url, rules) {
-  if (!/^https?:\/\//i.test(url)) return null;
+  if (!/^https?:\/\//i.test(url) || rules.servers?.has(url)) return null;
   let host;
   try {
     host = new URL(url).hostname;

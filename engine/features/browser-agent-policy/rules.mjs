@@ -439,7 +439,7 @@ export const SCRIPTS_OFF = "The user doesn't let the agent run scripts on pages.
 
 /** Sent when a script is refused in a page opened from a file of the workspace (`browserFileScripts` is block).
  *  LittleWhale's own: Studio's file tabs are previews where scripts never run. */
-export const FILE_SCRIPTS_OFF = "Not done: scripts don't run in a page opened from a file of the workspace in this harness; read it with browser_snapshot or browser_find, act on it with browser_click or browser_type, or put the script in the file itself and open the file again.";
+export const FILE_SCRIPTS_OFF = "Not done: scripts don't run in the workspace's own pages in this harness; read it with browser_snapshot or browser_find, act on it with browser_click or browser_type, or put the script in the file itself and open the file again.";
 
 /**
  * The gate before running a script in a page opened from a file of the workspace: the page is the agent's own work,

@@ -14,6 +14,22 @@ export const PLUGIN = new URL("./plugin.mjs", import.meta.url).href;
 /** What every browser tool needs: one of the Chrome or Chromium programs of this platform. */
 const NEEDS = { binary: chromePrograms() };
 
+/**
+ * Whether the run can have servers of its own, whose pages the browser opens: some agent runs shell commands under
+ * the OS sandbox, whose launcher can tell which servers those commands started.
+ * @param {{ agents?: { id: string, tools: string[] }[], agentOptions?: Record<string, Record<string, Record<string, unknown>>> }} definition
+ * @param {Record<string, any>} options  every feature's options
+ * @param {string} platform
+ * @returns {boolean}
+ */
+export function hasServers(definition, options, platform) {
+  if (platform === "win32" || !options["os-sandbox"]) return false;
+  return (definition.agents ?? []).some((agent) => {
+    const { sandbox } = { ...options["os-sandbox"], ...definition.agentOptions?.[agent.id]?.["os-sandbox"] };
+    return agent.tools.includes("bash") && ["os-preferred", "os-required"].includes(sandbox);
+  });
+}
+
 const LIVE = { id: "live", on: "live" };
 const VALID = { id: "valid", on: "scripted" };
 const INVALID = { id: "invalid-arguments", on: "scripted" };
@@ -73,7 +89,7 @@ export default {
       preset: [{
         id: "littlewhale-browser",
         name: PLUGIN,
-        config: { tools, executable, headless: own.mode !== "visible", rules: own.rules, history: own.history, localOrigins: own.localOrigins, fileScripts: own.fileScripts, policy: own.policy },
+        config: { tools, executable, headless: own.mode !== "visible", rules: own.rules, history: own.history, localOrigins: own.localOrigins, fileScripts: own.fileScripts, servers: hasServers(definition, options, platform), policy: own.policy },
       }],
       surface: Object.fromEntries(tools.map((id) => [id, { from: id }])),
     };

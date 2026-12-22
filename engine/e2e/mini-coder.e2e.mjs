@@ -11,7 +11,8 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { call, harness, say, systemText, test, toolNames, toolResults } from "../testing/index.mjs";
 import { chromePrograms, firstPresent, programFile } from "../tools/browser/chrome.mjs";
-import { refIn } from "../tools/browser/e2e/site.mjs";
+import { hostBackend } from "../features/os-sandbox/plugin.mjs";
+import { closedPort, refIn } from "../tools/browser/e2e/site.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const CHROME = firstPresent(chromePrograms(), (name) => programFile(name) !== null);
@@ -127,6 +128,37 @@ test("Mini Coder builds a page and checks it by sight in a folder without git, e
   assert.doesNotMatch(everything(lead), /fillRect|data:image/, "neither the page's code nor its picture enters the lead's context");
   assert.deepEqual(files(h).map((event) => [event.session, event.files.map((file) => [file.path, file.mediaType])]), [[h.node.session, [[join(h.folder, "counter.html"), "text/html"]]]]);
   assert.deepEqual(h.eventsOf("interaction"), [], "and nobody was asked to approve anything");
+});
+
+test("Mini Coder tries a project that needs its own server: a checker starts it, a fresh one finds it running, and nobody is asked", { skip: CHROME && hostBackend() === "macos-seatbelt" ? false : "it needs Chrome or Chromium, and Seatbelt" }, async (t) => {
+  const [port, guessed] = [await closedPort(), await closedPort()];
+  const url = `http://127.0.0.1:${port}/`;
+  const h = await open(t, {
+    [LEAD]: [launch("mini-builder", "Goal: a counter page.\nFiles: index.html"), launch("mini-checker", `Open: ${url}, started with python3 -m http.server ${port}`), launch("mini-checker", "Open: the project's server"), say("It works!")],
+    [BUILDER]: [call("write", { file_path: "index.html", content: PAGE }), say("Changed: index.html, new")],
+    [CHECKER]: [
+      call("browser_navigate", { url }),
+      // Python from the system: a sandboxed command cannot read a program installed in the user's home.
+      call("bash", { description: "Start the server", command: `/usr/bin/python3 -m http.server ${port} --bind 127.0.0.1 > server.log 2>&1 & sleep 5; cat server.log` }),
+      call("browser_navigate", { url }),
+      say("Result: PASS"),
+      call("browser_navigate", { url: `http://localhost:${guessed}/` }),
+      call("browser_navigate", { url }),
+      (request) => call("browser_click", { ref: refIn(request, /button "Start"/) }),
+      say("Result: PASS"),
+    ],
+  });
+  const answer = await h.send("Make me a counter page and serve it.");
+  assert.equal(answer.text, "It works!");
+  const requests = h.requests(CHECKER);
+  const [refused, , opened] = toolResults(requests[3]).map((result) => result.text);
+  assert.match(refused, /start it with bash, the command ending in/);
+  assert.match(opened, /Not started/);
+  const [elsewhere, found, clicked] = toolResults(requests.at(-1)).map((result) => result.text);
+  assert.match(elsewhere, new RegExp(`This project's servers running now: http://127\\.0\\.0\\.1:${port}\\.`));
+  assert.match(found, /Not started/);
+  assert.match(clicked, /Count 0/);
+  assert.deepEqual(h.eventsOf("interaction"), []);
 });
 
 test("a file a collaborator presents reaches the client as the lead's does", async (t) => {
