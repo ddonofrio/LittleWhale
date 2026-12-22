@@ -1,9 +1,9 @@
 // The runs API drives the harness nodes of a run through the engine, here a stand-in that records what it is asked
 // and answers when the test says: opening, answering, steering, interrupting, stopping, interactions, and notices.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { checkDefinition } from "../../engine/definition/check.mjs";
 import { presetValues } from "../../engine/definition/presets.mjs";
@@ -16,6 +16,7 @@ import { CLIENT, cannotStart, createRunNodes, engineNodeId } from "../run-nodes.
 import { modelKey } from "../public/model-key.js";
 import { startVersion } from "../training-version.mjs";
 import { indexKey } from "../training-store.mjs";
+import { OFFLINE_POLICY } from "../public/show-page.js";
 import { BOARD_NO_ANSWER, BOARD_RUN_OPTIONS, boardHarness, runsApi } from "../runs-api.mjs";
 
 const PROVIDER = { id: "11111111-1111-4111-8111-111111111111", kind: "custom", name: "Local", baseURL: "http://127.0.0.1:9/v1", apiKey: "", api: "openai" };
@@ -146,7 +147,7 @@ function standInEngine({ missingSessions = new Set() } = {}) {
 }
 
 /** The runs API over a temporary home, the stand-in engine, and saved items the test gives. */
-async function setUp(t, { engine = standInEngine(), agents = [AGENT], swarms = [SWARM], workflow = WORKFLOW, workflowOptions = {}, home: given = null, clientTools, harness = HARNESS, trainings = new Map() } = {}) {
+async function setUp(t, { engine = standInEngine(), agents = [AGENT], swarms = [SWARM], workflow = WORKFLOW, workflowOptions = {}, home: given = null, clientTools, showInFileManager, harness = HARNESS, trainings = new Map() } = {}) {
   const home = given ?? (await mkdtemp(join(tmpdir(), "littlewhale-runs-")));
   let writing = Promise.resolve();
   const api = runsApi({
@@ -166,6 +167,7 @@ async function setUp(t, { engine = standInEngine(), agents = [AGENT], swarms = [
     runtimeContext: async () => ({ harnesses: [harness], swarms, agents, providers: [PROVIDER], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => ({}), workflowOptions, trainings }),
     engine: async () => engine,
     ...(clientTools ? { clientTools } : {}),
+    ...(showInFileManager ? { showInFileManager } : {}),
   });
   t.after(async () => {
     await api.closeAll();
@@ -394,6 +396,83 @@ test("the files a tool shows go to the journal and open from the environment, an
   assert.equal(res.status, 200);
   assert.equal(res.headers["content-type"], "image/png");
   assert.equal(String(res.body), "png-bytes!");
+});
+
+/** A run whose harness presented `files` (paths in its environment, or absolute), and how the test asks about them. */
+async function presented(t, files, options = {}) {
+  const s = await setUp(t, options);
+  await s.call("POST", `/api/runs/${s.runId}/messages`, { text: "Make it." });
+  const node = await s.nodeOpened();
+  const folder = await realpath(join(s.home, "environments", "Chat"));
+  node.emit("show", { session: node.session, what: "file", files: files.map((path) => ({ path: resolve(folder, path), mediaType: "text/html", description: null, size: 1 })) });
+  const message = (await s.until((current) => current.messages.some((item) => item.show))).messages.find((item) => item.show);
+  const send = async (request) => {
+    const res = { writeHead(status, headers) { Object.assign(this, { status, headers }); }, end(data) { this.value = String(data); } };
+    await s.api(request, res, request.url.split("?")[0]);
+    return res;
+  };
+  const page = (file = 0, id = message.id) => send({ method: "GET", url: `/api/runs/${s.runId}/page?message=${id}&file=${file}` });
+  const openFolder = (body = {}, { origin = "http://127.0.0.1:5173", host = "127.0.0.1:5173", remote = "127.0.0.1" } = {}) =>
+    send({ method: "POST", url: `/api/runs/${s.runId}/folder`, body: { message: message.id, file: 0, ...body }, headers: { host, ...(origin ? { origin } : {}) }, socket: { remoteAddress: remote, localAddress: "127.0.0.1" } });
+  return { ...s, folder, message, page, openFolder };
+}
+
+test("a presented page is read from its file as it is now, sandboxed, without network unless its code reaches it", async (t) => {
+  const s = await presented(t, ["game.html", "notes.txt", "/etc/hosts"]);
+  await writeFile(join(s.folder, "game.html"), "<h1>One</h1>");
+  await writeFile(join(s.folder, "notes.txt"), "notes");
+  const first = await s.page();
+  assert.deepEqual([first.status, first.value, first.headers["content-type"]], [200, "<h1>One</h1>", "text/html; charset=utf-8"]);
+  assert.equal(first.headers["content-security-policy"], `sandbox allow-scripts; ${OFFLINE_POLICY}`);
+  assert.equal(first.headers["x-littlewhale-network"], "false");
+  await writeFile(join(s.folder, "game.html"), "<script>fetch('https://example.com')</script>");
+  const second = await s.page();
+  assert.equal(second.headers["content-security-policy"], "sandbox allow-scripts");
+  assert.equal(second.headers["x-littlewhale-network"], "true");
+  assert.equal((await s.page(1)).status, 404, "a text file is not a page");
+  assert.equal((await s.page(2)).status, 404, "a file outside the environment is not served");
+  assert.equal((await s.page(9)).status, 404);
+  assert.equal((await s.page(0, "m999")).status, 404);
+  await writeFile(join(s.folder, "game.html"), "x".repeat(2 * 1024 * 1024 + 1));
+  assert.equal((await s.page()).status, 413);
+});
+
+test("the folder of a presented file opens at the user's click, found from the run and not from the request", async (t) => {
+  const shown = [];
+  const s = await presented(t, ["out/game.html"], { showInFileManager: async (file) => (shown.push(file), { opened: true }) });
+  await mkdir(join(s.folder, "out"));
+  await writeFile(join(s.folder, "out", "game.html"), "<h1>Hi</h1>");
+  const answer = await s.openFolder({ path: "/etc", folder: "/etc" });
+  assert.deepEqual([answer.status, answer.value], [200, { folder: join(s.folder, "out") }]);
+  assert.deepEqual(shown, [join(s.folder, "out", "game.html")]);
+});
+
+test("a folder is not opened for another site, a sandboxed page, or a file that is not the run's to show", async (t) => {
+  const s = await presented(t, ["game.html", "/etc/hosts", "gone.html", "link/secret.html"], { showInFileManager: () => assert.fail("nothing opens") });
+  const away = await mkdtemp(join(tmpdir(), "littlewhale-away-"));
+  t.after(() => rm(away, { recursive: true, force: true }));
+  await writeFile(join(s.folder, "game.html"), "<h1>Hi</h1>");
+  await writeFile(join(away, "secret.html"), "secret");
+  await symlink(away, join(s.folder, "link"));
+  for (const origin of [null, "null", "https://evil.example", "http://127.0.0.1:9999"]) {
+    const refused = await s.openFolder({}, { origin });
+    assert.equal(refused.status, 403, String(origin));
+    assert.equal(refused.value.folder, undefined);
+  }
+  for (const file of [1, 2, 3, 4, -1, "0", "__proto__", null]) assert.equal((await s.openFolder({ file })).status, 404, String(file));
+  assert.equal((await s.openFolder({ message: "m999" })).status, 404);
+  assert.equal((await s.page(3)).status, 404, "a link that leaves the environment is not followed");
+});
+
+test("a server that cannot open a file manager, or a user on another computer, gets the folder to copy", async (t) => {
+  const s = await presented(t, ["game.html"], { showInFileManager: async () => ({ error: "This computer has no desktop to open a folder on." }) });
+  await writeFile(join(s.folder, "game.html"), "<h1>Hi</h1>");
+  const headless = await s.openFolder();
+  assert.deepEqual([headless.status, headless.value], [501, { error: "This computer has no desktop to open a folder on.", folder: s.folder }]);
+  const remote = await s.openFolder({}, { origin: "http://10.0.0.2:5173", host: "10.0.0.2:5173", remote: "10.0.0.9" });
+  assert.equal(remote.status, 501);
+  assert.match(remote.value.error, /another computer/);
+  assert.equal(remote.value.folder, s.folder);
 });
 
 test("a chart, a page, and files given by absolute paths are kept with the run's journal", async (t) => {

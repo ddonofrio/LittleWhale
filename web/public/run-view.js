@@ -13,14 +13,14 @@ import { agentSvg } from "/agents.js";
 import { request } from "/api.js";
 import { desktop } from "/desktops.js";
 import { harnessSvg } from "/harnesses.js";
+import { drawEntries } from "/live-thread.js";
 import { openMenu } from "/menu.js";
 import { renderMarkdown } from "/markdown.js";
-import { pageFrame } from "/show-page.js";
-import { chartSvg, chartTable } from "/chart-svg.js";
 import { costText, liveControls as liveOf } from "/harness-options.js";
 import { composerHtml, composerMode, interactionItem, messageBody, messageItem, queueItems, typingItem, wireComposer } from "/run-chat.js";
 import { changesElement, controlsElement, nodeCommand } from "/run-controls.js";
-import { fileUrl, openFileWindow, traceElement } from "/run-trace.js";
+import { runShown } from "/run-shown.js";
+import { openFileWindow, traceElement } from "/run-trace.js";
 import { openRun, runStatus, watchRuns } from "/runs.js";
 import { harnessChat } from "/trace.js";
 import { CONTEXT_PARTS, sessionContext, sumContexts, traceStats } from "/trace-stats.js";
@@ -322,6 +322,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
   const panel = body.querySelector(".run-properties-body");
   const log = body.querySelector(".run-chat-log");
   const thread = body.querySelector(".run-chat-thread");
+  const shown = runShown(runId);
   const note = body.querySelector(".run-chat-note");
   const composer = body.querySelector(".run-composer");
   const textarea = composer.elements.text;
@@ -820,6 +821,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     return [...now, ...items];
   }
 
+  /** Draw the journal; whether the user is in something it shows, such as a game. */
   function drawThread() {
     const sessions = selectedSessions();
     const title = body.querySelector(".run-chat .run-chat-title");
@@ -827,8 +829,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
       title.textContent = `Journal · ${selection.length === 1 ? itemLabel(selection[0]) : `${selection.length} selected`}`;
       const items = agentsThread(sessions);
       if (!items.length) items.push(element("li", "run-chat-empty", "Nothing has happened here yet."));
-      thread.replaceChildren(...items);
-      return;
+      return drawEntries(thread, items, log);
     }
     title.textContent = "Journal · the whole run";
     const leads = chat ? new Set(Object.values(run.sessions ?? {})) : null;
@@ -841,7 +842,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
       const meta = message.scheduled && !message.unasked
         ? `${scheduled} → ${labelOf(run, message.from)} · ${clock(message.at)}`
         : `${chat ? (fromUser ? "You" : labelOf(run, message.from)) : `${labelOf(run, message.from)} → ${names(run, message.to)}`}${message.steer ? " · steered" : ""}${message.note ? " · update, still working" : ""}${message.unasked ? (scheduled ? ` · answering ${scheduled}` : " · on its own") : ""}${notice} · ${clock(message.at)}`;
-      const el = messageItem({
+      const make = () => messageItem({
         side: fromUser || (message.scheduled && !message.unasked) ? "user" : "harness",
         avatar: fromUser ? userSvg() : harnessSvg(),
         meta,
@@ -852,8 +853,7 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
         attachments: message.attachments ?? [],
         attachmentUrl,
       });
-      if (message.show) el.querySelector(".run-message-body").append(shownItem(message.show));
-      return { at: message.at, el };
+      return { at: message.at, el: shown.entry(run, message, make) };
     });
     // Each approval or question shows where it happened, among the messages.
     for (const asked of run.interactions ?? []) entries.push({ at: asked.at, el: interactionItem({ asked, runId, label: labelOf(run, asked.node), avatar: harnessSvg(), act }) });
@@ -864,129 +864,14 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     for (const id of run.status === "stopped" || run.status === "finished" ? [] : run.waitingOn) {
       if (!writingNodes.has(id)) now.push(typingItem({ avatar: harnessSvg(), meta: `${labelOf(run, id)} · ${run.status === "paused" ? "paused" : (run.activity?.[id] ?? "waiting to start")}${chat ? helpersAtWork(id) : ""}` }));
     }
-    if (chat) thread.replaceChildren(...messages, ...now, ...queueItems(run, act));
-    else thread.replaceChildren(...now, ...queueItems(run, act), ...messages.reverse());
+    const queue = queueItems(run, act);
+    return drawEntries(thread, chat ? [...messages, ...now, ...queue] : [...now, ...queue, ...messages.reverse()], log);
   }
 
   /** How many subagents of a harness work now, as the end of the line of what it is doing. */
   function helpersAtWork(nodeId) {
     const count = (insight.nodes[nodeId]?.agents ?? []).filter((agent) => !agent.root && agent.active).length;
     return count ? ` · ${count} subagent${count === 1 ? "" : "s"} at work` : "";
-  }
-
-  /** What a harness asked to show, where it happened in the journal: files, a chart, or a page. */
-  function shownItem(show) {
-    if (show.kind === "chart") return chartItem(show);
-    if (show.kind === "html") return pageItem(show);
-    return shownFiles(show.files ?? []);
-  }
-
-  /** Files: an image shown, audio and video with a player, anything else a card that opens it. */
-  function shownFiles(shown) {
-    const box = element("div", "run-attachments run-shown");
-    for (const file of shown) {
-      const name = file.path.split("/").pop();
-      if (file.outside) {
-        box.append(element("span", "run-attachment", `📄 ${file.path} (outside the environment)`));
-        continue;
-      }
-      const type = file.mediaType ?? "";
-      const url = fileUrl(runId, file.path);
-      if (/^audio\//.test(type) || /\.(mp3|wav|ogg|m4a)$/i.test(file.path) || /^video\//.test(type) || /\.(mp4|webm|mov)$/i.test(file.path)) {
-        const video = /^video\//.test(type) || /\.(mp4|webm|mov)$/i.test(file.path);
-        const player = document.createElement(video ? "video" : "audio");
-        player.controls = true;
-        player.preload = "metadata";
-        player.src = url;
-        player.className = "run-shown-player";
-        player.title = file.description ?? name;
-        box.append(player);
-        continue;
-      }
-      const open = element("button", "run-attachment");
-      open.type = "button";
-      open.title = file.description ? `${file.path}: ${file.description}` : file.path;
-      if (/^image\//.test(type) || /\.(png|jpe?g|gif|webp|svg)$/i.test(file.path)) {
-        const image = document.createElement("img");
-        image.src = url;
-        image.alt = file.description ?? file.path;
-        image.loading = "lazy";
-        open.append(image);
-      } else open.textContent = `📄 ${file.path}`;
-      open.addEventListener("click", () => openFileWindow(runId, file.path));
-      box.append(open);
-    }
-    return box;
-  }
-
-  /** A chart, drawn from its configuration by the Web itself, with its data as a table under it. */
-  function chartItem(show) {
-    const box = element("figure", "run-chart");
-    if (show.description) box.append(element("figcaption", "", show.description));
-    const drawn = show.spec ? chartSvg(show.spec) : null;
-    if (drawn) {
-      const holder = element("div", "run-chart-svg");
-      holder.innerHTML = drawn;
-      box.append(holder);
-    } else box.append(element("p", "run-properties-empty", show.spec ? `A ${show.spec.type} chart: its data is below.` : "This chart was too large to keep."));
-    if (show.spec) {
-      const { head, rows } = chartTable(show.spec);
-      const fold = element("details", "run-chart-data");
-      fold.open = !drawn;
-      fold.append(element("summary", "", "Data"));
-      const table = element("table");
-      const tr = element("tr");
-      for (const cell of head) tr.append(element("th", "", cell));
-      table.append(tr);
-      for (const row of rows.slice(0, 200)) {
-        const line = element("tr");
-        for (const cell of row) line.append(element("td", "", cell));
-        table.append(line);
-      }
-      fold.append(table);
-      box.append(fold);
-    }
-    return box;
-  }
-
-  /** The pages already read, by id, so the journal drawn again does not ask for them again. */
-  const pages = new Map();
-  /**
-   * A page a harness showed, in a sandboxed frame (show-page.js): scripts run in an opaque origin, and a page that
-   * does not reach the network gets none. One that does is drawn only when the user asks.
-   */
-  function pageItem(show) {
-    const box = element("div", "run-page");
-    const draw = async () => {
-      if (!pages.has(show.htmlId)) {
-        const response = await fetch(`/api/runs/${runId}/page?id=${encodeURIComponent(show.htmlId)}`);
-        pages.set(show.htmlId, response.ok ? await response.text() : null);
-      }
-      const html = pages.get(show.htmlId);
-      if (html === null) {
-        box.replaceChildren(element("p", "run-properties-empty", "This page is no longer kept."));
-        return;
-      }
-      const frame = document.createElement("iframe");
-      const attributes = pageFrame(html, show.network);
-      frame.setAttribute("sandbox", attributes.sandbox);
-      frame.setAttribute("referrerpolicy", attributes.referrerpolicy);
-      if (attributes.csp) frame.setAttribute("csp", attributes.csp);
-      frame.title = show.title ?? "A page a harness made";
-      frame.className = "run-page-frame";
-      frame.srcdoc = attributes.srcdoc;
-      box.replaceChildren(frame);
-    };
-    if (show.network && !pages.has(`shown:${show.htmlId}`)) {
-      const ask = element("button", "harness-small-button", "Show the page");
-      ask.type = "button";
-      ask.addEventListener("click", () => {
-        pages.set(`shown:${show.htmlId}`, true);
-        draw();
-      });
-      box.append(element("p", "run-stat-note", "This page's code reaches the network or navigates away. It runs sandboxed, apart from LittleWhale."), ask);
-    } else draw();
-    return box;
   }
 
   function redrawThread() {
@@ -998,9 +883,9 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
     drawnThread = key;
     // A chat's log is laid out from its end, where its scroll is 0 and goes negative upward.
     const atTop = Math.abs(log.scrollTop) < 40;
-    drawThread();
-    // What is happening now stays in sight: at the top, or at a chat's end.
-    if (atTop) log.scrollTop = 0;
+    const inUse = drawThread();
+    // What is happening now stays in sight, at the top or at a chat's end, unless the user is in something it shows.
+    if (atTop && !inUse) log.scrollTop = 0;
   }
 
   // The composer: on a user's turn it sends as that user; while harnesses work it queues, and its stop button
@@ -1008,6 +893,8 @@ export function mountRun(body, runId, { initial = null, chat = false, onRun = ()
   // stop button stops that agent.
   const chatBox = wireComposer(composer, {
     send: (text, attachments = []) => {
+      // Who writes in a chat follows it from its end again.
+      if (chat) log.scrollTop = 0;
       if (selection.length > 1) return false;
       const picked = selectedAgent();
       if (picked && working(picked.node.id)) {

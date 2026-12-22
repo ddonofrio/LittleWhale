@@ -57,6 +57,13 @@
 //                                          files, `changed` when written since the run started, `by` the nodes whose
 //                                          tools wrote them
 //   GET    /api/runs/<id>/file?path=<p>   one file of the environment, as is
+//   GET    /api/runs/<id>/page?id=<p>     a page a harness showed (`render_html`), as text
+//   GET    /api/runs/<id>/page?message=<m>&file=<n>  the n-th file a message presents, an HTML page of the
+//                                          environment as it is now, sandboxed, and without network unless its code
+//                                          reaches it, which `x-littlewhale-network` says
+//   POST   /api/runs/<id>/folder          {message, file}: show that presented file in this computer's file manager;
+//                                          {folder}, or 501 {error, folder} when it cannot be opened here. Only
+//                                          LittleWhale's own page may ask (403)
 //   DELETE /api/runs/<id>                 forget one
 //   GET    /api/log-groups                 {logGroups: [...]}
 //   PATCH  /api/log-groups/<id>            rename one: {name}
@@ -98,13 +105,16 @@ import {
   unaskedAnswer,
   unqueue,
 } from "./public/run.js";
+import { OFFLINE_POLICY } from "./public/show-page.js";
 import { normalizeWorkflow } from "./public/workflow.js";
+import { askedFromThisComputer, fromLittleWhalesPage, showInFileManager as openInFileManager } from "./file-manager.mjs";
 import { createRunNodes, engineNodeId } from "./run-nodes.mjs";
+import { reachesNetwork } from "../engine/tools/render/html.mjs";
 import { plainRmAskText } from "../engine/features/shell-command-policy/rule.mjs";
 import { readTrace, traceFile } from "./trace-log.mjs";
 import { agentTree, contextTotals, emptyStats, sumContexts, traceStats } from "./public/trace-stats.js";
 
-const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|interrupt|messages|trace|files|file|insight|live|interactions|attachment|page))?$/;
+const RUN_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(pause|resume|restart|stop|interrupt|messages|trace|files|file|insight|live|interactions|attachment|page|folder))?$/;
 const NODE_COMMAND_ROUTE = /^\/api\/runs\/([a-f0-9-]{36})\/nodes\/([\w-]{1,64})\/(command|import)$/;
 const SCHEDULE_ROUTE = /^\/api\/schedules\/([\w.:-]{1,120})$/;
 /** The commands a user may run on a harness node from its properties (engine/docs/api.md, `node.command`). */
@@ -254,8 +264,9 @@ function inside(folder, path) {
  * (`options.model`). `checkWorkflowModel(model)` gives a launch's model as it would be kept, or null when it is
  * malformed; `keepWorkflowModel(workflowId, model)` keeps it as the workflow's option. `clientTools`
  * (`{declarations(run), answer(run, nodeId, call)}`, board-tools.mjs) gives the tools a board's run offers its team.
+ * `showInFileManager(file)` shows a file in this computer's file manager (file-manager.mjs).
  */
-export function runsApi({ home, readJson, json, writeState, serialize, readWorkflows, runtimeContext, engine, checkWorkflowModel = () => null, keepWorkflowModel = async () => ({ error: "Models cannot be kept here." }), clientTools = null }) {
+export function runsApi({ home, readJson, json, writeState, serialize, readWorkflows, runtimeContext, engine, checkWorkflowModel = () => null, keepWorkflowModel = async () => ({ error: "Models cannot be kept here." }), clientTools = null, showInFileManager = openInFileManager }) {
   const files = { runs: join(home, "runs.json"), logGroups: join(home, "log-groups.json"), environments: join(home, "environments.json") };
   const environmentsRoot = join(home, "environments");
   const logsRoot = join(home, "logs");
@@ -703,6 +714,65 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     }
     res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "content-security-policy": "sandbox", "x-content-type-options": "nosniff" });
     res.end(data);
+  }
+
+  /**
+   * Where a file a message of the run presents is now, `{ file, folder }`, both real paths inside the run's
+   * environment; null for one outside it, reached through a link that leaves it, or no longer there. The message and
+   * the file's place in it are all a request gives: the path is the run's own.
+   */
+  async function presentedFile(run, messageId, index) {
+    const show = run.messages.find((message) => message.id === messageId)?.show;
+    const shown = show?.kind === "file" && Number.isInteger(index) ? show.files[index] : null;
+    const place = (await readEnvironments()).find((item) => item.id === run.environmentId);
+    if (!shown || shown.outside || !place) return null;
+    try {
+      const root = await realpath(place.folder);
+      const file = await realpath(join(root, shown.path));
+      return inside(root, relative(root, file)) && (await stat(file)).isFile() ? { file, folder: dirname(file) } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Send a presented HTML file as a page: in an opaque origin wherever it is opened, a tab of its own included, with
+   * scripts only, and without network unless its code reaches it (show-page.js, the same rule as in its frame).
+   */
+  async function sendPresentedPage(res, run, messageId, index) {
+    const found = await presentedFile(run, messageId, index);
+    if (!found || !/\.html?$/i.test(found.file)) {
+      json(res, 404, { error: "This page is no longer in the run's environment." });
+      return;
+    }
+    if ((await stat(found.file)).size > MAX_PAGE) {
+      json(res, 413, { error: "This page is too large to show here. Download it to open it." });
+      return;
+    }
+    const html = await readFile(found.file, "utf8");
+    const network = reachesNetwork(html);
+    res.writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": `sandbox allow-scripts${network ? "" : `; ${OFFLINE_POLICY}`}`,
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-littlewhale-network": String(network),
+    });
+    res.end(html);
+  }
+
+  /** Show a presented file in this computer's file manager, at the user's click, or say which folder it is in. */
+  async function openFolder(req, id) {
+    if (!fromLittleWhalesPage(req)) return { status: 403, body: { error: "Only LittleWhale's own page may open a folder." } };
+    const body = await readJson(req, MAX_RUN_BODY);
+    const run = await findRun(id);
+    const found = run ? await presentedFile(run, body?.message, body?.file) : null;
+    if (!found) return { status: 404, body: { error: "This file is no longer in the run's environment." } };
+    const { folder } = found;
+    if (!askedFromThisComputer(req)) return { status: 501, body: { error: "LittleWhale runs on another computer, so its folder cannot be opened on this one.", folder } };
+    const shown = await showInFileManager(found.file);
+    return shown.error ? { status: 501, body: { error: shown.error, folder } } : { status: 200, body: { folder } };
   }
 
   /** The schedules the engine listed last, by id, for the titles the journal names. */
@@ -1443,6 +1513,12 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       json(res, result.status, result.run ?? { error: result.error, ...(result.needsModel ? { needsModel: true, agents: result.agents } : {}) });
       return true;
     }
+    const folderOf = RUN_ROUTE.exec(path);
+    if (folderOf?.[2] === "folder" && req.method === "POST") {
+      const result = await openFolder(req, folderOf[1]);
+      json(res, result.status, result.body);
+      return true;
+    }
     // A board's run that has ended is kept with its board: it can be read, and anything else is refused.
     const runOfPath = /^\/api\/runs\/([a-f0-9-]{36})(?:\/|$)/.exec(path);
     if (runOfPath && req.method !== "GET" && (await endedWithBoard(runOfPath[1]))) {
@@ -1489,6 +1565,7 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       }
       else if (route[2] === "files") json(res, 200, await runFiles(run));
       else if (route[2] === "attachment") await sendAttachment(res, run, query.get("id"));
+      else if (route[2] === "page" && query.has("message")) await sendPresentedPage(res, run, query.get("message"), Number.parseInt(query.get("file") ?? "", 10));
       else if (route[2] === "page") await sendPage(res, run, query.get("id") ?? "");
       else await sendFile(res, run, query.get("path"));
       return true;

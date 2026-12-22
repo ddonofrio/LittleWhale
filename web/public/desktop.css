@@ -4878,6 +4878,51 @@ details[open] > .sidebar-heading::after { transform: rotate(45deg); }
   max-width: 100%;
 }
 
+/* A file a harness presents: a page runs at the journal's width, tall enough to play in, and can be made taller. */
+.run-shown-file {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.run-shown-file.page {
+  flex: 1 1 100%;
+}
+
+.run-page-presented {
+  height: 480px;
+  min-height: 160px;
+  resize: vertical;
+}
+
+.run-shown-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+}
+
+.run-shown-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--lw-lilac);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.run-shown-name {
+  overflow-wrap: anywhere;
+}
+
+.run-shown-said {
+  margin: 4px 0 0;
+  color: var(--lw-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 /* A narrow window opens the same editable sidebar from the location button. */
 @container app-window (max-width: 680px) {
   .window-body.finder { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
