@@ -24,9 +24,8 @@ import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from "node
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { makeOwnFolder, OWN_FOLDER } from "../engine/own-folder.mjs";
 import { slugOf } from "../engine/tools/pull-requests/naming.mjs";
+import { LITTLEWHALE, identityEnv, personOf, withoutGit } from "./git-identity.mjs";
 
-/** LittleWhale's identity, the author of what a team had the idea of and the committer of every board commit. */
-export const LITTLEWHALE = { name: "LittleWhale", email: "agent@littlewhale.invalid" };
 /** The trailer of a commit whose author is the person. */
 export const TRAILER = `Co-authored-by: ${LITTLEWHALE.name} <${LITTLEWHALE.email}>`;
 /** The branch an empty directory's new repository starts on. */
@@ -211,11 +210,6 @@ function checkTicket(ticket) {
   if (ticket.title != null && typeof ticket.title !== "string") fail(`The title of the ticket ${ticket.id} is not text.`);
   return ticket;
 }
-
-const identityEnv = (author, committer = LITTLEWHALE) => ({ GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_NAME: committer.name, GIT_COMMITTER_EMAIL: committer.email });
-
-/** The process's environment without git's own variables, which could point git at another repository. */
-const withoutGit = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
 
 /** The environment of every command: no configuration of the machine's or the user's, LittleWhale as the identity. */
 const cleanEnv = (extra = {}) => ({ ...withoutGit(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1", LC_ALL: "C", ...identityEnv(LITTLEWHALE), ...extra });
@@ -798,12 +792,7 @@ export function workspaces({ run = runGit, home, identity, timeout = GIT_TIMEOUT
   async function person(folder) {
     if (typeof identity === "function") return identity(folder);
     if (identity) return identity;
-    if (process.env.GIT_AUTHOR_NAME && process.env.GIT_AUTHOR_EMAIL) return { name: process.env.GIT_AUTHOR_NAME, email: process.env.GIT_AUTHOR_EMAIL };
-    const env = { ...withoutGit(), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
-    for (const name of ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"]) if (process.env[name] !== undefined) env[name] = process.env[name];
-    const read = async (key) => (await run(["config", "--get", key], { cwd: folder ?? homeFolder, env, timeout })).stdout?.trim() || null;
-    const [name, email] = [await read("user.name"), await read("user.email")];
-    return name && email ? { name, email } : null;
+    return personOf(folder ?? homeFolder, { run, timeout });
   }
 
   /**

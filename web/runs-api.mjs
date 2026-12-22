@@ -108,6 +108,8 @@ import {
 import { OFFLINE_POLICY } from "./public/show-page.js";
 import { normalizeWorkflow } from "./public/workflow.js";
 import { askedFromThisComputer, fromLittleWhalesPage, showInFileManager as openInFileManager } from "./file-manager.mjs";
+import { runGit } from "./board-workspaces.mjs";
+import { runIdentity } from "./git-identity.mjs";
 import { createRunNodes, engineNodeId } from "./run-nodes.mjs";
 import { reachesNetwork } from "../engine/tools/render/html.mjs";
 import { plainRmAskText } from "../engine/features/shell-command-policy/rule.mjs";
@@ -595,6 +597,8 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
     engine,
     clientTools,
     logFolder,
+    // The author of a board's commits is whoever had the ticket's idea, which its message names: not always the person.
+    identityOf: async (run, folder) => (run.board ? { env: {}, note: null } : runIdentity(folder, { run: runGit })),
     // A board's run opens its harnesses with the board's options (`boardHarness`); any other run, as they are saved.
     context: async (run = null) => {
       const saved = await runtimeContext();

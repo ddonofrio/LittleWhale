@@ -42,6 +42,7 @@ Returns an engine. It throws when DeepSeek Harness is not built, with the comman
 |---|---|
 | `definition` | The harness to run ([concepts.md](concepts.md)). Required |
 | `environment.folder` | The only folder the node's agents may read and write. Created when missing. Required |
+| `environment.variables` | `{ "<NAME>": "<text>" }`: environment variables every process the agents' tools start gets, such as `GIT_AUTHOR_NAME`. An entry of the same name in the process-environment feature's `extraEnv` replaces one. They are written in the node's folder, so they hold no secret. Needs that feature. Default: none |
 | `secrets` | `{ "<provider id>": "<api key>" }`, and an MCP server's secrets under `mcp:<name>` ([below](#mcp-servers)). Kept on the host side. A provider the definition's `services` name (an embeddings model, say) takes its key here like any other |
 | `id` | The node's id, a short name unique in this engine. Default: a new one |
 | `session` | The id of a session this definition's lead agent ran before, to continue it |

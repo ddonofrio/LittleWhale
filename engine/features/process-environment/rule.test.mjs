@@ -31,6 +31,16 @@ test("the allowlist starts from nothing, and the scrubbed parent removes credent
   assert.equal(parseExtra("=x"), null);
 });
 
+test("the node's variables reach commands under both choices, an extraEnv entry replaces one, and an author's name is no credential", () => {
+  const variables = { GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@example.com" };
+  const parent = { PATH: "/usr/bin", GIT_AUTHOR_NAME: "Server" };
+  for (const mode of ["allowlist", "scrubbed-parent"]) {
+    const { set } = childEnvironment({ mode, parent, environment: "/w", tmp: "/t", variables, extraEnv: ["GIT_AUTHOR_NAME=Grace"] });
+    assert.deepEqual([set.GIT_AUTHOR_NAME, set.GIT_AUTHOR_EMAIL], ["Grace", "ada@example.com"], mode);
+  }
+  assert.equal(isSecretName("GIT_AUTHOR_EMAIL"), false);
+});
+
 test("under the allowlist HOME is a folder of its own in the engine's folder of the environment, and the scrubbed parent keeps the parent's", () => {
   assert.equal(PRIVATE_HOME, ".littlewhale/home");
   assert.equal(privateHomeOf("/w"), "/w/.littlewhale/home");

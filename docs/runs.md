@@ -19,6 +19,8 @@ Beside the run's state, a small yellow dumbbell says when the workflow has no tr
 
 To let agents work on an existing project, point the environment at the project's folder.
 
+When that folder is in a git repository, the commits the agents make with shell commands are yours: you are the author, by the name and email git has for you in that repository (its own first, then your global ones), and LittleWhale (`agent@littlewhale.invalid`) is the committer. LittleWhale reads the two when a harness of the run opens, and gives the agents nothing else of your git configuration. When git has no name and email for you, a commit is refused and the run says what to set; set them and restart the run. What a commit message says, a `Co-authored-by` line included, is up to the project's instructions. A run a [board](boards.md) launches commits as [the board says](boards.md#what-a-board-writes-and-where) instead.
+
 Buttons:
 
 | Button | Effect |

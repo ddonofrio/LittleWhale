@@ -49,6 +49,9 @@ const NODE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 /** The longest session id `engine.open` takes. The ids the engine makes are 40 characters; a far longer one is no id, and an error message would repeat it whole. */
 const SESSION_ID_MAX = 200;
 
+/** Whether a value is environment variables by name: names a shell takes, each with a text. */
+const isVariables = (value) => value !== null && typeof value === "object" && !Array.isArray(value) && Object.entries(value).every(([name, text]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && typeof text === "string");
+
 /**
  * Start an engine.
  * @param {object} options
@@ -107,6 +110,8 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
     const folder = request.environment?.folder;
     if (typeof folder !== "string" || !folder) problems.push({ path: "environment.folder", message: "environment.folder is required: the folder the node's agents work in." });
     else if (!isAbsolute(folder)) problems.push({ path: "environment.folder", message: `environment.folder must be an absolute path; it is ${JSON.stringify(folder)}.` });
+    const variables = request.environment?.variables ?? {};
+    if (!isVariables(variables)) problems.push({ path: "environment.variables", message: "environment.variables must be an object of environment variables: names of letters, digits, and \"_\", each with a text." });
     const routes = checked.ok ? gatewayRoutes(checked.definition) : { routes: [], problems: [] };
     for (const message of routes.problems) problems.push({ path: "providers", message });
     if (problems.length) throw new EngineError("DEFINITION_INVALID", `The definition has ${problems.length} problem${problems.length > 1 ? "s" : ""}: ${problems.map((problem) => problem.message).join(" ")}`, { problems });
@@ -159,7 +164,7 @@ export async function createEngine({ home, vendor = DEFAULT_VENDOR, log = () => 
         onClose: () => handlers.onClose?.(),
       });
       const baseURLs = Object.fromEntries(routes.routes.map((route) => [route.id, access.baseURL(route.id)]));
-      const compiled = compile({ definition, features, families, paths, node: id, baseURLs, bridge: { address: bridge.address, token: bridgeEntry.token }, client, binaries: (name) => onPath(name), vendor: vendorRoot, catalog });
+      const compiled = compile({ definition, features, families, paths, node: id, baseURLs, bridge: { address: bridge.address, token: bridgeEntry.token }, client, variables, binaries: (name) => onPath(name), vendor: vendorRoot, catalog });
       access.setTransforms(compiled.transforms);
       access.setTimeouts(compiled.timeouts ?? {});
       let child;

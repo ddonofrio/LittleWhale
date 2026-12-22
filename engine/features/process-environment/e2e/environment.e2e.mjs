@@ -190,3 +190,19 @@ test("with no limits, a command keeps the limits it had", { skip }, async (t) =>
   assert.equal(limits.t, "unlimited");
   assert.equal(limits.v, "unlimited");
 });
+
+test("a commit in a git checkout has the author and the committer of the variables its node was opened with", { skip }, async (t) => {
+  covers(t, "process-environment#node-variables", "preset:littlewhale");
+  const h = await harness(t, {
+    features: FEATURES,
+    preset: "littlewhale",
+    agents: [{ tools: ["bash"] }],
+    script: [call("bash", { description: "Commit", command: "git init -q . && git commit -q --allow-empty -m one && git log --format='%an <%ae> | %cn <%ce>'; echo \"foo=$FOO\"" }), say("Done.")],
+    options: { "process-environment": { extraEnv: ["FOO=the agent's own"] } },
+  });
+  const variables = { GIT_AUTHOR_NAME: "Ada Person", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "LittleWhale", GIT_COMMITTER_EMAIL: "agent@littlewhale.invalid", FOO: "the node's" };
+  const node = await h.open({ environment: { folder: h.folder, variables } });
+  await node.send({ text: "Commit." });
+  assert.equal(resultsOf(h)[0], "Ada Person <ada@example.com> | LittleWhale <agent@littlewhale.invalid>\nfoo=the agent's own\n");
+  await assert.rejects(h.open({ environment: { folder: h.folder, variables: { "NOT A NAME": "x" } } }), /environment\.variables must be an object of environment variables/);
+});

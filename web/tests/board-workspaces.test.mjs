@@ -10,7 +10,8 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { COUNTED_FILES, DEFAULT_BRANCH, GIT_MISSING, LITTLEWHALE, SETUP_TIMEOUT, TRAILER, branchName, runGit, workspaces } from "../board-workspaces.mjs";
+import { COUNTED_FILES, DEFAULT_BRANCH, GIT_MISSING, SETUP_TIMEOUT, TRAILER, branchName, runGit, workspaces } from "../board-workspaces.mjs";
+import { LITTLEWHALE } from "../git-identity.mjs";
 
 const PERSON = { name: "Pat Person", email: "pat@example.com" };
 // Every test's folders lie below the temporary folder; git looks no higher for a repository.

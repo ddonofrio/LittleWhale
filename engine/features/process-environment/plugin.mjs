@@ -27,7 +27,7 @@ function withLine(decision, result, line) {
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
- * @param {{ environment: string, agents: Record<string, { childEnvironment: string, extraEnv: string[], limits: object }>, fallback: string, tools: Record<string, { commands: string[] }> }} config
+ * @param {{ environment: string, variables?: Record<string, string>, agents: Record<string, { childEnvironment: string, extraEnv: string[], limits: object }>, fallback: string, tools: Record<string, { commands: string[] }> }} config
  */
 export function apply(ctx, config) {
   const environment = realpathSync(config.environment);
@@ -47,7 +47,7 @@ export function apply(ctx, config) {
       // Made at each launch that needs it, as a command may have removed it; making it changes nothing when it is there.
       if (needsPrivateHome(entry.childEnvironment)) makeOwnFolder(environment, PRIVATE_HOME, { mode: 0o700 });
       return {
-        env: childEnvironment({ mode: entry.childEnvironment, parent: process.env, environment, tmp, runtime, extraEnv: entry.extraEnv, facts, network }),
+        env: childEnvironment({ mode: entry.childEnvironment, parent: process.env, environment, tmp, runtime, variables: config.variables ?? {}, extraEnv: entry.extraEnv, facts, network }),
         prelude: limitPrelude(entry.limits),
         limits: entry.limits,
       };

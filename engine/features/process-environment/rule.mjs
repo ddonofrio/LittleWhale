@@ -29,8 +29,8 @@ export const SECRET_PREFIXES = ["AWS_", "AZURE_", "GOOGLE_", "GCP_", "GCLOUD_", 
 /** Credential variables dropped by a marker in the name (`_BYPASS_ENV_SECRET_MARKERS`), with DeepSeek Harness's `KEY`. */
 export const SECRET_MARKERS = ["TOKEN", "API_KEY", "APIKEY", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "PRIVATE_KEY", "AUTH", "CONNSTR", "CONNECTIONSTRING", "KEY"];
 
-/** Hardening flags that look secret and are kept (`_BYPASS_ENV_KEEP_NAMES`). */
-export const KEEP_NAMES = new Set(["AWS_EC2_METADATA_DISABLED", "AWS_EC2_METADATA_V1_DISABLED"]);
+/** Names that look secret and are kept: hardening flags (`_BYPASS_ENV_KEEP_NAMES`), and the author git gives a commit. */
+export const KEEP_NAMES = new Set(["AWS_EC2_METADATA_DISABLED", "AWS_EC2_METADATA_V1_DISABLED", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE"]);
 
 /** Variables that point programs at the real home's credentials (`_BYPASS_ENV_CRED_LOCATION_NAMES`). */
 export const CREDENTIAL_LOCATIONS = new Set([
@@ -145,24 +145,25 @@ export function parseExtra(entry) {
  * @param {string} input.tmp  the private temporary folder: TMPDIR under both
  * @param {string | null} [input.runtime]  the environment's runtime folder: XDG_RUNTIME_DIR under both; without one,
  *   the parent's own XDG_RUNTIME_DIR does not pass either
+ * @param {Record<string, string>} [input.variables]  what the one who opened the node gives every command of it
  * @param {string[]} [input.extraEnv]  `NAME=value` entries; a credential-shaped one is left out
  * @param {Record<string, string>} [input.facts]  DeepSeek Harness's `DSH_*` facts for this call
  * @param {Record<string, string>} [input.network]  the proxy variables of the network-egress feature
  * @returns {LaunchEnvironment}
  */
-export function childEnvironment({ mode, parent, environment, tmp, runtime = null, extraEnv = [], facts = {}, network = {} }) {
+export function childEnvironment({ mode, parent, environment, tmp, runtime = null, variables = {}, extraEnv = [], facts = {}, network = {} }) {
   const extras = Object.fromEntries(extraEnv.map(parseExtra).filter((entry) => entry && !isWithheld(entry.name, entry.value)).map(({ name, value }) => [name, value]));
   const own = runtime ? { [RUNTIME_VARIABLE]: runtime } : {};
   if (mode === "allowlist") {
     const passed = Object.fromEntries(PASSED_NAMES.filter((name) => typeof parent[name] === "string").map((name) => [name, parent[name]]));
     return {
       clear: true,
-      set: { ...passed, LANG: parent.LANG ?? "C.UTF-8", HOME: privateHomeOf(environment), TMPDIR: tmp, ...FIXED_VARIABLES, ...facts, ...network, ...extras, ...own },
+      set: { ...passed, LANG: parent.LANG ?? "C.UTF-8", HOME: privateHomeOf(environment), TMPDIR: tmp, ...FIXED_VARIABLES, ...variables, ...facts, ...network, ...extras, ...own },
       unset: [],
     };
   }
   const unset = Object.entries(parent).filter(([name, value]) => typeof value === "string" && (isSecretName(name) || isSecretValue(value) || (name === RUNTIME_VARIABLE && !runtime))).map(([name]) => name);
-  return { clear: false, set: { TMPDIR: tmp, ...network, ...extras, ...own }, unset: unset.sort() };
+  return { clear: false, set: { TMPDIR: tmp, ...variables, ...network, ...extras, ...own }, unset: unset.sort() };
 }
 
 /**

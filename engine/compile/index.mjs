@@ -144,6 +144,7 @@ export function agentDeclarations(definition, features, families) {
  * @param {Record<string, string>} input.baseURLs  the gateway's URL for each provider id
  * @param {{ address: string, token: string }} input.bridge
  * @param {{ questions?: boolean, approvals?: boolean, shows?: string[] }} [input.client]
+ * @param {Record<string, string>} [input.variables]  what every process the node's tools start gets in its environment
  * @param {string} [input.platform]  `process.platform` by default
  * @param {(name: string) => boolean} [input.binaries]  whether a program is on the PATH; every program by default
  * @param {string} [input.vendor]  the DeepSeek Harness folder the runtime loads; left out of the environment when absent
@@ -152,7 +153,7 @@ export function agentDeclarations(definition, features, families) {
  *   presets: Record<string, { agentId: string, name: string }>, notes: string[], transforms: object[],
  *   timeouts: { firstByteTimeoutMs: number | null, idleTimeoutMs: number | null } | null }}
  */
-export function compile({ definition, features, families, paths, node, baseURLs, bridge, client = {}, platform = process.platform, binaries = () => true, vendor, catalog = () => null }) {
+export function compile({ definition, features, families, paths, node, baseURLs, bridge, client = {}, variables = {}, platform = process.platform, binaries = () => true, vendor, catalog = () => null }) {
   const notes = [];
   // The request-fields transform comes first, so features' own transforms see the body with the fields applied.
   const transforms = [requestFieldsTransform];
@@ -179,6 +180,7 @@ export function compile({ definition, features, families, paths, node, baseURLs,
       options: { ...definition.options[feature.id] },
       optionsFor: (agent) => optionsFor(definition, feature.id, agent),
       paths,
+      variables: { ...variables },
       client,
       platform,
       routes: { ...routes.names },

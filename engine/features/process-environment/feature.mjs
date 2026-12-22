@@ -69,12 +69,13 @@ export default {
     { id: "file-size-limit", text: "With fileSizeLimitMb 1, writing 2 MB to a file fails with File size limit exceeded.", on: "scripted" },
     { id: "cpu-limit", text: "With cpuSeconds 1, a busy loop is stopped with SIGXCPU and the result says so.", on: "scripted" },
     { id: "extra-env", text: "An extraEnv entry FOO=bar is visible to commands.", on: "scripted" },
+    { id: "node-variables", text: "The variables a node is opened with reach its commands, so a commit in a git checkout has the author and the committer they name, and an extraEnv entry of the same name replaces one.", on: "scripted" },
   ],
   /**
    * The plugin's root row, or a note when the launcher that applies it is not mounted.
-   * @param {{ definition: object, optionsFor: (agent: object) => Record<string, any>, paths: { environment: string }, families?: object[] }} input
+   * @param {{ definition: object, optionsFor: (agent: object) => Record<string, any>, paths: { environment: string }, variables?: Record<string, string>, families?: object[] }} input
    */
-  compile({ definition, options, optionsFor, paths, families = [] }) {
+  compile({ definition, options, optionsFor, paths, variables = {}, families = [] }) {
     const notes = definition.options?.["os-sandbox"] ? [] : [NO_LAUNCHER_NOTE];
     const limits = Object.fromEntries(LIMITS.map(({ id }) => [id, options[id]]));
     const agents = Object.fromEntries(definition.agents.map((agent) => {
@@ -82,7 +83,7 @@ export default {
       return [presetIdOf(agent.id), { childEnvironment: own.childEnvironment, extraEnv: [...own.extraEnv], limits }];
     }));
     return {
-      root: [{ id: "littlewhale-process-environment", name: PLUGIN, config: { environment: paths.environment, agents, fallback: presetIdOf(definition.agents[0].id), tools: declaredTools(definition, families) } }],
+      root: [{ id: "littlewhale-process-environment", name: PLUGIN, config: { environment: paths.environment, variables, agents, fallback: presetIdOf(definition.agents[0].id), tools: declaredTools(definition, families) } }],
       notes,
     };
   },

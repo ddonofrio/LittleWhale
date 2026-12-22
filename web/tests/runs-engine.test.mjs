@@ -1530,6 +1530,25 @@ test("the node tells its caller which trainings applied and which were refused",
   assert.match(refused.refused[0].problems.join(" "), /^The engine refuses the definition it makes: .*temperature/);
 });
 
+test("a node opens with the variables of whom its commits belong to, and a missing identity is told in the run", async (t) => {
+  const engine = standInEngine();
+  const folder = await mkdtemp(join(tmpdir(), "littlewhale-identity-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const told = [];
+  const nodes = createRunNodes({
+    engine: async () => engine,
+    context: async () => ({ harnesses: [HARNESS], swarms: [SWARM], agents: [AGENT], providers: [PROVIDER], environments: [{ id: "env", folder }], prompts: new Map(), toolIds: new Map([["vendor/deepseek-harness/files/write.json", "write"]]), modelSettings: {}, env: {}, listings: async () => new Map() }),
+    logFolder: async () => folder,
+    onAnswer: async () => {},
+    onNotice: async (runId, nodeId, notice) => told.push(notice),
+    identityOf: async (run, where) => ({ env: { GIT_AUTHOR_NAME: `author in ${where}` }, note: "Say who you are." }),
+  });
+  t.after(() => nodes.closeAll?.());
+  nodes.send({ id: "88888888-8888-4888-8888-888888888888", workflowId: WORKFLOW.id, workflow: WORKFLOW, environmentId: "env", sessions: {} }, "h", { text: "Go." });
+  await eventually(() => told.some((notice) => notice.text === "Say who you are." && notice.level === "warn"));
+  assert.deepEqual(engine.nodes[0].request.environment, { folder, variables: { GIT_AUTHOR_NAME: `author in ${folder}` } });
+});
+
 test("a message run with its own memory scope opens on a scoped swarm id", async (t) => {
   const engine = standInEngine();
   const folder = await mkdtemp(join(tmpdir(), "littlewhale-scope-"));

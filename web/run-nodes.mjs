@@ -113,6 +113,9 @@ const CLOSED_WHILE_OPENING = "The run's harnesses were closed while this one ope
  *   conversation, and the trace of its earlier one moved away from `file`
  * @param {(runId: string, nodeId: string, sessionId: string) => Promise<void>} [options.onFreshStart]  the session the
  *   run was launched to resume (`run.resume`) could not be opened, so the node started a new conversation
+ * @param {(run: object, folder: string) => Promise<{env: Record<string, string>, note: string | null}>} [options.identityOf]
+ *   whose commits the commands of a run's agents make in its folder (git-identity.mjs `runIdentity`), asked each time
+ *   a node opens: the variables they get, and a note for the user; none by default
  * @param {(run: object, attachment: object) => Promise<{data?: string, text?: string} | null>} [options.readAttachment]
  *   the content of a message's attachment: an image's base64 data, a file's text
  * @param {(scheduleId: string) => {id: string, title: string} | null} [options.scheduleOf]  a schedule's title, by id
@@ -137,6 +140,7 @@ export function createRunNodes({
   onResearch = async () => {},
   onTraceSetAside = () => {},
   onFreshStart = async () => {},
+  identityOf = async () => ({ env: {}, note: null }),
   readAttachment = async () => null,
   scheduleOf = () => null,
 }) {
@@ -240,8 +244,9 @@ export function createRunNodes({
    */
   async function openEntry(run, workflowNode, { fresh = false, generation }) {
     const { engine, built, checked, environment, tools, notes: said, trainings } = await prepare(run, workflowNode);
-    const notes = [...said];
-    const request = { definition: built.definition, environment: { folder: environment.folder }, secrets: built.secrets, id: engineNodeId(run.id, workflowNode.id), client: tools.length ? { ...CLIENT, tools } : CLIENT };
+    const identity = await identityOf(run, environment.folder);
+    const notes = [...said, ...(identity.note ? [{ level: "warn", text: identity.note }] : [])];
+    const request = { definition: built.definition, environment: { folder: environment.folder, variables: identity.env }, secrets: built.secrets, id: engineNodeId(run.id, workflowNode.id), client: tools.length ? { ...CLIENT, tools } : CLIENT };
     const sessionId = fresh ? null : run.sessions?.[workflowNode.id];
     // The session a run was launched to resume opens on a branch of its own when the launch asked for one (`fork`);
     // once open, the node's session is the branch, which the run saves, so a later open continues that.
